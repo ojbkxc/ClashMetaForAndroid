@@ -115,9 +115,11 @@ class ProxyViewState(
             selected = proxy.name == parent.now
         }
 
+        // Mihomo returns an unsigned 16-bit delay; 0 and 65535 are not measurements.
+        val hasDelay = proxy.delay in 1 until 0xffff
         if (delay != proxy.delay) {
             delay = proxy.delay
-            delayText = if (proxy.delay in 1..Short.MAX_VALUE) "${proxy.delay}ms" else ""
+            delayText = if (hasDelay) "${proxy.delay}ms" else ""
         }
 
         if (selected) {
@@ -129,7 +131,7 @@ class ProxyViewState(
             controls = config.unselectedControl
             subtitleColor = config.unselectedSubtitleControl
             when {
-                proxy.delay <= 0 || proxy.delay > Short.MAX_VALUE -> {
+                !hasDelay -> {
                     delayTextColor = 0
                     delayBadgeBg = 0
                 }
