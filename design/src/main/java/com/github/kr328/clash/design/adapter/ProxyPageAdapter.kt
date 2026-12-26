@@ -11,6 +11,7 @@ import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.ui.Surface
 import com.github.kr328.clash.design.util.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 class ProxyPageAdapter(
@@ -25,7 +26,7 @@ class ProxyPageAdapter(
     private val snapshots = arrayOfNulls<List<ProxyViewState>>(adapters.size)
     private val generations = IntArray(adapters.size)
     private val filterVersions = IntArray(adapters.size)
-    private val counts = IntArray(adapters.size)
+    private val counts = IntArray(adapters.size) { -1 }
 
     val states = List(adapters.size) { ProxyPageState() }
 
@@ -38,10 +39,11 @@ class ProxyPageAdapter(
     ) {
         val generation = ++generations[position]
         val states = withContext(Dispatchers.Default) {
-            proxies.map {
-                val link = if (it.isGroup) links[it.name] else null
+            proxies.mapIndexed { index, proxy ->
+                if (index % 64 == 0) ensureActive()
+                val link = if (proxy.isGroup) links[proxy.name] else null
 
-                ProxyViewState(config, it, parent, link)
+                ProxyViewState(config, proxy, parent, link)
             }
         }
 
@@ -55,7 +57,8 @@ class ProxyPageAdapter(
         val version = ++filterVersions[position]
         val regions = pattern.split('|').filter { it.isNotBlank() }
         val result = if (regions.isEmpty() && query.isEmpty()) source else withContext(Dispatchers.Default) {
-            source.filter { state ->
+            source.filterIndexed { index, state ->
+                if (index % 64 == 0) ensureActive()
                 val proxy = state.proxy
                 (regions.isEmpty() || regions.any { proxy.name.contains(it, ignoreCase = true) }) &&
                     (query.isEmpty() || proxy.name.contains(query, ignoreCase = true) ||
@@ -66,7 +69,15 @@ class ProxyPageAdapter(
         if (version != filterVersions[position] || source !== snapshots[position]) return null
         counts[position] = result.size
         adapters[position].updateStates(result)
-        requestRedrawVisible()
+        // A group can be linked by visible nodes on other pages. Coalesce redraws per frame.
+        val pager = parent
+        if (pager != null && !redrawQueued) {
+            redrawQueued = true
+            pager.postOnAnimation {
+                redrawQueued = false
+                requestRedrawVisible()
+            }
+        }
         return result.size
     }
 
@@ -93,9 +104,18 @@ class ProxyPageAdapter(
         }
     }
 
+    private var redrawQueued = false
+
     fun requestRedrawVisible() {
-        factory.fromRoot(parent?.firstVisibleView ?: return)
-            .recyclerView.invalidateChildren()
+        val pager = parent ?: return
+        for (i in 0 until pager.childCount) {
+            val list = factory.fromRoot(pager.getChildAt(i)).recyclerView
+            for (j in 0 until list.childCount) {
+                val view = list.getChildAt(j) as? com.github.kr328.clash.design.component.ProxyView ?: continue
+                view.isSelected = view.state?.isSelected == true
+                view.invalidate()
+            }
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ProxyPageFactory.Holder {
@@ -149,6 +169,7 @@ class ProxyPageAdapter(
     }
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        redrawQueued = false
         this.parent = null
     }
 
