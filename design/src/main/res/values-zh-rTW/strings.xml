@@ -275,4 +275,10 @@
 
     <string name="btn_cancel">取消</string>
     <string name="btn_ok">確定</string>
+    <string name="update_downloading_verifying">正在下載更新並校驗 SHA-256…</string>
+    <string name="update_checksum_mismatch">更新校驗失敗：SHA-256 不符，已刪除下載的檔案。</string>
+    <string name="update_download_failed">下載更新失敗：%s</string>
+    <string name="update_untrusted_url">已攔截更新下載：下載網址不在可信白名單內。</string>
+    <string name="update_no_checksum_warning">此版本未提供 SHA-256 校驗檔，建議前往 GitHub Release 官方頁面手動下載。</string>
+    <string name="update_open_github_release">開啟 GitHub</string>
 </resources>

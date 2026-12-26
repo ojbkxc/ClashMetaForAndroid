@@ -253,4 +253,10 @@
     <string name="override_destination">Override Destination</string>
     <string name="import_from_qr_no_permission">카메라 접근이 제한되었습니다. 설정에서 허용해 주세요.</string>
     <string name="import_from_qr_exception">처리되지 않은 시스템 예외가 발생했습니다.</string>
+    <string name="update_downloading_verifying">업데이트를 다운로드하고 SHA-256을 확인하는 중…</string>
+    <string name="update_checksum_mismatch">업데이트 검증 실패: SHA-256이 일치하지 않아 다운로드한 파일을 삭제했습니다.</string>
+    <string name="update_download_failed">업데이트 다운로드 실패: %s</string>
+    <string name="update_untrusted_url">신뢰할 수 없는 다운로드 주소가 차단되었습니다.</string>
+    <string name="update_no_checksum_warning">이 릴리스에는 SHA-256 체크섬 파일이 없습니다. 공식 GitHub Release 페이지에서 수동으로 다운로드하세요.</string>
+    <string name="update_open_github_release">GitHub 열기</string>
 </resources>

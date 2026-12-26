@@ -239,4 +239,10 @@
     <string name="import_from_qr">Nhập từ Mã QR</string>
     <string name="import_from_qr_no_permission">Quyền truy cập camera bị hạn chế. Vui lòng bật trong Cài đặt.</string>
     <string name="import_from_qr_exception">Đã xảy ra ngoại lệ hệ thống không xử lý được.</string>
+    <string name="update_downloading_verifying">Đang tải bản cập nhật và xác minh SHA-256…</string>
+    <string name="update_checksum_mismatch">Xác minh thất bại: mã SHA-256 không khớp. Đã xóa tệp tải xuống.</string>
+    <string name="update_download_failed">Tải bản cập nhật thất bại: %s</string>
+    <string name="update_untrusted_url">Đã chặn tải xuống: đường dẫn không đáng tin cậy.</string>
+    <string name="update_no_checksum_warning">Bản phát hành này chưa có tệp kiểm tra SHA-256. Hãy mở trang GitHub Release chính thức để tải thủ công.</string>
+    <string name="update_open_github_release">Mở GitHub</string>
 </resources>

@@ -376,4 +376,10 @@
     <string name="custom_subscription_success">订阅已导入：%s</string>
     <string name="custom_subscription_invalid_url">请输入有效的 http:// 或 https:// 订阅链接</string>
     <string name="custom_subscription_failed">导入失败：%s</string>
+    <string name="update_downloading_verifying">正在下载更新并校验 SHA-256…</string>
+    <string name="update_checksum_mismatch">更新校验失败：SHA-256 不匹配，已删除下载的文件。</string>
+    <string name="update_download_failed">下载更新失败：%s</string>
+    <string name="update_untrusted_url">已拦截更新下载：下载地址不在可信白名单内。</string>
+    <string name="update_no_checksum_warning">该版本未提供 SHA-256 校验文件，建议前往 GitHub Release 官方页面手动下载。</string>
+    <string name="update_open_github_release">打开 GitHub</string>
 </resources>

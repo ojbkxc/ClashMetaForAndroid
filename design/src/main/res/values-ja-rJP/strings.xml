@@ -253,4 +253,10 @@
     <string name="override_destination">Override Destination</string>
     <string name="import_from_qr_no_permission">カメラのアクセスが制限されています。設定から有効にしてください。</string>
     <string name="import_from_qr_exception">システムで予期しない例外が発生しました。</string>
+    <string name="update_downloading_verifying">アップデートをダウンロードし SHA-256 を検証しています…</string>
+    <string name="update_checksum_mismatch">アップデートの検証に失敗しました：SHA-256 が一致しません。ダウンロードファイルを削除しました。</string>
+    <string name="update_download_failed">アップデートのダウンロードに失敗しました：%s</string>
+    <string name="update_untrusted_url">ダウンロードをブロックしました：信頼できないURLです。</string>
+    <string name="update_no_checksum_warning">このリリースには SHA-256 チェックサムが含まれていません。公式 GitHub Release ページから手動でダウンロードしてください。</string>
+    <string name="update_open_github_release">GitHub を開く</string>
 </resources>

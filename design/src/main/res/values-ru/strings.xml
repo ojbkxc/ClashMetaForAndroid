@@ -317,4 +317,10 @@
     <string name="override_destination">Override Destination</string>
     <string name="import_from_qr_no_permission">Доступ к камере ограничен. Разрешите его в настройках.</string>
     <string name="import_from_qr_exception">Произошла не обрабатываемая системная ошибка.</string>
+    <string name="update_downloading_verifying">Загрузка обновления и проверка SHA-256…</string>
+    <string name="update_checksum_mismatch">Проверка не пройдена: контрольная сумма SHA-256 не совпадает. Файл удалён.</string>
+    <string name="update_download_failed">Ошибка загрузки обновления: %s</string>
+    <string name="update_untrusted_url">Загрузка заблокирована: недоверенный адрес.</string>
+    <string name="update_no_checksum_warning">В этом релизе нет файла SHA-256. Откройте официальную страницу GitHub Release для ручной загрузки.</string>
+    <string name="update_open_github_release">Открыть GitHub</string>
 </resources>

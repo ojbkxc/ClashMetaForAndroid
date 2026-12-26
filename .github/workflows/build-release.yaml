@@ -113,6 +113,14 @@ jobs:
         if: success()
         run: ./gradlew --no-daemon --stacktrace app:assembleMetaRelease
 
+      - name: Generate SHA-256 Checksums
+        if: success()
+        run: |
+          for apk in app/build/outputs/apk/meta/release/*.apk; do
+            (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > "$(basename "$apk").sha256")
+          done
+          ls -la app/build/outputs/apk/meta/release/
+
       - name: Tag Repo
         if: success()
         run: |
@@ -122,7 +130,7 @@ jobs:
           git push -f origin "refs/tags/${{ inputs.release-tag }}"
 
       - name: Upload Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         if: ${{ success() }}
         with:
           tag_name: ${{ inputs.release-tag }}
@@ -132,7 +140,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Release Changelog Builder
-        uses: mikepenz/release-changelog-builder-action@v4
+        uses: mikepenz/release-changelog-builder-action@v6
         continue-on-error: true
         with:
           configurationJson: |

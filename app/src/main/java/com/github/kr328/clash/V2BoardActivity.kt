@@ -311,7 +311,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                     localStorage.setItem('__AURORA__authorization', value);
                     localStorage.setItem('authorization', value);
                     localStorage.setItem('auth_data', value);
-                    document.cookie = 'auth_data=' + encodeURIComponent(auth) + '; path=/; max-age=31536000; SameSite=Lax';
                 } catch(e) {
                     console.log('V2Board inject error: ' + e.message);
                 }
@@ -604,8 +603,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                     if (syncResult.isSuccess) {
                         Log.d("V2Board: Sync succeeded: ${syncResult.getOrNull()}")
                         SyncLog.add("同步成功: ${syncResult.getOrNull()}")
-                        // 通知 MainActivity 更新 UI（此时数据已就绪）
-                        activity.events.trySend(BaseActivity.Event.V2BoardLoginChanged)
                         activity.design?.showToast(
                             syncResult.getOrNull() ?: "同步完成",
                             ToastDuration.Short
@@ -754,14 +751,15 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         return;
                     }
                     // API 使用后端地址（与前端 n["l"] 一致）
-                    var baseUrl = '${serverUrl.replace("'", "\\'")}' || window.location.origin;
-                    // 后端 User middleware: request->input('auth_data') ?? request->header('authorization')
-                    // 用 query 参数 auth_data 比 header 更可靠（避免 CDN/代理剥离 header）
-                    var apiUrl = baseUrl + '/api/v1/user/getSubscribe?auth_data=' + encodeURIComponent(auth);
+                    var baseUrl = ${org.json.JSONObject.quote(serverUrl)} || window.location.origin;
+                    // Send auth via Authorization header (supported by V2Board User middleware)
+                    // to avoid leaking credentials into URL query strings / access logs.
+                    var apiUrl = baseUrl + '/api/v1/user/getSubscribe';
                     fetch(apiUrl, {
                         method: 'GET',
                         headers: {
-                            'Accept': 'application/json'
+                            'Accept': 'application/json',
+                            'Authorization': auth
                         }
                     }).then(function(r) { return r.json(); })
                     .then(function(json) {

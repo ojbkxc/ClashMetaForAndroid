@@ -124,6 +124,9 @@ jobs:
           APK_COUNT=$(ls app/build/outputs/apk/alpha/release/*.apk 2>/dev/null | wc -l)
           if [ "$APK_COUNT" -gt 0 ]; then
             echo "✅ Build successful - Found $APK_COUNT APK(s)"
+            for apk in app/build/outputs/apk/alpha/release/*.apk; do
+              (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > "$(basename "$apk").sha256")
+            done
             ls -la app/build/outputs/apk/alpha/release/
           else
             echo "❌ Build failed - No APK found"
@@ -132,7 +135,7 @@ jobs:
           fi
 
       - name: Upload Alpha
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         if: ${{ success() }}
         with:
           tag_name: "Prerelease-alpha-v${{ env.VERSION }}"
@@ -143,5 +146,5 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Release Changelog Builder
-        uses: mikepenz/release-changelog-builder-action@v4
+        uses: mikepenz/release-changelog-builder-action@v6
         continue-on-error: true

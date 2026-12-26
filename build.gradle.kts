@@ -59,8 +59,8 @@ subprojects {
             minSdk = 21
             targetSdk = 35
 
-            versionName = "2.0.5"
-            versionCode = 200005
+            versionName = "2.0.3"
+            versionCode = 200003
 
             resValue("string", "release_name", "v$versionName")
             resValue("integer", "release_code", "$versionCode")
@@ -132,7 +132,9 @@ subprojects {
                 resValue("string", "application_name", "@string/application_name_alpha")
 
                 if (isApp && !removeSuffix) {
-                    applicationIdSuffix = ".alpha"
+                    // Unify alpha and meta on the same applicationId so upgrades replace in-place
+                    // instead of installing two separate apps side by side.
+                    applicationIdSuffix = ".meta"
                 }
             }
 

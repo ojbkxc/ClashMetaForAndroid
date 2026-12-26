@@ -8,7 +8,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.Proxy
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 class V2BoardSync(private val context: Context) {
@@ -79,6 +78,8 @@ class V2BoardSync(private val context: Context) {
     }
 
     private fun executeAuthedGet(baseUrl: String, path: String, cleanAuth: String): Pair<Int, String> {
+        // Only send credentials via Authorization header (supported by V2Board User middleware);
+        // avoid query-string auth_data so tokens are not recorded in server/proxy access logs.
         val headerReq = Request.Builder()
             .url("$baseUrl$path")
             .header("Accept", "application/json")
@@ -86,22 +87,7 @@ class V2BoardSync(private val context: Context) {
             .get()
             .build()
 
-        val (headerCode, headerBody) = httpClient.newCall(headerReq).execute().use { response ->
-            response.code to (response.body?.string() ?: "")
-        }
-        if (headerCode != 401 && headerCode != 403) {
-            return headerCode to headerBody
-        }
-
-        // Fallback for backends/proxies that strip Authorization and require query auth_data
-        val separator = if (path.contains('?')) '&' else '?'
-        val queryReq = Request.Builder()
-            .url("$baseUrl$path${separator}auth_data=${URLEncoder.encode(cleanAuth, "UTF-8")}")
-            .header("Accept", "application/json")
-            .get()
-            .build()
-
-        return httpClient.newCall(queryReq).execute().use { response ->
+        return httpClient.newCall(headerReq).execute().use { response ->
             response.code to (response.body?.string() ?: "")
         }
     }

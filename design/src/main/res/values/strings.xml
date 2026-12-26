@@ -469,4 +469,10 @@
     <string name="custom_subscription_success">Subscription imported: %s</string>
     <string name="custom_subscription_invalid_url">Please enter a valid http:// or https:// URL</string>
     <string name="custom_subscription_failed">Import failed: %s</string>
+    <string name="update_downloading_verifying">Downloading update and verifying SHA-256 checksum…</string>
+    <string name="update_checksum_mismatch">Update verification failed: SHA-256 checksum mismatch. The downloaded file has been deleted.</string>
+    <string name="update_download_failed">Update download failed: %s</string>
+    <string name="update_untrusted_url">Update download blocked: untrusted download URL.</string>
+    <string name="update_no_checksum_warning">This release does not include a SHA-256 checksum file. Open the official GitHub Release page to download it manually.</string>
+    <string name="update_open_github_release">Open GitHub</string>
 </resources>
