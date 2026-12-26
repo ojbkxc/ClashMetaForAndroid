@@ -83,7 +83,7 @@ object V2BoardAutoSync {
                                 SyncLog.add("已保存邮箱映射: $email → ${existing.uuid}")
                             }
                             session.v2boardProfileUuid = existing.uuid.toString()
-                            Result.success("订阅已更新")
+                            Result.success(context.getString(com.github.kr328.clash.design.R.string.v2board_subscription_updated))
                         } else {
                             SyncLog.add("错误: 更新订阅失败，已重试 $MAX_RETRY 次")
                             Result.failure(Exception("Failed to update subscription after $MAX_RETRY attempts"))
@@ -135,7 +135,7 @@ object V2BoardAutoSync {
                                 Log.d("$TAG: Set active profile: ${profile.uuid}")
                                 SyncLog.add("已激活配置: ${profile.name}")
                             }
-                            Result.success("订阅已添加 ($newName)")
+                            Result.success(context.getString(com.github.kr328.clash.design.R.string.v2board_subscription_added, newName))
                         } else {
                             SyncLog.add("错误: 订阅下载失败，已重试 $MAX_RETRY 次")
                             Result.failure(Exception("Failed to commit subscription after $MAX_RETRY attempts"))

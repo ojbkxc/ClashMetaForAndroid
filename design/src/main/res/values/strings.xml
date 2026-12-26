@@ -475,4 +475,26 @@
     <string name="update_untrusted_url">Update download blocked: untrusted download URL.</string>
     <string name="update_no_checksum_warning">This release does not include a SHA-256 checksum file. Open the official GitHub Release page to download it manually.</string>
     <string name="update_open_github_release">Open GitHub</string>
+    <string name="sync_subscription_success">Subscription synced</string>
+    <string name="sync_subscription_failed">Sync failed: %s</string>
+    <string name="unknown_error">Unknown error</string>
+    <string name="v2board_subscription_updated">Subscription updated</string>
+    <string name="v2board_subscription_added">Subscription added (%s)</string>
+    <string name="v2board_fetching_subscription">Fetching subscription info…</string>
+    <string name="v2board_login_success_syncing">Signed in, syncing subscription…</string>
+    <string name="v2board_sync_done">Sync complete</string>
+    <string name="v2board_fetch_subscribe_failed">Failed to fetch subscription: %s</string>
+    <string name="v2board_logged_out">Signed out</string>
+    <string name="v2board_err_no_auth">No sign-in credentials found</string>
+    <string name="v2board_err_no_subscribe_url">Server did not return a subscription URL</string>
+    <string name="v2board_err_server">Server error: </string>
+    <string name="v2board_err_request">Request failed: </string>
+    <string name="v2board_err_script">Script error: </string>
+    <string name="custom_subscription_interval_label">Auto-update interval</string>
+    <string name="custom_subscription_interval_off">Off</string>
+    <string name="custom_subscription_interval_6h">6h</string>
+    <string name="custom_subscription_interval_12h">12h</string>
+    <string name="custom_subscription_interval_24h">24h</string>
+    <string name="custom_subscription_duplicate_switched">Already exists, switched to: %s</string>
+    <string name="home_first_launch_guide">Tap the top-left avatar to sign in and auto-sync your subscription.</string>
 </resources>

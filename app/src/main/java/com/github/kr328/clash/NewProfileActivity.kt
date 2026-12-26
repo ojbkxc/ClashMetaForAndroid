@@ -6,25 +6,16 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.lifecycleScope
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.setUUID
 import com.github.kr328.clash.design.NewProfileDesign
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.ProfileProvider
-import com.github.kr328.clash.design.util.showExceptionToast
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.withProfile
-// import io.github.g00fy2.quickie.QRResult
-// import io.github.g00fy2.quickie.QRResult.QRError
-// import io.github.g00fy2.quickie.QRResult.QRMissingPermission
-// import io.github.g00fy2.quickie.QRResult.QRSuccess
-// import io.github.g00fy2.quickie.QRResult.QRUserCanceled
-// import io.github.g00fy2.quickie.ScanQRCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import java.util.*
@@ -32,8 +23,6 @@ import java.util.*
 class NewProfileActivity : BaseActivity<NewProfileDesign>() {
     private val self: NewProfileActivity
         get() = this
-
-    // private val scanLauncher = registerForActivityResult(ScanQRCode(), ::scanResultHandler)
 
     override suspend fun main() {
         val design = NewProfileDesign(this)
@@ -45,7 +34,6 @@ class NewProfileActivity : BaseActivity<NewProfileDesign>() {
         while (isActive) {
             select<Unit> {
                 events.onReceive {
-
                 }
                 design.requests.onReceive {
                     when (it) {
@@ -60,9 +48,7 @@ class NewProfileActivity : BaseActivity<NewProfileDesign>() {
                                     is ProfileProvider.Url ->
                                         create(Profile.Type.Url, name)
 
-                                    is ProfileProvider.QR -> {
-                                        null
-                                    }
+                                    is ProfileProvider.QR -> null
 
                                     is ProfileProvider.External -> {
                                         val data = p.get()
@@ -91,8 +77,8 @@ class NewProfileActivity : BaseActivity<NewProfileDesign>() {
                         }
 
                         is NewProfileDesign.Request.LaunchScanner -> {
-                            // scanLauncher.launch(null)
-                            design?.showExceptionToast("QR扫描功能暂时不可用")
+                            // QR camera dependency is intentionally excluded to keep APK size lean;
+                            // clipboard URL import is available via CustomSubscriptionDialog.
                         }
                     }
                 }
@@ -167,34 +153,4 @@ class NewProfileActivity : BaseActivity<NewProfileDesign>() {
             ) + providers
         }
     }
-
-    // private fun scanResultHandler(result: QRResult) {
-    //     lifecycleScope.launch {
-    //         when (result) {
-    //             is QRSuccess -> {
-    //                 val url = result.content.rawValue
-    //                     ?: result.content.rawBytes?.let { String(it) }.orEmpty()
-    //
-    //                 createProfileByQrCode(url)
-    //             }
-    //
-    //             QRUserCanceled -> {}
-    //             QRMissingPermission -> design?.showExceptionToast(getString(R.string.import_from_qr_no_permission))
-    //             is QRError -> design?.showExceptionToast(getString(R.string.import_from_qr_exception))
-    //         }
-    //     }
-    // }
-
-    private suspend fun createProfileByQrCode(url: String) {
-        withProfile {
-            launchProperties(
-                create(
-                    type = Profile.Type.Url,
-                    name = getString(R.string.new_profile),
-                    url,
-                )
-            )
-        }
-    }
-
 }

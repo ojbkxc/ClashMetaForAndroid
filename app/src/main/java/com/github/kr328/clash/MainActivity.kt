@@ -36,6 +36,8 @@ import com.github.kr328.clash.design.R as DesignR
 class MainActivity : BaseActivity<MainDesign>() {
     companion object {
         private const val ACCOUNT_REFRESH_COOLDOWN_MS = 60_000L
+        private const val GUIDE_PREF_NAME = "main_guide"
+        private const val KEY_GUIDE_SHOWN = "guide_shown"
         private val dateFormat = object : ThreadLocal<SimpleDateFormat>() {
             override fun initialValue(): SimpleDateFormat {
                 return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
@@ -54,6 +56,18 @@ class MainActivity : BaseActivity<MainDesign>() {
         setContentDesign(design)
 
         design.fetch()
+
+        val guidePrefs = getSharedPreferences(GUIDE_PREF_NAME, MODE_PRIVATE)
+        if (!guidePrefs.getBoolean(KEY_GUIDE_SHOWN, false) &&
+            !V2BoardSync.getInstance(this).session.isLoggedIn
+        ) {
+            guidePrefs.edit().putBoolean(KEY_GUIDE_SHOWN, true).apply()
+            design.showToast(DesignR.string.home_first_launch_guide, ToastDuration.Long) {
+                setAction(DesignR.string.home_onboarding_cta) {
+                    startActivity(V2BoardActivity.openLogin(this@MainActivity))
+                }
+            }
+        }
 
         // Non-blocking startup update check
         launch {
@@ -118,6 +132,13 @@ class MainActivity : BaseActivity<MainDesign>() {
                                 onImported = { name ->
                                     design.showToast(
                                         getString(DesignR.string.custom_subscription_success, name),
+                                        ToastDuration.Short
+                                    )
+                                    design.fetch()
+                                },
+                                onDuplicateSwitched = { name ->
+                                    design.showToast(
+                                        getString(DesignR.string.custom_subscription_duplicate_switched, name),
                                         ToastDuration.Short
                                     )
                                     design.fetch()
@@ -335,16 +356,19 @@ class MainActivity : BaseActivity<MainDesign>() {
 
             val syncResult = V2BoardAutoSync.sync(this, subscribeUrl)
             if (syncResult.isSuccess) {
-                design.showToast(syncResult.getOrNull() ?: "订阅同步成功", ToastDuration.Short)
+                design.showToast(
+                    syncResult.getOrNull() ?: getString(DesignR.string.sync_subscription_success),
+                    ToastDuration.Short
+                )
                 design.fetch()
             } else {
-                val errorMsg = syncResult.exceptionOrNull()?.message ?: "未知错误"
-                design.showToast("同步失败: $errorMsg", ToastDuration.Long)
+                val errorMsg = syncResult.exceptionOrNull()?.message ?: getString(DesignR.string.unknown_error)
+                design.showToast(getString(DesignR.string.sync_subscription_failed, errorMsg), ToastDuration.Long)
             }
         } else {
-            val errorMsg = result.exceptionOrNull()?.message ?: "未知错误"
+            val errorMsg = result.exceptionOrNull()?.message ?: getString(DesignR.string.unknown_error)
             SyncLog.add("API获取订阅失败: $errorMsg")
-            design.showToast("同步失败: $errorMsg", ToastDuration.Long)
+            design.showToast(getString(DesignR.string.sync_subscription_failed, errorMsg), ToastDuration.Long)
         }
     }
 

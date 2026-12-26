@@ -156,7 +156,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                                 }
                                 withContext(Dispatchers.Main) {
                                     design?.showToast(
-                                        "正在获取订阅信息...",
+                                        com.github.kr328.clash.design.R.string.v2board_fetching_subscription,
                                         ToastDuration.Short
                                     )
                                     fetchSubscribeViaJs()
@@ -541,7 +541,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             activity.launch {
                 withContext(Dispatchers.Main) {
                     activity.design?.showToast(
-                        "登录成功，正在同步订阅...",
+                        com.github.kr328.clash.design.R.string.v2board_login_success_syncing,
                         ToastDuration.Short
                     )
                     // 登录成功后立即获取订阅，不再固定等待
@@ -604,7 +604,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         Log.d("V2Board: Sync succeeded: ${syncResult.getOrNull()}")
                         SyncLog.add("同步成功: ${syncResult.getOrNull()}")
                         activity.design?.showToast(
-                            syncResult.getOrNull() ?: "同步完成",
+                            syncResult.getOrNull() ?: activity.getString(com.github.kr328.clash.design.R.string.v2board_sync_done),
                             ToastDuration.Short
                         )
                         
@@ -618,12 +618,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         val errorMsg = if (error?.message != null) {
                             error.message
                         } else {
-                            error?.javaClass?.simpleName ?: "Unknown error"
+                            error?.javaClass?.simpleName ?: activity.getString(com.github.kr328.clash.design.R.string.unknown_error)
                         }
                         Log.w("V2Board: Sync failed: $errorMsg")
                         SyncLog.add("同步失败: $errorMsg")
                         activity.design?.showToast(
-                            "同步失败: $errorMsg",
+                            activity.getString(com.github.kr328.clash.design.R.string.sync_subscription_failed, errorMsg),
                             ToastDuration.Long
                         )
                     }
@@ -645,7 +645,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             activity.launch {
                 withContext(Dispatchers.Main) {
                     activity.design?.showToast(
-                        "获取订阅失败: $error",
+                        activity.getString(com.github.kr328.clash.design.R.string.v2board_fetch_subscribe_failed, error),
                         ToastDuration.Long
                     )
                 }
@@ -697,7 +697,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             activity.launch {
                 withContext(Dispatchers.Main) {
                     activity.design?.showToast(
-                        "已退出登录",
+                        com.github.kr328.clash.design.R.string.v2board_logged_out,
                         ToastDuration.Short
                     )
                 }
@@ -747,7 +747,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         }
                     }
                     if (!auth || typeof auth !== 'string' || auth.length < 10) {
-                        AndroidBridge.onSubscribeError('未找到登录凭证');
+                        AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_no_auth))});
                         return;
                     }
                     // API 使用后端地址（与前端 n["l"] 一致）
@@ -777,17 +777,17 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                                 localStorage.setItem('_last_email', email);
                                 AndroidBridge.onSubscribeUrl(finalUrl, email);
                             } else {
-                                AndroidBridge.onSubscribeError('服务器未返回订阅地址');
+                                AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_no_subscribe_url))});
                             }
                         } else {
                             var msg = json.message || json.msg || JSON.stringify(json);
-                            AndroidBridge.onSubscribeError('服务器返回异常: ' + msg);
+                            AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_server))} + msg);
                         }
                     }).catch(function(e) {
-                        AndroidBridge.onSubscribeError('请求失败: ' + (e.message || e));
+                        AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_request))} + (e.message || e));
                     });
                 } catch(e) {
-                    AndroidBridge.onSubscribeError('脚本错误: ' + e.message);
+                    AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_script))} + e.message);
                 }
             })();
         """.trimIndent()

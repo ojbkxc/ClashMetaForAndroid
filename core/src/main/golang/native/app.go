@@ -1,3 +1,5 @@
+//go:build android
+
 package main
 
 //#include "bridge.h"

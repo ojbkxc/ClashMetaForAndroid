@@ -3,10 +3,14 @@ package com.github.kr328.clash
 import android.content.ClipboardManager
 import android.content.Context
 import android.text.InputType
+import android.view.Gravity
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.github.kr328.clash.common.util.intent
+import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.withProfile
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -21,11 +25,31 @@ import java.util.concurrent.TimeUnit
 import com.github.kr328.clash.design.R as DesignR
 
 object CustomSubscriptionDialog {
-    private val DEFAULT_UPDATE_INTERVAL_MS = TimeUnit.HOURS.toMillis(24)
+    private val INTERVAL_OPTIONS = listOf(
+        DesignR.string.custom_subscription_interval_off to 0L,
+        DesignR.string.custom_subscription_interval_6h to TimeUnit.HOURS.toMillis(6),
+        DesignR.string.custom_subscription_interval_12h to TimeUnit.HOURS.toMillis(12),
+        DesignR.string.custom_subscription_interval_24h to TimeUnit.HOURS.toMillis(24),
+    )
+
+    internal fun isValidSubscriptionUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        return trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+    }
+
+    internal fun deriveHostFromUrl(url: String): String? {
+        return try {
+            URI(url.trim()).host?.removePrefix("www.")?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun show(
         activity: AppCompatActivity,
         onImported: (suspend (profileName: String) -> Unit)? = null,
+        onDuplicateSwitched: (suspend (profileName: String) -> Unit)? = null,
         onError: (suspend (message: String) -> Unit)? = null,
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
@@ -34,6 +58,9 @@ object CustomSubscriptionDialog {
         val padH = (20 * density).toInt()
         val padTop = (12 * density).toInt()
         val gap = (10 * density).toInt()
+        val chipPadH = (12 * density).toInt()
+        val chipHeight = (34 * density).toInt()
+        val chipGap = (8 * density).toInt()
 
         val clipboardUrl = readClipboardUrl(activity)
 
@@ -74,11 +101,75 @@ object CustomSubscriptionDialog {
             addView(nameInput)
         }
 
+        val selectedTextColor = activity.resolveThemedColor(DesignR.attr.colorPrimaryButtonText)
+        val unselectedTextColor = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
+        val secondaryTextColor = activity.resolveThemedColor(DesignR.attr.colorTextSecondary)
+
+        val intervalLabel = TextView(activity).apply {
+            text = activity.getString(DesignR.string.custom_subscription_interval_label)
+            textSize = 13f
+            setTextColor(secondaryTextColor)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (14 * density).toInt()
+                bottomMargin = (6 * density).toInt()
+            }
+        }
+
+        var selectedIntervalIndex = INTERVAL_OPTIONS.lastIndex // Default: 24h
+        val chipViews = mutableListOf<TextView>()
+
+        fun updateChipSelection() {
+            chipViews.forEachIndexed { idx, chip ->
+                val isSelected = idx == selectedIntervalIndex
+                chip.background = ContextCompat.getDrawable(
+                    activity,
+                    if (isSelected) DesignR.drawable.bg_chip_selected else DesignR.drawable.bg_chip_unselected
+                )
+                chip.setTextColor(if (isSelected) selectedTextColor else unselectedTextColor)
+            }
+        }
+
+        val intervalRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            INTERVAL_OPTIONS.forEachIndexed { index, (labelRes, _) ->
+                val chip = TextView(activity).apply {
+                    text = activity.getString(labelRes)
+                    textSize = 12.5f
+                    gravity = Gravity.CENTER
+                    setPadding(chipPadH, 0, chipPadH, 0)
+                    isClickable = true
+                    isFocusable = true
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        chipHeight
+                    ).apply {
+                        if (index > 0) marginStart = chipGap
+                    }
+                    setOnClickListener {
+                        selectedIntervalIndex = index
+                        updateChipSelection()
+                    }
+                }
+                chipViews.add(chip)
+                addView(chip)
+            }
+        }
+        updateChipSelection()
+
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padH, padTop, padH, 0)
             addView(urlLayout)
             addView(nameLayout)
+            addView(intervalLabel)
+            addView(intervalRow)
         }
 
         val dialog = MaterialAlertDialogBuilder(activity)
@@ -94,18 +185,25 @@ object CustomSubscriptionDialog {
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val rawUrl = urlInput.text?.toString()?.trim().orEmpty()
-                if (!rawUrl.startsWith("http://", ignoreCase = true) &&
-                    !rawUrl.startsWith("https://", ignoreCase = true)
-                ) {
+                if (!isValidSubscriptionUrl(rawUrl)) {
                     urlLayout.error = activity.getString(DesignR.string.custom_subscription_invalid_url)
                     return@setOnClickListener
                 }
                 urlLayout.error = null
                 val rawName = nameInput.text?.toString()?.trim().orEmpty()
                 val finalName = rawName.ifBlank { deriveNameFromUrl(activity, rawUrl) }
+                val intervalMs = INTERVAL_OPTIONS[selectedIntervalIndex].second
                 dialog.dismiss()
 
-                importCustomSubscription(activity, finalName, rawUrl, onImported, onError)
+                importCustomSubscription(
+                    activity = activity,
+                    name = finalName,
+                    url = rawUrl,
+                    intervalMs = intervalMs,
+                    onImported = onImported,
+                    onDuplicateSwitched = onDuplicateSwitched,
+                    onError = onError,
+                )
             }
         }
 
@@ -116,7 +214,9 @@ object CustomSubscriptionDialog {
         activity: AppCompatActivity,
         name: String,
         url: String,
+        intervalMs: Long,
         onImported: (suspend (profileName: String) -> Unit)?,
+        onDuplicateSwitched: (suspend (profileName: String) -> Unit)?,
         onError: (suspend (message: String) -> Unit)?,
     ) {
         activity.lifecycleScope.launch {
@@ -129,12 +229,21 @@ object CustomSubscriptionDialog {
                     .show()
             }
 
+            // Pair<isDuplicate, profileName>
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     withProfile {
+                        val existing = queryAll().firstOrNull {
+                            it.type == Profile.Type.Url && it.source.trim() == url.trim()
+                        }
+                        if (existing != null) {
+                            setActive(existing)
+                            return@withProfile true to existing.name
+                        }
+
                         val uuid = create(Profile.Type.Url, name, url)
                         try {
-                            patch(uuid, name, url, DEFAULT_UPDATE_INTERVAL_MS)
+                            patch(uuid, name, url, intervalMs)
                             withContext(NonCancellable) {
                                 commit(uuid)
                             }
@@ -142,7 +251,7 @@ object CustomSubscriptionDialog {
                             if (created != null) {
                                 setActive(created)
                             }
-                            created?.name ?: name
+                            false to (created?.name ?: name)
                         } catch (e: Exception) {
                             runCatching { delete(uuid) }
                             throw e
@@ -158,9 +267,19 @@ object CustomSubscriptionDialog {
             }
 
             if (result.isSuccess) {
-                onImported?.invoke(result.getOrDefault(name))
+                val (isDuplicate, resolvedName) = result.getOrThrow()
+                if (isDuplicate) {
+                    if (onDuplicateSwitched != null) {
+                        onDuplicateSwitched.invoke(resolvedName)
+                    } else {
+                        onImported?.invoke(resolvedName)
+                    }
+                } else {
+                    onImported?.invoke(resolvedName)
+                }
             } else {
-                val reason = result.exceptionOrNull()?.message ?: "Unknown error"
+                val reason = result.exceptionOrNull()?.message
+                    ?: activity.getString(DesignR.string.unknown_error)
                 onError?.invoke(activity.getString(DesignR.string.custom_subscription_failed, reason))
             }
         }
@@ -170,9 +289,7 @@ object CustomSubscriptionDialog {
         return try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val text = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-            if (!text.isNullOrBlank() &&
-                (text.startsWith("http://", ignoreCase = true) || text.startsWith("https://", ignoreCase = true))
-            ) {
+            if (!text.isNullOrBlank() && isValidSubscriptionUrl(text)) {
                 text
             } else {
                 null
@@ -183,11 +300,6 @@ object CustomSubscriptionDialog {
     }
 
     private fun deriveNameFromUrl(context: Context, url: String): String {
-        return try {
-            val host = URI(url).host?.removePrefix("www.")
-            if (!host.isNullOrBlank()) host else context.getString(DesignR.string.custom_subscription_default_name)
-        } catch (_: Exception) {
-            context.getString(DesignR.string.custom_subscription_default_name)
-        }
+        return deriveHostFromUrl(url) ?: context.getString(DesignR.string.custom_subscription_default_name)
     }
 }

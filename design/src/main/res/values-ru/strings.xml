@@ -323,4 +323,26 @@
     <string name="update_untrusted_url">Загрузка заблокирована: недоверенный адрес.</string>
     <string name="update_no_checksum_warning">В этом релизе нет файла SHA-256. Откройте официальную страницу GitHub Release для ручной загрузки.</string>
     <string name="update_open_github_release">Открыть GitHub</string>
+    <string name="sync_subscription_success">Подписка синхронизирована</string>
+    <string name="sync_subscription_failed">Ошибка синхронизации: %s</string>
+    <string name="unknown_error">Неизвестная ошибка</string>
+    <string name="v2board_subscription_updated">Подписка обновлена</string>
+    <string name="v2board_subscription_added">Подписка добавлена (%s)</string>
+    <string name="v2board_fetching_subscription">Получение информации о подписке…</string>
+    <string name="v2board_login_success_syncing">Вход выполнен, синхронизация подписки…</string>
+    <string name="v2board_sync_done">Синхронизация завершена</string>
+    <string name="v2board_fetch_subscribe_failed">Не удалось получить подписку: %s</string>
+    <string name="v2board_logged_out">Выход выполнен</string>
+    <string name="v2board_err_no_auth">Учётные данные входа не найдены</string>
+    <string name="v2board_err_no_subscribe_url">Сервер не вернул URL подписки</string>
+    <string name="v2board_err_server">Ошибка сервера: </string>
+    <string name="v2board_err_request">Ошибка запроса: </string>
+    <string name="v2board_err_script">Ошибка скрипта: </string>
+    <string name="custom_subscription_interval_label">Интервал автообновления</string>
+    <string name="custom_subscription_interval_off">Выкл</string>
+    <string name="custom_subscription_interval_6h">6ч</string>
+    <string name="custom_subscription_interval_12h">12ч</string>
+    <string name="custom_subscription_interval_24h">24ч</string>
+    <string name="custom_subscription_duplicate_switched">URL уже существует, переключено на: %s</string>
+    <string name="home_first_launch_guide">Нажмите на аватар вверху слева, чтобы войти и синхронизировать подписку.</string>
 </resources>

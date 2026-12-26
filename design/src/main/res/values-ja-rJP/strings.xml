@@ -259,4 +259,26 @@
     <string name="update_untrusted_url">ダウンロードをブロックしました：信頼できないURLです。</string>
     <string name="update_no_checksum_warning">このリリースには SHA-256 チェックサムが含まれていません。公式 GitHub Release ページから手動でダウンロードしてください。</string>
     <string name="update_open_github_release">GitHub を開く</string>
+    <string name="sync_subscription_success">サブスクリプションを同期しました</string>
+    <string name="sync_subscription_failed">同期に失敗しました：%s</string>
+    <string name="unknown_error">不明なエラー</string>
+    <string name="v2board_subscription_updated">サブスクリプションを更新しました</string>
+    <string name="v2board_subscription_added">サブスクリプションを追加しました (%s)</string>
+    <string name="v2board_fetching_subscription">サブスクリプション情報を取得中…</string>
+    <string name="v2board_login_success_syncing">ログイン成功、サブスクリプションを同期中…</string>
+    <string name="v2board_sync_done">同期完了</string>
+    <string name="v2board_fetch_subscribe_failed">サブスクリプションの取得に失敗しました：%s</string>
+    <string name="v2board_logged_out">ログアウトしました</string>
+    <string name="v2board_err_no_auth">ログイン情報が見つかりません</string>
+    <string name="v2board_err_no_subscribe_url">サーバーがサブスクリプションURLを返しませんでした</string>
+    <string name="v2board_err_server">サーバーエラー：</string>
+    <string name="v2board_err_request">リクエスト失敗：</string>
+    <string name="v2board_err_script">スクリプトエラー：</string>
+    <string name="custom_subscription_interval_label">自動更新間隔</string>
+    <string name="custom_subscription_interval_off">なし</string>
+    <string name="custom_subscription_interval_6h">6時間</string>
+    <string name="custom_subscription_interval_12h">12時間</string>
+    <string name="custom_subscription_interval_24h">24時間</string>
+    <string name="custom_subscription_duplicate_switched">同じURLが既に存在するため切り替えました：%s</string>
+    <string name="home_first_launch_guide">左上のアイコンをタップしてログインし、サブスクリプションを自動同期できます。</string>
 </resources>

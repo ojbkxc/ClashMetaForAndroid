@@ -256,4 +256,26 @@
     <string name="update_untrusted_url">已攔截更新下載：下載網址不在可信白名單內。</string>
     <string name="update_no_checksum_warning">此版本未提供 SHA-256 校驗檔，建議前往 GitHub Release 官方頁面手動下載。</string>
     <string name="update_open_github_release">開啟 GitHub</string>
+    <string name="sync_subscription_success">訂閱同步成功</string>
+    <string name="sync_subscription_failed">同步失敗：%s</string>
+    <string name="unknown_error">未知錯誤</string>
+    <string name="v2board_subscription_updated">訂閱已更新</string>
+    <string name="v2board_subscription_added">訂閱已新增 (%s)</string>
+    <string name="v2board_fetching_subscription">正在取得訂閱資訊…</string>
+    <string name="v2board_login_success_syncing">登入成功，正在同步訂閱…</string>
+    <string name="v2board_sync_done">同步完成</string>
+    <string name="v2board_fetch_subscribe_failed">取得訂閱失敗：%s</string>
+    <string name="v2board_logged_out">已登出</string>
+    <string name="v2board_err_no_auth">找不到登入憑證</string>
+    <string name="v2board_err_no_subscribe_url">伺服器未傳回訂閱網址</string>
+    <string name="v2board_err_server">伺服器傳回異常：</string>
+    <string name="v2board_err_request">要求失敗：</string>
+    <string name="v2board_err_script">指令碼錯誤：</string>
+    <string name="custom_subscription_interval_label">自動更新間隔</string>
+    <string name="custom_subscription_interval_off">不更新</string>
+    <string name="custom_subscription_interval_6h">6小時</string>
+    <string name="custom_subscription_interval_12h">12小時</string>
+    <string name="custom_subscription_interval_24h">24小時</string>
+    <string name="custom_subscription_duplicate_switched">已存在相同連結，已切換至：%s</string>
+    <string name="home_first_launch_guide">點擊左上角頭像登入帳戶，自動同步訂閱與節點。</string>
 </resources>

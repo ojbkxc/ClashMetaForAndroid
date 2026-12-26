@@ -245,4 +245,26 @@
     <string name="update_untrusted_url">Đã chặn tải xuống: đường dẫn không đáng tin cậy.</string>
     <string name="update_no_checksum_warning">Bản phát hành này chưa có tệp kiểm tra SHA-256. Hãy mở trang GitHub Release chính thức để tải thủ công.</string>
     <string name="update_open_github_release">Mở GitHub</string>
+    <string name="sync_subscription_success">Đã đồng bộ đăng ký</string>
+    <string name="sync_subscription_failed">Đồng bộ thất bại: %s</string>
+    <string name="unknown_error">Lỗi không xác định</string>
+    <string name="v2board_subscription_updated">Đã cập nhật đăng ký</string>
+    <string name="v2board_subscription_added">Đã thêm đăng ký (%s)</string>
+    <string name="v2board_fetching_subscription">Đang lấy thông tin đăng ký…</string>
+    <string name="v2board_login_success_syncing">Đăng nhập thành công, đang đồng bộ…</string>
+    <string name="v2board_sync_done">Đồng bộ hoàn tất</string>
+    <string name="v2board_fetch_subscribe_failed">Lấy đăng ký thất bại: %s</string>
+    <string name="v2board_logged_out">Đã đăng xuất</string>
+    <string name="v2board_err_no_auth">Không tìm thấy thông tin đăng nhập</string>
+    <string name="v2board_err_no_subscribe_url">Máy chủ không trả về URL đăng ký</string>
+    <string name="v2board_err_server">Lỗi máy chủ: </string>
+    <string name="v2board_err_request">Yêu cầu thất bại: </string>
+    <string name="v2board_err_script">Lỗi script: </string>
+    <string name="custom_subscription_interval_label">Chu kỳ tự động cập nhật</string>
+    <string name="custom_subscription_interval_off">Tắt</string>
+    <string name="custom_subscription_interval_6h">6 giờ</string>
+    <string name="custom_subscription_interval_12h">12 giờ</string>
+    <string name="custom_subscription_interval_24h">24 giờ</string>
+    <string name="custom_subscription_duplicate_switched">URL đã tồn tại, đã chuyển sang: %s</string>
+    <string name="home_first_launch_guide">Chạm vào biểu tượng góc trên trái để đăng nhập và tự động đồng bộ.</string>
 </resources>

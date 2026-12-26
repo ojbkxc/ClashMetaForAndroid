@@ -3,6 +3,7 @@ package config
 import (
 	"testing"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/config"
 )
 
@@ -154,5 +155,66 @@ func TestPatchProxies_InlineProxyProviderPayload(t *testing.T) {
 	}
 	if got := inlineProxy["client-fingerprint"]; got != "chrome" {
 		t.Fatalf("expected inline client-fingerprint=chrome, got %v", got)
+	}
+}
+
+func TestParseProxy_TuicSS2022TrojanGRPC(t *testing.T) {
+	cfg := &config.RawConfig{
+		Proxy: []map[string]any{
+			{
+				"name":                  "tuic-v5",
+				"type":                  "tuic",
+				"server":                "tuic.example.com",
+				"port":                  443,
+				"uuid":                  "11111111-1111-1111-1111-111111111111",
+				"password":              "secret",
+				"servername":            "tuic-sni.example.com",
+				"congestion-controller": "bbr",
+				"udp-relay-mode":        "native",
+				"alpn":                  []string{"h3"},
+			},
+			{
+				"name":     "ss-2022",
+				"type":     "ss",
+				"server":   "ss.example.com",
+				"port":     8388,
+				"cipher":   "2022-blake3-aes-128-gcm",
+				"password": "AAAAAAAAAAAAAAAAAAAAAA==",
+				"udp":      true,
+			},
+			{
+				"name":        "trojan-grpc",
+				"type":        "trojan",
+				"server":      "trojan.example.com",
+				"port":        443,
+				"password":    "trojan-pass",
+				"server-name": "trojan-sni.example.com",
+				"network":     "grpc",
+				"grpc-opts": map[string]any{
+					"grpc-service-name": "grpc-svc",
+				},
+			},
+		},
+	}
+
+	if err := patchProxies(cfg, ""); err != nil {
+		t.Fatalf("patchProxies failed: %v", err)
+	}
+
+	if got := cfg.Proxy[0]["sni"]; got != "tuic-sni.example.com" {
+		t.Fatalf("expected tuic sni=tuic-sni.example.com, got %v", got)
+	}
+	if got := cfg.Proxy[2]["sni"]; got != "trojan-sni.example.com" {
+		t.Fatalf("expected trojan sni=trojan-sni.example.com, got %v", got)
+	}
+
+	for _, raw := range cfg.Proxy {
+		proxy, err := adapter.ParseProxy(raw)
+		if err != nil {
+			t.Fatalf("adapter.ParseProxy(%s) failed: %v", raw["name"], err)
+		}
+		if proxy == nil {
+			t.Fatalf("adapter.ParseProxy(%s) returned nil", raw["name"])
+		}
 	}
 }
