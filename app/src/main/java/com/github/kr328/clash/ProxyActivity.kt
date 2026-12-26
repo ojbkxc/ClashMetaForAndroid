@@ -18,6 +18,8 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
         val states = List(names.size) { ProxyState("?") }
         val unorderedStates = names.indices.map { names[it] to states[it] }.toMap()
         val reloadLock = Semaphore(10)
+        var filterJob: kotlinx.coroutines.Job? = null
+        val revisions = IntArray(names.size)
 
         val design = ProxyDesign(
             this,
@@ -43,6 +45,8 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 startActivity(ProxyActivity::class.intent)
 
                                 finish()
+                            } else {
+                                design.requests.trySend(ProxyDesign.Request.ReloadAll)
                             }
                         }
                         else -> Unit
@@ -55,18 +59,25 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
 
                             finish()
                         }
+                        ProxyDesign.Request.Filter -> {
+                            filterJob?.cancel()
+                            filterJob = launch { design.filterRoutes() }
+                        }
                         ProxyDesign.Request.ReloadAll -> {
                             names.indices.forEach { idx ->
                                 design.requests.trySend(ProxyDesign.Request.Reload(idx))
                             }
                         }
                         is ProxyDesign.Request.Reload -> {
+                            val revision = ++revisions[it.index]
                             launch {
+                                if (revision != revisions[it.index]) return@launch
                                 val group = reloadLock.withPermit {
                                     withClash {
                                         queryProxyGroup(names[it.index], uiStore.proxySort)
                                     }
                                 }
+                                if (revision != revisions[it.index]) return@launch
                                 val state = states[it.index]
 
                                 state.now = group.now
