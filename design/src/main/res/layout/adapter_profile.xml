@@ -32,7 +32,7 @@
         android:nextFocusRight="@id/menu_view"
         android:onClick="@{clicked}"
         app:cardBackgroundColor="?attr/colorCardBackground"
-        app:cardCornerRadius="14dp"
+        app:cardCornerRadius="@dimen/large_action_card_radius"
         app:cardElevation="0dp"
         app:strokeColor="?attr/colorCardStroke"
         app:strokeWidth="1dp">
@@ -61,6 +61,18 @@
                 android:layout_weight="1"
                 android:orientation="vertical"
                 android:paddingEnd="8dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:background="@drawable/bg_chip_selected"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="3dp"
+                    android:text="@string/profile_in_use"
+                    android:textColor="?attr/colorPrimaryButtonText"
+                    android:textSize="11sp"
+                    android:visibility="@{profile.active ? View.VISIBLE : View.GONE}" />
 
                 <TextView
                     android:layout_width="match_parent"
@@ -116,14 +128,16 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="4dp"
+                android:gravity="center"
+                android:maxWidth="84dp"
                 android:text="@{IntervalKt.elapsedIntervalString(currentTime.value - profile.updatedAt, context)}"
                 android:textColor="?attr/colorTextSecondary"
-                android:textSize="11sp" />
+                android:textSize="12sp" />
 
             <FrameLayout
                 android:id="@+id/menu_view"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:contentDescription="@string/more"

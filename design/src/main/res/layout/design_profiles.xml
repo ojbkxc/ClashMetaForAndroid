@@ -48,8 +48,8 @@
 
                     <ImageView
                         android:id="@+id/update_view"
-                        android:layout_width="@dimen/item_tailing_component_size"
-                        android:layout_height="@dimen/item_tailing_component_size"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
                         android:layout_gravity="end|center_vertical"
                         android:layout_marginStart="@dimen/item_tailing_margin"
                         android:background="?attr/selectableItemBackgroundBorderless"
@@ -57,15 +57,15 @@
                         android:contentDescription="@string/update"
                         android:focusable="true"
                         android:onClick="@{() -> self.requestUpdateAll()}"
-                        android:padding="@dimen/toolbar_image_action_padding"
+                        android:padding="12dp"
                         android:src="@drawable/ic_baseline_sync"
                         android:visibility="gone" />
                 </FrameLayout>
 
                 <ImageView
                     android:id="@+id/add_view"
-                    android:layout_width="@dimen/item_tailing_component_size"
-                    android:layout_height="@dimen/item_tailing_component_size"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
                     android:layout_gravity="end|center_vertical"
@@ -75,7 +75,7 @@
                     android:contentDescription="@string/_new"
                     android:focusable="true"
                     android:onClick="@{() -> self.requestCreate()}"
-                    android:padding="@dimen/toolbar_image_action_padding"
+                    android:padding="12dp"
                     android:src="@drawable/ic_baseline_add" />
 
             </RelativeLayout>
