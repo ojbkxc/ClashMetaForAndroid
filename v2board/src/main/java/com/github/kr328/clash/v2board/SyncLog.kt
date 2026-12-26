@@ -17,6 +17,10 @@ object SyncLog {
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "sync-log-io").apply { isDaemon = true }
     }
+    private val urlPattern = Regex("""(?i)https?://[^\s]+""")
+    private val maskedHost = Regex("""https?://(?:[a-zA-Z0-9]?\*{3}\.)*[a-zA-Z0-9]?\*{3}""")
+    private val emailPattern = Regex("""[\w.%+_-]{1,128}@[\w.-]+""")
+    private val tokenPattern = Regex("""(?i)\b(token|auth_data|authorization)\s*[:=]\s*(?:bearer\s+)?[^\s,;]+""")
     private const val MAX_ENTRIES = 100
     private const val MAX_LOG_FILE_BYTES = 256L * 1024L
     private const val KEEP_LOG_FILE_BYTES = 128 * 1024
@@ -28,8 +32,15 @@ object SyncLog {
         logFile = File(context.getExternalFilesDir(null), "sync_log.txt")
     }
 
+    fun redact(message: String): String {
+        val masked = urlPattern.replace(message) {
+            if (maskedHost.matches(it.value)) it.value else maskUrl(it.value)
+        }
+        return tokenPattern.replace(emailPattern.replace(masked, "***@***")) { "${it.groupValues[1]}=***" }
+    }
+
     fun add(message: String) {
-        val entry = Entry(System.currentTimeMillis(), message)
+        val entry = Entry(System.currentTimeMillis(), redact(message.take(2048)))
         synchronized(entries) {
             if (entries.size == MAX_ENTRIES) entries.removeFirst()
             entries.addLast(entry)
@@ -51,7 +62,15 @@ object SyncLog {
 
     // Queue reads behind pending writes so refresh and clear cannot race append.
     fun readAsync(): java.util.concurrent.Future<String> = ioExecutor.submit<String> {
-        logFile?.takeIf { it.exists() }?.readText() ?: getFormatted()
+        val file = logFile?.takeIf { it.isFile } ?: return@submit getFormatted()
+        java.io.RandomAccessFile(file, "r").use { input ->
+            val start = (input.length() - MAX_LOG_FILE_BYTES).coerceAtLeast(0)
+            input.seek(start)
+            val bytes = ByteArray((input.length() - start).coerceIn(0L, MAX_LOG_FILE_BYTES).toInt())
+            input.readFully(bytes)
+            val text = bytes.toString(Charsets.UTF_8)
+            redact(if (start == 0L) text else text.substringAfter('\n', ""))
+        }
     }
 
     fun clearAsync(): java.util.concurrent.Future<*> {
@@ -100,13 +119,13 @@ object SyncLog {
             val line = "[${fileFormatter.format(Date(entry.time))}] ${entry.message}\n"
             file.appendText(line)
             if (file.length() > MAX_LOG_FILE_BYTES) {
-                val bytes = file.readBytes()
-                if (bytes.size > KEEP_LOG_FILE_BYTES) {
-                    val start = bytes.size - KEEP_LOG_FILE_BYTES
-                    val newlineIndex = (start until bytes.size).firstOrNull { bytes[it] == '\n'.code.toByte() }
-                    val sliceStart = if (newlineIndex != null && newlineIndex + 1 < bytes.size) newlineIndex + 1 else start
-                    file.writeBytes(bytes.copyOfRange(sliceStart, bytes.size))
+                val bytes = ByteArray(KEEP_LOG_FILE_BYTES)
+                java.io.RandomAccessFile(file, "r").use { input ->
+                    input.seek(input.length() - bytes.size)
+                    input.readFully(bytes)
                 }
+                val start = bytes.indexOf('\n'.code.toByte()) + 1
+                file.outputStream().use { it.write(bytes, start, bytes.size - start) }
             }
         } catch (_: Exception) {}
     }

@@ -66,57 +66,84 @@ class V2BoardSession(context: Context) {
     /**
      * 根据 email 查找对应的订阅 UUID
      */
-    fun getProfileUuidForEmail(email: String): String? {
+    private fun getProfileUuidForEmail(email: String): String? {
         if (email.isBlank()) return null
         return try {
             val json = org.json.JSONObject(profileUuidByEmail)
-            json.optString(email, "").takeIf { it.isNotBlank() }
+            val key = json.keys().asSequence().firstOrNull { it.equals(email.trim(), ignoreCase = true) }
+                ?: return null
+            json.optString(key, "").takeIf { it.isNotBlank() }
         } catch (_: Exception) {
             null
         }
     }
 
-    /**
-     * 保存 email → 订阅 UUID 的映射
-     */
-    fun setProfileUuidForEmail(email: String, uuid: String) {
-        if (email.isBlank() || uuid.isBlank()) return
-        try {
-            val json = org.json.JSONObject(profileUuidByEmail)
-            json.put(email, uuid)
-            profileUuidByEmail = json.toString()
-        } catch (_: Exception) {}
-    }
-
     val isLoggedIn: Boolean
         get() = authData.isNotBlank()
 
-    fun save(authData: String, userToken: String, email: String = "") {
-        this.authData = authData
-        this.userToken = userToken
-        if (email.isNotBlank()) {
-            // 如果邮箱变了，说明切换了账号，清除旧账号缓存信息
-            if (this.email.isNotBlank() && email != this.email) {
-                planName = ""
-                resetDay = 0
-                balance = 0
-                expiredAt = 0L
-            }
-            this.email = email
+    @Synchronized
+    fun bindProfile(auth: String, uuid: String): Boolean {
+        if (auth.isBlank() || auth != authData) return false
+        val account = email.trim()
+        if (account.isNotBlank()) {
+            val mappings = runCatching { org.json.JSONObject(profileUuidByEmail) }
+                .getOrElse { org.json.JSONObject() }
+            val key = mappings.keys().asSequence().firstOrNull { it.equals(account, ignoreCase = true) }
+            mappings.put(key ?: account, uuid)
+            profileUuidByEmail = mappings.toString()
         }
-        this.hasEverLoggedIn = true
+        v2boardProfileUuid = uuid
+        return true
     }
 
-    fun clear() {
-        authData = ""
-        userToken = ""
+    @Synchronized
+    fun save(authData: String, userToken: String, email: String = "") {
+        if (this.authData != authData) resetAccount()
+        this.authData = authData
+        this.userToken = userToken
+        if (email.isNotBlank()) selectAccount(email)
+        hasEverLoggedIn = true
+    }
+
+    private fun selectAccount(account: String) {
+        if (account.isBlank() || email.equals(account.trim(), ignoreCase = true)) return
+        resetAccount()
+        email = account.trim()
+        v2boardProfileUuid = getProfileUuidForEmail(email).orEmpty()
+    }
+
+    @Synchronized
+    fun updateSubscription(auth: String, data: org.json.JSONObject): Boolean {
+        if (auth.isBlank() || authData != auth) return false
+        if (!data.isNull("email")) selectAccount(data.optString("email"))
+        planName = data.optJSONObject("plan")?.optString("name", "").orEmpty()
+        resetDay = data.optInt("reset_day", 0)
+        expiredAt = java.util.concurrent.TimeUnit.SECONDS.toMillis(data.optLong("expired_at", 0L).coerceAtLeast(0))
+        return true
+    }
+
+    @Synchronized
+    fun updateBalance(auth: String, amount: Int): Boolean {
+        if (auth.isBlank() || authData != auth) return false
+        balance = amount
+        return true
+    }
+
+    private fun resetAccount() {
         email = ""
         planName = ""
         resetDay = 0
         expiredAt = 0L
         balance = 0
-        // hasEverLoggedIn remains true - user can re-login from within the app
-        // v2boardProfileUuid 也保留，用于下次登录时找到对应的订阅
+        v2boardProfileUuid = ""
+    }
+
+    @Synchronized
+    fun clear() {
+        authData = ""
+        userToken = ""
+        // Keep the account-specific mappings, never the previous active identity.
+        resetAccount()
     }
 
     companion object {
