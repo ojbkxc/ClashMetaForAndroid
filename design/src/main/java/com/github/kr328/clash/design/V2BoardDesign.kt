@@ -108,6 +108,7 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
 
         binding.webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (binding.errorView.visibility == View.VISIBLE) return
                 binding.progressBar.progress = newProgress
                 binding.progressBar.visibility =
                     if (newProgress in 0..99) View.VISIBLE else View.GONE
@@ -196,15 +197,17 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
 
     fun showNoServerUrl() {
         binding.webView.visibility = View.GONE
+        binding.btnRefresh.visibility = View.GONE
+        binding.btnOpenInBrowser.visibility = View.GONE
         binding.errorView.visibility = View.GONE
         binding.emptyView.visibility = View.VISIBLE
     }
 
-    fun showLoadError(message: String?) {
+    fun showLoadError() {
         binding.webView.visibility = View.GONE
         binding.emptyView.visibility = View.GONE
-        binding.errorMessage.text = message?.takeIf { it.isNotBlank() }
-            ?: context.getString(R.string.v2board_load_error_hint)
+        binding.progressBar.visibility = View.GONE
+        binding.errorMessage.setText(R.string.v2board_load_error_hint)
         binding.errorView.visibility = View.VISIBLE
     }
 
@@ -215,11 +218,13 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
         }
     }
 
-    // 不销毁 WebView，保留 cookie 和 localStorage 避免重复登录
     fun destroyWebView() {
-    }
-
-    fun removeJavascriptInterface(name: String) {
-        binding.webView.removeJavascriptInterface(name)
+        val view = binding.webView
+        view.stopLoading()
+        view.removeJavascriptInterface("AndroidBridge")
+        view.webChromeClient = null
+        view.webViewClient = WebViewClient()
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
+        view.destroy()
     }
 }
