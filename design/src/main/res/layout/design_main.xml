@@ -147,7 +147,7 @@
                     android:foreground="?attr/selectableItemBackground"
                     android:onClick="@{() -> self.onHeroClicked()}"
                     app:cardBackgroundColor="?attr/colorCardBackground"
-                    app:cardCornerRadius="18dp"
+                    app:cardCornerRadius="@dimen/large_action_card_radius"
                     app:cardElevation="0dp"
                     app:strokeColor="?attr/colorCardStroke"
                     app:strokeWidth="1dp">
@@ -193,7 +193,7 @@
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="4dp"
                                     android:ellipsize="end"
-                                    android:maxLines="2"
+                                    android:maxLines="3"
                                     android:textColor="?attr/colorTextSecondary"
                                     android:textSize="13sp" />
                             </LinearLayout>
@@ -223,7 +223,7 @@
                                 android:id="@+id/traffic_upload"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:textColor="#E6FFFFFF"
+                                android:textColor="?attr/colorTextSecondary"
                                 android:textSize="12sp" />
 
                             <TextView
@@ -231,7 +231,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="16dp"
-                                android:textColor="#E6FFFFFF"
+                                android:textColor="?attr/colorTextSecondary"
                                 android:textSize="12sp" />
 
                             <View
@@ -243,7 +243,7 @@
                                 android:id="@+id/status_expiry"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:textColor="#E6FFFFFF"
+                                android:textColor="?attr/colorTextSecondary"
                                 android:textSize="12sp"
                                 android:textStyle="bold"
                                 android:visibility="gone" />
