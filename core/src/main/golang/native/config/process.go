@@ -25,6 +25,7 @@ var processors = []processor{
 	patchTun,
 	patchListeners,
 	patchProviders,
+	patchProxies,
 	validConfig,
 }
 
@@ -120,6 +121,45 @@ func patchProviders(cfg *config.RawConfig, profileDir string) error {
 	})
 
 	return nil
+}
+
+func patchProxies(cfg *config.RawConfig, _ string) error {
+	for _, proxy := range cfg.Proxy {
+		proxyType, ok := proxy["type"].(string)
+		if !ok || !strings.EqualFold(proxyType, "vless") {
+			continue
+		}
+
+		// Legacy SNI alias migration: mihomo VLESS reads `servername`, not `server-name`.
+		if !hasNonEmptyString(proxy, "servername") {
+			if legacy, ok := proxy["server-name"].(string); ok && strings.TrimSpace(legacy) != "" {
+				proxy["servername"] = legacy
+			}
+		}
+
+		// REALITY requires a uTLS client fingerprint; default to chrome only when absent.
+		if isNonNilMap(proxy["reality-opts"]) && !hasNonEmptyString(proxy, "client-fingerprint") {
+			proxy["client-fingerprint"] = "chrome"
+		}
+	}
+
+	return nil
+}
+
+func hasNonEmptyString(m map[string]any, key string) bool {
+	v, ok := m[key].(string)
+	return ok && strings.TrimSpace(v) != ""
+}
+
+func isNonNilMap(v any) bool {
+	switch m := v.(type) {
+	case map[string]any:
+		return m != nil
+	case map[any]any:
+		return m != nil
+	default:
+		return false
+	}
 }
 
 func validConfig(cfg *config.RawConfig, _ string) error {

@@ -38,11 +38,8 @@ func coreInit(home, versionName, gitVersion C.c_string, sdkVersion C.int) {
 	debug.SetGCPercent(50)
 
 	// Socket optimizations must be applied before any network activity
-	// (UDP buffers, TCP_NODELAY, IP_MTU_DISCOVER for PMTUD)
+	// (UDP buffers, TCP_NODELAY, SO_KEEPALIVE)
 	optimize.SetupSocketHook()
-
-	// Lazy init optimizer in background - does not block startup
-	go optimize.Init()
 }
 
 //export reset

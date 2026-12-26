@@ -256,42 +256,32 @@ object RootHelper {
     private fun restoreKernel(): Boolean {
         val commands = listOf(
             // === Restore UDP Parameters to Default ===
-            // Restore UDP conntrack timeout to default values
             "sysctl -w net.netfilter.nf_conntrack_udp_timeout=30 2>/dev/null",
             "sysctl -w net.netfilter.nf_conntrack_udp_timeout_stream=120 2>/dev/null",
             "echo 30 > /proc/sys/net/netfilter/nf_conntrack_udp_timeout 2>/dev/null",
             "echo 120 > /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream 2>/dev/null",
-            
-            // Restore UDP buffer to default values
+
+            // Restore socket buffer minimums and options
             "sysctl -w net.core.optmem_max=10240 2>/dev/null",
-            "sysctl -w net.ipv4.udp_mem=\"181780 242373 363560\" 2>/dev/null",
             "sysctl -w net.ipv4.udp_rmem_min=4096 2>/dev/null",
             "sysctl -w net.ipv4.udp_wmem_min=4096 2>/dev/null",
-            "sysctl -w net.ipv4.udp_rmem_max=212992 2>/dev/null",
-            "sysctl -w net.ipv4.udp_wmem_max=212992 2>/dev/null",
-            
-            // Restore IPv6 UDP buffer to default
-            "sysctl -w net.ipv6.udp_mem=\"181780 242373 363560\" 2>/dev/null",
-            "sysctl -w net.ipv6.udp_rmem_min=4096 2>/dev/null",
-            "sysctl -w net.ipv6.udp_wmem_min=4096 2>/dev/null",
-            "sysctl -w net.ipv6.udp_rmem_max=212992 2>/dev/null",
-            "sysctl -w net.ipv6.udp_wmem_max=212992 2>/dev/null",
-            
+
             // Restore IP fragmentation to default
             "sysctl -w net.ipv4.ipfrag_high_thresh=262144 2>/dev/null",
             "sysctl -w net.ipv4.ipfrag_low_thresh=196608 2>/dev/null",
-            
+
             // === Restore Network Queue to Default ===
             "sysctl -w net.core.netdev_max_backlog=1000 2>/dev/null",
             "sysctl -w net.core.somaxconn=128 2>/dev/null",
             "sysctl -w net.ipv4.tcp_max_syn_backlog=512 2>/dev/null",
-            
+
             // === Restore Connection Tracking to Default ===
             "sysctl -w net.netfilter.nf_conntrack_max=65536 2>/dev/null",
             "echo 65536 > /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null",
             "sysctl -w net.netfilter.nf_conntrack_buckets=16384 2>/dev/null",
             "sysctl -w net.netfilter.nf_conntrack_tcp_timeout_established=432000 2>/dev/null",
-            
+            "sysctl -w net.netfilter.nf_conntrack_tcp_loose=1 2>/dev/null",
+
             // === Restore TCP to Default ===
             "sysctl -w net.ipv4.tcp_tw_reuse=0 2>/dev/null",
             "sysctl -w net.ipv4.ip_forward=0 2>/dev/null",
@@ -301,28 +291,18 @@ object RootHelper {
             "sysctl -w net.core.wmem_max=212992 2>/dev/null",
             "sysctl -w net.core.rmem_default=212992 2>/dev/null",
             "sysctl -w net.core.wmem_default=212992 2>/dev/null",
-            
+            "sysctl -w net.ipv4.tcp_max_tw_buckets=4000 2>/dev/null",
+
             // === Restore IPv6 to Default ===
             "sysctl -w net.ipv6.conf.all.forwarding=0 2>/dev/null",
             "sysctl -w net.ipv6.conf.default.forwarding=0 2>/dev/null",
             "sysctl -w net.ipv6.conf.all.accept_ra=1 2>/dev/null",
-            
+
             // === Restore TCP Congestion Control to Default ===
             "sysctl -w net.ipv4.tcp_congestion_control=cubic 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_bbr_min_rtt=0 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_bbr_fairness=0 2>/dev/null",
             "sysctl -w net.ipv4.tcp_timestamps=1 2>/dev/null",
             "sysctl -w net.ipv4.tcp_synack_retries=5 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_fastopen=0 2>/dev/null",
-            
-            // === Restore UDP Payload to Default ===
-            "sysctl -w net.core.max_udp_payload=65507 2>/dev/null",
-            
-            // === Restore Connection Tracking Loose Mode ===
-            "sysctl -w net.netfilter.nf_conntrack_tcp_loose=1 2>/dev/null",
-            
-            // === Restore TCP TIME_WAIT Buckets to Default ===
-            "sysctl -w net.ipv4.tcp_max_tw_buckets=4000 2>/dev/null"
+            "sysctl -w net.ipv4.tcp_fastopen=0 2>/dev/null"
         )
         for (cmd in commands) {
             RootChecker.execute(cmd)
@@ -331,114 +311,58 @@ object RootHelper {
     }
 
     /**
-     * Optimize kernel parameters (refer to Surfing)
-     * Includes comprehensive UDP buffer and performance optimizations
-     * UDP buffer set to 8MB for Hysteria2/QUIC high throughput
+     * Optimize valid Linux/Android kernel parameters for high-throughput proxy traffic.
+     * Socket buffer caps are raised to 8MB for Hysteria2/QUIC and TCP autotuning.
      */
     private fun optimizeKernel(): Boolean {
         val commands = listOf(
-            // === UDP Performance Optimizations ===
-            // UDP conntrack timeout optimization
-            "sysctl -w net.netfilter.nf_conntrack_udp_timeout=30 2>/dev/null",
-            "sysctl -w net.netfilter.nf_conntrack_udp_timeout_stream=15 2>/dev/null",
-            "echo 30 > /proc/sys/net/netfilter/nf_conntrack_udp_timeout 2>/dev/null",
-            "echo 15 > /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream 2>/dev/null",
-            
-            // UDP buffer optimization - 8MB for Hysteria2/QUIC
+            // === UDP / QUIC Conntrack Timeouts ===
+            // Keep UDP entries alive longer than typical Hysteria2/QUIC keepalives
+            "sysctl -w net.netfilter.nf_conntrack_udp_timeout=60 2>/dev/null",
+            "sysctl -w net.netfilter.nf_conntrack_udp_timeout_stream=180 2>/dev/null",
+            "echo 60 > /proc/sys/net/netfilter/nf_conntrack_udp_timeout 2>/dev/null",
+            "echo 180 > /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream 2>/dev/null",
+
+            // === Socket Buffer Limits (8MB for Hysteria2/QUIC and TCP autotuning) ===
             "sysctl -w net.core.optmem_max=8388608 2>/dev/null",
-            "sysctl -w net.ipv4.udp_mem=\"2097152 4194304 8388608\" 2>/dev/null",
-            "sysctl -w net.ipv4.udp_rmem_min=8192 2>/dev/null",
-            "sysctl -w net.ipv4.udp_wmem_min=8192 2>/dev/null",
-            // UDP buffer max limits (8MB for Hysteria2 high throughput)
-            "sysctl -w net.ipv4.udp_rmem_max=8388608 2>/dev/null",
-            "sysctl -w net.ipv4.udp_wmem_max=8388608 2>/dev/null",
-            
-            // IPv6 UDP buffer optimization (8MB)
-            "sysctl -w net.ipv6.udp_mem=\"2097152 4194304 8388608\" 2>/dev/null",
-            "sysctl -w net.ipv6.udp_rmem_min=8192 2>/dev/null",
-            "sysctl -w net.ipv6.udp_wmem_min=8192 2>/dev/null",
-            // IPv6 UDP buffer max limits (8MB)
-            "sysctl -w net.ipv6.udp_rmem_max=8388608 2>/dev/null",
-            "sysctl -w net.ipv6.udp_wmem_max=8388608 2>/dev/null",
-            
-            // IP fragmentation optimization (for large UDP packets, 8MB)
-            "sysctl -w net.ipv4.ipfrag_high_thresh=8388608 2>/dev/null",
-            "sysctl -w net.ipv4.ipfrag_low_thresh=4194304 2>/dev/null",
-            
-            // === Network Queue Optimizations ===
-            // Increase network device backlog (prevents packet drops under high load)
-            "sysctl -w net.core.netdev_max_backlog=4096 2>/dev/null",
-            // Increase socket listen backlog
-            "sysctl -w net.core.somaxconn=4096 2>/dev/null",
-            // Increase TCP SYN backlog
-            "sysctl -w net.ipv4.tcp_max_syn_backlog=2048 2>/dev/null",
-            
-            // === Connection Tracking Optimizations ===
-            // Increase conntrack max connections
-            "sysctl -w net.netfilter.nf_conntrack_max=200000 2>/dev/null",
-            "echo 200000 > /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null",
-            // Increase conntrack hash table size (reduces collisions)
-            "sysctl -w net.netfilter.nf_conntrack_buckets=65536 2>/dev/null",
-            // TCP conntrack optimization
-            "sysctl -w net.netfilter.nf_conntrack_tcp_timeout_established=3600 2>/dev/null",
-            
-            // === TCP Optimizations ===
-            "sysctl -w net.ipv4.tcp_tw_reuse=1 2>/dev/null",
-            // IP forward
-            "sysctl -w net.ipv4.ip_forward=1 2>/dev/null",
-            // TCP buffer optimization (8MB max)
-            "sysctl -w net.ipv4.tcp_wmem=\"4096 16384 8388608\" 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_rmem=\"4096 87380 8388608\" 2>/dev/null",
             "sysctl -w net.core.rmem_max=8388608 2>/dev/null",
             "sysctl -w net.core.wmem_max=8388608 2>/dev/null",
             "sysctl -w net.core.rmem_default=262144 2>/dev/null",
             "sysctl -w net.core.wmem_default=262144 2>/dev/null",
-            
+            "sysctl -w net.ipv4.udp_rmem_min=16384 2>/dev/null",
+            "sysctl -w net.ipv4.udp_wmem_min=16384 2>/dev/null",
+
+            // IP fragmentation thresholds
+            "sysctl -w net.ipv4.ipfrag_high_thresh=8388608 2>/dev/null",
+            "sysctl -w net.ipv4.ipfrag_low_thresh=4194304 2>/dev/null",
+
+            // === Network Queue Optimizations ===
+            "sysctl -w net.core.netdev_max_backlog=8192 2>/dev/null",
+            "sysctl -w net.core.somaxconn=8192 2>/dev/null",
+            "sysctl -w net.ipv4.tcp_max_syn_backlog=4096 2>/dev/null",
+
+            // === Connection Tracking Optimizations ===
+            "sysctl -w net.netfilter.nf_conntrack_max=200000 2>/dev/null",
+            "echo 200000 > /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null",
+            "sysctl -w net.netfilter.nf_conntrack_buckets=65536 2>/dev/null",
+            "sysctl -w net.netfilter.nf_conntrack_tcp_timeout_established=3600 2>/dev/null",
+
+            // === TCP Optimizations ===
+            "sysctl -w net.ipv4.tcp_tw_reuse=1 2>/dev/null",
+            "sysctl -w net.ipv4.ip_forward=1 2>/dev/null",
+            "sysctl -w net.ipv4.tcp_wmem=\"4096 16384 8388608\" 2>/dev/null",
+            "sysctl -w net.ipv4.tcp_rmem=\"4096 87380 8388608\" 2>/dev/null",
+            "sysctl -w net.ipv4.tcp_max_tw_buckets=5000 2>/dev/null",
+
             // === IPv6 Settings ===
             "sysctl -w net.ipv6.conf.all.forwarding=1 2>/dev/null",
             "sysctl -w net.ipv6.conf.default.forwarding=1 2>/dev/null",
             "sysctl -w net.ipv6.conf.all.accept_ra=2 2>/dev/null",
-            
-            // === BBR Algorithm Optimizations ===
-            // TCP congestion control (try to use bbr if available)
+
+            // === TCP Congestion Control (keep tcp_timestamps enabled for BBR/PAWS) ===
             "sysctl -w net.ipv4.tcp_congestion_control=bbr 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_bbr_min_rtt=100 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_bbr_fairness=1 2>/dev/null",
-            // Disable TCP timestamps (may help with some networks)
-            "sysctl -w net.ipv4.tcp_timestamps=0 2>/dev/null",
-            // Reduce SYN retry attempts for faster failure recovery
             "sysctl -w net.ipv4.tcp_synack_retries=2 2>/dev/null",
-            // Enable TCP fast open
-            "sysctl -w net.ipv4.tcp_fastopen=3 2>/dev/null",
-            
-            // === Enhanced UDP Buffer Optimizations (8MB Level) ===
-            // Larger UDP buffer for high-bandwidth applications (Hysteria2)
-            "sysctl -w net.ipv4.udp_mem=\"2097152 4194304 8388608\" 2>/dev/null",
-            "sysctl -w net.ipv4.udp_rmem_min=32768 2>/dev/null",
-            "sysctl -w net.ipv4.udp_wmem_min=32768 2>/dev/null",
-            "sysctl -w net.ipv6.udp_rmem_min=32768 2>/dev/null",
-            "sysctl -w net.ipv6.udp_wmem_min=32768 2>/dev/null",
-            // Increase max UDP payload size (supports large QUIC packets)
-            "sysctl -w net.core.max_udp_payload=65535 2>/dev/null",
-            
-            // === Enhanced Connection Tracking Optimizations ===
-            // Optimized UDP connection tracking timeout (reduces memory usage)
-            "sysctl -w net.netfilter.nf_conntrack_udp_timeout=10 2>/dev/null",
-            "sysctl -w net.netfilter.nf_conntrack_udp_timeout_stream=60 2>/dev/null",
-            // Increase conntrack hash table size (reduces collisions)
-            "sysctl -w net.netfilter.nf_conntrack_buckets=131072 2>/dev/null",
-            // Enable conntrack fast path
-            "sysctl -w net.netfilter.nf_conntrack_tcp_loose=0 2>/dev/null",
-            
-            // === Enhanced Network Queue Optimizations ===
-            // Increase network device backlog (prevents packet drops under high load)
-            "sysctl -w net.core.netdev_max_backlog=8192 2>/dev/null",
-            // Increase socket listen backlog
-            "sysctl -w net.core.somaxconn=8192 2>/dev/null",
-            // Increase TCP SYN backlog
-            "sysctl -w net.ipv4.tcp_max_syn_backlog=4096 2>/dev/null",
-            // Increase maximum pending connections
-            "sysctl -w net.ipv4.tcp_max_tw_buckets=5000 2>/dev/null"
+            "sysctl -w net.ipv4.tcp_fastopen=3 2>/dev/null"
         )
         for (cmd in commands) {
             RootChecker.execute(cmd)

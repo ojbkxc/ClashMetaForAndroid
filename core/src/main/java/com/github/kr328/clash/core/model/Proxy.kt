@@ -20,6 +20,8 @@ data class Proxy(
         RejectDrop(false),
         Compatible(false),
         Pass(false),
+        PassRule(false),
+        Rematch(false),
 
         Shadowsocks(false),
         ShadowsocksR(false),
@@ -40,8 +42,12 @@ data class Proxy(
         Sudoku(false),
         Masque(false),
         TrustTunnel(false),
+        Naive(false),
+        ShadowQuic(false),
         OpenVPN(false),
         Tailscale(false),
+        ZeroTier(false),
+        EasyTier(false),
         GostRelay(false),
 
 
