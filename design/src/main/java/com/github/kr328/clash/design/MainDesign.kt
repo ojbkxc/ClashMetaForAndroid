@@ -2,12 +2,12 @@ package com.github.kr328.clash.design
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.drawable.GradientDrawable
 import android.view.View
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.core.util.trafficCompactDownload
 import com.github.kr328.clash.core.util.trafficCompactUpload
 import com.github.kr328.clash.design.databinding.DesignMainBinding
+import com.github.kr328.clash.design.model.HomeConnectionState
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.util.root
@@ -28,16 +28,27 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private val binding = DesignMainBinding
         .inflate(context.layoutInflater, context.root, false)
 
-    private var heroAction = Request.ToggleStatus
+    private data class ProfileSummary(
+        val name: String?,
+        val plan: String?,
+        val expiry: String?,
+        val expiryColor: Int?,
+    )
+
+    private var heroAction: Request? = null
+    private var lastHero: Pair<HomeConnectionState, ProfileSummary?>? = null
+    private var loaded = false
+    private var running = false
+    private var loggedIn = false
+    private var hasActiveProfile = false
+    private var syncing = false
+    private var targetRunning: Boolean? = null
+    private var summary: ProfileSummary? = null
     private var lastTraffic: Long? = null
 
     private val colorPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorPrimary)
-    private val colorCardBg = context.resolveThemedColor(R.attr.colorCardBackground)
-    private val colorCardStroke = context.resolveThemedColor(R.attr.colorCardStroke)
     private val colorTextPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val colorTextSecondary = context.resolveThemedColor(R.attr.colorTextSecondary)
-    private val colorButtonBg = context.resolveThemedColor(R.attr.colorPrimaryButtonBg)
-    private val colorButtonText = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
     private val colorSuccess = context.getColorCompat(R.color.color_success)
     private val colorWarning = context.getColorCompat(R.color.color_warning)
     private val colorError = context.getColorCompat(R.color.color_error)
@@ -65,17 +76,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
     }
 
-    suspend fun setClashRunning(running: Boolean) {
-        withContext(Dispatchers.Main) {
-            binding.clashRunning = running
-            if (!running) {
-                lastTraffic = null
-                binding.trafficUpload.text = ""
-                binding.trafficDownload.text = ""
-            }
-        }
-    }
-
     suspend fun setHeroState(
         running: Boolean,
         loggedIn: Boolean,
@@ -84,112 +84,116 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         planName: String?,
         expiryText: String?,
         expiryColor: Int?,
+        connectionSettled: Boolean,
     ) {
         withContext(Dispatchers.Main) {
+            loaded = true
+            this@MainDesign.running = running
+            this@MainDesign.loggedIn = loggedIn
+            this@MainDesign.hasActiveProfile = hasActiveProfile
+            if (connectionSettled) targetRunning = null
+            summary = ProfileSummary(profileName, planName, expiryText, expiryColor)
             binding.clashRunning = running
-            heroAction = when {
-                running || hasActiveProfile -> Request.ToggleStatus
-                loggedIn -> Request.SyncSubscription
-                else -> Request.OpenV2BoardLogin
+            binding.hasActiveProfile = hasActiveProfile
+            binding.homeLoaded = true
+            if (!running && lastTraffic != null) {
+                lastTraffic = null
+                binding.trafficUpload.text = ""
+                binding.trafficDownload.text = ""
             }
+            renderHero()
+        }
+    }
 
-            val dp1 = context.resources.displayMetrics.density
-            val pillRadius = 999f * dp1
+    suspend fun setSubscriptionSyncing(syncing: Boolean) {
+        withContext(Dispatchers.Main) {
+            this@MainDesign.syncing = syncing
+            binding.syncingSubscription = syncing
+            renderHero()
+        }
+    }
 
-            when {
-                running -> {
-                    binding.cardStatus.setCardBackgroundColor(colorCardBg)
-                    binding.cardStatus.strokeWidth = dp1.toInt().coerceAtLeast(1)
-                    binding.cardStatus.strokeColor = colorCardStroke
-                    binding.statusIcon.setImageResource(R.drawable.ic_outline_flash)
-                    binding.statusIcon.imageTintList = ColorStateList.valueOf(colorSuccess)
-                    binding.statusTitle.text = context.getString(R.string.home_connected)
-                    binding.statusTitle.setTextColor(colorTextPrimary)
+    suspend fun setConnectionTarget(targetRunning: Boolean?) {
+        withContext(Dispatchers.Main) {
+            this@MainDesign.targetRunning = targetRunning
+            renderHero()
+        }
+    }
 
-                    val sub = listOfNotNull(
-                        planName?.takeIf { it.isNotBlank() },
-                        profileName?.takeIf { it.isNotBlank() },
-                    ).firstOrNull() ?: context.getString(R.string.home_tap_to_disconnect)
-                    binding.statusSubtitle.text = sub
-                    binding.statusSubtitle.setTextColor(colorTextSecondary)
+    private fun renderHero() {
+        val state = HomeConnectionState.resolve(
+            loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning
+        )
+        val profile = summary
+        val presentation = state to profile
+        if (presentation == lastHero) return
+        lastHero = presentation
 
-                    binding.statusActionPill.text = context.getString(R.string.home_disconnect_cta)
-                    binding.statusActionPill.setTextColor(colorButtonText)
-                    binding.statusActionPill.background = GradientDrawable().apply {
-                        cornerRadius = pillRadius
-                        setColor(colorButtonBg)
-                    }
+        heroAction = when (state) {
+            HomeConnectionState.SignIn -> Request.OpenV2BoardLogin
+            HomeConnectionState.GetRoutes -> Request.SyncSubscription
+            HomeConnectionState.Ready, HomeConnectionState.Connected -> Request.ToggleStatus
+            else -> null
+        }
 
-                    if (!expiryText.isNullOrBlank()) {
-                        binding.statusExpiry.text = expiryText
-                        binding.statusExpiry.setTextColor(expiryColor ?: colorTextSecondary)
-                        binding.statusExpiry.visibility = View.VISIBLE
-                    } else {
-                        binding.statusExpiry.text = ""
-                        binding.statusExpiry.setTextColor(colorTextSecondary)
-                        binding.statusExpiry.visibility = View.GONE
-                    }
-                }
-                heroAction != Request.ToggleStatus -> {
-                    binding.cardStatus.setCardBackgroundColor(colorCardBg)
-                    binding.cardStatus.strokeWidth = dp1.toInt().coerceAtLeast(1)
-                    binding.cardStatus.strokeColor = colorCardStroke
-                    binding.statusIcon.setImageResource(R.drawable.ic_baseline_person)
-                    binding.statusIcon.imageTintList = ColorStateList.valueOf(colorTextPrimary)
-                    binding.statusTitle.text = context.getString(
-                        if (loggedIn) R.string.home_routes_title else R.string.home_onboarding_title
-                    )
-                    binding.statusTitle.setTextColor(colorTextPrimary)
-                    binding.statusSubtitle.text = context.getString(
-                        if (loggedIn) R.string.home_routes_hint else R.string.home_onboarding_subtitle
-                    )
-                    binding.statusSubtitle.setTextColor(colorTextSecondary)
+        val title = when (state) {
+            HomeConnectionState.Loading -> R.string.home_loading
+            HomeConnectionState.SignIn -> R.string.home_onboarding_title
+            HomeConnectionState.GetRoutes -> R.string.home_routes_title
+            HomeConnectionState.Syncing -> R.string.home_syncing_routes
+            HomeConnectionState.Ready -> R.string.home_tap_to_connect
+            HomeConnectionState.Connecting -> R.string.home_connecting
+            HomeConnectionState.Connected -> R.string.home_connected
+            HomeConnectionState.Disconnecting -> R.string.home_disconnecting
+        }
 
-                    binding.statusActionPill.text = context.getString(
-                        if (loggedIn) R.string.home_routes_cta else R.string.home_onboarding_cta
-                    )
-                    binding.statusActionPill.setTextColor(colorButtonText)
-                    binding.statusActionPill.background = GradientDrawable().apply {
-                        cornerRadius = pillRadius
-                        setColor(colorButtonBg)
-                    }
+        val profileLabel = profile?.plan?.takeIf(String::isNotBlank)
+            ?: profile?.name?.takeIf(String::isNotBlank)
+        val subtitle = when (state) {
+            HomeConnectionState.SignIn -> context.getString(R.string.home_onboarding_subtitle)
+            HomeConnectionState.GetRoutes, HomeConnectionState.Syncing -> context.getString(R.string.home_routes_hint)
+            HomeConnectionState.Ready -> listOfNotNull(
+                profileLabel ?: context.getString(R.string.home_disconnected),
+                profile?.expiry?.takeIf(String::isNotBlank),
+            ).joinToString(" · ")
+            HomeConnectionState.Connected -> profileLabel ?: context.getString(R.string.home_tap_to_disconnect)
+            else -> profileLabel.orEmpty()
+        }
 
-                    binding.statusExpiry.visibility = View.GONE
-                    binding.statusExpiry.setTextColor(colorTextSecondary)
-                }
-                else -> {
-                    binding.cardStatus.setCardBackgroundColor(colorCardBg)
-                    binding.cardStatus.strokeWidth = dp1.toInt().coerceAtLeast(1)
-                    binding.cardStatus.strokeColor = colorCardStroke
-                    binding.statusIcon.setImageResource(R.drawable.ic_baseline_play_arrow)
-                    binding.statusIcon.imageTintList = ColorStateList.valueOf(colorTextPrimary)
-                    binding.statusTitle.text = context.getString(R.string.home_tap_to_connect)
-                    binding.statusTitle.setTextColor(colorTextPrimary)
+        val cta = when (state) {
+            HomeConnectionState.SignIn -> R.string.home_onboarding_cta
+            HomeConnectionState.GetRoutes -> R.string.home_routes_cta
+            HomeConnectionState.Ready -> R.string.home_connect_cta
+            HomeConnectionState.Connected -> R.string.home_disconnect_cta
+            else -> null
+        }
+        val icon = when (state) {
+            HomeConnectionState.SignIn -> R.drawable.ic_baseline_person
+            HomeConnectionState.GetRoutes, HomeConnectionState.Syncing,
+            HomeConnectionState.Loading -> R.drawable.ic_baseline_sync
+            HomeConnectionState.Connected, HomeConnectionState.Disconnecting -> R.drawable.ic_outline_flash
+            else -> R.drawable.ic_baseline_play_arrow
+        }
 
-                    val sub = buildString {
-                        val label = planName?.takeIf { it.isNotBlank() }
-                            ?: profileName?.takeIf { it.isNotBlank() }
-                            ?: context.getString(R.string.home_disconnected)
-                        append(label)
-                        if (!expiryText.isNullOrBlank()) {
-                            append(" · ")
-                            append(expiryText)
-                        }
-                    }
-                    binding.statusSubtitle.text = sub
-                    binding.statusSubtitle.setTextColor(expiryColor ?: colorTextSecondary)
+        val expiry = profile?.expiry?.takeIf { running && it.isNotBlank() }
 
-                    binding.statusActionPill.text = context.getString(R.string.home_connect_cta)
-                    binding.statusActionPill.setTextColor(colorButtonText)
-                    binding.statusActionPill.background = GradientDrawable().apply {
-                        cornerRadius = pillRadius
-                        setColor(colorButtonBg)
-                    }
-
-                    binding.statusExpiry.visibility = View.GONE
-                    binding.statusExpiry.setTextColor(colorTextSecondary)
-                }
-            }
+        with(binding) {
+            cardStatus.isClickable = heroAction != null
+            cardStatus.isFocusable = heroAction != null
+            statusIcon.setImageResource(icon)
+            statusIcon.imageTintList = ColorStateList.valueOf(if (running) colorSuccess else colorTextPrimary)
+            statusTitle.setText(title)
+            statusSubtitle.text = subtitle
+            statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
+            statusSubtitle.setTextColor(
+                if (state == HomeConnectionState.Ready) profile?.expiryColor ?: colorTextSecondary
+                else colorTextSecondary
+            )
+            statusActionPill.visibility = if (cta == null) View.GONE else View.VISIBLE
+            if (cta != null) statusActionPill.setText(cta)
+            statusExpiry.text = expiry.orEmpty()
+            statusExpiry.setTextColor(profile?.expiryColor ?: colorTextSecondary)
+            statusExpiry.visibility = if (expiry == null) View.GONE else View.VISIBLE
         }
     }
 
@@ -245,7 +249,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     }
 
     fun onHeroClicked() {
-        request(heroAction)
+        val action = heroAction ?: return
+        // Suppress a second tap before the activity's first request is handled.
+        if (action == Request.ToggleStatus) heroAction = null
+        request(action)
     }
 
     fun request(request: Request) {
@@ -258,5 +265,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     init {
         binding.self = this
+        binding.executePendingBindings()
+        renderHero()
     }
 }

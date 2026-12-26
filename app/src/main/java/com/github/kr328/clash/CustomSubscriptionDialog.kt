@@ -245,8 +245,12 @@ object CustomSubscriptionDialog {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     withProfile {
-                        val existing = queryAll().firstOrNull {
-                            it.imported && it.type == Profile.Type.Url && it.source.trim() == url
+                        val existing = SubscriptionPolicy.matchProfile(
+                            queryAll().filter { it.type == Profile.Type.Url }, "", url,
+                            { it.uuid.toString() }, { it.source }, { it.pending }
+                        )
+                        check(existing?.pending != true) {
+                            activity.getString(DesignR.string.profile_review_draft)
                         }
                         if (existing != null) {
                             setActive(existing)
@@ -261,10 +265,19 @@ object CustomSubscriptionDialog {
                             }
                         } catch (e: Exception) {
                             // Only release the draft. A completed import can outlive its activity.
-                            withContext(NonCancellable) { runCatching { release(uuid) } }
+                            withContext(NonCancellable) {
+                                runCatching {
+                                    val draft = queryByUUID(uuid)
+                                    if (draft != null && !draft.imported && draft.pending &&
+                                        draft.name == name && draft.source == url && draft.interval == intervalMs
+                                    ) release(uuid)
+                                }
+                            }
                             throw e
                         }
-                        val created = checkNotNull(queryByUUID(uuid)?.takeIf { it.imported })
+                        val created = checkNotNull(queryByUUID(uuid)?.takeIf {
+                            it.imported && !it.pending && it.source == url
+                        })
                         setActive(created)
                         false to created.name
                     }

@@ -74,7 +74,7 @@
                                 android:layout_gravity="center"
                                 android:background="?attr/selectableItemBackgroundBorderless"
                                 android:clickable="true"
-                                android:contentDescription="@string/delay_test"
+                                android:contentDescription="@string/route_test_node_latency"
                                 android:focusable="true"
                                 android:onClick="@{() -> self.requestUrlTesting()}"
                                 android:padding="12dp"
@@ -143,13 +143,13 @@
 
                     <ImageView
                         android:id="@+id/search_clear"
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
                         android:contentDescription="@string/clear"
                         android:focusable="true"
-                        android:padding="3dp"
+                        android:padding="14dp"
                         android:src="@drawable/ic_baseline_close" />
                 </LinearLayout>
 
@@ -201,15 +201,6 @@
                     android:layout_height="match_parent"
                     android:orientation="horizontal" />
 
-                <TextView
-                    android:id="@+id/empty_view"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:text="@string/proxy_empty_tips"
-                    android:textAppearance="@style/TextAppearance.MaterialComponents.Headline6"
-                    android:visibility="gone" />
-
                 <LinearLayout
                     android:id="@+id/filter_empty_view"
                     android:layout_width="wrap_content"
@@ -221,10 +212,11 @@
                     android:visibility="gone">
 
                     <TextView
+                        android:id="@+id/route_list_message"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:accessibilityLiveRegion="polite"
                         android:gravity="center"
-                        android:text="@string/proxy_filter_empty"
                         android:textColor="?attr/colorTextSecondary"
                         android:textSize="14sp" />
 
@@ -233,6 +225,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
+                        android:minHeight="48dp"
+                        android:gravity="center"
                         android:background="@drawable/bg_chip_selected"
                         android:clickable="true"
                         android:focusable="true"

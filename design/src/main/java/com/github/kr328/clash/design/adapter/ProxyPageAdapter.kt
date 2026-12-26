@@ -7,6 +7,7 @@ import com.github.kr328.clash.design.component.ProxyPageFactory
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.component.ProxyViewState
 import com.github.kr328.clash.design.model.ProxyPageState
+import com.github.kr328.clash.design.model.RouteRegionFilter
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.ui.Surface
 import com.github.kr328.clash.design.util.*
@@ -55,12 +56,12 @@ class ProxyPageAdapter(
     suspend fun filter(position: Int, pattern: String, query: String): Int? {
         val source = snapshots[position] ?: return null
         val version = ++filterVersions[position]
-        val regions = pattern.split('|').filter { it.isNotBlank() }
-        val result = if (regions.isEmpty() && query.isEmpty()) source else withContext(Dispatchers.Default) {
+        val regions = RouteRegionFilter(pattern)
+        val result = if (pattern.isEmpty() && query.isEmpty()) source else withContext(Dispatchers.Default) {
             source.filterIndexed { index, state ->
                 if (index % 64 == 0) ensureActive()
                 val proxy = state.proxy
-                (regions.isEmpty() || regions.any { proxy.name.contains(it, ignoreCase = true) }) &&
+                regions.matches(proxy.name) &&
                     (query.isEmpty() || proxy.name.contains(query, ignoreCase = true) ||
                         proxy.title.contains(query, ignoreCase = true) ||
                         proxy.subtitle.contains(query, ignoreCase = true))
@@ -82,6 +83,11 @@ class ProxyPageAdapter(
     }
 
     fun itemCountAt(position: Int): Int = counts.getOrNull(position) ?: 0
+
+    fun sourceCountAt(position: Int): Int = snapshots.getOrNull(position)?.size ?: -1
+
+    fun hasSelectionAt(position: Int): Boolean =
+        snapshots.getOrNull(position)?.any { it.isSelected } == true
 
     fun scrollToSelected(position: Int): Boolean {
         val targetIndex = adapters.getOrNull(position)

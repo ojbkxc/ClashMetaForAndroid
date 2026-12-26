@@ -14,6 +14,15 @@
         <variable
             name="hasFlowInfo"
             type="boolean" />
+        <variable
+            name="homeLoaded"
+            type="boolean" />
+        <variable
+            name="hasActiveProfile"
+            type="boolean" />
+        <variable
+            name="syncingSubscription"
+            type="boolean" />
 
         <import type="android.view.View" />
         <import type="com.github.kr328.clash.design.MainDesign.Request" />
@@ -142,8 +151,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginVertical="@dimen/main_card_margin_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
+                    android:clickable="false"
+                    android:focusable="false"
                     android:foreground="?attr/selectableItemBackground"
                     android:onClick="@{() -> self.onHeroClicked()}"
                     app:cardBackgroundColor="?attr/colorCardBackground"
@@ -182,7 +191,8 @@
                                     android:id="@+id/status_title"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="@string/home_tap_to_connect"
+                                    android:accessibilityLiveRegion="polite"
+                                    android:text="@string/home_loading"
                                     android:textColor="?attr/colorOnSurface"
                                     android:textSize="20sp"
                                     android:textStyle="bold" />
@@ -202,11 +212,16 @@
                                 android:id="@+id/status_action_pill"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:background="@drawable/bg_home_action_pill"
+                                android:gravity="center"
+                                android:maxWidth="120dp"
                                 android:paddingHorizontal="14dp"
                                 android:paddingVertical="7dp"
                                 android:text="@string/home_connect_cta"
+                                android:textColor="?attr/colorPrimaryButtonText"
                                 android:textSize="13sp"
-                                android:textStyle="bold" />
+                                android:textStyle="bold"
+                                android:visibility="gone" />
                         </LinearLayout>
 
                         <!-- Live traffic row (shown only when connected) -->
@@ -377,7 +392,7 @@
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="3dp"
                                     android:ellipsize="end"
-                                    android:maxLines="1"
+                                    android:maxLines="2"
                                     android:text="@string/home_no_subscription_hint"
                                     android:textColor="?attr/colorTextSecondary"
                                     android:textSize="13sp" />
@@ -385,11 +400,13 @@
 
                             <FrameLayout
                                 android:id="@+id/btn_quick_sync"
-                                android:layout_width="36dp"
-                                android:layout_height="36dp"
+                                android:layout_width="48dp"
+                                android:layout_height="48dp"
+                                android:alpha="@{syncingSubscription ? 0.45f : 1f}"
                                 android:background="?attr/selectableItemBackgroundBorderless"
                                 android:clickable="true"
-                                android:contentDescription="@string/home_sync_now"
+                                android:contentDescription="@{syncingSubscription ? @string/home_syncing_routes : @string/home_sync_now}"
+                                android:enabled="@{!syncingSubscription}"
                                 android:focusable="true"
                                 android:onClick="@{() -> self.request(Request.SyncSubscription)}"
                                 android:visibility="@{isLoggedIn ? View.VISIBLE : View.GONE}">
@@ -404,13 +421,14 @@
 
                             <FrameLayout
                                 android:id="@+id/btn_add_subscription"
-                                android:layout_width="36dp"
-                                android:layout_height="36dp"
+                                android:layout_width="48dp"
+                                android:layout_height="48dp"
                                 android:background="?attr/selectableItemBackgroundBorderless"
                                 android:clickable="true"
-                                android:contentDescription="@string/custom_subscription_title"
+                                android:contentDescription="@string/home_import_link"
                                 android:focusable="true"
-                                android:onClick="@{() -> self.request(Request.AddSubscription)}">
+                                android:onClick="@{() -> self.request(Request.AddSubscription)}"
+                                android:visibility="@{hasActiveProfile ? View.VISIBLE : View.GONE}">
 
                                 <ImageView
                                     android:layout_width="22dp"
@@ -420,6 +438,26 @@
                                     android:src="@drawable/ic_baseline_add" />
                             </FrameLayout>
                         </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/btn_import_subscription"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:background="@drawable/bg_pill_subtle"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:gravity="center"
+                            android:minHeight="48dp"
+                            android:onClick="@{() -> self.request(Request.AddSubscription)}"
+                            android:paddingHorizontal="14dp"
+                            android:paddingVertical="8dp"
+                            android:text="@string/home_import_link"
+                            android:textColor="?attr/colorOnSurface"
+                            android:textSize="14sp"
+                            android:textStyle="bold"
+                            android:visibility="@{homeLoaded &amp;&amp; !hasActiveProfile ? View.VISIBLE : View.GONE}" />
 
                         <LinearLayout
                             android:layout_width="match_parent"

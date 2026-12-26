@@ -33,7 +33,8 @@ internal object UpdateChecker {
     private val installLock = Mutex()
     private var cached: ReleasePolicy.Release? = null
     private var lastCheck = 0L
-    private val SHA256_HEX_REGEX = Regex("""\b([a-fA-F0-9]{64})\b""")
+    private const val MAX_CHECKSUM_BYTES = 4096L
+    private const val MAX_APK_BYTES = 256L * 1024 * 1024
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -140,11 +141,9 @@ internal object UpdateChecker {
         val needUpdate = release.isNewerThan(currentVersion, BuildConfig.VERSION_CODE)
         val message = if (needUpdate) {
             context.getString(
-                DesignR.string.update_dialog_message,
-                currentVersion,
-                "",
-                release.tag,
-                context.getString(DesignR.string.home_required_update),
+                DesignR.string.update_required_versions,
+                "$currentVersion (${BuildConfig.VERSION_CODE})",
+                release.code?.let { "${release.tag} ($it)" } ?: release.tag,
             )
         } else {
             context.getString(DesignR.string.already_latest_version, currentVersion)
@@ -171,22 +170,26 @@ internal object UpdateChecker {
             .setNegativeButton(DesignR.string.home_exit_update) { _, _ -> context.finishAffinity() }
             .show()
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-            downloadVerifyAndInstall(context, release)
+            downloadVerifyAndInstall(context, release) { dialog.dismiss() }
         }
     }
 
-    private fun downloadVerifyAndInstall(activity: AppCompatActivity, release: ReleasePolicy.Release) {
+    private fun downloadVerifyAndInstall(
+        activity: AppCompatActivity, release: ReleasePolicy.Release, dismissGate: () -> Unit,
+    ) {
         activity.lifecycleScope.launch {
             if (!installLock.tryLock()) return@launch
             try {
-                installUpdate(activity, release)
+                installUpdate(activity, release, dismissGate)
             } finally {
                 installLock.unlock()
             }
         }
     }
 
-    private suspend fun installUpdate(activity: AppCompatActivity, release: ReleasePolicy.Release) {
+    private suspend fun installUpdate(
+        activity: AppCompatActivity, release: ReleasePolicy.Release, dismissGate: () -> Unit,
+    ) {
         val progressDialog = withContext(Dispatchers.Main) {
             if (activity.isFinishing || activity.isDestroyed) return@withContext null
             MaterialAlertDialogBuilder(activity)
@@ -198,8 +201,8 @@ internal object UpdateChecker {
 
         val verifyResult = withContext(Dispatchers.IO) {
             runCatching {
-                val expectedHash = fetchExpectedSha256(release.url + ".sha256")
-                    ?: throw IllegalStateException("Invalid SHA-256 checksum file")
+                val expectedHash = fetchExpectedSha256(release)
+                    ?: throw SecurityException("Invalid or unavailable SHA-256 sidecar")
 
                 val updatesDir = File(activity.cacheDir, "updates").apply {
                     if (exists()) {
@@ -225,9 +228,7 @@ internal object UpdateChecker {
                 val candidate = activity.packageManager.getPackageArchiveInfo(apkFile.path, PackageManager.GET_SIGNATURES)
                 @Suppress("DEPRECATION")
                 if (candidate == null || candidate.packageName != installed.packageName ||
-                    candidate.versionCodeCompat <= installed.versionCodeCompat ||
-                    (release.code != null && candidate.versionCodeCompat != release.code.toLong()) ||
-                    ReleasePolicy.compare(candidate.versionName.orEmpty(), release.tag) != 0 ||
+                    !release.matchesArchive(candidate.versionName, candidate.versionCodeCompat, installed.versionCodeCompat) ||
                     candidate.signatures.isNullOrEmpty() ||
                     !candidate.signatures.contentEquals(installed.signatures)
                 ) {
@@ -259,26 +260,32 @@ internal object UpdateChecker {
                     activity.startActivity(installIntent)
                 } catch (e: Exception) {
                     Log.w("UpdateChecker install error: ${e.message}")
-                    MaterialAlertDialogBuilder(activity)
-                        .setTitle(DesignR.string.check_update)
-                        .setMessage(activity.getString(DesignR.string.update_download_failed, e.message ?: "unknown"))
-                        .setPositiveButton(DesignR.string.btn_ok, null)
-                        .show()
+                    showRecovery(activity, release, DesignR.string.update_installer_unavailable, dismissGate)
                 }
             } else {
                 val err = verifyResult.exceptionOrNull()
-                val msg = if (err is SecurityException) {
-                    activity.getString(DesignR.string.update_checksum_mismatch)
-                } else {
-                    activity.getString(DesignR.string.update_download_failed, err?.message ?: "unknown")
-                }
-                MaterialAlertDialogBuilder(activity)
-                    .setTitle(DesignR.string.check_update)
-                    .setMessage(msg)
-                    .setPositiveButton(DesignR.string.btn_ok, null)
-                    .show()
+                Log.w("Update package unavailable: ${err?.javaClass?.simpleName}")
+                showRecovery(
+                    activity, release,
+                    if (err is SecurityException) DesignR.string.update_unverified
+                    else DesignR.string.update_unavailable,
+                    dismissGate,
+                )
             }
         }
+    }
+
+    // Release metadata alone cannot lock a user out when there is no usable installer.
+    // Continuing dismisses only this check, not future ones.
+    private fun showRecovery(
+        activity: AppCompatActivity, release: ReleasePolicy.Release, message: Int, dismissGate: () -> Unit,
+    ) {
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(DesignR.string.check_update)
+            .setMessage(message)
+            .setPositiveButton(DesignR.string.retry) { _, _ -> downloadVerifyAndInstall(activity, release, dismissGate) }
+            .setNegativeButton(DesignR.string.update_continue_current) { _, _ -> dismissGate() }
+            .show()
     }
 
     // Follow only HTTPS redirects to GitHub's release storage.
@@ -297,11 +304,12 @@ internal object UpdateChecker {
         throw IllegalStateException("Too many download redirects")
     }
 
-    private fun fetchExpectedSha256(url: String): String? {
-        return openAsset(url).use { response ->
-            if (!response.isSuccessful) return null
-            val text = response.peekBody(4096L).string()
-            SHA256_HEX_REGEX.find(text)?.groupValues?.get(1)?.lowercase()
+    private fun fetchExpectedSha256(release: ReleasePolicy.Release): String? {
+        return openAsset(release.url + ".sha256").use { response ->
+            if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
+            val body = response.peekBody(MAX_CHECKSUM_BYTES + 1)
+            if (body.contentLength() > MAX_CHECKSUM_BYTES) return null
+            ReleasePolicy.checksumFor(body.string(), release.name)
         }
     }
 
@@ -312,17 +320,23 @@ internal object UpdateChecker {
                 throw IllegalStateException("HTTP ${response.code}")
             }
             val body = response.body ?: throw IllegalStateException("Empty body")
+            val size = body.contentLength()
+            if (size == 0L || size > MAX_APK_BYTES) throw SecurityException("Invalid APK size")
+            var total = 0L
             body.byteStream().use { input ->
                 target.outputStream().use { output ->
                     val buffer = ByteArray(16 * 1024)
                     while (true) {
                         val read = input.read(buffer)
                         if (read <= 0) break
+                        total += read
+                        if (total > MAX_APK_BYTES) throw SecurityException("APK size limit exceeded")
                         digest.update(buffer, 0, read)
                         output.write(buffer, 0, read)
                     }
                 }
             }
+            if (total == 0L || (size >= 0 && size != total)) throw java.io.IOException("Incomplete APK")
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }

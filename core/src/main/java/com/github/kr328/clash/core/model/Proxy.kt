@@ -13,6 +13,9 @@ data class Proxy(
     val type: String,
     val delay: Int,
     var isGroup: Boolean,
+    // Direct endpoint transport RTT; UInt16 max means not measured/unsupported.
+    val nodeDelay: Int = 0xffff,
+    val nodeDelayKind: String = "",
 ) : Parcelable {
 
     override fun writeToParcel(parcel: Parcel, flags: Int) {

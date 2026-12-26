@@ -5,7 +5,9 @@ import android.content.res.ColorStateList
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -19,6 +21,7 @@ import com.github.kr328.clash.design.component.ProxyMenu
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.databinding.DesignProxyBinding
 import com.github.kr328.clash.design.model.ProxyState
+import com.github.kr328.clash.design.model.RouteListHint
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.layoutInflater
@@ -76,6 +79,8 @@ class ProxyDesign(
         get() = binding.pagesView.adapter as? ProxyPageAdapter
             ?: throw IllegalStateException("ViewPager2 adapter not initialized")
 
+    private val retryingLoads = BooleanArray(groupNames.size)
+    private val failedLoads = BooleanArray(groupNames.size)
     private var horizontalScrolling = false
     private val verticalBottomScrolled: Boolean
         get() = adapter.states.getOrNull(binding.pagesView.currentItem)?.bottom ?: false
@@ -97,8 +102,16 @@ class ProxyDesign(
         parent: ProxyState,
         links: Map<String, ProxyState>
     ) {
+        retryingLoads[position] = false
+        failedLoads[position] = false
         adapter.updateAdapter(position, proxies, selectable, parent, links)
         filterGroup(position)
+    }
+
+    fun groupLoadFailed(position: Int) {
+        retryingLoads[position] = false
+        failedLoads[position] = true
+        if (position == binding.pagesView.currentItem) updateListHint(position)
     }
 
     fun finishUrlTest(position: Int) {
@@ -118,8 +131,8 @@ class ProxyDesign(
     private suspend fun filterGroup(position: Int) {
         val query = searchQuery
         val pattern = uiStore.proxyRegionFilter
-        val count = adapter.filter(position, pattern, query) ?: return
-        if (position == binding.pagesView.currentItem) updateFilterEmptyState(count)
+        adapter.filter(position, pattern, query) ?: return
+        if (position == binding.pagesView.currentItem) updateListHint(position)
     }
 
     suspend fun requestRedrawVisible() {
@@ -168,20 +181,44 @@ class ProxyDesign(
             }
         })
 
+        binding.searchInput.setOnEditorActionListener { view, actionId, _ ->
+            if (actionId != EditorInfo.IME_ACTION_SEARCH) false else {
+                val keyboard = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                keyboard?.hideSoftInputFromWindow(view.windowToken, 0)
+                true
+            }
+        }
+
         binding.filterResetButton.setOnClickListener {
-            binding.searchInput.removeCallbacks(refreshSearch)
-            searchQuery = ""
-            binding.searchInput.setText("")
-            hideSearchBar()
-            uiStore.proxyRegionFilter = ""
-            updateRegionChipStyles()
-            requests.trySend(Request.Filter)
+            if (groupNames.isEmpty()) {
+                if (overrideMode != TunnelState.Mode.Direct && uiStore.proxyExcludeNotSelectable) {
+                    uiStore.proxyExcludeNotSelectable = false
+                    requests.trySend(Request.ReLaunch)
+                }
+            } else {
+                val position = binding.pagesView.currentItem
+                when (hintFor(position)) {
+                    RouteListHint.NoMatches -> clearRouteFilters()
+                    RouteListHint.Failed, RouteListHint.EmptyGroup -> {
+                        retryingLoads[position] = true
+                        failedLoads[position] = false
+                        requests.trySend(Request.Reload(position))
+                        updateListHint(position)
+                    }
+                    else -> Unit
+                }
+            }
         }
 
         buildRegionChips()
 
         if (groupNames.isEmpty()) {
-            binding.emptyView.visibility = View.VISIBLE
+            when {
+                overrideMode == TunnelState.Mode.Direct -> showListHint(R.string.route_direct_mode_empty)
+                uiStore.proxyExcludeNotSelectable ->
+                    showListHint(R.string.route_groups_hidden, R.string.route_show_all_groups)
+                else -> showListHint(R.string.route_no_groups)
+            }
             binding.searchView.visibility = View.GONE
             binding.urlTestView.visibility = View.GONE
             binding.tabLayoutView.visibility = View.GONE
@@ -218,11 +255,12 @@ class ProxyDesign(
 
                     override fun onPageSelected(position: Int) {
                         uiStore.proxyLastGroup = groupNames[position]
-                        updateUrlTestButtonStatus()
-                        updateFilterEmptyState(this@ProxyDesign.adapter.itemCountAt(position))
+                        updateListHint(position)
                     }
                 })
             }
+
+            updateListHint(binding.pagesView.currentItem)
 
             TabLayoutMediator(binding.tabLayoutView, binding.pagesView) { tab, index ->
                 tab.text = groupNames[index]
@@ -251,6 +289,8 @@ class ProxyDesign(
                 text = context.getString(preset.labelResId)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setPadding(padH, padV, padH, padV)
+                minimumHeight = (48f * density).toInt()
+                gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
                 layoutParams = LinearLayout.LayoutParams(
@@ -307,11 +347,37 @@ class ProxyDesign(
         imm?.hideSoftInputFromWindow(binding.searchInput.windowToken, 0)
     }
 
-    private fun updateFilterEmptyState(visibleCount: Int) {
-        val hasFilter = uiStore.proxyRegionFilter.isNotEmpty() || searchQuery.isNotBlank()
-        val showFilterEmpty = groupNames.isNotEmpty() && visibleCount == 0 && hasFilter
-        binding.filterEmptyView.visibility = if (showFilterEmpty) View.VISIBLE else View.GONE
-        binding.pagesView.visibility = if (showFilterEmpty) View.INVISIBLE else View.VISIBLE
+    private fun clearRouteFilters() {
+        binding.searchInput.removeCallbacks(refreshSearch)
+        searchQuery = ""
+        hideSearchBar()
+        uiStore.proxyRegionFilter = ""
+        updateRegionChipStyles()
+        requests.trySend(Request.Filter)
+    }
+
+    private fun hintFor(position: Int) = if (retryingLoads[position]) RouteListHint.Loading else RouteListHint.from(
+        adapter.sourceCountAt(position), adapter.itemCountAt(position), failedLoads[position],
+        uiStore.proxyRegionFilter.isNotEmpty() || searchQuery.isNotEmpty()
+    )
+
+    private fun updateListHint(position: Int) {
+        when (hintFor(position)) {
+            RouteListHint.Loading -> showListHint(R.string.loading)
+            RouteListHint.Failed -> showListHint(R.string.route_load_failed, R.string.retry)
+            RouteListHint.EmptyGroup -> showListHint(R.string.route_group_empty, R.string.retry)
+            RouteListHint.NoMatches -> showListHint(R.string.proxy_filter_empty, R.string.proxy_clear_filter)
+            RouteListHint.None -> showListHint(null)
+        }
+        updateUrlTestButtonStatus()
+    }
+
+    // Overlay just the message/action: the pager underneath must still accept swipes.
+    private fun showListHint(message: Int?, action: Int? = null) {
+        binding.filterEmptyView.visibility = if (message == null) View.GONE else View.VISIBLE
+        if (message != null) binding.routeListMessage.setText(message)
+        binding.filterResetButton.visibility = if (action == null) View.GONE else View.VISIBLE
+        if (action != null) binding.filterResetButton.setText(action)
     }
 
     fun requestUrlTesting() {
@@ -322,11 +388,17 @@ class ProxyDesign(
     }
 
     fun requestLocateCurrent() {
-        adapter.scrollToSelected(binding.pagesView.currentItem)
+        val position = binding.pagesView.currentItem
+        if (!adapter.scrollToSelected(position)) {
+            val hasFilter = searchQuery.isNotEmpty() || uiStore.proxyRegionFilter.isNotEmpty()
+            val message = if (hasFilter && adapter.hasSelectionAt(position))
+                R.string.route_locate_filtered else R.string.route_locate_unavailable
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun updateUrlTestButtonStatus() {
-        if (verticalBottomScrolled || horizontalScrolling || urlTesting) {
+        if (verticalBottomScrolled || horizontalScrolling || urlTesting || adapter.itemCountAt(binding.pagesView.currentItem) <= 0) {
             binding.locateFloatView.hide()
         } else {
             binding.locateFloatView.show()

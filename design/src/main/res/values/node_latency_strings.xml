@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="node_tcp_latency_ms">Node TCP latency: %1$d ms</string>
+    <string name="node_quic_latency_ms">Node QUIC latency: %1$d ms</string>
+    <string name="node_latency_unknown">Direct node latency not measured or unavailable</string>
+</resources>

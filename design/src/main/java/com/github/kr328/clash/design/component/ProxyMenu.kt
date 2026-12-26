@@ -3,6 +3,7 @@ package com.github.kr328.clash.design.component
 import android.content.Context
 import android.view.MenuItem
 import android.view.View
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
 import com.github.kr328.clash.core.model.ProxySort
 import com.github.kr328.clash.core.model.TunnelState
@@ -12,7 +13,7 @@ import com.github.kr328.clash.design.store.UiStore
 import kotlinx.coroutines.channels.Channel
 
 class ProxyMenu(
-    context: Context,
+    private val context: Context,
     menuView: View,
     mode: TunnelState.Mode?,
     private val uiStore: UiStore,
@@ -37,6 +38,13 @@ class ProxyMenu(
         item.isChecked = !item.isChecked
 
         when (item.itemId) {
+            R.id.route_latency_help -> {
+                AlertDialog.Builder(context)
+                    .setTitle(R.string.route_latency_help_title)
+                    .setMessage(R.string.route_latency_help_body)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
             R.id.not_selectable -> {
                 uiStore.proxyExcludeNotSelectable = item.isChecked
                 requests.trySend(ProxyDesign.Request.ReLaunch)

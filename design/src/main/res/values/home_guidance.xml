@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_loading">Loading your setup…</string>
+    <string name="home_connecting">Connecting…</string>
+    <string name="home_disconnecting">Disconnecting…</string>
+    <string name="home_import_link">Import a subscription link</string>
+    <string name="home_sync_failed">Couldn’t sync your routes. Check your connection and try again.</string>
+    <string name="home_connection_failed">Couldn’t change the connection. Try again.</string>
+</resources>

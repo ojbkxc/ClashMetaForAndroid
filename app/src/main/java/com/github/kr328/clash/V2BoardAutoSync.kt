@@ -34,12 +34,12 @@ object V2BoardAutoSync {
                     withProfile {
                         checkAccount()
                         val profiles = queryAll().filter { it.type == Profile.Type.Url }
-                        val existing = SubscriptionPolicy.match(
+                        val existing = SubscriptionPolicy.matchProfile(
                             profiles, session.v2boardProfileUuid, subscribeUrl,
-                            { it.uuid.toString() }, { it.source }
+                            { it.uuid.toString() }, { it.source }, { it.pending }
                         )
-                        check(existing == null || !existing.pending || existing.source == subscribeUrl) {
-                            "请先保存或取消订阅管理中未完成的修改"
+                        check(existing?.pending != true) {
+                            context.getString(R.string.profile_review_draft)
                         }
                         val base = session.email.ifBlank { ConfigManager.getAppName() }
                         val name = existing?.name?.takeIf { it.isNotBlank() }

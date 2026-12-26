@@ -7,7 +7,23 @@ internal object ReleasePolicy {
     private val build = Regex("""<!-- android-version-code: ([1-9]\d{0,9}) -->""")
     private val numeric = Regex("""\d+(?:\.\d+)+""")
 
+    private const val CODE_MARKER = "<!-- android-version-code:"
+    private val digest = Regex("""[0-9a-fA-F]{64}""")
+
+    // Accept exactly the sha256sum sidecar produced by our release workflow.
+    fun checksumFor(text: String, apkName: String): String? {
+        val line = text.removeSuffix("\n").removeSuffix("\r")
+        val checksum = line.take(64)
+        if (!digest.matches(checksum)) return null
+        val suffix = line.drop(64)
+        return checksum.lowercase().takeIf { suffix == "  $apkName" || suffix == " *$apkName" }
+    }
+
     data class Release(val tag: String, val code: Int?, val name: String, val url: String) {
+        fun matchesArchive(version: String?, candidateCode: Long, installedCode: Long): Boolean =
+            version == tag.removePrefix("v") && candidateCode > installedCode &&
+                (code == null || candidateCode == code.toLong())
+
         fun isNewerThan(version: String, installedCode: Int): Boolean {
             val order = compare(tag, version)
             return if (code == null) order > 0 else order >= 0 && code > installedCode
@@ -18,8 +34,13 @@ internal object ReleasePolicy {
         if (!stable.matches(tag)) return null
         val name = "cmfa-$tag-alpha-arm64-v8a.apk"
         val url = "https://github.com/$REPOSITORY/releases/download/$tag/$name"
-        if (url !in urls || "$url.sha256" !in urls) return null
-        val code = build.find(notes)?.groupValues?.get(1)?.toIntOrNull()
+        if (urls.count { it == url } != 1 || urls.count { it == "$url.sha256" } != 1) return null
+        // A markerless historical release may upgrade by tag. An invalid or conflicting
+        // marker is not a historical release and must never trigger a mandatory prompt.
+        val code = if (CODE_MARKER in notes) {
+            if (notes.indexOf(CODE_MARKER) != notes.lastIndexOf(CODE_MARKER)) return null
+            build.find(notes)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        } else null
         return Release(tag, code, name, url)
     }
 

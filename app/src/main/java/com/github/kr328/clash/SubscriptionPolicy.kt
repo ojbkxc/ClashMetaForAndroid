@@ -1,10 +1,14 @@
 package com.github.kr328.clash
 
 internal object SubscriptionPolicy {
-    // A name alone cannot establish ownership. Prefer a known binding, then the exact source.
-    fun <T> match(items: List<T>, boundId: String, url: String, id: (T) -> String, source: (T) -> String): T? {
+    // A pending row overlays the saved URL/name. It is not proof of what is installed.
+    // Prefer a saved exact match over a draft when there is no account binding.
+    fun <T> matchProfile(items: List<T>, boundId: String, url: String,
+        id: (T) -> String, source: (T) -> String, pending: (T) -> Boolean
+    ): T? {
         if (boundId.isNotBlank()) items.firstOrNull { id(it) == boundId }?.let { return it }
-        return items.firstOrNull { source(it).trim() == url }
+        val matches = items.filter { source(it).trim() == url }
+        return matches.firstOrNull { !pending(it) } ?: matches.firstOrNull()
     }
 
     fun availableName(base: String, used: Set<String>): String {

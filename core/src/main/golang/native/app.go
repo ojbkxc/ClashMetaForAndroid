@@ -43,6 +43,8 @@ func notifyDnsChanged(dnsList C.c_string) {
 
 //export notifyNetworkChanged
 func notifyNetworkChanged() {
+	// Measurements from the previous physical network must not survive the handoff.
+	tunnel.InvalidateNodeDelays()
 	go func() {
 		log.Infoln("[APP] primary network changed, flushing interface cache and resetting connections")
 		iface.FlushCache()

@@ -1,5 +1,7 @@
 package com.github.kr328.clash.service
 
+import com.github.kr328.clash.service.data.Imported
+import com.github.kr328.clash.service.data.Pending
 import java.util.concurrent.TimeUnit
 
 /** Absent fields retain the last valid values. Explicit zero resets a field. */
@@ -28,4 +30,18 @@ data class SubscriptionMeta(
             )
         }
     }
+}
+
+
+/** The validated draft, not the provider header, owns the type and user's auto-update choice. */
+fun Pending.toInstalled(old: Imported?, meta: SubscriptionMeta?, now: Long = System.currentTimeMillis()): Imported {
+    val previousUsage = old?.takeIf { it.uuid == uuid && it.source == source }
+    return Imported(
+        uuid, name, type, source, interval,
+        meta?.upload ?: previousUsage?.upload ?: 0L,
+        meta?.download ?: previousUsage?.download ?: 0L,
+        meta?.total ?: previousUsage?.total ?: 0L,
+        meta?.expire ?: previousUsage?.expire ?: 0L,
+        old?.takeIf { it.uuid == uuid }?.createdAt ?: now,
+    )
 }

@@ -25,6 +25,35 @@ class ReleasePolicyTest {
         assertTrue(release.isNewerThan("2.0.2.Alpha", 200002))
     }
 
+    @Test fun rejectBrokenCodeMetadataAndDuplicateMatchingAssets() {
+        for (bad in listOf("0", "01", "-1", "2147483648", "", "200006.0")) {
+            assertNull(ReleasePolicy.parse("v2.0.3", "<!-- android-version-code: $bad -->", assets))
+        }
+        assertNull(ReleasePolicy.parse("v2.0.3", "$notes\n$notes", assets))
+        assertNull(ReleasePolicy.parse("v2.0.3", notes, assets + url))
+        assertNull(ReleasePolicy.parse("v2.0.3", notes, assets + "$url.sha256"))
+    }
+
+    @Test fun checksumMustBeSingleRecordForExactReleaseAsset() {
+        val name = url.substringAfterLast('/')
+        val hash = "aB".repeat(32)
+        assertEquals(hash.lowercase(), ReleasePolicy.checksumFor("$hash  $name\n", name))
+        assertEquals(hash.lowercase(), ReleasePolicy.checksumFor("$hash *$name\r\n", name))
+        for (bad in listOf(hash, "$hash  other.apk", "$hash  $name\n$hash  $name", "digest: $hash  $name", "$hash  $name\nextra", "${hash.drop(1)}  $name")) {
+            assertNull(ReleasePolicy.checksumFor(bad, name))
+        }
+    }
+
+    @Test fun archiveMustBeANewerExactStableBuild() {
+        val release = requireNotNull(ReleasePolicy.parse("v2.0.3", notes, assets))
+        assertTrue(release.matchesArchive("2.0.3", 200006, 200003))
+        assertFalse(release.matchesArchive("2.0.3", 200006, 200006))
+        assertFalse(release.matchesArchive("2.0.3", 200007, 200003))
+        assertFalse(release.matchesArchive("2.0.3-rc", 200006, 200003))
+        assertFalse(release.matchesArchive("other-2.0.3", 200006, 200003))
+        assertFalse(release.matchesArchive(null, 200006, 200003))
+    }
+
     @Test fun requireExactRepositoryTagAbiAndChecksum() {
         assertNull(ReleasePolicy.parse("v2.0.3", notes, listOf(url)))
         for (invalid in listOf("preview", "v2.0.3-rc", "v2.0.3/other")) {

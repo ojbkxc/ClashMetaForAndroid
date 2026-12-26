@@ -424,7 +424,7 @@
     <string name="home_select_node_hint">%1$s · Tap to switch region or node</string>
     <string name="home_subscription_title">Subscription &amp; Data</string>
     <string name="home_no_subscription">No subscription yet</string>
-    <string name="home_no_subscription_hint">Tap to import or manage profiles</string>
+    <string name="home_no_subscription_hint">Import a link below, or tap this card to choose an existing subscription.</string>
     <string name="home_sync_now">Sync subscription</string>
     <string name="home_days_left">%d days left</string>
     <string name="home_expired">Expired</string>

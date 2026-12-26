@@ -115,11 +115,13 @@ class ProxyViewState(
             selected = proxy.name == parent.now
         }
 
-        // Mihomo returns an unsigned 16-bit delay; 0 and 65535 are not measurements.
-        val hasDelay = proxy.delay in 1 until 0xffff
-        if (delay != proxy.delay) {
-            delay = proxy.delay
-            delayText = if (hasDelay) "${proxy.delay}ms" else ""
+        // Only the direct endpoint measurement belongs in this badge.
+        // The URL-test estimate is retained for Mihomo route health, not used as a fallback.
+        val hasDelay = proxy.nodeDelay in 1 until 0xffff && !proxy.isGroup &&
+            (proxy.nodeDelayKind == "tcp" || proxy.nodeDelayKind == "quic")
+        if (delay != proxy.nodeDelay) {
+            delay = proxy.nodeDelay
+            delayText = if (proxy.isGroup) "" else if (hasDelay) "${proxy.nodeDelay}ms" else "—"
         }
 
         if (selected) {
@@ -132,14 +134,14 @@ class ProxyViewState(
             subtitleColor = config.unselectedSubtitleControl
             when {
                 !hasDelay -> {
-                    delayTextColor = 0
+                    delayTextColor = config.unselectedSubtitleControl
                     delayBadgeBg = 0
                 }
-                proxy.delay < 200 -> {
+                proxy.nodeDelay < 200 -> {
                     delayTextColor = config.delayFastColor
                     delayBadgeBg = config.delayFastBg
                 }
-                proxy.delay < 500 -> {
+                proxy.nodeDelay < 500 -> {
                     delayTextColor = config.delayMediumColor
                     delayBadgeBg = config.delayMediumBg
                 }

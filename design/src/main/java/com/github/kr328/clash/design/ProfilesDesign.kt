@@ -51,6 +51,7 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
         }
 
         withContext(Dispatchers.Main) {
+            binding.emptyProfiles.visibility = if (profiles.isEmpty()) View.VISIBLE else View.GONE
             binding.updateView.visibility = if (updatable) View.VISIBLE else View.GONE
         }
     }
@@ -93,9 +94,10 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
     }
 
     fun requestUpdateAll() {
-        allUpdating = true;
+        if (allUpdating) return
+        allUpdating = true
         changeUpdateAllButtonStatus()
-        requests.trySend(Request.UpdateAll)
+        if (!requests.trySend(Request.UpdateAll).isSuccess) finishUpdateAll()
     }
 
     fun finishUpdateAll() {

@@ -95,6 +95,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
+                                    design.groupLoadFailed(index)
                                     design.showExceptionToast(error)
                                 }
                             }

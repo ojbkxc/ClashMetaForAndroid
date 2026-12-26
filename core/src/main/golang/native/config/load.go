@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"cfa/native/app"
+	"cfa/native/tunnel"
 
 	"github.com/metacubex/mihomo/common/yaml"
 	"github.com/metacubex/mihomo/config"
@@ -75,6 +76,8 @@ func Load(path string) error {
 		return err
 	}
 
+	// Cancel old endpoint measurements before swapping the live adapter instances.
+	tunnel.ConfigureNodeMeasurements(rawCfg.Proxy, cfg.Proxies)
 	// like hub.Parse()
 	hub.ApplyConfig(cfg)
 
@@ -91,5 +94,6 @@ func LoadDefault() {
 		panic(err.Error())
 	}
 
+	tunnel.ConfigureNodeMeasurements(nil, nil)
 	hub.ApplyConfig(cfg)
 }

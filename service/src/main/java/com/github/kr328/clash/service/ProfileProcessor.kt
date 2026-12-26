@@ -75,55 +75,21 @@ object ProfileProcessor {
                 } else null
 
                 profileLock.withLock {
-                    if (PendingDao().queryByUUID(snapshot.uuid) == snapshot) {
-                        val old = ImportedDao().queryByUUID(snapshot.uuid)
-                        val previousUsage = old?.takeIf { it.source == snapshot.source }
-                        val upload = subscriptionMeta?.upload ?: previousUsage?.upload ?: 0L
-                        val download = subscriptionMeta?.download ?: previousUsage?.download ?: 0L
-                        val total = subscriptionMeta?.total ?: previousUsage?.total ?: 0L
-                        val expire = subscriptionMeta?.expire ?: previousUsage?.expire ?: 0L
-                        var updateInterval: Long = snapshot.interval
-
-                        if (snapshot.type == Profile.Type.Url &&
-                            old == null && snapshot.interval == 0L
-                        ) {
-                            val intervalHours = subscriptionMeta?.updateIntervalHours
-                            if (intervalHours != null) {
-                                updateInterval = if (intervalHours > 0) {
-                                    TimeUnit.HOURS.toMillis(intervalHours)
-                                        .coerceAtLeast(TimeUnit.MINUTES.toMillis(15))
-                                } else {
-                                    0L
-                                }
-                            }
-                        }
-
-                        if (snapshot.type == Profile.Type.Url || snapshot.type == Profile.Type.File) {
-                            val new = Imported(
-                                snapshot.uuid,
-                                snapshot.name,
-                                snapshot.type,
-                                snapshot.source,
-                                if (snapshot.type == Profile.Type.Url) updateInterval else snapshot.interval,
-                                upload,
-                                download,
-                                total,
-                                expire,
-                                old?.createdAt ?: System.currentTimeMillis()
-                            )
-                            ProfileStorage.replace(context.processingDir, context.importedDir.resolve(snapshot.uuid.toString())) {
-                                Database.database.withTransaction {
-                                    if (old != null) ImportedDao().update(new) else ImportedDao().insert(new)
-                                    PendingDao().remove(snapshot.uuid)
-                                }
-                            }
-
-                            context.pendingDir.resolve(snapshot.uuid.toString())
-                                .deleteRecursively()
-
-                            context.sendProfileChanged(snapshot.uuid)
+                    check(PendingDao().queryByUUID(snapshot.uuid) == snapshot) {
+                        "Profile changed during import; reopen it and retry"
+                    }
+                    val old = ImportedDao().queryByUUID(snapshot.uuid)
+                    val installed = snapshot.toInstalled(old, subscriptionMeta)
+                    // External-provider profiles have already passed the same fetch/validation.
+                    ProfileStorage.replace(context.processingDir, context.importedDir.resolve(snapshot.uuid.toString())) {
+                        Database.database.withTransaction {
+                            if (old != null) ImportedDao().update(installed) else ImportedDao().insert(installed)
+                            PendingDao().remove(snapshot.uuid)
                         }
                     }
+
+                    context.pendingDir.resolve(snapshot.uuid.toString()).deleteRecursively()
+                    context.sendProfileChanged(snapshot.uuid)
                 }
             }
         }
@@ -231,7 +197,7 @@ object ProfileProcessor {
 
             SubscriptionMeta.parse(userinfo, updateIntervalHeader)
         } catch (e: Exception) {
-            Log.w("Fetch subscription metadata failed: ${e.message}")
+            Log.w("Fetch subscription metadata failed: ${e.javaClass.simpleName}")
             null
         }
     }
@@ -288,7 +254,7 @@ object ProfileProcessor {
                 throw IllegalArgumentException("Invalid url")
 
             source.isNotEmpty() && scheme != "https" && scheme != "http" && scheme != "content" ->
-                throw IllegalArgumentException("Unsupported url $source")
+                throw IllegalArgumentException("Unsupported subscription URL scheme")
 
             interval != 0L && TimeUnit.MILLISECONDS.toMinutes(interval) < 15 ->
                 throw IllegalArgumentException("Invalid interval")

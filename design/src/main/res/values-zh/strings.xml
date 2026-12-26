@@ -333,7 +333,7 @@
     <string name="home_select_node_hint">%1$s · 点此切换地区</string>
     <string name="home_subscription_title">订阅与流量</string>
     <string name="home_no_subscription">暂无可用订阅</string>
-    <string name="home_no_subscription_hint">有订阅链接？点右侧加号导入</string>
+    <string name="home_no_subscription_hint">有订阅链接可直接导入，已有订阅可点此卡片选择。</string>
     <string name="home_sync_now">同步订阅</string>
     <string name="home_days_left">还剩 %d 天</string>
     <string name="home_expired">已过期</string>

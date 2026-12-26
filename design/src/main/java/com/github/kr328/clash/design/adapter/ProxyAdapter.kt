@@ -4,6 +4,7 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.component.ProxyView
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.component.ProxyViewState
@@ -37,7 +38,15 @@ class ProxyAdapter(
             isClickable = isSelector
 
             updateState(true)
-            contentDescription = listOf(current.title, current.subtitle, current.delayText)
+            val directLatency = when {
+                current.proxy.isGroup -> ""
+                current.proxy.nodeDelay in 1 until 0xffff && current.proxy.nodeDelayKind == "tcp" ->
+                    context.getString(R.string.node_tcp_latency_ms, current.proxy.nodeDelay)
+                current.proxy.nodeDelay in 1 until 0xffff && current.proxy.nodeDelayKind == "quic" ->
+                    context.getString(R.string.node_quic_latency_ms, current.proxy.nodeDelay)
+                else -> context.getString(R.string.node_latency_unknown)
+            }
+            contentDescription = listOf(current.title, current.subtitle, directLatency)
                 .filter { it.isNotBlank() }.joinToString(", ")
             isSelected = current.isSelected
             requestLayout()
@@ -62,6 +71,8 @@ class ProxyAdapter(
             return oldItem.proxy.type == newItem.proxy.type &&
                    oldItem.proxy.isGroup == newItem.proxy.isGroup &&
                    oldItem.proxy.delay == newItem.proxy.delay &&
+                   oldItem.proxy.nodeDelay == newItem.proxy.nodeDelay &&
+                   oldItem.proxy.nodeDelayKind == newItem.proxy.nodeDelayKind &&
                    oldItem.proxy.name == newItem.proxy.name &&
                    oldItem.proxy.title == newItem.proxy.title &&
                    oldItem.proxy.subtitle == newItem.proxy.subtitle

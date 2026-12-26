@@ -70,6 +70,9 @@ func queryGroup(name C.c_string, sortMode C.c_string) *C.char {
 //export healthCheck
 func healthCheck(completable unsafe.Pointer, name C.c_string) {
 	go func(name string) {
+		// This export is called by an explicit UI test, not automatic health checks.
+		// Probe direct node RTT first; the existing URL test remains a distinct route-health check.
+		tunnel.MeasureNodeDelays(name)
 		tunnel.HealthCheck(name)
 
 		C.complete(completable, nil)

@@ -21,6 +21,8 @@ import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.v2board.SyncLog
 import com.github.kr328.clash.v2board.V2BoardSync
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -34,6 +36,7 @@ import com.github.kr328.clash.design.R as DesignR
 class MainActivity : BaseActivity<MainDesign>() {
     companion object {
         private const val ACCOUNT_REFRESH_COOLDOWN_MS = 60_000L
+        private const val CONNECTION_STATUS_TIMEOUT_MS = 12_000L
         private val dateFormat = object : ThreadLocal<SimpleDateFormat>() {
             override fun initialValue(): SimpleDateFormat {
                 return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
@@ -43,7 +46,8 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     private var isRefreshingAccountInfo = false
     private var lastAccountRefreshTime = 0L
-    private var syncJob: kotlinx.coroutines.Job? = null
+    private var syncJob: Job? = null
+    private var connectionTimeout: Job? = null
     private var warningProfile: java.util.UUID? = null
     private var expiryWarned = false
     private var trafficWarned = false
@@ -70,21 +74,47 @@ class MainActivity : BaseActivity<MainDesign>() {
                     when (it) {
                         Event.ActivityStart,
                         Event.ServiceRecreated,
-                        Event.ClashStop,
-                        Event.ClashStart,
                         Event.ProfileLoaded,
                         Event.ProfileChanged,
                         Event.V2BoardLoginChanged -> design.fetch()
+                        Event.ClashStop, Event.ClashStart -> {
+                            connectionTimeout?.cancel()
+                            connectionTimeout = null
+                            design.fetch(connectionSettled = true)
+                        }
                         else -> Unit
                     }
                 }
                 design.requests.onReceive {
                     when (it) {
                         MainDesign.Request.ToggleStatus -> {
-                            if (clashRunning) {
-                                stopClashService()
+                            if (connectionTimeout?.isActive == true) return@onReceive
+                            val targetRunning = !clashRunning
+                            design.setConnectionTarget(targetRunning)
+                            val dispatched = try {
+                                if (targetRunning) {
+                                    design.startClash()
+                                } else {
+                                    stopClashService()
+                                    true
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                design.showToast(DesignR.string.home_connection_failed, ToastDuration.Long)
+                                false
+                            }
+                            if (!dispatched) {
+                                design.setConnectionTarget(null)
                             } else {
-                                design.startClash()
+                                connectionTimeout = launch {
+                                    delay(CONNECTION_STATUS_TIMEOUT_MS)
+                                    connectionTimeout = null
+                                    design.setConnectionTarget(null)
+                                    if (activityStarted && clashRunning != targetRunning) {
+                                        design.showToast(DesignR.string.home_connection_failed, ToastDuration.Long)
+                                    }
+                                }
                             }
                         }
                         MainDesign.Request.OpenProxy ->
@@ -98,8 +128,12 @@ class MainActivity : BaseActivity<MainDesign>() {
                         MainDesign.Request.SyncSubscription -> {
                             if (syncJob?.isActive != true) {
                                 syncJob = launch {
-                                    design.showToast(DesignR.string.home_syncing_routes, ToastDuration.Short)
-                                    autoSyncSubscription(design)
+                                    design.setSubscriptionSyncing(true)
+                                    try {
+                                        autoSyncSubscription(design)
+                                    } finally {
+                                        design.setSubscriptionSyncing(false)
+                                    }
                                 }
                             }
                         }
@@ -136,15 +170,8 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
-    private suspend fun MainDesign.fetch() {
+    private suspend fun MainDesign.fetch(connectionSettled: Boolean = false) {
         val running = clashRunning
-        setClashRunning(running)
-
-        val state = withClash {
-            queryTunnelState()
-        }
-        setMode(state.mode)
-
         val active = withProfile { queryActive() }
         if (warningProfile != active?.uuid) {
             warningProfile = active?.uuid
@@ -219,7 +246,11 @@ class MainActivity : BaseActivity<MainDesign>() {
             planName = planName,
             expiryText = expiryText,
             expiryColor = expiryColor,
+            connectionSettled = connectionSettled,
         )
+        if (running) {
+            setMode(withClash { queryTunnelState() }.mode)
+        }
 
         val profileSubtitle = when {
             active == null -> getString(DesignR.string.home_no_subscription_hint)
@@ -269,7 +300,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
-    private suspend fun MainDesign.startClash() {
+    private suspend fun MainDesign.startClash(): Boolean {
         val active = withProfile { queryActive() }
 
         if (active == null || !active.imported) {
@@ -278,25 +309,23 @@ class MainActivity : BaseActivity<MainDesign>() {
                     startActivity(ProfilesActivity::class.intent)
                 }
             }
-            return
+            return false
         }
 
-        try {
-            val vpnRequest = startClashService()
-            if (vpnRequest != null) {
-                val result = startActivityForResult(
-                    ActivityResultContracts.StartActivityForResult(),
-                    vpnRequest
-                )
-                if (result.resultCode == RESULT_OK) {
-                    startClashService()
-                } else {
-                    showToast(DesignR.string.home_vpn_retry, ToastDuration.Long)
-                }
+        val vpnRequest = startClashService() ?: return true
+        val result = startActivityForResult(
+            ActivityResultContracts.StartActivityForResult(),
+            vpnRequest
+        )
+        if (isFinishing || isDestroyed) return false
+        if (result.resultCode == RESULT_OK && startClashService() == null) return true
+
+        showToast(DesignR.string.home_vpn_retry, ToastDuration.Long) {
+            setAction(DesignR.string.retry) {
+                request(MainDesign.Request.ToggleStatus)
             }
-        } catch (_: Exception) {
-            showToast(DesignR.string.unable_to_start_vpn, ToastDuration.Long)
         }
+        return false
     }
 
     private suspend fun autoSyncSubscription(design: MainDesign) {
@@ -328,13 +357,17 @@ class MainActivity : BaseActivity<MainDesign>() {
                 sync.fetchUserInfo()
                 if (activityStarted) events.trySend(Event.V2BoardLoginChanged)
             } else {
-                val errorMsg = syncResult.exceptionOrNull()?.message ?: getString(DesignR.string.unknown_error)
-                design.showToast(getString(DesignR.string.sync_subscription_failed, errorMsg), ToastDuration.Long)
+                design.showSubscriptionRetry()
             }
         } else {
-            val errorMsg = result.exceptionOrNull()?.message ?: getString(DesignR.string.unknown_error)
-            SyncLog.add("API获取订阅失败: $errorMsg")
-            design.showToast(getString(DesignR.string.sync_subscription_failed, errorMsg), ToastDuration.Long)
+            SyncLog.add("API获取订阅失败 (${result.exceptionOrNull()?.javaClass?.simpleName})")
+            design.showSubscriptionRetry()
+        }
+    }
+
+    private suspend fun MainDesign.showSubscriptionRetry() {
+        showToast(DesignR.string.home_sync_failed, ToastDuration.Long) {
+            setAction(DesignR.string.retry) { request(MainDesign.Request.SyncSubscription) }
         }
     }
 

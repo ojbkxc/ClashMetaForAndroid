@@ -24,12 +24,14 @@ const (
 )
 
 type Proxy struct {
-	Name     string `json:"name"`
-	Title    string `json:"title"`
-	Subtitle string `json:"subtitle"`
-	Type     string `json:"type"`
-	Delay    int    `json:"delay"`
-	IsGroup  bool   `json:"isGroup"`
+	Name          string `json:"name"`
+	Title         string `json:"title"`
+	Subtitle      string `json:"subtitle"`
+	Type          string `json:"type"`
+	Delay         int    `json:"delay"`
+	NodeDelay     int    `json:"nodeDelay"`
+	NodeDelayKind string `json:"nodeDelayKind,omitempty"`
+	IsGroup       bool   `json:"isGroup"`
 }
 
 type ProxyGroup struct {
@@ -116,11 +118,11 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 		wrapper := &sortableProxyList{
 			list: proxies,
 			less: func(a, b *Proxy) bool {
-				return a.Delay < b.Delay
+				return a.NodeDelay < b.NodeDelay
 			},
 		}
 
-		sort.Sort(wrapper)
+		sort.Stable(wrapper)
 	case Default:
 	default:
 	}
@@ -236,13 +238,16 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 
 		_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)
 
+		nodeDelay, kind := nodes.result(p, now)
 		result = append(result, &Proxy{
-			Name:     name,
-			Title:    strings.TrimSpace(title),
-			Subtitle: strings.TrimSpace(subtitle),
-			Type:     p.Type().String(),
-			Delay:    delay,
-			IsGroup:  isGroup,
+			Name:          name,
+			Title:         strings.TrimSpace(title),
+			Subtitle:      strings.TrimSpace(subtitle),
+			Type:          p.Type().String(),
+			Delay:         delay,
+			NodeDelay:     nodeDelay,
+			NodeDelayKind: kind,
+			IsGroup:       isGroup,
 		})
 	}
 	return result

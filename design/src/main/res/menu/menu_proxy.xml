@@ -5,7 +5,7 @@
             <item
                 android:id="@+id/not_selectable"
                 android:checkable="true"
-                android:title="@string/not_selectable" />
+                android:title="@string/route_hide_auto_groups" />
         </menu>
     </item>
     <item android:title="@string/mode">
@@ -53,7 +53,7 @@
                     android:title="@string/name" />
                 <item
                     android:id="@+id/delay"
-                    android:title="@string/delay" />
+                    android:title="@string/route_sort_node_latency" />
             </group>
         </menu>
     </item>
@@ -85,4 +85,7 @@
             </group>
         </menu>
     </item>
+    <item
+        android:id="@+id/route_latency_help"
+        android:title="@string/route_latency_help_title" />
 </menu>

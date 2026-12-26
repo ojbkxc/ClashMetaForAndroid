@@ -6,8 +6,13 @@ on:
         description: 'Force rebuild even if no changes'
         required: false
         default: 'false'
+concurrency:
+  group: android-preview-release
+  cancel-in-progress: false
+
 jobs:
   BuildPreRelease:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -63,41 +68,99 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          if [ -n "$SIGNING_STORE_PASSWORD" ]; then
-            touch signing.properties
-            echo keystore.password="$SIGNING_STORE_PASSWORD" > signing.properties
-            echo key.alias="$SIGNING_KEY_ALIAS" >> signing.properties
-            echo key.password="$SIGNING_KEY_PASSWORD" >> signing.properties
-            echo "Signing properties created"
-          else
-            echo "::error::Release signing credentials required"
-            exit 1
-          fi
+          set -euo pipefail
+          umask 077
+          : "${SIGNING_STORE_PASSWORD:?}" "${SIGNING_KEY_ALIAS:?}" "${SIGNING_KEY_PASSWORD:?}"
+          printf 'keystore.password=%s\nkey.alias=%s\nkey.password=%s\n' \
+            "$SIGNING_STORE_PASSWORD" "$SIGNING_KEY_ALIAS" "$SIGNING_KEY_PASSWORD" > signing.properties
 
       - name: Extract Version
         id: extract_version
         run: |
-          VERSION=$(grep -E 'versionName\s*=\s*"[^"]+"' build.gradle.kts | sed 's/versionName\s*=\s*"\([^"]\+\)"/\1/' | xargs)
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
-          echo "Extracted version: $VERSION"
+          set -euo pipefail
+          VERSION=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
+          CODE=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
+          [[ "$VERSION" =~ ^[1-9][0-9]{0,4}\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]{0,2})(\.[1-9][0-9]?)?$ ]]
+          [[ "$CODE" =~ ^[1-9][0-9]*$ ]]
+          printf 'VERSION=%s\nCODE=%s\nTAG=v%s\n' "$VERSION" "$CODE" "$VERSION" >> "$GITHUB_ENV"
 
       - name: Pre-release Build
         if: success()
-        run: ./gradlew --no-daemon --stacktrace app:assembleAlphaRelease 2>&1
+        run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest app:assembleAlphaRelease
 
       - name: Verify and package the signed preview
         run: |
+          set -euo pipefail
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          # Report the exact failing assertion without exposing keystore credentials.
+          shopt -s nullglob
           set -- app/build/outputs/apk/alpha/release/*.apk
-          [[ $# == 1 && -f "$1" ]] || exit 1
-          "$tools/apksigner" verify --print-certs "$1" > cert.txt
-          grep -Fqx 'Signer #1 certificate SHA-256 digest: a262dbc1e535ecb17b7855cfc409b4af07ace851c3cbeefa257f2a0c3fcc7792' cert.txt
-          "$tools/aapt" dump badging "$1" > manifest.txt
-          grep -F "package: name='com.lxseek.alpha'" manifest.txt
+          if [[ $# != 1 ]] || [[ ! -f "$1" ]]; then
+            printf '::error::Expected exactly one release APK, found %s\n' "$#"
+            printf '%s\n' "$@"
+            exit 1
+          fi
+          printf 'Validating APK %s with SDK build tools %s\n' "$1" "$tools"
+          if ! "$tools/apksigner" verify --print-certs "$1" > cert.txt; then
+            echo '::error::APK signature verification failed'
+            exit 1
+          fi
+          # Build Tools 37 labels the same certificate as "V2 Signer:".
+          # Accept only the known output formats and the exact historical identity.
+          expected=a262dbc1e535ecb17b7855cfc409b4af07ace851c3cbeefa257f2a0c3fcc7792
+          declare -a cert_digests=()
+          declare -A seen=()
+          mapfile -t cert_digests < <(grep -F 'certificate SHA-256 digest:' cert.txt)
+          if (( ${#cert_digests[@]} == 0 )); then
+            echo '::error::No APK signing certificate SHA-256 digest reported'
+            exit 1
+          fi
+          for line in "${cert_digests[@]}"; do
+            printf '%s\n' "$line"
+            prefix="${line%%certificate SHA-256 digest:*}"
+            digest="${line#*certificate SHA-256 digest: }"
+            case "$prefix" in
+              'Signer #1 '|'V2 Signer: '|'V3 Signer: '|'V3.1 Signer: ') ;;
+              *) echo '::error::Unexpected certificate signer format'; exit 1 ;;
+            esac
+            if [[ "$digest" != "$expected" || ${seen[$prefix]+yes} ]]; then
+              echo '::error::APK signer digest mismatch or duplicate signer'
+              exit 1
+            fi
+            seen["$prefix"]=1
+          done
+          if [[ ${seen['Signer #1 ']+yes} && ${#seen[@]} != 1 ]]; then
+            echo '::error::Mixed legacy and scheme-specific signer formats'
+            exit 1
+          fi
+          if ! "$tools/aapt" dump badging "$1" > manifest.txt; then
+            echo '::error::APK manifest could not be read'
+            exit 1
+          fi
+          grep '^package:' manifest.txt || true
+          if ! grep -F "package: name='com.lxseek.alpha' versionCode='$CODE' versionName='${TAG#v}'" manifest.txt; then
+            echo '::error::APK package or version differs from release contract'
+            exit 1
+          fi
+          unzip -Z1 "$1" > files.txt
+          abis=$(awk -F/ '/^lib\//{print $2}' files.txt | sort -u)
+          printf 'APK native ABIs: %s\n' "$abis"
+          if [[ "$abis" != arm64-v8a ]]; then
+            echo '::error::APK must contain only arm64-v8a native libraries'
+            exit 1
+          fi
+          for entry in lib/arm64-v8a/lib{clash,bridge}.so assets/{geoip.metadb,geosite.dat}; do
+            if ! bytes=$(unzip -p "$1" "$entry" | wc -c) || [[ "$bytes" -le 0 ]]; then
+              printf '::error::Required APK member missing or empty: %s\n' "$entry"
+              exit 1
+            fi
+          done
           mkdir dist
-          cp "$1" "dist/cmfa-v$VERSION-alpha-arm64-v8a.apk"
+          apk="cmfa-$TAG-alpha-arm64-v8a.apk"
+          cp "$1" "dist/$apk"
           cd dist
-          for apk in *.apk; do sha256sum "$apk" > "$apk.sha256"; done
+          sha256sum "$apk" > "$apk.sha256"
+          sha256sum -c "$apk.sha256"
 
       - name: Upload Alpha
         uses: softprops/action-gh-release@v3

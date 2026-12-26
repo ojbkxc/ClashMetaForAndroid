@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_loading">설정을 불러오는 중…</string>
+    <string name="home_connecting">연결하는 중…</string>
+    <string name="home_disconnecting">연결을 끊는 중…</string>
+    <string name="home_import_link">구독 링크 가져오기</string>
+    <string name="home_sync_failed">노드를 동기화하지 못했습니다. 네트워크를 확인하고 다시 시도하세요.</string>
+    <string name="home_connection_failed">연결 상태를 변경하지 못했습니다. 다시 시도하세요.</string>
+</resources>
