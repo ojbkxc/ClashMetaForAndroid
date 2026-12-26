@@ -20,13 +20,14 @@ import com.github.kr328.clash.service.util.sendProfileUpdateCompleted
 import com.github.kr328.clash.service.util.sendProfileUpdateFailed
 import kotlinx.coroutines.*
 import java.util.*
-import java.util.concurrent.TimeUnit
 
 class ProfileWorker : BaseService() {
     private val service: ProfileWorker
         get() = this
 
-    private val jobs = mutableListOf<Job>()
+    // Never wait for a main-thread continuation while BaseService is shutting down.
+    private val jobs = mutableSetOf<UUID?>()
+    private var latestStartId = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -34,16 +35,6 @@ class ProfileWorker : BaseService() {
         createChannels()
 
         foreground()
-
-        launch {
-            delay(TimeUnit.SECONDS.toMillis(10))
-
-            while (true) {
-                jobs.removeFirstOrNull()?.join() ?: break
-            }
-
-            stopSelf()
-        }
     }
 
     override fun onDestroy() {
@@ -52,31 +43,33 @@ class ProfileWorker : BaseService() {
         super.onDestroy()
     }
 
+    @Synchronized
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
 
+        latestStartId = startId
         when (intent?.action) {
-            Intents.ACTION_PROFILE_REQUEST_UPDATE -> {
-                intent.uuid?.also {
-                    val job = launch {
-                        run(it)
-                    }
+            Intents.ACTION_PROFILE_REQUEST_UPDATE ->
+                intent.uuid?.let { uuid -> enqueue(uuid) { run(uuid) } }
+            Intents.ACTION_PROFILE_SCHEDULE_UPDATES ->
+                enqueue(null) { ProfileReceiver.rescheduleAll(service) }
+        }
+        if (jobs.isEmpty()) stopSelfResult(startId)
+        return START_NOT_STICKY
+    }
 
-                    jobs.add(job)
+    private fun enqueue(key: UUID?, action: suspend () -> Unit) {
+        if (!jobs.add(key)) return
+        launch(Dispatchers.IO) {
+            try {
+                action()
+            } finally {
+                synchronized(service) {
+                    jobs.remove(key)
+                    if (jobs.isEmpty()) stopSelfResult(latestStartId)
                 }
-            }
-            Intents.ACTION_PROFILE_SCHEDULE_UPDATES -> {
-                val job = launch {
-                    ProfileReceiver.rescheduleAll(service)
-
-                    delay(TimeUnit.SECONDS.toMillis(30))
-                }
-
-                jobs.add(job)
             }
         }
-
-        return START_NOT_STICKY
     }
 
     private suspend fun run(uuid: UUID) {
@@ -89,11 +82,13 @@ class ProfileWorker : BaseService() {
 
             completed(imported.uuid, imported.name)
 
-            ProfileReceiver.scheduleNext(this, imported)
+            ImportedDao().queryByUUID(uuid)?.let { ProfileReceiver.scheduleNext(this, it) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             failed(imported.uuid, imported.name, e.message ?: "Unknown")
 
-            ProfileReceiver.scheduleRetry(this, imported)
+            ImportedDao().queryByUUID(uuid)?.let { ProfileReceiver.scheduleRetry(this, it) }
         }
     }
 
