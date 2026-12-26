@@ -98,9 +98,12 @@ class ProxyDesign(
         links: Map<String, ProxyState>
     ) {
         adapter.updateAdapter(position, proxies, selectable, parent, links)
-        adapter.states.getOrNull(position)?.urlTesting = false
-        updateUrlTestButtonStatus()
         filterGroup(position)
+    }
+
+    fun finishUrlTest(position: Int) {
+        adapter.states.getOrNull(position)?.urlTesting = false
+        if (position == binding.pagesView.currentItem) updateUrlTestButtonStatus()
     }
 
     suspend fun filterRoutes() {
@@ -191,6 +194,7 @@ class ProxyDesign(
                 context.resolveThemedColor(R.attr.colorPrimaryButtonText)
             )
 
+            val initialPosition = groupNames.indexOf(uiStore.proxyLastGroup)
             binding.pagesView.apply {
                 adapter = ProxyPageAdapter(
                     surface,
@@ -214,6 +218,7 @@ class ProxyDesign(
 
                     override fun onPageSelected(position: Int) {
                         uiStore.proxyLastGroup = groupNames[position]
+                        updateUrlTestButtonStatus()
                         updateFilterEmptyState(this@ProxyDesign.adapter.itemCountAt(position))
                     }
                 })
@@ -223,7 +228,6 @@ class ProxyDesign(
                 tab.text = groupNames[index]
             }.attach()
 
-            val initialPosition = groupNames.indexOf(uiStore.proxyLastGroup)
             binding.pagesView.post {
                 if (initialPosition > 0) {
                     binding.pagesView.setCurrentItem(initialPosition, false)
