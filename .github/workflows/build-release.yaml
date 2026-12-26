@@ -62,12 +62,22 @@ jobs:
 
       - name: Convert and set version env
         id: process-version
+        env:
+          VERSION_TAG: ${{ inputs.release-tag }}
         run: |
-          VERSION_TAG=${{ inputs.release-tag }}
+          [[ "$GITHUB_REF" == refs/heads/main && "$VERSION_TAG" =~ ^v[1-9][0-9]*\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]{0,2})(\.[1-9][0-9]?)?$ ]] || exit 1
+          if git rev-parse --verify --quiet "refs/tags/$VERSION_TAG"; then exit 1; fi
           VERSION_TAG=${VERSION_TAG#v}
           IFS='.' read -ra VERSION_PARTS <<< "$VERSION_TAG"
           VERSION_CODE=$(printf "%1d%02d%03d" "${VERSION_PARTS[0]}" "${VERSION_PARTS[1]}" "${VERSION_PARTS[2]}")
 
+          current=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
+          current_name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
+          [[ "$(printf '%s\n' "$current_name" "$VERSION_TAG" | sort -V | tail -1)" == "$VERSION_TAG" ]] || exit 1
+          # A replacement build must also upgrade installations with a higher historical code.
+          VERSION_CODE=$(( VERSION_CODE > current ? VERSION_CODE : current + 1 ))
+          VERSION_CODE=$(( VERSION_CODE > 200005 ? VERSION_CODE : 200006 ))
+          (( VERSION_CODE <= 2100000000 )) || exit 1
           echo "versionName=$VERSION_TAG" >> "$GITHUB_OUTPUT"
           echo "versionCode=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
@@ -87,9 +97,7 @@ jobs:
             git config --global user.name 'GitHub Action'
             git config --global user.email 'action@github.com'
             git add build.gradle.kts
-            git commit -am "Bump version to $newVersionName ($newVersionCode)"
-            git fetch origin main
-            git rebase origin/main
+            git commit -m "Bump version to $newVersionName ($newVersionCode)"
             git push origin HEAD:main
           fi
 
@@ -106,46 +114,40 @@ jobs:
             echo key.password="$SIGNING_KEY_PASSWORD" >> signing.properties
             echo "Signing properties created"
           else
-            echo "No signing secrets configured, skipping"
+            echo "::error::Release signing credentials required"
+            exit 1
           fi
 
       - name: Release Build
         if: success()
-        run: ./gradlew --no-daemon --stacktrace app:assembleMetaRelease
+        run: ./gradlew --no-daemon --stacktrace app:assembleMetaRelease app:assembleAlphaRelease
 
-      - name: Generate SHA-256 Checksums
-        if: success()
+      - name: Verify package identities and historical signing certificate
         run: |
-          for apk in app/build/outputs/apk/meta/release/*.apk; do
-            (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > "$(basename "$apk").sha256")
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir dist
+          for flavor in meta alpha; do
+            set -- app/build/outputs/apk/$flavor/release/*-arm64-v8a-*.apk
+            [[ $# == 1 && -f "$1" ]] || exit 1
+            "$tools/apksigner" verify --print-certs "$1" > cert.txt
+            grep -Fqx 'Signer #1 certificate SHA-256 digest: a262dbc1e535ecb17b7855cfc409b4af07ace851c3cbeefa257f2a0c3fcc7792' cert.txt
+            "$tools/aapt" dump badging "$1" > manifest.txt
+            grep -F "package: name='com.lxseek.$flavor' versionCode='${{ steps.process-version.outputs.versionCode }}'" manifest.txt
+            # v2.0.3 selects the first asset containing arm64-v8a, regardless of package.
+            abi=arm64-v8a
+            if [[ $flavor == meta ]]; then abi=aarch64; fi
+            cp "$1" "dist/cmfa-${{ inputs.release-tag }}-$flavor-$abi.apk"
           done
-          ls -la app/build/outputs/apk/meta/release/
+          cd dist
+          for apk in *.apk; do sha256sum "$apk" > "$apk.sha256"; done
 
-      - name: Tag Repo
-        if: success()
+      - name: Publish signed stable builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release-tag }}
         run: |
-          git config --global user.name 'GitHub Action'
-          git config --global user.email 'action@github.com'
-          git tag -f "${{ inputs.release-tag }}"
-          git push -f origin "refs/tags/${{ inputs.release-tag }}"
-
-      - name: Upload Release
-        uses: softprops/action-gh-release@v3
-        if: ${{ success() }}
-        with:
-          tag_name: ${{ inputs.release-tag }}
-          files: app/build/outputs/apk/meta/release/*
-          generate_release_notes: true
-          overwrite_files: true
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Release Changelog Builder
-        uses: mikepenz/release-changelog-builder-action@v6
-        continue-on-error: true
-        with:
-          configurationJson: |
-            {
-              "ignore_labels": [
-                "Update"
-              ]
-            }
+          gh release create "$TAG" dist/* --target "$(git rev-parse HEAD)" --generate-notes \
+            --notes "v2.0.2 正式版请选择 meta-aarch64，v2.0.2 Alpha 和 v2.0.3 请选择 alpha-arm64-v8a。两个包均仅支持 arm64-v8a。"
+          # v2.0.2 always prefers the first prerelease and parses legacy-X.Y.Z.
+          gh release create "legacy-${TAG#v}" dist/*-meta-* --target "$(git rev-parse HEAD)" --prerelease \
+            --notes "仅用于 v2.0.2 正式版覆盖升级。Alpha 用户请到正式发布页下载 alpha-arm64-v8a。"

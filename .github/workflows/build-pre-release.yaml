@@ -6,15 +6,6 @@ on:
         description: 'Force rebuild even if no changes'
         required: false
         default: 'false'
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
-    types:
-      - closed
-
 jobs:
   BuildPreRelease:
     runs-on: ubuntu-latest
@@ -105,7 +96,8 @@ jobs:
             echo key.password="$SIGNING_KEY_PASSWORD" >> signing.properties
             echo "Signing properties created"
           else
-            echo "No signing secrets configured, skipping"
+            echo "::error::Release signing credentials required"
+            exit 1
           fi
 
       - name: Extract Version
