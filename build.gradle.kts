@@ -132,8 +132,6 @@ subprojects {
                 resValue("string", "application_name", "@string/application_name_alpha")
 
                 if (isApp && !removeSuffix) {
-                    // Unify alpha and meta on com.lxseek.alpha so upgrades replace v2.0.2 in-place
-                    // instead of installing two separate apps side by side.
                     applicationIdSuffix = ".alpha"
                 }
             }
@@ -151,9 +149,7 @@ subprojects {
                 resValue("string", "application_name", "@string/application_name_meta")
 
                 if (isApp && !removeSuffix) {
-                    // Unify alpha and meta on com.lxseek.alpha so upgrades replace v2.0.2 in-place
-                    // instead of installing two separate apps side by side.
-                    applicationIdSuffix = ".alpha"
+                    applicationIdSuffix = ".meta"
                 }
             }
         }
@@ -187,7 +183,7 @@ subprojects {
             named("release") {
                 isMinifyEnabled = isApp
                 isShrinkResources = isApp
-                signingConfig = signingConfigs.findByName("release") ?: signingConfigs["debug"]
+                signingConfig = signingConfigs.findByName("release")
                 proguardFiles(
                     getDefaultProguardFile("proguard-android-optimize.txt"),
                     "proguard-rules.pro"
@@ -210,7 +206,7 @@ subprojects {
             splits {
                 abi {
                     isEnable = true
-                    isUniversalApk = true
+                    isUniversalApk = false
                     reset()
                     include("arm64-v8a"/*, "armeabi-v7a", "x86", "x86_64"*/)
                 }
