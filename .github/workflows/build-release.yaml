@@ -6,9 +6,19 @@ on:
       release-tag:
         description: 'Release Tag (v2.x.x)'
         required: true
+        type: string
+      replace-v203:
+        description: 'Replace the original v2.0.3 (build 200003) after verification'
+        type: boolean
+        default: false
+
+concurrency:
+  group: android-stable-release
+  cancel-in-progress: false
 
 jobs:
   BuildRelease:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,38 +70,35 @@ jobs:
           cd $GITHUB_WORKSPACE/core/src/main/golang
           go mod tidy
 
-      - name: Convert and set version env
-        id: process-version
-        run: |
-          VERSION_TAG=${{ inputs.release-tag }}
-          VERSION_TAG=${VERSION_TAG#v}
-          IFS='.' read -ra VERSION_PARTS <<< "$VERSION_TAG"
-          VERSION_CODE=$(printf "%1d%02d%03d" "${VERSION_PARTS[0]}" "${VERSION_PARTS[1]}" "${VERSION_PARTS[2]}")
+      - name: Test native code
+        working-directory: core/src/main/golang
+        run: go test -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/...
 
-          echo "versionName=$VERSION_TAG" >> "$GITHUB_OUTPUT"
-          echo "versionCode=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-
-      - name: Re-write version
+      - name: Validate release and calculate Android build number
+        id: version
+        env:
+          TAG: ${{ inputs.release-tag }}
+          REPLACE: ${{ inputs.replace-v203 }}
         run: |
-          newVersionName="${{ steps.process-version.outputs.versionName }}"
-          newVersionCode="${{ steps.process-version.outputs.versionCode }}"
-          sed -i -E "s/versionName\s*=\s*\"[^\"]+\"/versionName = \"${newVersionName}\"/" build.gradle.kts
-          sed -i -E "s/versionCode\s*=\s*[0-9]+/versionCode = ${newVersionCode}/" build.gradle.kts
-
-      - name: Commit and push if changes
-        run: |
-          changes=$(git diff --name-only origin/main | wc -l)
-          if [ "$changes" -gt 0 ]; then
-            newVersionName="${{ steps.process-version.outputs.versionName }}"
-            newVersionCode="${{ steps.process-version.outputs.versionCode }}"
-            git config --global user.name 'GitHub Action'
-            git config --global user.email 'action@github.com'
-            git add build.gradle.kts
-            git commit -am "Bump version to $newVersionName ($newVersionCode)"
-            git fetch origin main
-            git rebase origin/main
-            git push origin HEAD:main
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[1-9][0-9]{0,4}\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]{0,2})(\.[1-9][0-9]?)?$ ]]
+          name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
+          code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
+          if [[ "$REPLACE" == true ]]; then
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200006 ]]
+            [[ "$(git rev-parse "refs/tags/$TAG")" == a4dbde26421a0a1bd53c77f6b922579a8d58da22 ]]
+          else
+            if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
+            [[ "$(printf '%s\n' "$name" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]
+            if [[ "v$name" != "$TAG" ]]; then
+              IFS='.' read -ra parts <<< "${TAG#v}"
+              next=$(printf "%d%02d%03d" "${parts[0]}" "${parts[1]}" "${parts[2]}")
+              code=$(( next > code ? next : code + 1 ))
+              (( code <= 2100000000 ))
+              sed -i -E "s/versionName = \"[^\"]+\"/versionName = \"${TAG#v}\"/; s/versionCode = [0-9]+/versionCode = $code/" build.gradle.kts
+            fi
           fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
       - name: Signing properties
         env:
@@ -99,53 +106,126 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          if [ -n "$SIGNING_STORE_PASSWORD" ]; then
-            touch signing.properties
-            echo keystore.password="$SIGNING_STORE_PASSWORD" > signing.properties
-            echo key.alias="$SIGNING_KEY_ALIAS" >> signing.properties
-            echo key.password="$SIGNING_KEY_PASSWORD" >> signing.properties
-            echo "Signing properties created"
-          else
-            echo "No signing secrets configured, skipping"
+          umask 077
+          : "${SIGNING_STORE_PASSWORD:?}" "${SIGNING_KEY_ALIAS:?}" "${SIGNING_KEY_PASSWORD:?}"
+          printf 'keystore.password=%s\nkey.alias=%s\nkey.password=%s\n' \
+            "$SIGNING_STORE_PASSWORD" "$SIGNING_KEY_ALIAS" "$SIGNING_KEY_PASSWORD" > signing.properties
+
+      - name: Test and build the signed APK
+        run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest app:assembleAlphaRelease
+
+      - name: Check application ID, version, signing identity and packaged assets
+        env:
+          TAG: ${{ inputs.release-tag }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          set -- app/build/outputs/apk/alpha/release/*.apk
+          [[ $# == 1 && -f "$1" ]]
+          "$tools/apksigner" verify --print-certs "$1" > cert.txt
+          grep -Fqx 'Signer #1 certificate SHA-256 digest: a262dbc1e535ecb17b7855cfc409b4af07ace851c3cbeefa257f2a0c3fcc7792' cert.txt
+          "$tools/aapt" dump badging "$1" > manifest.txt
+          grep -F "package: name='com.lxseek.alpha' versionCode='$CODE' versionName='${TAG#v}'" manifest.txt
+          unzip -Z1 "$1" > files.txt
+          [[ "$(awk -F/ '/^lib\//{print $2}' files.txt | sort -u)" == arm64-v8a ]]
+          for entry in lib/arm64-v8a/lib{clash,bridge}.so assets/{geoip.metadb,geosite.dat}; do
+            [[ $(unzip -p "$1" "$entry" | wc -c) -gt 0 ]]
+          done
+          mkdir dist
+          apk="cmfa-$TAG-alpha-arm64-v8a.apk"
+          cp "$1" "dist/$apk"
+          cd dist
+          sha256sum "$apk" > "$apk.sha256"
+          sha256sum -c "$apk.sha256"
+
+      - name: Keep the verified package for recovery
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-arm64
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Publish a single stable APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release-tag }}
+          CODE: ${{ steps.version.outputs.code }}
+          REPLACE: ${{ inputs.replace-v203 }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+          if ! git diff --quiet -- build.gradle.kts; then
+            git config user.name 'GitHub Action'
+            git config user.email 'action@github.com'
+            git commit -m "Bump version to ${TAG#v} ($CODE)" -- build.gradle.kts
+            git push origin HEAD:main
+          fi
+          target=$(git rev-parse HEAD)
+          echo "<!-- android-version-code: $CODE -->" > notes.md
+          if [[ "$REPLACE" != true ]]; then
+            gh release create "$TAG" dist/* --target "$target" --latest --generate-notes --notes-file notes.md
+            exit 0
           fi
 
-      - name: Release Build
-        if: success()
-        run: ./gradlew --no-daemon --stacktrace app:assembleMetaRelease
+          # This opt-in replacement is tied to the original release, tag and commit.
+          old=a4dbde26421a0a1bd53c77f6b922579a8d58da22
+          assert_original() {
+            [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && "$TAG" == v2.0.3 ]]
+            [[ "$(gh api "$repo/releases/tags/$TAG" --jq .id)" == 498604654 ]]
+            [[ "$(gh api "$repo/releases/latest" --jq .id)" == 498604654 ]]
+            [[ "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" == "$old" ]]
+            [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]
+          }
+          assert_original
+          gh api "$repo/releases/498604654" > original.json
+          gh release download "$TAG" --dir original
+          jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  original/" + .name' original.json | sha256sum -c -
+          jq -r .body original.json > original.md
+          cat >> notes.md <<'NOTES'
 
-      - name: Generate SHA-256 Checksums
-        if: success()
-        run: |
-          for apk in app/build/outputs/apk/meta/release/*.apk; do
-            (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > "$(basename "$apk").sha256")
-          done
-          ls -la app/build/outputs/apk/meta/release/
+          ## 蓝星网络 v2.0.3
+          仅提供一个 ARM64 安装包，包名为 `com.lxseek.alpha`，内部版本号 200006。
 
-      - name: Tag Repo
-        if: success()
-        run: |
-          git config --global user.name 'GitHub Action'
-          git config --global user.email 'action@github.com'
-          git tag -f "${{ inputs.release-tag }}"
-          git push -f origin "refs/tags/${{ inputs.release-tag }}"
+          - 优化首页登录、订阅同步与连接引导，减少后台轮询。
+          - 加快线路筛选与定位，改善深色模式、设置和日志页面。
+          - 修复账号切换和订阅更新问题，检查安装包签名、版本与 SHA-256。
 
-      - name: Upload Release
-        uses: softprops/action-gh-release@v3
-        if: ${{ success() }}
-        with:
-          tag_name: ${{ inputs.release-tag }}
-          files: app/build/outputs/apk/meta/release/*
-          generate_release_notes: true
-          overwrite_files: true
-          token: ${{ secrets.GITHUB_TOKEN }}
+          已安装旧 v2.0.3 的用户请手动下载 APK 覆盖安装。早期使用不同包名的用户需单独安装，确认订阅可用后再处理旧应用。
+          NOTES
+          # Upload a private draft first. The old release stays live until both hashes match.
+          draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$draft" dist/* --draft --target "$target" --title "蓝星网络 $TAG" --notes-file notes.md
+          id=$(gh api "$repo/releases" --jq ".[] | select(.draft and .tag_name == \"$draft\") | .id")
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api "$repo/releases/$id" > staged.json
+          jq -e '.draft and (.assets | length == 2) and all(.assets[]; .state == "uploaded")' staged.json
+          jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  dist/" + .name' staged.json | sha256sum -c -
 
-      - name: Release Changelog Builder
-        uses: mikepenz/release-changelog-builder-action@v6
-        continue-on-error: true
-        with:
-          configurationJson: |
-            {
-              "ignore_labels": [
-                "Update"
-              ]
-            }
+          restore_if_needed() {
+            set +e
+            if gh api "$repo/releases/tags/$TAG" >/dev/null 2>&1; then return; fi
+            ref=$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)
+            if [[ "$ref" == "$target" ]]; then
+              gh api --method DELETE "$repo/git/refs/tags/$TAG" || return
+            elif [[ -n "$ref" && "$ref" != "$old" ]]; then
+              return
+            fi
+            gh release create "$TAG" original/* --target "$old" --latest --title "$(jq -r .name original.json)" --notes-file original.md
+          }
+          assert_original
+          trap restore_if_needed ERR
+          gh api --method DELETE "$repo/releases/498604654"
+          gh api --method DELETE "$repo/git/refs/tags/$TAG"
+          gh api --method POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$target" --silent
+          gh api --method PATCH "$repo/releases/$id" -f tag_name="$TAG" -f target_commitish="$target" \
+            -F draft=false -F prerelease=false -f make_latest=true --jq .html_url
+          trap - ERR
+          [[ "$(gh api "$repo/releases/latest" --jq .id)" == "$id" ]]
+          [[ "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" == "$target" ]]
+          gh release download "$TAG" --dir published
+          cd published
+          sha256sum -c *.sha256
+          cmp *.apk ../dist/*.apk

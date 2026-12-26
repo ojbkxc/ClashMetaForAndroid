@@ -6,16 +6,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.http.SslError
-import android.os.Bundle
-import android.view.View
 import android.webkit.*
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.design.V2BoardDesign
 import com.github.kr328.clash.design.ui.ToastDuration
-import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.v2board.V2BoardSync
 import com.github.kr328.clash.v2board.SyncLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -25,8 +23,10 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
 
     private val sync by lazy { V2BoardSync.getInstance(this) }
     private var pageLoaded = false
-    private var loginDetected = false
-    private var destroyed = false
+    @Volatile private var loginDetected = false
+    private var requestSerial = 0
+    private var pendingAuth: String? = null
+    @Volatile private var destroyed = false
     private var failoverAttempted = false
     private var lastRequestedUrl = ""
     @Volatile
@@ -39,7 +39,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         if (host.isBlank()) return false
         val trustedHosts = buildSet {
             val candidates = sync.config.getDomainList() + listOf(
-                sync.config.serverUrl,
                 sync.getActiveUrl(),
             )
             for (raw in candidates) {
@@ -53,7 +52,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         }
         if (trustedHosts.isEmpty()) return false
         val current = host.lowercase()
-        return trustedHosts.any { allowed -> current == allowed || current.endsWith(".$allowed") }
+        return current in trustedHosts
     }
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface", "JavascriptInterface")
@@ -104,64 +103,58 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 pageLoaded = false
                 if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                     lastRequestedUrl = url
-                    lastLoadedHost = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+                    lastLoadedHost = ""
                 }
                 design.hideLoadError()
-                // 在页面开始加载时注入 localStorage
-                // 确保前端 router guard 检查时能读取到登录凭证
-                if (view != null && url != null && !url.startsWith("file://")) {
-                    // 强制注入保存的 auth_data，不检查 localStorage 是否已有值
-                    // 这确保了第二次进入时不需要重新登录
-                    forceInjectLocalStorage(view)
-                }
+                if (url == null || !url.startsWith("https://", ignoreCase = true)) lastLoadedHost = ""
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                if (!pageLoaded && view != null) {
-                    pageLoaded = true
-                    if (url != null && !url.startsWith("file://")) {
-                        // localStorage 已在 onPageStarted 中注入，这里只注入登录检测
-                        injectAuthDetector(view)
-                        
-                        // 页面加载完成后再次注入 localStorage（防止 onPageStarted 的注入时机太早）
-                        // 这是一个额外的保险措施
-                        if (sync.session.isLoggedIn) {
-                            forceInjectLocalStorage(view)
-                        }
+                if (destroyed || pageLoaded || view == null || url == null) return
+                val activeUrl = view.url ?: return
+                if (!activeUrl.startsWith("https://", ignoreCase = true) ||
+                    activeUrl.substringBefore('#') != url.substringBefore('#')) return
+                lastLoadedHost = android.net.Uri.parse(activeUrl).host.orEmpty()
+                if (!isTrustedWebOrigin()) return
+                pageLoaded = true
+                if (sync.session.isLoggedIn) {
+                    forceInjectLocalStorage(view)
+                }
+                injectAuthDetector(view)
 
-                        // 如果已登录但页面停在登录页，强制跳转到仪表盘
-                        if (sync.session.isLoggedIn && url.contains("/login")) {
-                            val serverUrl = sync.config.serverUrl.ifBlank { sync.getActiveUrl() }
-                            val dashboardUrl = "$serverUrl/#/stage"
-                            SyncLog.add("已登录但页面在登录页，跳转到仪表盘")
-                            view.loadUrl(dashboardUrl)
-                            return
-                        }
+                // 如果已登录但页面停在登录页，强制跳转到仪表盘
+                if (sync.session.isLoggedIn && url.contains("/login")) {
+                    val serverUrl = sync.getActiveUrl()
+                    val dashboardUrl = "$serverUrl/#/stage"
+                    SyncLog.add("已登录但页面在登录页，跳转到仪表盘")
+                    view.loadUrl(dashboardUrl)
+                    return
+                }
 
-                        // 如果已登录但还没有触发过登录检测，立即获取订阅信息
-                        if (!loginDetected && sync.session.isLoggedIn) {
-                            loginDetected = true
-                            launch {
-                                // 从页面获取后端地址
-                                if (sync.config.serverUrl.isBlank()) {
-                                    view.evaluateJavascript(
-                                        "(window.EnvConfig && window.EnvConfig.serverUrl) || window.location.origin || '';"
-                                    ) { result ->
-                                        val url = result?.removeSurrounding("\"") ?: ""
-                                        if (url.isNotBlank() && url.startsWith("http")) {
-                                            sync.config.serverUrl = url
-                                            sync.resetApi()
-                                        }
-                                    }
-                                }
-                                withContext(Dispatchers.Main) {
-                                    design?.showToast(
-                                        com.github.kr328.clash.design.R.string.v2board_fetching_subscription,
-                                        ToastDuration.Short
-                                    )
-                                    fetchSubscribeViaJs()
+                // 如果已登录但还没有触发过登录检测，立即获取订阅信息
+                if (!loginDetected && sync.session.isLoggedIn) {
+                    loginDetected = true
+                    // Opening the account dashboard must not activate a different subscription.
+                    if (!isLoginMode && sync.session.v2boardProfileUuid.isNotBlank()) return
+                    launch {
+                        // 从页面获取后端地址
+                        if (sync.config.serverUrl.isBlank()) {
+                            view.evaluateJavascript(
+                                "(window.EnvConfig && window.EnvConfig.serverUrl) || window.location.origin || '';"
+                            ) { result ->
+                                val url = result?.removeSurrounding("\"") ?: ""
+                                if (sync.isConfiguredServer(url)) {
+                                    sync.config.serverUrl = url
+                                    sync.resetApi()
                                 }
                             }
+                        }
+                        withContext(Dispatchers.Main) {
+                            design?.showToast(
+                                com.github.kr328.clash.design.R.string.v2board_fetching_subscription,
+                                ToastDuration.Short
+                            )
+                            fetchSubscribeViaJs()
                         }
                     }
                 }
@@ -193,12 +186,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                                     design.hideLoadError()
                                     design.loadUrl("$newDomain$path")
                                 } else {
-                                    design.showLoadError(null)
+                                    design.showLoadError()
                                 }
                             }
                         }
                     } else {
-                        design.showLoadError(null)
+                        design.showLoadError()
                     }
                 }
             }
@@ -209,9 +202,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 error: WebResourceError?
             ) {
                 if (request?.isForMainFrame == true) {
-                    val errorDesc = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                        error?.description?.toString()
-                    } else null
                     val failedUrl = request.url?.toString() ?: lastRequestedUrl
                     if (!failoverAttempted) {
                         failoverAttempted = true
@@ -224,12 +214,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                                     design.hideLoadError()
                                     design.loadUrl("$newDomain$path")
                                 } else {
-                                    design.showLoadError(errorDesc)
+                                    design.showLoadError()
                                 }
                             }
                         }
                     } else {
-                        design.showLoadError(errorDesc)
+                        design.showLoadError()
                     }
                 }
             }
@@ -241,7 +231,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         )
 
         lastRequestedUrl = targetUrl
-        lastLoadedHost = runCatching { java.net.URI(targetUrl).host.orEmpty() }.getOrDefault("")
         design.loadUrl(targetUrl)
 
         while (isActive) {
@@ -249,7 +238,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 events.onReceive {
                     when (it) {
                         Event.ActivityStart -> {
-                            if (pageLoaded) {
+                            if (pageLoaded && isTrustedWebOrigin()) {
                                 design.evaluateAuthCheck()
                             }
                         }
@@ -319,50 +308,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         webView.evaluateJavascript(js, null)
     }
 
-    // 将已保存的 auth_data 注入到 WebView 的 localStorage
-    // 确保前端 router guard 能读取到登录状态
-    private fun syncLocalStorageWithBackend(webView: WebView) {
-        val savedAuth = sync.session.authData
-        val js = """
-            (function() {
-                try {
-                    var keys = ['__AURORA__authorization', 'authorization', 'auth_data'];
-                    var existing = '';
-                    for (var i = 0; i < keys.length; i++) {
-                        var val = localStorage.getItem(keys[i]);
-                        if (val) {
-                            // vue-ls 格式: {"value":"xxx"}
-                            try {
-                                var parsed = JSON.parse(val);
-                                if (parsed && typeof parsed === 'object' && parsed.value) {
-                                    existing = parsed.value;
-                                } else if (typeof parsed === 'string') {
-                                    existing = parsed;
-                                } else {
-                                    existing = val;
-                                }
-                            } catch(e) { existing = val; }
-                            if (existing) break;
-                        }
-                    }
-                    if (existing && typeof existing === 'string' && existing.length > 10) {
-                        // localStorage 有值，回传给 native 保存
-                        AndroidBridge.onLocalStorageAuth(existing);
-                    } else if ('${savedAuth.replace("'", "\\'")}'.length > 10) {
-                        // localStorage 为空，注入保存的值
-                        var key = '__AURORA__authorization';
-                        var value = JSON.stringify({value: '${savedAuth.replace("'", "\\'")}'});
-                        localStorage.setItem(key, value);
-                    }
-                } catch(e) { AndroidBridge.log('syncAuth error: ' + e.message); }
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(js, null)
-    }
-
     private fun injectAuthDetector(webView: WebView) {
         val js = """
             (function() {
+                if (window.__lxAuthDetectorInstalled) return;
+                window.__lxAuthDetectorInstalled = true;
+                var poll = null;
                 var _detected = false;
 
                 // 获取后端API地址：优先从EnvConfig，其次用当前页面地址
@@ -377,6 +328,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 function handleAuthData(authData, token) {
                     if (_detected || !authData) return;
                     _detected = true;
+                    if (poll !== null) clearInterval(poll);
                     try {
                         AndroidBridge.onAuthData(authData, token || '', getApiUrl());
                     } catch(e) {}
@@ -474,7 +426,9 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                     } catch(e) {}
                 }
                 checkExisting();
-                setInterval(checkExisting, 2000);
+                if (!_detected) poll = setInterval(function() {
+                    if (!document.hidden) checkExisting();
+                }, 2000);
             })();
         """.trimIndent()
         webView.evaluateJavascript(js, null)
@@ -489,7 +443,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 return
             }
             if (authData.isBlank()) return
-            if (activity.loginDetected) return
 
             // 清理 auth_data：处理 vue-ls 的 {"value":"JWT"} 格式
             var cleanAuth = authData.trim().removeSurrounding("\"").removeSurrounding("'")
@@ -502,23 +455,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             }
             if (cleanAuth.isBlank()) return
 
-            // 如果已登录且 auth_data 相同，不重复触发同步
-            val existingAuth = activity.sync.session.authData
-            if (existingAuth.isNotBlank() && existingAuth == cleanAuth && activity.loginDetected) {
-                activity.loginDetected = true
-                SyncLog.add("已登录，跳过重复同步")
-                return
-            }
-
-            // 如果 auth_data 变化了，说明切换了账户，清除旧账号缓存信息
-            if (existingAuth.isNotBlank() && existingAuth != cleanAuth) {
-                SyncLog.add("检测到账户切换，清除旧缓存")
-                activity.sync.session.planName = ""
-                activity.sync.session.resetDay = 0
-                activity.sync.session.balance = 0
-                activity.sync.session.expiredAt = 0L
-            }
-
+            if (activity.loginDetected) return
             activity.loginDetected = true
             activity.sync.session.save(cleanAuth, token, "")
 
@@ -531,8 +468,8 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 android.webkit.CookieManager.getInstance().flush()
             } catch (_: Exception) {}
 
-            // 保存后端API地址
-            if (serverUrl.isNotBlank()) {
+            // Only use a configured HTTPS backend.
+            if (activity.sync.isConfiguredServer(serverUrl)) {
                 activity.sync.config.serverUrl = serverUrl
                 activity.sync.resetApi()
                 Log.d("V2Board: Saved backend URL")
@@ -552,64 +489,28 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         }
 
         @JavascriptInterface
-        fun onSubscribeUrl(subscribeUrl: String, email: String) {
-            if (activity.destroyed || activity.design == null) return
-            if (!activity.isTrustedWebOrigin()) {
-                Log.w("V2Board: Rejected onSubscribeUrl from untrusted origin")
-                return
-            }
-            if (subscribeUrl.isBlank()) return
-            
-            Log.d("V2Board: onSubscribeUrl called, email=$email, url=${SyncLog.maskUrl(subscribeUrl)}")
-            SyncLog.add("获取到订阅URL: ${SyncLog.maskUrl(subscribeUrl)}")
-            
-            // 如果邮箱变了，说明切换了账号，清除旧账号缓存
-            val oldEmail = activity.sync.session.email
-            if (oldEmail.isNotBlank() && email != oldEmail) {
-                activity.sync.session.planName = ""
-                activity.sync.session.resetDay = 0
-                activity.sync.session.balance = 0
-                activity.sync.session.expiredAt = 0L
-                SyncLog.add("检测到账号切换: $oldEmail → $email")
-            }
-            
-            // 保存邮箱（无论是否为空）
-            if (email.isNotBlank()) {
-                activity.sync.session.email = email
-                SyncLog.add("用户邮箱: $email")
-            }
-
+        fun onSubscribeUrl(subscribeUrl: String, metadata: String, requestId: Int) {
+            if (activity.destroyed || !activity.isTrustedWebOrigin() || subscribeUrl.isBlank()) return
             activity.launch {
-                Log.d("V2Board: Starting sync")
-                val syncResult = V2BoardAutoSync.sync(activity, subscribeUrl, email)
-
-                // 同步订阅后，重新获取用户信息
-                // fetchSubscribeUrl 会更新 email、planName、expiredAt
-                // fetchUserInfo 会更新 balance
-                // 必须在这里等待获取完成后再通知 UI 更新
-                try {
-                    if (syncResult.isSuccess) {
-                        activity.sync.fetchSubscribeUrl()
-                        activity.sync.fetchUserInfo()
-                        SyncLog.add("已重新获取用户信息")
-                        // 刷新 session 缓存，确保 MainActivity 读取到最新数据
-                        Log.d("V2Board: User info updated, plan=${activity.sync.session.planName}, balance=${activity.sync.session.balance}")
-                    }
-                } catch (_: Exception) {
-                    Log.w("V2Board: Failed to fetch user info after sync")
-                }
+                if (requestId != activity.requestSerial || !activity.isTrustedWebOrigin()) return@launch
+                val auth = activity.pendingAuth ?: return@launch
+                activity.pendingAuth = null
+                val data = runCatching { org.json.JSONObject(metadata) }.getOrNull() ?: return@launch
+                if (!activity.sync.session.updateSubscription(auth, data)) return@launch
+                // Reuse the getSubscribe response. Do not request the same URL a second time.
+                val syncResult = V2BoardAutoSync.sync(activity, subscribeUrl, auth)
+                if (activity.sync.session.authData != auth) return@launch
+                if (syncResult.isSuccess) activity.launch { activity.sync.fetchUserInfo() }
 
                 withContext(Dispatchers.Main) {
                     if (syncResult.isSuccess) {
-                        Log.d("V2Board: Sync succeeded: ${syncResult.getOrNull()}")
-                        SyncLog.add("同步成功: ${syncResult.getOrNull()}")
                         activity.design?.showToast(
                             syncResult.getOrNull() ?: activity.getString(com.github.kr328.clash.design.R.string.v2board_sync_done),
                             ToastDuration.Short
                         )
                         
                         // 订阅同步成功后，跳转到仪表盘页面
-                        val serverUrl = activity.sync.config.serverUrl.ifBlank { activity.sync.getActiveUrl() }
+                        val serverUrl = activity.sync.getActiveUrl()
                         val dashboardUrl = "$serverUrl/#/stage"
                         SyncLog.add("订阅同步成功，跳转到仪表盘: ${SyncLog.maskUrl(dashboardUrl)}")
                         activity.design?.loadUrl(dashboardUrl)
@@ -632,17 +533,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         }
 
         @JavascriptInterface
-        fun log(message: String) {
-            Log.d("V2Board JS: $message")
-            SyncLog.add("JS: $message")
-        }
-
-        @JavascriptInterface
-        fun onSubscribeError(error: String) {
-            if (activity.destroyed || activity.design == null) return
-            Log.w("V2Board: onSubscribeError: $error")
-            SyncLog.add("获取订阅失败: $error")
+        fun onSubscribeError(error: String, requestId: Int) {
+            if (activity.destroyed || activity.design == null || !activity.isTrustedWebOrigin()) return
             activity.launch {
+                if (requestId != activity.requestSerial || activity.pendingAuth != activity.sync.session.authData) return@launch
+                activity.pendingAuth = null
+                SyncLog.add("获取订阅失败")
                 withContext(Dispatchers.Main) {
                     activity.design?.showToast(
                         activity.getString(com.github.kr328.clash.design.R.string.v2board_fetch_subscribe_failed, error),
@@ -653,48 +549,16 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         }
 
         @JavascriptInterface
-        fun onLocalStorageAuth(authData: String) {
-            if (activity.destroyed) return
-            if (!activity.isTrustedWebOrigin()) {
-                Log.w("V2Board: Rejected onLocalStorageAuth from untrusted origin")
-                return
-            }
-            if (authData.isBlank() || authData.length < 10) return
-            val existing = activity.sync.session.authData
-            
-            // 检查 auth_data 是否变化
-            if (existing != authData) {
-                activity.sync.session.save(authData, "", "")
-                Log.d("V2Board: Saved refreshed auth_data from localStorage")
-                SyncLog.add("检测到认证信息，已同步保存")
-                // 强制持久化 Cookie
-                try {
-                    android.webkit.CookieManager.getInstance().flush()
-                } catch (_: Exception) {}
-            }
-            
-            // 设置 loginDetected，确保后续流程正确执行
-            activity.loginDetected = true
-            
-            // 如果还没有获取过订阅，立即获取
-            // 这解决了第二次进入时不需要重新登录的问题
-            if (activity.sync.session.planName.isBlank() && activity.sync.session.expiredAt == 0L) {
-                activity.launch {
-                    SyncLog.add("检测到已登录，获取订阅信息...")
-                    activity.fetchSubscribeViaJs()
-                }
-            }
-        }
-
-        @JavascriptInterface
         fun onLogout() {
-            if (!activity.isTrustedWebOrigin()) {
+            if (activity.destroyed || !activity.isTrustedWebOrigin()) {
                 Log.w("V2Board: Rejected onLogout from untrusted origin")
                 return
             }
             activity.sync.session.clear()
             activity.loginDetected = false
             activity.launch {
+                activity.requestSerial++
+                activity.pendingAuth = null
                 withContext(Dispatchers.Main) {
                     activity.design?.showToast(
                         com.github.kr328.clash.design.R.string.v2board_logged_out,
@@ -719,7 +583,10 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
     // 用 WebView JavaScript 调用前端 API 获取订阅URL
     // 完全模拟前端 AuroraForV2board 的逻辑
     private fun fetchSubscribeViaJs() {
-        val serverUrl = sync.config.serverUrl.ifBlank { sync.getActiveUrl() }
+        if (!isTrustedWebOrigin() || !sync.session.isLoggedIn) return
+        val requestId = ++requestSerial
+        pendingAuth = sync.session.authData
+        val serverUrl = sync.getActiveUrl()
         val js = """
             (function() {
                 try {
@@ -747,7 +614,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         }
                     }
                     if (!auth || typeof auth !== 'string' || auth.length < 10) {
-                        AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_no_auth))});
+                        AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_no_auth))}, $requestId);
                         return;
                     }
                     // API 使用后端地址（与前端 n["l"] 一致）
@@ -763,31 +630,34 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         }
                     }).then(function(r) { return r.json(); })
                     .then(function(json) {
-                        console.log('V2Board API response:', JSON.stringify(json));
                         if (json && json.data) {
                             var subscribeUrl = json.data.subscribe_url || '';
                             var token = json.data.token || '';
                             var email = json.data.email || '';
-                            console.log('V2Board email from API:', email);
                             // 使用 baseUrl 而不是 location.origin 来构造订阅 URL
-                            var finalUrl = subscribeUrl || (baseUrl + '/api/v1/client/subscribe?token=' + token);
+                            var finalUrl = subscribeUrl || (token ? baseUrl + '/api/v1/client/subscribe?token=' + encodeURIComponent(token) : '');
                             if (finalUrl) {
-                                console.log('V2Board calling onSubscribeUrl with email:', email);
                                 // 同时保存 email 到 localStorage，方便后续使用
                                 localStorage.setItem('_last_email', email);
-                                AndroidBridge.onSubscribeUrl(finalUrl, email);
+                                var metadata = JSON.stringify({
+                                    email: email,
+                                    plan: {name: (json.data.plan && json.data.plan.name) || ''},
+                                    expired_at: json.data.expired_at || 0,
+                                    reset_day: json.data.reset_day || 0
+                                });
+                                AndroidBridge.onSubscribeUrl(finalUrl, metadata, $requestId);
                             } else {
-                                AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_no_subscribe_url))});
+                                AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_no_subscribe_url))}, $requestId);
                             }
                         } else {
-                            var msg = json.message || json.msg || JSON.stringify(json);
-                            AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_server))} + msg);
+                            var msg = (json && (json.message || json.msg)) || '';
+                            AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_server))} + msg, $requestId);
                         }
                     }).catch(function(e) {
-                        AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_request))} + (e.message || e));
+                        AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_request))} + (e.message || e), $requestId);
                     });
                 } catch(e) {
-                    AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_script))} + e.message);
+                    AndroidBridge.onSubscribeError(${org.json.JSONObject.quote(getString(com.github.kr328.clash.design.R.string.v2board_err_script))} + e.message, $requestId);
                 }
             })();
         """.trimIndent()
@@ -803,15 +673,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
 
     override fun onDestroy() {
         destroyed = true
-        // 移除 JS 接口防止回调访问已销毁的 Activity
-        // 不销毁 WebView，保留 cookie 和缓存状态避免重复登录
-        try {
-            design?.removeJavascriptInterface("AndroidBridge")
-        } catch (_: Exception) {}
-        // 强制持久化 Cookie，确保下次打开 WebView 时登录状态不丢失
-        try {
-            android.webkit.CookieManager.getInstance().flush()
-        } catch (_: Exception) {}
+        // Cookie storage is shared across WebViews and survives view destruction.
+        val cookies = CookieManager.getInstance()
+        Dispatchers.IO.asExecutor().execute {
+            runCatching { cookies.flush() }
+        }
+        design?.destroyWebView()
         super.onDestroy()
     }
 

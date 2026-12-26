@@ -36,6 +36,7 @@ class ProxyDesign(
 ) : Design<ProxyDesign.Request>(context) {
     sealed class Request {
         object ReloadAll : Request()
+        object Filter : Request()
         object ReLaunch : Request()
 
         data class PatchMode(val mode: TunnelState.Mode?) : Request()
@@ -48,7 +49,8 @@ class ProxyDesign(
         .inflate(context.layoutInflater, context.root, false)
 
     private var config = ProxyViewConfig(context, uiStore.proxyLine)
-    private var searchQuery: String = ""
+    @Volatile private var searchQuery: String = ""
+    private val refreshSearch = Runnable { requests.trySend(Request.Filter) }
     private val regionChipViews = mutableListOf<Pair<String, TextView>>()
 
     private val menu: ProxyMenu by lazy {
@@ -58,8 +60,15 @@ class ProxyDesign(
             mode = overrideMode,
             uiStore = uiStore,
             requests = requests,
-            updateConfig = { config.proxyLine = uiStore.proxyLine },
-            onRegionFilterChanged = { updateRegionChipStyles() },
+            updateConfig = {
+                config.proxyLine = uiStore.proxyLine
+                if (groupNames.isNotEmpty()) adapter.refreshColumns()
+            },
+            onRegionFilterChanged = {
+                updateRegionChipStyles()
+                binding.searchInput.removeCallbacks(refreshSearch)
+                refreshSearch.run()
+            },
         )
     }
 
@@ -88,40 +97,29 @@ class ProxyDesign(
         parent: ProxyState,
         links: Map<String, ProxyState>
     ) {
-        val regionPattern = uiStore.proxyRegionFilter
-        val query = searchQuery.trim()
+        adapter.updateAdapter(position, proxies, selectable, parent, links)
+        filterGroup(position)
+    }
 
-        val filtered = proxies.filter { proxy ->
-            val matchRegion = if (regionPattern.isNotEmpty()) {
-                val regex = regionPattern
-                    .split("|")
-                    .filter { it.isNotBlank() }
-                    .joinToString("|") { Regex.escape(it) }
-                    .toRegex(RegexOption.IGNORE_CASE)
-                regex.containsMatchIn(proxy.name)
-            } else {
-                true
-            }
-            val matchQuery = if (query.isNotEmpty()) {
-                proxy.name.contains(query, ignoreCase = true) ||
-                    proxy.title.contains(query, ignoreCase = true) ||
-                    proxy.subtitle.contains(query, ignoreCase = true)
-            } else {
-                true
-            }
-            matchRegion && matchQuery
-        }
-
-        adapter.updateAdapter(position, filtered, selectable, parent, links)
-
+    fun finishUrlTest(position: Int) {
         adapter.states.getOrNull(position)?.urlTesting = false
+        if (position == binding.pagesView.currentItem) updateUrlTestButtonStatus()
+    }
 
-        withContext(Dispatchers.Main) {
-            updateUrlTestButtonStatus()
-            if (position == binding.pagesView.currentItem) {
-                updateFilterEmptyState(filtered.size)
-            }
+    suspend fun filterRoutes() {
+        if (groupNames.isEmpty()) return
+        val current = binding.pagesView.currentItem
+        filterGroup(current)
+        for (index in groupNames.indices) {
+            if (index != current) filterGroup(index)
         }
+    }
+
+    private suspend fun filterGroup(position: Int) {
+        val query = searchQuery
+        val pattern = uiStore.proxyRegionFilter
+        val count = adapter.filter(position, pattern, query) ?: return
+        if (position == binding.pagesView.currentItem) updateFilterEmptyState(count)
     }
 
     suspend fun requestRedrawVisible() {
@@ -160,21 +158,24 @@ class ProxyDesign(
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                val next = s?.toString() ?: ""
+                val next = s?.toString()?.trim().orEmpty()
                 if (next != searchQuery) {
                     searchQuery = next
-                    requests.trySend(Request.ReloadAll)
+                    binding.searchInput.removeCallbacks(refreshSearch)
+                    if (next.isEmpty()) refreshSearch.run()
+                    else binding.searchInput.postDelayed(refreshSearch, 180L)
                 }
             }
         })
 
         binding.filterResetButton.setOnClickListener {
+            binding.searchInput.removeCallbacks(refreshSearch)
             searchQuery = ""
             binding.searchInput.setText("")
             hideSearchBar()
             uiStore.proxyRegionFilter = ""
             updateRegionChipStyles()
-            requests.trySend(Request.ReloadAll)
+            requests.trySend(Request.Filter)
         }
 
         buildRegionChips()
@@ -193,6 +194,7 @@ class ProxyDesign(
                 context.resolveThemedColor(R.attr.colorPrimaryButtonText)
             )
 
+            val initialPosition = groupNames.indexOf(uiStore.proxyLastGroup)
             binding.pagesView.apply {
                 adapter = ProxyPageAdapter(
                     surface,
@@ -216,6 +218,7 @@ class ProxyDesign(
 
                     override fun onPageSelected(position: Int) {
                         uiStore.proxyLastGroup = groupNames[position]
+                        updateUrlTestButtonStatus()
                         updateFilterEmptyState(this@ProxyDesign.adapter.itemCountAt(position))
                     }
                 })
@@ -225,7 +228,6 @@ class ProxyDesign(
                 tab.text = groupNames[index]
             }.attach()
 
-            val initialPosition = groupNames.indexOf(uiStore.proxyLastGroup)
             binding.pagesView.post {
                 if (initialPosition > 0) {
                     binding.pagesView.setCurrentItem(initialPosition, false)
@@ -241,7 +243,7 @@ class ProxyDesign(
 
         val density = context.resources.displayMetrics.density
         val padH = (14f * density).toInt()
-        val padV = (6f * density).toInt()
+        val padV = (9f * density).toInt()
         val marginEnd = (8f * density).toInt()
 
         for (preset in ProxyMenu.REGION_PRESETS) {
@@ -258,9 +260,11 @@ class ProxyDesign(
                     this.marginEnd = marginEnd
                 }
                 setOnClickListener {
+                    if (uiStore.proxyRegionFilter == preset.pattern) return@setOnClickListener
+                    binding.searchInput.removeCallbacks(refreshSearch)
                     uiStore.proxyRegionFilter = preset.pattern
                     updateRegionChipStyles()
-                    requests.trySend(Request.ReloadAll)
+                    requests.trySend(Request.Filter)
                 }
             }
             regionChipViews.add(preset.pattern to chip)
@@ -274,6 +278,7 @@ class ProxyDesign(
         val activePattern = uiStore.proxyRegionFilter
         for ((pattern, chip) in regionChipViews) {
             val selected = pattern == activePattern
+            chip.isSelected = selected
             chip.setBackgroundResource(
                 if (selected) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
             )
@@ -295,6 +300,7 @@ class ProxyDesign(
     }
 
     private fun hideSearchBar() {
+        if (binding.searchInput.text.isNotEmpty()) binding.searchInput.setText("")
         binding.searchBar.visibility = View.GONE
         binding.searchInput.clearFocus()
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -309,6 +315,7 @@ class ProxyDesign(
     }
 
     fun requestUrlTesting() {
+        if (groupNames.isEmpty() || urlTesting) return
         urlTesting = true
         requests.trySend(Request.UrlTest(binding.pagesView.currentItem))
         updateUrlTestButtonStatus()

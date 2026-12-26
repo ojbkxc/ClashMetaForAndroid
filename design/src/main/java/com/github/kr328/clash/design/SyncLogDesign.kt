@@ -25,7 +25,12 @@ class SyncLogDesign(context: Context) : Design<SyncLogDesign.Request>(context) {
     suspend fun setLogContent(path: String, content: String) {
         withContext(Dispatchers.Main) {
             binding.pathText.text = path
-            binding.logContent.text = content.ifBlank { context.getString(R.string.sync_log_empty) }
+            val display = content.ifBlank { context.getString(R.string.sync_log_empty) }
+            if (!android.text.TextUtils.equals(binding.logContent.text, display)) binding.logContent.text = display
+            binding.btnCopy.isEnabled = content.isNotBlank()
+            binding.btnClear.isEnabled = binding.btnCopy.isEnabled
+            binding.btnCopy.alpha = if (binding.btnCopy.isEnabled) 1f else 0.35f
+            binding.btnClear.alpha = binding.btnCopy.alpha
         }
     }
 
@@ -34,7 +39,15 @@ class SyncLogDesign(context: Context) : Design<SyncLogDesign.Request>(context) {
     }
 
     fun request(request: Request) {
-        requests.trySend(request)
+        if (request == Request.Clear) {
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                .setTitle(R.string.log_clear_prompt)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(R.string.clear) { _, _ -> requests.trySend(request) }
+                .show()
+        } else {
+            requests.trySend(request)
+        }
     }
 
     init {

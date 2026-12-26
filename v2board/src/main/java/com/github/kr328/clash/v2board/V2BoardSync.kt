@@ -2,7 +2,10 @@ package com.github.kr328.clash.v2board
 
 import android.content.Context
 import com.github.kr328.clash.common.log.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -30,13 +33,22 @@ class V2BoardSync(private val context: Context) {
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            // 禁用代理，防止抓包工具拦截
+            .callTimeout(25, TimeUnit.SECONDS)
+            .followSslRedirects(false)
             .proxy(Proxy.NO_PROXY)
             .build()
     }
 
+    fun isConfiguredServer(value: String): Boolean {
+        val normalized = ensureProtocol(value)
+        if (!normalized.startsWith("https://")) return false
+        return (ConfigManager.getDomains() + ConfigManager.getServerUrl()).any {
+            ensureProtocol(it).equals(normalized, ignoreCase = true)
+        }
+    }
+
     fun getActiveUrl(): String {
-        if (config.serverUrl.isNotBlank()) return ensureProtocol(config.serverUrl)
+        if (isConfiguredServer(config.serverUrl)) return ensureProtocol(config.serverUrl)
         val primaryUrl = ConfigManager.getServerUrl()
         if (primaryUrl.isNotBlank()) return ensureProtocol(primaryUrl)
         val domain = config.getDomainList().firstOrNull()?.takeIf { it.isNotBlank() } ?: return ""
@@ -58,6 +70,7 @@ class V2BoardSync(private val context: Context) {
         return withContext(Dispatchers.IO) {
             val normalizedExclude = excludeUrl?.let { ensureProtocol(it) }
             for (domain in config.getDomainList()) {
+                currentCoroutineContext().ensureActive()
                 val url = ensureProtocol(domain)
                 if (url.isBlank() || url == normalizedExclude) continue
                 try {
@@ -71,7 +84,7 @@ class V2BoardSync(private val context: Context) {
                             return@withContext url
                         }
                     }
-                } catch (_: Exception) {}
+                } catch (_: java.io.IOException) {} catch (_: IllegalArgumentException) {}
             }
             null
         }
@@ -99,25 +112,21 @@ class V2BoardSync(private val context: Context) {
                 ?: throw IllegalStateException("No working server URL found")
         }
 
-        return try {
-            val result = executeAuthedGet(currentUrl, path, cleanAuth)
-            if (result.first in 500..599) {
-                val backupUrl = findWorkingDomain(excludeUrl = currentUrl)
-                if (backupUrl != null) {
-                    SyncLog.add("主域名异常 (HTTP ${result.first})，已切换到备用域名: ${SyncLog.maskUrl(backupUrl)}")
-                    return backupUrl to executeAuthedGet(backupUrl, path, cleanAuth)
-                }
-            }
-            currentUrl to result
-        } catch (primaryErr: Exception) {
-            val backupUrl = findWorkingDomain(excludeUrl = currentUrl)
-            if (backupUrl != null) {
-                SyncLog.add("主域名连接失败，已切换到备用域名: ${SyncLog.maskUrl(backupUrl)}")
-                backupUrl to executeAuthedGet(backupUrl, path, cleanAuth)
-            } else {
-                throw primaryErr
-            }
+        // Try the backup once. Do not retry the backup inside the primary request's catch.
+        val result = try {
+            executeAuthedGet(currentUrl, path, cleanAuth)
+        } catch (failure: java.io.IOException) {
+            currentCoroutineContext().ensureActive()
+            val backup = findWorkingDomain(currentUrl) ?: throw failure
+            SyncLog.add("主域名连接失败，已切换至备用域名")
+            return backup to executeAuthedGet(backup, path, cleanAuth)
         }
+        if (result.first in 500..599) {
+            val backup = findWorkingDomain(currentUrl) ?: return currentUrl to result
+            SyncLog.add("主域名异常 (HTTP ${result.first})，已切换至备用域名")
+            return backup to executeAuthedGet(backup, path, cleanAuth)
+        }
+        return currentUrl to result
     }
 
     suspend fun fetchSubscribeUrl(): Result<String> {
@@ -148,24 +157,12 @@ class V2BoardSync(private val context: Context) {
                     val data = json.optJSONObject("data")
 
                     if (data != null) {
-                        val plan = data.optJSONObject("plan")
-                        session.planName = plan?.optString("name", "") ?: ""
-                        session.resetDay = data.optInt("reset_day", 0)
-                        if (data.has("expired_at") && !data.isNull("expired_at")) {
-                            session.expiredAt = data.optLong("expired_at", 0L) * 1000L
+                        currentCoroutineContext().ensureActive()
+                        if (!session.updateSubscription(auth, data)) {
+                            return@withContext Result.failure(IllegalStateException("Account changed"))
                         }
-
-                        val email = data.optString("email", "")
-                        if (email.isNotBlank()) {
-                            session.email = email
-                            Log.d("V2BoardSync: got email: $email")
-                        }
-
-                        val subscribeUrl = data.optString("subscribe_url", "")
-                        val token = data.optString("token", "")
-
-                        Log.d("V2BoardSync: got subscribe_url, token present: ${token.isNotBlank()}, plan: ${session.planName}")
-                        SyncLog.add("获取到订阅地址")
+                        val subscribeUrl = if (data.isNull("subscribe_url")) "" else data.optString("subscribe_url").trim()
+                        val token = if (data.isNull("token")) "" else data.optString("token").trim()
 
                         val finalUrl = when {
                             subscribeUrl.isNotBlank() -> subscribeUrl
@@ -209,6 +206,8 @@ class V2BoardSync(private val context: Context) {
                         }
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.w("V2BoardSync: Network error", e)
                 SyncLog.add("网络错误: ${e.message}")
@@ -231,13 +230,17 @@ class V2BoardSync(private val context: Context) {
                     val json = JSONObject(responseBody)
                     val data = json.optJSONObject("data")
                     if (data != null) {
-                        session.balance = data.optInt("balance", 0)
-                        Log.d("V2BoardSync: balance=${session.balance}")
+                        currentCoroutineContext().ensureActive()
+                        if (!session.updateBalance(auth, data.optInt("balance", 0))) {
+                            return@withContext Result.failure(IllegalStateException("Account changed"))
+                        }
                     }
                     Result.success(Unit)
                 } else {
                     Result.failure(Exception("HTTP $code"))
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 Log.w("V2BoardSync: fetchUserInfo error", e)
                 Result.failure(e)

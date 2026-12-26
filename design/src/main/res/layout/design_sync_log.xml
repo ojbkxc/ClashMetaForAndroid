@@ -42,8 +42,8 @@
 
                     <ImageView
                         android:id="@+id/btn_refresh"
-                        android:layout_width="@dimen/item_tailing_component_size"
-                        android:layout_height="@dimen/item_tailing_component_size"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
                         android:layout_centerVertical="true"
                         android:layout_marginEnd="6dp"
                         android:layout_toStartOf="@id/btn_clear"
@@ -52,13 +52,13 @@
                         android:contentDescription="@string/refresh"
                         android:focusable="true"
                         android:onClick="@{() -> self.request(Request.Refresh)}"
-                        android:padding="@dimen/toolbar_image_action_padding"
+                        android:padding="12dp"
                         android:src="@drawable/ic_baseline_sync" />
 
                     <ImageView
                         android:id="@+id/btn_clear"
-                        android:layout_width="@dimen/item_tailing_component_size"
-                        android:layout_height="@dimen/item_tailing_component_size"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
                         android:layout_centerVertical="true"
                         android:layout_marginEnd="6dp"
                         android:layout_toStartOf="@id/btn_copy"
@@ -67,13 +67,13 @@
                         android:contentDescription="@string/clear"
                         android:focusable="true"
                         android:onClick="@{() -> self.request(Request.Clear)}"
-                        android:padding="@dimen/toolbar_image_action_padding"
+                        android:padding="12dp"
                         android:src="@drawable/ic_baseline_clear_all" />
 
                     <ImageView
                         android:id="@+id/btn_copy"
-                        android:layout_width="@dimen/item_tailing_component_size"
-                        android:layout_height="@dimen/item_tailing_component_size"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
                         android:background="?attr/selectableItemBackgroundBorderless"
@@ -81,7 +81,7 @@
                         android:contentDescription="@string/copy"
                         android:focusable="true"
                         android:onClick="@{() -> self.request(Request.Copy)}"
-                        android:padding="@dimen/toolbar_image_action_padding"
+                        android:padding="12dp"
                         android:src="@drawable/ic_baseline_content_copy" />
                 </RelativeLayout>
             </com.github.kr328.clash.design.view.ActivityBarLayout>
@@ -115,7 +115,7 @@
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     app:cardBackgroundColor="?attr/colorCardBackground"
-                    app:cardCornerRadius="14dp"
+                    app:cardCornerRadius="@dimen/large_action_card_radius"
                     app:cardElevation="0dp"
                     app:strokeColor="?attr/colorCardStroke"
                     app:strokeWidth="1dp">

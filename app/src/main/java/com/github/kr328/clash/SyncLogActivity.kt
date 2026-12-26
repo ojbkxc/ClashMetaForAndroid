@@ -22,15 +22,7 @@ class SyncLogActivity : BaseActivity<SyncLogDesign>() {
 
         suspend fun loadLogs() {
             val content = withContext(Dispatchers.IO) {
-                if (logFile.exists()) {
-                    try {
-                        logFile.readText()
-                    } catch (e: Exception) {
-                        "Failed to read log file: ${e.message}"
-                    }
-                } else {
-                    SyncLog.getFormatted()
-                }
+                runCatching { SyncLog.readAsync().get() }.getOrElse { SyncLog.getFormatted() }
             }
             design.setLogContent(logFile.absolutePath, content)
         }
@@ -45,14 +37,14 @@ class SyncLogActivity : BaseActivity<SyncLogDesign>() {
                     when (it) {
                         SyncLogDesign.Request.Refresh -> loadLogs()
                         SyncLogDesign.Request.Clear -> {
-                            withContext(Dispatchers.IO) {
-                                SyncLog.clear()
-                                if (logFile.exists()) {
-                                    runCatching { logFile.writeText("") }
-                                }
+                            val cleared = withContext(Dispatchers.IO) {
+                                runCatching { SyncLog.clearAsync().get() }.isSuccess
                             }
                             loadLogs()
-                            design.showToast(DesignR.string.sync_log_cleared, ToastDuration.Short)
+                            design.showToast(
+                                if (cleared) DesignR.string.sync_log_cleared else DesignR.string.log_clear_failed,
+                                ToastDuration.Short
+                            )
                         }
                         SyncLogDesign.Request.Copy -> {
                             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

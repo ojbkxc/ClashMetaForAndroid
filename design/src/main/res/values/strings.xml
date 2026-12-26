@@ -1,7 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="PluralsCandidate">
-    <string name="launch_name_meta">蓝星网络</string>
     <string name="launch_name_alpha">蓝星网络</string>
-    <string name="application_name_meta">蓝星网络</string>
     <string name="application_name_alpha">蓝星网络</string>
 
     <string name="stopped">Start</string>
@@ -378,7 +376,7 @@
     <string name="v2board_plans">Subscription Plans</string>
     <string name="v2board_sync">Sync Subscription</string>
     <string name="v2board_no_server_url">Server URL not configured</string>
-    <string name="v2board_no_server_url_hint">Please set v2board.url in local.properties</string>
+    <string name="v2board_no_server_url_hint">Contact your provider or go back and import a subscription link.</string>
     <string name="v2board_open_in_browser">Open in browser</string>
     <string name="v2board_sync_log">Log</string>
     <string name="format_v2board_traffic">%1$s / %2$s | Expires: %3$s</string>
@@ -497,4 +495,19 @@
     <string name="custom_subscription_interval_24h">24h</string>
     <string name="custom_subscription_duplicate_switched">Already exists, switched to: %s</string>
     <string name="home_first_launch_guide">Tap the top-left avatar to sign in and auto-sync your subscription.</string>
+    <string name="home_routes_title">Get your routes</string>
+    <string name="home_routes_hint">Sync your account, then tap Connect.</string>
+    <string name="home_routes_cta">Sync</string>
+    <string name="home_syncing_routes">Syncing routes…</string>
+    <string name="home_vpn_retry">VPN permission was declined. Tap Connect again and allow the VPN request.</string>
+    <string name="home_required_update">Update to continue. Your settings will be kept. Confirm the installation when Android asks.</string>
+    <string name="home_exit_update">Exit</string>
+    <string name="show_advanced">Show advanced settings  ＋</string>
+    <string name="hide_advanced">Hide advanced settings  −</string>
+    <string name="advanced_defaults_hint">Keep the defaults for everyday use. Open this section for network options and logs.</string>
+    <string name="general_options_hint">Appearance and app preferences</string>
+    <string name="stable_update_hint">Check for a compatible stable release</string>
+    <string name="profile_in_use">In use</string>
+    <string name="log_clear_prompt">Clear all sync logs?</string>
+    <string name="log_clear_failed">Unable to clear logs. Try again.</string>
 </resources>

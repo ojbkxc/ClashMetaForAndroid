@@ -34,8 +34,9 @@ object CustomSubscriptionDialog {
 
     internal fun isValidSubscriptionUrl(url: String): Boolean {
         val trimmed = url.trim()
-        return trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        return (uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) &&
+            !uri.host.isNullOrBlank() && (uri.port == -1 || uri.port in 1..65535)
     }
 
     internal fun deriveHostFromUrl(url: String): String? {
@@ -59,7 +60,7 @@ object CustomSubscriptionDialog {
         val padTop = (12 * density).toInt()
         val gap = (10 * density).toInt()
         val chipPadH = (12 * density).toInt()
-        val chipHeight = (34 * density).toInt()
+        val chipHeight = (44 * density).toInt()
         val chipGap = (8 * density).toInt()
 
         val clipboardUrl = readClipboardUrl(activity)
@@ -77,6 +78,8 @@ object CustomSubscriptionDialog {
             null,
             com.google.android.material.R.attr.textInputOutlinedStyle
         ).apply {
+            val radius = 16f * density
+            setBoxCornerRadii(radius, radius, radius, radius)
             hint = activity.getString(DesignR.string.custom_subscription_url_hint)
             isErrorEnabled = true
             addView(urlInput)
@@ -91,6 +94,8 @@ object CustomSubscriptionDialog {
             null,
             com.google.android.material.R.attr.textInputOutlinedStyle
         ).apply {
+            val radius = 16f * density
+            setBoxCornerRadii(radius, radius, radius, radius)
             hint = activity.getString(DesignR.string.custom_subscription_name_hint)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -124,6 +129,7 @@ object CustomSubscriptionDialog {
         fun updateChipSelection() {
             chipViews.forEachIndexed { idx, chip ->
                 val isSelected = idx == selectedIntervalIndex
+                chip.isSelected = isSelected
                 chip.background = ContextCompat.getDrawable(
                     activity,
                     if (isSelected) DesignR.drawable.bg_chip_selected else DesignR.drawable.bg_chip_unselected
@@ -143,12 +149,13 @@ object CustomSubscriptionDialog {
                     text = activity.getString(labelRes)
                     textSize = 12.5f
                     gravity = Gravity.CENTER
-                    setPadding(chipPadH, 0, chipPadH, 0)
+                    minHeight = chipHeight
+                    setPadding(chipPadH, chipGap, chipPadH, chipGap)
                     isClickable = true
                     isFocusable = true
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
-                        chipHeight
+                        LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply {
                         if (index > 0) marginStart = chipGap
                     }
@@ -169,12 +176,16 @@ object CustomSubscriptionDialog {
             addView(urlLayout)
             addView(nameLayout)
             addView(intervalLabel)
-            addView(intervalRow)
+            addView(android.widget.HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(intervalRow)
+                post { scrollTo(intervalRow.width, 0) }
+            })
         }
 
         val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(DesignR.string.custom_subscription_title)
-            .setView(container)
+            .setView(android.widget.ScrollView(activity).apply { addView(container) })
             .setPositiveButton(DesignR.string.custom_subscription_import, null)
             .setNegativeButton(DesignR.string.btn_cancel, null)
             .setNeutralButton(DesignR.string.custom_subscription_more) { _, _ ->
@@ -186,6 +197,7 @@ object CustomSubscriptionDialog {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val rawUrl = urlInput.text?.toString()?.trim().orEmpty()
                 if (!isValidSubscriptionUrl(rawUrl)) {
+                    urlInput.requestFocus()
                     urlLayout.error = activity.getString(DesignR.string.custom_subscription_invalid_url)
                     return@setOnClickListener
                 }
@@ -234,7 +246,7 @@ object CustomSubscriptionDialog {
                 runCatching {
                     withProfile {
                         val existing = queryAll().firstOrNull {
-                            it.type == Profile.Type.Url && it.source.trim() == url.trim()
+                            it.imported && it.type == Profile.Type.Url && it.source.trim() == url
                         }
                         if (existing != null) {
                             setActive(existing)
@@ -247,15 +259,14 @@ object CustomSubscriptionDialog {
                             withContext(NonCancellable) {
                                 commit(uuid)
                             }
-                            val created = queryByUUID(uuid)
-                            if (created != null) {
-                                setActive(created)
-                            }
-                            false to (created?.name ?: name)
                         } catch (e: Exception) {
-                            runCatching { delete(uuid) }
+                            // Only release the draft. A completed import can outlive its activity.
+                            withContext(NonCancellable) { runCatching { release(uuid) } }
                             throw e
                         }
+                        val created = checkNotNull(queryByUUID(uuid)?.takeIf { it.imported })
+                        setActive(created)
+                        false to created.name
                     }
                 }
             }

@@ -2,6 +2,8 @@ package com.github.kr328.clash.service
 
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
+import com.github.kr328.clash.service.data.Database
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.service.data.Imported
@@ -22,8 +24,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.math.BigDecimal
-import java.util.*
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 object ProfileProcessor {
@@ -35,14 +36,6 @@ object ProfileProcessor {
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
     }
-
-    private data class SubscriptionMeta(
-        val upload: Long,
-        val download: Long,
-        val total: Long,
-        val expire: Long,
-        val updateIntervalHours: Long?,
-    )
 
     suspend fun apply(context: Context, uuid: UUID, callback: IFetchObserver? = null) {
         withContext(NonCancellable) {
@@ -83,16 +76,12 @@ object ProfileProcessor {
 
                 profileLock.withLock {
                     if (PendingDao().queryByUUID(snapshot.uuid) == snapshot) {
-                        context.importedDir.resolve(snapshot.uuid.toString())
-                            .deleteRecursively()
-                        context.processingDir
-                            .copyRecursively(context.importedDir.resolve(snapshot.uuid.toString()))
-
                         val old = ImportedDao().queryByUUID(snapshot.uuid)
-                        val upload = subscriptionMeta?.upload ?: old?.upload ?: 0L
-                        val download = subscriptionMeta?.download ?: old?.download ?: 0L
-                        val total = subscriptionMeta?.total ?: old?.total ?: 0L
-                        val expire = subscriptionMeta?.expire ?: old?.expire ?: 0L
+                        val previousUsage = old?.takeIf { it.source == snapshot.source }
+                        val upload = subscriptionMeta?.upload ?: previousUsage?.upload ?: 0L
+                        val download = subscriptionMeta?.download ?: previousUsage?.download ?: 0L
+                        val total = subscriptionMeta?.total ?: previousUsage?.total ?: 0L
+                        val expire = subscriptionMeta?.expire ?: previousUsage?.expire ?: 0L
                         var updateInterval: Long = snapshot.interval
 
                         if (snapshot.type == Profile.Type.Url &&
@@ -122,13 +111,12 @@ object ProfileProcessor {
                                 expire,
                                 old?.createdAt ?: System.currentTimeMillis()
                             )
-                            if (old != null) {
-                                ImportedDao().update(new)
-                            } else {
-                                ImportedDao().insert(new)
+                            ProfileStorage.replace(context.processingDir, context.importedDir.resolve(snapshot.uuid.toString())) {
+                                Database.database.withTransaction {
+                                    if (old != null) ImportedDao().update(new) else ImportedDao().insert(new)
+                                    PendingDao().remove(snapshot.uuid)
+                                }
                             }
-
-                            PendingDao().remove(snapshot.uuid)
 
                             context.pendingDir.resolve(snapshot.uuid.toString())
                                 .deleteRecursively()
@@ -177,20 +165,18 @@ object ProfileProcessor {
 
                 profileLock.withLock {
                     val current = ImportedDao().queryByUUID(snapshot.uuid)
-                    if (current != null) {
-                        context.importedDir.resolve(snapshot.uuid.toString()).deleteRecursively()
-                        context.processingDir
-                            .copyRecursively(context.importedDir.resolve(snapshot.uuid.toString()))
-
-                        if (subscriptionMeta != null) {
-                            ImportedDao().update(
-                                current.copy(
-                                    upload = subscriptionMeta.upload,
-                                    download = subscriptionMeta.download,
-                                    total = subscriptionMeta.total,
-                                    expire = subscriptionMeta.expire,
+                    if (current != null && current.source == snapshot.source) {
+                        ProfileStorage.replace(context.processingDir, context.importedDir.resolve(snapshot.uuid.toString())) {
+                            if (subscriptionMeta != null) {
+                                ImportedDao().update(
+                                    current.copy(
+                                        upload = subscriptionMeta.upload ?: current.upload,
+                                        download = subscriptionMeta.download ?: current.download,
+                                        total = subscriptionMeta.total ?: current.total,
+                                        expire = subscriptionMeta.expire ?: current.expire,
+                                    )
                                 )
-                            )
+                            }
                         }
 
                         context.sendProfileChanged(snapshot.uuid)
@@ -224,7 +210,7 @@ object ProfileProcessor {
                 if (response.isSuccessful) {
                     userinfo = response.headers["subscription-userinfo"]
                     updateIntervalHeader = response.headers["profile-update-interval"]
-                    gotUsefulHeader = userinfo != null || updateIntervalHeader != null
+                    gotUsefulHeader = !userinfo.isNullOrBlank()
                 }
             }
 
@@ -237,48 +223,13 @@ object ProfileProcessor {
                 httpClient.newCall(getReq).execute().use { response ->
                     if (!response.isSuccessful) return null
                     userinfo = response.headers["subscription-userinfo"]
-                    updateIntervalHeader = response.headers["profile-update-interval"]
+                    updateIntervalHeader = response.headers["profile-update-interval"] ?: updateIntervalHeader
                 }
             }
 
             if (userinfo == null && updateIntervalHeader == null) return null
 
-            var upload = 0L
-            var download = 0L
-            var total = 0L
-            var expire = 0L
-
-            if (userinfo != null) {
-                for (flag in userinfo!!.split(";")) {
-                    val info = flag.split("=", limit = 2)
-                    if (info.size < 2) continue
-                    val key = info[0].trim().lowercase(Locale.ROOT)
-                    val value = info[1].trim()
-                    if (value.isEmpty()) continue
-                    try {
-                        when {
-                            key.contains("upload") ->
-                                upload = BigDecimal(value.substringBefore('.')).longValueExact()
-                            key.contains("download") ->
-                                download = BigDecimal(value.substringBefore('.')).longValueExact()
-                            key.contains("total") ->
-                                total = BigDecimal(value.substringBefore('.')).longValueExact()
-                            key.contains("expire") ->
-                                value.toDoubleOrNull()?.let { expire = (it * 1000).toLong() }
-                        }
-                    } catch (e: Exception) {
-                        Log.w("Parse subscription-userinfo flag failed ($key=$value): ${e.message}")
-                    }
-                }
-            }
-
-            SubscriptionMeta(
-                upload = upload,
-                download = download,
-                total = total,
-                expire = expire,
-                updateIntervalHours = updateIntervalHeader?.trim()?.toLongOrNull(),
-            )
+            SubscriptionMeta.parse(userinfo, updateIntervalHeader)
         } catch (e: Exception) {
             Log.w("Fetch subscription metadata failed: ${e.message}")
             null
@@ -327,7 +278,7 @@ object ProfileProcessor {
     }
 
     private fun Pending.enforceFieldValid() {
-        val scheme = Uri.parse(source)?.scheme?.lowercase(Locale.getDefault())
+        val scheme = Uri.parse(source)?.scheme?.lowercase()
 
         when {
             name.isBlank() ->

@@ -61,8 +61,7 @@ class ProfileReceiver : BroadcastReceiver() {
 
             Log.i("Reschedule all profiles update")
 
-            ImportedDao().queryAllUUIDs()
-                .mapNotNull { ImportedDao().queryByUUID(it) }
+            ImportedDao().queryAll()
                 .filter { it.type != Profile.Type.File }
                 .forEach { scheduleNext(context, it) }
         }
@@ -98,7 +97,7 @@ class ProfileReceiver : BroadcastReceiver() {
                 .lastModified()
 
             // file not existed
-            if (last < 0)
+            if (last <= 0)
                 return
 
             val interval = (imported.interval - (current - last)).coerceAtLeast(0)
@@ -116,7 +115,9 @@ class ProfileReceiver : BroadcastReceiver() {
                 return
 
             // retry after a failed update: 15, 30, 60 ... minutes, never later than the profile's own interval
-            val attempt = failures.merge(imported.uuid, 1) { a, b -> a + b } ?: 1
+            val attempt = synchronized(failures) {
+                ((failures[imported.uuid] ?: 0) + 1).also { failures[imported.uuid] = it }
+            }
             val delay = minOf(imported.interval, RETRY_DELAY shl (attempt - 1).coerceAtMost(10))
 
             context.getSystemService<AlarmManager>()

@@ -2,13 +2,13 @@
 
 基于 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid) 定制的 V2Board 订阅客户端，集成了 V2Board 账号登录、订阅自动同步、多域名回退、多账号管理等功能，同时完整保留原版 Clash Meta 的代理能力。
 
-**当前版本：v2.0.22**
+**当前版本 v2.0.3** · [下载正式版](https://github.com/ojbkxc/ClashMetaForAndroid/releases/latest) · Android ARM64
 
 ## 功能特性
 
 ### V2Board 集成
 
-- **账号登录** — 首次安装自动跳转 V2Board 登录页，登录状态持久化（基于 localStorage），无需重复登录
+- **账号登录** — 首次使用可从首页进入 V2Board 登录页，登录状态持久化（基于 localStorage），无需重复登录
 - **多账号管理** — 支持多个 V2Board 账号，通过邮箱自动识别：
   - 同一邮箱 → 自动更新对应订阅配置
   - 不同邮箱 → 自动创建新订阅（蓝星、蓝星1、蓝星2...）并激活
@@ -108,11 +108,11 @@ ClashMetaForAndroid/
 | 依赖 | 版本要求 |
 |------|----------|
 | Android SDK | compileSdk 35，minSdk 21 |
-| JDK | OpenJDK 11+ |
+| JDK | OpenJDK 21 |
 | NDK | 29.0.14206865 |
-| Go | 1.20+ |
+| Go | 1.26（与工作流一致） |
 | CMake | 3.0+ |
-| Gradle | 8.8.0+ |
+| Gradle | 8.10.2（使用仓库内的 Wrapper） |
 
 ## 快速开始
 
@@ -132,12 +132,6 @@ cd ClashMetaForAndroid
 ```properties
 # Android SDK 路径（必填）
 sdk.dir=/path/to/android-sdk
-
-# 自定义应用包名（可选）
-custom.application.id=com.my.compile.clash
-
-# 去掉包名后缀（可选，设为 true 后包名不再带 .alpha/.meta 后缀）
-remove.suffix=true
 ```
 
 ### 3. 配置 V2Board
@@ -254,14 +248,10 @@ v2board.server.domains=jc.lxseek.com,backup.lxseek.com
 ### 6. 编译
 
 ```bash
-# Alpha 版本
-./gradlew app:assembleAlphaRelease
-
-# Meta 版本
-./gradlew app:assembleMetaRelease
+./gradlew app:testAlphaDebugUnitTest app:assembleAlphaRelease
 ```
 
-编译产物输出至 `app/release/` 目录。
+编译产物位于 `app/build/outputs/apk/alpha/release/`。正式发布时对 APK 校验包名、版本号、ARM64 架构和签名证书，并附上 SHA-256 校验文件。
 
 ## 架构说明
 
@@ -269,15 +259,14 @@ v2board.server.domains=jc.lxseek.com,backup.lxseek.com
 
 ```
 首次安装
-  → 启动 App → 检测 hasEverLoggedIn = false
+  → 启动 App → 首页选择账号登录或手动导入订阅
   → 打开 V2Board 登录页（WebView）
   → 用户登录 → JS Bridge 捕获 auth_data
   → 保存到 SharedPreferences → hasEverLoggedIn = true
   → 自动同步订阅 → 进入主页
 
 再次启动
-  → 检测 hasEverLoggedIn = true → 直接进入主页
-  → 不发起任何网络请求
+  → 直接进入主页，按需刷新账号和订阅信息
   → 点击 Logo 进入账户时才加载 WebView
 
 WebView 加载时
@@ -336,16 +325,11 @@ WebView 加载时
 }
 ```
 
-## 产品变体
+## 安装与升级
 
-项目通过 Gradle `productFlavors` 提供两个变体：
+只构建 `alpha`，应用包名固定为 `com.lxseek.alpha`，支持 `arm64-v8a`。正式版只提供一个 APK。
 
-| 变体 | 包名后缀 | 说明 |
-|------|----------|------|
-| `alpha` | `.alpha` | 默认变体，开发/测试使用 |
-| `meta` | `.meta` | 发布变体 |
-
-可通过 `local.properties` 中 `remove.suffix=true` 去掉包名后缀。
+旧版 v2.0.3 的文件名带有 meta，实际包名仍为 `com.lxseek.alpha`。同版本号重发时，请从发布页手动下载安装，内部版本号已从 200003 提高至 200006。早期使用不同包名的安装需要单独安装，确认订阅迁移成功后再处理旧应用。
 
 ## 依赖说明
 

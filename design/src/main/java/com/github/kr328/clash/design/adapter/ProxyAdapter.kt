@@ -37,6 +37,11 @@ class ProxyAdapter(
             isClickable = isSelector
 
             updateState(true)
+            contentDescription = listOf(current.title, current.subtitle, current.delayText)
+                .filter { it.isNotBlank() }.joinToString(", ")
+            isSelected = current.isSelected
+            requestLayout()
+            invalidate()
         }
     }
 
@@ -54,7 +59,9 @@ class ProxyAdapter(
         }
 
         override fun areContentsTheSame(oldItem: ProxyViewState, newItem: ProxyViewState): Boolean {
-            return oldItem.proxy.delay == newItem.proxy.delay &&
+            return oldItem.proxy.type == newItem.proxy.type &&
+                   oldItem.proxy.isGroup == newItem.proxy.isGroup &&
+                   oldItem.proxy.delay == newItem.proxy.delay &&
                    oldItem.proxy.name == newItem.proxy.name &&
                    oldItem.proxy.title == newItem.proxy.title &&
                    oldItem.proxy.subtitle == newItem.proxy.subtitle

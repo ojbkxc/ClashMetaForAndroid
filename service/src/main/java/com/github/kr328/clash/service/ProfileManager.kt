@@ -14,15 +14,11 @@ import com.github.kr328.clash.service.util.directoryLastModified
 import com.github.kr328.clash.service.util.generateProfileUUID
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.service.util.pendingDir
-import com.github.kr328.clash.service.util.sendProfileChanged
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.FileNotFoundException
-import java.math.BigDecimal
 import java.util.*
 
 class ProfileManager(private val context: Context) : IProfileManager,
@@ -128,77 +124,9 @@ class ProfileManager(private val context: Context) : IProfileManager,
     }
 
     override suspend fun update(uuid: UUID) {
+        // ProfileWorker already refreshes traffic and expiry with the validated profile.
+        // A second GET used to overwrite fresh data and discard unsaved edits.
         scheduleUpdate(uuid, true)
-        ImportedDao().queryByUUID(uuid)?.let {
-            if (it.type == Profile.Type.Url && it.source.startsWith("https://",true)) {
-                updateFlow(it)
-            }
-        }
-    }
-
-    suspend fun updateFlow(old: Imported) {
-        val client = OkHttpClient()
-        try {
-            val versionName = context.packageManager.getPackageInfo(context.packageName, 0).versionName
-            val request = Request.Builder()
-                .url(old.source)
-                .header("User-Agent", "ClashMetaForAndroid/$versionName")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful || response.headers["subscription-userinfo"] == null) return
-
-                var upload: Long = 0
-                var download: Long = 0
-                var total: Long = 0
-                var expire: Long = 0
-
-                val userinfo = response.headers["subscription-userinfo"]
-                if (response.isSuccessful && userinfo != null) {
-
-                    val flags = userinfo.split(";")
-                    for (flag in flags) {
-                        val info = flag.split("=")
-                        if (info.size < 2 || info[1].isEmpty()) continue
-                        when {
-                            info[0].contains("upload") -> upload =
-                                BigDecimal(info[1].split('.').first()).longValueExact()
-
-                            info[0].contains("download") -> download =
-                                BigDecimal(info[1].split('.').first()).longValueExact()
-
-                            info[0].contains("total") -> total =
-                                BigDecimal(info[1].split('.').first()).longValueExact()
-
-                            info[0].contains("expire") ->
-                                expire = (info[1].toDouble() * 1000).toLong()
-                        }
-                    }
-                }
-
-                val new = Imported(
-                    old.uuid,
-                    old.name,
-                    old.type,
-                    old.source,
-                    old.interval,
-                    upload,
-                    download,
-                    total,
-                    expire,
-                    old.createdAt
-                )
-
-                ImportedDao().update(new)
-
-                PendingDao().remove(new.uuid)
-                context.sendProfileChanged(new.uuid)
-                // println(response.body!!.string())
-            }
-
-        } catch (e: Exception) {
-            System.out.println(e)
-        }
     }
 
     override suspend fun commit(uuid: UUID, callback: IFetchObserver?) {
@@ -220,36 +148,31 @@ class ProfileManager(private val context: Context) : IProfileManager,
     }
 
     override suspend fun queryByUUID(uuid: UUID): Profile? {
-        return resolveProfile(uuid)
+        return resolveProfile(uuid, ImportedDao().queryByUUID(uuid), PendingDao().queryByUUID(uuid), store.activeProfile)
     }
 
-    override suspend fun queryAll(): List<Profile> {
-        val uuids = withContext(Dispatchers.IO) {
-            (ImportedDao().queryAllUUIDs() + PendingDao().queryAllUUIDs()).distinct()
+    override suspend fun queryAll(): List<Profile> = withContext(Dispatchers.IO) {
+        // Preserve creation order, overlay edits, and append uncommitted profiles last.
+        val imported = ImportedDao().queryAll().associateBy { it.uuid }
+        val pending = PendingDao().queryAll().associateBy { it.uuid }
+        val active = store.activeProfile
+        (imported.keys + pending.keys).mapNotNull { uuid ->
+            resolveProfile(uuid, imported[uuid], pending[uuid], active)
         }
-
-        return uuids.mapNotNull { resolveProfile(it) }
     }
 
     override suspend fun queryActive(): Profile? {
         val active = store.activeProfile ?: return null
-
-        return if (ImportedDao().exists(active)) {
-            resolveProfile(active)
-        } else {
-            null
-        }
+        val imported = ImportedDao().queryByUUID(active) ?: return null
+        // Connection status must reflect the installed configuration, not a pending edit.
+        return resolveProfile(active, imported, null, active)
     }
 
     override suspend fun setActive(profile: Profile) {
         ProfileProcessor.active(context, profile.uuid)
     }
 
-    private suspend fun resolveProfile(uuid: UUID): Profile? {
-        val imported = ImportedDao().queryByUUID(uuid)
-        val pending = PendingDao().queryByUUID(uuid)
-
-        val active = store.activeProfile
+    private fun resolveProfile(uuid: UUID, imported: Imported?, pending: Pending?, active: UUID?): Profile? {
         val name = pending?.name ?: imported?.name ?: return null
         val type = pending?.type ?: imported?.type ?: return null
         val source = pending?.source ?: imported?.source ?: return null
@@ -270,16 +193,15 @@ class ProfileManager(private val context: Context) : IProfileManager,
             download,
             total,
             expire,
-            resolveUpdatedAt(uuid),
+            resolveUpdatedAt(uuid, pending != null),
             imported != null,
             pending != null
         )
     }
 
-    private fun resolveUpdatedAt(uuid: UUID): Long {
-        return context.pendingDir.resolve(uuid.toString()).directoryLastModified
-            ?: context.importedDir.resolve(uuid.toString()).directoryLastModified
-            ?: -1
+    private fun resolveUpdatedAt(uuid: UUID, pending: Boolean): Long {
+        val root = if (pending) context.pendingDir else context.importedDir
+        return root.resolve(uuid.toString()).directoryLastModified ?: -1L
     }
 
     private fun cloneImportedFiles(source: UUID, target: UUID = source) {

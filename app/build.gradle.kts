@@ -1,3 +1,4 @@
+import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -25,8 +26,7 @@ dependencies {
     implementation(libs.androidx.coordinator)
     implementation(libs.androidx.recyclerview)
     implementation(libs.google.material)
-    // implementation(libs.quickie.bundled)   // QR 扫描库，暂时注释
-    // implementation(libs.androidx.activity.ktx)  // 未使用
+    testImplementation("junit:junit:4.13.2")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
@@ -35,65 +35,47 @@ tasks.getByName("clean", type = Delete::class) {
     delete(file("release"))
 }
 
-val geoFilesDownloadDir = "src/main/assets"
+// Build-generated data belongs in build/, keeping clean away from source assets.
+val geoAssets = layout.buildDirectory.dir("generated/geoAssets")
+android.sourceSets.getByName("main").assets.srcDir(geoAssets)
 
-task("downloadGeoFiles") {
-
-    val geoFilesUrls = mapOf(
-        "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb" to "geoip.metadb",
-        "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat" to "geosite.dat",
-        // "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb" to "country.mmdb",
-        // "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb" to "ASN.mmdb",  // 后端配置未使用 ASN 规则
-    )
-
+val downloadGeoFiles by tasks.registering {
+    val names = listOf("geoip.metadb", "geosite.dat")
+    outputs.files(names.map { name -> geoAssets.map { it.file(name) } })
     doLast {
-        geoFilesUrls.forEach { (downloadUrl, outputFileName) ->
-            val outputPath = file("$geoFilesDownloadDir/$outputFileName")
-            outputPath.parentFile.mkdirs()
-            
-            if (outputPath.exists()) {
-                println("$outputFileName already exists, skipping download")
-                return@forEach
-            }
-            
-            var lastException: Exception? = null
-            val maxRetries = 3
-            var attempt = 0
-            
-            while (attempt < maxRetries) {
-                try {
-                    val url = URI(downloadUrl).toURL()
-                    url.openStream().use { input ->
-                        Files.copy(input, outputPath.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                        println("$outputFileName downloaded to $outputPath")
-                    }
-                    return@forEach
-                } catch (e: Exception) {
-                    lastException = e
-                    attempt++
-                    if (attempt < maxRetries) {
-                        val delayMs = (1000L * Math.pow(2.0, (attempt - 1).toDouble())).toLong()
-                        println("Download attempt $attempt failed for $outputFileName. Retrying in ${delayMs}ms...")
-                        Thread.sleep(delayMs)
+        val dir = geoAssets.get().asFile.apply { mkdirs() }
+        for (name in names) {
+            val output = dir.resolve(name)
+            if (output.length() > 0) continue
+            val url = URI("https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/$name").toURL()
+            val temp = Files.createTempFile(dir.toPath(), name, ".part")
+            try {
+                for (attempt in 1..3) {
+                    try {
+                        val connection = url.openConnection().apply {
+                            connectTimeout = 15000
+                            readTimeout = 60000
+                        }
+                        val size = connection.getInputStream().use { input ->
+                            Files.copy(input, temp, StandardCopyOption.REPLACE_EXISTING)
+                        }
+                        val expected = connection.contentLengthLong
+                        if (size <= 0 || (expected > 0 && expected != size)) {
+                            throw IOException("Incomplete download for $name")
+                        }
+                        Files.move(temp, output.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        break
+                    } catch (error: IOException) {
+                        if (attempt == 3) throw error
+                        Thread.sleep(1000L * attempt)
                     }
                 }
+            } finally {
+                Files.deleteIfExists(temp)
             }
-            
-            throw lastException ?: Exception("Failed to download $outputFileName after $maxRetries attempts")
         }
     }
 }
 
-afterEvaluate {
-    val downloadGeoFilesTask = tasks["downloadGeoFiles"]
-
-    tasks.forEach {
-        if (it.name.startsWith("assemble")) {
-            it.dependsOn(downloadGeoFilesTask)
-        }
-    }
-}
-
-tasks.getByName("clean", type = Delete::class) {
-    delete(file(geoFilesDownloadDir))
-}
+// Assets must exist before merging, even for clean parallel builds.
+tasks.named("preBuild") { dependsOn(downloadGeoFiles) }
