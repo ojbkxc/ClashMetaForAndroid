@@ -17,10 +17,6 @@ golang {
             tags.set(listOf("foss", "with_gvisor", "cmfa", "no_naive", "no_tailscale", "no_zerotier", "no_easytier"))
             srcDir.set(file("src/foss/golang"))
         }
-        create("meta") {
-            tags.set(listOf("foss", "with_gvisor", "cmfa", "no_naive", "no_tailscale", "no_zerotier", "no_easytier"))
-            srcDir.set(file("src/foss/golang"))
-        }
         all {
             fileName.set("libclash.so")
             packageName.set("cfa/native")
@@ -62,7 +58,7 @@ afterEvaluate {
     }
 }
 
-val abis = listOf("arm64-v8a" to "Arm64V8a", "armeabi-v7a" to "ArmeabiV7a", "x86" to "X86", "x86_64" to "X8664")
+val abis = listOf("arm64-v8a" to "Arm64V8a")
 
 androidComponents.onVariants { variant ->
     val cmakeName = if (variant.buildType == "debug") "Debug" else "RelWithDebInfo"
