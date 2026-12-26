@@ -25,8 +25,13 @@ class MainApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
-        // Initialize unified configuration from assets/v2board.properties
-        ConfigManager.init(this)
+        ConfigManager.init(
+            this,
+            BuildConfig.V2BOARD_URL,
+            BuildConfig.V2BOARD_DOMAINS,
+            BuildConfig.V2BOARD_SYNC_INTERVAL,
+            BuildConfig.V2BOARD_APP_NAME,
+        )
 
         // Initialize sync log file
         SyncLog.init(this)

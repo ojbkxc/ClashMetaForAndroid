@@ -56,23 +56,11 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         design.fetch()
 
-        // Non-blocking startup update check
         launch {
             delay(3000)
-            try {
-                val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName
-                    ?: return@launch
-                val release = withContext(Dispatchers.IO) {
-                    UpdateChecker.checkForUpdate(this@MainActivity)
-                } ?: return@launch
-                if (UpdateChecker.compareVersions(currentVersion, release.tagName) < 0) {
-                    withContext(Dispatchers.Main) {
-                        if (!isFinishing && !isDestroyed) {
-                            UpdateChecker.showUpdateDialog(this@MainActivity, currentVersion, release)
-                        }
-                    }
-                }
-            } catch (_: Exception) {
+            val release = UpdateChecker.checkForUpdate(this@MainActivity) ?: return@launch
+            if (!isFinishing && !isDestroyed && release.isNewerThan(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)) {
+                UpdateChecker.showUpdateDialog(this@MainActivity, BuildConfig.VERSION_NAME, release)
             }
         }
 
