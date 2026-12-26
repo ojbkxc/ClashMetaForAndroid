@@ -2,7 +2,6 @@ package com.github.kr328.clash.design
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 import com.github.kr328.clash.core.model.TunnelState
@@ -29,7 +28,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private val binding = DesignMainBinding
         .inflate(context.layoutInflater, context.root, false)
 
-    private var onboardingMode = false
+    private var heroAction = Request.ToggleStatus
+    private var lastTraffic: Long? = null
 
     private val colorPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorPrimary)
     private val colorCardBg = context.resolveThemedColor(R.attr.colorCardBackground)
@@ -69,6 +69,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         withContext(Dispatchers.Main) {
             binding.clashRunning = running
             if (!running) {
+                lastTraffic = null
                 binding.trafficUpload.text = ""
                 binding.trafficDownload.text = ""
             }
@@ -86,56 +87,67 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     ) {
         withContext(Dispatchers.Main) {
             binding.clashRunning = running
-            onboardingMode = !running && !loggedIn && !hasActiveProfile
+            heroAction = when {
+                running || hasActiveProfile -> Request.ToggleStatus
+                loggedIn -> Request.SyncSubscription
+                else -> Request.OpenV2BoardLogin
+            }
 
             val dp1 = context.resources.displayMetrics.density
             val pillRadius = 999f * dp1
 
             when {
                 running -> {
-                    binding.cardStatus.setCardBackgroundColor(colorPrimary)
-                    binding.cardStatus.strokeWidth = 0
+                    binding.cardStatus.setCardBackgroundColor(colorCardBg)
+                    binding.cardStatus.strokeWidth = dp1.toInt().coerceAtLeast(1)
+                    binding.cardStatus.strokeColor = colorCardStroke
                     binding.statusIcon.setImageResource(R.drawable.ic_outline_flash)
-                    binding.statusIcon.imageTintList = ColorStateList.valueOf(Color.WHITE)
+                    binding.statusIcon.imageTintList = ColorStateList.valueOf(colorSuccess)
                     binding.statusTitle.text = context.getString(R.string.home_connected)
-                    binding.statusTitle.setTextColor(Color.WHITE)
+                    binding.statusTitle.setTextColor(colorTextPrimary)
 
                     val sub = listOfNotNull(
                         planName?.takeIf { it.isNotBlank() },
                         profileName?.takeIf { it.isNotBlank() },
                     ).firstOrNull() ?: context.getString(R.string.home_tap_to_disconnect)
                     binding.statusSubtitle.text = sub
-                    binding.statusSubtitle.setTextColor(Color.argb(0xDD, 0xFF, 0xFF, 0xFF))
+                    binding.statusSubtitle.setTextColor(colorTextSecondary)
 
                     binding.statusActionPill.text = context.getString(R.string.home_disconnect_cta)
-                    binding.statusActionPill.setTextColor(Color.WHITE)
+                    binding.statusActionPill.setTextColor(colorButtonText)
                     binding.statusActionPill.background = GradientDrawable().apply {
                         cornerRadius = pillRadius
-                        setColor(Color.argb(0x33, 0xFF, 0xFF, 0xFF))
+                        setColor(colorButtonBg)
                     }
 
                     if (!expiryText.isNullOrBlank()) {
                         binding.statusExpiry.text = expiryText
-                        binding.statusExpiry.setTextColor(expiryColor ?: Color.argb(0xEE, 0xFF, 0xFF, 0xFF))
+                        binding.statusExpiry.setTextColor(expiryColor ?: colorTextSecondary)
                         binding.statusExpiry.visibility = View.VISIBLE
                     } else {
                         binding.statusExpiry.text = ""
-                        binding.statusExpiry.setTextColor(Color.argb(0xEE, 0xFF, 0xFF, 0xFF))
+                        binding.statusExpiry.setTextColor(colorTextSecondary)
                         binding.statusExpiry.visibility = View.GONE
                     }
                 }
-                onboardingMode -> {
+                heroAction != Request.ToggleStatus -> {
                     binding.cardStatus.setCardBackgroundColor(colorCardBg)
                     binding.cardStatus.strokeWidth = dp1.toInt().coerceAtLeast(1)
                     binding.cardStatus.strokeColor = colorCardStroke
                     binding.statusIcon.setImageResource(R.drawable.ic_baseline_person)
                     binding.statusIcon.imageTintList = ColorStateList.valueOf(colorTextPrimary)
-                    binding.statusTitle.text = context.getString(R.string.home_onboarding_title)
+                    binding.statusTitle.text = context.getString(
+                        if (loggedIn) R.string.home_routes_title else R.string.home_onboarding_title
+                    )
                     binding.statusTitle.setTextColor(colorTextPrimary)
-                    binding.statusSubtitle.text = context.getString(R.string.home_onboarding_subtitle)
+                    binding.statusSubtitle.text = context.getString(
+                        if (loggedIn) R.string.home_routes_hint else R.string.home_onboarding_subtitle
+                    )
                     binding.statusSubtitle.setTextColor(colorTextSecondary)
 
-                    binding.statusActionPill.text = context.getString(R.string.home_onboarding_cta)
+                    binding.statusActionPill.text = context.getString(
+                        if (loggedIn) R.string.home_routes_cta else R.string.home_onboarding_cta
+                    )
                     binding.statusActionPill.setTextColor(colorButtonText)
                     binding.statusActionPill.background = GradientDrawable().apply {
                         cornerRadius = pillRadius
@@ -183,7 +195,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     suspend fun setForwarded(value: Long) {
         withContext(Dispatchers.Main) {
-            if (binding.clashRunning) {
+            if (binding.clashRunning && lastTraffic != value) {
+                lastTraffic = value
                 binding.trafficUpload.text = value.trafficCompactUpload()
                 binding.trafficDownload.text = value.trafficCompactDownload()
             }
@@ -232,11 +245,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     }
 
     fun onHeroClicked() {
-        if (onboardingMode) {
-            request(Request.OpenV2BoardLogin)
-        } else {
-            request(Request.ToggleStatus)
-        }
+        request(heroAction)
     }
 
     fun request(request: Request) {
