@@ -57,7 +57,7 @@
     <dimen name="preference_fullscreen_button_padding">20dp</dimen>
 
     <!-- Main Design -->
-    <dimen name="main_card_margin_vertical">10dp</dimen>
+    <dimen name="main_card_margin_vertical">7dp</dimen>
     <dimen name="main_label_margin_vertical">2dp</dimen>
     <dimen name="main_padding_horizontal">20dp</dimen>
     <dimen name="main_logo_size">24dp</dimen>
@@ -69,9 +69,9 @@
     <dimen name="proxy_content_padding_grid3">10dp</dimen>
     <dimen name="proxy_text_margin">8dp</dimen>
     <dimen name="proxy_text_margin_grid3">4dp</dimen>
-    <dimen name="proxy_text_size">13sp</dimen>
-    <dimen name="proxy_text_size_grid3">11.5sp</dimen>
-    <dimen name="proxy_card_radius">12dp</dimen>
+    <dimen name="proxy_text_size">14sp</dimen>
+    <dimen name="proxy_text_size_grid3">12sp</dimen>
+    <dimen name="proxy_card_radius">16dp</dimen>
     <dimen name="proxy_card_offset">0dp</dimen>
 
     <!-- Properties Design -->

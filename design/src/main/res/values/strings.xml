@@ -504,4 +504,10 @@
     <string name="home_vpn_retry">VPN permission was declined. Tap Connect again and allow the VPN request.</string>
     <string name="home_required_update">Update to continue. Your settings will be kept. Confirm the installation when Android asks.</string>
     <string name="home_exit_update">Exit</string>
+    <string name="show_advanced">Show advanced settings  ＋</string>
+    <string name="hide_advanced">Hide advanced settings  −</string>
+    <string name="advanced_defaults_hint">Keep the defaults for everyday use. Open this section for network options and logs.</string>
+    <string name="general_options_hint">Appearance and app preferences</string>
+    <string name="stable_update_hint">Check for a compatible stable release</string>
+    <string name="profile_in_use">In use</string>
 </resources>
