@@ -15,6 +15,9 @@ interface PendingDao {
     @Query("SELECT EXISTS(SELECT 1 FROM pending WHERE uuid = :uuid)")
     suspend fun exists(uuid: UUID): Boolean
 
+    @Query("SELECT * FROM pending ORDER BY createdAt")
+    suspend fun queryAll(): List<Pending>
+
     @Query("SELECT uuid FROM pending ORDER BY createdAt")
     suspend fun queryAllUUIDs(): List<UUID>
 

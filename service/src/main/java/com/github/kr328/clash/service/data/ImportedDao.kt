@@ -9,6 +9,9 @@ interface ImportedDao {
     @Query("SELECT * FROM imported WHERE uuid = :uuid")
     suspend fun queryByUUID(uuid: UUID): Imported?
 
+    @Query("SELECT * FROM imported ORDER BY createdAt")
+    suspend fun queryAll(): List<Imported>
+
     @Query("SELECT uuid FROM imported ORDER BY createdAt")
     suspend fun queryAllUUIDs(): List<UUID>
 
