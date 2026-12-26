@@ -90,7 +90,7 @@ object RootHelper {
         val pkgName = try {
             Global.application.packageName
         } catch (_: Exception) {
-            "com.lxseek"
+            "com.lxseek.alpha"
         }
         val (code, output) = RootChecker.execute("dumpsys package $pkgName")
         if (code == 0) {
