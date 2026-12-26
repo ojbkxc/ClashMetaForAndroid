@@ -13,16 +13,14 @@ object ConfigManager {
     private const val DEFAULT_SYNC_INTERVAL = "1440"
     private const val DEFAULT_APP_NAME = "蓝星网络"
 
-    fun init(context: Context) {
-        properties = Properties()
-        try {
-            context.assets.open("v2board.properties").use { inputStream ->
-                properties.load(inputStream)
-            }
-        } catch (e: Exception) {
-            // properties file not found, will use hardcoded defaults
+    fun init(context: Context, server: String, domains: String, interval: Long, appName: String) {
+        properties = Properties().apply {
+            if (server.isNotBlank()) setProperty("v2board.server.url", server)
+            if (domains.isNotBlank()) setProperty("v2board.server.domains", domains)
+            setProperty("v2board.sync.interval", interval.toString())
+            if (appName.isNotBlank()) setProperty("v2board.app.name", appName)
         }
-        
+
         try {
             val envFile = File(context.filesDir, ".env")
             if (envFile.exists()) {
