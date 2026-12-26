@@ -1,12 +1,12 @@
 package com.github.kr328.clash.service.root
 
+import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.common.RootChecker
 import kotlinx.coroutines.delay
 
 object RootHelper {
     private const val TPROXY_PORT = 7892
     private const val DNS_HIJACK_PORT = 1053
-    private const val PACKAGE_NAME = "com.github.kr328.clash"
 
     // Chain names - unified naming style (refer to Surfing)
     private const val CHAIN_EXTERNAL = "CLASH_EXTERNAL"
@@ -78,7 +78,21 @@ object RootHelper {
      */
     private fun getAppUid(): Int {
         if (cachedProxyUid > 0) return cachedProxyUid
-        val (code, output) = RootChecker.execute("dumpsys package $PACKAGE_NAME")
+        try {
+            val uid = Global.application.applicationInfo.uid
+            if (uid > 0) {
+                cachedProxyUid = uid
+                return uid
+            }
+        } catch (_: Exception) {
+            // Fall through to dumpsys lookup if Global.application is not yet initialized
+        }
+        val pkgName = try {
+            Global.application.packageName
+        } catch (_: Exception) {
+            "com.lxseek"
+        }
+        val (code, output) = RootChecker.execute("dumpsys package $pkgName")
         if (code == 0) {
             val match = Regex("userId=(\\d+)").find(output)
             if (match != null) {
@@ -304,9 +318,7 @@ object RootHelper {
             "sysctl -w net.ipv4.tcp_synack_retries=5 2>/dev/null",
             "sysctl -w net.ipv4.tcp_fastopen=0 2>/dev/null"
         )
-        for (cmd in commands) {
-            RootChecker.execute(cmd)
-        }
+        RootChecker.executeScript(commands)
         return true
     }
 
@@ -364,9 +376,7 @@ object RootHelper {
             "sysctl -w net.ipv4.tcp_synack_retries=2 2>/dev/null",
             "sysctl -w net.ipv4.tcp_fastopen=3 2>/dev/null"
         )
-        for (cmd in commands) {
-            RootChecker.execute(cmd)
-        }
+        RootChecker.executeScript(commands)
         return true
     }
 
@@ -472,7 +482,7 @@ object RootHelper {
 
         // Bypass LAN traffic (exclude hotspot subnets)
         val bypassSubnets = listOf(
-            "0.0.0.0/8", "10.0.0.0/8", "100.0.0.0/8", "127.0.0.0/8",
+            "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
             "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
             "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32"
         )
@@ -872,69 +882,79 @@ object RootHelper {
     private fun clearTransparentProxy() {
         // Restore kernel parameters to default values
         restoreKernel()
-        
-        // Clean IPv4 routing rules
-        RootChecker.execute("ip rule del fwmark $MARK_VALUE table $TABLE_ID pref $TABLE_PREF 2>/dev/null")
-        RootChecker.execute("ip route del local default dev lo table $TABLE_ID 2>/dev/null")
 
-        // Clean IPv6 routing rules
-        RootChecker.execute("ip -6 rule del fwmark $MARK_VALUE table $TABLE_ID pref $TABLE_PREF 2>/dev/null")
-        RootChecker.execute("ip -6 route del local default dev lo table $TABLE_ID 2>/dev/null")
+        val commands = mutableListOf(
+            // Clean IPv4 routing rules
+            "ip rule del fwmark $MARK_VALUE table $TABLE_ID pref $TABLE_PREF 2>/dev/null",
+            "ip route del local default dev lo table $TABLE_ID 2>/dev/null",
 
-        // Clean DIVERT chain
-        RootChecker.execute("iptables -t mangle -D PREROUTING -p tcp -m socket -j $CHAIN_DIVERT 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -F $CHAIN_DIVERT 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -X $CHAIN_DIVERT 2>/dev/null")
+            // Clean IPv6 routing rules
+            "ip -6 rule del fwmark $MARK_VALUE table $TABLE_ID pref $TABLE_PREF 2>/dev/null",
+            "ip -6 route del local default dev lo table $TABLE_ID 2>/dev/null",
 
-        // Clean DIVERT_V6 chain
-        RootChecker.execute("ip6tables -t mangle -D PREROUTING -p tcp -m socket -j $CHAIN_DIVERT_V6 2>/dev/null")
-        RootChecker.execute("ip6tables -t mangle -F $CHAIN_DIVERT_V6 2>/dev/null")
-        RootChecker.execute("ip6tables -t mangle -X $CHAIN_DIVERT_V6 2>/dev/null")
+            // Clean DIVERT chain (TCP + UDP)
+            "iptables -t mangle -D PREROUTING -p tcp -m socket -j $CHAIN_DIVERT 2>/dev/null",
+            "iptables -t mangle -D PREROUTING -p udp -m socket -j $CHAIN_DIVERT 2>/dev/null",
+            "iptables -t mangle -F $CHAIN_DIVERT 2>/dev/null",
+            "iptables -t mangle -X $CHAIN_DIVERT 2>/dev/null",
+
+            // Clean DIVERT_V6 chain (TCP + UDP)
+            "ip6tables -t mangle -D PREROUTING -p tcp -m socket -j $CHAIN_DIVERT_V6 2>/dev/null",
+            "ip6tables -t mangle -D PREROUTING -p udp -m socket -j $CHAIN_DIVERT_V6 2>/dev/null",
+            "ip6tables -t mangle -F $CHAIN_DIVERT_V6 2>/dev/null",
+            "ip6tables -t mangle -X $CHAIN_DIVERT_V6 2>/dev/null",
+        )
 
         // Clean DNS chains (mangle and nat tables)
         for (table in listOf("nat", "mangle")) {
-            RootChecker.execute("iptables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            RootChecker.execute("iptables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL 2>/dev/null")
-            RootChecker.execute("iptables -t $table -F $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            RootChecker.execute("iptables -t $table -X $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            RootChecker.execute("iptables -t $table -F $CHAIN_DNS_LOCAL 2>/dev/null")
-            RootChecker.execute("iptables -t $table -X $CHAIN_DNS_LOCAL 2>/dev/null")
+            commands.add("iptables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL 2>/dev/null")
+            commands.add("iptables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL 2>/dev/null")
+            commands.add("iptables -t $table -F $CHAIN_DNS_EXTERNAL 2>/dev/null")
+            commands.add("iptables -t $table -X $CHAIN_DNS_EXTERNAL 2>/dev/null")
+            commands.add("iptables -t $table -F $CHAIN_DNS_LOCAL 2>/dev/null")
+            commands.add("iptables -t $table -X $CHAIN_DNS_LOCAL 2>/dev/null")
 
             // IPv6 DNS chains
-            RootChecker.execute("ip6tables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t $table -F $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t $table -X $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t $table -F $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t $table -X $CHAIN_DNS_LOCAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -F $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -X $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -F $CHAIN_DNS_LOCAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -X $CHAIN_DNS_LOCAL_V6 2>/dev/null")
         }
 
-        // Clean BOX_LOCAL and BOX_EXTERNAL
-        RootChecker.execute("iptables -t mangle -D PREROUTING -j $CHAIN_EXTERNAL 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -D OUTPUT -j $CHAIN_LOCAL 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -F $CHAIN_EXTERNAL 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -X $CHAIN_EXTERNAL 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -F $CHAIN_LOCAL 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -X $CHAIN_LOCAL 2>/dev/null")
+        commands.addAll(
+            listOf(
+                // Clean BOX_LOCAL and BOX_EXTERNAL
+                "iptables -t mangle -D PREROUTING -j $CHAIN_EXTERNAL 2>/dev/null",
+                "iptables -t mangle -D OUTPUT -j $CHAIN_LOCAL 2>/dev/null",
+                "iptables -t mangle -F $CHAIN_EXTERNAL 2>/dev/null",
+                "iptables -t mangle -X $CHAIN_EXTERNAL 2>/dev/null",
+                "iptables -t mangle -F $CHAIN_LOCAL 2>/dev/null",
+                "iptables -t mangle -X $CHAIN_LOCAL 2>/dev/null",
 
-        // Clean IPv6 chains
-        RootChecker.execute("ip6tables -t mangle -D PREROUTING -j $CHAIN_EXTERNAL_V6 2>/dev/null")
-        RootChecker.execute("ip6tables -t mangle -D OUTPUT -j $CHAIN_LOCAL_V6 2>/dev/null")
-        RootChecker.execute("ip6tables -t mangle -F $CHAIN_EXTERNAL_V6 2>/dev/null")
-        RootChecker.execute("ip6tables -t mangle -X $CHAIN_EXTERNAL_V6 2>/dev/null")
-        RootChecker.execute("ip6tables -t mangle -F $CHAIN_LOCAL_V6 2>/dev/null")
-        RootChecker.execute("ip6tables -t mangle -X $CHAIN_LOCAL_V6 2>/dev/null")
+                // Clean IPv6 chains
+                "ip6tables -t mangle -D PREROUTING -j $CHAIN_EXTERNAL_V6 2>/dev/null",
+                "ip6tables -t mangle -D OUTPUT -j $CHAIN_LOCAL_V6 2>/dev/null",
+                "ip6tables -t mangle -F $CHAIN_EXTERNAL_V6 2>/dev/null",
+                "ip6tables -t mangle -X $CHAIN_EXTERNAL_V6 2>/dev/null",
+                "ip6tables -t mangle -F $CHAIN_LOCAL_V6 2>/dev/null",
+                "ip6tables -t mangle -X $CHAIN_LOCAL_V6 2>/dev/null",
 
-        // Clean nat table
-        RootChecker.execute("iptables -t nat -D OUTPUT -j $CHAIN_EXTERNAL 2>/dev/null")
-        RootChecker.execute("iptables -t nat -F $CHAIN_EXTERNAL 2>/dev/null")
-        RootChecker.execute("iptables -t nat -X $CHAIN_EXTERNAL 2>/dev/null")
+                // Clean nat table
+                "iptables -t nat -D OUTPUT -j $CHAIN_EXTERNAL 2>/dev/null",
+                "iptables -t nat -F $CHAIN_EXTERNAL 2>/dev/null",
+                "iptables -t nat -X $CHAIN_EXTERNAL 2>/dev/null",
 
-        // Clean LOCAL_IP chain
-        RootChecker.execute("iptables -t mangle -F $CHAIN_LOCAL_IP 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -X $CHAIN_LOCAL_IP 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -F $CHAIN_LOCAL_IP_V6 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -X $CHAIN_LOCAL_IP_V6 2>/dev/null")
+                // Clean LOCAL_IP chain
+                "iptables -t mangle -F $CHAIN_LOCAL_IP 2>/dev/null",
+                "iptables -t mangle -X $CHAIN_LOCAL_IP 2>/dev/null",
+                "iptables -t mangle -F $CHAIN_LOCAL_IP_V6 2>/dev/null",
+                "iptables -t mangle -X $CHAIN_LOCAL_IP_V6 2>/dev/null",
+            )
+        )
+
+        RootChecker.executeScript(commands)
     }
 
     /**
@@ -999,22 +1019,24 @@ object RootHelper {
      * Clear DNS hijack rules
      */
     private fun clearDnsHijack() {
+        val commands = mutableListOf<String>()
         for (table in listOf("nat", "mangle")) {
-            RootChecker.execute("iptables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            RootChecker.execute("iptables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL 2>/dev/null")
-            RootChecker.execute("iptables -t $table -F $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            RootChecker.execute("iptables -t $table -X $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            RootChecker.execute("iptables -t $table -F $CHAIN_DNS_LOCAL 2>/dev/null")
-            RootChecker.execute("iptables -t $table -X $CHAIN_DNS_LOCAL 2>/dev/null")
+            commands.add("iptables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL 2>/dev/null")
+            commands.add("iptables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL 2>/dev/null")
+            commands.add("iptables -t $table -F $CHAIN_DNS_EXTERNAL 2>/dev/null")
+            commands.add("iptables -t $table -X $CHAIN_DNS_EXTERNAL 2>/dev/null")
+            commands.add("iptables -t $table -F $CHAIN_DNS_LOCAL 2>/dev/null")
+            commands.add("iptables -t $table -X $CHAIN_DNS_LOCAL 2>/dev/null")
 
             // IPv6 DNS chains
-            RootChecker.execute("ip6tables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t $table -F $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t $table -X $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t $table -F $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t $table -X $CHAIN_DNS_LOCAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -F $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -X $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -F $CHAIN_DNS_LOCAL_V6 2>/dev/null")
+            commands.add("ip6tables -t $table -X $CHAIN_DNS_LOCAL_V6 2>/dev/null")
         }
+        RootChecker.executeScript(commands)
     }
 
     /**

@@ -1,18 +1,15 @@
 package com.github.kr328.clash.v2board
 
 import android.content.Context
-import android.os.Build
 import com.github.kr328.clash.common.log.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONObject
 import java.net.Proxy
-import java.security.SecureRandom
-import java.security.cert.X509Certificate
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLContext
-import javax.net.ssl.X509TrustManager
 
 class V2BoardSync(private val context: Context) {
     val config = V2BoardConfig(context)
@@ -30,68 +27,42 @@ class V2BoardSync(private val context: Context) {
     }
 
     private val httpClient by lazy {
-        val builder = OkHttpClient.Builder()
+        OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            // 禁用代理，防止 Charles/Fiddler 等抓包工具拦截
+            // 禁用代理，防止抓包工具拦截
             .proxy(Proxy.NO_PROXY)
-
-        // Android 7+ 默认不信任用户安装的 CA 证书
-        // 但为了防止 root 设备或特殊环境，额外限制只信任系统 CA
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-            try {
-                val trustManager = object : X509TrustManager {
-                    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-                    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-                        // 在低版本 Android 上，使用系统默认验证
-                        val defaultTrustManager = getDefaultTrustManager()
-                        defaultTrustManager?.checkServerTrusted(chain, authType)
-                    }
-                    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-                }
-                val sslContext = SSLContext.getInstance("TLS")
-                sslContext.init(null, arrayOf(trustManager), SecureRandom())
-                builder.sslSocketFactory(sslContext.socketFactory, trustManager)
-            } catch (_: Exception) {}
-        }
-
-        builder.build()
-    }
-
-    private fun getDefaultTrustManager(): X509TrustManager? {
-        return try {
-            val factory = javax.net.ssl.TrustManagerFactory.getInstance(
-                javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()
-            )
-            factory.init(null as java.security.KeyStore?)
-            factory.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull()
-        } catch (_: Exception) { null }
+            .build()
     }
 
     fun getActiveUrl(): String {
         if (config.serverUrl.isNotBlank()) return ensureProtocol(config.serverUrl)
         val primaryUrl = ConfigManager.getServerUrl()
         if (primaryUrl.isNotBlank()) return ensureProtocol(primaryUrl)
-        val domain = config.getDomainList().firstOrNull() ?: ""
+        val domain = config.getDomainList().firstOrNull()?.takeIf { it.isNotBlank() } ?: return ""
         return ensureProtocol(domain)
     }
-    
+
     private fun ensureProtocol(url: String): String {
-        if (url.startsWith("http://") || url.startsWith("https://")) {
-            return url
+        val trimmed = url.trim().trimEnd('/')
+        if (trimmed.isBlank()) return ""
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            return trimmed
         }
-        return "https://$url"
+        return "https://$trimmed"
     }
 
     fun resetApi() {}
 
-    suspend fun findWorkingDomain(): String? {
+    suspend fun findWorkingDomain(excludeUrl: String? = null): String? {
         return withContext(Dispatchers.IO) {
+            val normalizedExclude = excludeUrl?.let { ensureProtocol(it) }
             for (domain in config.getDomainList()) {
+                val url = ensureProtocol(domain)
+                if (url.isBlank() || url == normalizedExclude) continue
                 try {
-                    val url = ensureProtocol(domain)
-                    val request = okhttp3.Request.Builder()
+                    val request = Request.Builder()
                         .url("$url/api/v1/guest/comm/config")
                         .build()
                     httpClient.newCall(request).execute().use { response ->
@@ -107,6 +78,62 @@ class V2BoardSync(private val context: Context) {
         }
     }
 
+    private fun executeAuthedGet(baseUrl: String, path: String, cleanAuth: String): Pair<Int, String> {
+        val headerReq = Request.Builder()
+            .url("$baseUrl$path")
+            .header("Accept", "application/json")
+            .header("Authorization", cleanAuth)
+            .get()
+            .build()
+
+        val (headerCode, headerBody) = httpClient.newCall(headerReq).execute().use { response ->
+            response.code to (response.body?.string() ?: "")
+        }
+        if (headerCode != 401 && headerCode != 403) {
+            return headerCode to headerBody
+        }
+
+        // Fallback for backends/proxies that strip Authorization and require query auth_data
+        val separator = if (path.contains('?')) '&' else '?'
+        val queryReq = Request.Builder()
+            .url("$baseUrl$path${separator}auth_data=${URLEncoder.encode(cleanAuth, "UTF-8")}")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        return httpClient.newCall(queryReq).execute().use { response ->
+            response.code to (response.body?.string() ?: "")
+        }
+    }
+
+    private suspend fun executeAuthedGetWithFailover(path: String, cleanAuth: String): Pair<String, Pair<Int, String>> {
+        var currentUrl = getActiveUrl()
+        if (currentUrl.isBlank()) {
+            currentUrl = findWorkingDomain()
+                ?: throw IllegalStateException("No working server URL found")
+        }
+
+        return try {
+            val result = executeAuthedGet(currentUrl, path, cleanAuth)
+            if (result.first in 500..599) {
+                val backupUrl = findWorkingDomain(excludeUrl = currentUrl)
+                if (backupUrl != null) {
+                    SyncLog.add("主域名异常 (HTTP ${result.first})，已切换到备用域名: ${SyncLog.maskUrl(backupUrl)}")
+                    return backupUrl to executeAuthedGet(backupUrl, path, cleanAuth)
+                }
+            }
+            currentUrl to result
+        } catch (primaryErr: Exception) {
+            val backupUrl = findWorkingDomain(excludeUrl = currentUrl)
+            if (backupUrl != null) {
+                SyncLog.add("主域名连接失败，已切换到备用域名: ${SyncLog.maskUrl(backupUrl)}")
+                backupUrl to executeAuthedGet(backupUrl, path, cleanAuth)
+            } else {
+                throw primaryErr
+            }
+        }
+    }
+
     suspend fun fetchSubscribeUrl(): Result<String> {
         return withContext(Dispatchers.IO) {
             try {
@@ -116,42 +143,25 @@ class V2BoardSync(private val context: Context) {
                     return@withContext Result.failure(Exception("Not logged in"))
                 }
 
-                var currentUrl = getActiveUrl()
-                SyncLog.add("后端地址: ${SyncLog.maskUrl(currentUrl)}")
-
-                if (currentUrl.isBlank()) {
+                val cleanAuth = auth.trim().removeSurrounding("\"").removeSurrounding("'")
+                val initialUrl = getActiveUrl()
+                if (initialUrl.isNotBlank()) {
+                    SyncLog.add("后端地址: ${SyncLog.maskUrl(initialUrl)}")
+                    SyncLog.add("请求订阅信息: ${SyncLog.maskUrl(initialUrl)}/api/v1/user/getSubscribe")
+                } else {
                     SyncLog.add("正在探测可用域名...")
-                    val workingDomain = findWorkingDomain()
-                    if (workingDomain == null) {
-                        SyncLog.add("错误: 没有可用的服务器地址")
-                        return@withContext Result.failure(Exception("No working server URL found"))
-                    }
-                    currentUrl = workingDomain
-                    config.serverUrl = workingDomain
-                    SyncLog.add("找到可用域名: ${SyncLog.maskUrl(workingDomain)}")
                 }
 
-                val cleanAuth = auth.trim().removeSurrounding("\"").removeSurrounding("'")
-                val apiUrl = "$currentUrl/api/v1/user/getSubscribe?auth_data=${java.net.URLEncoder.encode(cleanAuth, "UTF-8")}"
-                SyncLog.add("请求订阅信息: ${SyncLog.maskUrl(currentUrl)}/api/v1/user/getSubscribe")
+                val (activeUrl, result) = executeAuthedGetWithFailover("/api/v1/user/getSubscribe", cleanAuth)
+                val (code, responseBody) = result
 
-                val request = okhttp3.Request.Builder()
-                    .url(apiUrl)
-                    .header("Accept", "application/json")
-                    .get()
-                    .build()
+                SyncLog.add("服务器响应: HTTP $code")
 
-                val response = httpClient.newCall(request).execute()
-                val responseBody = response.body?.string() ?: ""
-
-                SyncLog.add("服务器响应: HTTP ${response.code}")
-
-                if (response.isSuccessful) {
+                if (code in 200..299) {
                     val json = JSONObject(responseBody)
                     val data = json.optJSONObject("data")
 
                     if (data != null) {
-                        // 解析额外信息
                         val plan = data.optJSONObject("plan")
                         session.planName = plan?.optString("name", "") ?: ""
                         session.resetDay = data.optInt("reset_day", 0)
@@ -159,7 +169,6 @@ class V2BoardSync(private val context: Context) {
                             session.expiredAt = data.optLong("expired_at", 0L) * 1000L
                         }
 
-                        // 解析并保存邮箱（用于多账号订阅匹配）
                         val email = data.optString("email", "")
                         if (email.isNotBlank()) {
                             session.email = email
@@ -174,7 +183,7 @@ class V2BoardSync(private val context: Context) {
 
                         val finalUrl = when {
                             subscribeUrl.isNotBlank() -> subscribeUrl
-                            token.isNotBlank() -> "${getActiveUrl()}/api/v1/client/subscribe?token=$token"
+                            token.isNotBlank() -> "$activeUrl/api/v1/client/subscribe?token=$token"
                             else -> null
                         }
 
@@ -197,20 +206,20 @@ class V2BoardSync(private val context: Context) {
                         Result.failure(Exception(msg))
                     }
                 } else {
-                    Log.w("V2BoardSync: HTTP error: ${response.code}")
+                    Log.w("V2BoardSync: HTTP error: $code")
 
-                    if (response.code == 401 || response.code == 403) {
-                        SyncLog.add("请求被拒绝 (HTTP ${response.code})，可能需要重新登录")
-                        Result.failure(Exception("HTTP ${response.code}，可能需要重新登录"))
+                    if (code == 401 || code == 403) {
+                        SyncLog.add("请求被拒绝 (HTTP $code)，可能需要重新登录")
+                        Result.failure(Exception("HTTP $code，可能需要重新登录"))
                     } else {
                         try {
                             val json = JSONObject(responseBody)
-                            val msg = json.optString("message", "HTTP ${response.code}")
+                            val msg = json.optString("message", "HTTP $code")
                             SyncLog.add("请求失败: $msg")
                             Result.failure(Exception(msg))
                         } catch (_: Exception) {
-                            SyncLog.add("请求失败: HTTP ${response.code}")
-                            Result.failure(Exception("HTTP ${response.code}"))
+                            SyncLog.add("请求失败: HTTP $code")
+                            Result.failure(Exception("HTTP $code"))
                         }
                     }
                 }
@@ -228,21 +237,11 @@ class V2BoardSync(private val context: Context) {
                 val auth = session.authData
                 if (auth.isBlank()) return@withContext Result.failure(Exception("Not logged in"))
 
-                val currentUrl = getActiveUrl()
-                if (currentUrl.isBlank()) return@withContext Result.failure(Exception("No server URL"))
-
                 val cleanAuth = auth.trim().removeSurrounding("\"").removeSurrounding("'")
-                val apiUrl = "$currentUrl/api/v1/user/info?auth_data=${java.net.URLEncoder.encode(cleanAuth, "UTF-8")}"
+                val (_, result) = executeAuthedGetWithFailover("/api/v1/user/info", cleanAuth)
+                val (code, responseBody) = result
 
-                val request = okhttp3.Request.Builder()
-                    .url(apiUrl)
-                    .header("Accept", "application/json")
-                    .get()
-                    .build()
-
-                val response = httpClient.newCall(request).execute()
-                if (response.isSuccessful) {
-                    val responseBody = response.body?.string() ?: ""
+                if (code in 200..299) {
                     val json = JSONObject(responseBody)
                     val data = json.optJSONObject("data")
                     if (data != null) {
@@ -251,7 +250,7 @@ class V2BoardSync(private val context: Context) {
                     }
                     Result.success(Unit)
                 } else {
-                    Result.failure(Exception("HTTP ${response.code}"))
+                    Result.failure(Exception("HTTP $code"))
                 }
             } catch (e: Exception) {
                 Log.w("V2BoardSync: fetchUserInfo error", e)

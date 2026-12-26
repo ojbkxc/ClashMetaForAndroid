@@ -5,12 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Build
 import com.github.kr328.clash.common.log.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
+import org.json.JSONArray
 import java.util.concurrent.TimeUnit
 
 object UpdateChecker {
@@ -36,39 +37,51 @@ object UpdateChecker {
         checkForUpdateInternal(GITHUB_API_CDN) ?: checkForUpdateInternal(GITHUB_API_DIRECT)
     }
 
+    private fun selectBestApkUrl(assets: JSONArray): String {
+        val apks = mutableListOf<Pair<String, String>>()
+        for (j in 0 until assets.length()) {
+            val asset = assets.getJSONObject(j)
+            val name = asset.optString("name", "")
+            val url = asset.optString("browser_download_url", "")
+            if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
+                apks.add(name to url)
+            }
+        }
+        if (apks.isEmpty()) return ""
+
+        // Prefer matching device ABI, then universal, then first available APK.
+        for (abi in Build.SUPPORTED_ABIS) {
+            apks.firstOrNull { (name, _) -> name.contains(abi, ignoreCase = true) }
+                ?.let { return it.second }
+        }
+        apks.firstOrNull { (name, _) -> name.contains("universal", ignoreCase = true) }
+            ?.let { return it.second }
+        return apks.first().second
+    }
+
     private fun checkForUpdateInternal(apiUrl: String): ReleaseInfo? {
         return try {
             val request = Request.Builder()
                 .url(apiUrl)
                 .header("Accept", "application/vnd.github.v3+json")
                 .build()
-            val response = client.newCall(request).execute()
-            if (!response.isSuccessful) return null
-
-            val releasesArray = org.json.JSONArray(response.body?.string() ?: return null)
+            val releasesArray = client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string() ?: return null
+                JSONArray(body)
+            }
 
             var latestPreRelease: ReleaseInfo? = null
             var latestStableRelease: ReleaseInfo? = null
 
             for (i in 0 until releasesArray.length()) {
                 val json = releasesArray.getJSONObject(i)
-                val tagName = if (json.has("tag_name")) json.getString("tag_name") else ""
-                val body = if (json.has("body")) json.getString("body") else ""
-                val isPreRelease = if (json.has("prerelease")) json.getBoolean("prerelease") else false
+                val tagName = json.optString("tag_name", "")
+                val body = json.optString("body", "")
+                val isPreRelease = json.optBoolean("prerelease", false)
 
-                val assets = if (json.has("assets")) json.getJSONArray("assets") else null
-                var apkUrl = ""
-                if (assets != null) {
-                    for (j in 0 until assets.length()) {
-                        val asset = assets.getJSONObject(j)
-                        val name = if (asset.has("name")) asset.getString("name") else ""
-                        if (name.endsWith(".apk")) {
-                            apkUrl = if (asset.has("browser_download_url")) asset.getString("browser_download_url") else ""
-                            break
-                        }
-                    }
-                }
-
+                val assets = json.optJSONArray("assets") ?: continue
+                val apkUrl = selectBestApkUrl(assets)
                 if (tagName.isBlank() || apkUrl.isBlank()) continue
 
                 val release = ReleaseInfo(tagName, apkUrl, body, isPreRelease)
@@ -88,7 +101,12 @@ object UpdateChecker {
                 }
             }
 
-            latestPreRelease ?: latestStableRelease
+            when {
+                latestPreRelease == null -> latestStableRelease
+                latestStableRelease == null -> latestPreRelease
+                compareVersions(latestPreRelease.tagName, latestStableRelease.tagName) > 0 -> latestPreRelease
+                else -> latestStableRelease
+            }
         } catch (e: Exception) {
             Log.w("UpdateChecker error ($apiUrl): ${e.message}")
             null
@@ -158,18 +176,9 @@ object UpdateChecker {
         return 0
     }
 
-    // 从版本字符串中提取版本号，支持格式: "v2.0.0", "Prerelease-alpha-2.0.1", "2.0.0"
+    // 从版本字符串中提取语义版本号，兼容 "v2.0.2", "v2.0.2-alpha", "Prerelease-alpha-2.0.1" 等格式
     private fun extractVersionNumber(version: String): String {
-        val normalized = version.trimStart('v')
-
-        // 处理预发布版本格式: "Prerelease-alpha-2.0.1" -> "2.0.1"
-        val prereleasePattern = Regex("""[a-zA-Z]+-([0-9.]+)""")
-        val match = prereleasePattern.find(normalized)
-        if (match != null) {
-            return match.groupValues[1]
-        }
-
-        // 处理普通版本格式: "2.0.0"
-        return normalized
+        val match = Regex("""\d+(?:\.\d+)+""").find(version)
+        return match?.value ?: version.trimStart('v', 'V')
     }
 }

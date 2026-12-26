@@ -34,8 +34,10 @@ func coreInit(home, versionName, gitVersion C.c_string, sdkVersion C.int) {
 
 	reset()
 
-	// Reduce GC target to lower memory peak on mobile devices
-	debug.SetGCPercent(50)
+	// Favor a soft memory limit over aggressive GC% to reduce CPU/latency jitter
+	// during high-throughput Hysteria2/VLESS transfers while preventing mobile OOM.
+	debug.SetGCPercent(100)
+	debug.SetMemoryLimit(192 << 20)
 
 	// Socket optimizations must be applied before any network activity
 	// (UDP buffers, TCP_NODELAY, SO_KEEPALIVE)

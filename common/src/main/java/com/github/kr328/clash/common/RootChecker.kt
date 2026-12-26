@@ -54,7 +54,10 @@ object RootChecker {
     private const val TAG = "RootChecker"
 
     // SELinux status cache
+    @Volatile
     private var selinuxEnforcing: Boolean? = null
+    @Volatile
+    private var selinuxRelaxed = false
     private var useMagiskPolicy = false
 
     init {
@@ -102,7 +105,7 @@ object RootChecker {
      * 在 Android 12+ 上，直接执行 iptables 可能被 SELinux 阻止
      */
     fun relaxSelinux(): Boolean {
-        if (!isSelinuxEnforcing()) {
+        if (selinuxRelaxed || !isSelinuxEnforcing()) {
             return true
         }
 
@@ -119,6 +122,7 @@ object RootChecker {
                     Log.w(TAG, "Failed to apply magiskpolicy: $cmd - $output")
                 }
             }
+            selinuxRelaxed = true
             return true
         }
 
@@ -128,6 +132,7 @@ object RootChecker {
             val result = Shell.cmd("su -M", "id").exec()
             if (result.code == 0) {
                 Log.d(TAG, "Successfully using su -M mode")
+                selinuxRelaxed = true
                 return true
             }
         } catch (e: Exception) {
@@ -269,6 +274,25 @@ object RootChecker {
     }
     
     /**
+     * Execute multiple commands in a single root Shell session without short-circuiting
+     * on non-zero exit codes (suitable for cleanup and sysctl scripts).
+     */
+    fun executeScript(commands: List<String>): Pair<Int, String> {
+        if (commands.isEmpty()) return Pair(0, "")
+        return try {
+            relaxSelinux()
+            val result = Shell.cmd(*commands.toTypedArray()).exec()
+            val output = result.out.joinToString("\n").trim()
+            val error = result.err.joinToString("\n").trim()
+            val combined = output + if (error.isNotBlank()) "\n$error" else ""
+            Pair(result.code, combined)
+        } catch (e: Exception) {
+            Log.w(TAG, "Root script execution failed: ${e.message}")
+            Pair(-1, e.message ?: "Unknown error")
+        }
+    }
+
+    /**
      * Execute commands in parallel for better performance
      * Uses coroutines to run independent commands concurrently
      * @param commands list of commands to execute
@@ -315,6 +339,7 @@ object RootChecker {
      * Forces libsu to create a new shell on next request
      */
     fun invalidateCachedShell() {
+        selinuxRelaxed = false
         try {
             // Close the existing shell to force a new root authorization
             val shell = Shell.getShell()

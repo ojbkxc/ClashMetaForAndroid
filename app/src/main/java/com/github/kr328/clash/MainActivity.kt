@@ -41,7 +41,11 @@ class MainActivity : BaseActivity<MainDesign>() {
     companion object {
         private const val PREF_NAME = "main_guide"
         private const val KEY_GUIDE_SHOWN = "guide_shown"
+        private const val ACCOUNT_REFRESH_COOLDOWN_MS = 60_000L
     }
+
+    private var isRefreshingAccountInfo = false
+    private var lastAccountRefreshTime = 0L
 
     private fun isGuideShown(): Boolean {
         val prefs = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -223,17 +227,26 @@ class MainActivity : BaseActivity<MainDesign>() {
             val sync = V2BoardSync.getInstance(this@MainActivity)
             val session = sync.session
             if (session.isLoggedIn) {
-                // 如果缓存为空，后台拉取数据（仅首次）
+                // 如果缓存为空，后台拉取数据（加防重与冷却，避免失败或空数据时循环请求）
                 if (session.planName.isBlank() && session.expiredAt <= 0L && session.balance <= 0) {
-                    launch {
-                        try {
-                            sync.fetchSubscribeUrl()
-                            sync.fetchUserInfo()
-                            // 数据就绪后刷新 UI
-                            withContext(Dispatchers.Main) {
-                                fetch()
+                    val now = System.currentTimeMillis()
+                    if (!isRefreshingAccountInfo && now - lastAccountRefreshTime >= ACCOUNT_REFRESH_COOLDOWN_MS) {
+                        isRefreshingAccountInfo = true
+                        lastAccountRefreshTime = now
+                        launch {
+                            try {
+                                sync.fetchSubscribeUrl()
+                                sync.fetchUserInfo()
+                                if (session.planName.isNotBlank() || session.expiredAt > 0L || session.balance > 0) {
+                                    withContext(Dispatchers.Main) {
+                                        fetch()
+                                    }
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                isRefreshingAccountInfo = false
                             }
-                        } catch (_: Exception) {}
+                        }
                     }
                 }
 
