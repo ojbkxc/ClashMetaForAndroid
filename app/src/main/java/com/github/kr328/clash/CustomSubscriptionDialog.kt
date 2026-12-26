@@ -259,15 +259,14 @@ object CustomSubscriptionDialog {
                             withContext(NonCancellable) {
                                 commit(uuid)
                             }
-                            val created = queryByUUID(uuid)
-                            if (created != null) {
-                                setActive(created)
-                            }
-                            false to (created?.name ?: name)
                         } catch (e: Exception) {
-                            runCatching { delete(uuid) }
+                            // Only release the draft. A completed import can outlive its activity.
+                            withContext(NonCancellable) { runCatching { release(uuid) } }
                             throw e
                         }
+                        val created = checkNotNull(queryByUUID(uuid)?.takeIf { it.imported })
+                        setActive(created)
+                        false to created.name
                     }
                 }
             }

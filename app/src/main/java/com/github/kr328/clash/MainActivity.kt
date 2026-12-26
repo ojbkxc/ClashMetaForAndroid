@@ -21,12 +21,10 @@ import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.v2board.SyncLog
 import com.github.kr328.clash.v2board.V2BoardSync
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -46,6 +44,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var isRefreshingAccountInfo = false
     private var lastAccountRefreshTime = 0L
     private var syncJob: kotlinx.coroutines.Job? = null
+    private var warningProfile: java.util.UUID? = null
     private var expiryWarned = false
     private var trafficWarned = false
 
@@ -53,8 +52,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         val design = MainDesign(this)
 
         setContentDesign(design)
-
-        design.fetch()
+        // ActivityStart is queued by BaseActivity, including on first launch.
 
         launch {
             delay(3000)
@@ -147,125 +145,112 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
         setMode(state.mode)
 
-        withProfile {
-            val active = queryActive()
-            val sync = V2BoardSync.getInstance(this@MainActivity)
-            val session = sync.session
+        val active = withProfile { queryActive() }
+        if (warningProfile != active?.uuid) {
+            warningProfile = active?.uuid
+            expiryWarned = false
+            trafficWarned = false
+        }
+        val sync = V2BoardSync.getInstance(this@MainActivity)
+        val session = sync.session
 
-            val nowMs = System.currentTimeMillis()
-            if (session.isLoggedIn && !isRefreshingAccountInfo && nowMs - lastAccountRefreshTime >= ACCOUNT_REFRESH_COOLDOWN_MS) {
-                isRefreshingAccountInfo = true
-                lastAccountRefreshTime = nowMs
-                val oldBalance = session.balance
-                val oldPlan = session.planName
-                val oldExpire = session.expiredAt
-                val needSubscribeMeta = oldPlan.isBlank() || oldExpire <= 0L
-                launch {
-                    try {
-                        if (needSubscribeMeta) {
-                            sync.fetchSubscribeUrl()
-                        }
-                        sync.fetchUserInfo()
-                        if (session.balance != oldBalance || session.planName != oldPlan || session.expiredAt != oldExpire) {
-                            withContext(Dispatchers.Main) {
-                                fetch()
-                            }
-                        }
-                    } catch (_: Exception) {
-                    } finally {
-                        isRefreshingAccountInfo = false
+        val nowMs = System.currentTimeMillis()
+        val elapsed = android.os.SystemClock.elapsedRealtime()
+        if (session.isLoggedIn && !isRefreshingAccountInfo && syncJob?.isActive != true &&
+            (lastAccountRefreshTime == 0L || elapsed - lastAccountRefreshTime >= ACCOUNT_REFRESH_COOLDOWN_MS)) {
+            isRefreshingAccountInfo = true
+            lastAccountRefreshTime = elapsed
+            val auth = session.authData
+            val oldEmail = session.email
+            val oldBalance = session.balance
+            val oldPlan = session.planName
+            val oldExpire = session.expiredAt
+            val needSubscribeMeta = oldPlan.isBlank() || oldEmail.isBlank()
+            this@MainActivity.launch {
+                try {
+                    if (needSubscribeMeta) {
+                        sync.fetchSubscribeUrl()
                     }
+                    if (auth != session.authData) return@launch
+                    sync.fetchUserInfo()
+                    if (activityStarted && (session.email != oldEmail || session.balance != oldBalance ||
+                            session.planName != oldPlan || session.expiredAt != oldExpire)) {
+                        events.trySend(Event.V2BoardLoginChanged)
+                    }
+                } finally {
+                    isRefreshingAccountInfo = false
                 }
             }
+        }
 
-            val displayAccountName = session.email.takeIf { it.isNotBlank() }
-                ?: active?.name?.takeIf { it.isNotBlank() }
-            setAccountInfo(session.isLoggedIn, displayAccountName, session.balance)
+        val belongsToAccount = session.isLoggedIn && active != null &&
+            active.uuid.toString() == session.v2boardProfileUuid
+        val displayAccountName = session.email.takeIf { it.isNotBlank() }
+            ?: active?.name?.takeIf { belongsToAccount }
+            ?: getString(DesignR.string.v2board_dashboard)
+        setAccountInfo(session.isLoggedIn, displayAccountName, session.balance)
 
-            // Safe floating-point progress (prevents ArithmeticException when total < 1000)
-            val flowInfo = if (active != null && active.total > 0) {
-                val usedBytes = active.upload + active.download
-                "${formatBytes(usedBytes)} / ${formatBytes(active.total)}"
-            } else null
+        val used = SubscriptionPolicy.usedBytes(active?.upload ?: 0, active?.download ?: 0)
+        val total = active?.total ?: 0
+        val flowInfo = if (total > 0L) "${formatBytes(used)} / ${formatBytes(total)}" else null
+        val flowProgress = SubscriptionPolicy.progress(used, total)
+        val flowPercentText = if (flowInfo != null) "${flowProgress / 10}%" else null
 
-            val flowProgress = if (active != null && active.total > 0) {
-                (((active.upload + active.download).toDouble() / active.total.toDouble()) * 1000.0)
-                    .toInt()
-                    .coerceIn(0, 1000)
-            } else 0
-
-            val flowPercentText = if (flowInfo != null) {
-                "${(flowProgress / 10.0).toInt()}%"
-            } else null
-
-            // Expiry badge computation
-            val expireMs = when {
-                session.isLoggedIn && session.expiredAt > 0L -> session.expiredAt
-                active != null && active.expire > 0L -> active.expire
-                else -> 0L
+        val expireMs = if (belongsToAccount && session.expiredAt > 0L) session.expiredAt else active?.expire ?: 0L
+        val daysLeft = kotlin.math.ceil((expireMs - nowMs).toDouble() / TimeUnit.DAYS.toMillis(1)).toInt()
+        val (expiryText, expiryColor) = if (expireMs > 0L) {
+            when {
+                daysLeft <= 0 -> getString(DesignR.string.home_expired) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
+                daysLeft <= 7 -> getString(DesignR.string.home_days_left, daysLeft) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
+                daysLeft <= 20 -> getString(DesignR.string.home_days_left, daysLeft) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_warning)
+                else -> getString(DesignR.string.profile_expire_format, dateFormat.get()!!.format(Date(expireMs))) to null
             }
+        } else {
+            null to null
+        }
 
-            val (expiryText, expiryColor) = if (expireMs > 0L) {
-                val daysLeft = kotlin.math.ceil((expireMs - nowMs).toDouble() / TimeUnit.DAYS.toMillis(1)).toInt()
-                val formattedDate = dateFormat.get()!!.format(Date(expireMs))
-                when {
-                    daysLeft <= 0 -> getString(DesignR.string.home_expired) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
-                    daysLeft <= 7 -> getString(DesignR.string.home_days_left, daysLeft) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
-                    daysLeft <= 20 -> getString(DesignR.string.home_days_left, daysLeft) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_warning)
-                    else -> getString(DesignR.string.profile_expire_format, formattedDate) to null
-                }
-            } else {
-                null to null
+        val planName = session.planName.takeIf { belongsToAccount && it.isNotBlank() }
+
+        setHeroState(
+            running = running,
+            loggedIn = session.isLoggedIn,
+            hasActiveProfile = active?.imported == true,
+            profileName = active?.name,
+            planName = planName,
+            expiryText = expiryText,
+            expiryColor = expiryColor,
+        )
+
+        val profileSubtitle = when {
+            active == null -> getString(DesignR.string.home_no_subscription_hint)
+            !expiryText.isNullOrBlank() && !planName.isNullOrBlank() -> "$planName · $expiryText"
+            !expiryText.isNullOrBlank() -> expiryText
+            !planName.isNullOrBlank() -> planName
+            else -> getString(DesignR.string.home_subscription_title)
+        }
+
+        setProfileCard(
+            profileName = active?.name,
+            subtitle = profileSubtitle,
+            flowInfo = flowInfo,
+            flowPercentText = flowPercentText,
+            flowProgress = flowProgress,
+        )
+
+        // Deduplicated session warnings
+        if (!expiryWarned && expireMs > 0L) {
+            if (daysLeft <= 0) {
+                expiryWarned = true
+                showToast(DesignR.string.subscription_expired, ToastDuration.Long)
+            } else if (daysLeft <= 3) {
+                expiryWarned = true
+                showToast(getString(DesignR.string.subscription_expiring_soon, daysLeft), ToastDuration.Long)
             }
+        }
 
-            val planName = if (session.isLoggedIn) session.planName.ifBlank { null } else null
-
-            setHeroState(
-                running = running,
-                loggedIn = session.isLoggedIn,
-                hasActiveProfile = active?.imported == true,
-                profileName = active?.name,
-                planName = planName,
-                expiryText = expiryText,
-                expiryColor = expiryColor,
-            )
-
-            val profileSubtitle = when {
-                active == null -> getString(DesignR.string.home_no_subscription_hint)
-                !expiryText.isNullOrBlank() && !planName.isNullOrBlank() -> "$planName · $expiryText"
-                !expiryText.isNullOrBlank() -> expiryText
-                !planName.isNullOrBlank() -> planName
-                else -> getString(DesignR.string.home_subscription_title)
-            }
-
-            setProfileCard(
-                profileName = active?.name,
-                subtitle = profileSubtitle,
-                flowInfo = flowInfo,
-                flowPercentText = flowPercentText,
-                flowProgress = flowProgress,
-            )
-
-            // Deduplicated session warnings
-            if (!expiryWarned && expireMs > 0L) {
-                val daysLeft = kotlin.math.ceil((expireMs - nowMs).toDouble() / TimeUnit.DAYS.toMillis(1)).toInt()
-                if (daysLeft <= 0) {
-                    expiryWarned = true
-                    showToast(DesignR.string.subscription_expired, ToastDuration.Long)
-                } else if (daysLeft <= 3) {
-                    expiryWarned = true
-                    showToast(getString(DesignR.string.subscription_expiring_soon, daysLeft), ToastDuration.Long)
-                }
-            }
-
-            if (!trafficWarned && active != null && active.total > 0L) {
-                val usedBytes = active.upload + active.download
-                val usagePercent = ((usedBytes.toDouble() / active.total.toDouble()) * 100.0).toInt()
-                if (usagePercent >= 90) {
-                    trafficWarned = true
-                    showToast(DesignR.string.subscription_traffic_warning, ToastDuration.Long)
-                }
-            }
+        if (!trafficWarned && flowProgress >= 900) {
+            trafficWarned = true
+            showToast(DesignR.string.subscription_traffic_warning, ToastDuration.Long)
         }
     }
 
@@ -325,20 +310,23 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
 
         SyncLog.add("已登录，开始通过API获取订阅...")
+        val auth = session.authData
         val result = sync.fetchSubscribeUrl()
+        if (session.authData != auth) return
 
         if (result.isSuccess) {
             val subscribeUrl = result.getOrNull() ?: return
             SyncLog.add("API获取订阅URL成功")
-            sync.fetchUserInfo()
-
-            val syncResult = V2BoardAutoSync.sync(this, subscribeUrl)
+            val syncResult = V2BoardAutoSync.sync(this, subscribeUrl, auth)
+            if (session.authData != auth) return
             if (syncResult.isSuccess) {
                 design.showToast(
                     syncResult.getOrNull() ?: getString(DesignR.string.sync_subscription_success),
                     ToastDuration.Short
                 )
                 design.fetch()
+                sync.fetchUserInfo()
+                if (activityStarted) events.trySend(Event.V2BoardLoginChanged)
             } else {
                 val errorMsg = syncResult.exceptionOrNull()?.message ?: getString(DesignR.string.unknown_error)
                 design.showToast(getString(DesignR.string.sync_subscription_failed, errorMsg), ToastDuration.Long)
