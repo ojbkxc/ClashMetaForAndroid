@@ -23,13 +23,18 @@ import kotlinx.coroutines.selects.select
 import java.util.concurrent.TimeUnit
 
 class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
+    private val defaultTitle: CharSequence =
+        service.applicationInfo.loadLabel(service.packageManager)
+            .takeIf { it.isNotBlank() }
+            ?: service.getText(R.string.clash_meta_for_android)
+
     private val builder = NotificationCompat.Builder(service, StaticNotificationModule.CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_logo_service)
         .setOngoing(true)
         .setColor(service.getColorCompat(R.color.color_clash))
         .setOnlyAlertOnce(true)
         .setShowWhen(false)
-        .setContentTitle("蓝星网络")
+        .setContentTitle(defaultTitle)
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setContentIntent(
             PendingIntent.getActivity(
@@ -37,6 +42,16 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
                 R.id.nf_clash_status,
                 Intent().setComponent(Components.MAIN_ACTIVITY)
                     .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
+            )
+        )
+        .addAction(
+            0,
+            service.getText(R.string.disconnect),
+            PendingIntent.getBroadcast(
+                service,
+                R.id.nf_clash_stop,
+                Intent(Intents.ACTION_CLASH_REQUEST_STOP).setPackage(service.packageName),
                 pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
             )
         )
@@ -95,7 +110,7 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
                     }
                 }
                 profileLoaded.onReceive {
-                    builder.setContentTitle(StatusProvider.currentProfile ?: "蓝星网络")
+                    builder.setContentTitle(StatusProvider.currentProfile ?: defaultTitle)
                 }
                 if (shouldUpdate) {
                     ticker.onReceive {

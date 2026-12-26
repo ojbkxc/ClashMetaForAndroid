@@ -38,6 +38,9 @@ class NetworkObserveModule(service: Service) : Module<Network>(service) {
     @Volatile
     private var curDnsList = emptyList<String>()
 
+    @Volatile
+    private var curBestNetwork: Network? = null
+
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             Log.i("NetworkObserve onAvailable network=$network")
@@ -117,8 +120,18 @@ class NetworkObserveModule(service: Service) : Module<Network>(service) {
     }
 
     private fun notifyDnsChange() {
-        val dnsList = (networkInfos.asSequence().minByOrNull { networkToInt(it) }?.value?.dnsList
-            ?: emptyList()).map { x -> x.asSocketAddressText(53) }
+        val bestEntry = networkInfos.asSequence().minByOrNull { networkToInt(it) }
+        val bestNetwork = bestEntry?.key
+        val prevNetwork = curBestNetwork
+        if (bestNetwork != null && prevNetwork != null && bestNetwork != prevNetwork) {
+            Log.i("NetworkObserve primary network switched $prevNetwork -> $bestNetwork")
+            Clash.notifyNetworkChanged()
+        }
+        if (bestNetwork != null) {
+            curBestNetwork = bestNetwork
+        }
+
+        val dnsList = (bestEntry?.value?.dnsList ?: emptyList()).map { x -> x.asSocketAddressText(53) }
         val prevDnsList = curDnsList
         if (dnsList.isNotEmpty() && prevDnsList != dnsList) {
             Log.i("notifyDnsChange $prevDnsList -> $dnsList")
@@ -146,6 +159,7 @@ class NetworkObserveModule(service: Service) : Module<Network>(service) {
         } finally {
             withContext(NonCancellable) {
                 unregister()
+                curBestNetwork = null
 
                 Log.i("NetworkObserve dns = []")
                 Clash.notifyDnsChanged(emptyList())

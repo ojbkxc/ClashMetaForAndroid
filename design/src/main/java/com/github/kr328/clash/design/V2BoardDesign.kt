@@ -52,6 +52,11 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
             requests.trySend(Request.OpenInBrowser)
         }
 
+        binding.btnRetry.setOnClickListener {
+            hideLoadError()
+            requests.trySend(Request.Refresh)
+        }
+
         binding.webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
 
         binding.webView.settings.apply {
@@ -67,7 +72,7 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
             loadWithOverviewMode = true
             useWideViewPort = true
             cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
-            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 isAlgorithmicDarkeningAllowed = true
             }
@@ -191,7 +196,23 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
 
     fun showNoServerUrl() {
         binding.webView.visibility = View.GONE
+        binding.errorView.visibility = View.GONE
         binding.emptyView.visibility = View.VISIBLE
+    }
+
+    fun showLoadError(message: String?) {
+        binding.webView.visibility = View.GONE
+        binding.emptyView.visibility = View.GONE
+        binding.errorMessage.text = message?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.v2board_load_error_hint)
+        binding.errorView.visibility = View.VISIBLE
+    }
+
+    fun hideLoadError() {
+        binding.errorView.visibility = View.GONE
+        if (binding.emptyView.visibility != View.VISIBLE) {
+            binding.webView.visibility = View.VISIBLE
+        }
     }
 
     // 不销毁 WebView，保留 cookie 和 localStorage 避免重复登录

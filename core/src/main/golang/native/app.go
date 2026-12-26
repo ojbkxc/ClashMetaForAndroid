@@ -8,7 +8,10 @@ import (
 	"unsafe"
 
 	"cfa/native/app"
+	"cfa/native/tunnel"
 
+	"github.com/metacubex/mihomo/component/iface"
+	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/log"
 )
 
@@ -36,6 +39,16 @@ func notifyDnsChanged(dnsList C.c_string) {
 	app.NotifyDnsChanged(d)
 }
 
+//export notifyNetworkChanged
+func notifyNetworkChanged() {
+	go func() {
+		log.Infoln("[APP] primary network changed, flushing interface cache and resetting connections")
+		iface.FlushCache()
+		dns.FlushCacheWithDefaultResolver()
+		tunnel.CloseAllConnections()
+	}()
+}
+
 //export notifyInstalledAppsChanged
 func notifyInstalledAppsChanged(uids C.c_string) {
 	u := C.GoString(uids)
@@ -47,7 +60,6 @@ func notifyInstalledAppsChanged(uids C.c_string) {
 func notifyTimeZoneChanged(name C.c_string, offset C.int) {
 	app.NotifyTimeZoneChanged(C.GoString(name), int(offset))
 }
-
 
 //export queryConfiguration
 func queryConfiguration() *C.char {

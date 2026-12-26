@@ -44,13 +44,6 @@ jobs:
           cd $(go env GOROOT)
           for p in $GITHUB_WORKSPACE/.github/patch/*.patch; do patch --verbose -p 1 < "$p"; done
 
-      - name: Tidy Go modules
-        run: |
-          cd $GITHUB_WORKSPACE/core/src/foss/golang
-          go mod tidy
-          cd $GITHUB_WORKSPACE/core/src/main/golang
-          go mod tidy
-
       - uses: actions/cache@v5
         with:
           path: |
@@ -60,41 +53,44 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-go-
 
+      - name: Tidy Go modules
+        run: |
+          cd $GITHUB_WORKSPACE/core/src/foss/golang
+          go mod tidy
+          cd $GITHUB_WORKSPACE/core/src/main/golang
+          go mod tidy
+
       - name: Convert and set version env
         id: process-version
         run: |
           VERSION_TAG=${{ inputs.release-tag }}
-          VERSION_TAG=${VERSION_TAG#v}                              # remove the 'v' prefix
-          IFS='.' read -ra VERSION_PARTS <<< "$VERSION_TAG"         # split into array
+          VERSION_TAG=${VERSION_TAG#v}
+          IFS='.' read -ra VERSION_PARTS <<< "$VERSION_TAG"
           VERSION_CODE=$(printf "%1d%02d%03d" "${VERSION_PARTS[0]}" "${VERSION_PARTS[1]}" "${VERSION_PARTS[2]}")
-          
-          echo "versionName=$VERSION_TAG" >> $GITHUB_OUTPUT          # "1.2.3"
-          echo "versionCode=$VERSION_CODE" >> $GITHUB_OUTPUT         # "102003"
-  
-      # Re-write version in build.gradle.kts
+
+          echo "versionName=$VERSION_TAG" >> "$GITHUB_OUTPUT"
+          echo "versionCode=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+
       - name: Re-write version
-        uses: Devofure/advance-android-version-actions@v1.5
-        with:
-          gradlePath: build.gradle.kts
-          versionCode: ${{ steps.process-version.outputs.versionCode }}
-          versionName: ${{ steps.process-version.outputs.versionName }}
-  
-      # If any change found, commit it and push
+        run: |
+          newVersionName="${{ steps.process-version.outputs.versionName }}"
+          newVersionCode="${{ steps.process-version.outputs.versionCode }}"
+          sed -i -E "s/versionName\s*=\s*\"[^\"]+\"/versionName = \"${newVersionName}\"/" build.gradle.kts
+          sed -i -E "s/versionCode\s*=\s*[0-9]+/versionCode = ${newVersionCode}/" build.gradle.kts
+
       - name: Commit and push if changes
         run: |
           changes=$(git diff --name-only origin/main | wc -l)
-          if [ $changes -gt 0 ]
-          then
-            newVersionName=${{ steps.process-version.outputs.versionName }}
-            newVersionCode=${{ steps.process-version.outputs.versionCode }}
+          if [ "$changes" -gt 0 ]; then
+            newVersionName="${{ steps.process-version.outputs.versionName }}"
+            newVersionCode="${{ steps.process-version.outputs.versionCode }}"
             git config --global user.name 'GitHub Action'
             git config --global user.email 'action@github.com'
             git add build.gradle.kts
             git commit -am "Bump version to $newVersionName ($newVersionCode)"
-            git tag "v$newVersionName"
             git fetch origin main
             git rebase origin/main
-            git push --follow-tags
+            git push origin HEAD:main
           fi
 
       - name: Signing properties
@@ -118,27 +114,30 @@ jobs:
         run: ./gradlew --no-daemon --stacktrace app:assembleMetaRelease
 
       - name: Tag Repo
-        uses: richardsimko/update-tag@v1
-        with:
-          tag_name: ${{ inputs.release-tag }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        if: success()
+        run: |
+          git config --global user.name 'GitHub Action'
+          git config --global user.email 'action@github.com'
+          git tag -f "${{ inputs.release-tag }}"
+          git push -f origin "refs/tags/${{ inputs.release-tag }}"
 
       - name: Upload Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         if: ${{ success() }}
         with:
           tag_name: ${{ inputs.release-tag }}
           files: app/build/outputs/apk/meta/release/*
           generate_release_notes: true
+          overwrite_files: true
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Release Changelog Builder
-        uses: mikepenz/release-changelog-builder-action@v4.1.1
+        uses: mikepenz/release-changelog-builder-action@v4
         continue-on-error: true
         with:
           configurationJson: |
             {
               "ignore_labels": [
                 "Update"
-              ],
+              ]
             }

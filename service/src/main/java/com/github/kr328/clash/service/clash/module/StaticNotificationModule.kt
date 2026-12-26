@@ -16,6 +16,11 @@ import com.github.kr328.clash.service.StatusProvider
 import kotlinx.coroutines.channels.Channel
 
 class StaticNotificationModule(service: Service) : Module<Unit>(service) {
+    private val defaultTitle: CharSequence =
+        service.applicationInfo.loadLabel(service.packageManager)
+            .takeIf { it.isNotBlank() }
+            ?: service.getText(R.string.clash_meta_for_android)
+
     private val builder = NotificationCompat.Builder(service, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_logo_service)
         .setOngoing(true)
@@ -32,6 +37,16 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
                 pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
             )
         )
+        .addAction(
+            0,
+            service.getText(R.string.disconnect),
+            PendingIntent.getBroadcast(
+                service,
+                R.id.nf_clash_stop,
+                Intent(Intents.ACTION_CLASH_REQUEST_STOP).setPackage(service.packageName),
+                pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
+            )
+        )
 
     override suspend fun run() {
         val loaded = receiveBroadcast(capacity = Channel.CONFLATED) {
@@ -41,7 +56,7 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
         while (true) {
             loaded.receive()
 
-            val profileName = StatusProvider.currentProfile ?: "蓝星网络"
+            val profileName = StatusProvider.currentProfile ?: defaultTitle
 
             val notification = builder
                 .setContentTitle(profileName)

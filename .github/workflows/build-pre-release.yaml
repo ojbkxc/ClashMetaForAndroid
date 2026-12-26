@@ -9,8 +9,6 @@ on:
   push:
     branches:
       - main
-    tags:
-      - 'v*'
   pull_request:
     branches:
       - main
@@ -52,13 +50,6 @@ jobs:
           cd $(go env GOROOT)
           for p in $GITHUB_WORKSPACE/.github/patch/*.patch; do patch --verbose -p 1 < "$p"; done
 
-      - name: Tidy Go modules
-        run: |
-          cd $GITHUB_WORKSPACE/core/src/foss/golang
-          go mod tidy
-          cd $GITHUB_WORKSPACE/core/src/main/golang
-          go mod tidy
-
       - uses: actions/cache@v5
         with:
           path: |
@@ -67,6 +58,13 @@ jobs:
           key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
           restore-keys: |
             ${{ runner.os }}-go-
+
+      - name: Tidy Go modules
+        run: |
+          cd $GITHUB_WORKSPACE/core/src/foss/golang
+          go mod tidy
+          cd $GITHUB_WORKSPACE/core/src/main/golang
+          go mod tidy
 
       - name: Load Environment Variables
         env:
@@ -77,8 +75,6 @@ jobs:
           V2BOARD_SERVER_DOMAINS: ${{ secrets.V2BOARD_SERVER_DOMAINS }}
         run: |
           echo "=== Loading Environment Variables ==="
-          echo "Priority: GitHub Secrets > .env file"
-          
           if [ -f ".env" ]; then
             echo "Found .env file"
             while IFS='=' read -r key value; do
@@ -86,8 +82,8 @@ jobs:
                 continue
               fi
               if [ -z "${!key}" ]; then
-                export "$key=$value"
-                echo "Loaded from .env: $key=$value"
+                echo "$key=$value" >> "$GITHUB_ENV"
+                echo "Loaded from .env: $key"
               else
                 echo "Secrets override .env: $key (using Secrets)"
               fi
@@ -131,7 +127,6 @@ jobs:
             ls -la app/build/outputs/apk/alpha/release/
           else
             echo "❌ Build failed - No APK found"
-            echo "Checking for build errors..."
             find app/build -name "*.log" 2>/dev/null | head -5
             exit 1
           fi

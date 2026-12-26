@@ -455,4 +455,7 @@
     <string name="refresh">Refresh</string>
     <string name="clear">Clear</string>
     <string name="copy">Copy</string>
+    <string name="v2board_load_error_title">Unable to load page</string>
+    <string name="v2board_load_error_hint">Please check your network connection and try again</string>
+    <string name="retry">Retry</string>
 </resources>

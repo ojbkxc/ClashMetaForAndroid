@@ -27,6 +27,8 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
     private var pageLoaded = false
     private var loginDetected = false
     private var destroyed = false
+    private var failoverAttempted = false
+    private var lastRequestedUrl = ""
     private val isLoginMode: Boolean
         get() = intent.getBooleanExtra(EXTRA_IS_LOGIN, false)
 
@@ -67,6 +69,10 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 pageLoaded = false
+                if (!url.isNullOrBlank() && !url.startsWith("about:")) {
+                    lastRequestedUrl = url
+                }
+                design.hideLoadError()
                 // 在页面开始加载时注入 localStorage
                 // 确保前端 router guard 检查时能读取到登录凭证
                 if (view != null && url != null && !url.startsWith("file://")) {
@@ -132,7 +138,8 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 handler: SslErrorHandler?,
                 error: SslError?
             ) {
-                handler?.proceed()
+                handler?.cancel()
+                design.showLoadError(null)
             }
 
             override fun onReceivedError(
@@ -141,16 +148,27 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 error: WebResourceError?
             ) {
                 if (request?.isForMainFrame == true) {
-                    launch(Dispatchers.IO) {
-                        val newDomain = sync.findWorkingDomain()
-                        if (newDomain != null) {
-                            val oldUrl = request.url?.toString() ?: ""
-                            val path = oldUrl.substringAfter(sync.getActiveUrl(), "")
-                            val newUrl = "$newDomain$path"
+                    val errorDesc = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                        error?.description?.toString()
+                    } else null
+                    val failedUrl = request.url?.toString() ?: lastRequestedUrl
+                    if (!failoverAttempted) {
+                        failoverAttempted = true
+                        launch(Dispatchers.IO) {
+                            val currentActive = sync.getActiveUrl()
+                            val newDomain = sync.findWorkingDomain(excludeUrl = currentActive)
                             withContext(Dispatchers.Main) {
-                                design.loadUrl(newUrl)
+                                if (newDomain != null && newDomain != currentActive) {
+                                    val path = failedUrl.substringAfter(currentActive, "")
+                                    design.hideLoadError()
+                                    design.loadUrl("$newDomain$path")
+                                } else {
+                                    design.showLoadError(errorDesc)
+                                }
                             }
                         }
+                    } else {
+                        design.showLoadError(errorDesc)
                     }
                 }
             }
@@ -184,7 +202,14 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                             }
                         }
                         V2BoardDesign.Request.Refresh -> {
-                            design.reload()
+                            failoverAttempted = false
+                            design.hideLoadError()
+                            val target = lastRequestedUrl.ifBlank { design.getCurrentUrl() }
+                            if (target.isNotBlank() && !target.startsWith("about:")) {
+                                design.loadUrl(target)
+                            } else {
+                                design.reload()
+                            }
                         }
                         V2BoardDesign.Request.OpenInBrowser -> {
                             val url = design.getCurrentUrl()
@@ -206,40 +231,28 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
     }
 
     // 强制注入 localStorage，确保第二次进入时不需要重新登录
-    // 在页面开始加载前注入，确保 Vue router guard 能读取到登录凭证
     private fun forceInjectLocalStorage(webView: WebView) {
         val savedAuth = sync.session.authData
         if (savedAuth.isBlank()) {
-            // 没有保存的 auth_data，不需要注入
             return
         }
-        
-        // 强制注入到多个 localStorage key，确保前端能读取到
-        // 使用 loadUrl 而不是 evaluateJavascript，确保同步执行
-        val escapedAuth = savedAuth.replace("'", "\\'").replace("\"", "\\\"").replace("\n", "\\n")
+
+        val quotedAuth = org.json.JSONObject.quote(savedAuth)
         val js = """
-            javascript:(function() {
+            (function() {
                 try {
-                    var auth = '${escapedAuth}';
-                    // vue-ls 格式: {"value":"xxx"}
+                    var auth = $quotedAuth;
                     var value = JSON.stringify({value: auth});
-                    
-                    // 注入到多个 key，确保前端能读取到
                     localStorage.setItem('__AURORA__authorization', value);
                     localStorage.setItem('authorization', value);
                     localStorage.setItem('auth_data', value);
-                    
-                    // 同时设置 Cookie（某些前端可能使用 Cookie）
-                    document.cookie = 'auth_data=' + auth + '; path=/; max-age=31536000';
-                    
-                    console.log('V2Board: Injected auth_data to localStorage');
-                } catch(e) { 
+                    document.cookie = 'auth_data=' + encodeURIComponent(auth) + '; path=/; max-age=31536000; SameSite=Lax';
+                } catch(e) {
                     console.log('V2Board inject error: ' + e.message);
                 }
             })();
         """.trimIndent()
-        // 使用 loadUrl 确保同步执行，evaluateJavascript 是异步的
-        webView.loadUrl(js)
+        webView.evaluateJavascript(js, null)
     }
 
     // 将已保存的 auth_data 注入到 WebView 的 localStorage

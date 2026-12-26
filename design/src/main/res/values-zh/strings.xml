@@ -362,4 +362,7 @@
     <string name="refresh">刷新</string>
     <string name="clear">清空</string>
     <string name="copy">复制</string>
+    <string name="v2board_load_error_title">页面加载失败</string>
+    <string name="v2board_load_error_hint">请检查网络连接后点击重试</string>
+    <string name="retry">重试</string>
 </resources>
