@@ -2,7 +2,13 @@ package com.github.kr328.clash.design
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.viewpager2.widget.ViewPager2
 import com.github.kr328.clash.core.model.Proxy
@@ -25,7 +31,7 @@ import kotlinx.coroutines.withContext
 class ProxyDesign(
     context: Context,
     overrideMode: TunnelState.Mode?,
-    groupNames: List<String>,
+    private val groupNames: List<String>,
     private val uiStore: UiStore,
 ) : Design<ProxyDesign.Request>(context) {
     sealed class Request {
@@ -42,11 +48,19 @@ class ProxyDesign(
         .inflate(context.layoutInflater, context.root, false)
 
     private var config = ProxyViewConfig(context, uiStore.proxyLine)
+    private var searchQuery: String = ""
+    private val regionChipViews = mutableListOf<Pair<String, TextView>>()
 
     private val menu: ProxyMenu by lazy {
-        ProxyMenu(context, binding.menuView, overrideMode, uiStore, requests) {
-            config.proxyLine = uiStore.proxyLine
-        }
+        ProxyMenu(
+            context = context,
+            menuView = binding.menuView,
+            mode = overrideMode,
+            uiStore = uiStore,
+            requests = requests,
+            updateConfig = { config.proxyLine = uiStore.proxyLine },
+            onRegionFilterChanged = { updateRegionChipStyles() },
+        )
     }
 
     private val adapter: ProxyPageAdapter
@@ -55,12 +69,15 @@ class ProxyDesign(
 
     private var horizontalScrolling = false
     private val verticalBottomScrolled: Boolean
-        get() = adapter.states[binding.pagesView.currentItem].bottom
+        get() = adapter.states.getOrNull(binding.pagesView.currentItem)?.bottom ?: false
     private var urlTesting: Boolean
-        get() = adapter.states[binding.pagesView.currentItem].urlTesting
+        get() = adapter.states.getOrNull(binding.pagesView.currentItem)?.urlTesting ?: false
         set(value) {
-            adapter.states[binding.pagesView.currentItem].urlTesting = value
+            adapter.states.getOrNull(binding.pagesView.currentItem)?.urlTesting = value
         }
+
+    private val chipSelectedTextColor = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
+    private val chipUnselectedTextColor = context.resolveThemedColor(android.R.attr.textColorPrimary)
 
     override val root: View = binding.root
 
@@ -71,24 +88,40 @@ class ProxyDesign(
         parent: ProxyState,
         links: Map<String, ProxyState>
     ) {
-        val filtered = if (uiStore.proxyRegionFilter.isNotEmpty()) {
-            val regex = uiStore.proxyRegionFilter
-                .split("|")
-                .joinToString("|") { Regex.escape(it) }
-                .toRegex(RegexOption.IGNORE_CASE)
+        val regionPattern = uiStore.proxyRegionFilter
+        val query = searchQuery.trim()
 
-            proxies.filter { proxy ->
+        val filtered = proxies.filter { proxy ->
+            val matchRegion = if (regionPattern.isNotEmpty()) {
+                val regex = regionPattern
+                    .split("|")
+                    .filter { it.isNotBlank() }
+                    .joinToString("|") { Regex.escape(it) }
+                    .toRegex(RegexOption.IGNORE_CASE)
                 regex.containsMatchIn(proxy.name)
+            } else {
+                true
             }
-        } else {
-            proxies
+            val matchQuery = if (query.isNotEmpty()) {
+                proxy.name.contains(query, ignoreCase = true) ||
+                    proxy.title.contains(query, ignoreCase = true) ||
+                    proxy.subtitle.contains(query, ignoreCase = true)
+            } else {
+                true
+            }
+            matchRegion && matchQuery
         }
 
         adapter.updateAdapter(position, filtered, selectable, parent, links)
 
-        adapter.states[position].urlTesting = false
+        adapter.states.getOrNull(position)?.urlTesting = false
 
-        updateUrlTestButtonStatus()
+        withContext(Dispatchers.Main) {
+            updateUrlTestButtonStatus()
+            if (position == binding.pagesView.currentItem) {
+                updateFilterEmptyState(filtered.size)
+            }
+        }
     }
 
     suspend fun requestRedrawVisible() {
@@ -105,24 +138,59 @@ class ProxyDesign(
 
     init {
         binding.self = this
-
         binding.activityBarLayout.applyFrom(context)
 
         binding.menuView.setOnClickListener {
             menu.show()
         }
 
+        binding.searchView.setOnClickListener {
+            toggleSearchBar()
+        }
+
+        binding.searchClear.setOnClickListener {
+            if (binding.searchInput.text.isNotEmpty()) {
+                binding.searchInput.setText("")
+            } else {
+                hideSearchBar()
+            }
+        }
+
+        binding.searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val next = s?.toString() ?: ""
+                if (next != searchQuery) {
+                    searchQuery = next
+                    requests.trySend(Request.ReloadAll)
+                }
+            }
+        })
+
+        binding.filterResetButton.setOnClickListener {
+            searchQuery = ""
+            binding.searchInput.setText("")
+            hideSearchBar()
+            uiStore.proxyRegionFilter = ""
+            updateRegionChipStyles()
+            requests.trySend(Request.ReloadAll)
+        }
+
+        buildRegionChips()
+
         if (groupNames.isEmpty()) {
             binding.emptyView.visibility = View.VISIBLE
-
+            binding.searchView.visibility = View.GONE
             binding.urlTestView.visibility = View.GONE
             binding.tabLayoutView.visibility = View.GONE
+            binding.regionFilterScroll.visibility = View.GONE
             binding.elevationView.visibility = View.GONE
             binding.pagesView.visibility = View.GONE
-            binding.urlTestFloatView.visibility = View.GONE
+            binding.locateFloatView.visibility = View.GONE
         } else {
-            binding.urlTestFloatView.supportImageTintList = ColorStateList.valueOf(
-                context.resolveThemedColor(com.google.android.material.R.attr.colorOnPrimary)
+            binding.locateFloatView.supportImageTintList = ColorStateList.valueOf(
+                context.resolveThemedColor(R.attr.colorPrimaryButtonText)
             )
 
             binding.pagesView.apply {
@@ -135,19 +203,20 @@ class ProxyDesign(
                         }
                     }
                 ) {
-                    if (it == currentItem)
+                    if (it == currentItem) {
                         updateUrlTestButtonStatus()
+                    }
                 }
 
                 registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                     override fun onPageScrollStateChanged(state: Int) {
                         horizontalScrolling = state != ViewPager2.SCROLL_STATE_IDLE
-
                         updateUrlTestButtonStatus()
                     }
 
                     override fun onPageSelected(position: Int) {
                         uiStore.proxyLastGroup = groupNames[position]
+                        updateFilterEmptyState(this@ProxyDesign.adapter.itemCountAt(position))
                     }
                 })
             }
@@ -157,27 +226,103 @@ class ProxyDesign(
             }.attach()
 
             val initialPosition = groupNames.indexOf(uiStore.proxyLastGroup)
-
             binding.pagesView.post {
-                if (initialPosition > 0)
+                if (initialPosition > 0) {
                     binding.pagesView.setCurrentItem(initialPosition, false)
+                }
             }
         }
     }
 
+    private fun buildRegionChips() {
+        val container = binding.regionFilterContainer
+        container.removeAllViews()
+        regionChipViews.clear()
+
+        val density = context.resources.displayMetrics.density
+        val padH = (14f * density).toInt()
+        val padV = (6f * density).toInt()
+        val marginEnd = (8f * density).toInt()
+
+        for (preset in ProxyMenu.REGION_PRESETS) {
+            val chip = TextView(context).apply {
+                text = context.getString(preset.labelResId)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setPadding(padH, padV, padH, padV)
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    this.marginEnd = marginEnd
+                }
+                setOnClickListener {
+                    uiStore.proxyRegionFilter = preset.pattern
+                    updateRegionChipStyles()
+                    requests.trySend(Request.ReloadAll)
+                }
+            }
+            regionChipViews.add(preset.pattern to chip)
+            container.addView(chip)
+        }
+
+        updateRegionChipStyles()
+    }
+
+    private fun updateRegionChipStyles() {
+        val activePattern = uiStore.proxyRegionFilter
+        for ((pattern, chip) in regionChipViews) {
+            val selected = pattern == activePattern
+            chip.setBackgroundResource(
+                if (selected) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
+            )
+            chip.setTextColor(if (selected) chipSelectedTextColor else chipUnselectedTextColor)
+            chip.paint.isFakeBoldText = selected
+            chip.invalidate()
+        }
+    }
+
+    private fun toggleSearchBar() {
+        if (binding.searchBar.visibility == View.VISIBLE) {
+            hideSearchBar()
+        } else {
+            binding.searchBar.visibility = View.VISIBLE
+            binding.searchInput.requestFocus()
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(binding.searchInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun hideSearchBar() {
+        binding.searchBar.visibility = View.GONE
+        binding.searchInput.clearFocus()
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(binding.searchInput.windowToken, 0)
+    }
+
+    private fun updateFilterEmptyState(visibleCount: Int) {
+        val hasFilter = uiStore.proxyRegionFilter.isNotEmpty() || searchQuery.isNotBlank()
+        val showFilterEmpty = groupNames.isNotEmpty() && visibleCount == 0 && hasFilter
+        binding.filterEmptyView.visibility = if (showFilterEmpty) View.VISIBLE else View.GONE
+        binding.pagesView.visibility = if (showFilterEmpty) View.INVISIBLE else View.VISIBLE
+    }
+
     fun requestUrlTesting() {
         urlTesting = true
-
         requests.trySend(Request.UrlTest(binding.pagesView.currentItem))
-
         updateUrlTestButtonStatus()
+    }
+
+    fun requestLocateCurrent() {
+        adapter.scrollToSelected(binding.pagesView.currentItem)
     }
 
     private fun updateUrlTestButtonStatus() {
         if (verticalBottomScrolled || horizontalScrolling || urlTesting) {
-            binding.urlTestFloatView.hide()
+            binding.locateFloatView.hide()
         } else {
-            binding.urlTestFloatView.show()
+            binding.locateFloatView.show()
         }
 
         if (urlTesting) {

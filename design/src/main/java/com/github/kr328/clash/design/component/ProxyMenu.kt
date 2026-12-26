@@ -18,11 +18,19 @@ class ProxyMenu(
     private val uiStore: UiStore,
     private val requests: Channel<ProxyDesign.Request>,
     private val updateConfig: () -> Unit,
+    private val onRegionFilterChanged: () -> Unit = {},
 ) : PopupMenu.OnMenuItemClickListener {
     private val menu = PopupMenu(context, menuView)
 
     fun show() {
+        syncRegionCheckedState()
         menu.show()
+    }
+
+    fun syncRegionCheckedState() {
+        val itemId = REGION_PRESETS.firstOrNull { it.pattern == uiStore.proxyRegionFilter }?.menuId
+            ?: R.id.region_all
+        menu.menu.findItem(itemId)?.isChecked = true
     }
 
     override fun onMenuItemClick(item: MenuItem): Boolean {
@@ -31,71 +39,45 @@ class ProxyMenu(
         when (item.itemId) {
             R.id.not_selectable -> {
                 uiStore.proxyExcludeNotSelectable = item.isChecked
-
                 requests.trySend(ProxyDesign.Request.ReLaunch)
             }
             R.id.single -> {
                 uiStore.proxyLine = 1
-
                 updateConfig()
-
                 requests.trySend(ProxyDesign.Request.ReloadAll)
             }
             R.id.doubles -> {
                 uiStore.proxyLine = 2
-
                 updateConfig()
-
                 requests.trySend(ProxyDesign.Request.ReloadAll)
             }
             R.id.multiple -> {
                 uiStore.proxyLine = 3
-
                 updateConfig()
-
                 requests.trySend(ProxyDesign.Request.ReloadAll)
             }
             R.id.default_ -> {
                 uiStore.proxySort = ProxySort.Default
-
                 requests.trySend(ProxyDesign.Request.ReloadAll)
             }
             R.id.name -> {
                 uiStore.proxySort = ProxySort.Title
-
                 requests.trySend(ProxyDesign.Request.ReloadAll)
             }
             R.id.delay -> {
                 uiStore.proxySort = ProxySort.Delay
-
                 requests.trySend(ProxyDesign.Request.ReloadAll)
             }
-            R.id.region_all -> {
-                uiStore.proxyRegionFilter = ""
-                requests.trySend(ProxyDesign.Request.ReloadAll)
-            }
-            R.id.region_hk -> {
-                uiStore.proxyRegionFilter = "HK|Hong Kong|香港"
-                requests.trySend(ProxyDesign.Request.ReloadAll)
-            }
-            R.id.region_jp -> {
-                uiStore.proxyRegionFilter = "JP|Japan|日本|东京|大阪"
-                requests.trySend(ProxyDesign.Request.ReloadAll)
-            }
-            R.id.region_tw -> {
-                uiStore.proxyRegionFilter = "TW|Taiwan|台湾"
-                requests.trySend(ProxyDesign.Request.ReloadAll)
-            }
-            R.id.region_us -> {
-                uiStore.proxyRegionFilter = "US|United States|America|美国|美"
-                requests.trySend(ProxyDesign.Request.ReloadAll)
-            }
-            R.id.region_sg -> {
-                uiStore.proxyRegionFilter = "SG|Singapore|新加坡|狮城"
-                requests.trySend(ProxyDesign.Request.ReloadAll)
-            }
+            R.id.region_all,
+            R.id.region_hk,
+            R.id.region_jp,
+            R.id.region_tw,
+            R.id.region_us,
+            R.id.region_sg,
             R.id.region_kr -> {
-                uiStore.proxyRegionFilter = "KR|Korea|韩国|韩"
+                val preset = REGION_PRESETS.firstOrNull { it.menuId == item.itemId }
+                uiStore.proxyRegionFilter = preset?.pattern ?: ""
+                onRegionFilterChanged()
                 requests.trySend(ProxyDesign.Request.ReloadAll)
             }
             R.id.dont_modify -> {
@@ -122,7 +104,7 @@ class ProxyMenu(
         menu.menu.apply {
             findItem(R.id.not_selectable).isChecked = uiStore.proxyExcludeNotSelectable
 
-            when (uiStore.proxyLine){
+            when (uiStore.proxyLine) {
                 1 -> findItem(R.id.single).isChecked = true
                 2 -> findItem(R.id.doubles).isChecked = true
                 3 -> findItem(R.id.multiple).isChecked = true
@@ -142,18 +124,27 @@ class ProxyMenu(
                 else -> {}
             }
 
-            when (uiStore.proxyRegionFilter) {
-                "" -> findItem(R.id.region_all).isChecked = true
-                "HK|Hong Kong|香港" -> findItem(R.id.region_hk).isChecked = true
-                "JP|Japan|日本|东京|大阪" -> findItem(R.id.region_jp).isChecked = true
-                "TW|Taiwan|台湾" -> findItem(R.id.region_tw).isChecked = true
-                "US|United States|America|美国|美" -> findItem(R.id.region_us).isChecked = true
-                "SG|Singapore|新加坡|狮城" -> findItem(R.id.region_sg).isChecked = true
-                "KR|Korea|韩国|韩" -> findItem(R.id.region_kr).isChecked = true
-                else -> findItem(R.id.region_all).isChecked = true
-            }
+            syncRegionCheckedState()
         }
 
         menu.setOnMenuItemClickListener(this)
+    }
+
+    data class RegionPreset(
+        val menuId: Int,
+        val labelResId: Int,
+        val pattern: String,
+    )
+
+    companion object {
+        val REGION_PRESETS = listOf(
+            RegionPreset(R.id.region_all, R.string.region_all, ""),
+            RegionPreset(R.id.region_hk, R.string.region_hk, "HK|Hong Kong|香港"),
+            RegionPreset(R.id.region_jp, R.string.region_jp, "JP|Japan|日本|东京|大阪|Tokyo|Osaka"),
+            RegionPreset(R.id.region_sg, R.string.region_sg, "SG|Singapore|新加坡|狮城"),
+            RegionPreset(R.id.region_us, R.string.region_us, "US|USA|United States|America|美国|洛杉矶|硅谷|西雅图|纽约|圣何塞"),
+            RegionPreset(R.id.region_tw, R.string.region_tw, "TW|Taiwan|台湾|台北|Taipei"),
+            RegionPreset(R.id.region_kr, R.string.region_kr, "KR|Korea|韩国|首尔|Seoul"),
+        )
     }
 }

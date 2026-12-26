@@ -26,7 +26,8 @@ class AppSettingsDesign(
 ) : Design<AppSettingsDesign.Request>(context) {
     enum class Request {
         ReCreateAllActivities,
-        OpenGitHub
+        OpenGitHub,
+        CheckUpdate,
     }
 
     private val binding = DesignSettingsCommonBinding
@@ -116,14 +117,20 @@ class AppSettingsDesign(
                 title = R.string.about,
                 summary = "github.com/ojbkxc/ClashMetaForAndroid"
             ) {
-                requests.trySend(Request.OpenGitHub)
+                clicked {
+                    requests.trySend(Request.OpenGitHub)
+                }
             }
 
             clickable(
                 icon = R.drawable.ic_baseline_info,
                 title = R.string.version,
                 summary = currentVersion
-            )
+            ) {
+                clicked {
+                    requests.trySend(Request.CheckUpdate)
+                }
+            }
         }
 
         binding.content.addView(screen.root)

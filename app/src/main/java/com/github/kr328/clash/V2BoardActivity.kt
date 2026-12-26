@@ -709,6 +709,15 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         design?.evaluateJavascript(js)
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (design?.canGoBack() == true) {
+            design?.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
     override fun finish() {
         if (isLoginMode && !loginDetected) {
             setResult(Activity.RESULT_CANCELED)

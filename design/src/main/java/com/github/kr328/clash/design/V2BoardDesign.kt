@@ -44,9 +44,15 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
 
         binding.activityBarLayout.applyFrom(context)
 
-        binding.root.findViewById<android.widget.ImageView>(R.id.btn_open_in_browser)?.setOnClickListener {
+        binding.btnRefresh.setOnClickListener {
+            requests.trySend(Request.Refresh)
+        }
+
+        binding.btnOpenInBrowser.setOnClickListener {
             requests.trySend(Request.OpenInBrowser)
         }
+
+        binding.webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
 
         binding.webView.settings.apply {
             @SuppressLint("SetJavaScriptEnabled")
@@ -62,6 +68,9 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
             useWideViewPort = true
             cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                isAlgorithmicDarkeningAllowed = true
+            }
             // 配置 localStorage 和数据库的持久化路径
             // 注意：AppCache 相关 API 已废弃，localStorage 通过 domStorageEnabled=true 自动启用
             @Suppress("DEPRECATION")
@@ -69,6 +78,15 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
                 val databasePath = context.applicationContext.getDir("v2board_webview", Context.MODE_PRIVATE).absolutePath
                 setDatabasePath(databasePath)
             }
+        }
+
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(binding.scrollRoot) { v, ins ->
+            val bottom = ins.getInsets(
+                androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                    androidx.core.view.WindowInsetsCompat.Type.ime()
+            ).bottom
+            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, bottom)
+            ins
         }
         
         // Android 11+ WebView 数据目录配置（如果需要隔离数据）

@@ -1,13 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="color_clash_light">#1e4376</color>
-    <color name="color_clash_dark">#1976d2</color>
+    <color name="color_clash_light">#10A37F</color>
+    <color name="color_clash_dark">#10A37F</color>
     <color name="color_system_ui_overlay">#50000000</color>
-    <color name="color_light_background">#FFFAFAFA</color>
-    <color name="color_dark_background">#FF121212</color>
-    <color name="color_dark_surface">#FF202020</color>
-    <color name="color_light_clash_stopped">#616161</color>
-    <color name="color_light_control_disabled">#FFD3D3D3</color>
-    <color name="color_dark_control_disabled">#FF808080</color>
-    <color name="color_error">#FFB00020</color>
+
+    <!-- Light palette (ChatGPT-inspired minimalist) -->
+    <color name="color_light_background">#FFFFFF</color>
+    <color name="color_light_surface">#F7F7F8</color>
+    <color name="color_light_stroke">#E5E5E5</color>
+    <color name="color_light_text_primary">#0D0D0D</color>
+    <color name="color_light_text_secondary">#6E6E80</color>
+    <color name="color_light_subtle_pill">#EFEFF2</color>
+    <color name="color_light_clash_stopped">#F7F7F8</color>
+    <color name="color_light_control_disabled">#D4D4D8</color>
+
+    <!-- Dark palette (soft charcoal instead of harsh pure black) -->
+    <color name="color_dark_background">#212121</color>
+    <color name="color_dark_surface">#2F2F2F</color>
+    <color name="color_dark_stroke">#3F3F3F</color>
+    <color name="color_dark_text_primary">#ECECEC</color>
+    <color name="color_dark_text_secondary">#9B9B9B</color>
+    <color name="color_dark_subtle_pill">#3A3A3A</color>
+    <color name="color_dark_control_disabled">#6B6B6B</color>
+
+    <!-- Semantic status colors -->
+    <color name="color_error">#E5484D</color>
+    <color name="color_warning">#F59E0B</color>
+    <color name="color_success">#10A37F</color>
 </resources>

@@ -1,18 +1,20 @@
 package com.github.kr328.clash
 
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
+import androidx.appcompat.app.AppCompatActivity
 import com.github.kr328.clash.common.log.Log
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import java.util.concurrent.TimeUnit
+import com.github.kr328.clash.design.R as DesignR
 
 object UpdateChecker {
     private const val GITHUB_API_CDN = "https://cdn.lxseek.com/https://api.github.com/repos/ojbkxc/ClashMetaForAndroid/releases"
@@ -33,8 +35,44 @@ object UpdateChecker {
     )
 
     suspend fun checkForUpdate(context: Context): ReleaseInfo? = withContext(Dispatchers.IO) {
-        // 先尝试 CDN 地址，失败则降级到直接地址
         checkForUpdateInternal(GITHUB_API_CDN) ?: checkForUpdateInternal(GITHUB_API_DIRECT)
+    }
+
+    suspend fun checkAndPrompt(activity: AppCompatActivity) {
+        val currentVersion = try {
+            activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "unknown"
+        } catch (_: Exception) {
+            "unknown"
+        }
+
+        val progressDialog = withContext(Dispatchers.Main) {
+            if (activity.isFinishing || activity.isDestroyed) return@withContext null
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(DesignR.string.check_update)
+                .setMessage(DesignR.string.checking_update)
+                .setCancelable(false)
+                .show()
+        } ?: return
+
+        val release = checkForUpdate(activity)
+
+        withContext(Dispatchers.Main) {
+            if (progressDialog.isShowing) {
+                progressDialog.dismiss()
+            }
+            if (activity.isFinishing || activity.isDestroyed) return@withContext
+
+            if (release == null) {
+                MaterialAlertDialogBuilder(activity)
+                    .setTitle(DesignR.string.check_update)
+                    .setMessage(DesignR.string.check_update_failed)
+                    .setPositiveButton(DesignR.string.btn_ok, null)
+                    .show()
+                return@withContext
+            }
+
+            showUpdateDialog(activity, currentVersion, release)
+        }
     }
 
     private fun selectBestApkUrl(assets: JSONArray): String {
@@ -115,32 +153,42 @@ object UpdateChecker {
 
     fun showUpdateDialog(context: Context, currentVersion: String, release: ReleaseInfo) {
         val needUpdate = compareVersions(currentVersion, release.tagName) < 0
-        val versionTypeLabel = if (release.isPreRelease) "【测试版】" else ""
+        val typeLabel = if (release.isPreRelease) {
+            context.getString(DesignR.string.update_type_prerelease)
+        } else {
+            ""
+        }
         val message = if (needUpdate) {
-            "当前版本: $currentVersion\n${versionTypeLabel}最新版本: ${release.tagName}\n\n更新内容:\n${release.body.take(200)}"
+            context.getString(
+                DesignR.string.update_dialog_message,
+                currentVersion,
+                typeLabel,
+                release.tagName,
+                release.body.take(240),
+            )
         } else {
-            "当前已是最新版本 ($currentVersion)"
+            context.getString(DesignR.string.already_latest_version, currentVersion)
         }
 
-        val title = if (needUpdate) {
-            if (release.isPreRelease) "发现测试版本" else "发现新版本"
+        val titleRes = if (needUpdate) {
+            if (release.isPreRelease) DesignR.string.new_prerelease_found else DesignR.string.new_version_found
         } else {
-            "已是最新"
+            DesignR.string.check_update
         }
 
-        val builder = AlertDialog.Builder(context)
-            .setTitle(title)
+        val builder = MaterialAlertDialogBuilder(context)
+            .setTitle(titleRes)
             .setMessage(message)
-            .setPositiveButton(if (needUpdate) "下载更新" else "确定") { _, _ ->
+            .setPositiveButton(if (needUpdate) DesignR.string.download_update else DesignR.string.btn_ok) { _, _ ->
                 if (needUpdate) {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(release.apkDownloadUrl))
                     context.startActivity(intent)
                 }
             }
-            .setNegativeButton("取消", null)
 
         if (needUpdate) {
-            builder.setNeutralButton("跳过此版本") { _, _ ->
+            builder.setNegativeButton(DesignR.string.btn_cancel, null)
+            builder.setNeutralButton(DesignR.string.skip_version) { _, _ ->
                 skipVersion(context, release.tagName)
             }
         }
@@ -160,7 +208,6 @@ object UpdateChecker {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     }
 
-    // 版本比较: "1.2.3" > "1.2.2", "Prerelease-alpha-2.0.1" > "2.0.0"
     fun compareVersions(v1: String, v2: String): Int {
         val version1 = extractVersionNumber(v1)
         val version2 = extractVersionNumber(v2)
@@ -176,7 +223,6 @@ object UpdateChecker {
         return 0
     }
 
-    // 从版本字符串中提取语义版本号，兼容 "v2.0.2", "v2.0.2-alpha", "Prerelease-alpha-2.0.1" 等格式
     private fun extractVersionNumber(version: String): String {
         val match = Regex("""\d+(?:\.\d+)+""").find(version)
         return match?.value ?: version.trimStart('v', 'V')

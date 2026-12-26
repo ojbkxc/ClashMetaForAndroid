@@ -410,4 +410,49 @@
 
     <string name="btn_cancel">Cancel</string>
     <string name="btn_ok">OK</string>
+
+    <!-- Minimalist UI & Onboarding -->
+    <string name="home_login_account">Sign in</string>
+    <string name="home_onboarding_title">Sign in to get started</string>
+    <string name="home_onboarding_subtitle">Sign in to automatically sync your subscription and nodes</string>
+    <string name="home_onboarding_cta">Sign in</string>
+    <string name="home_tap_to_connect">Tap to connect</string>
+    <string name="home_connect_cta">Connect</string>
+    <string name="home_disconnect_cta">Disconnect</string>
+    <string name="home_connected">Connected</string>
+    <string name="home_disconnected">Disconnected</string>
+    <string name="home_tap_to_disconnect">Tap to disconnect</string>
+    <string name="home_select_node">Select Node</string>
+    <string name="home_select_node_hint">%1$s · Tap to switch region or node</string>
+    <string name="home_subscription_title">Subscription &amp; Data</string>
+    <string name="home_no_subscription">No subscription yet</string>
+    <string name="home_no_subscription_hint">Tap to import or manage profiles</string>
+    <string name="home_sync_now">Sync subscription</string>
+    <string name="home_days_left">%d days left</string>
+    <string name="home_expired">Expired</string>
+    <string name="profile_expire_format">Expires %s</string>
+    <string name="proxy_search_hint">Search nodes…</string>
+    <string name="proxy_filter_empty">No nodes match the current filter</string>
+    <string name="proxy_clear_filter">Show all</string>
+    <string name="proxy_locate_current">Locate current node</string>
+    <string name="settings_category_general">General</string>
+    <string name="settings_category_advanced">Advanced</string>
+    <string name="check_update">Check for Updates</string>
+    <string name="checking_update">Checking for updates…</string>
+    <string name="check_update_failed">Failed to check for updates. Please try again later.</string>
+    <string name="already_latest_version">You are on the latest version (%s)</string>
+    <string name="new_version_found">New Version Available</string>
+    <string name="new_prerelease_found">New Test Version Available</string>
+    <string name="update_dialog_message">Current version: %1$s\nLatest %2$sversion: %3$s\n\nRelease notes:\n%4$s</string>
+    <string name="update_type_prerelease">test </string>
+    <string name="download_update">Download</string>
+    <string name="skip_version">Skip</string>
+    <string name="clear_all_root_rules">Clear All Root Rules</string>
+    <string name="clear_all_root_rules_summary">Remove all transparent proxy, DNS hijack, and keep-alive rules</string>
+    <string name="sync_log_empty">No sync logs yet</string>
+    <string name="sync_log_copied">Copied to clipboard</string>
+    <string name="sync_log_cleared">Logs cleared</string>
+    <string name="refresh">Refresh</string>
+    <string name="clear">Clear</string>
+    <string name="copy">Copy</string>
 </resources>

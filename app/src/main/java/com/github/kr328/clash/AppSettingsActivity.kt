@@ -11,6 +11,7 @@ import com.github.kr328.clash.design.store.UiStore.Companion.mainActivityAlias
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.util.ApplicationObserver
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 
 class AppSettingsActivity : BaseActivity<AppSettingsDesign>(), Behavior {
@@ -44,6 +45,9 @@ class AppSettingsActivity : BaseActivity<AppSettingsDesign>(), Behavior {
                         }
                         AppSettingsDesign.Request.OpenGitHub -> {
                             openGitHub()
+                        }
+                        AppSettingsDesign.Request.CheckUpdate -> {
+                            launch { UpdateChecker.checkAndPrompt(this@AppSettingsActivity) }
                         }
                     }
                 }

@@ -15,15 +15,24 @@
 
         <item name="colorPrimary">@color/color_clash_light</item>
         <item name="colorOnPrimary">@android:color/white</item>
-        <item name="colorControlNormal">@android:color/black</item>
+        <item name="colorSurface">@color/color_light_surface</item>
+        <item name="colorOnSurface">@color/color_light_text_primary</item>
+        <item name="colorControlNormal">@color/color_light_text_primary</item>
         <item name="colorClashStopped">@color/color_light_clash_stopped</item>
         <item name="colorControlDisabled">@color/color_light_control_disabled</item>
+        <item name="colorCardBackground">@color/color_light_surface</item>
+        <item name="colorCardStroke">@color/color_light_stroke</item>
+        <item name="colorTextSecondary">@color/color_light_text_secondary</item>
+        <item name="colorSubtlePill">@color/color_light_subtle_pill</item>
+        <item name="colorPrimaryButtonBg">@color/color_light_text_primary</item>
+        <item name="colorPrimaryButtonText">@android:color/white</item>
 
         <item name="colorPrimaryDark">?attr/colorPrimary</item>
         <item name="colorSecondary">?attr/colorPrimary</item>
         <item name="colorOnSecondary">?attr/colorOnPrimary</item>
         <item name="colorControlActivated">?attr/colorPrimary</item>
-        <item name="android:textColor">?attr/colorControlNormal</item>
+        <item name="android:textColor">@color/color_light_text_primary</item>
+        <item name="android:textColorSecondary">@color/color_light_text_secondary</item>
         <item name="android:windowBackground">@color/color_light_background</item>
     </style>
 
@@ -39,7 +48,15 @@
         <item name="colorPrimary">@color/color_clash_dark</item>
         <item name="colorOnPrimary">@android:color/white</item>
         <item name="colorSurface">@color/color_dark_surface</item>
+        <item name="colorOnSurface">@color/color_dark_text_primary</item>
+        <item name="colorControlNormal">@color/color_dark_text_primary</item>
         <item name="colorControlDisabled">@color/color_dark_control_disabled</item>
+        <item name="colorCardBackground">@color/color_dark_surface</item>
+        <item name="colorCardStroke">@color/color_dark_stroke</item>
+        <item name="colorTextSecondary">@color/color_dark_text_secondary</item>
+        <item name="colorSubtlePill">@color/color_dark_subtle_pill</item>
+        <item name="colorPrimaryButtonBg">@color/color_dark_text_primary</item>
+        <item name="colorPrimaryButtonText">@color/color_light_text_primary</item>
         <item name="android:windowBackground">@color/color_dark_background</item>
 
         <item name="colorPrimaryDark">?attr/colorPrimary</item>
@@ -47,7 +64,8 @@
         <item name="colorOnSecondary">?attr/colorOnPrimary</item>
         <item name="colorControlActivated">?attr/colorPrimary</item>
         <item name="colorClashStopped">?attr/colorSurface</item>
-        <item name="android:textColor">?attr/colorControlNormal</item>
+        <item name="android:textColor">@color/color_dark_text_primary</item>
+        <item name="android:textColorSecondary">@color/color_dark_text_secondary</item>
     </style>
 
     <style name="AppFullScreenDialogLight" parent="AppFullScreenDialogLightBase">
@@ -68,15 +86,24 @@
 
         <item name="colorPrimary">@color/color_clash_light</item>
         <item name="colorOnPrimary">@android:color/white</item>
-        <item name="colorControlNormal">@android:color/black</item>
+        <item name="colorSurface">@color/color_light_surface</item>
+        <item name="colorOnSurface">@color/color_light_text_primary</item>
+        <item name="colorControlNormal">@color/color_light_text_primary</item>
         <item name="colorClashStopped">@color/color_light_clash_stopped</item>
         <item name="colorControlDisabled">@color/color_light_control_disabled</item>
+        <item name="colorCardBackground">@color/color_light_surface</item>
+        <item name="colorCardStroke">@color/color_light_stroke</item>
+        <item name="colorTextSecondary">@color/color_light_text_secondary</item>
+        <item name="colorSubtlePill">@color/color_light_subtle_pill</item>
+        <item name="colorPrimaryButtonBg">@color/color_light_text_primary</item>
+        <item name="colorPrimaryButtonText">@android:color/white</item>
 
         <item name="colorPrimaryDark">?attr/colorPrimary</item>
         <item name="colorSecondary">?attr/colorPrimary</item>
         <item name="colorOnSecondary">?attr/colorOnPrimary</item>
         <item name="colorControlActivated">?attr/colorPrimary</item>
-        <item name="android:textColor">?attr/colorControlNormal</item>
+        <item name="android:textColor">@color/color_light_text_primary</item>
+        <item name="android:textColorSecondary">@color/color_light_text_secondary</item>
 
         <item name="bottomSheetStyle">@style/AppBottomSheetStyle</item>
     </style>
@@ -90,14 +117,23 @@
         <item name="colorPrimary">@color/color_clash_dark</item>
         <item name="colorOnPrimary">@android:color/white</item>
         <item name="colorSurface">@color/color_dark_surface</item>
+        <item name="colorOnSurface">@color/color_dark_text_primary</item>
+        <item name="colorControlNormal">@color/color_dark_text_primary</item>
         <item name="colorControlDisabled">@color/color_dark_control_disabled</item>
+        <item name="colorCardBackground">@color/color_dark_surface</item>
+        <item name="colorCardStroke">@color/color_dark_stroke</item>
+        <item name="colorTextSecondary">@color/color_dark_text_secondary</item>
+        <item name="colorSubtlePill">@color/color_dark_subtle_pill</item>
+        <item name="colorPrimaryButtonBg">@color/color_dark_text_primary</item>
+        <item name="colorPrimaryButtonText">@color/color_light_text_primary</item>
 
         <item name="colorPrimaryDark">?attr/colorPrimary</item>
         <item name="colorSecondary">?attr/colorPrimary</item>
         <item name="colorOnSecondary">?attr/colorOnPrimary</item>
         <item name="colorControlActivated">?attr/colorPrimary</item>
         <item name="colorClashStopped">?attr/colorSurface</item>
-        <item name="android:textColor">?attr/colorControlNormal</item>
+        <item name="android:textColor">@color/color_dark_text_primary</item>
+        <item name="android:textColorSecondary">@color/color_dark_text_secondary</item>
 
         <item name="bottomSheetStyle">@style/AppBottomSheetStyle</item>
     </style>
@@ -114,21 +150,30 @@
 
     <style name="AppThemeLightBase" parent="Theme.MaterialComponents.Light.NoActionBar">
         <item name="android:windowBackground">@color/color_light_background</item>
-        <item name="android:ambientShadowAlpha">0.08</item>
-        <item name="android:spotShadowAlpha">0.08</item>
+        <item name="android:ambientShadowAlpha">0.04</item>
+        <item name="android:spotShadowAlpha">0.04</item>
 
         <item name="colorPrimary">@color/color_clash_light</item>
         <item name="colorOnPrimary">@android:color/white</item>
-        <item name="colorControlNormal">@android:color/black</item>
+        <item name="colorSurface">@color/color_light_surface</item>
+        <item name="colorOnSurface">@color/color_light_text_primary</item>
+        <item name="colorControlNormal">@color/color_light_text_primary</item>
         <item name="colorClashStopped">@color/color_light_clash_stopped</item>
         <item name="colorControlDisabled">@color/color_light_control_disabled</item>
+        <item name="colorCardBackground">@color/color_light_surface</item>
+        <item name="colorCardStroke">@color/color_light_stroke</item>
+        <item name="colorTextSecondary">@color/color_light_text_secondary</item>
+        <item name="colorSubtlePill">@color/color_light_subtle_pill</item>
+        <item name="colorPrimaryButtonBg">@color/color_light_text_primary</item>
+        <item name="colorPrimaryButtonText">@android:color/white</item>
 
         <item name="colorPrimaryDark">?attr/colorPrimary</item>
         <item name="colorSecondary">?attr/colorPrimary</item>
         <item name="colorOnSecondary">?attr/colorOnPrimary</item>
         <item name="colorControlActivated">?attr/colorPrimary</item>
-        <item name="colorLogo">?attr/colorControlActivated</item>
-        <item name="android:textColor">?attr/colorControlNormal</item>
+        <item name="colorLogo">@color/color_light_text_primary</item>
+        <item name="android:textColor">@color/color_light_text_primary</item>
+        <item name="android:textColorSecondary">@color/color_light_text_secondary</item>
 
         <item name="bottomSheetDialogTheme">@style/AppBottomSheetDialogLight</item>
         <item name="fullScreenDialogTheme">@style/AppFullScreenDialogLight</item>
@@ -136,22 +181,30 @@
 
     <style name="AppThemeDarkBase" parent="Theme.MaterialComponents.NoActionBar">
         <item name="android:windowBackground">@color/color_dark_background</item>
-        <item name="android:ambientShadowAlpha">0.08</item>
-        <item name="android:spotShadowAlpha">0.08</item>
+        <item name="android:ambientShadowAlpha">0.04</item>
+        <item name="android:spotShadowAlpha">0.04</item>
 
         <item name="colorPrimary">@color/color_clash_dark</item>
         <item name="colorOnPrimary">@android:color/white</item>
         <item name="colorSurface">@color/color_dark_surface</item>
-        <item name="colorControlNormal">@android:color/white</item>
+        <item name="colorOnSurface">@color/color_dark_text_primary</item>
+        <item name="colorControlNormal">@color/color_dark_text_primary</item>
         <item name="colorControlDisabled">@color/color_dark_control_disabled</item>
+        <item name="colorCardBackground">@color/color_dark_surface</item>
+        <item name="colorCardStroke">@color/color_dark_stroke</item>
+        <item name="colorTextSecondary">@color/color_dark_text_secondary</item>
+        <item name="colorSubtlePill">@color/color_dark_subtle_pill</item>
+        <item name="colorPrimaryButtonBg">@color/color_dark_text_primary</item>
+        <item name="colorPrimaryButtonText">@color/color_light_text_primary</item>
 
         <item name="colorPrimaryDark">?attr/colorPrimary</item>
         <item name="colorSecondary">?attr/colorPrimary</item>
         <item name="colorOnSecondary">?attr/colorOnPrimary</item>
         <item name="colorControlActivated">?attr/colorPrimary</item>
         <item name="colorClashStopped">?attr/colorSurface</item>
-        <item name="colorLogo">?attr/colorControlNormal</item>
-        <item name="android:textColor">?attr/colorControlNormal</item>
+        <item name="colorLogo">@color/color_dark_text_primary</item>
+        <item name="android:textColor">@color/color_dark_text_primary</item>
+        <item name="android:textColorSecondary">@color/color_dark_text_secondary</item>
 
         <item name="bottomSheetDialogTheme">@style/AppBottomSheetDialogDark</item>
         <item name="fullScreenDialogTheme">@style/AppFullScreenDialogDark</item>

@@ -1,6 +1,5 @@
 package com.github.kr328.clash
 
-import android.app.AlertDialog
 import com.github.kr328.clash.design.RootSettingsDesign
 import com.github.kr328.clash.design.R as DesignR
 import com.github.kr328.clash.service.store.ServiceStore
@@ -123,7 +122,7 @@ class RootSettingsActivity : BaseActivity<RootSettingsDesign>() {
         apply: suspend () -> Pair<Boolean, String>
     ) {
         val confirmed = suspendCancellableCoroutine<Boolean> { cont ->
-            val dialog = AlertDialog.Builder(this@RootSettingsActivity)
+            val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(this@RootSettingsActivity)
                 .setTitle(DesignR.string.root_warning_title)
                 .setMessage(DesignR.string.root_warning_message)
                 .setPositiveButton(DesignR.string.btn_ok) { _, _ -> if (cont.isActive) cont.resume(true) }

@@ -75,9 +75,20 @@ fun Long.toBytesString(): String {
 }
 
 fun Double.toProgress(): Int {
-    return this.toInt()
+    return this.toInt().coerceIn(0, 1000)
 }
+
+fun toProgress(used: Long, total: Long): Int {
+    if (total <= 0L) return 0
+    return ((used.toDouble() / total.toDouble()) * 1000.0).toInt().coerceIn(0, 1000)
+}
+
 fun Long.toDateStr(): String {
-    val simpleDateFormat =SimpleDateFormat("yyyy-MM-dd HH:mm:ss")
+    val simpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+    return simpleDateFormat.format(Date(this))
+}
+
+fun Long.toDateOnlyStr(): String {
+    val simpleDateFormat = SimpleDateFormat(DATE_DATE_ONLY, Locale.getDefault())
     return simpleDateFormat.format(Date(this))
 }

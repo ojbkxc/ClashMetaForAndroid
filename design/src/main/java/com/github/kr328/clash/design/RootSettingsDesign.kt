@@ -54,7 +54,9 @@ class RootSettingsDesign(
                     title = R.string.root_request_permission,
                     summary = R.string.root_request_permission_summary,
                 ) {
-                    requests.trySend(Request.RequestRoot)
+                    clicked {
+                        requests.trySend(Request.RequestRoot)
+                    }
                 }
             }
 
@@ -124,6 +126,17 @@ class RootSettingsDesign(
                     } else {
                         requests.trySend(Request.ClearDnsHijack)
                     }
+                }
+            }
+
+            clickable(
+                icon = R.drawable.ic_baseline_clear_all,
+                title = R.string.clear_all_root_rules,
+                summary = R.string.clear_all_root_rules_summary,
+            ) {
+                enabled = rootAvailable
+                clicked {
+                    requests.trySend(Request.ClearAllRules)
                 }
             }
         }

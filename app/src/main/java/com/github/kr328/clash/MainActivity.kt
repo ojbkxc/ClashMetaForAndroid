@@ -1,23 +1,16 @@
 package com.github.kr328.clash
 
-import android.app.AlertDialog
-import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.view.Menu
-import android.view.MenuItem
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
-import androidx.lifecycle.lifecycleScope
 import com.github.kr328.clash.common.constants.Intents
-import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.MainDesign
@@ -34,80 +27,32 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import com.github.kr328.clash.design.R as DesignR
 
 class MainActivity : BaseActivity<MainDesign>() {
     companion object {
-        private const val PREF_NAME = "main_guide"
-        private const val KEY_GUIDE_SHOWN = "guide_shown"
         private const val ACCOUNT_REFRESH_COOLDOWN_MS = 60_000L
     }
 
     private var isRefreshingAccountInfo = false
     private var lastAccountRefreshTime = 0L
-
-    private fun isGuideShown(): Boolean {
-        val prefs = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(KEY_GUIDE_SHOWN, false)
-    }
-
-    private fun setGuideShown() {
-        getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_GUIDE_SHOWN, true)
-            .apply()
-    }
-
-    private suspend fun showGuideDialog() {
-        // 先让 Logo 呼吸动画开始
-        design?.showLogoGuideHighlight()
-        // 延迟 300ms 确保 UI 渲染完毕再弹出对话框
-        delay(300)
-        AlertDialog.Builder(this@MainActivity)
-            .setTitle("👋 欢迎使用蓝星网络！")
-            .setMessage("点击左上角logo进入账户\n点击右上角进入设置")
-            .setPositiveButton("知道了") { dialog, _ ->
-                dialog.dismiss()
-                // 点击"知道了"后关闭弹框并打开登录页面
-                startActivity(V2BoardActivity.openLogin(this))
-            }
-            .setCancelable(false)
-            .setOnDismissListener {
-                launch { design?.hideLogoGuideHighlight() }
-            }
-            .show()
-    }
+    private var expiryWarned = false
+    private var trafficWarned = false
 
     override suspend fun main() {
         val design = MainDesign(this)
 
         setContentDesign(design)
 
-        // 首次进入显示引导
-        if (!isGuideShown()) {
-            showGuideDialog()
-            setGuideShown()
-        }
-
-        // 更新登录状态和日志
-        fun updateSyncUI() {
-            val sync = V2BoardSync.getInstance(this@MainActivity)
-            launch {
-                design.setLoginStatus(sync.session.isLoggedIn)
-                // 标题由 fetch() 函数根据当前活动配置名称设置
-                // 这里不再设置标题，避免覆盖配置名称
-            }
-        }
-
-        // 初始更新UI
-        updateSyncUI()
-
         design.fetch()
 
-        // 启动后延迟检查更新（非阻塞，不干扰主页加载）
+        // Non-blocking startup update check
         launch {
-            kotlinx.coroutines.delay(3000)
+            delay(3000)
             try {
                 val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName
                     ?: return@launch
@@ -117,11 +62,12 @@ class MainActivity : BaseActivity<MainDesign>() {
                 if (UpdateChecker.isSkipped(this@MainActivity, release.tagName)) return@launch
                 if (UpdateChecker.compareVersions(currentVersion, release.tagName) < 0) {
                     withContext(Dispatchers.Main) {
-                        UpdateChecker.showUpdateDialog(this@MainActivity, currentVersion, release)
+                        if (!isFinishing && !isDestroyed) {
+                            UpdateChecker.showUpdateDialog(this@MainActivity, currentVersion, release)
+                        }
                     }
                 }
             } catch (_: Exception) {
-                // 更新检查失败不影响正常使用
             }
         }
 
@@ -131,46 +77,35 @@ class MainActivity : BaseActivity<MainDesign>() {
             select<Unit> {
                 events.onReceive {
                     when (it) {
-                        Event.ActivityStart -> {
-                            design.fetch()
-                            updateSyncUI()
-                        }
+                        Event.ActivityStart,
                         Event.ServiceRecreated,
-                        Event.ClashStop, Event.ClashStart,
-                        Event.ProfileLoaded, Event.ProfileChanged -> design.fetch()
-                        Event.V2BoardLoginChanged -> {
-                            design.fetch()
-                            updateSyncUI()
-                        }
+                        Event.ClashStop,
+                        Event.ClashStart,
+                        Event.ProfileLoaded,
+                        Event.ProfileChanged,
+                        Event.V2BoardLoginChanged -> design.fetch()
                         else -> Unit
                     }
                 }
                 design.requests.onReceive {
                     when (it) {
                         MainDesign.Request.ToggleStatus -> {
-                            if (clashRunning)
+                            if (clashRunning) {
                                 stopClashService()
-                            else
+                            } else {
                                 design.startClash()
+                            }
                         }
                         MainDesign.Request.OpenProxy ->
                             startActivity(ProxyActivity::class.intent)
                         MainDesign.Request.OpenProfiles ->
                             startActivity(ProfilesActivity::class.intent)
-                        MainDesign.Request.OpenProviders ->
-                            startActivity(ProvidersActivity::class.intent)
                         MainDesign.Request.OpenSettings ->
                             startActivity(SettingsActivity::class.intent)
-                        MainDesign.Request.OpenHelp ->
-                            startActivity(V2BoardActivity.openKnowledge(this@MainActivity))
-                        MainDesign.Request.OpenAbout ->
-                            startActivity(V2BoardActivity.openAbout(this@MainActivity))
-                        MainDesign.Request.OpenV2BoardLogin -> {
-                            // 始终打开 WebView（已登录时显示仪表盘，未登录时显示登录页）
+                        MainDesign.Request.OpenV2BoardLogin ->
                             startActivity(V2BoardActivity.openLogin(this@MainActivity))
-                        }
-                        MainDesign.Request.ViewSyncLog -> {
-                            startActivity(SyncLogActivity::class.intent)
+                        MainDesign.Request.SyncSubscription -> {
+                            launch { autoSyncSubscription(design) }
                         }
                     }
                 }
@@ -184,50 +119,20 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private suspend fun MainDesign.fetch() {
-        setClashRunning(clashRunning)
+        val running = clashRunning
+        setClashRunning(running)
 
         val state = withClash {
             queryTunnelState()
         }
-        val providers = withClash {
-            queryProviders()
-        }
-
         setMode(state.mode)
-        setHasProviders(providers.isNotEmpty())
 
         withProfile {
             val active = queryActive()
-            setProfileName(active?.name)
-            
-            // 顶部标题显示当前活动配置的名称（邮箱名）
-            // 如果切换了配置，标题也会跟着更新
-            if (active != null) {
-                setTitleText(active.name)
-            } else {
-                setTitleText(null)
-            }
-
-            // 显示订阅流量信息
-            val flowInfo = if (active != null && active.total > 0) {
-                val usedBytes = active.upload + active.download
-                val usedStr = formatBytes(usedBytes)
-                val totalStr = formatBytes(active.total)
-                "$usedStr / $totalStr"
-            } else null
-
-            val flowProgress = if (active != null && active.total > 1) {
-                ((active.upload + active.download) / (active.total / 1000)).toInt().coerceIn(0, 1000)
-            } else 0
-
-            setProfileFlowInfo(flowInfo)
-            setProfileFlowProgress(flowProgress)
-
-            // 显示套餐名、到期时间、余额到各卡片右侧（从 V2BoardSession 缓存读取）
             val sync = V2BoardSync.getInstance(this@MainActivity)
             val session = sync.session
+
             if (session.isLoggedIn) {
-                // 如果缓存为空，后台拉取数据（加防重与冷却，避免失败或空数据时循环请求）
                 if (session.planName.isBlank() && session.expiredAt <= 0L && session.balance <= 0) {
                     val now = System.currentTimeMillis()
                     if (!isRefreshingAccountInfo && now - lastAccountRefreshTime >= ACCOUNT_REFRESH_COOLDOWN_MS) {
@@ -249,68 +154,97 @@ class MainActivity : BaseActivity<MainDesign>() {
                         }
                     }
                 }
+            }
 
-                // 运行中卡片右侧：套餐名
-                setProfilePlanName(session.planName.ifBlank { null })
+            val displayAccountName = session.email.takeIf { it.isNotBlank() }
+                ?: active?.name?.takeIf { it.isNotBlank() }
+            setAccountInfo(session.isLoggedIn, displayAccountName, session.balance)
 
-                // 运行中卡片右侧：上=套餐名，下=到期信息
-                // 到期信息规则：
-                // - >90天：不显示
-                // - 21~90天：显示日期格式
-                // - 8~20天：橙色显示"还剩X天"
-                // - 1~7天：红色显示"还剩X天"（倒计时，最小单位天）
-                // - ≤0天：红色显示"已过期"
-                if (session.expiredAt > 0) {
-                    val sdf = java.text.SimpleDateFormat("yy-MM-dd", java.util.Locale.getDefault())
-                    val daysLeft = ((session.expiredAt - System.currentTimeMillis()) / (24 * 60 * 60 * 1000)).toInt()
-                    when {
-                        daysLeft > 90 -> setProfileExpiryInfo(null)  // 超过3个月不显示
-                        daysLeft > 20 -> setProfileExpiryInfo(sdf.format(java.util.Date(session.expiredAt)))  // 21~90天显示日期
-                        else -> {  // 20天内显示倒计时
-                            val (text, color) = when {
-                                daysLeft <= 0  -> "已过期"     to 0xFFFF4444.toInt()  // 红色
-                                daysLeft <= 7  -> "还剩${daysLeft}天" to 0xFFFF4444.toInt()  // 红色，7天内
-                                else           -> "还剩${daysLeft}天" to 0xFFFF9800.toInt()  // 橙色，8~20天
-                            }
-                            setProfileExpiryInfo(text, color)
-                        }
-                    }
-                } else {
-                    setProfileExpiryInfo(null)
+            // Safe floating-point progress (prevents ArithmeticException when total < 1000)
+            val flowInfo = if (active != null && active.total > 0) {
+                val usedBytes = active.upload + active.download
+                "${formatBytes(usedBytes)} / ${formatBytes(active.total)}"
+            } else null
+
+            val flowProgress = if (active != null && active.total > 0) {
+                (((active.upload + active.download).toDouble() / active.total.toDouble()) * 1000.0)
+                    .toInt()
+                    .coerceIn(0, 1000)
+            } else 0
+
+            val flowPercentText = if (flowInfo != null) {
+                "${(flowProgress / 10.0).toInt()}%"
+            } else null
+
+            // Expiry badge computation
+            val expireMs = when {
+                session.isLoggedIn && session.expiredAt > 0L -> session.expiredAt
+                active != null && active.expire > 0L -> active.expire
+                else -> 0L
+            }
+
+            val (expiryText, expiryColor) = if (expireMs > 0L) {
+                val daysLeft = ((expireMs - System.currentTimeMillis()) / TimeUnit.DAYS.toMillis(1)).toInt()
+                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+                when {
+                    daysLeft <= 0 -> getString(DesignR.string.home_expired) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
+                    daysLeft <= 7 -> getString(DesignR.string.home_days_left, daysLeft) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
+                    daysLeft <= 20 -> getString(DesignR.string.home_days_left, daysLeft) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_warning)
+                    daysLeft <= 90 -> getString(DesignR.string.profile_expire_format, sdf.format(Date(expireMs))) to null
+                    else -> getString(DesignR.string.profile_expire_format, sdf.format(Date(expireMs))) to null
                 }
             } else {
-                setProfilePlanName(null)
-                setProfileExpiryInfo(null)
+                null to null
             }
 
-            // 设置余额并启动交替动画
-            setAccountBalance(session.balance)
+            val planName = if (session.isLoggedIn) session.planName.ifBlank { null } else null
 
-            // 订阅到期提醒
-            if (active != null && active.expire > 0) {
-                val daysLeft = ((active.expire - System.currentTimeMillis()) / (24 * 60 * 60 * 1000)).toInt()
+            setHeroState(
+                running = running,
+                loggedIn = session.isLoggedIn,
+                hasActiveProfile = active != null,
+                profileName = active?.name,
+                planName = planName,
+                expiryText = if (running) expiryText else null,
+                expiryColor = if (running) {
+                    if (expiryColor != null) android.graphics.Color.WHITE else null
+                } else expiryColor,
+            )
+
+            val profileSubtitle = when {
+                active == null -> getString(DesignR.string.home_no_subscription_hint)
+                !expiryText.isNullOrBlank() && !planName.isNullOrBlank() -> "$planName · $expiryText"
+                !expiryText.isNullOrBlank() -> expiryText
+                !planName.isNullOrBlank() -> planName
+                else -> getString(DesignR.string.home_subscription_title)
+            }
+
+            setProfileCard(
+                profileName = active?.name,
+                subtitle = profileSubtitle,
+                flowInfo = flowInfo,
+                flowPercentText = flowPercentText,
+                flowProgress = flowProgress,
+            )
+
+            // Deduplicated session warnings
+            if (!expiryWarned && active != null && active.expire > 0L) {
+                val daysLeft = ((active.expire - System.currentTimeMillis()) / TimeUnit.DAYS.toMillis(1)).toInt()
                 if (daysLeft <= 0) {
-                    this@MainActivity.design?.showToast(
-                        DesignR.string.subscription_expired,
-                        ToastDuration.Long
-                    )
+                    expiryWarned = true
+                    showToast(DesignR.string.subscription_expired, ToastDuration.Long)
                 } else if (daysLeft <= 3) {
-                    this@MainActivity.design?.showToast(
-                        getString(DesignR.string.subscription_expiring_soon, daysLeft),
-                        ToastDuration.Long
-                    )
+                    expiryWarned = true
+                    showToast(getString(DesignR.string.subscription_expiring_soon, daysLeft), ToastDuration.Long)
                 }
             }
 
-            // 流量超 90% 提醒
-            if (active != null && active.total > 1) {
+            if (!trafficWarned && active != null && active.total > 0L) {
                 val usedBytes = active.upload + active.download
-                val usagePercent = (usedBytes * 100.0 / active.total).toInt()
+                val usagePercent = ((usedBytes.toDouble() / active.total.toDouble()) * 100.0).toInt()
                 if (usagePercent >= 90) {
-                    this@MainActivity.design?.showToast(
-                        DesignR.string.subscription_traffic_warning,
-                        ToastDuration.Long
-                    )
+                    trafficWarned = true
+                    showToast(DesignR.string.subscription_traffic_warning, ToastDuration.Long)
                 }
             }
         }
@@ -340,7 +274,6 @@ class MainActivity : BaseActivity<MainDesign>() {
                     startActivity(ProfilesActivity::class.intent)
                 }
             }
-
             return
         }
 
@@ -352,12 +285,12 @@ class MainActivity : BaseActivity<MainDesign>() {
                     ActivityResultContracts.StartActivityForResult(),
                     vpnRequest
                 )
-
-                if (result.resultCode == RESULT_OK)
+                if (result.resultCode == RESULT_OK) {
                     startClashService()
+                }
             }
-        } catch (e: Exception) {
-            design?.showToast(DesignR.string.unable_to_start_vpn, ToastDuration.Long)
+        } catch (_: Exception) {
+            showToast(DesignR.string.unable_to_start_vpn, ToastDuration.Long)
         }
     }
 
@@ -367,19 +300,16 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         if (!session.isLoggedIn) {
             SyncLog.add("未登录，请先登录")
+            startActivity(V2BoardActivity.openLogin(this))
             return
         }
 
         SyncLog.add("已登录，开始通过API获取订阅...")
-
-        // 方式一：通过 Kotlin API 获取订阅（推荐，不需要 WebView）
         val result = sync.fetchSubscribeUrl()
 
         if (result.isSuccess) {
-            val subscribeUrl = result.getOrNull()!!
+            val subscribeUrl = result.getOrNull() ?: return
             SyncLog.add("API获取订阅URL成功")
-
-            // 顺便获取余额
             sync.fetchUserInfo()
 
             val syncResult = V2BoardAutoSync.sync(this, subscribeUrl)
@@ -401,64 +331,16 @@ class MainActivity : BaseActivity<MainDesign>() {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val requestPermissionLauncher =
-                registerForActivityResult(RequestPermission()
-                ) { isGranted: Boolean ->
-                }
+                registerForActivityResult(RequestPermission()) { _ -> }
             if (ContextCompat.checkSelfPermission(
                     this,
                     android.Manifest.permission.POST_NOTIFICATIONS
-                ) != PackageManager.PERMISSION_GRANTED) {
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
                 requestPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
         }
         setupShortcuts()
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.main_menu, menu)
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (item.itemId == R.id.action_check_update) {
-            checkForUpdate()
-            return true
-        }
-        return super.onOptionsItemSelected(item)
-    }
-
-    private fun checkForUpdate() {
-        lifecycleScope.launch {
-            val currentVersion = try {
-                packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
-            } catch (e: Exception) {
-                "unknown"
-            }
-
-            // Show a dialog indicating check in progress
-            val progressDialog = androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
-                .setTitle("检查更新")
-                .setMessage("正在检查...")
-                .setCancelable(false)
-                .create()
-            progressDialog.show()
-
-            val release = withContext(Dispatchers.IO) {
-                UpdateChecker.checkForUpdate(this@MainActivity)
-            }
-            progressDialog.dismiss()
-
-            if (release == null) {
-                androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
-                    .setTitle("检查更新")
-                    .setMessage("检查更新失败，请稍后重试。")
-                    .setPositiveButton("确定", null)
-                    .show()
-                return@launch
-            }
-
-            UpdateChecker.showUpdateDialog(this@MainActivity, currentVersion, release)
-        }
     }
 
     private fun setupShortcuts() {
@@ -505,10 +387,5 @@ class MainActivity : BaseActivity<MainDesign>() {
             .build()
 
         ShortcutManagerCompat.setDynamicShortcuts(this, listOf(toggle, start, stop))
-    }
-
-    override fun onDestroy() {
-        design?.onPageDestroy()
-        super.onDestroy()
     }
 }

@@ -184,7 +184,8 @@
             android:name=".V2BoardActivity"
             android:configChanges="uiMode|orientation|screenSize|keyboardHidden"
             android:exported="false"
-            android:label="@string/v2board_dashboard" />
+            android:label="@string/v2board_dashboard"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".SyncLogActivity"

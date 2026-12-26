@@ -12,6 +12,7 @@
     <androidx.coordinatorlayout.widget.CoordinatorLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="?android:windowBackground"
         android:paddingStart="@{self.surface.insets.start}"
         android:paddingEnd="@{self.surface.insets.end}">
 
@@ -26,7 +27,19 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:paddingTop="@{(float) self.surface.insets.top + @dimen/toolbar_height}"
-                android:paddingBottom="@{self.surface.insets.bottom}">
+                android:paddingBottom="@{(float) self.surface.insets.bottom + @dimen/item_padding_vertical}">
+
+                <!-- General category -->
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingHorizontal="20dp"
+                    android:paddingTop="16dp"
+                    android:paddingBottom="6dp"
+                    android:text="@string/settings_category_general"
+                    android:textColor="?attr/colorTextSecondary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
                 <com.github.kr328.clash.design.view.ActionLabel
                     android:layout_width="match_parent"
@@ -34,6 +47,39 @@
                     android:onClick="@{() -> self.request(Request.StartApp)}"
                     app:icon="@drawable/ic_baseline_settings"
                     app:text="@string/app" />
+
+                <com.github.kr328.clash.design.view.ActionLabel
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:onClick="@{() -> self.request(Request.CheckUpdate)}"
+                    app:icon="@drawable/ic_baseline_update"
+                    app:text="@string/check_update" />
+
+                <com.github.kr328.clash.design.view.ActionLabel
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:onClick="@{() -> self.request(Request.ViewSyncLog)}"
+                    app:icon="@drawable/ic_baseline_info"
+                    app:text="@string/v2board_sync_log" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginHorizontal="20dp"
+                    android:layout_marginVertical="8dp"
+                    android:background="?attr/colorCardStroke" />
+
+                <!-- Advanced category -->
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingHorizontal="20dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="6dp"
+                    android:text="@string/settings_category_advanced"
+                    android:textColor="?attr/colorTextSecondary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
                 <com.github.kr328.clash.design.view.ActionLabel
                     android:layout_width="match_parent"
@@ -59,9 +105,16 @@
                 <com.github.kr328.clash.design.view.ActionLabel
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:onClick="@{() -> self.request(Request.ViewSyncLog)}"
-                    app:icon="@drawable/ic_baseline_info"
-                    app:text="@string/v2board_sync_log" />
+                    android:onClick="@{() -> self.request(Request.OpenProviders)}"
+                    app:icon="@drawable/ic_baseline_swap_vertical_circle"
+                    app:text="@string/providers" />
+
+                <com.github.kr328.clash.design.view.ActionLabel
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:onClick="@{() -> self.request(Request.OpenLogs)}"
+                    app:icon="@drawable/ic_outline_article"
+                    app:text="@string/logs" />
 
                 <com.github.kr328.clash.design.view.ActionLabel
                     android:layout_width="match_parent"
@@ -69,13 +122,6 @@
                     android:onClick="@{() -> self.request(Request.StartRoot)}"
                     app:icon="@drawable/ic_baseline_vpn_lock"
                     app:text="@string/root_settings" />
-
-                <com.github.kr328.clash.design.view.ActionLabel
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:onClick="@{() -> self.request(Request.OpenGitHub)}"
-                    app:icon="@drawable/ic_github"
-                    app:text="@string/about" />
 
             </LinearLayout>
         </com.github.kr328.clash.design.view.ObservableScrollView>
