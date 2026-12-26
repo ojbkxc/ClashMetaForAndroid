@@ -19,6 +19,9 @@ class ProxyView(
     }
 
     var state: ProxyViewState? = null
+    private var measuredDelay = ""
+    private var measuredDelaySize = 0f
+    private var delayWidth = 0f
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
     // Cached font metrics keyed by text size to avoid repeated lookups on every draw
@@ -92,7 +95,7 @@ class ProxyView(
         val state = state ?: return super.draw(canvas)
 
         if (state.update(false)) {
-            postInvalidate()
+            postInvalidateOnAnimation()
         }
 
         val width = width.toFloat()
@@ -154,8 +157,12 @@ class ProxyView(
         if (state.delayText.isNotEmpty()) {
             textPaint.textSize = cfg.delayTextSize
             textPaint.isFakeBoldText = true
-            val textW = textPaint.measureText(state.delayText)
-            val badgeW = textW + cfg.badgePaddingH * 2
+            if (measuredDelay != state.delayText || measuredDelaySize != cfg.delayTextSize) {
+                measuredDelay = state.delayText
+                measuredDelaySize = cfg.delayTextSize
+                delayWidth = textPaint.measureText(measuredDelay)
+            }
+            val badgeW = delayWidth + cfg.badgePaddingH * 2
             val badgeH = cachedDelayHeight + cfg.badgePaddingV * 2
             val badgeRight = innerRight
             val badgeLeft = badgeRight - badgeW

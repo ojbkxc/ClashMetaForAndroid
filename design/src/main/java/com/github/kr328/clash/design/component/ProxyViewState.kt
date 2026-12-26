@@ -51,7 +51,7 @@ class ProxyViewState(
     private var cachedSubtitleSize: Float = -1f
     private var cachedTitleBold: Boolean = false
 
-    private var lastFrameTime = System.currentTimeMillis()
+    private var lastFrameTime = android.os.SystemClock.uptimeMillis()
     private var animStartBg = config.unselectedBackground
     private var animTargetBg = config.unselectedBackground
     private var animElapsedMs = ANIM_DURATION_MS
@@ -102,7 +102,7 @@ class ProxyViewState(
     }
 
     fun update(snap: Boolean): Boolean {
-        val frameTime = System.currentTimeMillis()
+        val frameTime = android.os.SystemClock.uptimeMillis()
         var invalidate = false
 
         if (proxy.isGroup) {
@@ -110,19 +110,16 @@ class ProxyViewState(
 
             if (link == null) {
                 subtitle = proxy.type
-            } else if (linkNow !== link.now) {
+            } else if (linkNow != link.now) {
                 linkNow = link.now
-                subtitle = "%s(%s)".format(
-                    proxy.type,
-                    link.now.ifEmpty { "*" }
-                )
+                subtitle = "${proxy.type} · ${link.now.ifEmpty { "*" }}"
             }
         } else {
             title = proxy.title
             subtitle = proxy.subtitle
         }
 
-        if (parentNow !== parent.now) {
+        if (parentNow != parent.now) {
             parentNow = parent.now
             selected = proxy.name == parent.now
         }
@@ -134,7 +131,7 @@ class ProxyViewState(
 
         if (selected) {
             controls = config.selectedControl
-            subtitleColor = Color.argb(0xCC, 0xFF, 0xFF, 0xFF)
+            subtitleColor = (controls and 0x00FFFFFF) or 0xCC000000.toInt()
             delayTextColor = config.delaySelectedTextColor
             delayBadgeBg = config.delaySelectedBg
         } else {
