@@ -121,16 +121,45 @@ jobs:
         run: |
           set -euo pipefail
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          # Report the exact failing assertion without exposing keystore credentials.
+          shopt -s nullglob
           set -- app/build/outputs/apk/alpha/release/*.apk
-          [[ $# == 1 && -f "$1" ]]
-          "$tools/apksigner" verify --print-certs "$1" > cert.txt
-          grep -Fqx 'Signer #1 certificate SHA-256 digest: a262dbc1e535ecb17b7855cfc409b4af07ace851c3cbeefa257f2a0c3fcc7792' cert.txt
-          "$tools/aapt" dump badging "$1" > manifest.txt
-          grep -F "package: name='com.lxseek.alpha' versionCode='$CODE' versionName='${TAG#v}'" manifest.txt
+          if [[ $# != 1 ]] || [[ ! -f "$1" ]]; then
+            printf '::error::Expected exactly one release APK, found %s\n' "$#"
+            printf '%s\n' "$@"
+            exit 1
+          fi
+          printf 'Validating APK %s with SDK build tools %s\n' "$1" "$tools"
+          if ! "$tools/apksigner" verify --print-certs "$1" > cert.txt; then
+            echo '::error::APK signature verification failed'
+            exit 1
+          fi
+          grep 'certificate SHA-256 digest:' cert.txt || true
+          if ! grep -Fqx 'Signer #1 certificate SHA-256 digest: a262dbc1e535ecb17b7855cfc409b4af07ace851c3cbeefa257f2a0c3fcc7792' cert.txt; then
+            echo '::error::APK signer certificate digest does not match the historical release'
+            exit 1
+          fi
+          if ! "$tools/aapt" dump badging "$1" > manifest.txt; then
+            echo '::error::APK manifest could not be read'
+            exit 1
+          fi
+          grep '^package:' manifest.txt || true
+          if ! grep -F "package: name='com.lxseek.alpha' versionCode='$CODE' versionName='${TAG#v}'" manifest.txt; then
+            echo '::error::APK package or version differs from release contract'
+            exit 1
+          fi
           unzip -Z1 "$1" > files.txt
-          [[ "$(awk -F/ '/^lib\//{print $2}' files.txt | sort -u)" == arm64-v8a ]]
+          abis=$(awk -F/ '/^lib\//{print $2}' files.txt | sort -u)
+          printf 'APK native ABIs: %s\n' "$abis"
+          if [[ "$abis" != arm64-v8a ]]; then
+            echo '::error::APK must contain only arm64-v8a native libraries'
+            exit 1
+          fi
           for entry in lib/arm64-v8a/lib{clash,bridge}.so assets/{geoip.metadb,geosite.dat}; do
-            [[ $(unzip -p "$1" "$entry" | wc -c) -gt 0 ]]
+            if ! bytes=$(unzip -p "$1" "$entry" | wc -c) || [[ "$bytes" -le 0 ]]; then
+              printf '::error::Required APK member missing or empty: %s\n' "$entry"
+              exit 1
+            fi
           done
           mkdir dist
           apk="cmfa-$TAG-alpha-arm64-v8a.apk"
