@@ -11,7 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 object V2BoardAutoSync {
@@ -48,9 +47,10 @@ object V2BoardAutoSync {
                     val existing = findExistingProfile(allProfiles, session, email, baseName)
 
                     if (existing != null) {
+                        val preservedName = existing.name.ifBlank { baseName }
                         Log.d("$TAG: Found existing profile: ${existing.uuid}, name=${existing.name}")
                         SyncLog.add("找到已有配置: ${existing.name} (UUID: ${existing.uuid})")
-                        patch(existing.uuid, baseName, subscribeUrl, intervalMs)
+                        patch(existing.uuid, preservedName, subscribeUrl, intervalMs)
                         SyncLog.add("正在更新配置...")
                         var updateSuccess = false
                         for (attempt in 1..MAX_RETRY) {

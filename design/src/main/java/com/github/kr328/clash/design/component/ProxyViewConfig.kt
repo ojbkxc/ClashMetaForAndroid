@@ -17,7 +17,7 @@ class ProxyViewConfig(val context: Context, var proxyLine: Int) {
     val selectedControl = Color.WHITE
     val selectedBackground = context.resolveThemedColor(com.google.android.material.R.attr.colorPrimary)
 
-    val unselectedControl = context.resolveThemedColor(android.R.attr.textColorPrimary)
+    val unselectedControl = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     val unselectedSubtitleControl = context.resolveThemedColor(R.attr.colorTextSecondary)
     val unselectedBackground = colorCardBg
 

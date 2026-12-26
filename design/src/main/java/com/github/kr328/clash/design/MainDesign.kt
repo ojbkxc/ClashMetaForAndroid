@@ -23,6 +23,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         OpenSettings,
         OpenV2BoardLogin,
         SyncSubscription,
+        AddSubscription,
     }
 
     private val binding = DesignMainBinding
@@ -33,7 +34,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private val colorPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorPrimary)
     private val colorCardBg = context.resolveThemedColor(R.attr.colorCardBackground)
     private val colorCardStroke = context.resolveThemedColor(R.attr.colorCardStroke)
-    private val colorTextPrimary = context.resolveThemedColor(android.R.attr.textColorPrimary)
+    private val colorTextPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val colorTextSecondary = context.resolveThemedColor(R.attr.colorTextSecondary)
     private val colorButtonBg = context.resolveThemedColor(R.attr.colorPrimaryButtonBg)
     private val colorButtonText = context.resolveThemedColor(R.attr.colorPrimaryButtonText)

@@ -40,8 +40,21 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                 }
                 design.requests.onReceive {
                     when (it) {
-                        ProfilesDesign.Request.Create ->
-                            startActivity(NewProfileActivity::class.intent)
+                        ProfilesDesign.Request.Create -> {
+                            CustomSubscriptionDialog.show(
+                                activity = this@ProfilesActivity,
+                                onImported = { name ->
+                                    design.showToast(
+                                        getString(R.string.custom_subscription_success, name),
+                                        ToastDuration.Short
+                                    )
+                                    design.fetch()
+                                },
+                                onError = { msg ->
+                                    design.showToast(msg, ToastDuration.Long)
+                                }
+                            )
+                        }
                         ProfilesDesign.Request.UpdateAll ->
                             withProfile {
                                 try {

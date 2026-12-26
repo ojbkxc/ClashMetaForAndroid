@@ -32,11 +32,18 @@ class MainApplication : Application() {
         SyncLog.init(this)
 
         val processName = currentProcessName
-        extractGeoFiles()
 
         Log.d("Process $processName started")
 
         if (processName == packageName) {
+            // Extract geo databases off the main thread in the primary process only
+            // using atomic temp-file rename to avoid blocking cold start or dual-process races.
+            Thread({
+                extractGeoFiles()
+            }, "geo-extract").apply {
+                isDaemon = true
+                start()
+            }
             Remote.launch()
         } else {
             sendServiceRecreated()
@@ -44,39 +51,37 @@ class MainApplication : Application() {
     }
 
     private fun extractGeoFiles() {
-        clashDir.mkdirs()
+        try {
+            clashDir.mkdirs()
 
-        val updateDate = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
-        val geoipFile = File(clashDir, "geoip.metadb")
-        if (geoipFile.exists() && geoipFile.lastModified() < updateDate) {
-            geoipFile.delete()
+            val updateDate = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+            extractAssetAtomically("geoip.metadb", File(clashDir, "geoip.metadb"), updateDate)
+            extractAssetAtomically("geosite.dat", File(clashDir, "geosite.dat"), updateDate)
+        } catch (e: Exception) {
+            Log.w("Failed to extract geo files: ${e.message}", e)
         }
-        if (!geoipFile.exists()) {
-            FileOutputStream(geoipFile).use {
-                assets.open("geoip.metadb").copyTo(it)
+    }
+
+    private fun extractAssetAtomically(assetName: String, target: File, updateDate: Long) {
+        if (target.exists() && target.lastModified() >= updateDate && target.length() > 0L) {
+            return
+        }
+        val tmp = File(target.parentFile, "$assetName.tmp.${android.os.Process.myPid()}")
+        try {
+            assets.open(assetName).use { input ->
+                FileOutputStream(tmp).use { output ->
+                    input.copyTo(output)
+                    output.fd.sync()
+                }
             }
-        }
-
-        val geositeFile = File(clashDir, "geosite.dat")
-        if (geositeFile.exists() && geositeFile.lastModified() < updateDate) {
-            geositeFile.delete()
-        }
-        if (!geositeFile.exists()) {
-            FileOutputStream(geositeFile).use {
-                assets.open("geosite.dat").copyTo(it)
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
             }
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
         }
-
-        // ASN.mmdb 后端配置未使用，已注释
-        // val asnFile = File(clashDir, "ASN.mmdb")
-        // if (asnFile.exists() && asnFile.lastModified() < updateDate) {
-        //     asnFile.delete()
-        // }
-        // if (!asnFile.exists()) {
-        //     FileOutputStream(asnFile).use {
-        //         assets.open("ASN.mmdb").copyTo(it)
-        //     }
-        // }
     }
 
     fun finalize() {

@@ -107,6 +107,21 @@ class MainActivity : BaseActivity<MainDesign>() {
                         MainDesign.Request.SyncSubscription -> {
                             launch { autoSyncSubscription(design) }
                         }
+                        MainDesign.Request.AddSubscription -> {
+                            CustomSubscriptionDialog.show(
+                                activity = this@MainActivity,
+                                onImported = { name ->
+                                    design.showToast(
+                                        getString(DesignR.string.custom_subscription_success, name),
+                                        ToastDuration.Short
+                                    )
+                                    design.fetch()
+                                },
+                                onError = { msg ->
+                                    design.showToast(msg, ToastDuration.Long)
+                                }
+                            )
+                        }
                     }
                 }
                 if (clashRunning) {

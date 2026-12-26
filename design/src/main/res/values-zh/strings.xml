@@ -365,4 +365,15 @@
     <string name="v2board_load_error_title">页面加载失败</string>
     <string name="v2board_load_error_hint">请检查网络连接后点击重试</string>
     <string name="retry">重试</string>
+    <string name="custom_subscription_title">添加自定义订阅</string>
+    <string name="custom_subscription_url_hint">订阅链接（http:// 或 https://）</string>
+    <string name="custom_subscription_name_hint">配置名称（选填，留空自动命名）</string>
+    <string name="custom_subscription_default_name">自定义订阅</string>
+    <string name="custom_subscription_paste">粘贴</string>
+    <string name="custom_subscription_import">导入</string>
+    <string name="custom_subscription_more">本地文件 / 更多</string>
+    <string name="custom_subscription_importing">正在导入订阅…</string>
+    <string name="custom_subscription_success">订阅已导入：%s</string>
+    <string name="custom_subscription_invalid_url">请输入有效的 http:// 或 https:// 订阅链接</string>
+    <string name="custom_subscription_failed">导入失败：%s</string>
 </resources>

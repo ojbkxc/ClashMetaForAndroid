@@ -77,7 +77,7 @@ class ProxyDesign(
         }
 
     private val chipSelectedTextColor = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
-    private val chipUnselectedTextColor = context.resolveThemedColor(android.R.attr.textColorPrimary)
+    private val chipUnselectedTextColor = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
 
     override val root: View = binding.root
 

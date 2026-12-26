@@ -385,6 +385,24 @@
                                     android:importantForAccessibility="no"
                                     android:src="@drawable/ic_baseline_sync" />
                             </FrameLayout>
+
+                            <FrameLayout
+                                android:id="@+id/btn_add_subscription"
+                                android:layout_width="36dp"
+                                android:layout_height="36dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:clickable="true"
+                                android:contentDescription="@string/custom_subscription_title"
+                                android:focusable="true"
+                                android:onClick="@{() -> self.request(Request.AddSubscription)}">
+
+                                <ImageView
+                                    android:layout_width="22dp"
+                                    android:layout_height="22dp"
+                                    android:layout_gravity="center"
+                                    android:importantForAccessibility="no"
+                                    android:src="@drawable/ic_baseline_add" />
+                            </FrameLayout>
                         </LinearLayout>
 
                         <LinearLayout

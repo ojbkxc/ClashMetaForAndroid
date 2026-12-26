@@ -58,6 +58,11 @@ jobs:
           cd $GITHUB_WORKSPACE/core/src/main/golang
           go mod tidy
 
+      - name: Test Go config
+        run: |
+          cd $GITHUB_WORKSPACE/core/src/main/golang
+          go test -v -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/config/...
+
       - name: Signing properties
         env:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}

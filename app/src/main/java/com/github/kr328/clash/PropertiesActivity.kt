@@ -36,6 +36,21 @@ class PropertiesActivity : BaseActivity<PropertiesDesign>() {
             withProfile { release(uuid) }
         }
 
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                design.apply {
+                    launch {
+                        if (!progressing) {
+                            if (original == profile || requestExitWithoutSaving()) {
+                                isEnabled = false
+                                finish()
+                            }
+                        }
+                    }
+                }
+            }
+        })
+
         while (isActive) {
             select<Unit> {
                 events.onReceive {
@@ -69,17 +84,6 @@ class PropertiesActivity : BaseActivity<PropertiesDesign>() {
         }
     }
 
-    override fun onBackPressed() {
-        design?.apply {
-            launch {
-                if (!progressing) {
-                    if (original == profile || requestExitWithoutSaving())
-                        finish()
-                }
-            }
-        } ?: return super.onBackPressed()
-    }
-
     private suspend fun PropertiesDesign.verifyAndCommit() {
         when {
             profile.name.isBlank() -> {
@@ -100,6 +104,10 @@ class PropertiesActivity : BaseActivity<PropertiesDesign>() {
                                         updateStatus(it)
                                     }
                                 }
+                            }
+
+                            if (queryActive() == null) {
+                                queryByUUID(profile.uuid)?.let { setActive(it) }
                             }
                         }
                     }

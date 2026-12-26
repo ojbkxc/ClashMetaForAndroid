@@ -11,7 +11,12 @@ fun ActivityBarLayout.applyFrom(context: Context) {
     if (context is Activity) {
         findViewById<ImageView>(R.id.activity_bar_close_view)?.apply {
             setOnClickListener {
-                context.onBackPressed()
+                if (context is androidx.activity.ComponentActivity) {
+                    context.onBackPressedDispatcher.onBackPressed()
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.onBackPressed()
+                }
             }
         }
         findViewById<TextView>(R.id.activity_bar_title_view)?.apply {

@@ -111,6 +111,10 @@ class V2BoardSession(context: Context) {
         authData = ""
         userToken = ""
         email = ""
+        planName = ""
+        resetDay = 0
+        expiredAt = 0L
+        balance = 0
         // hasEverLoggedIn remains true - user can re-login from within the app
         // v2boardProfileUuid 也保留，用于下次登录时找到对应的订阅
     }

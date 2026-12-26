@@ -59,9 +59,17 @@ fun Context.resolveClickableAttrs(
 }
 
 fun Context.resolveThemedColor(@AttrRes resId: Int): Int {
-    return TypedValue().apply {
-        theme.resolveAttribute(resId, this, true)
-    }.data
+    val tv = TypedValue()
+    if (!theme.resolveAttribute(resId, tv, true)) {
+        return 0
+    }
+    return if (tv.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT) {
+        tv.data
+    } else if (tv.resourceId != 0) {
+        androidx.core.content.ContextCompat.getColor(this, tv.resourceId)
+    } else {
+        tv.data
+    }
 }
 
 fun Context.resolveThemedBoolean(@AttrRes resId: Int): Boolean {

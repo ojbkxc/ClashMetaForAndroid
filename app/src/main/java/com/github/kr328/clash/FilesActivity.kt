@@ -40,6 +40,12 @@ class FilesActivity : BaseActivity<FilesDesign>() {
 
         val ticker = ticker(TimeUnit.MINUTES.toMillis(1))
 
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                design.requests.trySend(FilesDesign.Request.PopStack)
+            }
+        })
+
         while (isActive) {
             select<Unit> {
                 events.onReceive {
@@ -120,10 +126,6 @@ class FilesActivity : BaseActivity<FilesDesign>() {
                 }
             }
         }
-    }
-
-    override fun onBackPressed() {
-        design?.requests?.trySend(FilesDesign.Request.PopStack)
     }
 
     private suspend fun FilesDesign.fetch(client: FilesClient, stack: Stack<String>, root: String) {

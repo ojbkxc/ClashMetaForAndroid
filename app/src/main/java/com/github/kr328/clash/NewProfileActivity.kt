@@ -162,9 +162,8 @@ class NewProfileActivity : BaseActivity<NewProfileDesign>() {
             }
 
             listOf(
-                ProfileProvider.File(self),
                 ProfileProvider.Url(self),
-                ProfileProvider.QR(self)
+                ProfileProvider.File(self),
             ) + providers
         }
     }

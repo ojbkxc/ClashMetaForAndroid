@@ -29,13 +29,48 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
     private var destroyed = false
     private var failoverAttempted = false
     private var lastRequestedUrl = ""
+    @Volatile
+    private var lastLoadedHost = ""
     private val isLoginMode: Boolean
         get() = intent.getBooleanExtra(EXTRA_IS_LOGIN, false)
+
+    internal fun isTrustedWebOrigin(): Boolean {
+        val host = lastLoadedHost
+        if (host.isBlank()) return false
+        val trustedHosts = buildSet {
+            val candidates = sync.config.getDomainList() + listOf(
+                sync.config.serverUrl,
+                sync.getActiveUrl(),
+            )
+            for (raw in candidates) {
+                if (raw.isBlank()) continue
+                val normalized = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+                runCatching { java.net.URI(normalized).host?.lowercase() }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { add(it) }
+            }
+        }
+        if (trustedHosts.isEmpty()) return false
+        val current = host.lowercase()
+        return trustedHosts.any { allowed -> current == allowed || current.endsWith(".$allowed") }
+    }
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface", "JavascriptInterface")
     override suspend fun main() {
         val design = V2BoardDesign(this)
         setContentDesign(design)
+
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (design.canGoBack()) {
+                    design.goBack()
+                } else {
+                    isEnabled = false
+                    finish()
+                }
+            }
+        })
 
         val serverUrl = sync.getActiveUrl()
         if (serverUrl.isBlank()) {
@@ -60,8 +95,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         val targetUrl = intent.getStringExtra(EXTRA_URL)
             ?: "$serverUrl/#/login"
 
-        design.loadUrl(targetUrl)
-
         design.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 return false
@@ -71,6 +104,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 pageLoaded = false
                 if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                     lastRequestedUrl = url
+                    lastLoadedHost = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
                 }
                 design.hideLoadError()
                 // 在页面开始加载时注入 localStorage
@@ -139,7 +173,34 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 error: SslError?
             ) {
                 handler?.cancel()
-                design.showLoadError(null)
+                val errHost = error?.url?.let {
+                    runCatching { java.net.URI(it).host.orEmpty() }.getOrDefault("")
+                }.orEmpty()
+                val mainHost = lastLoadedHost.ifBlank {
+                    runCatching { java.net.URI(lastRequestedUrl).host.orEmpty() }.getOrDefault("")
+                }
+                val isMainFrame = errHost.isBlank() || mainHost.isBlank() || errHost.equals(mainHost, ignoreCase = true)
+                if (isMainFrame) {
+                    if (!failoverAttempted) {
+                        failoverAttempted = true
+                        val failedUrl = error?.url ?: lastRequestedUrl
+                        launch(Dispatchers.IO) {
+                            val currentActive = sync.getActiveUrl()
+                            val newDomain = sync.findWorkingDomain(excludeUrl = currentActive)
+                            withContext(Dispatchers.Main) {
+                                if (newDomain != null && newDomain != currentActive) {
+                                    val path = failedUrl.substringAfter(currentActive, "")
+                                    design.hideLoadError()
+                                    design.loadUrl("$newDomain$path")
+                                } else {
+                                    design.showLoadError(null)
+                                }
+                            }
+                        }
+                    } else {
+                        design.showLoadError(null)
+                    }
+                }
             }
 
             override fun onReceivedError(
@@ -178,6 +239,10 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             AuthBridge(this@V2BoardActivity),
             "AndroidBridge"
         )
+
+        lastRequestedUrl = targetUrl
+        lastLoadedHost = runCatching { java.net.URI(targetUrl).host.orEmpty() }.getOrDefault("")
+        design.loadUrl(targetUrl)
 
         while (isActive) {
             select<Unit> {
@@ -420,6 +485,10 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         @JavascriptInterface
         fun onAuthData(authData: String, token: String, serverUrl: String) {
             if (activity.destroyed || activity.design == null) return
+            if (!activity.isTrustedWebOrigin()) {
+                Log.w("V2Board: Rejected onAuthData from untrusted origin")
+                return
+            }
             if (authData.isBlank()) return
             if (activity.loginDetected) return
 
@@ -435,7 +504,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             if (cleanAuth.isBlank()) return
 
             // 如果已登录且 auth_data 相同，不重复触发同步
-            // 注意：必须同时检查 loginDetected，防止新 Activity 实例中 auth_data 相同但未触发同步
             val existingAuth = activity.sync.session.authData
             if (existingAuth.isNotBlank() && existingAuth == cleanAuth && activity.loginDetected) {
                 activity.loginDetected = true
@@ -458,7 +526,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             Log.d("V2Board: onAuthData called")
             SyncLog.add("登录成功，获取到认证信息")
             SyncLog.add("后端地址: ${SyncLog.maskUrl(serverUrl)}")
-            SyncLog.add("auth_data: ${cleanAuth.take(30)}...")
 
             // 强制持久化 Cookie，确保下次不丢失登录状态
             try {
@@ -471,9 +538,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 activity.sync.resetApi()
                 Log.d("V2Board: Saved backend URL")
             }
-
-            // 通知 MainActivity 更新 UI
-            activity.events.trySend(BaseActivity.Event.V2BoardLoginChanged)
 
             activity.launch {
                 withContext(Dispatchers.Main) {
@@ -491,6 +555,10 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         @JavascriptInterface
         fun onSubscribeUrl(subscribeUrl: String, email: String) {
             if (activity.destroyed || activity.design == null) return
+            if (!activity.isTrustedWebOrigin()) {
+                Log.w("V2Board: Rejected onSubscribeUrl from untrusted origin")
+                return
+            }
             if (subscribeUrl.isBlank()) return
             
             Log.d("V2Board: onSubscribeUrl called, email=$email, url=${SyncLog.maskUrl(subscribeUrl)}")
@@ -590,6 +658,10 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         @JavascriptInterface
         fun onLocalStorageAuth(authData: String) {
             if (activity.destroyed) return
+            if (!activity.isTrustedWebOrigin()) {
+                Log.w("V2Board: Rejected onLocalStorageAuth from untrusted origin")
+                return
+            }
             if (authData.isBlank() || authData.length < 10) return
             val existing = activity.sync.session.authData
             
@@ -619,10 +691,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
 
         @JavascriptInterface
         fun onLogout() {
+            if (!activity.isTrustedWebOrigin()) {
+                Log.w("V2Board: Rejected onLogout from untrusted origin")
+                return
+            }
             activity.sync.session.clear()
             activity.loginDetected = false
-            // 通知 MainActivity 更新 UI
-            activity.events.trySend(BaseActivity.Event.V2BoardLoginChanged)
             activity.launch {
                 withContext(Dispatchers.Main) {
                     activity.design?.showToast(
@@ -720,15 +794,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             })();
         """.trimIndent()
         design?.evaluateJavascript(js)
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (design?.canGoBack() == true) {
-            design?.goBack()
-        } else {
-            super.onBackPressed()
-        }
     }
 
     override fun finish() {

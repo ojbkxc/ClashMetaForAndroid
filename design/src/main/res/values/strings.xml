@@ -388,16 +388,16 @@
 
     <!-- Root Settings -->
     <string name="root_not_available">Root access is not available</string>
-    <string name="root_settings">Root(热点)</string>
+    <string name="root_settings">Root Settings</string>
     <string name="root_background">Root Background</string>
     <string name="root_transparent_proxy">Transparent Proxy</string>
     <string name="root_transparent_proxy_summary">Redirect all traffic through VPN (requires root)</string>
-    <string name="root_transparent_proxy_dns_hint">建议同时启用DNS劫持以防止DNS泄漏</string>
+    <string name="root_transparent_proxy_dns_hint">Enabling DNS Hijack together is recommended to prevent DNS leaks</string>
     <string name="root_lock_background">Lock Background</string>
     <string name="root_lock_background_summary">Prevent system from killing Clash in background</string>
     <string name="root_dns_hijack">DNS Hijack</string>
     <string name="root_dns_hijack_summary">Intercept DNS queries and route through Clash (requires root)</string>
-    <string name="root_dns_hijack_warning">建议同时启用透明代理以获得最佳效果</string>
+    <string name="root_dns_hijack_warning">Enabling Transparent Proxy together is recommended for best results</string>
     <string name="root_apply_success">Applied successfully</string>
     <string name="root_rules_cleared">Rules cleared</string>
     <string name="root_warning_title">Warning</string>
@@ -458,4 +458,15 @@
     <string name="v2board_load_error_title">Unable to load page</string>
     <string name="v2board_load_error_hint">Please check your network connection and try again</string>
     <string name="retry">Retry</string>
+    <string name="custom_subscription_title">Add Subscription</string>
+    <string name="custom_subscription_url_hint">Subscription URL (http:// or https://)</string>
+    <string name="custom_subscription_name_hint">Name (optional)</string>
+    <string name="custom_subscription_default_name">Custom Subscription</string>
+    <string name="custom_subscription_paste">Paste</string>
+    <string name="custom_subscription_import">Import</string>
+    <string name="custom_subscription_more">Local File / More</string>
+    <string name="custom_subscription_importing">Importing subscription…</string>
+    <string name="custom_subscription_success">Subscription imported: %s</string>
+    <string name="custom_subscription_invalid_url">Please enter a valid http:// or https:// URL</string>
+    <string name="custom_subscription_failed">Import failed: %s</string>
 </resources>
