@@ -53,11 +53,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             } else {
                 context.getString(R.string.home_login_account)
             }
-            if (loggedIn && balanceFen > 0) {
-                binding.accountBalance.text = String.format("¥%.2f", balanceFen / 100.0)
-                binding.accountBalance.visibility = View.VISIBLE
+            if (loggedIn) {
+                binding.accountBalance.text = String.format(java.util.Locale.US, "¥%.2f", balanceFen / 100.0)
+                binding.accountBalance.setTextColor(
+                    if (balanceFen > 0) colorPrimary else colorTextSecondary
+                )
+                binding.balancePill.visibility = View.VISIBLE
             } else {
-                binding.accountBalance.visibility = View.GONE
+                binding.balancePill.visibility = View.GONE
             }
         }
     }

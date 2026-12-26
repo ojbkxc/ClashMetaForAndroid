@@ -136,7 +136,7 @@
                                 android:layout_height="wrap_content"
                                 android:fontFamily="monospace"
                                 android:padding="14dp"
-                                android:textColor="?android:attr/textColorPrimary"
+                                android:textColor="?attr/colorOnSurface"
                                 android:textIsSelectable="true"
                                 android:textSize="12sp" />
                         </HorizontalScrollView>

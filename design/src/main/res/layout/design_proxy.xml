@@ -137,7 +137,7 @@
                         android:inputType="text"
                         android:maxLines="1"
                         android:singleLine="true"
-                        android:textColor="?android:attr/textColorPrimary"
+                        android:textColor="?attr/colorOnSurface"
                         android:textColorHint="?attr/colorTextSecondary"
                         android:textSize="14sp" />
 
@@ -161,7 +161,7 @@
                     app:tabBackground="@android:color/transparent"
                     app:tabIndicatorColor="?attr/colorPrimary"
                     app:tabMode="scrollable"
-                    app:tabSelectedTextColor="?android:attr/textColorPrimary"
+                    app:tabSelectedTextColor="?attr/colorOnSurface"
                     app:tabTextColor="?attr/colorTextSecondary" />
 
                 <!-- Horizontal region quick-filter pills -->

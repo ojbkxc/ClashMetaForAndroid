@@ -36,6 +36,11 @@ import com.github.kr328.clash.design.R as DesignR
 class MainActivity : BaseActivity<MainDesign>() {
     companion object {
         private const val ACCOUNT_REFRESH_COOLDOWN_MS = 60_000L
+        private val dateFormat = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat {
+                return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            }
+        }
     }
 
     private var isRefreshingAccountInfo = false
@@ -147,26 +152,28 @@ class MainActivity : BaseActivity<MainDesign>() {
             val sync = V2BoardSync.getInstance(this@MainActivity)
             val session = sync.session
 
-            if (session.isLoggedIn) {
-                if (session.planName.isBlank() && session.expiredAt <= 0L && session.balance <= 0) {
-                    val now = System.currentTimeMillis()
-                    if (!isRefreshingAccountInfo && now - lastAccountRefreshTime >= ACCOUNT_REFRESH_COOLDOWN_MS) {
-                        isRefreshingAccountInfo = true
-                        lastAccountRefreshTime = now
-                        launch {
-                            try {
-                                sync.fetchSubscribeUrl()
-                                sync.fetchUserInfo()
-                                if (session.planName.isNotBlank() || session.expiredAt > 0L || session.balance > 0) {
-                                    withContext(Dispatchers.Main) {
-                                        fetch()
-                                    }
-                                }
-                            } catch (_: Exception) {
-                            } finally {
-                                isRefreshingAccountInfo = false
+            val nowMs = System.currentTimeMillis()
+            if (session.isLoggedIn && !isRefreshingAccountInfo && nowMs - lastAccountRefreshTime >= ACCOUNT_REFRESH_COOLDOWN_MS) {
+                isRefreshingAccountInfo = true
+                lastAccountRefreshTime = nowMs
+                val oldBalance = session.balance
+                val oldPlan = session.planName
+                val oldExpire = session.expiredAt
+                val needSubscribeMeta = oldPlan.isBlank() || oldExpire <= 0L
+                launch {
+                    try {
+                        if (needSubscribeMeta) {
+                            sync.fetchSubscribeUrl()
+                        }
+                        sync.fetchUserInfo()
+                        if (session.balance != oldBalance || session.planName != oldPlan || session.expiredAt != oldExpire) {
+                            withContext(Dispatchers.Main) {
+                                fetch()
                             }
                         }
+                    } catch (_: Exception) {
+                    } finally {
+                        isRefreshingAccountInfo = false
                     }
                 }
             }
@@ -199,14 +206,13 @@ class MainActivity : BaseActivity<MainDesign>() {
             }
 
             val (expiryText, expiryColor) = if (expireMs > 0L) {
-                val daysLeft = ((expireMs - System.currentTimeMillis()) / TimeUnit.DAYS.toMillis(1)).toInt()
-                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+                val daysLeft = ((expireMs - nowMs) / TimeUnit.DAYS.toMillis(1)).toInt()
+                val formattedDate = dateFormat.get()!!.format(Date(expireMs))
                 when {
                     daysLeft <= 0 -> getString(DesignR.string.home_expired) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
                     daysLeft <= 7 -> getString(DesignR.string.home_days_left, daysLeft) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
                     daysLeft <= 20 -> getString(DesignR.string.home_days_left, daysLeft) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_warning)
-                    daysLeft <= 90 -> getString(DesignR.string.profile_expire_format, sdf.format(Date(expireMs))) to null
-                    else -> getString(DesignR.string.profile_expire_format, sdf.format(Date(expireMs))) to null
+                    else -> getString(DesignR.string.profile_expire_format, formattedDate) to null
                 }
             } else {
                 null to null

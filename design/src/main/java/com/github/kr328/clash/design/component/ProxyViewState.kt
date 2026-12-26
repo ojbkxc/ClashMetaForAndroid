@@ -5,6 +5,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.text.TextPaint
+import android.text.TextUtils
 import com.github.kr328.clash.core.model.Proxy
 import com.github.kr328.clash.design.model.ProxyState
 import kotlin.math.roundToInt
@@ -29,6 +31,11 @@ class ProxyViewState(
     var controls: Int = config.unselectedControl
     var subtitleColor: Int = config.unselectedSubtitleControl
 
+    var cachedEllipsizedTitle: CharSequence = ""
+        private set
+    var cachedEllipsizedSubtitle: CharSequence = ""
+        private set
+
     val isSelected: Boolean
         get() = selected
 
@@ -37,10 +44,62 @@ class ProxyViewState(
     private var parentNow: String = ""
     private var linkNow: String? = null
 
+    private var cachedTitleSrc: String? = null
+    private var cachedSubtitleSrc: String? = null
+    private var cachedMaxWidth: Float = -1f
+    private var cachedTitleSize: Float = -1f
+    private var cachedSubtitleSize: Float = -1f
+    private var cachedTitleBold: Boolean = false
+
     private var lastFrameTime = System.currentTimeMillis()
     private var animStartBg = config.unselectedBackground
     private var animTargetBg = config.unselectedBackground
     private var animElapsedMs = ANIM_DURATION_MS
+
+    fun ensureEllipsized(
+        maxWidth: Float,
+        textPaint: TextPaint,
+        titleSize: Float,
+        titleBold: Boolean,
+        subtitleSize: Float,
+    ) {
+        if (cachedMaxWidth != maxWidth ||
+            cachedTitleSrc !== title ||
+            cachedTitleSize != titleSize ||
+            cachedTitleBold != titleBold
+        ) {
+            textPaint.textSize = titleSize
+            textPaint.isFakeBoldText = titleBold
+            cachedEllipsizedTitle = TextUtils.ellipsize(
+                title,
+                textPaint,
+                maxWidth,
+                TextUtils.TruncateAt.END
+            )
+            textPaint.isFakeBoldText = false
+            cachedTitleSrc = title
+            cachedTitleSize = titleSize
+            cachedTitleBold = titleBold
+        }
+
+        if (cachedMaxWidth != maxWidth ||
+            cachedSubtitleSrc !== subtitle ||
+            cachedSubtitleSize != subtitleSize
+        ) {
+            textPaint.textSize = subtitleSize
+            textPaint.isFakeBoldText = false
+            cachedEllipsizedSubtitle = TextUtils.ellipsize(
+                subtitle,
+                textPaint,
+                maxWidth,
+                TextUtils.TruncateAt.END
+            )
+            cachedSubtitleSrc = subtitle
+            cachedSubtitleSize = subtitleSize
+        }
+
+        cachedMaxWidth = maxWidth
+    }
 
     fun update(snap: Boolean): Boolean {
         val frameTime = System.currentTimeMillis()

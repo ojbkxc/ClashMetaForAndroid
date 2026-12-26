@@ -61,7 +61,7 @@
                         android:focusable="true"
                         android:foreground="?attr/selectableItemBackgroundBorderless"
                         android:gravity="center_vertical"
-                        android:maxWidth="260dp"
+                        android:maxWidth="220dp"
                         android:onClick="@{() -> self.request(Request.OpenV2BoardLogin)}"
                         android:orientation="horizontal"
                         android:paddingStart="10dp"
@@ -80,26 +80,42 @@
                             android:layout_marginStart="8dp"
                             android:ellipsize="end"
                             android:maxLines="1"
-                            android:maxWidth="150dp"
+                            android:maxWidth="156dp"
                             android:text="@string/home_login_account"
-                            android:textColor="?android:attr/textColorPrimary"
+                            android:textColor="?attr/colorOnSurface"
                             android:textSize="14sp"
                             android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/account_balance"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:textColor="?attr/colorTextSecondary"
-                            android:textSize="12sp"
-                            android:visibility="gone" />
                     </LinearLayout>
 
                     <View
                         android:layout_width="0dp"
                         android:layout_height="0dp"
                         android:layout_weight="1" />
+
+                    <LinearLayout
+                        android:id="@+id/balance_pill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_pill_subtle"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackgroundBorderless"
+                        android:gravity="center_vertical"
+                        android:onClick="@{() -> self.request(Request.OpenV2BoardLogin)}"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="10dp"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/account_balance"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:singleLine="true"
+                            android:textColor="?attr/colorPrimary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
 
                     <FrameLayout
                         android:id="@+id/settings_button"
@@ -167,7 +183,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:text="@string/home_tap_to_connect"
-                                    android:textColor="?android:attr/textColorPrimary"
+                                    android:textColor="?attr/colorOnSurface"
                                     android:textSize="20sp"
                                     android:textStyle="bold" />
 
@@ -277,7 +293,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="@string/home_select_node"
-                                android:textColor="?android:attr/textColorPrimary"
+                                android:textColor="?attr/colorOnSurface"
                                 android:textSize="16sp"
                                 android:textStyle="bold" />
 
@@ -351,7 +367,7 @@
                                     android:ellipsize="end"
                                     android:maxLines="1"
                                     android:text="@string/home_no_subscription"
-                                    android:textColor="?android:attr/textColorPrimary"
+                                    android:textColor="?attr/colorOnSurface"
                                     android:textSize="16sp"
                                     android:textStyle="bold" />
 

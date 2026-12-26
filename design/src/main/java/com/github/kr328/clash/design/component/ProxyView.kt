@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.text.TextPaint
-import android.text.TextUtils
 import android.view.View
 import com.github.kr328.clash.common.compat.getDrawableCompat
 import kotlin.math.ceil
@@ -22,10 +21,46 @@ class ProxyView(
     var state: ProxyViewState? = null
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
+    // Cached font metrics keyed by text size to avoid repeated lookups on every draw
+    private var cachedTitleMetricSize = -1f
+    private var cachedTitleAscent = 0f
+    private var cachedTitleHeight = 0f
+    private var cachedSubMetricSize = -1f
+    private var cachedSubAscent = 0f
+    private var cachedSubHeight = 0f
+    private var cachedDelayMetricSize = -1f
+    private var cachedDelayAscent = 0f
+    private var cachedDelayHeight = 0f
+
     constructor(context: Context) : this(context, ProxyViewConfig(context, 2))
+
+    private fun ensureMetrics(cfg: ProxyViewConfig) {
+        if (cachedTitleMetricSize != cfg.textSize) {
+            textPaint.textSize = cfg.textSize
+            val fm = textPaint.fontMetrics
+            cachedTitleAscent = fm.ascent
+            cachedTitleHeight = fm.descent - fm.ascent
+            cachedTitleMetricSize = cfg.textSize
+        }
+        if (cachedSubMetricSize != cfg.subtitleTextSize) {
+            textPaint.textSize = cfg.subtitleTextSize
+            val fm = textPaint.fontMetrics
+            cachedSubAscent = fm.ascent
+            cachedSubHeight = fm.descent - fm.ascent
+            cachedSubMetricSize = cfg.subtitleTextSize
+        }
+        if (cachedDelayMetricSize != cfg.delayTextSize) {
+            textPaint.textSize = cfg.delayTextSize
+            val fm = textPaint.fontMetrics
+            cachedDelayAscent = fm.ascent
+            cachedDelayHeight = fm.descent - fm.ascent
+            cachedDelayMetricSize = cfg.delayTextSize
+        }
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val state = state ?: return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        ensureMetrics(state.config)
 
         val width = when (MeasureSpec.getMode(widthMeasureSpec)) {
             MeasureSpec.UNSPECIFIED -> resources.displayMetrics.widthPixels
@@ -34,13 +69,8 @@ class ProxyView(
         }
 
         // Use FontMetrics so CJK glyphs and large system fonts are never clipped vertically
-        textPaint.textSize = state.config.textSize
-        val titleFm = textPaint.fontMetrics
-        val titleHeight = ceil(titleFm.descent - titleFm.ascent)
-
-        textPaint.textSize = state.config.subtitleTextSize
-        val subFm = textPaint.fontMetrics
-        val subHeight = ceil(subFm.descent - subFm.ascent)
+        val titleHeight = ceil(cachedTitleHeight)
+        val subHeight = ceil(cachedSubHeight)
 
         val expectedHeight = (state.config.layoutPadding * 2 +
             state.config.contentPadding * 2 +
@@ -109,6 +139,8 @@ class ProxyView(
 
         val state = state ?: return
         val cfg = state.config
+        ensureMetrics(cfg)
+
         val width = width.toFloat()
         val height = height.toFloat()
         val pad = cfg.layoutPadding
@@ -123,9 +155,8 @@ class ProxyView(
             textPaint.textSize = cfg.delayTextSize
             textPaint.isFakeBoldText = true
             val textW = textPaint.measureText(state.delayText)
-            val fm = textPaint.fontMetrics
             val badgeW = textW + cfg.badgePaddingH * 2
-            val badgeH = (fm.descent - fm.ascent) + cfg.badgePaddingV * 2
+            val badgeH = cachedDelayHeight + cfg.badgePaddingV * 2
             val badgeRight = innerRight
             val badgeLeft = badgeRight - badgeW
             val badgeTop = (height - badgeH) / 2f
@@ -141,7 +172,7 @@ class ProxyView(
             }
 
             textPaint.color = if (state.delayTextColor != 0) state.delayTextColor else state.controls
-            val baseline = badgeTop + cfg.badgePaddingV - fm.ascent
+            val baseline = badgeTop + cfg.badgePaddingV - cachedDelayAscent
             canvas.drawText(state.delayText, badgeLeft + cfg.badgePaddingH, baseline, textPaint)
             textPaint.isFakeBoldText = false
 
@@ -150,53 +181,42 @@ class ProxyView(
 
         val maxTextWidth = (innerRight - innerLeft - reservedRight).coerceAtLeast(0f)
 
-        // Compute vertical layout cleanly from font metrics
-        textPaint.textSize = cfg.textSize
-        val titleFm = textPaint.fontMetrics
-        val titleH = titleFm.descent - titleFm.ascent
-
-        textPaint.textSize = cfg.subtitleTextSize
-        val subFm = textPaint.fontMetrics
-        val subH = subFm.descent - subFm.ascent
+        state.ensureEllipsized(
+            maxWidth = maxTextWidth,
+            textPaint = textPaint,
+            titleSize = cfg.textSize,
+            titleBold = state.isSelected,
+            subtitleSize = cfg.subtitleTextSize,
+        )
 
         val gap = cfg.textMargin * 0.35f
-        val blockTop = (height - (titleH + gap + subH)) / 2f
+        val blockTop = (height - (cachedTitleHeight + gap + cachedSubHeight)) / 2f
 
-        // Title with clean ellipsis
+        // Title using cached ellipsized text
+        val ellipsizedTitle = state.cachedEllipsizedTitle
         textPaint.textSize = cfg.textSize
         textPaint.isFakeBoldText = state.isSelected
         textPaint.color = state.controls
-        val ellipsizedTitle = TextUtils.ellipsize(
-            state.title,
-            textPaint,
-            maxTextWidth,
-            TextUtils.TruncateAt.END
-        )
         canvas.drawText(
             ellipsizedTitle,
             0,
             ellipsizedTitle.length,
             innerLeft,
-            blockTop - titleFm.ascent,
+            blockTop - cachedTitleAscent,
             textPaint
         )
         textPaint.isFakeBoldText = false
 
-        // Subtitle with clean ellipsis
+        // Subtitle using cached ellipsized text
+        val ellipsizedSubtitle = state.cachedEllipsizedSubtitle
         textPaint.textSize = cfg.subtitleTextSize
         textPaint.color = state.subtitleColor
-        val ellipsizedSubtitle = TextUtils.ellipsize(
-            state.subtitle,
-            textPaint,
-            maxTextWidth,
-            TextUtils.TruncateAt.END
-        )
         canvas.drawText(
             ellipsizedSubtitle,
             0,
             ellipsizedSubtitle.length,
             innerLeft,
-            blockTop + titleH + gap - subFm.ascent,
+            blockTop + cachedTitleHeight + gap - cachedSubAscent,
             textPaint
         )
     }

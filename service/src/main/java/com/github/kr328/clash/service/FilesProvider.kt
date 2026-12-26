@@ -9,13 +9,17 @@ import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import com.github.kr328.clash.common.util.PatternFileName
 import com.github.kr328.clash.service.document.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.FileNotFoundException
 import android.provider.DocumentsContract.Document as D
 
 class FilesProvider : DocumentsProvider() {
     companion object {
         private const val DEFAULT_ROOT_ID = "0"
+        private const val IO_TIMEOUT_MS = 10_000L
 
         private val DEFAULT_DOCUMENT_COLUMNS = arrayOf(
             D.COLUMN_DOCUMENT_ID,
@@ -47,37 +51,49 @@ class FilesProvider : DocumentsProvider() {
         mode: String?,
         signal: CancellationSignal?
     ): ParcelFileDescriptor {
+        signal?.throwIfCanceled()
         val m = ParcelFileDescriptor.parseMode(mode)
 
-        return runBlocking {
-            val path = Paths.resolve(documentId ?: "/")
+        return runBlocking(Dispatchers.IO) {
+            val currentJob = coroutineContext.job
+            signal?.setOnCancelListener { currentJob.cancel() }
+            try {
+                withTimeout(IO_TIMEOUT_MS) {
+                    val path = Paths.resolve(documentId ?: "/")
 
-            val document = picker.pick(path, mode?.requestWrite ?: true)
+                    val document = picker.pick(path, mode?.requestWrite ?: true)
 
-            require(document is FileDocument) {
-                throw FileNotFoundException("invalid path $documentId")
+                    require(document is FileDocument) {
+                        throw FileNotFoundException("invalid path $documentId")
+                    }
+
+                    signal?.throwIfCanceled()
+                    ParcelFileDescriptor.open(document.file, m)
+                }
+            } finally {
+                signal?.setOnCancelListener(null)
             }
-
-            ParcelFileDescriptor.open(document.file, m)
         }
     }
 
     override fun deleteDocument(documentId: String?) {
         val documentPath = documentId ?: "/"
 
-        runBlocking {
-            val path = Paths.resolve(documentPath)
+        runBlocking(Dispatchers.IO) {
+            withTimeout(IO_TIMEOUT_MS) {
+                val path = Paths.resolve(documentPath)
 
-            if (path.relative == null)
-                throw IllegalArgumentException("invalid path $documentId")
+                if (path.relative == null)
+                    throw IllegalArgumentException("invalid path $documentId")
 
-            val document = picker.pick(path, true)
+                val document = picker.pick(path, true)
 
-            require(document is FileDocument) {
-                throw FileNotFoundException("invalid path $documentId")
+                require(document is FileDocument) {
+                    throw FileNotFoundException("invalid path $documentId")
+                }
+
+                document.file.deleteRecursively()
             }
-
-            document.file.deleteRecursively()
         }
     }
 
@@ -87,27 +103,29 @@ class FilesProvider : DocumentsProvider() {
         if (!PatternFileName.matches(name))
             throw IllegalArgumentException("invalid name $displayName")
 
-        return runBlocking {
-            val path = Paths.resolve(documentId ?: "/")
+        return runBlocking(Dispatchers.IO) {
+            withTimeout(IO_TIMEOUT_MS) {
+                val path = Paths.resolve(documentId ?: "/")
 
-            if (path.relative == null)
-                throw IllegalArgumentException("unable to rename $documentId")
+                if (path.relative == null)
+                    throw IllegalArgumentException("unable to rename $documentId")
 
-            val document = picker.pick(path, true)
+                val document = picker.pick(path, true)
 
-            require(document is FileDocument) {
-                throw IllegalArgumentException("unable to rename $document")
+                require(document is FileDocument) {
+                    throw IllegalArgumentException("unable to rename $document")
+                }
+
+                val parent = document.file.parentFile
+
+                require(parent != null) {
+                    throw IllegalArgumentException("unable to rename $document")
+                }
+
+                document.file.renameTo(parent.resolve(name))
+
+                path.copy(relative = path.relative.dropLast(1) + name).toString()
             }
-
-            val parent = document.file.parentFile
-
-            require(parent != null) {
-                throw IllegalArgumentException("unable to rename $document")
-            }
-
-            document.file.renameTo(parent.resolve(name))
-
-            path.copy(relative = path.relative.dropLast(1) + name).toString()
         }
     }
 
@@ -116,16 +134,18 @@ class FilesProvider : DocumentsProvider() {
         projection: Array<out String>?,
         sortOrder: String?
     ): Cursor {
-        return runBlocking {
+        return runBlocking(Dispatchers.IO) {
             try {
-                val doc = parentDocumentId ?: "/"
-                val path = Paths.resolve(doc)
-                val documents = picker.list(path)
+                withTimeout(IO_TIMEOUT_MS) {
+                    val doc = parentDocumentId ?: "/"
+                    val path = Paths.resolve(doc)
+                    val documents = picker.list(path)
 
-                MatrixCursor(resolveDocumentProjection(projection)).apply {
-                    documents.forEach {
-                        newRow().applyDocument(it)
-                            .add(D.COLUMN_DOCUMENT_ID, "$doc/${it.id}")
+                    MatrixCursor(resolveDocumentProjection(projection)).apply {
+                        documents.forEach {
+                            newRow().applyDocument(it)
+                                .add(D.COLUMN_DOCUMENT_ID, "$doc/${it.id}")
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -135,14 +155,16 @@ class FilesProvider : DocumentsProvider() {
     }
 
     override fun queryDocument(documentId: String?, projection: Array<out String>?): Cursor {
-        return runBlocking {
+        return runBlocking(Dispatchers.IO) {
             try {
-                val doc = documentId ?: "/"
-                val path = Paths.resolve(doc)
-                val document = picker.pick(path, false)
+                withTimeout(IO_TIMEOUT_MS) {
+                    val doc = documentId ?: "/"
+                    val path = Paths.resolve(doc)
+                    val document = picker.pick(path, false)
 
-                MatrixCursor(resolveDocumentProjection(projection)).apply {
-                    newRow().applyDocument(document).add(D.COLUMN_DOCUMENT_ID, doc)
+                    MatrixCursor(resolveDocumentProjection(projection)).apply {
+                        newRow().applyDocument(document).add(D.COLUMN_DOCUMENT_ID, doc)
+                    }
                 }
             } catch (e: Exception) {
                 MatrixCursor(resolveDocumentProjection(projection))

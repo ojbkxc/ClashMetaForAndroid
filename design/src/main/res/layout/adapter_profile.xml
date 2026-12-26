@@ -68,7 +68,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="@{profile.name}"
-                    android:textColor="?android:attr/textColorPrimary"
+                    android:textColor="?attr/colorOnSurface"
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
