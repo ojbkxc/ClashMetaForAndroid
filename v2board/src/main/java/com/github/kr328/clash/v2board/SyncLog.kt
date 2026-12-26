@@ -11,7 +11,8 @@ import java.util.concurrent.Executors
 object SyncLog {
     data class Entry(val time: Long, val message: String)
 
-    private val entries = CopyOnWriteArrayList<Entry>()
+    private val entries = java.util.ArrayDeque<Entry>()
+    private val fileFormatter by lazy { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "sync-log-io").apply { isDaemon = true }
@@ -29,37 +30,39 @@ object SyncLog {
 
     fun add(message: String) {
         val entry = Entry(System.currentTimeMillis(), message)
-        entries.add(entry)
-        while (entries.size > MAX_ENTRIES) {
-            runCatching { entries.removeAt(0) }
-        }
-        ioExecutor.execute {
-            appendToFile(entry)
+        synchronized(entries) {
+            if (entries.size == MAX_ENTRIES) entries.removeFirst()
+            entries.addLast(entry)
+            ioExecutor.execute { appendToFile(entry) }
         }
         listeners.forEach { it() }
     }
 
-    fun getAll(): List<Entry> = entries.toList()
+    fun getAll(): List<Entry> = synchronized(entries) { entries.toList() }
 
     fun getFormatted(): String {
-        if (entries.isEmpty()) return ""
+        val snapshot = getAll()
+        if (snapshot.isEmpty()) return ""
         val formatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-        return entries.joinToString("\n") { entry ->
+        return snapshot.joinToString("\n") { entry ->
             "[${formatter.format(Date(entry.time))}] ${entry.message}"
         }
     }
 
-    fun clear() {
-        entries.clear()
-        ioExecutor.execute {
-            runCatching {
-                val file = logFile ?: return@execute
-                if (file.exists()) {
-                    file.writeText("")
-                }
+    // Queue reads behind pending writes so refresh and clear cannot race append.
+    fun readAsync(): java.util.concurrent.Future<String> = ioExecutor.submit<String> {
+        logFile?.takeIf { it.exists() }?.readText() ?: getFormatted()
+    }
+
+    fun clearAsync(): java.util.concurrent.Future<*> {
+        val result = synchronized(entries) {
+            entries.clear()
+            ioExecutor.submit {
+                logFile?.takeIf { it.exists() }?.writeText("")
             }
         }
         listeners.forEach { it() }
+        return result
     }
 
     /**
@@ -94,8 +97,7 @@ object SyncLog {
     private fun appendToFile(entry: Entry) {
         try {
             val file = logFile ?: return
-            val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-            val line = "[${dateFormat.format(Date(entry.time))}] ${entry.message}\n"
+            val line = "[${fileFormatter.format(Date(entry.time))}] ${entry.message}\n"
             file.appendText(line)
             if (file.length() > MAX_LOG_FILE_BYTES) {
                 val bytes = file.readBytes()
