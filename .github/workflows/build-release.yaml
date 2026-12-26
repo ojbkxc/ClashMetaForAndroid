@@ -134,9 +134,32 @@ jobs:
             echo '::error::APK signature verification failed'
             exit 1
           fi
-          grep 'certificate SHA-256 digest:' cert.txt || true
-          if ! grep -Fqx 'Signer #1 certificate SHA-256 digest: a262dbc1e535ecb17b7855cfc409b4af07ace851c3cbeefa257f2a0c3fcc7792' cert.txt; then
-            echo '::error::APK signer certificate digest does not match the historical release'
+          # Build Tools 37 labels the same certificate as "V2 Signer:".
+          # Accept only the known output formats and the exact historical identity.
+          expected=a262dbc1e535ecb17b7855cfc409b4af07ace851c3cbeefa257f2a0c3fcc7792
+          declare -a cert_digests=()
+          declare -A seen=()
+          mapfile -t cert_digests < <(grep -F 'certificate SHA-256 digest:' cert.txt)
+          if (( ${#cert_digests[@]} == 0 )); then
+            echo '::error::No APK signing certificate SHA-256 digest reported'
+            exit 1
+          fi
+          for line in "${cert_digests[@]}"; do
+            printf '%s\n' "$line"
+            prefix="${line%%certificate SHA-256 digest:*}"
+            digest="${line#*certificate SHA-256 digest: }"
+            case "$prefix" in
+              'Signer #1 '|'V2 Signer: '|'V3 Signer: '|'V3.1 Signer: ') ;;
+              *) echo '::error::Unexpected certificate signer format'; exit 1 ;;
+            esac
+            if [[ "$digest" != "$expected" || ${seen[$prefix]+yes} ]]; then
+              echo '::error::APK signer digest mismatch or duplicate signer'
+              exit 1
+            fi
+            seen["$prefix"]=1
+          done
+          if [[ ${seen['Signer #1 ']+yes} && ${#seen[@]} != 1 ]]; then
+            echo '::error::Mixed legacy and scheme-specific signer formats'
             exit 1
           fi
           if ! "$tools/aapt" dump badging "$1" > manifest.txt; then
