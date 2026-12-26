@@ -1,14 +1,16 @@
 package tunnel
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/dlclark/regexp2"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	P "github.com/metacubex/mihomo/adapter/provider"
 	C "github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 )
@@ -98,8 +100,7 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 		return nil
 	}
 
-	proxies := convertProxies(g.Proxies(), uiSubtitlePattern)
-	// 	proxies := collectProviders(g.Providers(), uiSubtitlePattern)
+	proxies := convertProxies(g.Proxies(), uiSubtitlePattern, groupDelayURL(g), time.Now())
 
 	switch sortMode {
 	case Title:
@@ -165,7 +166,52 @@ func PatchSelector(selector, name string) bool {
 	return true
 }
 
-func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp) []*Proxy {
+// The public group metadata exposes its effective URL after provider inheritance.
+// Do not guess it from the child proxy: one proxy can be tested against several
+// URLs by different groups with very different latency.
+func groupDelayURL(g outboundgroup.ProxyGroup) string {
+	raw, err := g.MarshalJSON()
+	if err != nil {
+		return ""
+	}
+	var metadata struct {
+		TestURL *string `json:"testUrl"`
+	}
+	if json.Unmarshal(raw, &metadata) != nil || metadata.TestURL == nil {
+		return ""
+	}
+	if *metadata.TestURL != "" || g.Type() != C.Selector {
+		return *metadata.TestURL
+	}
+	// Selectors suppress the dashboard testUrl when it is Mihomo's default.
+	// Its synthetic GLOBAL selector, however, has no configured test URL.
+	pds := g.Providers()
+	if g.Name() == "GLOBAL" && len(pds) == 1 && pds[0].Name() == P.ReservedName {
+		return ""
+	}
+	return C.DefaultTestURL
+}
+
+const unknownDisplayDelay = 0xffff
+
+// This is a recent device-side HTTP measurement, not an ICMP ping. An old
+// sample (e.g. after returning to the app) is not a current measurement.
+const displayDelayMaxAge = 15 * time.Minute
+
+func displayDelay(histories map[string]C.ProxyState, url string, now time.Time) int {
+	state := histories[url]
+	if url == "" || !state.Alive || len(state.History) == 0 {
+		return unknownDisplayDelay
+	}
+	last := state.History[len(state.History)-1]
+	age := now.Sub(last.Time)
+	if last.Time.IsZero() || age < 0 || age > displayDelayMaxAge || last.Delay == 0 {
+		return unknownDisplayDelay
+	}
+	return int(last.Delay)
+}
+
+func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testURL string, now time.Time) []*Proxy {
 	result := make([]*Proxy, 0, 128)
 
 	for _, p := range proxies {
@@ -183,12 +229,9 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp) []*Pro
 				}
 			}
 		}
-		testURL := "https://www.gstatic.com/generate_204"
-		for k := range p.ExtraDelayHistories() {
-			if len(k) > 0 {
-				testURL = k
-				break
-			}
+		delay := unknownDisplayDelay
+		if testURL != "" {
+			delay = displayDelay(p.ExtraDelayHistories(), testURL, now)
 		}
 
 		_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)
@@ -198,53 +241,9 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp) []*Pro
 			Title:    strings.TrimSpace(title),
 			Subtitle: strings.TrimSpace(subtitle),
 			Type:     p.Type().String(),
-			Delay:    int(p.LastDelayForTestUrl(testURL)),
+			Delay:    delay,
 			IsGroup:  isGroup,
 		})
 	}
-	return result
-}
-
-func collectProviders(providers []provider.ProxyProvider, uiSubtitlePattern *regexp2.Regexp) []*Proxy {
-	result := make([]*Proxy, 0, 128)
-
-	for _, p := range providers {
-		for _, px := range p.Proxies() {
-			name := px.Name()
-			title := name
-			subtitle := px.Type().String()
-
-			if uiSubtitlePattern != nil {
-				if _, ok := px.Adapter().(outboundgroup.ProxyGroup); !ok {
-					runes := []rune(name)
-					match, err := uiSubtitlePattern.FindRunesMatch(runes)
-					if err == nil && match != nil {
-						title = string(runes[:match.Index]) + string(runes[match.Index+match.Length:])
-						subtitle = string(runes[match.Index : match.Index+match.Length])
-					}
-				}
-			}
-
-			testURL := "https://www.gstatic.com/generate_204"
-			for k := range px.ExtraDelayHistories() {
-				if len(k) > 0 {
-					testURL = k
-					break
-				}
-			}
-
-			_, isGroup := px.Adapter().(outboundgroup.ProxyGroup)
-
-			result = append(result, &Proxy{
-				Name:     name,
-				Title:    strings.TrimSpace(title),
-				Subtitle: strings.TrimSpace(subtitle),
-				Type:     px.Type().String(),
-				Delay:    int(px.LastDelayForTestUrl(testURL)),
-				IsGroup:  isGroup,
-			})
-		}
-	}
-
 	return result
 }
