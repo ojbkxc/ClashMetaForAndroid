@@ -65,7 +65,7 @@
     <string name="ok">确认</string>
     <string name="profile">配置</string>
     <string name="profile_name">配置名称</string>
-    <string name="profiles">配置</string>
+    <string name="profiles">订阅管理</string>
     <string name="properties">参数</string>
     <string name="proxy">代理</string>
     <string name="recently">近期</string>
@@ -100,7 +100,7 @@
     <string name="allow_all_apps">允许所有应用</string>
     <string name="allow_selected_apps">仅允许已选择的应用</string>
     <string name="deny_selected_apps">不允许已选择的应用</string>
-    <string name="no_profile_selected">没有选择配置文件</string>
+    <string name="no_profile_selected">请先在订阅管理中选择可用的订阅</string>
     <string name="copied">已复制</string>
     <string name="google_play">Google Play</string>
     <string name="filter">过滤</string>
@@ -338,7 +338,7 @@
     <string name="home_days_left">还剩 %d 天</string>
     <string name="home_expired">已过期</string>
     <string name="profile_expire_format">到期 %s</string>
-    <string name="proxy_search_hint">搜索节点名称…</string>
+    <string name="proxy_search_hint">搜索地区、线路或协议…</string>
     <string name="proxy_filter_empty">当前筛选条件下没有匹配节点</string>
     <string name="proxy_clear_filter">显示全部</string>
     <string name="proxy_locate_current">定位当前节点</string>
@@ -411,4 +411,10 @@
     <string name="home_vpn_retry">尚未连接。请再次点“连接”，在系统 VPN 提示中选择允许。</string>
     <string name="home_required_update">请更新后继续使用。更新会保留你的设置。下载完成后，请在系统提示中确认安装。</string>
     <string name="home_exit_update">退出</string>
+    <string name="show_advanced">展开高级设置  ＋</string>
+    <string name="hide_advanced">收起高级设置  −</string>
+    <string name="advanced_defaults_hint">日常使用保留默认设置即可。需要调整网络或查看日志时再展开。</string>
+    <string name="general_options_hint">调整外观和使用偏好</string>
+    <string name="stable_update_hint">检查适合当前设备的正式版</string>
+    <string name="profile_in_use">使用中</string>
 </resources>
