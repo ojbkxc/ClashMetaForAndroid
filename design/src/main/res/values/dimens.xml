@@ -45,7 +45,7 @@
     <dimen name="item_midden_margin">10dp</dimen>
 
     <!-- Large Card -->
-    <dimen name="large_action_card_radius">16dp</dimen>
+    <dimen name="large_action_card_radius">22dp</dimen>
     <dimen name="large_action_card_elevation">0dp</dimen>
     <dimen name="large_action_card_min_height">88dp</dimen>
 
