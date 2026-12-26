@@ -32,23 +32,11 @@ subprojects {
 
     apply(plugin = if (isApp) "com.android.application" else "com.android.library")
 
-    fun queryConfigProperty(key: String): Any? {
-        val localProperties = Properties()
-        val localPropertiesFile = rootProject.file("local.properties")
-        if (localPropertiesFile.exists()) {
-            localProperties.load(localPropertiesFile.inputStream())
-        } else {
-            return null
-        }
-        return localProperties.getProperty(key)
-    }
-
     extensions.configure<BaseExtension> {
         buildFeatures.buildConfig = true
         defaultConfig {
             if (isApp) {
-                val customApplicationId = queryConfigProperty("custom.application.id") as? String?
-                applicationId = customApplicationId.takeIf { it?.isNotBlank() == true } ?: "com.lxseek"
+                applicationId = "com.lxseek.alpha"
             }
 
             project.name.let { name ->
@@ -60,18 +48,18 @@ subprojects {
             targetSdk = 35
 
             versionName = "2.0.3"
-            versionCode = 200003
+            versionCode = 200006
 
             resValue("string", "release_name", "v$versionName")
             resValue("integer", "release_code", "$versionCode")
 
             if (!isApp) ndk {
-                abiFilters += listOf("arm64-v8a"/*, "armeabi-v7a", "x86", "x86_64"*/)
+                abiFilters += listOf("arm64-v8a")
             }
 
             externalNativeBuild {
                 cmake {
-                    abiFilters("arm64-v8a"/*, "armeabi-v7a", "x86", "x86_64"*/)
+                    abiFilters("arm64-v8a")
                 }
             }
 
@@ -86,7 +74,7 @@ subprojects {
                 val v2boardProps = Properties()
                 val v2boardFile = rootProject.file("v2board.properties")
                 if (v2boardFile.exists()) {
-                    v2boardFile.inputStream().use { v2boardProps.load(it) }
+                    v2boardFile.reader(Charsets.UTF_8).use { v2boardProps.load(it) }
                 }
 
                 val v2boardUrl = v2boardProps.getProperty("v2board.server.url", "")
@@ -116,48 +104,16 @@ subprojects {
         productFlavors {
             flavorDimensions("feature")
 
-            val removeSuffix = (queryConfigProperty("remove.suffix") as? String)?.toBoolean() == true
-
             create("alpha") {
                 isDefault = true
                 dimension = flavorDimensionList[0]
-                if (!removeSuffix) {
-                    versionNameSuffix = ".Alpha"
-                }
-
-
                 buildConfigField("boolean", "PREMIUM", "Boolean.parseBoolean(\"false\")")
-
                 resValue("string", "launch_name", "@string/launch_name_alpha")
                 resValue("string", "application_name", "@string/application_name_alpha")
-
-                if (isApp && !removeSuffix) {
-                    applicationIdSuffix = ".alpha"
-                }
-            }
-
-            create("meta") {
-
-                dimension = flavorDimensionList[0]
-                if (!removeSuffix) {
-                    versionNameSuffix = ".Meta"
-                }
-
-                buildConfigField("boolean", "PREMIUM", "Boolean.parseBoolean(\"false\")")
-
-                resValue("string", "launch_name", "@string/launch_name_meta")
-                resValue("string", "application_name", "@string/application_name_meta")
-
-                if (isApp && !removeSuffix) {
-                    applicationIdSuffix = ".meta"
-                }
             }
         }
 
         sourceSets {
-            getByName("meta") {
-                java.srcDirs("src/foss/java")
-            }
             getByName("alpha") {
                 java.srcDirs("src/foss/java")
             }
@@ -208,7 +164,7 @@ subprojects {
                     isEnable = true
                     isUniversalApk = false
                     reset()
-                    include("arm64-v8a"/*, "armeabi-v7a", "x86", "x86_64"*/)
+                    include("arm64-v8a")
                 }
             }
         }
