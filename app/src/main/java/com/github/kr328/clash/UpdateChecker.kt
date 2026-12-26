@@ -2,7 +2,8 @@ package com.github.kr328.clash
 
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
+import android.content.DialogInterface
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.appcompat.app.AppCompatActivity
@@ -27,9 +28,7 @@ object UpdateChecker {
     private const val GITHUB_API_CDN = "https://cdn.lxseek.com/https://api.github.com/repos/$GITHUB_REPO/releases"
     private const val GITHUB_API_DIRECT = "https://api.github.com/repos/$GITHUB_REPO/releases"
     private const val GITHUB_RELEASE_PAGE_PREFIX = "https://github.com/$GITHUB_REPO/releases/tag/"
-    private const val PREF_NAME = "update_checker"
-    private const val KEY_SKIPPED_VERSION = "skipped_version"
-
+    private val stableTag = Regex("""v[0-9]+(?:\.[0-9]+){2,3}""")
     private val ALLOWED_DOWNLOAD_HOSTS = setOf(
         "github.com",
         "objects.githubusercontent.com",
@@ -82,7 +81,13 @@ object UpdateChecker {
     }
 
     suspend fun checkForUpdate(context: Context): ReleaseInfo? = withContext(Dispatchers.IO) {
-        checkForUpdateInternal(GITHUB_API_CDN) ?: checkForUpdateInternal(GITHUB_API_DIRECT)
+        val flavor = when (context.packageName) {
+            "com.lxseek.meta" -> "meta-aarch64"
+            "com.lxseek.alpha" -> "alpha-arm64-v8a"
+            else -> return@withContext null
+        }
+        if ("arm64-v8a" !in Build.SUPPORTED_ABIS) return@withContext null
+        checkForUpdateInternal(GITHUB_API_DIRECT, flavor) ?: checkForUpdateInternal(GITHUB_API_CDN, flavor)
     }
 
     suspend fun checkAndPrompt(activity: AppCompatActivity) {
@@ -122,32 +127,7 @@ object UpdateChecker {
         }
     }
 
-    private fun selectBestApkAsset(assets: JSONArray): Triple<String, String, String?> {
-        val apks = mutableListOf<Pair<String, String>>()
-        val checksums = mutableMapOf<String, String>()
-        for (j in 0 until assets.length()) {
-            val asset = assets.getJSONObject(j)
-            val name = asset.optString("name", "")
-            val url = asset.optString("browser_download_url", "")
-            if (name.isBlank() || url.isBlank() || !isAllowedDownloadUrl(url)) continue
-            when {
-                name.endsWith(".apk", ignoreCase = true) -> apks.add(name to url)
-                name.endsWith(".apk.sha256", ignoreCase = true) -> checksums[name] = url
-            }
-        }
-        if (apks.isEmpty()) return Triple("", "", null)
-
-        // Prefer matching device ABI, then universal, then first available APK.
-        val chosen = Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi ->
-            apks.firstOrNull { (name, _) -> name.contains(abi, ignoreCase = true) }
-        } ?: apks.firstOrNull { (name, _) -> name.contains("universal", ignoreCase = true) }
-            ?: apks.first()
-
-        val shaUrl = checksums["${chosen.first}.sha256"]
-        return Triple(chosen.first, chosen.second, shaUrl)
-    }
-
-    private fun checkForUpdateInternal(apiUrl: String): ReleaseInfo? {
+    private fun checkForUpdateInternal(apiUrl: String, flavor: String): ReleaseInfo? {
         return try {
             val request = Request.Builder()
                 .url(apiUrl)
@@ -159,51 +139,30 @@ object UpdateChecker {
                 JSONArray(body)
             }
 
-            var latestPreRelease: ReleaseInfo? = null
-            var latestStableRelease: ReleaseInfo? = null
-
+            var latest: ReleaseInfo? = null
             for (i in 0 until releasesArray.length()) {
-                val json = releasesArray.getJSONObject(i)
-                val tagName = json.optString("tag_name", "")
-                val body = json.optString("body", "")
-                val isPreRelease = json.optBoolean("prerelease", false)
-                val htmlUrl = json.optString("html_url", "")
-
+                val json = releasesArray.optJSONObject(i) ?: continue
+                if (json.optBoolean("draft") || json.optBoolean("prerelease")) continue
+                val tag = json.optString("tag_name")
+                if (!stableTag.matches(tag)) continue
                 val assets = json.optJSONArray("assets") ?: continue
-                val (apkName, apkUrl, sha256Url) = selectBestApkAsset(assets)
-                if (tagName.isBlank() || apkUrl.isBlank()) continue
-
-                val release = ReleaseInfo(
-                    tagName = tagName,
-                    apkDownloadUrl = apkUrl,
-                    body = body,
-                    isPreRelease = isPreRelease,
-                    apkFileName = apkName,
-                    sha256DownloadUrl = sha256Url,
-                    htmlUrl = htmlUrl,
-                )
-
-                if (isPreRelease) {
-                    if (latestPreRelease == null) {
-                        latestPreRelease = release
-                    }
-                } else {
-                    if (latestStableRelease == null) {
-                        latestStableRelease = release
-                    }
+                val name = "cmfa-$tag-$flavor.apk"
+                val expected = "https://github.com/$GITHUB_REPO/releases/download/$tag/$name"
+                val urls = (0 until assets.length()).mapNotNull {
+                    assets.optJSONObject(it)?.optString("browser_download_url")
                 }
-
-                if (latestPreRelease != null && latestStableRelease != null) {
-                    break
+                if (expected !in urls || "$expected.sha256" !in urls) continue
+                if (latest == null || compareVersions(tag, latest.tagName) > 0) {
+                    latest = ReleaseInfo(
+                        tagName = tag,
+                        apkDownloadUrl = expected,
+                        body = json.optString("body"),
+                        apkFileName = name,
+                        sha256DownloadUrl = "$expected.sha256",
+                    )
                 }
             }
-
-            when {
-                latestPreRelease == null -> latestStableRelease
-                latestStableRelease == null -> latestPreRelease
-                compareVersions(latestPreRelease.tagName, latestStableRelease.tagName) > 0 -> latestPreRelease
-                else -> latestStableRelease
-            }
+            latest
         } catch (e: Exception) {
             Log.w("UpdateChecker error ($apiUrl): ${e.message}")
             null
@@ -223,7 +182,7 @@ object UpdateChecker {
                 currentVersion,
                 typeLabel,
                 release.tagName,
-                release.body.take(240),
+                context.getString(DesignR.string.home_required_update),
             )
         } else {
             context.getString(DesignR.string.already_latest_version, currentVersion)
@@ -238,20 +197,20 @@ object UpdateChecker {
         val builder = MaterialAlertDialogBuilder(context)
             .setTitle(titleRes)
             .setMessage(message)
-            .setPositiveButton(if (needUpdate) DesignR.string.download_update else DesignR.string.btn_ok) { _, _ ->
-                if (needUpdate) {
-                    handleDownloadClick(context, release)
-                }
-            }
 
-        if (needUpdate) {
-            builder.setNegativeButton(DesignR.string.btn_cancel, null)
-            builder.setNeutralButton(DesignR.string.skip_version) { _, _ ->
-                skipVersion(context, release.tagName)
-            }
+        if (!needUpdate || context !is AppCompatActivity) {
+            builder.setPositiveButton(DesignR.string.btn_ok, null).show()
+            return
         }
 
-        builder.show()
+        // Keep the prompt underneath the installer, including after cancellation or failure.
+        val dialog = builder.setCancelable(false)
+            .setPositiveButton(DesignR.string.download_update, null)
+            .setNegativeButton(DesignR.string.home_exit_update) { _, _ -> context.finishAffinity() }
+            .show()
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            handleDownloadClick(context, release)
+        }
     }
 
     private fun handleDownloadClick(context: Context, release: ReleaseInfo) {
@@ -321,6 +280,19 @@ object UpdateChecker {
                     if (!actualHash.equals(expectedHash, ignoreCase = true)) {
                         apkFile.delete()
                         throw SecurityException("SHA-256 mismatch")
+                    }
+                    @Suppress("DEPRECATION")
+                    val installed = activity.packageManager.getPackageInfo(activity.packageName, PackageManager.GET_SIGNATURES)
+                    @Suppress("DEPRECATION")
+                    val candidate = activity.packageManager.getPackageArchiveInfo(apkFile.path, PackageManager.GET_SIGNATURES)
+                    @Suppress("DEPRECATION")
+                    if (candidate == null || candidate.packageName != installed.packageName ||
+                        candidate.versionCode <= installed.versionCode ||
+                        candidate.signatures.isNullOrEmpty() ||
+                        !candidate.signatures.contentEquals(installed.signatures)
+                    ) {
+                        apkFile.delete()
+                        throw SecurityException("Incompatible update")
                     }
                     apkFile
                 }
@@ -400,18 +372,6 @@ object UpdateChecker {
             }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    fun isSkipped(context: Context, tagName: String): Boolean {
-        return getPrefs(context).getString(KEY_SKIPPED_VERSION, null) == tagName
-    }
-
-    private fun skipVersion(context: Context, tagName: String) {
-        getPrefs(context).edit().putString(KEY_SKIPPED_VERSION, tagName).apply()
-    }
-
-    private fun getPrefs(context: Context): SharedPreferences {
-        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     }
 
     fun compareVersions(v1: String, v2: String): Int {

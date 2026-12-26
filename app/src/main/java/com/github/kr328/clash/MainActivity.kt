@@ -36,8 +36,6 @@ import com.github.kr328.clash.design.R as DesignR
 class MainActivity : BaseActivity<MainDesign>() {
     companion object {
         private const val ACCOUNT_REFRESH_COOLDOWN_MS = 60_000L
-        private const val GUIDE_PREF_NAME = "main_guide"
-        private const val KEY_GUIDE_SHOWN = "guide_shown"
         private val dateFormat = object : ThreadLocal<SimpleDateFormat>() {
             override fun initialValue(): SimpleDateFormat {
                 return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
@@ -47,6 +45,7 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     private var isRefreshingAccountInfo = false
     private var lastAccountRefreshTime = 0L
+    private var syncJob: kotlinx.coroutines.Job? = null
     private var expiryWarned = false
     private var trafficWarned = false
 
@@ -57,18 +56,6 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         design.fetch()
 
-        val guidePrefs = getSharedPreferences(GUIDE_PREF_NAME, MODE_PRIVATE)
-        if (!guidePrefs.getBoolean(KEY_GUIDE_SHOWN, false) &&
-            !V2BoardSync.getInstance(this).session.isLoggedIn
-        ) {
-            guidePrefs.edit().putBoolean(KEY_GUIDE_SHOWN, true).apply()
-            design.showToast(DesignR.string.home_first_launch_guide, ToastDuration.Long) {
-                setAction(DesignR.string.home_onboarding_cta) {
-                    startActivity(V2BoardActivity.openLogin(this@MainActivity))
-                }
-            }
-        }
-
         // Non-blocking startup update check
         launch {
             delay(3000)
@@ -78,7 +65,6 @@ class MainActivity : BaseActivity<MainDesign>() {
                 val release = withContext(Dispatchers.IO) {
                     UpdateChecker.checkForUpdate(this@MainActivity)
                 } ?: return@launch
-                if (UpdateChecker.isSkipped(this@MainActivity, release.tagName)) return@launch
                 if (UpdateChecker.compareVersions(currentVersion, release.tagName) < 0) {
                     withContext(Dispatchers.Main) {
                         if (!isFinishing && !isDestroyed) {
@@ -124,7 +110,12 @@ class MainActivity : BaseActivity<MainDesign>() {
                         MainDesign.Request.OpenV2BoardLogin ->
                             startActivity(V2BoardActivity.openLogin(this@MainActivity))
                         MainDesign.Request.SyncSubscription -> {
-                            launch { autoSyncSubscription(design) }
+                            if (syncJob?.isActive != true) {
+                                syncJob = launch {
+                                    design.showToast(DesignR.string.home_syncing_routes, ToastDuration.Short)
+                                    autoSyncSubscription(design)
+                                }
+                            }
                         }
                         MainDesign.Request.AddSubscription -> {
                             CustomSubscriptionDialog.show(
@@ -150,7 +141,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                         }
                     }
                 }
-                if (clashRunning) {
+                if (activityStarted && clashRunning) {
                     ticker.onReceive {
                         design.fetchTraffic()
                     }
@@ -227,7 +218,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             }
 
             val (expiryText, expiryColor) = if (expireMs > 0L) {
-                val daysLeft = ((expireMs - nowMs) / TimeUnit.DAYS.toMillis(1)).toInt()
+                val daysLeft = kotlin.math.ceil((expireMs - nowMs).toDouble() / TimeUnit.DAYS.toMillis(1)).toInt()
                 val formattedDate = dateFormat.get()!!.format(Date(expireMs))
                 when {
                     daysLeft <= 0 -> getString(DesignR.string.home_expired) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
@@ -244,13 +235,11 @@ class MainActivity : BaseActivity<MainDesign>() {
             setHeroState(
                 running = running,
                 loggedIn = session.isLoggedIn,
-                hasActiveProfile = active != null,
+                hasActiveProfile = active?.imported == true,
                 profileName = active?.name,
                 planName = planName,
-                expiryText = if (running) expiryText else null,
-                expiryColor = if (running) {
-                    if (expiryColor != null) android.graphics.Color.WHITE else null
-                } else expiryColor,
+                expiryText = expiryText,
+                expiryColor = expiryColor,
             )
 
             val profileSubtitle = when {
@@ -270,8 +259,8 @@ class MainActivity : BaseActivity<MainDesign>() {
             )
 
             // Deduplicated session warnings
-            if (!expiryWarned && active != null && active.expire > 0L) {
-                val daysLeft = ((active.expire - System.currentTimeMillis()) / TimeUnit.DAYS.toMillis(1)).toInt()
+            if (!expiryWarned && expireMs > 0L) {
+                val daysLeft = kotlin.math.ceil((expireMs - nowMs).toDouble() / TimeUnit.DAYS.toMillis(1)).toInt()
                 if (daysLeft <= 0) {
                     expiryWarned = true
                     showToast(DesignR.string.subscription_expired, ToastDuration.Long)
@@ -319,9 +308,8 @@ class MainActivity : BaseActivity<MainDesign>() {
             return
         }
 
-        val vpnRequest = startClashService()
-
         try {
+            val vpnRequest = startClashService()
             if (vpnRequest != null) {
                 val result = startActivityForResult(
                     ActivityResultContracts.StartActivityForResult(),
@@ -329,6 +317,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                 )
                 if (result.resultCode == RESULT_OK) {
                     startClashService()
+                } else {
+                    showToast(DesignR.string.home_vpn_retry, ToastDuration.Long)
                 }
             }
         } catch (_: Exception) {
