@@ -16,6 +16,7 @@ import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.v2board.V2BoardSync
 import com.github.kr328.clash.v2board.SyncLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -26,7 +27,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
     private val sync by lazy { V2BoardSync.getInstance(this) }
     private var pageLoaded = false
     private var loginDetected = false
-    private var destroyed = false
+    @Volatile private var destroyed = false
     private var failoverAttempted = false
     private var lastRequestedUrl = ""
     @Volatile
@@ -107,61 +108,53 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                     lastLoadedHost = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
                 }
                 design.hideLoadError()
-                // 在页面开始加载时注入 localStorage
-                // 确保前端 router guard 检查时能读取到登录凭证
-                if (view != null && url != null && !url.startsWith("file://")) {
-                    // 强制注入保存的 auth_data，不检查 localStorage 是否已有值
-                    // 这确保了第二次进入时不需要重新登录
-                    forceInjectLocalStorage(view)
-                }
+                if (url == null || !url.startsWith("https://", ignoreCase = true)) lastLoadedHost = ""
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                if (!pageLoaded && view != null) {
-                    pageLoaded = true
-                    if (url != null && !url.startsWith("file://")) {
-                        // localStorage 已在 onPageStarted 中注入，这里只注入登录检测
-                        injectAuthDetector(view)
-                        
-                        // 页面加载完成后再次注入 localStorage（防止 onPageStarted 的注入时机太早）
-                        // 这是一个额外的保险措施
-                        if (sync.session.isLoggedIn) {
-                            forceInjectLocalStorage(view)
-                        }
+                if (destroyed || pageLoaded || view == null || url == null) return
+                val activeUrl = view.url ?: return
+                if (!activeUrl.startsWith("https://", ignoreCase = true) ||
+                    activeUrl.substringBefore('#') != url.substringBefore('#')) return
+                lastLoadedHost = android.net.Uri.parse(activeUrl).host.orEmpty()
+                if (!isTrustedWebOrigin()) return
+                pageLoaded = true
+                if (sync.session.isLoggedIn) {
+                    forceInjectLocalStorage(view)
+                }
+                injectAuthDetector(view)
 
-                        // 如果已登录但页面停在登录页，强制跳转到仪表盘
-                        if (sync.session.isLoggedIn && url.contains("/login")) {
-                            val serverUrl = sync.config.serverUrl.ifBlank { sync.getActiveUrl() }
-                            val dashboardUrl = "$serverUrl/#/stage"
-                            SyncLog.add("已登录但页面在登录页，跳转到仪表盘")
-                            view.loadUrl(dashboardUrl)
-                            return
-                        }
+                // 如果已登录但页面停在登录页，强制跳转到仪表盘
+                if (sync.session.isLoggedIn && url.contains("/login")) {
+                    val serverUrl = sync.config.serverUrl.ifBlank { sync.getActiveUrl() }
+                    val dashboardUrl = "$serverUrl/#/stage"
+                    SyncLog.add("已登录但页面在登录页，跳转到仪表盘")
+                    view.loadUrl(dashboardUrl)
+                    return
+                }
 
-                        // 如果已登录但还没有触发过登录检测，立即获取订阅信息
-                        if (!loginDetected && sync.session.isLoggedIn) {
-                            loginDetected = true
-                            launch {
-                                // 从页面获取后端地址
-                                if (sync.config.serverUrl.isBlank()) {
-                                    view.evaluateJavascript(
-                                        "(window.EnvConfig && window.EnvConfig.serverUrl) || window.location.origin || '';"
-                                    ) { result ->
-                                        val url = result?.removeSurrounding("\"") ?: ""
-                                        if (url.isNotBlank() && url.startsWith("http")) {
-                                            sync.config.serverUrl = url
-                                            sync.resetApi()
-                                        }
-                                    }
-                                }
-                                withContext(Dispatchers.Main) {
-                                    design?.showToast(
-                                        com.github.kr328.clash.design.R.string.v2board_fetching_subscription,
-                                        ToastDuration.Short
-                                    )
-                                    fetchSubscribeViaJs()
+                // 如果已登录但还没有触发过登录检测，立即获取订阅信息
+                if (!loginDetected && sync.session.isLoggedIn) {
+                    loginDetected = true
+                    launch {
+                        // 从页面获取后端地址
+                        if (sync.config.serverUrl.isBlank()) {
+                            view.evaluateJavascript(
+                                "(window.EnvConfig && window.EnvConfig.serverUrl) || window.location.origin || '';"
+                            ) { result ->
+                                val url = result?.removeSurrounding("\"") ?: ""
+                                if (url.isNotBlank() && url.startsWith("http")) {
+                                    sync.config.serverUrl = url
+                                    sync.resetApi()
                                 }
                             }
+                        }
+                        withContext(Dispatchers.Main) {
+                            design?.showToast(
+                                com.github.kr328.clash.design.R.string.v2board_fetching_subscription,
+                                ToastDuration.Short
+                            )
+                            fetchSubscribeViaJs()
                         }
                     }
                 }
@@ -193,12 +186,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                                     design.hideLoadError()
                                     design.loadUrl("$newDomain$path")
                                 } else {
-                                    design.showLoadError(null)
+                                    design.showLoadError()
                                 }
                             }
                         }
                     } else {
-                        design.showLoadError(null)
+                        design.showLoadError()
                     }
                 }
             }
@@ -209,9 +202,6 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 error: WebResourceError?
             ) {
                 if (request?.isForMainFrame == true) {
-                    val errorDesc = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                        error?.description?.toString()
-                    } else null
                     val failedUrl = request.url?.toString() ?: lastRequestedUrl
                     if (!failoverAttempted) {
                         failoverAttempted = true
@@ -224,12 +214,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                                     design.hideLoadError()
                                     design.loadUrl("$newDomain$path")
                                 } else {
-                                    design.showLoadError(errorDesc)
+                                    design.showLoadError()
                                 }
                             }
                         }
                     } else {
-                        design.showLoadError(errorDesc)
+                        design.showLoadError()
                     }
                 }
             }
@@ -249,7 +239,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 events.onReceive {
                     when (it) {
                         Event.ActivityStart -> {
-                            if (pageLoaded) {
+                            if (pageLoaded && isTrustedWebOrigin()) {
                                 design.evaluateAuthCheck()
                             }
                         }
@@ -363,6 +353,9 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
     private fun injectAuthDetector(webView: WebView) {
         val js = """
             (function() {
+                if (window.__lxAuthDetectorInstalled) return;
+                window.__lxAuthDetectorInstalled = true;
+                var poll = null;
                 var _detected = false;
 
                 // 获取后端API地址：优先从EnvConfig，其次用当前页面地址
@@ -377,6 +370,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 function handleAuthData(authData, token) {
                     if (_detected || !authData) return;
                     _detected = true;
+                    if (poll !== null) clearInterval(poll);
                     try {
                         AndroidBridge.onAuthData(authData, token || '', getApiUrl());
                     } catch(e) {}
@@ -474,7 +468,9 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                     } catch(e) {}
                 }
                 checkExisting();
-                setInterval(checkExisting, 2000);
+                if (!_detected) poll = setInterval(function() {
+                    if (!document.hidden) checkExisting();
+                }, 2000);
             })();
         """.trimIndent()
         webView.evaluateJavascript(js, null)
@@ -803,15 +799,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
 
     override fun onDestroy() {
         destroyed = true
-        // 移除 JS 接口防止回调访问已销毁的 Activity
-        // 不销毁 WebView，保留 cookie 和缓存状态避免重复登录
-        try {
-            design?.removeJavascriptInterface("AndroidBridge")
-        } catch (_: Exception) {}
-        // 强制持久化 Cookie，确保下次打开 WebView 时登录状态不丢失
-        try {
-            android.webkit.CookieManager.getInstance().flush()
-        } catch (_: Exception) {}
+        // Cookie storage is shared across WebViews and survives view destruction.
+        val cookies = CookieManager.getInstance()
+        Dispatchers.IO.asExecutor().execute {
+            runCatching { cookies.flush() }
+        }
+        design?.destroyWebView()
         super.onDestroy()
     }
 

@@ -50,6 +50,10 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                                     )
                                     design.fetch()
                                 },
+                                onDuplicateSwitched = { name ->
+                                    design.showToast(getString(R.string.custom_subscription_duplicate_switched, name), ToastDuration.Short)
+                                    design.fetch()
+                                },
                                 onError = { msg ->
                                     design.showToast(msg, ToastDuration.Long)
                                 }
