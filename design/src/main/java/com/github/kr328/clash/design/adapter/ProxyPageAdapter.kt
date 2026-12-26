@@ -21,6 +21,11 @@ class ProxyPageAdapter(
 ) : RecyclerView.Adapter<ProxyPageFactory.Holder>() {
     private val factory = ProxyPageFactory(config)
     private var parent: RecyclerView? = null
+    // Keep one snapshot per group for the lifetime of this screen.
+    private val snapshots = arrayOfNulls<List<ProxyViewState>>(adapters.size)
+    private val generations = IntArray(adapters.size)
+    private val filterVersions = IntArray(adapters.size)
+    private val counts = IntArray(adapters.size)
 
     val states = List(adapters.size) { ProxyPageState() }
 
@@ -31,6 +36,7 @@ class ProxyPageAdapter(
         parent: ProxyState,
         links: Map<String, ProxyState>
     ) {
+        val generation = ++generations[position]
         val states = withContext(Dispatchers.Default) {
             proxies.map {
                 val link = if (it.isGroup) links[it.name] else null
@@ -39,19 +45,32 @@ class ProxyPageAdapter(
             }
         }
 
-        withContext(Dispatchers.Main) {
-            adapters[position].apply {
-                this.selectable = selectable
-                this.updateStates(states)
+        if (generation != generations[position]) return
+        snapshots[position] = states
+        adapters[position].selectable = selectable
+    }
+
+    suspend fun filter(position: Int, pattern: String, query: String): Int? {
+        val source = snapshots[position] ?: return null
+        val version = ++filterVersions[position]
+        val regions = pattern.split('|').filter { it.isNotBlank() }
+        val result = if (regions.isEmpty() && query.isEmpty()) source else withContext(Dispatchers.Default) {
+            source.filter { state ->
+                val proxy = state.proxy
+                (regions.isEmpty() || regions.any { proxy.name.contains(it, ignoreCase = true) }) &&
+                    (query.isEmpty() || proxy.name.contains(query, ignoreCase = true) ||
+                        proxy.title.contains(query, ignoreCase = true) ||
+                        proxy.subtitle.contains(query, ignoreCase = true))
             }
-
-            requestRedrawVisible()
         }
+        if (version != filterVersions[position] || source !== snapshots[position]) return null
+        counts[position] = result.size
+        adapters[position].updateStates(result)
+        requestRedrawVisible()
+        return result.size
     }
 
-    fun itemCountAt(position: Int): Int {
-        return adapters.getOrNull(position)?.itemCount ?: 0
-    }
+    fun itemCountAt(position: Int): Int = counts.getOrNull(position) ?: 0
 
     fun scrollToSelected(position: Int): Boolean {
         val targetIndex = adapters.getOrNull(position)
@@ -59,10 +78,19 @@ class ProxyPageAdapter(
             ?.indexOfFirst { it.isSelected }
             ?: -1
         if (targetIndex < 0) return false
-        val recycler = parent?.firstVisibleView?.let { factory.fromRoot(it).recyclerView }
+        val recycler = (parent?.findViewHolderForAdapterPosition(position) as? ProxyPageFactory.Holder)?.recyclerView
             ?: return false
         recycler.smoothScrollToPosition(targetIndex)
         return true
+    }
+
+    fun refreshColumns() {
+        val pager = parent ?: return
+        for (i in 0 until pager.childCount) {
+            val list = factory.fromRoot(pager.getChildAt(i)).recyclerView
+            list.requestLayout()
+            list.invalidateChildren()
+        }
     }
 
     fun requestRedrawVisible() {
@@ -88,7 +116,7 @@ class ProxyPageAdapter(
             })
             addScrolledToBottomObserver { view, bottom ->
                 val position = view.position
-                val state = states[position]
+                val state = states.getOrNull(position) ?: return@addScrolledToBottomObserver
 
                 if (state.bottom != bottom) {
                     state.bottom = bottom
