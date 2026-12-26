@@ -7,11 +7,15 @@ on:
     branches:
       - main
 
+concurrency:
+  group: unsigned-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   BuildDebug:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
@@ -63,11 +67,11 @@ jobs:
           cd $GITHUB_WORKSPACE/core/src/main/golang
           go test -v -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/...
 
-      - name: Build both package identities without release credentials
-        run: ./gradlew --no-daemon --stacktrace app:assembleAlphaRelease app:assembleMetaRelease
+      - name: Build and test the unsigned arm64 package
+        run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest app:assembleAlphaRelease
 
       - uses: actions/upload-artifact@v7
         with:
           name: CMFA-unsigned-arm64-v8a
-          path: app/build/outputs/apk/*/release/*-arm64-v8a-*.apk
+          path: app/build/outputs/apk/alpha/release/*-arm64-v8a-*.apk
           if-no-files-found: error
