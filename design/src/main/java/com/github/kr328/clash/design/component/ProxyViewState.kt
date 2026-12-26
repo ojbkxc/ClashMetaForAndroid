@@ -1,10 +1,6 @@
 package com.github.kr328.clash.design.component
 
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.Rect
-import android.graphics.RectF
 import android.text.TextPaint
 import android.text.TextUtils
 import com.github.kr328.clash.core.model.Proxy
@@ -17,11 +13,6 @@ class ProxyViewState(
     private val parent: ProxyState,
     private val link: ProxyState?
 ) {
-    val paint = Paint()
-    val rect = Rect()
-    val rectF = RectF()
-    val path = Path()
-
     var title: String = ""
     var subtitle: String = ""
     var delayText: String = ""
@@ -37,7 +28,7 @@ class ProxyViewState(
         private set
 
     val isSelected: Boolean
-        get() = selected
+        get() = proxy.name == parent.now
 
     private var delay: Int = Int.MIN_VALUE
     private var selected: Boolean = false

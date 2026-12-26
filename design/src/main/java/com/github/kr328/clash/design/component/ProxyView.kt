@@ -19,6 +19,14 @@ class ProxyView(
     }
 
     var state: ProxyViewState? = null
+    // Keep drawing resources on recycled views, not every route in the subscription.
+    private val paint = Paint()
+    private val rectF = android.graphics.RectF()
+    private val path = Path()
+    private var pathWidth = -1f
+    private var pathHeight = -1f
+    private var pathRadius = -1f
+    private var pathPad = -1f
     private var measuredDelay = ""
     private var measuredDelaySize = 0f
     private var delayWidth = 0f
@@ -103,13 +111,15 @@ class ProxyView(
         val pad = state.config.layoutPadding
         val radius = state.config.cardRadius
 
-        val paint = state.paint
-        val path = state.path
-        val rectF = state.rectF
-
-        rectF.set(pad, pad, width - pad, height - pad)
-        path.reset()
-        path.addRoundRect(rectF, radius, radius, Path.Direction.CW)
+        if (pathWidth != width || pathHeight != height || pathRadius != radius || pathPad != pad) {
+            pathWidth = width
+            pathHeight = height
+            pathRadius = radius
+            pathPad = pad
+            rectF.set(pad, pad, width - pad, height - pad)
+            path.rewind()
+            path.addRoundRect(rectF, radius, radius, Path.Direction.CW)
+        }
 
         paint.reset()
         paint.isAntiAlias = true
@@ -170,12 +180,12 @@ class ProxyView(
             val badgeBottom = badgeTop + badgeH
 
             if (state.delayBadgeBg != 0) {
-                state.paint.reset()
-                state.paint.isAntiAlias = true
-                state.paint.style = Paint.Style.FILL
-                state.paint.color = state.delayBadgeBg
-                state.rectF.set(badgeLeft, badgeTop, badgeRight, badgeBottom)
-                canvas.drawRoundRect(state.rectF, cfg.badgeRadius, cfg.badgeRadius, state.paint)
+                paint.reset()
+                paint.isAntiAlias = true
+                paint.style = Paint.Style.FILL
+                paint.color = state.delayBadgeBg
+                rectF.set(badgeLeft, badgeTop, badgeRight, badgeBottom)
+                canvas.drawRoundRect(rectF, cfg.badgeRadius, cfg.badgeRadius, paint)
             }
 
             textPaint.color = if (state.delayTextColor != 0) state.delayTextColor else state.controls

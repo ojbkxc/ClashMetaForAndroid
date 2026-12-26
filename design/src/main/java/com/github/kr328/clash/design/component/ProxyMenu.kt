@@ -44,17 +44,14 @@ class ProxyMenu(
             R.id.single -> {
                 uiStore.proxyLine = 1
                 updateConfig()
-                requests.trySend(ProxyDesign.Request.ReloadAll)
             }
             R.id.doubles -> {
                 uiStore.proxyLine = 2
                 updateConfig()
-                requests.trySend(ProxyDesign.Request.ReloadAll)
             }
             R.id.multiple -> {
                 uiStore.proxyLine = 3
                 updateConfig()
-                requests.trySend(ProxyDesign.Request.ReloadAll)
             }
             R.id.default_ -> {
                 uiStore.proxySort = ProxySort.Default
@@ -78,7 +75,6 @@ class ProxyMenu(
                 val preset = REGION_PRESETS.firstOrNull { it.menuId == item.itemId }
                 uiStore.proxyRegionFilter = preset?.pattern ?: ""
                 onRegionFilterChanged()
-                requests.trySend(ProxyDesign.Request.ReloadAll)
             }
             R.id.dont_modify -> {
                 requests.trySend(ProxyDesign.Request.PatchMode(null))
