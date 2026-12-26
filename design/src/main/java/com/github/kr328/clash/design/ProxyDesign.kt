@@ -48,7 +48,8 @@ class ProxyDesign(
         .inflate(context.layoutInflater, context.root, false)
 
     private var config = ProxyViewConfig(context, uiStore.proxyLine)
-    private var searchQuery: String = ""
+    @Volatile private var searchQuery: String = ""
+    private val refreshSearch = Runnable { requests.trySend(Request.ReloadAll) }
     private val regionChipViews = mutableListOf<Pair<String, TextView>>()
 
     private val menu: ProxyMenu by lazy {
@@ -91,25 +92,13 @@ class ProxyDesign(
         val regionPattern = uiStore.proxyRegionFilter
         val query = searchQuery.trim()
 
-        val filtered = proxies.filter { proxy ->
-            val matchRegion = if (regionPattern.isNotEmpty()) {
-                val regex = regionPattern
-                    .split("|")
-                    .filter { it.isNotBlank() }
-                    .joinToString("|") { Regex.escape(it) }
-                    .toRegex(RegexOption.IGNORE_CASE)
-                regex.containsMatchIn(proxy.name)
-            } else {
-                true
-            }
-            val matchQuery = if (query.isNotEmpty()) {
-                proxy.name.contains(query, ignoreCase = true) ||
+        // Parse the region once per group. Presets are literal alternatives.
+        val regions = regionPattern.split('|').filter { it.isNotBlank() }
+        val filtered = if (regions.isEmpty() && query.isEmpty()) proxies else proxies.filter { proxy ->
+            (regions.isEmpty() || regions.any { proxy.name.contains(it, ignoreCase = true) }) &&
+                (query.isEmpty() || proxy.name.contains(query, ignoreCase = true) ||
                     proxy.title.contains(query, ignoreCase = true) ||
-                    proxy.subtitle.contains(query, ignoreCase = true)
-            } else {
-                true
-            }
-            matchRegion && matchQuery
+                    proxy.subtitle.contains(query, ignoreCase = true))
         }
 
         adapter.updateAdapter(position, filtered, selectable, parent, links)
@@ -160,15 +149,18 @@ class ProxyDesign(
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                val next = s?.toString() ?: ""
+                val next = s?.toString()?.trim().orEmpty()
                 if (next != searchQuery) {
                     searchQuery = next
-                    requests.trySend(Request.ReloadAll)
+                    binding.searchInput.removeCallbacks(refreshSearch)
+                    if (next.isEmpty()) refreshSearch.run()
+                    else binding.searchInput.postDelayed(refreshSearch, 180L)
                 }
             }
         })
 
         binding.filterResetButton.setOnClickListener {
+            binding.searchInput.removeCallbacks(refreshSearch)
             searchQuery = ""
             binding.searchInput.setText("")
             hideSearchBar()
@@ -241,7 +233,7 @@ class ProxyDesign(
 
         val density = context.resources.displayMetrics.density
         val padH = (14f * density).toInt()
-        val padV = (6f * density).toInt()
+        val padV = (9f * density).toInt()
         val marginEnd = (8f * density).toInt()
 
         for (preset in ProxyMenu.REGION_PRESETS) {
@@ -258,6 +250,8 @@ class ProxyDesign(
                     this.marginEnd = marginEnd
                 }
                 setOnClickListener {
+                    if (uiStore.proxyRegionFilter == preset.pattern) return@setOnClickListener
+                    binding.searchInput.removeCallbacks(refreshSearch)
                     uiStore.proxyRegionFilter = preset.pattern
                     updateRegionChipStyles()
                     requests.trySend(Request.ReloadAll)
@@ -274,6 +268,7 @@ class ProxyDesign(
         val activePattern = uiStore.proxyRegionFilter
         for ((pattern, chip) in regionChipViews) {
             val selected = pattern == activePattern
+            chip.isSelected = selected
             chip.setBackgroundResource(
                 if (selected) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
             )

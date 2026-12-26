@@ -35,6 +35,12 @@ class SettingsDesign(context: Context) : Design<SettingsDesign.Request>(context)
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
     }
 
+    fun toggleAdvanced() {
+        val expand = binding.advancedGroup.visibility != View.VISIBLE
+        binding.advancedGroup.visibility = if (expand) View.VISIBLE else View.GONE
+        binding.advancedToggle.setText(if (expand) R.string.hide_advanced else R.string.show_advanced)
+    }
+
     fun request(request: Request) {
         requests.trySend(request)
     }
