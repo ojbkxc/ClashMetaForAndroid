@@ -378,7 +378,7 @@
     <string name="v2board_plans">Subscription Plans</string>
     <string name="v2board_sync">Sync Subscription</string>
     <string name="v2board_no_server_url">Server URL not configured</string>
-    <string name="v2board_no_server_url_hint">Please set v2board.url in local.properties</string>
+    <string name="v2board_no_server_url_hint">Contact your provider or go back and import a subscription link.</string>
     <string name="v2board_open_in_browser">Open in browser</string>
     <string name="v2board_sync_log">Log</string>
     <string name="format_v2board_traffic">%1$s / %2$s | Expires: %3$s</string>
@@ -510,4 +510,6 @@
     <string name="general_options_hint">Appearance and app preferences</string>
     <string name="stable_update_hint">Check for a compatible stable release</string>
     <string name="profile_in_use">In use</string>
+    <string name="log_clear_prompt">Clear all sync logs?</string>
+    <string name="log_clear_failed">Unable to clear logs. Try again.</string>
 </resources>
