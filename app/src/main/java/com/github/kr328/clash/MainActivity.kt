@@ -35,6 +35,7 @@ import com.github.kr328.clash.v2board.V2BoardSession
 import com.github.kr328.clash.v2board.SyncLog
 import com.github.kr328.clash.v2board.V2BoardSync
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
@@ -74,6 +75,11 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var syncJob: Job? = null
     private val quickStart = Channel<Unit>(Channel.CONFLATED)
     private var connectionTimeout: Job? = null
+    private val updateConnect = Channel<CompletableDeferred<Boolean>>(Channel.BUFFERED)
+    private var updateCheckJob: Job? = null
+    private var checkedWithVpn = false
+    private var userConnectionAction = false
+    private var autoStartedForUpdate = false
     private var pendingMode: TunnelState.Mode? = null
     private var pendingModeUntil = 0L
     private var nextModeRead = 0L
@@ -92,26 +98,30 @@ class MainActivity : BaseActivity<MainDesign>() {
         setContentDesign(design)
         // ActivityStart is queued by BaseActivity, including on first launch.
 
-        launch {
-            delay(3000)
-            val release = UpdateChecker.checkForUpdate(this@MainActivity) ?: return@launch
-            if (!isFinishing && !isDestroyed && UpdateChecker.requiresUpdate(release)) {
-                UpdateChecker.showUpdateDialog(this@MainActivity, BuildConfig.VERSION_NAME, release)
-            }
-        }
+        design.scheduleUpdateCheck(allowAutoConnect = true)
 
         val ticker = ticker(TimeUnit.SECONDS.toMillis(1))
 
         while (isActive) {
             select<Unit> {
                 quickStart.onReceive {
-                    if (!clashRunning && connectionTimeout?.isActive != true) {
-                        design.requests.trySend(MainDesign.Request.ToggleStatus)
-                    }
+                    userConnectionAction = true
+                    if (!clashRunning && connectionTimeout?.isActive != true) design.requestConnection(true)
+                }
+                updateConnect.onReceive { reply ->
+                    // Explicit target, never toggle an already-running VPN off.
+                    // If a user tapped the power control first, let their choice win.
+                    val accepted = if (!activityStarted || userConnectionAction) false
+                        else if (clashRunning || connectionTimeout?.isActive == true) true
+                        else design.requestConnection(true).also { autoStartedForUpdate = it }
+                    reply.complete(accepted)
                 }
                 events.onReceive {
                     when (it) {
-                        Event.ActivityStart,
+                        Event.ActivityStart -> {
+                            design.fetch()
+                            design.scheduleUpdateCheck(allowAutoConnect = true)
+                        }
                         Event.ServiceRecreated,
                         Event.ProfileLoaded,
                         Event.ProfileChanged,
@@ -122,49 +132,19 @@ class MainActivity : BaseActivity<MainDesign>() {
                             connectionTimeout?.cancel()
                             connectionTimeout = null
                             design.fetch(connectionSettled = true)
+                            if (it == Event.ClashStart) design.scheduleUpdateCheck(allowAutoConnect = false)
                         }
                         else -> Unit
                     }
                 }
                 design.requests.onReceive {
                     when (it) {
-                        MainDesign.Request.ToggleStatus -> {
+                        MainDesign.Request.Connect, MainDesign.Request.Disconnect -> {
+                            userConnectionAction = true
+                            UpdateChecker.suppressStartupConnection()
+                            autoStartedForUpdate = false
                             if (connectionTimeout?.isActive == true) return@onReceive
-                            val targetRunning = !clashRunning
-                            if (targetRunning && !UpdateChecker.allowForegroundStart(this@MainActivity)) {
-                                // The primary action was consumed, but no transition started.
-                                design.setConnectionTarget(null)
-                                return@onReceive
-                            }
-                            if (isFinishing || isDestroyed) return@onReceive
-                            design.setConnectionTarget(targetRunning)
-                            val dispatched = try {
-                                if (targetRunning) {
-                                    design.startClash()
-                                } else {
-                                    stopClashService()
-                                    true
-                                }
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                if (targetRunning) design.showConnectionIssue()
-                                design.showToast(DesignR.string.home_connection_failed, ToastDuration.Long)
-                                false
-                            }
-                            if (!dispatched) {
-                                design.setConnectionTarget(null)
-                            } else {
-                                connectionTimeout = launch {
-                                    delay(CONNECTION_STATUS_TIMEOUT_MS)
-                                    connectionTimeout = null
-                                    design.setConnectionTarget(null)
-                                    if (activityStarted && clashRunning != targetRunning) {
-                                        if (targetRunning) design.showConnectionIssue()
-                                        design.showToast(DesignR.string.home_connection_failed, ToastDuration.Long)
-                                    }
-                                }
-                            }
+                            design.requestConnection(it == MainDesign.Request.Connect)
                         }
                         MainDesign.Request.ModeRule, MainDesign.Request.ModeGlobal -> {
                             val desired = if (it == MainDesign.Request.ModeRule) TunnelState.Mode.Rule else TunnelState.Mode.Global
@@ -313,6 +293,96 @@ class MainActivity : BaseActivity<MainDesign>() {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private suspend fun MainDesign.requestConnection(targetRunning: Boolean): Boolean {
+        if (isFinishing || isDestroyed || !activityStarted) return false
+        if (connectionTimeout?.isActive == true) return false
+        if (clashRunning == targetRunning) {
+            setConnectionTarget(null)
+            return false
+        }
+        setConnectionTarget(targetRunning)
+        val dispatched = try {
+            if (targetRunning) startClash() else {
+                stopClashService()
+                true
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (targetRunning) showConnectionIssue()
+            showToast(DesignR.string.home_connection_failed, ToastDuration.Long)
+            false
+        }
+        if (!dispatched) {
+            setConnectionTarget(null)
+        } else {
+            connectionTimeout = launch {
+                delay(CONNECTION_STATUS_TIMEOUT_MS)
+                connectionTimeout = null
+                setConnectionTarget(null)
+                if (activityStarted && clashRunning != targetRunning) {
+                    if (targetRunning) showConnectionIssue()
+                    showToast(DesignR.string.home_connection_failed, ToastDuration.Long)
+                }
+            }
+        }
+        return dispatched
+    }
+
+    private suspend fun vpnReadyForUpdate(): Boolean =
+        clashRunning && withContext(Dispatchers.IO) { StatusClient(this@MainActivity).currentStatus()?.tun == true }
+
+    private fun MainDesign.scheduleUpdateCheck(allowAutoConnect: Boolean) {
+        if (updateCheckJob?.isActive == true) return
+        updateCheckJob = launch {
+            if (allowAutoConnect) delay(1000)
+            if (!activityStarted || isFinishing || isDestroyed) return@launch
+            if (allowAutoConnect && !userConnectionAction && !clashRunning && connectionTimeout?.isActive != true) {
+                val imported = try {
+                    withTimeoutOrNull(5000L) { withProfile { queryActive()?.imported == true } } == true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { false }
+                if (imported && activityStarted && !userConnectionAction && !clashRunning &&
+                    connectionTimeout?.isActive != true && UpdateChecker.claimStartupConnection(this@MainActivity)) {
+                    val reply = CompletableDeferred<Boolean>()
+                    updateConnect.send(reply)
+                    // Android's consent screen is an explicit system-owned operation.
+                    // No update prompt is drawn on top of it.
+                    reply.await()
+                }
+            }
+            // Never check the update first and block the VPN on that result. Allow
+            // the normal service start and profile load to settle, with a bounded wait.
+            var ready = withTimeoutOrNull(CONNECTION_STATUS_TIMEOUT_MS) {
+                while (activityStarted && !isFinishing && !isDestroyed) {
+                    if (vpnReadyForUpdate()) return@withTimeoutOrNull true
+                    if (!clashRunning && connectionTimeout?.isActive != true) break
+                    delay(500)
+                }
+                false
+            } == true
+            if (!activityStarted || isFinishing || isDestroyed) return@launch
+            // A failed offline metadata lookup must not poison the subsequent
+            // lookup after the VPN actually comes up.
+            var release = UpdateChecker.checkForUpdate(this@MainActivity, manual = ready && !checkedWithVpn)
+            if (!ready && activityStarted && vpnReadyForUpdate()) {
+                // Connection may finish during the first (offline) lookup.
+                ready = true
+                release = UpdateChecker.checkForUpdate(this@MainActivity, manual = true)
+            }
+            checkedWithVpn = ready
+            if (release != null && activityStarted && !isFinishing && !isDestroyed && UpdateChecker.requiresUpdate(release)) {
+                UpdateChecker.showUpdateDialog(this@MainActivity, BuildConfig.VERSION_NAME, release,
+                    connectionReady = ready && vpnReadyForUpdate(),
+                    onExit = {
+                        if (autoStartedForUpdate && clashRunning) stopClashService()
+                        finishAffinity()
+                    })
             }
         }
     }
@@ -608,7 +678,7 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         showToast(DesignR.string.home_vpn_retry, ToastDuration.Long) {
             setAction(DesignR.string.retry) {
-                request(MainDesign.Request.ToggleStatus)
+                request(MainDesign.Request.Connect)
             }
         }
         return false

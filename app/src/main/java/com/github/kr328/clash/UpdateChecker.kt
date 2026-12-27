@@ -33,6 +33,7 @@ internal object UpdateChecker {
     private const val GITHUB_API_DIRECT = "https://api.github.com/repos/$GITHUB_REPO/releases"
     private val checkLock = Mutex()
     private val installLock = Mutex()
+    private val startupConnectionClaimed = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var gate = StartupUpdateGate()
     private var activePrompt: java.lang.ref.WeakReference<androidx.appcompat.app.AlertDialog>? = null
     private const val MAX_CHECKSUM_BYTES = 4096L
@@ -52,9 +53,23 @@ internal object UpdateChecker {
         .followRedirects(false)
         .build()
 
+    private fun supported(context: Context): Boolean =
+        context.packageName == "com.lxseek.alpha" && "arm64-v8a" in Build.SUPPORTED_ABIS
+
+    // Once per app process, only for an actual update check that needs fresh
+    // metadata or a known newer build. Do not reconnect after a manual stop.
+    fun claimStartupConnection(context: Context): Boolean =
+        supported(context) && gate.needsStartupConnection(
+            android.os.SystemClock.elapsedRealtime(), BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE
+        ) && startupConnectionClaimed.compareAndSet(false, true)
+
+    fun suppressStartupConnection() {
+        startupConnectionClaimed.set(true)
+    }
+
     suspend fun checkForUpdate(context: Context, manual: Boolean = false): ReleasePolicy.Release? =
         withContext(Dispatchers.IO) {
-            if (context.packageName != "com.lxseek.alpha" || "arm64-v8a" !in Build.SUPPORTED_ABIS) {
+            if (!supported(context)) {
                 return@withContext null
             }
             val started = android.os.SystemClock.elapsedRealtime()
@@ -81,26 +96,6 @@ internal object UpdateChecker {
     fun requiresUpdate(release: ReleasePolicy.Release): Boolean =
         release.isNewerThan(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) &&
             gate.deferredRelease != release
-
-    suspend fun allowForegroundStart(activity: AppCompatActivity): Boolean {
-        val progress = if (!gate.fresh(android.os.SystemClock.elapsedRealtime()) &&
-            !activity.isFinishing && !activity.isDestroyed) {
-            MaterialAlertDialogBuilder(activity)
-                .setTitle(DesignR.string.check_update)
-                .setMessage(DesignR.string.checking_update)
-                .setCancelable(false).show()
-        } else null
-        val release = try {
-            checkForUpdate(activity)
-        } finally {
-            progress?.dismiss()
-        } ?: return true
-        if (!requiresUpdate(release)) return true
-        if (!activity.isFinishing && !activity.isDestroyed) {
-            showUpdateDialog(activity, BuildConfig.VERSION_NAME, release)
-        }
-        return false
-    }
 
     suspend fun checkAndPrompt(activity: AppCompatActivity) {
         val currentVersion = try {
@@ -172,11 +167,15 @@ internal object UpdateChecker {
         }
     }
 
-    fun showUpdateDialog(context: AppCompatActivity, currentVersion: String, release: ReleasePolicy.Release) {
+    fun showUpdateDialog(
+        context: AppCompatActivity, currentVersion: String, release: ReleasePolicy.Release,
+        connectionReady: Boolean = true,
+        onExit: () -> Unit = { context.finishAffinity() },
+    ) {
         val needUpdate = release.isNewerThan(currentVersion, BuildConfig.VERSION_CODE)
         val message = if (needUpdate) {
             context.getString(
-                DesignR.string.update_required_versions,
+                if (connectionReady) DesignR.string.update_required_versions else DesignR.string.update_available_versions,
                 "$currentVersion (${BuildConfig.VERSION_CODE})",
                 release.code?.let { "${release.tag} ($it)" } ?: release.tag,
             )
@@ -205,7 +204,10 @@ internal object UpdateChecker {
         // Keep the prompt underneath the installer, including after cancellation or failure.
         val dialog = builder.setCancelable(false)
             .setPositiveButton(DesignR.string.download_update, null)
-            .setNegativeButton(DesignR.string.home_exit_update) { _, _ -> context.finishAffinity() }
+            .setNegativeButton(if (connectionReady) DesignR.string.home_exit_update else DesignR.string.update_continue_current) { _, _ ->
+                if (connectionReady) onExit()
+                else gate = gate.deferAfterInstallerFailure(release)
+            }
             .show()
         activePrompt = java.lang.ref.WeakReference(dialog)
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {

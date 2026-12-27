@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_available_versions">目前版本：%1$s\n可更新至：%2$s\n\n代理未連線。若無法下載，可先使用目前版本。</string>
+</resources>

@@ -5,4 +5,5 @@
     <string name="update_unavailable">更新未能下载。请检查网络连接和手机剩余空间。当前版本没有改动。</string>
     <string name="update_unverified">未能确认安装包完整且适用于此应用，已停止安装。当前版本没有改动。</string>
     <string name="update_installer_unavailable">无法打开 Android 安装界面。请检查手机是否允许此应用安装更新。</string>
+    <string name="update_available_versions">当前版本：%1$s\n可更新至：%2$s\n\n代理未连接。如果无法下载，可先使用当前版本。</string>
 </resources>

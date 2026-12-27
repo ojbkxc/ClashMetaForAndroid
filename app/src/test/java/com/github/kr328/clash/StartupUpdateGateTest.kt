@@ -27,4 +27,16 @@ class StartupUpdateGateTest {
         assertTrue(failed.allowBackgroundStart(1001, "2.0.2", 200002))
         assertFalse(failed.allowBackgroundStart(61000, "2.0.2", 200002))
     }
+    @Test fun coldOrRequiredUpdateCanBootstrapProxyBeforeChecking() {
+        val cold = StartupUpdateGate()
+        assertTrue(cold.needsStartupConnection(1, "2.0.3", 200003))
+        val known = cold.checked(1000, candidate)
+        assertTrue(known.needsStartupConnection(1001, "2.0.3", 200003))
+        assertFalse(known.needsStartupConnection(1001, "2.0.3", 200006))
+        assertFalse(known.deferAfterInstallerFailure(candidate).needsStartupConnection(1001, "2.0.3", 200003))
+        assertTrue(known.needsStartupConnection(301001, "2.0.3", 200006))
+        val offline = cold.checked(1000, null)
+        assertFalse(offline.needsStartupConnection(1001, "2.0.3", 200003))
+        assertTrue(offline.needsStartupConnection(61000, "2.0.3", 200003))
+    }
 }

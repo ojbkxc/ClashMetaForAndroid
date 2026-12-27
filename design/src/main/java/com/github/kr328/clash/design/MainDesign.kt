@@ -26,7 +26,8 @@ import kotlinx.coroutines.withContext
 
 class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     enum class Request {
-        ToggleStatus,
+        Connect,
+        Disconnect,
         OpenProxy,
         OpenPurposeRecovery,
         RefreshPurposeRecovery,
@@ -227,7 +228,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         heroAction = when (state) {
             HomeConnectionState.SignIn -> Request.OpenV2BoardLogin
             HomeConnectionState.GetRoutes -> Request.SyncSubscription
-            HomeConnectionState.Ready, HomeConnectionState.Connected -> Request.ToggleStatus
+            HomeConnectionState.Ready -> Request.Connect
+            HomeConnectionState.Connected -> Request.Disconnect
             else -> null
         }
 
@@ -454,7 +456,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private fun onHeroClicked() {
         val action = heroAction ?: return
         // Suppress a second tap before the activity's first request is handled.
-        if (action == Request.ToggleStatus) {
+        if (action == Request.Connect || action == Request.Disconnect) {
             if (toggleRequested) return
             toggleRequested = true
             renderHero()

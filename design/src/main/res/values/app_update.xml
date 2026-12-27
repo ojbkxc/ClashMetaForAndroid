@@ -5,4 +5,5 @@
     <string name="update_unavailable">The update could not be downloaded. Check your connection or device storage. Nothing was installed.</string>
     <string name="update_unverified">The update could not be verified for this app. Nothing was installed.</string>
     <string name="update_installer_unavailable">Android could not open the installer. Check whether your device allows this app to install updates.</string>
+    <string name="update_available_versions">Installed: %1$s\nAvailable: %2$s\n\nThe VPN is not connected. You can continue with this version if the download is unavailable.</string>
 </resources>

@@ -28,7 +28,15 @@ class SettingsSurfaceTest {
         assertFalse(appSettings.contains("Request.OpenGitHub"))
         val main = repo.resolve("app/src/main/java/com/github/kr328/clash/MainActivity.kt").readText()
         assertTrue(main.contains("UpdateChecker.checkForUpdate"))
-        assertTrue(main.contains("UpdateChecker.allowForegroundStart"))
+        assertFalse(main.contains("UpdateChecker.allowForegroundStart"))
+        assertTrue(main.contains("UpdateChecker.claimStartupConnection"))
+        assertTrue(main.indexOf("reply.await()") < main.indexOf("UpdateChecker.checkForUpdate"))
+        assertTrue(main.contains("connectionReady = ready && vpnReadyForUpdate()"))
+        assertTrue(main.contains("MainDesign.Request.Connect, MainDesign.Request.Disconnect"))
+        assertTrue(main.contains("UpdateChecker.suppressStartupConnection"))
+        val home = repo.resolve("design/src/main/java/com/github/kr328/clash/design/MainDesign.kt").readText()
+        assertTrue(home.contains("HomeConnectionState.Ready -> Request.Connect"))
+        assertTrue(home.contains("HomeConnectionState.Connected -> Request.Disconnect"))
     }
 
     @Test fun aboutContainsNoManualUpdateEntry() {

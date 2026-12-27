@@ -15,6 +15,10 @@ internal data class StartupUpdateGate(
     fun requiresUpdate(version: String, code: Int): Boolean =
         release?.isNewerThan(version, code) == true && release != deferredRelease
 
+    // A cold update check must be able to acquire a proxy path first.
+    fun needsStartupConnection(now: Long, version: String, code: Int): Boolean =
+        !fresh(now) || requiresUpdate(version, code)
+
     fun allowBackgroundStart(now: Long, version: String, code: Int): Boolean =
         fresh(now) && !requiresUpdate(version, code)
 
