@@ -9,6 +9,7 @@ import com.github.kr328.clash.service.data.SelectionDao
 import com.github.kr328.clash.service.remote.IClashManager
 import com.github.kr328.clash.service.remote.ILogObserver
 import com.github.kr328.clash.service.store.ServiceStore
+import com.github.kr328.clash.service.route.LocalPurposeRoutes
 import com.github.kr328.clash.service.util.sendOverrideChanged
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -16,6 +17,7 @@ import kotlinx.coroutines.channels.ReceiveChannel
 class ClashManager(private val context: Context) : IClashManager,
     CoroutineScope by CoroutineScope(Dispatchers.IO) {
     private val store = ServiceStore(context)
+    private val nodeShare = NodeShare(context, store)
     private var logReceiver: ReceiveChannel<LogMessage>? = null
 
     override fun queryTunnelState(): TunnelState {
@@ -37,7 +39,18 @@ class ClashManager(private val context: Context) : IClashManager,
     override fun queryProxyGroupSelections(parent: String, names: List<String>): List<String> =
         Clash.queryProxyGroupSelections(parent, names)
 
+    override suspend fun queryLocalPurposeRoutes(): String =
+        ProfileProcessor.edit { LocalPurposeRoutes.query(context) }
+
+    override suspend fun patchLocalPurposeRoute(expectedProfileId: String, expectedRevision: String,
+        expectedGeneration: String, purpose: String, group: String): String = ProfileProcessor.edit {
+        LocalPurposeRoutes.patch(context, expectedProfileId, expectedRevision, expectedGeneration, purpose, group)
+    }
+
     override fun querySelectedGlobalProxy(): Proxy? = Clash.querySelectedGlobalProxy()
+    override suspend fun queryNodeShare(group: String, id: String): String = nodeShare.query(group, id)
+    override suspend fun exportNodeShare(group: String, id: String, ticket: String): String? =
+        nodeShare.export(group, id, ticket)
 
     override fun queryConfiguration(): UiConfiguration {
         return Clash.queryConfiguration()

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_wallet_unknown_short">Balance —</string>
+    <string name="home_wallet_verified_description">Wallet balance, last verified: %1$s. Open account.</string>
+    <string name="home_wallet_unknown_description">Wallet balance unavailable. Open account.</string>
+</resources>

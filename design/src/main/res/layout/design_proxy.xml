@@ -172,6 +172,27 @@
                             android:textColor="?attr/colorTextSecondary"
                             android:textSize="13sp" />
 
+                        <!-- Top-level region filter: changes visible names only, never routing. -->
+                        <HorizontalScrollView
+                            android:id="@+id/region_filter_scroll"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clipToPadding="false"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="4dp"
+                            android:requiresFadingEdge="horizontal"
+                            android:fadingEdgeLength="12dp"
+                            android:scrollbars="horizontal"
+                            android:visibility="gone">
+
+                            <LinearLayout
+                                android:id="@+id/region_filter_container"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+
                         <!-- Collapsible search bar -->
                         <LinearLayout
                             android:id="@+id/search_bar"
@@ -231,7 +252,8 @@
 
                             <TextView
                                 android:id="@+id/choose_route_purpose"
-                                android:layout_width="match_parent"
+                                android:layout_width="0dp"
+                                android:layout_weight="1"
                                 android:layout_height="wrap_content"
                                 android:minHeight="48dp"
                                 android:layout_marginHorizontal="12dp"
@@ -251,6 +273,26 @@
                                 android:textColor="?attr/colorOnSurface"
                                 android:textSize="16sp"
                                 android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/local_purpose_settings"
+                                android:layout_width="wrap_content"
+                                android:maxWidth="132dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="48dp"
+                                android:layout_marginEnd="12dp"
+                                android:layout_marginVertical="4dp"
+                                android:paddingHorizontal="12dp"
+                                android:paddingVertical="8dp"
+                                android:gravity="center"
+                                android:background="@drawable/bg_proxy_soft_pill"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:text="@string/local_purpose_entry"
+                                android:textColor="?attr/colorOnSurface"
+                                android:textSize="14sp"
+                                android:visibility="gone" />
 
                             <com.google.android.material.tabs.TabLayout
                                 android:id="@+id/tab_layout_view"
@@ -299,24 +341,6 @@
                             android:textSize="12sp"
                             android:visibility="gone" />
 
-                        <!-- Horizontal region quick-filter pills -->
-                        <HorizontalScrollView
-                            android:id="@+id/region_filter_scroll"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:clipToPadding="false"
-                            android:paddingHorizontal="12dp"
-                            android:paddingVertical="8dp"
-                            android:scrollbars="none"
-                            android:visibility="gone">
-
-                            <LinearLayout
-                                android:id="@+id/region_filter_container"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal" />
-                        </HorizontalScrollView>
 
                     </LinearLayout>
                 </com.github.kr328.clash.design.view.ProxyControlsScrollView>

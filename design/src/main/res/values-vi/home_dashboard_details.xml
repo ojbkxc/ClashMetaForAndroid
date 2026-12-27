@@ -17,4 +17,6 @@
     <string name="home_profile_config_label">Cấu hình: %1$s</string>
     <string name="home_tap_connect">Chạm để kết nối</string>
     <string name="home_tap_disconnect">Chạm để ngắt kết nối</string>
+    <string name="home_purpose_recovery">Khôi phục tuyến theo mục đích</string>
+    <string name="home_purpose_recovered">Đã khôi phục quy tắc đăng ký gốc. Bạn có thể kết nối lại thủ công.</string>
 </resources>

@@ -16,6 +16,7 @@ import com.github.kr328.clash.design.model.RouteSelectionGate
 import com.github.kr328.clash.design.model.RouteDisplayLatency
 import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.util.withClash
+import com.github.kr328.clash.util.parseLocalPurposeRoutes
 import com.github.kr328.clash.design.util.showExceptionToast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -43,6 +44,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
     }
 
     override fun onStop() {
+        design?.dismissNodeShare()
         unregisterReceiver(physicalNetworkChanged)
         super.onStop()
     }
@@ -97,6 +99,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
         }
 
         fun invalidateLoads(clearRows: Boolean = true) {
+            design.dismissNodeShare()
             invalidateSelections()
             loadGeneration++
             loadGate.invalidate()
@@ -244,6 +247,18 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
             }
         }
 
+        suspend fun refreshLocalPurposeRoutes() {
+            if (!design.isLocalPurposeSheetOpen) return
+            try {
+                val result = withClash { queryLocalPurposeRoutes() }
+                design.showLocalPurposeRoutes(parseLocalPurposeRoutes(result))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                design.showLocalPurposeFailure()
+            }
+        }
+
         while (isActive) {
             select<Unit> {
                 events.onReceive {
@@ -269,6 +284,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             } else {
                                 design.modeApplied(confirmed, actual)
                                 scheduleVisible()
+                                refreshLocalPurposeRoutes()
                             }
                         }
                         else -> Unit
@@ -296,6 +312,52 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             } catch (error: Exception) {
                                 design.showExceptionToast(error)
                             }
+                        }
+                        ProxyDesign.Request.RefreshLocalPurposeRoutes -> refreshLocalPurposeRoutes()
+                        is ProxyDesign.Request.SaveLocalPurposeRoute -> {
+                            if (!design.isLocalPurposeSheetOpen || !it.snapshot.canChange(it.purpose, it.group))
+                                return@onReceive
+                            try {
+                                val outgoing = it
+                                val result = withClash {
+                                    patchLocalPurposeRoute(outgoing.snapshot.profileId, outgoing.snapshot.revision,
+                                        outgoing.snapshot.generation, outgoing.purpose.wireName, outgoing.group)
+                                }
+                                design.showLocalPurposeRoutes(parseLocalPurposeRoutes(result))
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                design.showLocalPurposeFailure()
+                            }
+                        }
+                        is ProxyDesign.Request.QueryNodeShare -> {
+                            val session = it.session
+                            if (!activityStarted || !design.isNodeActionCurrent(session)) return@onReceive
+                            val target = session.target
+                            val ticket = try {
+                                withClash { queryNodeShare(names[target.index], target.shareId) }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                "" // Never log or display arbitrary service errors from this path.
+                            }
+                            if (activityStarted && design.isNodeActionCurrent(session))
+                                design.showNodeShareCapability(session, ticket)
+                        }
+                        is ProxyDesign.Request.ExportNodeShare -> {
+                            val session = it.session
+                            if (!activityStarted || !design.canExportNodeShare(session)) return@onReceive
+                            val target = session.target
+                            val ticket = it.ticket
+                            val uri = try {
+                                withClash { exportNodeShare(names[target.index], target.shareId, ticket) }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (activityStarted && design.canExportNodeShare(session))
+                                design.showNodeShareResult(session, uri)
                         }
                         ProxyDesign.Request.Filter -> {
                             filterJob?.cancel()

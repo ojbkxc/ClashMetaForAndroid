@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_wallet_unknown_short">餘額 —</string>
+    <string name="home_wallet_verified_description">錢包餘額（最近一次確認）：%1$s。開啟帳戶。</string>
+    <string name="home_wallet_unknown_description">錢包餘額暫不可用。開啟帳戶。</string>
+</resources>

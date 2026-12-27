@@ -28,6 +28,7 @@ dependencies {
     implementation(libs.androidx.recyclerview)
     implementation(libs.google.material)
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.google.zxing:core:3.5.3") // round-trip offline QR fixture
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

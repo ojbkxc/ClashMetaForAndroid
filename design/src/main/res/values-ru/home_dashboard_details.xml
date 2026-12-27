@@ -17,4 +17,6 @@
     <string name="home_profile_config_label">Профиль: %1$s</string>
     <string name="home_tap_connect">Нажмите для подключения</string>
     <string name="home_tap_disconnect">Нажмите для отключения</string>
+    <string name="home_purpose_recovery">Восстановить маршруты по назначению</string>
+    <string name="home_purpose_recovered">Исходные правила подписки восстановлены. Подключитесь вручную.</string>
 </resources>

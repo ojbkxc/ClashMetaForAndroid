@@ -17,4 +17,6 @@
     <string name="home_profile_config_label">設定：%1$s</string>
     <string name="home_tap_connect">點擊連線</string>
     <string name="home_tap_disconnect">點擊中斷</string>
+    <string name="home_purpose_recovery">用途路線恢復</string>
+    <string name="home_purpose_recovered">已恢復訂閱原規則，可手動重新連線。</string>
 </resources>

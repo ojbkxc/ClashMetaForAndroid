@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="node_actions_title">节点操作</string>
+    <string name="node_share_group_test">本组代理测速</string>
+    <string name="node_share_action">分享节点</string>
+    <string name="node_share_checking">正在检查分享资格…</string>
+    <string name="node_share_available">已验证此本地节点可导出。</string>
+    <string name="node_share_unavailable">仅支持有权分享的本地独立节点。URL 订阅、动态提供者或无法无损导出的配置不支持。当前节点未验证可分享。</string>
+    <string name="node_share_generating">正在本机生成…</string>
+    <string name="node_share_expired">节点已变更或确认已过期，请重新长按。</string>
+    <string name="node_share_confirm_title">确认分享节点</string>
+    <string name="node_share_confirm_note">生成的链接包含节点服务器与认证信息。接收者可能使用同一套餐、消耗其流量额度。请确认你有权分享此节点。不会自动复制或发送。</string>
+    <string name="node_share_generate">本机生成</string>
+    <string name="node_share_title">节点链接</string>
+    <string name="node_share_result_note">此链接包含节点认证信息。请选择操作，不会自动复制或发送；关闭窗口即丢弃本机结果。</string>
+    <string name="node_share_copy">复制链接</string>
+    <string name="node_share_qr">显示二维码</string>
+    <string name="node_share_system">系统分享</string>
+    <string name="node_share_copied">链接已复制</string>
+    <string name="node_share_action_failed">暂时无法完成此操作</string>
+    <string name="node_share_qr_failed">无法生成二维码，仍可复制链接。</string>
+    <string name="node_share_qr_description">包含节点认证信息的分享二维码</string>
+</resources>

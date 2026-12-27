@@ -25,5 +25,9 @@ interface IClashManager {
     fun setLogObserver(observer: ILogObserver?)
     suspend fun retestNode(group: String, id: String)
     fun queryProxyGroupSelections(parent: String, names: List<String>): List<String>
+    suspend fun queryLocalPurposeRoutes(): String
+    suspend fun patchLocalPurposeRoute(expectedProfileId: String, expectedRevision: String, expectedGeneration: String, purpose: String, group: String): String
     fun querySelectedGlobalProxy(): Proxy?
+    suspend fun queryNodeShare(group: String, id: String): String
+    suspend fun exportNodeShare(group: String, id: String, ticket: String): String?
 }

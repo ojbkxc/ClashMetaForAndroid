@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.viewpager2.widget.ViewPager2
+import androidx.core.view.doOnLayout
 import com.github.kr328.clash.core.model.Proxy
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.adapter.ProxyAdapter
@@ -25,6 +26,9 @@ import com.github.kr328.clash.design.component.ProxyMenu
 import com.github.kr328.clash.design.component.showProxyChoiceSheet
 import com.github.kr328.clash.design.component.showRoutePurposePicker
 import com.github.kr328.clash.design.component.ProxyViewConfig
+import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
+import com.github.kr328.clash.design.component.NodeActionsDialog
+import com.github.kr328.clash.design.component.NodeShareResultDialog
 import com.github.kr328.clash.design.databinding.DesignProxyBinding
 import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.design.model.RouteDisplayLatency
@@ -32,6 +36,11 @@ import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.RouteScope
 import com.github.kr328.clash.design.model.RouteGrid
 import com.github.kr328.clash.design.model.RouteListHint
+import com.github.kr328.clash.design.model.RouteRegionPreset
+import com.github.kr328.clash.design.model.LocalPurposeRoutes
+import com.github.kr328.clash.design.model.LocalPurposeKind
+import com.github.kr328.clash.design.model.NodeShareInteraction
+import com.github.kr328.clash.design.model.NodeShareUri
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.layoutInflater
@@ -53,7 +62,11 @@ class ProxyDesign(
         object RefreshNetwork : Request()
         object Filter : Request()
         object ChoosePurpose : Request()
+        object RefreshLocalPurposeRoutes : Request()
+        data class SaveLocalPurposeRoute(val snapshot: LocalPurposeRoutes, val purpose: LocalPurposeKind, val group: String) : Request()
         object ReLaunch : Request()
+        class QueryNodeShare(val session: NodeShareInteraction.Session) : Request()
+        class ExportNodeShare(val session: NodeShareInteraction.Session, val ticket: String) : Request()
 
         data class PatchMode(val mode: TunnelState.Mode?) : Request()
         data class Visit(val index: Int) : Request()
@@ -73,6 +86,34 @@ class ProxyDesign(
     @Volatile private var searchQuery: String = ""
     private val refreshSearch = Runnable { requests.trySend(Request.Filter) }
     private val regionChipViews = mutableListOf<Pair<String, TextView>>()
+    private var lastDisplayedRegion: String? = null
+    private var localPurposeSheet: LocalPurposeRouteSheet? = null
+    private val nodeShare = NodeShareInteraction()
+    private var nodeActions: NodeActionsDialog? = null
+    private var nodeShareConfirmation: androidx.appcompat.app.AlertDialog? = null
+    private var nodeShareResult: NodeShareResultDialog? = null
+
+    val isLocalPurposeSheetOpen: Boolean get() =
+        effectiveMode == TunnelState.Mode.Rule && localPurposeSheet?.isShowing == true
+
+    fun showLocalPurposeRoutes(snapshot: LocalPurposeRoutes) {
+        if (isLocalPurposeSheetOpen) localPurposeSheet?.update(snapshot)
+    }
+
+    fun showLocalPurposeFailure() {
+        if (isLocalPurposeSheetOpen) localPurposeSheet?.showFailure()
+    }
+
+    private fun openLocalPurposeRoutes() {
+        if (effectiveMode != TunnelState.Mode.Rule || isLocalPurposeSheetOpen) return
+        localPurposeSheet = LocalPurposeRouteSheet(context,
+            refresh = { requests.trySend(Request.RefreshLocalPurposeRoutes) },
+            save = { snapshot, purpose, group ->
+                requests.trySend(Request.SaveLocalPurposeRoute(snapshot, purpose, group))
+            },
+        ).also { it.show() }
+        requests.trySend(Request.RefreshLocalPurposeRoutes)
+    }
 
     private val menu: ProxyMenu by lazy {
         ProxyMenu(
@@ -179,6 +220,7 @@ class ProxyDesign(
 
     fun invalidateGroup(position: Int) {
         if (position !in groupNames.indices) return
+        if (nodeShare.current?.target?.index == position) dismissNodeShare()
         adapter.invalidateGroup(position)
         retryingLoads[position] = false
         failedLoads[position] = false
@@ -246,6 +288,8 @@ class ProxyDesign(
                 requestMode(modes[index])
             }
         }
+        binding.localPurposeSettings.setOnClickListener { openLocalPurposeRoutes() }
+
         binding.chooseRoutePurpose.setOnClickListener {
             if (effectiveMode == TunnelState.Mode.Rule) requests.trySend(Request.ChoosePurpose)
         }
@@ -334,8 +378,7 @@ class ProxyDesign(
                                 if (canSelect(index, name))
                                     requests.trySend(Request.Select(index, name, visibleEpoch))
                             },
-                            retest = { id -> if (index == visibleGroup) startManualTest(Request.ManualTest.Direct(index, id)) },
-                            fallbackTest = { if (index == visibleGroup) requestFallbackGroupTest(index) },
+                            actions = { proxy, testId -> openNodeActions(index, proxy, testId) },
                         )
                     }
                 )
@@ -356,11 +399,13 @@ class ProxyDesign(
                     if (position != visibleGroup) return
                     if (position != previousPage) {
                         visibleEpoch++
+                        dismissNodeShare()
                         val old = previousPage
                         previousPage = position
                         invalidateGroup(old)
                     }
                     if (effectiveMode == TunnelState.Mode.Rule) uiStore.proxyLastGroup = groupNames[position]
+                    updateRegionVisibility()
                     renderGroupButton()
                     renderCoverage()
                     requests.trySend(Request.Visit(position))
@@ -381,6 +426,9 @@ class ProxyDesign(
     }
 
     private fun buildRegionChips() {
+        val stored = uiStore.proxyRegionFilter
+        val canonical = RouteRegionPreset.canonical(stored)
+        if (stored != canonical) uiStore.proxyRegionFilter = canonical
         val container = binding.regionFilterContainer
         container.removeAllViews()
         regionChipViews.clear()
@@ -393,6 +441,7 @@ class ProxyDesign(
         for (preset in ProxyMenu.REGION_PRESETS) {
             val chip = TextView(context).apply {
                 text = context.getString(preset.labelResId)
+                contentDescription = context.getString(R.string.route_region_filter_option, text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setPadding(padH, padV, padH, padV)
                 minimumHeight = (48f * density).toInt()
@@ -448,12 +497,40 @@ class ProxyDesign(
             chip.paint.isFakeBoldText = selected
             chip.invalidate()
         }
+        // A persisted/filter-menu choice may be outside the first visible chips.
+        // Scroll only when the choice changes; don't interrupt manual horizontal scrolling.
+        revealSelectedRegion()
     }
 
     private fun updateRegionVisibility() {
-        val show = groupNames.isNotEmpty() && (binding.searchBar.visibility == View.VISIBLE ||
-            uiStore.proxyRegionFilter.isNotEmpty())
+        val show = scope.allows(groupNames.getOrNull(visibleGroup))
         binding.regionFilterScroll.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) lastDisplayedRegion = null
+        else revealSelectedRegion()
+    }
+
+    private fun revealSelectedRegion() {
+        val scroll = binding.regionFilterScroll
+        if (scroll.visibility != View.VISIBLE) return
+        val pattern = uiStore.proxyRegionFilter
+        if (lastDisplayedRegion == pattern) return
+        val chip = regionChipViews.firstOrNull { it.first == pattern }?.second ?: return
+        lastDisplayedRegion = pattern
+        scroll.doOnLayout {
+            if (scroll.visibility != View.VISIBLE || uiStore.proxyRegionFilter != pattern) return@doOnLayout
+            val left = scroll.scrollX + scroll.paddingLeft
+            val right = scroll.scrollX + scroll.width - scroll.paddingRight
+            // Chip's parent is the only child of this horizontal view.
+            val childOffset = binding.regionFilterContainer.left
+            val chipLeft = childOffset + chip.left
+            val chipRight = childOffset + chip.right
+            val target = when {
+                chipLeft < left -> chipLeft - scroll.paddingLeft
+                chipRight > right -> chipRight - scroll.width + scroll.paddingRight
+                else -> scroll.scrollX
+            }
+            if (target != scroll.scrollX) scroll.smoothScrollTo(target.coerceAtLeast(0), 0)
+        }
     }
 
     fun showSelectionPending(index: Int?, epoch: Long = visibleEpoch, name: String? = null) {
@@ -482,8 +559,8 @@ class ProxyDesign(
             binding.currentRoute.text = label
             binding.currentRoute.contentDescription = label
         } else if (name != null) {
-            binding.currentRoute.text = context.getString(R.string.route_active_label, name)
-            binding.currentRoute.contentDescription = context.getString(R.string.route_active_locate, name)
+            binding.currentRoute.text = context.getString(R.string.route_group_selection, name)
+            binding.currentRoute.contentDescription = context.getString(R.string.route_group_selection_locate, name)
         }
     }
 
@@ -535,16 +612,26 @@ class ProxyDesign(
             RouteListHint.Loading -> showListHint(R.string.loading)
             RouteListHint.Failed -> showListHint(R.string.route_load_failed, R.string.retry)
             RouteListHint.EmptyGroup -> showListHint(R.string.route_group_empty, R.string.retry)
-            RouteListHint.NoMatches -> showListHint(R.string.proxy_filter_empty, R.string.proxy_clear_filter)
+            RouteListHint.NoMatches -> {
+                val region = ProxyMenu.REGION_PRESETS.firstOrNull {
+                    it.pattern.isNotEmpty() && it.pattern == uiStore.proxyRegionFilter
+                }
+                val message = if (region != null && searchQuery.isEmpty())
+                    context.getString(R.string.route_region_no_matches, context.getString(region.labelResId)) else null
+                showListHint(R.string.proxy_filter_empty, R.string.proxy_clear_filter, message)
+            }
             RouteListHint.None -> showListHint(null)
         }
         updateUrlTestButtonStatus()
     }
 
     // Overlay just the message/action: the pager underneath must still accept swipes.
-    private fun showListHint(message: Int?, action: Int? = null) {
+    private fun showListHint(message: Int?, action: Int? = null, messageText: String? = null) {
         binding.filterEmptyView.visibility = if (message == null) View.GONE else View.VISIBLE
-        if (message != null) binding.routeListMessage.setText(message)
+        if (message != null) {
+            if (messageText != null) binding.routeListMessage.text = messageText
+            else binding.routeListMessage.setText(message)
+        }
         binding.filterResetButton.visibility = if (action == null) View.GONE else View.VISIBLE
         if (action != null) binding.filterResetButton.setText(action)
     }
@@ -569,6 +656,7 @@ class ProxyDesign(
 
     fun modeApplied(confirmedOverride: TunnelState.Mode?, confirmedEffective: TunnelState.Mode) {
         val previousScope = scope
+        if (effectiveMode != confirmedEffective) dismissNodeShare()
         overrideMode = confirmedOverride
         effectiveMode = confirmedEffective
         val target = scope.pageAfterTransition(previousScope, groupNames, visibleGroup, uiStore.proxyLastGroup)
@@ -610,6 +698,11 @@ class ProxyDesign(
         binding.routeModeSummary.text = if (preferred != null && preferred != effectiveMode)
             context.getString(R.string.route_mode_readback, label(effectiveMode), label(preferred)) else note
         binding.chooseRoutePurpose.visibility = if (rule && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
+        binding.localPurposeSettings.visibility = if (rule) View.VISIBLE else View.GONE
+        if (!rule) {
+            localPurposeSheet?.dismiss()
+            localPurposeSheet = null
+        }
         // GLOBAL is returned explicitly by the core. Never silently edit a lookalike/fallback group.
         // Rule mode uses one descriptive chooser, not a horizontal strip of half-visible groups.
         binding.tabLayoutView.visibility = if (effectiveMode == TunnelState.Mode.Script && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
@@ -623,7 +716,7 @@ class ProxyDesign(
             if (binding.searchBar.visibility == View.VISIBLE) hideSearchBar()
             binding.nodeTestCoverage.visibility = View.GONE
             binding.currentRoute.visibility = View.GONE
-            binding.regionFilterScroll.visibility = View.GONE
+            updateRegionVisibility()
         }
         if (effectiveMode == TunnelState.Mode.Direct) showListHint(R.string.route_direct_empty_here)
         else if (global && !canBrowse) showListHint(R.string.route_global_unavailable)
@@ -648,6 +741,100 @@ class ProxyDesign(
 
     fun canSelect(index: Int, name: String): Boolean =
         canActOnGroup(index) && adapter.canSelectMember(index, name)
+
+    fun dismissNodeShare() {
+        nodeShare.cancel()
+        val confirmation = nodeShareConfirmation
+        nodeShareConfirmation = null
+        confirmation?.dismiss()
+        val actions = nodeActions
+        nodeActions = null
+        actions?.dismiss()
+        val result = nodeShareResult
+        nodeShareResult = null
+        result?.dismiss()
+    }
+
+    fun isNodeActionCurrent(session: NodeShareInteraction.Session): Boolean {
+        val target = session.target
+        return nodeShare.isCurrent(session) && nodeActions?.isShowing == true &&
+            target.pageEpoch == visibleEpoch && canActOnGroup(target.index) && adapter.canActOnNode(target)
+    }
+
+    private fun openNodeActions(index: Int, proxy: Proxy, testId: String) {
+        if (!canActOnGroup(index)) return
+        val target = NodeShareInteraction.Target(index, visibleEpoch, proxy.name, proxy.nodeShareId, testId)
+        if (!adapter.canActOnNode(target)) return
+        dismissNodeShare()
+        val session = nodeShare.begin(target)
+        nodeActions = NodeActionsDialog(context, proxy.title.ifBlank { proxy.name }, target.testId.isNotEmpty(),
+            speedTest = {
+                if (isNodeActionCurrent(session)) {
+                    dismissNodeShare()
+                    if (target.testId.isNotEmpty()) startManualTest(Request.ManualTest.Direct(index, target.testId))
+                    else requestFallbackGroupTest(index)
+                }
+            },
+            share = { confirmNodeShare(session) },
+            onDismiss = {
+                if (nodeShare.isCurrent(session)) {
+                    nodeShare.cancel(session)
+                    nodeActions = null
+                    nodeShareConfirmation?.dismiss()
+                    nodeShareConfirmation = null
+                }
+            },
+        ).also { it.show() }
+        if (target.shareId.isEmpty()) {
+            nodeShare.resolve(session, "")
+            nodeActions?.capability(false)
+        } else requests.trySend(Request.QueryNodeShare(session))
+    }
+
+    fun showNodeShareCapability(session: NodeShareInteraction.Session, ticket: String) {
+        if (!isNodeActionCurrent(session)) return
+        if (nodeShare.resolve(session, ticket)) nodeActions?.capability(nodeShare.canShare(session))
+    }
+
+    private fun confirmNodeShare(session: NodeShareInteraction.Session) {
+        if (!isNodeActionCurrent(session) || !nodeShare.canShare(session) || nodeShareConfirmation?.isShowing == true) return
+        val confirmation = androidx.appcompat.app.AlertDialog.Builder(context)
+            .setTitle(R.string.node_share_confirm_title)
+            .setMessage(R.string.node_share_confirm_note)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.node_share_generate) { _, _ ->
+                if (!isNodeActionCurrent(session)) return@setPositiveButton
+                val ticket = nodeShare.confirm(session) ?: return@setPositiveButton
+                nodeActions?.exporting()
+                requests.trySend(Request.ExportNodeShare(session, ticket))
+            }.create()
+        nodeShareConfirmation = confirmation
+        confirmation.setOnDismissListener {
+            if (nodeShareConfirmation === confirmation) nodeShareConfirmation = null
+        }
+        confirmation.show()
+    }
+
+    fun canExportNodeShare(session: NodeShareInteraction.Session): Boolean =
+        isNodeActionCurrent(session) && nodeShare.canReveal(session)
+
+    fun showNodeShareResult(session: NodeShareInteraction.Session, uri: String?) {
+        if (!canExportNodeShare(session)) return
+        if (uri == null || !NodeShareUri.valid(uri)) {
+            nodeShare.fail(session)
+            nodeActions?.failed()
+            return
+        }
+        // Credentials cannot outlive a result dialog, survive page/profile changes,
+        // or be sent/copied unless the person presses its explicit action.
+        dismissNodeShare()
+        lateinit var result: NodeShareResultDialog
+        result = NodeShareResultDialog(context, uri) {
+            if (nodeShareResult === result) nodeShareResult = null
+        }
+        nodeShareResult = result
+        result.show()
+    }
 
     private fun requestFallbackGroupTest(index: Int) {
         if (!canActOnGroup(index) || adapter.states.any { it.urlTesting }) return

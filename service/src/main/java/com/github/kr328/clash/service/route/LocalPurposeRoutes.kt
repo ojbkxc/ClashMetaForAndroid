@@ -1,0 +1,247 @@
+package com.github.kr328.clash.service.route
+
+import android.content.Context
+import android.util.AtomicFile
+import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.core.model.TunnelState
+import com.github.kr328.clash.service.data.Imported
+import com.github.kr328.clash.service.data.ImportedDao
+import com.github.kr328.clash.service.store.ServiceStore
+import com.github.kr328.clash.service.util.importedDir
+import com.github.kr328.clash.service.util.sendProfileChanged
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import com.github.kr328.clash.service.StatusProvider
+import kotlinx.serialization.json.*
+import java.io.File
+import java.io.FileNotFoundException
+import java.security.MessageDigest
+import java.util.UUID
+
+/** Every operation is invoked in the background service under ProfileProcessor.edit.
+ * The file is outside pending/imported/processing, and never contains provider credentials.
+ */
+internal object LocalPurposeRoutes {
+    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = false }
+    private data class Input(val profile: Imported, val source: String, val generation: String, val policy: LocalPurposePolicy)
+    private data class Loaded(val profileId: String, val generation: String, val revision: String)
+    @Volatile private var loaded: Loaded? = null
+    @Volatile private var rejected: Loaded? = null
+
+    fun invalidate() { loaded = null }
+
+    private fun atomic(context: Context, id: UUID): AtomicFile =
+        AtomicFile(File(context.filesDir, "local-route-policies/$id.json"))
+
+    private fun read(context: Context, id: UUID): LocalPurposePolicy {
+        val file = atomic(context, id)
+        val text = try {
+            file.openRead().use { input ->
+                val bytes = ByteArray(64 * 1024 + 1)
+                var count = 0
+                while (count < bytes.size) {
+                    val n = input.read(bytes, count, bytes.size - count)
+                    if (n < 0) break
+                    count += n
+                }
+                require(count < bytes.size)
+                String(bytes, 0, count, Charsets.UTF_8)
+            }
+        } catch (missing: FileNotFoundException) {
+            if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists() ||
+                File(file.baseFile.path + ".new").exists()) throw missing
+            return LocalPurposePolicy(id.toString())
+        }
+        return json.decodeFromString<LocalPurposePolicy>(text).validate(id)
+    }
+
+    private fun write(context: Context, id: UUID, policy: LocalPurposePolicy) {
+        val file = atomic(context, id)
+        check(file.baseFile.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
+        val stream = file.startWrite()
+        try {
+            stream.write(json.encodeToString(policy.validate(id)).toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (failure: Exception) {
+            file.failWrite(stream)
+            throw failure
+        }
+        check(read(context, id) == policy) // AtomicFile finishWrite does not expose all I/O failures.
+    }
+
+    fun delete(context: Context, id: UUID) { atomic(context, id).delete() }
+
+    private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    private fun generation(path: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        path.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val size = input.read(buffer)
+                if (size < 0) break
+                digest.update(buffer, 0, size)
+            }
+        }
+        return digest.digest().hex()
+    }
+
+    private fun input(context: Context, profile: Imported): Input = Input(
+        profile,
+        MessageDigest.getInstance("SHA-256").digest(
+            "${profile.type.name}\u0000${profile.source}".toByteArray(Charsets.UTF_8)
+        ).hex(),
+        generation(context.importedDir.resolve(profile.uuid.toString()).resolve("config.yaml")),
+        read(context, profile.uuid),
+    )
+
+    suspend fun load(context: Context, profile: Imported) {
+        invalidate()
+        val current = input(context, profile)
+        val path = context.importedDir.resolve(profile.uuid.toString())
+        val candidate = Loaded(current.policy.profileId, current.generation, current.policy.revision)
+        rejected = null
+        // Source identity cannot inherit a previous choice. For a normal refresh of
+        // the same source, native validates the saved exact static group fingerprint
+        // before applying, independent of unrelated raw YAML bytes.
+        if (!current.policy.validFor(current.source)) {
+            rejected = candidate
+            error("purpose_routes_needs_reselect")
+        }
+        val routes = current.policy.routes
+        val payload = buildJsonObject {
+            put("profileId", current.policy.profileId)
+            put("revision", current.policy.revision)
+            putJsonArray("routes") {
+                routes.forEach { route -> addJsonObject {
+                    put("purpose", route.purpose)
+                    put("group", route.group)
+                    put("fingerprint", route.fingerprint)
+                } }
+            }
+        }.toString()
+        try {
+            // JNI has no cancellation; drain the load before unlocking the profile files.
+            withContext(NonCancellable) { Clash.loadWithPurposeRoutes(path, payload).await() }
+            loaded = candidate
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (routes.isNotEmpty()) rejected = candidate
+            throw error
+        }
+    }
+
+    private suspend fun active(context: Context): Input? {
+        val id = ServiceStore(context).activeProfile ?: return null
+        return ImportedDao().queryByUUID(id)?.let { input(context, it) }
+    }
+
+    private fun receipt(input: Input): JsonObject? {
+        val live = loaded ?: return null
+        if (StatusProvider.currentProfile == null || live.profileId != input.policy.profileId ||
+            live.generation != input.generation) return null
+        return try {
+            json.parseToJsonElement(Clash.queryPurposeRoutes()).jsonObject.takeIf {
+                it["profileId"]?.jsonPrimitive?.content == live.profileId &&
+                    it["revision"]?.jsonPrimitive?.content == live.revision
+            }
+        } catch (_: Exception) { null }
+    }
+
+    private fun groupFingerprints(input: Input): Map<String, String> {
+        val result = receipt(input) ?: return emptyMap()
+        val fingerprints = result["groupFingerprints"] as? JsonObject ?: return emptyMap()
+        return result["availableGroups"]?.jsonArray.orEmpty().mapNotNull {
+            val name = (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content
+                ?: return@mapNotNull null
+            if (name.isBlank() || name.length > 256 || name.toByteArray(Charsets.UTF_8).size > 512 || name.any { it.isISOControl() || it == ',' } || name == "GLOBAL")
+                return@mapNotNull null
+            val fingerprint = (fingerprints[name] as? JsonPrimitive)?.content
+                ?.takeIf { value -> Regex("[0-9a-f]{64}").matches(value) }
+                ?: return@mapNotNull null
+            name to fingerprint
+        }.toMap()
+    }
+
+    private fun groups(input: Input): List<String> = groupFingerprints(input).keys.toList()
+
+    private fun snapshot(context: Context, input: Input?, error: String? = null): String {
+        val live = loaded
+        val status = error ?: when {
+            input == null -> "unavailable"
+            !input.policy.validFor(input.source) ||
+                rejected == Loaded(input.policy.profileId, input.generation, input.policy.revision) -> "invalid"
+            input.policy.routes.isEmpty() && (live == null || StatusProvider.currentProfile == null) -> "follow_subscription"
+            live == null || StatusProvider.currentProfile == null ||
+                live.profileId != input.policy.profileId || live.generation != input.generation ||
+                live.revision != input.policy.revision -> "pending"
+            input.policy.routes.isEmpty() -> "follow_subscription"
+            Clash.queryTunnelState().mode != TunnelState.Mode.Rule -> "inactive"
+            else -> receiptStatus(input)
+        }
+        return buildJsonObject {
+            put("profileId", input?.policy?.profileId ?: "")
+            put("revision", input?.policy?.revision ?: "")
+            put("generation", input?.generation ?: "")
+            put("status", status)
+            putJsonArray("routes") { input?.policy?.routes.orEmpty().forEach { route -> addJsonObject {
+                put("purpose", route.purpose)
+                put("group", route.group)
+                put("status", if (route.source == input?.source && route.fingerprint.isNotEmpty()) status else "invalid")
+            } } }
+            putJsonArray("selectableGroups") { if (input != null) groups(input).forEach { add(JsonPrimitive(it)) } }
+        }.toString()
+    }
+
+    private fun receiptStatus(input: Input): String = try {
+        val result = receipt(input)
+        val policy = input.policy
+        if (result == null || result["revision"]?.jsonPrimitive?.content != policy.revision) "pending"
+        else {
+            val actual = result["routes"]?.jsonArray.orEmpty().map {
+                val row = it.jsonObject
+                Triple(row.getValue("purpose").jsonPrimitive.content, row.getValue("group").jsonPrimitive.content,
+                    row.getValue("fingerprint").jsonPrimitive.content)
+            }
+            val expected = policy.routes.map { Triple(it.purpose, it.group, it.fingerprint) }
+            if (actual.size != expected.size || actual.toSet() != expected.toSet()) "invalid"
+            else when (result["status"]?.jsonPrimitive?.content) {
+                "applied" -> "applied"
+                "inactive" -> "inactive"
+                else -> "invalid"
+            }
+        }
+    } catch (_: Exception) { "invalid" }
+
+    suspend fun query(context: Context): String = try {
+        snapshot(context, active(context))
+    } catch (_: Exception) { snapshot(context, null, "unavailable") }
+
+    suspend fun patch(context: Context, profileId: String, revision: String, generation: String,
+                      purpose: String, group: String): String {
+        val current = try { active(context) } catch (_: Exception) { null }
+            ?: return snapshot(context, null, "unavailable")
+        if (current.policy.profileId != profileId || current.policy.revision != revision ||
+            current.generation != generation) return snapshot(context, current, "conflict")
+        val fingerprint = if (group.isEmpty()) "" else groupFingerprints(current)[group]
+            ?: return snapshot(context, current, "failed")
+        if (purpose !in LocalPurposePolicy.purposes)
+            return snapshot(context, current, "failed")
+        return try {
+            val next = current.policy.edit(purpose, group, current.source, current.generation, fingerprint)
+            if (next != current.policy) {
+                write(context, current.profile.uuid, next)
+                context.sendProfileChanged(current.profile.uuid)
+            }
+            snapshot(context, current.copy(policy = next))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            snapshot(context, runCatching { active(context) }.getOrNull(), "failed")
+        }
+    }
+}

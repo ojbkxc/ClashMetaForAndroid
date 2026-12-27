@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_entry">用途設定</string>
+    <string name="local_purpose_title">本地用途分流</string>
+    <string name="local_purpose_explanation">僅在規則模式下使用。在訂閱預設 MATCH 前補充有限的已知官方服務網域，現有訂閱規則優先；未列網域、共用 CDN 仍跟隨訂閱。僅可選擇已驗證的手選群組，不涵蓋全部服務或 UDP 流量。</string>
+    <string name="local_purpose_follow">跟隨訂閱</string>
+    <string name="local_purpose_configured">已設定群組：%1$s</string>
+    <string name="local_purpose_target_invalid">已設定群組無法使用：%1$s</string>
+    <string name="local_purpose_refresh">重新整理狀態</string>
+    <string name="local_purpose_confirm_title">確認用途設定</string>
+    <string name="local_purpose_confirm">儲存 %1$s → %2$s？只修改此用途，原訂閱規則仍優先。選擇跟隨訂閱可撤銷本地補充規則。</string>
+    <string name="local_purpose_saving">正在儲存並驗證…</string>
+    <string name="local_purpose_status_unavailable">暫無活動設定或核心回執。</string>
+    <string name="local_purpose_status_pending">已儲存，等待核心驗證。</string>
+    <string name="local_purpose_status_applied">本地補充規則已載入，訂閱原規則仍優先。</string>
+    <string name="local_purpose_status_inactive">非規則模式下不生效。</string>
+    <string name="local_purpose_status_invalid">設定或群組已變更，請重選或恢復跟隨訂閱。</string>
+    <string name="local_purpose_status_follow">未設定本地用途補充規則。</string>
+    <string name="local_purpose_status_conflict">設定已變更，請重新整理後再修改。</string>
+    <string name="local_purpose_status_failed">未能驗證結果，請重新整理後再修改。</string>
+    <string name="local_purpose_section_domestic">國內服務</string>
+    <string name="local_purpose_section_overseas">海外服務</string>
+    <string name="local_purpose_section_count">已設定 %1$d 項 · 共 %2$d 項</string>
+    <string name="local_purpose_section_expanded">已展開</string>
+    <string name="local_purpose_section_collapsed">已摺疊</string>
+    <string name="local_purpose_search">搜尋服務</string>
+    <string name="local_purpose_search_empty">沒有符合的服務。</string>
+    <string name="local_purpose_service_ai">海外 AI</string>
+    <string name="local_purpose_service_streaming">海外串流媒體</string>
+    <string name="local_purpose_service_bilibili">B站 / Bilibili</string>
+    <string name="local_purpose_service_douyin">抖音</string>
+    <string name="local_purpose_service_baidu">百度</string>
+    <string name="local_purpose_service_tencent_video">騰訊影片</string>
+    <string name="local_purpose_service_tencent_social">微信 / QQ 社交</string>
+    <string name="local_purpose_service_hongguo">紅果短劇</string>
+    <string name="local_purpose_service_deepseek">DeepSeek 深度求索</string>
+    <string name="local_purpose_service_alibaba">阿里電商（淘寶/天貓/1688）</string>
+    <string name="local_purpose_service_iqiyi">愛奇藝</string>
+    <string name="local_purpose_service_youku">優酷</string>
+    <string name="local_purpose_service_migu">咪咕影片</string>
+    <string name="local_purpose_service_netease">網易雲音樂</string>
+    <string name="local_purpose_service_xiaohongshu">小紅書</string>
+    <string name="local_purpose_recovery_title">恢復訂閱規則</string>
+    <string name="local_purpose_recovery_explanation">無需啟動 VPN，即可逐項撤銷本地用途補充規則。恢復後請手動重新連線。</string>
+    <string name="local_purpose_recovery_cleared">已清除本地用途補充規則，可以手動重新連線。</string>
+</resources>

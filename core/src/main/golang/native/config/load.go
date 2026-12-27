@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	P "path"
+	"path/filepath"
+	"sync"
 
 	"cfa/native/app"
 	"cfa/native/tunnel"
@@ -41,7 +43,27 @@ func Parse(rawConfig *config.RawConfig) (*config.Config, error) {
 	return cfg, nil
 }
 
+var profileLoadLock sync.Mutex
+
+// Existing callers, including validation and default service startup, retain
+// the exact previous behavior: they do not supply a purpose policy.
 func Load(path string) error {
+	profileLoadLock.Lock()
+	defer profileLoadLock.Unlock()
+	return loadProfile(path, PurposeRoutePolicy{ProfileID: filepath.Base(filepath.Clean(path)), Routes: []PurposeRoute{}})
+}
+
+func LoadWithPurposeRoutes(path, policyJSON string) error {
+	policy, err := decodePurposePolicy(path, policyJSON)
+	if err != nil {
+		return err
+	}
+	profileLoadLock.Lock()
+	defer profileLoadLock.Unlock()
+	return loadProfile(path, policy)
+}
+
+func loadProfile(path string, policy PurposeRoutePolicy) error {
 	rawCfg, err := UnmarshalAndPatch(path)
 	if err != nil {
 		log.Errorln("Load %s: %s", path, err.Error())
@@ -56,17 +78,35 @@ func Load(path string) error {
 		return err
 	}
 
+	// Compile only the exact local policy with the freshly parsed profile. A
+	// missing/unsupported selector rejects this attempt before changing any
+	// live routing, instead of silently using the default DIRECT route.
+	fingerprints := purposeGroupFingerprints(rawCfg, cfg)
+	rules, err := buildPurposeOverlay(cfg, policy, fingerprints)
+	if err != nil {
+		return err
+	}
+	cfg.Rules = rules
+
 	// Cancel old endpoint measurements before swapping the live adapter instances.
 	tunnel.ConfigureNodeMeasurements(rawCfg.Proxy, cfg.Proxies, cfg.Providers, rawCfg.ProxyProvider)
 	// like hub.Parse()
 	hub.ApplyConfig(cfg)
 
 	app.ApplySubtitlePattern(rawCfg.ClashForAndroid.UiSubtitlePattern)
+	publishPurposeReceipt(policy, fingerprints, cfg)
+	if !purposeOverlayInstalled(cfg, policy) {
+		publishNodeShares("", nil, nil)
+		return errPurposeReselect
+	}
+	publishNodeShares(path, rawCfg, cfg)
 
 	return nil
 }
 
 func LoadDefault() {
+	profileLoadLock.Lock()
+	defer profileLoadLock.Unlock()
 	cfg, err := config.Parse([]byte{})
 	if err != nil {
 		panic(err.Error())
@@ -74,4 +114,6 @@ func LoadDefault() {
 
 	tunnel.ConfigureNodeMeasurements(nil, nil, nil, nil)
 	hub.ApplyConfig(cfg)
+	publishPurposeReceipt(PurposeRoutePolicy{Routes: []PurposeRoute{}}, nil, nil)
+	publishNodeShares("", nil, nil)
 }

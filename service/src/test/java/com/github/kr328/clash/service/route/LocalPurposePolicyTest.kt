@@ -1,0 +1,75 @@
+package com.github.kr328.clash.service.route
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.UUID
+
+class LocalPurposePolicyTest {
+    private val id = UUID.randomUUID()
+    private val source = "a".repeat(64)
+    private val generation = "b".repeat(64)
+    private val updated = "c".repeat(64)
+    private val fingerprint = "d".repeat(64)
+
+    @Test fun defaultDoesNotChangeRawSubscriptionAndNewEditIsProfileBound() {
+        val empty = LocalPurposePolicy(id.toString()).validate(id)
+        assertTrue(empty.routes.isEmpty())
+        assertTrue(empty.validFor(source))
+        val selected = empty.edit("google", "Real selector", source, generation, fingerprint)
+        assertNotEquals(empty.revision, selected.revision)
+        assertTrue(selected.validFor(source))
+        assertFalse(selected.validFor(updated))
+        assertThrows(IllegalArgumentException::class.java) { selected.validate(UUID.randomUUID()) }
+    }
+
+    @Test fun sameSourceRefreshRetainsFingerprintsButSourceChangeCannotRebindSiblings() {
+        val initial = LocalPurposePolicy(id.toString())
+            .edit("ai", "AI group", source, generation, fingerprint)
+            .edit("google", "Google group", source, generation, fingerprint)
+        assertTrue(initial.validFor(source))
+        val sameSource = initial.edit("google", "Google group", source, updated, fingerprint)
+        assertTrue(sameSource.validFor(source)) // Native revalidates fingerprints per group.
+        val oneReconfirmed = initial.edit("google", "Google group", updated, updated, fingerprint)
+        assertFalse(oneReconfirmed.validFor(updated))
+        assertEquals(generation, oneReconfirmed.routes.single { it.purpose == "ai" }.generation)
+        val cleared = oneReconfirmed.edit("ai", "", updated, updated)
+        assertTrue(cleared.validFor(updated))
+        assertEquals(listOf("google"), cleared.routes.map { it.purpose })
+        val reset = cleared.edit("google", "", updated, updated)
+        assertTrue(reset.routes.isEmpty())
+        assertNotEquals("0", reset.revision) // A reset cannot resurrect a stale CAS request.
+    }
+
+    @Test fun allSixteenPurposeIdsCanBeSavedIndependently() {
+        var policy = LocalPurposePolicy(id.toString())
+        for (purpose in LocalPurposePolicy.purposes)
+            policy = policy.edit(purpose, "same static group", source, generation, fingerprint)
+        assertEquals(16, policy.validate(id).routes.size)
+        assertTrue(policy.validFor(source))
+        val cleared = policy.edit("deepseek", "", source, generation)
+        assertEquals(15, cleared.routes.size)
+        assertTrue(cleared.routes.any { it.purpose == "ai" })
+    }
+
+    @Test fun historicalUnverifiedRecordIsReadableButCannotActivate() {
+        val old = LocalPurposePolicy(id.toString(), UUID.randomUUID().toString(),
+            listOf(LocalPurposeBinding("google", "group", source, generation)))
+        assertEquals(old, old.validate(id))
+        assertFalse(old.validFor(source))
+        assertTrue(old.edit("google", "", source, generation).validFor(source))
+    }
+
+    @Test fun rejectsUnrecognizedPurposeAndRuleDelimiterAndConflictingRecords() {
+        val policy = LocalPurposePolicy(id.toString())
+        assertThrows(IllegalArgumentException::class.java) {
+            policy.edit("unknown", "group", source, generation, fingerprint)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            policy.edit("ai", "target,REJECT", source, generation, fingerprint)
+        }
+        val selected = policy.edit("ai", "group", source, generation, fingerprint)
+        assertThrows(IllegalArgumentException::class.java) {
+            selected.copy(routes = selected.routes + selected.routes).validate(id)
+        }
+    }
+}

@@ -18,4 +18,6 @@ dependencies {
     implementation(libs.androidx.fragment)
     implementation(libs.androidx.viewpager)
     implementation(libs.google.material)
+    // Local node-share QR writer only. No scanner, camera permission or network service.
+    implementation("com.google.zxing:core:3.5.3")
 }

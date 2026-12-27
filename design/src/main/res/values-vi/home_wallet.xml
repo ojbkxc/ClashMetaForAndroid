@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_wallet_unknown_short">Số dư —</string>
+    <string name="home_wallet_verified_description">Số dư ví xác nhận gần nhất: %1$s. Mở tài khoản.</string>
+    <string name="home_wallet_unknown_description">Chưa có số dư ví. Mở tài khoản.</string>
+</resources>

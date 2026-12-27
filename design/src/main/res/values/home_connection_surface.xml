@@ -3,7 +3,7 @@
     <string name="home_connection_heading">Connection</string>
     <string name="home_first_subscription">Get started</string>
     <string name="home_first_subscription_hint">Sign in for routes, or import a subscription.</string>
-    <string name="home_local_ready">Ready to connect</string>
+    <string name="home_local_ready">Tap to connect</string>
     <string name="home_service_on">Proxy service on</string>
     <string name="home_open_subscriptions_hint">Choose a subscription.</string>
     <string name="home_no_active_subscription">No subscription selected</string>

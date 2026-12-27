@@ -7,6 +7,8 @@ import java.util.Locale
 enum class RoutePurpose {
     Google, AI, Streaming, Social, Domestic, Other;
 
+    data class Directory(val sections: Map<RoutePurpose, List<Int>>, val missingFeatured: List<RoutePurpose>)
+
     companion object {
         private val decoration = Regex("^[\\s\\p{So}\\p{Sk}\\uFE0F\\u200D]+|[\\s\\p{So}\\p{Sk}\\uFE0F\\u200D]+$")
         private val spacing = Regex("[\\s_-]+")
@@ -19,6 +21,15 @@ enum class RoutePurpose {
             Social to setOf("social", "social media", "社交", "社交媒体", "社交媒體", "telegram", "whatsapp", "facebook", "instagram", "discord"),
             Domestic to setOf("domestic services", "cn services", "国内服务", "國內服務", "国内流量", "國內流量", "中国大陆", "中國大陸"),
         )
+
+        fun directory(groups: List<String>, selectable: Set<String>): Directory {
+            val classified = groups.indices.groupBy { of(groups[it], groups[it] in selectable) }
+            val sections = values().mapNotNull { purpose ->
+                classified[purpose]?.takeIf { it.isNotEmpty() }?.let { purpose to it }
+            }.toMap()
+            val missing = listOf(Google, AI, Streaming).filterNot { it in sections }
+            return Directory(sections, missing)
+        }
 
         fun of(name: String, selectable: Boolean): RoutePurpose {
             if (!selectable) return Other

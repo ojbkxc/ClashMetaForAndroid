@@ -17,4 +17,6 @@
     <string name="home_profile_config_label">プロファイル：%1$s</string>
     <string name="home_tap_connect">タップして接続</string>
     <string name="home_tap_disconnect">タップして切断</string>
+    <string name="home_purpose_recovery">用途別経路を復元</string>
+    <string name="home_purpose_recovered">購読の元のルールに戻しました。手動で再接続できます。</string>
 </resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_wallet_unknown_short">残高 —</string>
+    <string name="home_wallet_verified_description">確認済みのウォレット残高：%1$s。アカウントを開きます。</string>
+    <string name="home_wallet_unknown_description">ウォレット残高は不明です。アカウントを開きます。</string>
+</resources>

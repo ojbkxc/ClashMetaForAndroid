@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="node_actions_title">Node actions</string>
+    <string name="node_share_group_test">Test group via proxy</string>
+    <string name="node_share_action">Share node</string>
+    <string name="node_share_checking">Checking share availability…</string>
+    <string name="node_share_available">This local node can be exported.</string>
+    <string name="node_share_unavailable">Only authorized independent local nodes can be exported. URL subscriptions, dynamic providers and unsupported configurations cannot be shared. This node is not verified for export.</string>
+    <string name="node_share_generating">Generating locally…</string>
+    <string name="node_share_expired">The node changed or the confirmation expired. Long-press again.</string>
+    <string name="node_share_confirm_title">Confirm node sharing</string>
+    <string name="node_share_confirm_note">The generated link contains the node server and authentication credentials. A recipient may use the same plan and consume its allowance. Continue only if you have permission to share this node. Nothing is sent or copied automatically.</string>
+    <string name="node_share_generate">Generate locally</string>
+    <string name="node_share_title">Node link</string>
+    <string name="node_share_result_note">The link includes credentials. Choose an action; nothing is copied or sent automatically. Closing this dialog discards the local result.</string>
+    <string name="node_share_copy">Copy link</string>
+    <string name="node_share_qr">Show QR code</string>
+    <string name="node_share_system">System share</string>
+    <string name="node_share_copied">Link copied</string>
+    <string name="node_share_action_failed">Action unavailable</string>
+    <string name="node_share_qr_failed">Cannot encode the QR code. You can still copy the link.</string>
+    <string name="node_share_qr_description">Node share QR code containing authentication credentials</string>
+</resources>

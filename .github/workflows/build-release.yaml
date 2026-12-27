@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-v203:
-        description: 'Replace the current v2.0.3 (build 200013) only after verification'
+        description: 'Replace the current v2.0.3 (build 200014) only after verification'
         type: boolean
         default: false
 
@@ -85,8 +85,8 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200014 ]]
-            [[ "$(git rev-parse "refs/tags/$TAG")" == 967d1c4df80bf83f1095e5375d3b528f2bc7658d ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200015 ]]
+            [[ "$(git rev-parse "refs/tags/$TAG")" == bdcf14bebb8ec92618487b229a56da61ff976816 ]]
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
             [[ "$(printf '%s\n' "$name" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]
@@ -226,7 +226,7 @@ jobs:
           fi
 
           # This opt-in replacement is tied to the verified currently published release, tag and commit.
-          old=967d1c4df80bf83f1095e5375d3b528f2bc7658d
+          old=bdcf14bebb8ec92618487b229a56da61ff976816
           [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && "$TAG" == v2.0.3 ]]
           old_id=$(gh api "$repo/releases/tags/$TAG" --jq .id)
           [[ "$old_id" =~ ^[0-9]+$ ]]
@@ -243,9 +243,9 @@ jobs:
           gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --argjson id "$old_id" 'add | length == 1 and .[0].id == $id'
           gh api "$repo/releases/$old_id" > original.json
           jq -e '(.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-            (.body | contains("<!-- android-version-code: 200013 -->")) and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:e895ef3d7193745327a9a9eb9aab070f7d7e07b1c53fb8709e3b6cff7dd029d6") and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:0dfa9cf15ae30a32769c41b36b49c71cc29a27b94464430a7e6339ae04b168d9")' original.json
+            (.body | contains("<!-- android-version-code: 200014 -->")) and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:3e978b2b064d63c449ac4b1ff35cca30ea1203bc4cff79e6696bef838ad2551e") and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:dcbcc4dc298ac824b0bc69794e703d5b21b0a3eb57540749abcb627175206b9f")' original.json
           gh release download "$TAG" --dir original
           jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  original/" + .name' original.json | sha256sum -c -
           (cd original && sha256sum -c *.sha256)
@@ -253,7 +253,7 @@ jobs:
           cat >> notes.md <<'NOTES'
 
           ## 蓝星网络 v2.0.3
-          仅提供一个 ARM64 安装包，包名为 `com.lxseek.alpha`，内部版本号 200014。
+          仅提供一个 ARM64 安装包，包名为 `com.lxseek.alpha`，内部版本号 200015。
 
           - 全局 GPT 风格设计：顶部登录/真实账户邮箱和设置固定，首页提示精简；宽屏居中、小屏代理栏可滚动，统一深浅色和操作反馈。
           - 精简设置，固定使用 Android VPN/TUN，取消 TUN 开关，保留正常断开及系统授权；IPv6、协议栈及 Root 与热点代理保留高级入口。
@@ -288,7 +288,11 @@ jobs:
 
           - 首页电源圆圈直接连接或断开，隐藏重复长按钮；真实套餐/订阅名称直接作为卡片标题。修复运行中打开网络设置的提示布局初始化问题。
 
-          安装包与原正式版签名一致，可覆盖升级。200006–200013 支持同标签较高内部版本号检测；更早的同标签版本可能需手动下载覆盖。部分旧 WebView 可通过浏览器登录后手动导入 HTTPS 订阅。
+          - 首页 116dp 电源圆圈，未连接时直接提示“点击连接”，恢复独立钱包余额（真实余额未确认时不显示假零）。导入订阅改为圆角底部面板。
+          - 地区筛选前置，16 项用途本地补充规则独立选择和恢复；默认继承订阅，原规则优先，仅验证过的静态手选组可用，有限域名范围，不保证全部服务或 UDP。
+          - 支持经确认的本地独立静态 Hy2、VLESS、AnyTLS 节点链接复制、系统分享和本地二维码；只导出无损白名单节点，订阅和动态来源暂不支持。
+
+          安装包与原正式版签名一致，可覆盖升级。200006–200014 支持同标签较高内部版本号检测；更早的同标签版本可能需手动下载覆盖。部分旧 WebView 可通过浏览器登录后手动导入 HTTPS 订阅。
           NOTES
           # Upload a private draft first. The old release stays live until both hashes match.
           draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

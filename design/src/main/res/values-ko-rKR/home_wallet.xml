@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_wallet_unknown_short">잔액 —</string>
+    <string name="home_wallet_verified_description">최근 확인한 지갑 잔액: %1$s. 계정 열기.</string>
+    <string name="home_wallet_unknown_description">지갑 잔액을 확인할 수 없습니다. 계정 열기.</string>
+</resources>

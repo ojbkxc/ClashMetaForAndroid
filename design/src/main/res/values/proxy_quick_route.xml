@@ -3,8 +3,8 @@
     <string name="route_find_filter">Search and filter routes</string>
     <string name="route_active_label">Current route: %1$s</string>
     <string name="route_active_locate">Locate current route: %1$s</string>
-    <string name="route_choose_by_purpose">By purpose</string>
-    <string name="route_purpose_explanation">Open a group, then tap a route. Categories use existing manual group names; your mode and rules determine which services actually use them.</string>
+    <string name="route_choose_by_purpose">Choose a group</string>
+    <string name="route_purpose_explanation">Grouped by existing subscription group names. Actual routing follows the profile rules.</string>
     <string name="route_google">Google</string>
     <string name="route_ai">AI services</string>
     <string name="route_streaming">Streaming</string>
@@ -30,8 +30,15 @@
     <string name="route_social">Social services</string>
     <string name="route_domestic">Domestic services</string>
     <string name="route_group_button">Group · %1$s</string>
-    <string name="route_group_button_description">Current group: %1$s. Choose a group by purpose.</string>
+    <string name="route_group_button_description">Current group: %1$s. Choose another group.</string>
     <string name="route_rtt_pending">Not tested</string>
     <string name="route_rtt_failed">Test failed</string>
     <string name="route_rtt_unsupported">Unsupported</string>
+    <string name="route_region_all">All regions</string>
+    <string name="route_region_filter_option">Filter by region: %1$s</string>
+    <string name="route_region_no_matches">No names in this group match %1$s. Clear the filter or switch group.</string>
+    <string name="route_purpose_missing_featured">Not separately listed: %1$s</string>
+    <string name="route_purpose_no_groups">No groups are available in this profile.</string>
+    <string name="route_group_selection">Group choice: %1$s</string>
+    <string name="route_group_selection_locate">Locate the chosen member of this group: %1$s</string>
 </resources>

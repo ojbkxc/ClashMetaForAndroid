@@ -1,0 +1,384 @@
+package config
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
+	P "github.com/metacubex/mihomo/constant/provider"
+	R "github.com/metacubex/mihomo/rules/common"
+	RW "github.com/metacubex/mihomo/rules/wrapper"
+	MT "github.com/metacubex/mihomo/tunnel"
+)
+
+// Purpose routes are an independently supplied, local per-profile policy.
+// They are never written to a subscription, or merged into the ordinary
+// persisted/session override's replacement rule array.
+type PurposeRoute struct {
+	Purpose string `json:"purpose"`
+	Group string `json:"group"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+type PurposeRoutePolicy struct {
+	ProfileID string `json:"profileId"`
+	Revision string `json:"revision"`
+	Routes []PurposeRoute `json:"routes"`
+}
+
+type PurposeRouteReceipt struct {
+	PurposeRoutePolicy
+	Status string `json:"status"`
+	AvailableGroups []string `json:"availableGroups"`
+	GroupFingerprints map[string]string `json:"groupFingerprints"`
+}
+
+var errPurposeInvalid = errors.New("purpose_routes_invalid_policy")
+var errPurposeReselect = errors.New("purpose_routes_needs_reselect")
+var profileIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var fingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var revisionPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+type purposeDomain struct {
+	host string
+	suffix bool
+}
+
+// Explicitly finite, non-overlapping domain packs. Google is intentionally
+// exact-host rather than a broad google.com/googleapis.com suffix which would
+// also capture AI services. Shared CDN traffic and IP-only flows inherit
+// the subscription. These are not comprehensive destination classifiers.
+var purposeDomains = map[string][]purposeDomain{
+	"google": {
+		{"www.google.com", false}, {"google.com", false}, {"accounts.google.com", false},
+		{"mail.google.com", false}, {"maps.google.com", false}, {"www.google.co.jp", false},
+		{"www.google.com.hk", false}, {"play.google.com", false}, {"drive.google.com", false},
+	},
+	"ai": {
+		{"openai.com", true}, {"chatgpt.com", true}, {"oaistatic.com", true}, {"oaiusercontent.com", true},
+		{"anthropic.com", true}, {"claude.ai", true},
+		{"gemini.google.com", false}, {"aistudio.google.com", false}, {"generativelanguage.googleapis.com", false},
+	},
+	"streaming": {
+		{"youtube.com", true}, {"youtu.be", true}, {"youtube-nocookie.com", true},
+		{"googlevideo.com", true}, {"ytimg.com", true}, {"netflix.com", true},
+		{"nflxvideo.net", true}, {"nflximg.net", true}, {"nflxext.com", true}, {"nflxso.net", true},
+		{"disneyplus.com", true},
+	},
+	"bilibili": {{"bilibili.com", true}},
+	"douyin": {{"douyin.com", true}},
+	"baidu": {{"baidu.com", true}},
+	"tencent_video": {{"v.qq.com", true}, {"video.qq.com", true}},
+	"tencent_social": {{"weixin.qq.com", true}, {"wx.qq.com", true}, {"im.qq.com", true}, {"qzone.qq.com", true}},
+	"hongguo": {{"hongguoduanju.com", true}},
+	"deepseek": {{"deepseek.com", true}},
+	"alibaba": {{"taobao.com", true}, {"tmall.com", true}, {"1688.com", true}, {"alibaba.com", true}},
+	"iqiyi": {{"iqiyi.com", true}, {"pps.tv", true}, {"ppstream.com", true}},
+	"youku": {{"youku.com", true}},
+	"migu": {{"miguvideo.com", true}},
+	"netease": {{"music.163.com", true}},
+	"xiaohongshu": {{"xiaohongshu.com", true}},
+}
+
+var purposeOrder = []string{"google", "ai", "streaming", "bilibili", "douyin", "baidu", "tencent_video",
+	"tencent_social", "hongguo", "deepseek", "alibaba", "iqiyi", "youku", "migu", "netease", "xiaohongshu"}
+
+func decodePurposePolicy(path, content string) (PurposeRoutePolicy, error) {
+	var policy PurposeRoutePolicy
+	if len(content) == 0 || len(content) > 16*1024 {
+		return policy, errPurposeInvalid
+	}
+	dec := json.NewDecoder(strings.NewReader(content))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&policy); err != nil || !profileIDPattern.MatchString(policy.ProfileID) ||
+		policy.ProfileID != filepath.Base(filepath.Clean(path)) || !revisionPattern.MatchString(policy.Revision) ||
+		policy.Routes == nil || len(policy.Routes) > len(purposeOrder) {
+		return PurposeRoutePolicy{}, errPurposeInvalid
+	}
+	var rest any
+	if dec.Decode(&rest) != io.EOF {
+		return PurposeRoutePolicy{}, errPurposeInvalid
+	}
+	seen := make(map[string]bool)
+	for _, route := range policy.Routes {
+		if _, ok := purposeDomains[route.Purpose]; !ok || seen[route.Purpose] ||
+			strings.TrimSpace(route.Group) == "" || len(route.Group) > 512 || strings.ContainsAny(route.Group, "\x00\r\n") ||
+			!fingerprintPattern.MatchString(route.Fingerprint) {
+			return PurposeRoutePolicy{}, errPurposeInvalid
+		}
+		seen[route.Purpose] = true
+	}
+	return policy, nil
+}
+
+// v1 accepts only explicitly configured manual selectors with nonlocal static
+// leaf members. Remote provider initialization and nested groups can change to
+// a local fallback after configuration parsing; we deliberately refuse those
+// instead of promising a route that might silently become DIRECT.
+func eligiblePurposeGroup(cfg *config.Config, name string) bool {
+	if cfg == nil || name == "GLOBAL" {
+		return false
+	}
+	p := cfg.Proxies[name]
+	if p == nil || p.Type() != C.Selector || p.Name() != name {
+		return false
+	}
+	group, ok := p.Adapter().(outboundgroup.ProxyGroup)
+	if !ok || group.Hidden() || group.Name() != name {
+		return false
+	}
+	providers := group.Providers()
+	if len(providers) != 1 {
+		return false
+	}
+	pd := providers[0]
+	if pd == nil || pd.VehicleType() != P.Compatible || pd.Name() != name || cfg.Providers[name] != pd {
+		return false
+	}
+	declared := make(map[C.Proxy]bool)
+	for _, member := range pd.Proxies() {
+		if member == nil || cfg.Proxies[member.Name()] != member {
+			return false
+		}
+		switch member.Type() {
+		case C.Shadowsocks, C.ShadowsocksR, C.Snell, C.Socks5, C.Http, C.Vmess, C.Vless,
+			C.Trojan, C.Hysteria, C.Hysteria2, C.WireGuard, C.Tuic, C.Ssh, C.Mieru, C.AnyTLS,
+			C.Sudoku, C.Masque, C.TrustTunnel, C.Naive, C.ShadowQuic, C.OpenVPN:
+		default:
+			return false
+		}
+		declared[member] = true
+	}
+	members := group.Proxies()
+	if len(declared) == 0 || len(members) == 0 {
+		return false
+	}
+	matched := 0
+	current := group.Now()
+	seenNames := make(map[string]bool)
+	for _, member := range members {
+		if member == nil || !declared[member] || seenNames[member.Name()] {
+			return false
+		}
+		seenNames[member.Name()] = true
+		if member.Name() == current {
+			matched++
+		}
+	}
+	return matched == 1
+}
+
+// The external controller may replace live rules outside this load transaction.
+// v1 refuses to promise an independently applied overlay in that configuration.
+func purposeControllerCompatible(cfg *config.Config) bool {
+	if cfg.Controller == nil {
+		return true
+	}
+	c := cfg.Controller
+	return c.ExternalController == "" && c.ExternalControllerTLS == "" &&
+		c.ExternalControllerUnix == "" && c.ExternalControllerPipe == ""
+}
+
+// Fingerprint exact effective static member definitions and the selector
+// declaration. Canonical JSON sorts map keys; member order in the actual
+// selector is included. Only the digest leaves native memory via private IPC,
+// never raw subscriptions, proxy credentials or endpoint addresses.
+func purposeGroupFingerprints(raw *config.RawConfig, cfg *config.Config) map[string]string {
+	result := make(map[string]string)
+	if raw == nil || !purposeControllerCompatible(cfg) {
+		return result
+	}
+	rawGroups := make(map[string]map[string]any)
+	for _, mapping := range raw.ProxyGroup {
+		if name, ok := mapping["name"].(string); ok {
+			rawGroups[name] = mapping
+		}
+	}
+	rawMembers := make(map[string]map[string]any)
+	for _, mapping := range raw.Proxy {
+		if name, ok := mapping["name"].(string); ok {
+			rawMembers[name] = mapping
+		}
+	}
+	for name, declaration := range rawGroups {
+		if !eligiblePurposeGroup(cfg, name) {
+			continue
+		}
+		group := cfg.Proxies[name].Adapter().(outboundgroup.ProxyGroup)
+		declared := group.Providers()[0].Proxies()
+		members := make([]map[string]any, 0, len(declared))
+		complete := true
+		for _, member := range declared {
+			mapping := rawMembers[member.Name()]
+			if mapping == nil {
+				complete = false
+				break
+			}
+			members = append(members, mapping)
+		}
+		if !complete {
+			continue
+		}
+		order := make([]string, 0, len(group.Proxies()))
+		for _, member := range group.Proxies() {
+			order = append(order, member.Name())
+		}
+		identity := struct {
+			Version int `json:"version"`
+			Group map[string]any `json:"group"`
+			Members []map[string]any `json:"members"`
+			Order []string `json:"order"`
+		}{1, declaration, members, order}
+		content, err := json.Marshal(identity)
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(content)
+		result[name] = hex.EncodeToString(sum[:])
+	}
+	return result
+}
+
+func availablePurposeGroups(fingerprints map[string]string) []string {
+	names := make([]string, 0, len(fingerprints))
+	for name := range fingerprints {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Build a fresh rule slice. Earlier authored rules, including REJECT/DIRECT,
+// retain their original ordering, object identity, and first-match semantics.
+// Explicit local rules only supplement a profile's first terminal MATCH (or
+// the end when none exists). No subscriptions, DNS or proxy groups are edited.
+func buildPurposeOverlay(cfg *config.Config, policy PurposeRoutePolicy, fingerprints map[string]string) ([]C.Rule, error) {
+	if len(policy.Routes) == 0 {
+		return cfg.Rules, nil
+	}
+	if !purposeControllerCompatible(cfg) {
+		return nil, errPurposeReselect
+	}
+	targets := make(map[string]string, len(policy.Routes))
+	for _, route := range policy.Routes {
+		if _, exists := targets[route.Purpose]; exists || len(purposeDomains[route.Purpose]) == 0 {
+			return nil, errPurposeInvalid
+		}
+		if !eligiblePurposeGroup(cfg, route.Group) || !fingerprintPattern.MatchString(route.Fingerprint) ||
+			fingerprints[route.Group] != route.Fingerprint {
+			return nil, errPurposeReselect
+		}
+		targets[route.Purpose] = route.Group
+	}
+	var additions []C.Rule
+	for _, name := range purposeOrder {
+		target, selected := targets[name]
+		if !selected {
+			continue
+		}
+		for _, domain := range purposeDomains[name] {
+			var rule C.Rule
+			if domain.suffix {
+				rule = R.NewDomainSuffix(domain.host, target)
+			} else {
+				rule = R.NewDomain(domain.host, target)
+			}
+			additions = append(additions, RW.NewRuleWrapper(rule))
+		}
+	}
+	firstMatch := len(cfg.Rules)
+	for i, rule := range cfg.Rules {
+		if rule.RuleType() == C.MATCH {
+			firstMatch = i
+			break
+		}
+	}
+	merged := make([]C.Rule, 0, len(cfg.Rules)+len(additions))
+	merged = append(merged, cfg.Rules[:firstMatch]...)
+	merged = append(merged, additions...)
+	merged = append(merged, cfg.Rules[firstMatch:]...)
+	return merged, nil
+}
+
+// Verify the exact installed core objects rather than simply echoing the
+// request. A stale profile or superseded runtime must not be reported applied.
+func purposeOverlayInstalled(cfg *config.Config, policy PurposeRoutePolicy) bool {
+	if len(policy.Routes) == 0 {
+		return true
+	}
+	actual := MT.Rules()
+	if len(actual) != len(cfg.Rules) {
+		return false
+	}
+	for i, rule := range cfg.Rules {
+		if actual[i] != rule {
+			return false
+		}
+	}
+	proxies := MT.Proxies()
+	for _, route := range policy.Routes {
+		if proxies[route.Group] != cfg.Proxies[route.Group] || !eligiblePurposeGroup(cfg, route.Group) {
+			return false
+		}
+	}
+	return true
+}
+
+var purposeReceiptLock sync.RWMutex
+var currentPurposeConfig *config.Config
+var currentPurposeReceipt = PurposeRouteReceipt{
+	PurposeRoutePolicy: PurposeRoutePolicy{Routes: []PurposeRoute{}},
+	Status: "follow_subscription",
+	AvailableGroups: []string{},
+	GroupFingerprints: map[string]string{},
+}
+
+func publishPurposeReceipt(policy PurposeRoutePolicy, fingerprints map[string]string, cfg *config.Config) {
+	if policy.Routes == nil {
+		policy.Routes = []PurposeRoute{}
+	}
+	if fingerprints == nil {
+		fingerprints = map[string]string{}
+	}
+	groups := availablePurposeGroups(fingerprints)
+	status := "follow_subscription"
+	if len(policy.Routes) > 0 {
+		status = "applied"
+	}
+	purposeReceiptLock.Lock()
+	defer purposeReceiptLock.Unlock()
+	currentPurposeConfig = nil
+	if len(policy.Routes) > 0 {
+		currentPurposeConfig = &config.Config{Rules: cfg.Rules, Proxies: cfg.Proxies, Providers: cfg.Providers}
+	}
+	currentPurposeReceipt = PurposeRouteReceipt{PurposeRoutePolicy: policy, Status: status, AvailableGroups: groups, GroupFingerprints: fingerprints}
+}
+
+func QueryPurposeRoutes() string {
+	profileLoadLock.Lock()
+	defer profileLoadLock.Unlock()
+	purposeReceiptLock.RLock()
+	defer purposeReceiptLock.RUnlock()
+	receipt := currentPurposeReceipt
+	if receipt.Status == "applied" {
+		if currentPurposeConfig == nil || !purposeOverlayInstalled(currentPurposeConfig, receipt.PurposeRoutePolicy) {
+			receipt.Status = "invalid"
+			receipt.AvailableGroups = []string{}
+			receipt.GroupFingerprints = map[string]string{}
+		} else if MT.Mode() != MT.Rule {
+			receipt.Status = "inactive"
+		}
+	}
+	content, _ := json.Marshal(receipt)
+	return string(content)
+}

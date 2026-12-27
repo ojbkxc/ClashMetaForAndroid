@@ -42,6 +42,10 @@ object Bridge {
     )
 
     external fun nativeLoad(completable: CompletableDeferred<Unit>, path: String)
+    external fun nativeLoadPurposeRoutes(completable: CompletableDeferred<Unit>, path: String, policy: String)
+    external fun nativeQueryPurposeRoutes(): String
+    external fun nativeQueryNodeShare(path: String, group: String, id: String): String
+    external fun nativeExportNodeShare(path: String, group: String, id: String, ticket: String): String
     external fun nativeQueryProviders(): String
     external fun nativeUpdateProvider(
         completable: CompletableDeferred<Unit>,

@@ -3,8 +3,8 @@
     <string name="route_find_filter">搜尋及篩選節點</string>
     <string name="route_active_label">目前節點：%1$s</string>
     <string name="route_active_locate">定位目前節點：%1$s</string>
-    <string name="route_choose_by_purpose">按用途選線</string>
-    <string name="route_purpose_explanation">用途按現有手選群組名稱整理。先開啟群組，再點選節點；哪些服務會走這條線，取決於目前的模式和分流規則。</string>
+    <string name="route_choose_by_purpose">按用途選群組</string>
+    <string name="route_purpose_explanation">按訂閱現有群組名稱整理，實際分流由設定規則決定。</string>
     <string name="route_google">Google</string>
     <string name="route_ai">AI 服務</string>
     <string name="route_streaming">串流媒體</string>
@@ -30,8 +30,15 @@
     <string name="route_social">社交服務</string>
     <string name="route_domestic">國內服務</string>
     <string name="route_group_button">群組 · %1$s</string>
-    <string name="route_group_button_description">目前群組：%1$s。按用途選線。</string>
+    <string name="route_group_button_description">目前群組：%1$s。選擇其他群組。</string>
     <string name="route_rtt_pending">待測</string>
     <string name="route_rtt_failed">測量失敗</string>
     <string name="route_rtt_unsupported">不支援直測</string>
+    <string name="route_region_all">全部地區</string>
+    <string name="route_region_filter_option">篩選地區：%1$s</string>
+    <string name="route_region_no_matches">本組沒有名稱符合 %1$s 的節點。清除篩選或切換群組。</string>
+    <string name="route_purpose_missing_featured">訂閱未單列：%1$s</string>
+    <string name="route_purpose_no_groups">目前訂閱暫無可用群組。</string>
+    <string name="route_group_selection">本組已選：%1$s</string>
+    <string name="route_group_selection_locate">定位本組選中的成員：%1$s</string>
 </resources>

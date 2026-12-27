@@ -8,6 +8,8 @@ import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.service.ensureBundledGeo
 import com.github.kr328.clash.service.StatusProvider
+import com.github.kr328.clash.service.ProfileProcessor
+import com.github.kr328.clash.service.route.LocalPurposeRoutes
 import com.github.kr328.clash.service.data.ImportedDao
 import com.github.kr328.clash.service.data.SelectionDao
 import com.github.kr328.clash.service.store.ServiceStore
@@ -32,6 +34,7 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
         }
 
         var loaded: UUID? = null
+        LocalPurposeRoutes.invalidate()
 
         reload.trySend(Unit)
 
@@ -59,11 +62,19 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
 
                 loaded = current
 
-                val active = ImportedDao().queryByUUID(current)
-                    ?: throw NullPointerException("No profile selected")
-
-                service.ensureBundledGeo()
-                Clash.load(service.importedDir.resolve(active.uuid.toString())).await()
+                val active = ProfileProcessor.edit {
+                    val requested = store.activeProfile
+                    if (requested != current) return@edit null
+                    val profile = ImportedDao().queryByUUID(current)
+                        ?: throw NullPointerException("No profile selected")
+                    service.ensureBundledGeo()
+                    LocalPurposeRoutes.load(service, profile)
+                    profile
+                }
+                if (active == null || store.activeProfile != current) {
+                    reload.trySend(Unit)
+                    continue
+                }
 
                 val remove = SelectionDao().querySelections(active.uuid)
                     .filterNot { Clash.patchSelector(it.proxy, it.selected) }
@@ -83,6 +94,7 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
+                LocalPurposeRoutes.invalidate()
                 D.record(D.Source.PROFILE, D.Event.PROFILE_FAILED, D.Level.ERROR)
                 return enqueueEvent(LoadException(e.message ?: "Unknown"))
             }

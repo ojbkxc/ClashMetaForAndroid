@@ -264,6 +264,8 @@ class V2BoardSync(private val context: Context) {
             try {
                 val auth = identity.auth
                 if (auth.isBlank()) return@withContext Result.failure(Exception("Not logged in"))
+                val balanceRequest = session.beginBalanceRefresh(identity)
+                    ?: return@withContext Result.failure(IllegalStateException("Account changed"))
 
                 val cleanAuth = auth.trim().removeSurrounding("\"").removeSurrounding("'")
                 val (_, result) = sessionGet("/api/v1/user/info", identity, cleanAuth)
@@ -274,13 +276,13 @@ class V2BoardSync(private val context: Context) {
                         currentCoroutineContext().ensureActive()
                         val amount = PanelResponseKind.balance(data.opt("balance"))
                             ?: return@withContext Result.failure(IllegalStateException("panel:invalid"))
-                        if (!session.updateBalance(identity, amount)) {
+                        if (!session.updateBalance(identity, balanceRequest, amount, data.opt("email") as? String)) {
                             return@withContext Result.failure(IllegalStateException("Account changed"))
                         }
                     } else return@withContext Result.failure(IllegalStateException("panel:invalid"))
                     Result.success(Unit)
                 } else {
-                    Result.failure(Exception("HTTP $code"))
+                    Result.failure(Exception("subscription:http:$code"))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_entry">Purpose rules</string>
+    <string name="local_purpose_title">Local purpose rules</string>
+    <string name="local_purpose_explanation">Rule mode only. Supplements a limited set of known official service domains immediately before the subscription default MATCH. Existing subscription rules win; unlisted domains and shared CDNs still follow the subscription. Only verified manual groups are offered; not all service or UDP traffic is covered.</string>
+    <string name="local_purpose_follow">Follow subscription</string>
+    <string name="local_purpose_configured">Configured group: %1$s</string>
+    <string name="local_purpose_target_invalid">Configured group unavailable: %1$s</string>
+    <string name="local_purpose_refresh">Refresh status</string>
+    <string name="local_purpose_confirm_title">Confirm purpose rule</string>
+    <string name="local_purpose_confirm">Save %1$s → %2$s? Only this purpose changes. Existing subscription rules remain first; choosing Follow subscription removes this local supplement.</string>
+    <string name="local_purpose_saving">Saving and verifying…</string>
+    <string name="local_purpose_status_unavailable">No active profile or core receipt.</string>
+    <string name="local_purpose_status_pending">Saved; waiting for core verification.</string>
+    <string name="local_purpose_status_applied">Local supplement loaded. Subscription rules still take precedence.</string>
+    <string name="local_purpose_status_inactive">Inactive outside rule mode.</string>
+    <string name="local_purpose_status_invalid">Profile or group changed; reselect or restore the subscription.</string>
+    <string name="local_purpose_status_follow">No local purpose supplements configured.</string>
+    <string name="local_purpose_status_conflict">Profile or settings changed; refresh before editing.</string>
+    <string name="local_purpose_status_failed">Could not verify the result. Refresh before editing.</string>
+    <string name="local_purpose_section_domestic">Domestic services</string>
+    <string name="local_purpose_section_overseas">Overseas services</string>
+    <string name="local_purpose_section_count">%1$d configured · %2$d services</string>
+    <string name="local_purpose_section_expanded">Expanded</string>
+    <string name="local_purpose_section_collapsed">Collapsed</string>
+    <string name="local_purpose_search">Search services</string>
+    <string name="local_purpose_search_empty">No matching services.</string>
+    <string name="local_purpose_service_ai">Overseas AI</string>
+    <string name="local_purpose_service_streaming">Overseas streaming</string>
+    <string name="local_purpose_service_bilibili">Bilibili</string>
+    <string name="local_purpose_service_douyin">Douyin</string>
+    <string name="local_purpose_service_baidu">Baidu</string>
+    <string name="local_purpose_service_tencent_video">Tencent Video</string>
+    <string name="local_purpose_service_tencent_social">WeChat / QQ social</string>
+    <string name="local_purpose_service_hongguo">Hongguo Short Drama</string>
+    <string name="local_purpose_service_deepseek">DeepSeek</string>
+    <string name="local_purpose_service_alibaba">Alibaba commerce</string>
+    <string name="local_purpose_service_iqiyi">iQIYI</string>
+    <string name="local_purpose_service_youku">Youku</string>
+    <string name="local_purpose_service_migu">Migu Video</string>
+    <string name="local_purpose_service_netease">NetEase Cloud Music</string>
+    <string name="local_purpose_service_xiaohongshu">Xiaohongshu</string>
+    <string name="local_purpose_recovery_title">Restore subscription rules</string>
+    <string name="local_purpose_recovery_explanation">Remove local purpose supplements one by one without starting the VPN. After restoring, reconnect manually.</string>
+    <string name="local_purpose_recovery_cleared">Local purpose supplements removed. You can reconnect manually.</string>
+</resources>

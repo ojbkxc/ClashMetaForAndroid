@@ -17,4 +17,6 @@
     <string name="home_profile_config_label">配置：%1$s</string>
     <string name="home_tap_connect">点击连接</string>
     <string name="home_tap_disconnect">点击断开</string>
+    <string name="home_purpose_recovery">用途路线恢复</string>
+    <string name="home_purpose_recovered">已恢复订阅原规则，可手动重新连接。</string>
 </resources>

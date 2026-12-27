@@ -236,6 +236,7 @@ object ProfileProcessor {
 
                 pending.deleteRecursively()
                 imported.deleteRecursively()
+                com.github.kr328.clash.service.route.LocalPurposeRoutes.delete(context, uuid)
 
                 context.sendProfileChanged(uuid)
                 D.record(D.Source.PROFILE, D.Event.PROFILE_DELETE)

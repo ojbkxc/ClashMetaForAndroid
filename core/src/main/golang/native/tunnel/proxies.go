@@ -32,6 +32,7 @@ type Proxy struct {
 	RouteFreshForMs int64 `json:"routeFreshForMs,omitempty"`
 	NodeDelay      int    `json:"nodeDelay"`
 	NodeTestID     string `json:"nodeTestId,omitempty"`
+	NodeShareID    string `json:"nodeShareId,omitempty"`
 	NodeTestState  string `json:"nodeTestState,omitempty"`
 	NodeFreshForMs int64  `json:"nodeFreshForMs,omitempty"`
 	NodeDelayKind  string `json:"nodeDelayKind,omitempty"`
@@ -408,7 +409,15 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 		if state == "pending" || state == "measured" || state == "failed" {
 			id = nodeID(p)
 		}
+		shareID := ""
+		if !isGroup && p.ProxyInfo().ProviderName == "" {
+			switch p.Type() {
+			case C.Hysteria2, C.AnyTLS, C.Vless:
+				shareID = nodeID(p)
+			}
+		}
 		result = append(result, &Proxy{
+			NodeShareID: shareID,
 			Name:          name,
 			Title:         strings.TrimSpace(title),
 			Subtitle:      strings.TrimSpace(subtitle),

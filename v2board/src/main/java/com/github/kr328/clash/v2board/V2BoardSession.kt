@@ -4,7 +4,7 @@ import android.content.Context
 import com.github.kr328.clash.common.store.Store
 import com.github.kr328.clash.common.store.asStoreProvider
 
-data class SessionIdentity(val auth: String, val origin: String, val apiOrigin: String = origin) {
+data class SessionIdentity(val auth: String, val origin: String, val apiOrigin: String = origin, val revision: Long = 0) {
     override fun toString(): String = "SessionIdentity(redacted)"
 }
 
@@ -13,14 +13,16 @@ class V2BoardSession(context: Context) {
     private val store = Store(preferences.asStoreProvider())
     private val credentialStore = SecureCredentialStore(preferences)
     @Volatile private var credentials = credentialStore.load()
+    private var sessionRevision = 0L
+    private val verifiedBalance = VerifiedBalance()
 
     val authData: String get() = credentials.auth
     val userToken: String get() = credentials.token
     val authOrigin: String get() = credentials.origin
-    fun identity(): SessionIdentity = credentials.let { SessionIdentity(it.auth, it.origin, it.apiOrigin) }
+    @Synchronized fun identity(): SessionIdentity = credentials.let { SessionIdentity(it.auth, it.origin, it.apiOrigin, sessionRevision) }
     private fun configured(origin: String): Boolean = origin.isNotBlank() &&
         (origin == ConfigManager.getServerUrl() || origin in ConfigManager.getDomains())
-    fun isCurrent(identity: SessionIdentity): Boolean = identity.auth.isNotBlank() && configured(identity.origin) && PanelEndpoints.isBound(identity.origin, identity.apiOrigin) && this.identity() == identity
+    @Synchronized fun isCurrent(identity: SessionIdentity): Boolean = identity.auth.isNotBlank() && configured(identity.origin) && PanelEndpoints.isBound(identity.origin, identity.apiOrigin) && this.identity() == identity
 
     var email: String by store.string(
         key = "email",
@@ -42,10 +44,9 @@ class V2BoardSession(context: Context) {
         defaultValue = 0L,
     )
 
-    var balance: Int by store.int(
-        key = "balance",
-        defaultValue = 0,
-    )
+    /** Null means no verified amount for this account/session in this process. */
+    val balance: Int?
+        @Synchronized get() = verifiedBalance.current()
 
     var hasEverLoggedIn: Boolean by store.boolean(
         key = "has_ever_logged_in",
@@ -116,7 +117,10 @@ class V2BoardSession(context: Context) {
     fun save(authData: String, userToken: String, email: String, origin: String, apiOrigin: String) {
         val candidate = SessionCredentials(authData, userToken, origin, apiOrigin)
         if (!candidate.valid || !configured(candidate.origin)) return
-        if (credentials != candidate) resetAccount()
+        // Even a newly verified login that returns the same token is a new
+        // session for in-flight requests and account metadata.
+        sessionRevision++
+        resetAccount()
         credentials = candidate
         credentialStore.save(candidate)
         if (email.isNotBlank()) selectAccount(email)
@@ -141,10 +145,22 @@ class V2BoardSession(context: Context) {
     }
 
     @Synchronized
-    fun updateBalance(identity: SessionIdentity, amount: Int): Boolean {
+    internal fun beginBalanceRefresh(identity: SessionIdentity): VerifiedBalance.Ticket? {
+        if (!isCurrent(identity)) return null
+        return verifiedBalance.begin()
+    }
+
+    @Synchronized
+    internal fun updateBalance(identity: SessionIdentity, request: VerifiedBalance.Ticket, amount: Int, responseEmail: String?): Boolean {
         if (!isCurrent(identity)) return false
-        balance = amount
-        return true
+        // A user/info response for an explicitly different account cannot amend
+        // this wallet, even if the same credential happened to be returned.
+        if (!responseEmail.isNullOrBlank() && email.isNotBlank() &&
+            !email.equals(responseEmail.trim(), ignoreCase = true)) {
+            verifiedBalance.invalidate(request)
+            return false
+        }
+        return verifiedBalance.accept(request, amount)
     }
 
     private fun resetAccount() {
@@ -152,12 +168,14 @@ class V2BoardSession(context: Context) {
         planName = ""
         resetDay = 0
         expiredAt = 0L
-        balance = 0
+        verifiedBalance.clear()
+        preferences.edit().remove("balance").apply()
         v2boardProfileUuid = ""
     }
 
     @Synchronized
     fun clear() {
+        sessionRevision++
         credentials = SessionCredentials()
         credentialStore.save(credentials)
         // Keep the account-specific mappings, never the previous active identity.

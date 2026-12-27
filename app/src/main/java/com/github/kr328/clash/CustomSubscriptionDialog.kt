@@ -2,6 +2,17 @@ package com.github.kr328.clash
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.ImageButton
+import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.widget.addTextChangedListener
+import androidx.core.widget.NestedScrollView
+import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
 import android.text.InputType
 import android.widget.LinearLayout
 import android.view.View
@@ -60,33 +71,44 @@ object CustomSubscriptionDialog {
         val padTop = (12 * density).toInt()
         val gap = (10 * density).toInt()
         val urlInput = TextInputEditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            maxLines = 3
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            setHorizontallyScrolling(false)
+            minLines = 2
+            maxLines = 4
+            isSaveEnabled = false
+            background = null
         }
         val urlLayout = TextInputLayout(
             activity,
             null,
             com.google.android.material.R.attr.textInputOutlinedStyle
         ).apply {
-            val radius = 16f * density
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            val radius = 18f * density
             setBoxCornerRadii(radius, radius, radius, radius)
             boxBackgroundColor = activity.resolveThemedColor(DesignR.attr.colorSubtlePill)
             boxStrokeColor = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
             hint = activity.getString(DesignR.string.profile_ui_import_hint)
-            isErrorEnabled = true
             addView(urlInput)
         }
 
+        urlInput.addTextChangedListener { urlLayout.error = null }
         val nameInput = TextInputEditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_TEXT
-            maxLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            setSingleLine(true)
+            isSaveEnabled = false
+            background = null
         }
         val nameLayout = TextInputLayout(
             activity,
             null,
             com.google.android.material.R.attr.textInputOutlinedStyle
         ).apply {
-            val radius = 16f * density
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            val radius = 18f * density
             setBoxCornerRadii(radius, radius, radius, radius)
             boxBackgroundColor = activity.resolveThemedColor(DesignR.attr.colorSubtlePill)
             boxStrokeColor = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
@@ -151,26 +173,77 @@ object CustomSubscriptionDialog {
         }
         val importButton = activity.layoutInflater.inflate(DesignR.layout.profile_ui_import_button, null) as MaterialButton
         val alternate = textButton().apply { setText(DesignR.string.custom_subscription_more) }
-        val cancel = textButton().apply { setText(DesignR.string.btn_cancel) }
+        val primary = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
+        fun dp(value: Int) = (value * density).toInt()
+        val cancel = ImageButton(activity).apply {
+            setImageResource(DesignR.drawable.ic_baseline_close)
+            imageTintList = ColorStateList.valueOf(primary)
+            contentDescription = activity.getString(DesignR.string.close)
+            isFocusable = true
+            val ripple = android.util.TypedValue()
+            if (activity.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true))
+                setBackgroundResource(ripple.resourceId)
+            else background = null
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(activity).apply {
+                setText(DesignR.string.custom_subscription_title)
+                textSize = 22f
+                setTextColor(primary)
+                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+                ViewCompat.setAccessibilityHeading(this, true)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(cancel, LinearLayout.LayoutParams(dp(48), dp(48)))
+        }
+        // Keep paste beside the field when it fits, but stack it on a narrow window.
+        val fields = object : LinearLayout(activity) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val width = MeasureSpec.getSize(widthMeasureSpec)
+                paste.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST),
+                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                val stacked = SubscriptionSheetLayout.stackPaste(width / density,
+                    paste.measuredWidth / density, resources.configuration.fontScale)
+                val direction = if (stacked) VERTICAL else HORIZONTAL
+                if (orientation != direction) orientation = direction
+                (urlLayout.layoutParams as LinearLayout.LayoutParams).apply {
+                    width = if (stacked) LinearLayout.LayoutParams.MATCH_PARENT else 0
+                    weight = if (stacked) 0f else 1f
+                }
+                (paste.layoutParams as LinearLayout.LayoutParams).apply {
+                    gravity = if (stacked) Gravity.END else Gravity.CENTER_VERTICAL
+                    marginStart = if (stacked) 0 else dp(6)
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(urlLayout, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(paste, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padH, padTop, padH, padTop)
-            addView(urlLayout)
-            addView(paste)
+            isFocusableInTouchMode = true
+            addView(header)
+            addView(fields)
             addView(more)
             addView(extra)
             addView(importButton, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = gap })
             addView(alternate)
-            addView(cancel)
         }
 
-        val scroll = android.widget.ScrollView(activity).apply { addView(container) }
-        val dialog = MaterialAlertDialogBuilder(activity)
-            .setTitle(DesignR.string.custom_subscription_title)
-            .setView(scroll)
-            .create()
+        val scroll = NestedScrollView(activity).apply { addView(container) }
+        val dialog = AppBottomSheetDialog(activity).apply {
+            setContentView(scroll)
+            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        }
 
         alternate.setOnClickListener {
             dialog.dismiss()
@@ -178,12 +251,13 @@ object CustomSubscriptionDialog {
         }
         cancel.setOnClickListener { dialog.dismiss() }
 
-        // Keep the draft visible on recoverable failure, and block another submission
-        // until the real import result arrives. No credentials are persisted by the UI.
+        // Keep input visible on recoverable failure; the sheet cannot dismiss/swipe
+        // during the import and the primary action is disabled until a result arrives.
         val controls = listOf<View>(urlInput, nameInput, paste, interval, more, importButton, alternate, cancel)
         fun setImporting(importing: Boolean) {
             dialog.setCancelable(!importing)
             dialog.setCanceledOnTouchOutside(!importing)
+            dialog.behavior.isDraggable = !importing
             controls.forEach { it.isEnabled = !importing }
             importButton.setText(if (importing) DesignR.string.custom_subscription_importing else DesignR.string.custom_subscription_import)
         }
@@ -232,6 +306,13 @@ object CustomSubscriptionDialog {
             )
         }
 
+        urlInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                if (importButton.isEnabled) importButton.performClick()
+                true
+            } else false
+        }
+        container.requestFocus()
         dialog.setOnDismissListener { openDialogs.remove(activity) }
         openDialogs[activity] = Unit
         try {
@@ -306,7 +387,10 @@ object CustomSubscriptionDialog {
     private fun readClipboardUrl(context: Context): String? {
         return try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val text = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+            val item = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+            // A copied HTTPS URI can be used verbatim, but never dereference arbitrary
+            // clipboard URIs via coerceToText/contentResolver.
+            val text = (item?.text?.toString() ?: item?.uri?.toString())?.trim()
             if (!text.isNullOrBlank() && isValidSubscriptionUrl(text)) {
                 text
             } else {

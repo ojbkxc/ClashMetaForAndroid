@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="node_actions_title">節點操作</string>
+    <string name="node_share_group_test">本組代理測速</string>
+    <string name="node_share_action">分享節點</string>
+    <string name="node_share_checking">正在檢查分享資格…</string>
+    <string name="node_share_available">已驗證此本地節點可匯出。</string>
+    <string name="node_share_unavailable">僅支援有權分享的本地獨立節點。URL 訂閱、動態提供者或無法無損匯出的設定不支援。目前節點未驗證可分享。</string>
+    <string name="node_share_generating">正在本機產生…</string>
+    <string name="node_share_expired">節點已變更或確認已過期，請重新長按。</string>
+    <string name="node_share_confirm_title">確認分享節點</string>
+    <string name="node_share_confirm_note">產生的連結包含節點伺服器與認證資訊。接收者可能使用相同計劃、消耗其流量額度。請確認你有權分享此節點。不會自動複製或傳送。</string>
+    <string name="node_share_generate">本機產生</string>
+    <string name="node_share_title">節點連結</string>
+    <string name="node_share_result_note">此連結包含節點認證資訊。請選擇操作，不會自動複製或傳送；關閉視窗即丟棄本機結果。</string>
+    <string name="node_share_copy">複製連結</string>
+    <string name="node_share_qr">顯示 QR 碼</string>
+    <string name="node_share_system">系統分享</string>
+    <string name="node_share_copied">連結已複製</string>
+    <string name="node_share_action_failed">暫時無法完成此操作</string>
+    <string name="node_share_qr_failed">無法產生 QR 碼，仍可複製連結。</string>
+    <string name="node_share_qr_description">包含節點認證資訊的分享 QR 碼</string>
+</resources>

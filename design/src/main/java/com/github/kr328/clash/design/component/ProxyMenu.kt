@@ -16,6 +16,7 @@ import com.github.kr328.clash.design.ProxyDesign
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
 import com.github.kr328.clash.design.model.RouteGrid
+import com.github.kr328.clash.design.model.RouteRegionPreset
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.design.util.resolveThemedColor
 import kotlinx.coroutines.channels.Channel
@@ -151,13 +152,13 @@ class ProxyMenu(
 
     companion object {
         val REGION_PRESETS = listOf(
-            RegionPreset(R.string.region_all, ""),
-            RegionPreset(R.string.region_hk, "HK|Hong Kong|香港"),
-            RegionPreset(R.string.region_jp, "JP|Japan|日本|东京|大阪|Tokyo|Osaka"),
-            RegionPreset(R.string.region_sg, "SG|Singapore|新加坡|狮城"),
-            RegionPreset(R.string.region_us, "US|USA|United States|America|美国|洛杉矶|硅谷|西雅图|纽约|圣何塞"),
-            RegionPreset(R.string.region_tw, "TW|Taiwan|台湾|台北|Taipei"),
-            RegionPreset(R.string.region_kr, "KR|Korea|韩国|首尔|Seoul"),
+            RegionPreset(R.string.route_region_all, RouteRegionPreset.All.pattern),
+            RegionPreset(R.string.region_hk, RouteRegionPreset.HongKong.pattern),
+            RegionPreset(R.string.region_jp, RouteRegionPreset.Japan.pattern),
+            RegionPreset(R.string.region_sg, RouteRegionPreset.Singapore.pattern),
+            RegionPreset(R.string.region_us, RouteRegionPreset.UnitedStates.pattern),
+            RegionPreset(R.string.region_tw, RouteRegionPreset.Taiwan.pattern),
+            RegionPreset(R.string.region_kr, RouteRegionPreset.SouthKorea.pattern),
         )
     }
 }

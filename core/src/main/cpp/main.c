@@ -276,6 +276,45 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeLoad(JNIEnv *env, jobject t
 }
 
 JNIEXPORT void JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeLoadPurposeRoutes(JNIEnv *env, jobject thiz,
+                                                                       jobject completable, jstring path,
+                                                                       jstring policy) {
+    TRACE_METHOD();
+    jobject future = new_global(completable);
+    scoped_string _path = get_string(path);
+    scoped_string _policy = get_string(policy);
+    loadPurposeRoutes(future, _path, _policy);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryPurposeRoutes(JNIEnv *env, jobject thiz) {
+    TRACE_METHOD();
+    scoped_string result = queryPurposeRoutes();
+    return new_string(result);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryNodeShare(JNIEnv *env, jobject thiz,
+                                                                   jstring path, jstring group, jstring id) {
+    scoped_string _path = get_string(path);
+    scoped_string _group = get_string(group);
+    scoped_string _id = get_string(id);
+    scoped_string result = queryNodeShare(_path, _group, _id);
+    return new_string(result);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeExportNodeShare(JNIEnv *env, jobject thiz,
+                                                                    jstring path, jstring group, jstring id, jstring ticket) {
+    scoped_string _path = get_string(path);
+    scoped_string _group = get_string(group);
+    scoped_string _id = get_string(id);
+    scoped_string _ticket = get_string(ticket);
+    scoped_string result = exportNodeShare(_path, _group, _id, _ticket);
+    return new_string(result);
+}
+
+JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeFetchAndValid(JNIEnv *env, jobject thiz,
                                                                    jobject callback,
                                                                    jstring path,

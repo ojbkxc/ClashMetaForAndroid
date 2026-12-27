@@ -41,6 +41,29 @@ func load(completable unsafe.Pointer, path C.c_string) {
 	}(C.GoString(path))
 }
 
+//export loadPurposeRoutes
+func loadPurposeRoutes(completable unsafe.Pointer, path, policy C.c_string) {
+	go func(path, policy string) {
+		C.complete(completable, marshalString(config.LoadWithPurposeRoutes(path, policy)))
+		C.release_object(completable)
+	}(C.GoString(path), C.GoString(policy))
+}
+
+//export queryPurposeRoutes
+func queryPurposeRoutes() *C.char {
+	return C.CString(config.QueryPurposeRoutes())
+}
+
+//export queryNodeShare
+func queryNodeShare(path, group, id C.c_string) *C.char {
+	return C.CString(config.QueryNodeShare(C.GoString(path), C.GoString(group), C.GoString(id)))
+}
+
+//export exportNodeShare
+func exportNodeShare(path, group, id, ticket C.c_string) *C.char {
+	return C.CString(config.ExportNodeShare(C.GoString(path), C.GoString(group), C.GoString(id), C.GoString(ticket)))
+}
+
 //export readOverride
 func readOverride(slot C.int) *C.char {
 	return C.CString(config.ReadOverride(config.OverrideSlot(slot)))

@@ -17,4 +17,6 @@
     <string name="home_profile_config_label">Profile: %1$s</string>
     <string name="home_tap_connect">Tap to connect</string>
     <string name="home_tap_disconnect">Tap to disconnect</string>
+    <string name="home_purpose_recovery">Restore purpose routes</string>
+    <string name="home_purpose_recovered">Local overrides cleared. You can reconnect manually.</string>
 </resources>

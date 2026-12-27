@@ -3,7 +3,7 @@
     <string name="home_connection_heading">接続</string>
     <string name="home_first_subscription">使い始める</string>
     <string name="home_first_subscription_hint">ログインして接続先を取得するか、サブスクリプションをインポート。</string>
-    <string name="home_local_ready">接続の準備完了</string>
+    <string name="home_local_ready">タップして接続</string>
     <string name="home_service_on">プロキシが動作中</string>
     <string name="home_open_subscriptions_hint">保存済みのサブスクリプションを選択。</string>
     <string name="home_no_active_subscription">サブスクリプション未選択</string>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_wallet_unknown_short">Баланс —</string>
+    <string name="home_wallet_verified_description">Последний подтверждённый баланс кошелька: %1$s. Открыть аккаунт.</string>
+    <string name="home_wallet_unknown_description">Баланс кошелька недоступен. Открыть аккаунт.</string>
+</resources>

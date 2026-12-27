@@ -12,6 +12,10 @@ import com.github.kr328.clash.core.util.trafficUpload
 import com.github.kr328.clash.design.databinding.DesignMainBinding
 import com.github.kr328.clash.design.model.HomeConnectionState
 import com.github.kr328.clash.design.model.HomeProxyScope
+import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
+import com.github.kr328.clash.design.model.LocalPurposeRoutes
+import com.github.kr328.clash.design.model.LocalPurposeKind
+import com.github.kr328.clash.design.model.LocalPurposeRecovery
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.limitReadableWidth
 import com.github.kr328.clash.design.util.resolveThemedColor
@@ -23,6 +27,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     enum class Request {
         ToggleStatus,
         OpenProxy,
+        OpenPurposeRecovery,
+        RefreshPurposeRecovery,
+        SavePurposeRecovery,
         ModeRule,
         ModeGlobal,
         OpenProfiles,
@@ -35,6 +42,55 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     private val binding = DesignMainBinding
         .inflate(context.layoutInflater, context.root, false)
+
+    data class PurposeClear(val snapshot: LocalPurposeRoutes, val purpose: LocalPurposeKind)
+
+    private var recoverySheet: LocalPurposeRouteSheet? = null
+    private var pendingClear: PurposeClear? = null
+
+    val isPurposeRecoveryOpen: Boolean get() = recoverySheet?.isShowing == true
+
+    private fun recoveryAllowed(): Boolean =
+        loaded && hasActiveProfile && !running && targetRunning == null && !toggleRequested
+
+    fun openPurposeRecovery() {
+        if (!recoveryAllowed() || isPurposeRecoveryOpen) return
+        recoverySheet = LocalPurposeRouteSheet(context,
+            refresh = {
+                if (!requests.trySend(Request.RefreshPurposeRecovery).isSuccess) showPurposeRecoveryFailure()
+            },
+            save = { snapshot, purpose, group ->
+                if (!recoveryAllowed() || pendingClear != null ||
+                    !LocalPurposeRecovery.canClear(snapshot, purpose, group, offline = true)) {
+                    showPurposeRecoveryFailure()
+                } else {
+                    pendingClear = PurposeClear(snapshot, purpose)
+                    if (!requests.trySend(Request.SavePurposeRecovery).isSuccess) {
+                        pendingClear = null
+                        showPurposeRecoveryFailure()
+                    }
+                }
+            },
+            restoreOnly = true,
+        ).also { it.show() }
+        if (!requests.trySend(Request.RefreshPurposeRecovery).isSuccess) showPurposeRecoveryFailure()
+    }
+
+    fun takePurposeClear(): PurposeClear? = pendingClear.also { pendingClear = null }
+
+    fun showPurposeRecovery(snapshot: LocalPurposeRoutes) {
+        if (isPurposeRecoveryOpen) recoverySheet?.update(snapshot)
+    }
+
+    fun showPurposeRecoveryFailure() {
+        if (isPurposeRecoveryOpen) recoverySheet?.showFailure()
+    }
+
+    fun dismissPurposeRecovery() {
+        pendingClear = null
+        recoverySheet?.dismiss()
+        recoverySheet = null
+    }
 
     private var heroAction: Request? = null
     private var toggleRequested = false
@@ -63,12 +119,20 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     override val root: View
         get() = binding.root
 
-    suspend fun setAccountInfo(loggedIn: Boolean, email: String?) {
+    suspend fun setAccountInfo(loggedIn: Boolean, email: String?, balanceFen: Int?) {
         withContext(Dispatchers.Main) {
             val label = if (loggedIn) email ?: context.getString(R.string.home_header_account)
                 else context.getString(R.string.home_header_sign_in)
             binding.accountLabel.text = label
             binding.accountLabel.contentDescription = label
+            binding.balancePill.apply {
+                val amount = com.github.kr328.clash.design.model.HomeWalletBalance.amountText(balanceFen)
+                visibility = if (loggedIn) View.VISIBLE else View.GONE
+                text = if (loggedIn) amount ?: context.getString(R.string.home_wallet_unknown_short) else ""
+                contentDescription = if (!loggedIn) null
+                    else if (amount != null) context.getString(R.string.home_wallet_verified_description, amount)
+                    else context.getString(R.string.home_wallet_unknown_description)
+            }
         }
     }
 
@@ -130,6 +194,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         // Login can change while the service stays connected.
         // Refresh the quick-sync affordance independently of the hero cache.
         binding.showQuickSync = state.showSyncShortcut(loggedIn)
+        binding.homePurposeRecovery.visibility = if (recoveryAllowed()) View.VISIBLE else View.GONE
+        if (!recoveryAllowed() && isPurposeRecoveryOpen) dismissPurposeRecovery()
         // The enabled state must also update on a same-state gate rejection:
         // the presentation cache below is deliberately independent of tap suppression.
         val actionEnabled = state.primaryActionEnabled(toggleRequested)
@@ -211,14 +277,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 HomeConnectionState.Connecting -> R.string.home_connecting
                 else -> R.string.home_disconnecting
             }) else null
-            val hint = when (state) {
-                HomeConnectionState.Ready -> R.string.home_tap_connect
-                HomeConnectionState.Connected -> R.string.home_tap_disconnect
-                else -> null
-            }
+            // Ready already says "Tap to connect" in its primary heading.
+            // Only the connected state needs a separate disconnect hint.
+            val hint = R.string.home_tap_disconnect.takeIf { state == HomeConnectionState.Connected }
             statusPowerHint.visibility = when {
                 hint != null -> View.VISIBLE
-                state.usesPowerControl -> View.INVISIBLE
+                state == HomeConnectionState.Disconnecting -> View.INVISIBLE
                 else -> View.GONE
             }
             if (hint != null) statusPowerHint.setText(hint)

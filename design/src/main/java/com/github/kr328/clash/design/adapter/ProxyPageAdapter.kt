@@ -10,6 +10,8 @@ import com.github.kr328.clash.design.component.ProxyViewState
 import com.github.kr328.clash.design.model.ProxyPageState
 import com.github.kr328.clash.design.model.RouteRegionFilter
 import com.github.kr328.clash.design.model.ProxyState
+import com.github.kr328.clash.design.model.NodeShareInteraction
+import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.design.ui.Surface
 import com.github.kr328.clash.design.util.*
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +109,13 @@ class ProxyPageAdapter(
 
     fun canSelectMember(position: Int, name: String): Boolean =
         canSelectAt(position) && snapshots[position]?.any { it.proxy.name == name } == true
+
+    fun canActOnNode(target: NodeShareInteraction.Target): Boolean {
+        val state = snapshots.getOrNull(target.index)?.singleOrNull { it.proxy.name == target.name } ?: return false
+        return state.latency != RouteLatencyLabel.Hidden &&
+            state.proxy.nodeShareId == target.shareId &&
+            (target.testId.isEmpty() || target.testId == state.proxy.nodeTestId)
+    }
 
     fun hasSelectionAt(position: Int): Boolean =
         snapshots.getOrNull(position)?.any { it.isSelected } == true

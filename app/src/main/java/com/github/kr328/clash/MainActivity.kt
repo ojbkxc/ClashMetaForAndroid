@@ -20,6 +20,9 @@ import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.model.HomeAllowanceFormat
 import com.github.kr328.clash.design.model.RouteLatencyLabel
+import com.github.kr328.clash.design.model.LocalPurposeRecovery
+import com.github.kr328.clash.util.parseLocalPurposeRoutes
+import kotlinx.coroutines.withTimeoutOrNull
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.util.startClashService
@@ -82,7 +85,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         // A saved current session is an account, not a new sign-in, even before
         // the first profile load. Wait for the existing refresh to confirm its email.
         accountSnapshot(V2BoardSync.getInstance(this).session).let {
-            design.setAccountInfo(it.loggedIn, it.email)
+            design.setAccountInfo(it.loggedIn, it.email, it.balanceFen)
         }
 
         setContentDesign(design)
@@ -193,6 +196,69 @@ class MainActivity : BaseActivity<MainDesign>() {
                         }
                         MainDesign.Request.OpenProxy ->
                             startActivity(ProxyActivity::class.intent)
+                        MainDesign.Request.OpenPurposeRecovery -> {
+                            if (activityStarted && !clashRunning && connectionTimeout?.isActive != true)
+                                design.openPurposeRecovery()
+                        }
+                        MainDesign.Request.RefreshPurposeRecovery -> {
+                            if (design.isPurposeRecoveryOpen && !clashRunning) {
+                                try {
+                                    val result = withTimeoutOrNull(8000L) {
+                                        withClash { parseLocalPurposeRoutes(queryLocalPurposeRoutes()) }
+                                    }
+                                    if (result == null) design.showPurposeRecoveryFailure()
+                                    else design.showPurposeRecovery(result)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    design.showPurposeRecoveryFailure()
+                                }
+                            }
+                        }
+                        MainDesign.Request.SavePurposeRecovery -> {
+                            val outgoing = design.takePurposeClear() ?: return@onReceive
+                            if (!design.isPurposeRecoveryOpen || !activityStarted ||
+                                !LocalPurposeRecovery.canClear(outgoing.snapshot, outgoing.purpose, "",
+                                    offline = !clashRunning && connectionTimeout?.isActive != true)) {
+                                design.showPurposeRecoveryFailure()
+                                return@onReceive
+                            }
+                            try {
+                                val before = outgoing.snapshot
+                                val result = withTimeoutOrNull(8000L) {
+                                    withClash {
+                                        parseLocalPurposeRoutes(patchLocalPurposeRoute(
+                                            before.profileId, before.revision, before.generation,
+                                            outgoing.purpose.wireName, ""))
+                                    }
+                                }
+                                if (result == null) {
+                                    design.showPurposeRecoveryFailure()
+                                } else when (LocalPurposeRecovery.outcome(before, outgoing.purpose, result)) {
+                                    LocalPurposeRecovery.Outcome.Conflict -> {
+                                        // A conflict is never rebased or silently retried.
+                                        design.showPurposeRecovery(result.copy(status =
+                                            com.github.kr328.clash.design.model.LocalPurposeStatus.Conflict))
+                                    }
+                                    LocalPurposeRecovery.Outcome.Unconfirmed -> {
+                                        design.showPurposeRecoveryFailure()
+                                    }
+                                    LocalPurposeRecovery.Outcome.ClearedOne -> {
+                                        design.showPurposeRecovery(result)
+                                    }
+                                    LocalPurposeRecovery.Outcome.Restored -> {
+                                        design.showPurposeRecovery(result)
+                                        if (design.isPurposeRecoveryOpen && activityStarted && !clashRunning)
+                                            design.showToast(DesignR.string.home_purpose_recovered, ToastDuration.Long)
+                                    }
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                // An unknown write result requires an explicit readback before retry.
+                                design.showPurposeRecoveryFailure()
+                            }
+                        }
                         MainDesign.Request.OpenProfiles ->
                             startActivity(ProfilesActivity::class.intent)
                         MainDesign.Request.OpenSettings ->
@@ -253,6 +319,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     private class AccountSnapshot(
         val loggedIn: Boolean,
         val email: String?,
+        val balanceFen: Int?,
         val plan: String,
         val expiredAt: Long,
         val profileUuid: String,
@@ -264,6 +331,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         AccountSnapshot(
             loggedIn,
             HomeAccountPresentation.emailForDisplay(loggedIn && confirmedIdentity == identity, session.email),
+            if (loggedIn && confirmedIdentity == identity) session.balance else null,
             if (loggedIn && confirmedIdentity == identity) session.planName else "",
             if (loggedIn) session.expiredAt else 0L,
             if (loggedIn) session.v2boardProfileUuid else "",
@@ -299,7 +367,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         val running = clashRunning
         val sync = V2BoardSync.getInstance(this@MainActivity)
         val session = sync.session
-        accountSnapshot(session).let { setAccountInfo(it.loggedIn, it.email) }
+        accountSnapshot(session).let { setAccountInfo(it.loggedIn, it.email, it.balanceFen) }
         // Do not retain an old mode when returning from the proxy screen or
         // when the service is restarted. We read it only from the live core.
         setMode(null)
@@ -359,7 +427,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         val account = accountSnapshot(session)
         val belongsToAccount = account.loggedIn && active != null &&
             active.uuid.toString() == account.profileUuid
-        setAccountInfo(account.loggedIn, account.email)
+        setAccountInfo(account.loggedIn, account.email, account.balanceFen)
 
         val used = SubscriptionPolicy.usedBytes(active?.upload ?: 0, active?.download ?: 0)
         val total = active?.total ?: 0
@@ -502,6 +570,11 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private fun formatBytes(bytes: Long): String = HomeAllowanceFormat.bytes(bytes)
+
+    override fun onStop() {
+        design?.dismissPurposeRecovery()
+        super.onStop()
+    }
 
     private suspend fun MainDesign.startClash(): Boolean {
         val active = withProfile { queryActive() }

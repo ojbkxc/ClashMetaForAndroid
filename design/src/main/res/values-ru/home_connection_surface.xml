@@ -3,7 +3,7 @@
     <string name="home_connection_heading">Подключение</string>
     <string name="home_first_subscription">Начало работы</string>
     <string name="home_first_subscription_hint">Войдите для получения маршрутов или импортируйте подписку.</string>
-    <string name="home_local_ready">Готово к подключению</string>
+    <string name="home_local_ready">Нажмите для подключения</string>
     <string name="home_service_on">Служба прокси запущена</string>
     <string name="home_open_subscriptions_hint">Выберите сохранённую подписку.</string>
     <string name="home_no_active_subscription">Подписка не выбрана</string>

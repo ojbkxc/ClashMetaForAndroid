@@ -3,8 +3,8 @@
     <string name="route_find_filter">搜索和筛选节点</string>
     <string name="route_active_label">当前节点：%1$s</string>
     <string name="route_active_locate">定位当前节点：%1$s</string>
-    <string name="route_choose_by_purpose">按用途选线</string>
-    <string name="route_purpose_explanation">用途按已有手选组的名称整理。先打开分组，再点选节点；哪些服务走这条线，取决于当前模式和分流规则。</string>
+    <string name="route_choose_by_purpose">按用途选分组</string>
+    <string name="route_purpose_explanation">按订阅已有分组名称整理，实际分流由配置规则决定。</string>
     <string name="route_google">Google</string>
     <string name="route_ai">AI 服务</string>
     <string name="route_streaming">流媒体</string>
@@ -30,8 +30,15 @@
     <string name="route_social">社交服务</string>
     <string name="route_domestic">国内服务</string>
     <string name="route_group_button">分组 · %1$s</string>
-    <string name="route_group_button_description">当前分组：%1$s。按用途选线。</string>
+    <string name="route_group_button_description">当前分组：%1$s。选择其他分组。</string>
     <string name="route_rtt_pending">待测</string>
     <string name="route_rtt_failed">测量失败</string>
     <string name="route_rtt_unsupported">不支持直测</string>
+    <string name="route_region_all">全部地区</string>
+    <string name="route_region_filter_option">筛选地区：%1$s</string>
+    <string name="route_region_no_matches">本组没有名称匹配 %1$s 的节点。清除筛选或切换分组。</string>
+    <string name="route_purpose_missing_featured">订阅未单列：%1$s</string>
+    <string name="route_purpose_no_groups">当前订阅暂无可用分组。</string>
+    <string name="route_group_selection">本组已选：%1$s</string>
+    <string name="route_group_selection_locate">定位本组选中的成员：%1$s</string>
 </resources>

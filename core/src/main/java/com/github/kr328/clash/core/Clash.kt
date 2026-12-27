@@ -217,6 +217,17 @@ object Clash {
         }
     }
 
+    fun loadWithPurposeRoutes(path: File, policyJSON: String): CompletableDeferred<Unit> =
+        CompletableDeferred<Unit>().apply {
+            Bridge.nativeLoadPurposeRoutes(this, path.absolutePath, policyJSON)
+        }
+
+    fun queryPurposeRoutes(): String = Bridge.nativeQueryPurposeRoutes()
+    fun queryNodeShare(path: File, group: String, id: String): String =
+        Bridge.nativeQueryNodeShare(path.absolutePath, group, id)
+    fun exportNodeShare(path: File, group: String, id: String, ticket: String): String =
+        Bridge.nativeExportNodeShare(path.absolutePath, group, id, ticket)
+
     fun queryProviders(): List<Provider> {
         val providers =
             Json.Default.decodeFromString(JsonArray.serializer(), Bridge.nativeQueryProviders())

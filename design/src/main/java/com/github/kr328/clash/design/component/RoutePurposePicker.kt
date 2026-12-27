@@ -22,21 +22,25 @@ internal fun showRoutePurposePicker(
     context: Context, groups: List<String>, selectable: Set<String>, currentGroup: Int, openGroup: (Int) -> Unit,
 ) {
     data class Row(val label: String, val groupIndex: Int? = null, val heading: Boolean = false)
-    val sections = groups.indices.groupBy { RoutePurpose.of(groups[it], groups[it] in selectable) }
+    val directory = RoutePurpose.directory(groups, selectable)
+    val titles = mapOf(
+        RoutePurpose.Google to R.string.route_google,
+        RoutePurpose.AI to R.string.route_ai,
+        RoutePurpose.Streaming to R.string.route_streaming,
+        RoutePurpose.Social to R.string.route_social,
+        RoutePurpose.Domestic to R.string.route_domestic,
+        RoutePurpose.Other to R.string.route_other,
+    )
     val rows = buildList {
         add(Row(context.getString(R.string.route_purpose_explanation)))
-        for ((purpose, title) in listOf(RoutePurpose.Google to R.string.route_google,
-            RoutePurpose.AI to R.string.route_ai, RoutePurpose.Streaming to R.string.route_streaming,
-            RoutePurpose.Social to R.string.route_social, RoutePurpose.Domestic to R.string.route_domestic,
-            RoutePurpose.Other to R.string.route_other)) {
-            val indices = sections[purpose].orEmpty()
-            // Optional categories do not clutter a profile that has no matching manual group.
-            if (indices.isEmpty() && purpose in setOf(RoutePurpose.Social, RoutePurpose.Domestic)) continue
-            add(Row(context.getString(title), heading = true))
-            if (indices.isEmpty()) {
-                add(Row(context.getString(if (purpose == RoutePurpose.Other) R.string.route_no_other
-                    else R.string.route_purpose_missing)))
-            } else for (index in indices) {
+        if (directory.missingFeatured.isNotEmpty()) {
+            val missing = directory.missingFeatured.joinToString(" · ") { context.getString(titles.getValue(it)) }
+            add(Row(context.getString(R.string.route_purpose_missing_featured, missing)))
+        }
+        if (directory.sections.isEmpty()) add(Row(context.getString(R.string.route_purpose_no_groups)))
+        for ((purpose, indices) in directory.sections) {
+            add(Row(context.getString(titles.getValue(purpose)), heading = true))
+            for (index in indices) {
                 val name = groups[index]
                 add(Row(if (name in selectable) name else context.getString(R.string.route_group_view_only, name), index))
             }
@@ -85,7 +89,14 @@ internal fun showRoutePurposePicker(
             setPaddingRelative(dp(4), dp(8), dp(4), dp(8))
             ViewCompat.setAccessibilityHeading(this, true)
         })
-        addView(ListView(context).apply {
+        addView(object : ListView(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val cap = (resources.displayMetrics.heightPixels * .57f).roundToInt()
+                val available = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) cap
+                    else View.MeasureSpec.getSize(heightMeasureSpec).coerceAtMost(cap)
+                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(available, View.MeasureSpec.AT_MOST))
+            }
+        }.apply {
             this.adapter = rowAdapter
             divider = null
             clipToPadding = false
@@ -97,7 +108,7 @@ internal fun showRoutePurposePicker(
             }
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            (context.resources.displayMetrics.heightPixels * .57f).roundToInt()
+            ViewGroup.LayoutParams.WRAP_CONTENT
         ))
     }
     dialog.setContentView(body)

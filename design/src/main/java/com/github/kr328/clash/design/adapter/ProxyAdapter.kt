@@ -8,12 +8,12 @@ import com.github.kr328.clash.design.component.ProxyView
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.component.ProxyViewState
 import com.github.kr328.clash.design.model.RouteLatencyLabel
+import com.github.kr328.clash.core.model.Proxy
 
 class ProxyAdapter(
     private val config: ProxyViewConfig,
     private val clicked: (String) -> Unit,
-    private val retest: (String) -> Unit,
-    private val fallbackTest: () -> Unit,
+    private val actions: (Proxy, String) -> Unit,
 ) : ListAdapter<ProxyViewState, ProxyAdapter.Holder>(ProxyDiffCallback()) {
     
     class Holder(val view: ProxyView) : RecyclerView.ViewHolder(view)
@@ -41,12 +41,8 @@ class ProxyAdapter(
                 RouteLatencyLabel.Numeric, RouteLatencyLabel.Pending, RouteLatencyLabel.Failed -> true
                 else -> false
             }
-            if (testId.isNotEmpty() && canRetest) {
-                setOnLongClickListener { retest(testId); true }
-            } else if (current.latency != RouteLatencyLabel.Hidden) {
-                // No exact single-node HTTP test contract: offer the explicitly
-                // confirmed shared provider/group health test instead.
-                setOnLongClickListener { fallbackTest(); true }
+            if (current.latency != RouteLatencyLabel.Hidden) {
+                setOnLongClickListener { actions(current.proxy, testId.takeIf { canRetest }.orEmpty()); true }
             } else {
                 setOnLongClickListener(null)
                 isLongClickable = false
@@ -84,6 +80,7 @@ class ProxyAdapter(
                    oldItem.proxy.nodeDelayKind == newItem.proxy.nodeDelayKind &&
                    oldItem.proxy.nodeTestState == newItem.proxy.nodeTestState &&
                    oldItem.proxy.nodeTestId == newItem.proxy.nodeTestId &&
+                   oldItem.proxy.nodeShareId == newItem.proxy.nodeShareId &&
                    oldItem.proxy.name == newItem.proxy.name &&
                    oldItem.proxy.title == newItem.proxy.title &&
                    oldItem.proxy.subtitle == newItem.proxy.subtitle
