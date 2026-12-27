@@ -13,4 +13,7 @@
     <string name="home_mode_direct_explanation">Direct mode · Sends traffic without a proxy.</string>
     <string name="home_mode_script_explanation">Script mode · Routes traffic according to the configured script.</string>
     <string name="home_mode_unavailable">Current mode unavailable. Open to view modes and nodes.</string>
+    <string name="home_header_sign_in">Sign in</string>
+    <string name="home_current_subscription">Current subscription</string>
+    <string name="home_header_account">Account</string>
 </resources>

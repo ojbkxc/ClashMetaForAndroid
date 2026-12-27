@@ -13,4 +13,7 @@
     <string name="home_mode_direct_explanation">Chế độ trực tiếp · Kết nối không qua proxy.</string>
     <string name="home_mode_script_explanation">Chế độ tập lệnh · Xử lý lưu lượng theo tập lệnh đã cấu hình.</string>
     <string name="home_mode_unavailable">Chưa lấy được chế độ hiện tại. Chạm để xem chế độ và nút.</string>
+    <string name="home_header_sign_in">Đăng nhập</string>
+    <string name="home_current_subscription">Gói đăng ký hiện tại</string>
+    <string name="home_header_account">Tài khoản</string>
 </resources>

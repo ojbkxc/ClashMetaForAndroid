@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_simple_appearance">外観と言語</string>
+    <string name="settings_simple_appearance_summary">テーマとシステム言語</string>
+    <string name="settings_simple_network_summary">TUN とアプリ別ルーティング</string>
+    <string name="settings_simple_advanced_note">上級者向けのオプションです。必要な場合のみ変更してください。</string>
+    <string name="settings_simple_expand">詳細設定</string>
+    <string name="settings_simple_collapse">詳細設定を閉じる</string>
+    <string name="settings_simple_app_intro">システムテーマを使うか、好みの外観を選びます。言語は Android の設定で管理します。</string>
+    <string name="settings_simple_network_intro">通常の接続には TUN を推奨します。特別なネットワーク要件がなければ、DNS・経路・スタックの設定は変更不要です。</string>
+    <string name="settings_simple_language">言語</string>
+    <string name="settings_simple_language_app">Android の設定でこのアプリの言語を選びます。</string>
+    <string name="settings_simple_language_device">この Android バージョンでは端末の言語に従います。端末の言語設定を開きます。</string>
+    <string name="settings_simple_language_unavailable">言語設定を開けません。Android の設定で言語を変更してください。</string>
+    <string name="settings_simple_tun_title">TUN 仮想ネットワークアダプター（推奨）</string>
+    <string name="settings_simple_tun_stack">TUN ネットワークスタック</string>
+</resources>

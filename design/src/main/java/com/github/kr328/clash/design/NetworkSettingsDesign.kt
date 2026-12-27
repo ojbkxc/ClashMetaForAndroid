@@ -38,14 +38,14 @@ class NetworkSettingsDesign(
 
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
 
-        val screen = groupedSettingsPage(context, R.string.nested_network_intro) {
+        val screen = groupedSettingsPage(context, R.string.settings_simple_network_intro) {
             val vpnDependencies: MutableList<Preference> = mutableListOf()
 
             section(R.string.nested_device_traffic)
             val vpn = switch(
                 value = uiStore::enableVpn,
                 icon = R.drawable.ic_baseline_vpn_lock,
-                title = R.string.route_system_traffic,
+                title = R.string.settings_simple_tun_title,
                 summary = R.string.nested_vpn_hint
             ) {
                 listener = OnChangedListener {
@@ -55,81 +55,84 @@ class NetworkSettingsDesign(
                 }
             }
 
-            section(R.string.vpn_service_options)
+            advanced {
+                section(R.string.vpn_service_options)
 
-            switch(
-                value = srvStore::bypassPrivateNetwork,
-                title = R.string.bypass_private_network,
-                summary = R.string.bypass_private_network_summary,
-                configure = vpnDependencies::add,
-            )
-
-            switch(
-                value = srvStore::dnsHijacking,
-                title = R.string.dns_hijacking,
-                summary = R.string.dns_hijacking_summary,
-                configure = vpnDependencies::add,
-            )
-
-            switch(
-                value = srvStore::allowBypass,
-                title = R.string.allow_bypass,
-                summary = R.string.allow_bypass_summary,
-                configure = vpnDependencies::add,
-            )
-
-            switch(
-                value = srvStore::allowIpv6,
-                title = R.string.allow_ipv6,
-                summary = R.string.allow_ipv6_summary,
-                configure = vpnDependencies::add,
-            )
-
-            if (Build.VERSION.SDK_INT >= 29) {
                 switch(
-                    value = srvStore::systemProxy,
-                    title = R.string.system_proxy,
-                    summary = R.string.system_proxy_summary,
+                    value = srvStore::bypassPrivateNetwork,
+                    title = R.string.bypass_private_network,
+                    summary = R.string.bypass_private_network_summary,
                     configure = vpnDependencies::add,
                 )
-            }
 
-            selectableList(
-                value = srvStore::tunStackMode,
-                values = arrayOf(
-                    "system",
-                    "gvisor",
-                    "mixed"
-                ),
-                valuesText = arrayOf(
-                    R.string.tun_stack_system,
-                    R.string.tun_stack_gvisor,
-                    R.string.tun_stack_mixed
-                ),
-                title = R.string.tun_stack_mode,
-                configure = vpnDependencies::add,
-            )
+                switch(
+                    value = srvStore::dnsHijacking,
+                    title = R.string.dns_hijacking,
+                    summary = R.string.dns_hijacking_summary,
+                    configure = vpnDependencies::add,
+                )
 
-            section(R.string.nested_app_routing)
-            selectableList(
-                value = srvStore::accessControlMode,
-                values = AccessControlMode.values(),
-                valuesText = arrayOf(
-                    R.string.allow_all_apps,
-                    R.string.allow_selected_apps,
-                    R.string.deny_selected_apps
-                ),
-                title = R.string.access_control_mode,
-                configure = vpnDependencies::add,
-            )
+                switch(
+                    value = srvStore::allowBypass,
+                    title = R.string.allow_bypass,
+                    summary = R.string.allow_bypass_summary,
+                    configure = vpnDependencies::add,
+                )
 
-            clickable(
-                title = R.string.access_control_packages,
-                summary = R.string.access_control_packages_summary,
-            ) {
-                clicked {
-                    requests.trySend(Request.StartAccessControlList)
+                switch(
+                    value = srvStore::allowIpv6,
+                    title = R.string.allow_ipv6,
+                    summary = R.string.allow_ipv6_summary,
+                    configure = vpnDependencies::add,
+                )
+
+                if (Build.VERSION.SDK_INT >= 29) {
+                    switch(
+                        value = srvStore::systemProxy,
+                        title = R.string.system_proxy,
+                        summary = R.string.system_proxy_summary,
+                        configure = vpnDependencies::add,
+                    )
                 }
+
+                selectableList(
+                    value = srvStore::tunStackMode,
+                    values = arrayOf(
+                        "system",
+                        "gvisor",
+                        "mixed"
+                    ),
+                    valuesText = arrayOf(
+                        R.string.tun_stack_system,
+                        R.string.tun_stack_gvisor,
+                        R.string.tun_stack_mixed
+                    ),
+                    title = R.string.settings_simple_tun_stack,
+                    configure = vpnDependencies::add,
+                )
+
+                section(R.string.nested_app_routing)
+                selectableList(
+                    value = srvStore::accessControlMode,
+                    values = AccessControlMode.values(),
+                    valuesText = arrayOf(
+                        R.string.allow_all_apps,
+                        R.string.allow_selected_apps,
+                        R.string.deny_selected_apps
+                    ),
+                    title = R.string.access_control_mode,
+                    configure = vpnDependencies::add,
+                )
+
+                clickable(
+                    title = R.string.access_control_packages,
+                    summary = R.string.access_control_packages_summary,
+                ) {
+                    clicked {
+                        requests.trySend(Request.StartAccessControlList)
+                    }
+                }
+
             }
 
             if (running) {

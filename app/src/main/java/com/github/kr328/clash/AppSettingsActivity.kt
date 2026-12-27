@@ -1,9 +1,14 @@
 package com.github.kr328.clash
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import com.github.kr328.clash.design.R as DesignR
 import com.github.kr328.clash.common.util.componentName
 import com.github.kr328.clash.design.AppSettingsDesign
 import com.github.kr328.clash.design.model.Behavior
@@ -46,6 +51,7 @@ class AppSettingsActivity : BaseActivity<AppSettingsDesign>(), Behavior {
                         AppSettingsDesign.Request.OpenGitHub -> {
                             openGitHub()
                         }
+                        AppSettingsDesign.Request.OpenLanguageSettings -> openLanguageSettings()
                         AppSettingsDesign.Request.CheckUpdate -> {
                             launch { UpdateChecker.checkAndPrompt(this@AppSettingsActivity) }
                         }
@@ -87,6 +93,22 @@ class AppSettingsActivity : BaseActivity<AppSettingsDesign>(), Behavior {
             newState,
             PackageManager.DONT_KILL_APP
         )
+    }
+
+    private fun openLanguageSettings() {
+        // App-local locale settings exist on Android 13+; older versions use the device setting.
+        val intent = if (Build.VERSION.SDK_INT >= 33) {
+            Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.parse("package:$packageName"))
+        } else {
+            Intent(Settings.ACTION_LOCALE_SETTINGS)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, DesignR.string.settings_simple_language_unavailable, Toast.LENGTH_LONG).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, DesignR.string.settings_simple_language_unavailable, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun openGitHub() {

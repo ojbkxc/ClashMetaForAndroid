@@ -13,4 +13,7 @@
     <string name="home_mode_direct_explanation">直連模式 · 流量不經代理轉送。</string>
     <string name="home_mode_script_explanation">指令碼模式 · 按設定的指令碼處理流量。</string>
     <string name="home_mode_unavailable">暫未取得目前模式，點擊查看模式和節點。</string>
+    <string name="home_header_sign_in">登入</string>
+    <string name="home_current_subscription">目前訂閱</string>
+    <string name="home_header_account">帳戶</string>
 </resources>

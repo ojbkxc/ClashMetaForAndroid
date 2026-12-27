@@ -47,7 +47,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private var summary: ProfileSummary? = null
     private var lastTraffic: Long? = null
 
-    private val colorPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorPrimary)
     private val colorTextPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val colorTextSecondary = context.resolveThemedColor(R.attr.colorTextSecondary)
     private val colorSuccess = context.resolveThemedColor(R.attr.colorStatusSuccess)
@@ -57,22 +56,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     override val root: View
         get() = binding.root
 
-    suspend fun setAccountInfo(loggedIn: Boolean, displayName: String?, balanceFen: Int) {
+    suspend fun setAccountInfo(loggedIn: Boolean, email: String?) {
         withContext(Dispatchers.Main) {
-            binding.accountLabel.text = if (loggedIn && !displayName.isNullOrBlank()) {
-                displayName
-            } else {
-                context.getString(R.string.home_login_account)
-            }
-            if (loggedIn) {
-                binding.accountBalance.text = String.format(java.util.Locale.US, "¥%.2f", balanceFen / 100.0)
-                binding.accountBalance.setTextColor(
-                    if (balanceFen > 0) colorPrimary else colorTextSecondary
-                )
-                binding.accountBalance.visibility = View.VISIBLE
-            } else {
-                binding.accountBalance.visibility = View.GONE
-            }
+            val label = if (loggedIn) email ?: context.getString(R.string.home_header_account)
+                else context.getString(R.string.home_header_sign_in)
+            binding.accountLabel.text = label
+            binding.accountLabel.contentDescription = label
         }
     }
 
@@ -127,9 +116,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val state = HomeConnectionState.resolve(
             loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning
         )
-        // Login can change while the service stays connected; update these independently
-        // of the hero text/profile cache. Loading does not expose stale account actions.
-        binding.showAccountEntry = state.showAccountShortcut
+        // Login can change while the service stays connected.
+        // Refresh the quick-sync affordance independently of the hero cache.
         binding.showQuickSync = state.showSyncShortcut(loggedIn)
         val profile = summary
         val presentation = state to profile

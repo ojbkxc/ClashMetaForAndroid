@@ -13,4 +13,7 @@
     <string name="home_mode_direct_explanation">直连模式 · 流量不经代理转发。</string>
     <string name="home_mode_script_explanation">脚本模式 · 按配置的脚本处理流量。</string>
     <string name="home_mode_unavailable">暂未获取当前模式，点击查看模式和节点。</string>
+    <string name="home_header_sign_in">登录</string>
+    <string name="home_current_subscription">当前订阅</string>
+    <string name="home_header_account">账户</string>
 </resources>

@@ -59,9 +59,20 @@
                         android:focusable="true"
                         android:foreground="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.request(Request.StartApp)}"
-                        app:icon="@drawable/ic_baseline_settings"
-                        app:subtext="@string/general_options_hint"
-                        app:text="@string/app" />
+                        app:icon="@drawable/ic_baseline_brightness_4"
+                        app:subtext="@string/settings_simple_appearance_summary"
+                        app:text="@string/settings_simple_appearance" />
+
+                    <com.github.kr328.clash.design.view.SettingsRow
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:onClick="@{() -> self.request(Request.StartNetwork)}"
+                        app:icon="@drawable/ic_baseline_dns"
+                        app:text="@string/network"
+                        app:subtext="@string/settings_simple_network_summary" />
 
                     <com.github.kr328.clash.design.view.SettingsRow
                         android:layout_width="match_parent"
@@ -84,6 +95,16 @@
                         app:icon="@drawable/ic_baseline_help_center"
                         app:subtext="@string/settings_diagnostic_summary"
                         app:text="@string/settings_diagnostic_title" />
+
+                    <com.github.kr328.clash.design.view.SettingsRow
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:onClick="@{() -> self.request(Request.OpenHelp)}"
+                        app:icon="@drawable/ic_baseline_info"
+                        app:text="@string/help" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -106,8 +127,8 @@
                         android:foreground="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.toggleAdvanced()}"
                         app:icon="@drawable/ic_baseline_extension"
-                        app:subtext="@string/settings_advanced_summary"
-                        app:text="@string/settings_expand_advanced" />
+                        app:subtext="@string/settings_simple_advanced_note"
+                        app:text="@string/settings_simple_expand" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -140,15 +161,6 @@
                         android:orientation="vertical"
                         android:showDividers="middle">
 
-                        <com.github.kr328.clash.design.view.SettingsRow
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:foreground="?attr/selectableItemBackground"
-                            android:onClick="@{() -> self.request(Request.StartNetwork)}"
-                            app:icon="@drawable/ic_baseline_dns"
-                            app:text="@string/network" />
 
                         <com.github.kr328.clash.design.view.SettingsRow
                             android:layout_width="match_parent"

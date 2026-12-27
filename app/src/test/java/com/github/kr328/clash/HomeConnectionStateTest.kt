@@ -1,6 +1,7 @@
 package com.github.kr328.clash
 
 import com.github.kr328.clash.design.model.HomeConnectionState
+import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.model.HomeConnectionState.*
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -36,11 +37,29 @@ class HomeConnectionStateTest {
         assertEquals(Connected, state(running = true, loggedIn = true, syncing = true))
     }
 
-    @Test fun onboardingUsesOneSignInWithoutLockingOutImportedProfiles() {
-        assertEquals(false, Loading.showAccountShortcut)
-        assertEquals(false, SignIn.showAccountShortcut)
-        assertEquals(true, state(hasProfile = true, loggedIn = false).showAccountShortcut)
-        assertEquals(true, GetRoutes.showAccountShortcut)
+    @Test fun headerNeverUsesStaleOrGuessedEmail() {
+        assertEquals(null, HomeAccountPresentation.emailForDisplay(false, "old@example.org"))
+        assertEquals(null, HomeAccountPresentation.emailForDisplay(true, ""))
+        assertEquals(null, HomeAccountPresentation.emailForDisplay(true, "profile name"))
+        assertEquals(null, HomeAccountPresentation.emailForDisplay(true, "unsafe@exa\nmple.org"))
+        assertEquals("current@example.org", HomeAccountPresentation.emailForDisplay(true, " current@example.org "))
+        assertEquals("another@example.org", HomeAccountPresentation.emailForDisplay(true, "another@example.org"))
+    }
+
+    @Test fun onlyTheCurrentAccountBoundProfileCanSuppressDuplicateEmail() {
+        assertEquals(true, HomeAccountPresentation.profileRepeatsAccount(true, "user@example.org", "USER@example.org"))
+        assertEquals(false, HomeAccountPresentation.profileRepeatsAccount(false, "user@example.org", "user@example.org"))
+        assertEquals(false, HomeAccountPresentation.profileRepeatsAccount(true, "My local profile", "user@example.org"))
+        assertEquals(false, HomeAccountPresentation.profileRepeatsAccount(true, "old@example.org", null))
+    }
+
+    @Test fun authRejectionIsNotInferredFromUnrelatedFailures() {
+        for (msg in listOf("HTTP 401", "HTTP 403", "subscription:http:401", "subscription:http:403")) {
+            assertEquals(true, HomeAccountPresentation.authorizationRejected(msg))
+        }
+        for (msg in listOf(null, "panel:invalid", "subscription:network", "HTTP 503", "Account changed")) {
+            assertEquals(false, HomeAccountPresentation.authorizationRejected(msg))
+        }
     }
 
     @Test fun secondarySyncIsOnlyAvailableToAnAccountWhenTheHeroDoesNotHandleIt() {

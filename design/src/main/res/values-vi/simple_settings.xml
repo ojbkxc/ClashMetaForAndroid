@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_simple_appearance">Giao diện và ngôn ngữ</string>
+    <string name="settings_simple_appearance_summary">Chủ đề và ngôn ngữ hệ thống</string>
+    <string name="settings_simple_network_summary">TUN và định tuyến theo ứng dụng</string>
+    <string name="settings_simple_advanced_note">Tùy chọn dành cho người dùng có kinh nghiệm. Chỉ thay đổi khi cần thiết.</string>
+    <string name="settings_simple_expand">Cài đặt nâng cao</string>
+    <string name="settings_simple_collapse">Ẩn cài đặt nâng cao</string>
+    <string name="settings_simple_app_intro">Dùng chủ đề hệ thống hoặc chọn giao diện bạn thích. Ngôn ngữ được quản lý trong cài đặt Android.</string>
+    <string name="settings_simple_network_intro">Nên dùng TUN cho kết nối thông thường. Giữ nguyên cấu hình DNS, định tuyến và ngăn xếp trừ khi mạng có yêu cầu riêng.</string>
+    <string name="settings_simple_language">Ngôn ngữ</string>
+    <string name="settings_simple_language_app">Chọn ngôn ngữ ứng dụng này trong cài đặt Android.</string>
+    <string name="settings_simple_language_device">Phiên bản Android này dùng ngôn ngữ thiết bị. Mở cài đặt ngôn ngữ thiết bị.</string>
+    <string name="settings_simple_language_unavailable">Không thể mở cài đặt ngôn ngữ. Hãy đổi ngôn ngữ trong cài đặt Android.</string>
+    <string name="settings_simple_tun_title">Bộ điều hợp mạng ảo TUN (khuyến nghị)</string>
+    <string name="settings_simple_tun_stack">Ngăn xếp mạng TUN</string>
+</resources>

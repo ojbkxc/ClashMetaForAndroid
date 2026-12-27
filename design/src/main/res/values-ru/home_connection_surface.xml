@@ -13,4 +13,7 @@
     <string name="home_mode_direct_explanation">Прямой режим · Трафик передаётся без прокси.</string>
     <string name="home_mode_script_explanation">Режим скрипта · Трафик обрабатывается по настроенному скрипту.</string>
     <string name="home_mode_unavailable">Текущий режим недоступен. Откройте список режимов и узлов.</string>
+    <string name="home_header_sign_in">Войти</string>
+    <string name="home_current_subscription">Текущая подписка</string>
+    <string name="home_header_account">Аккаунт</string>
 </resources>

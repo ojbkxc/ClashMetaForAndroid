@@ -13,4 +13,7 @@
     <string name="home_mode_direct_explanation">직접 연결 모드 · 프록시를 거치지 않고 연결합니다.</string>
     <string name="home_mode_script_explanation">스크립트 모드 · 설정된 스크립트에 따라 트래픽을 처리합니다.</string>
     <string name="home_mode_unavailable">현재 모드를 불러오지 못했습니다. 눌러 모드와 노드를 확인하세요.</string>
+    <string name="home_header_sign_in">로그인</string>
+    <string name="home_current_subscription">현재 구독</string>
+    <string name="home_header_account">계정</string>
 </resources>

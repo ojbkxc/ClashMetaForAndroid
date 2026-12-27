@@ -3,7 +3,7 @@
     <string name="nested_app_intro">Change how the app looks and behaves. For connection settings, go back and choose Network.</string>
     <string name="nested_network_intro">Choose which traffic enters the Android VPN. Your active profile and proxy mode decide how that traffic is routed.</string>
     <string name="nested_device_traffic">Device traffic</string>
-    <string name="nested_vpn_hint">Use the Android VPN to handle traffic from apps on this device. This does not by itself share the proxy with hotspot devices.</string>
+    <string name="nested_vpn_hint">When enabled, Android VPN routes eligible device traffic through a virtual adapter without Root. When disabled, only the proxy core runs; no TUN adapter is created. Hotspot devices do not automatically use the proxy.</string>
     <string name="nested_app_routing">Which apps use the VPN</string>
     <string name="nested_apps_all">All apps mode: this list does not filter traffic. To use your selection, change the mode in Network settings.</string>
     <string name="nested_apps_include">Only selected apps use the VPN. Unselected apps use their normal connection.</string>

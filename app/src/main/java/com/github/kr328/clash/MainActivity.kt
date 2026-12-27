@@ -14,12 +14,15 @@ import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.MainDesign
+import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
+import com.github.kr328.clash.v2board.SessionIdentity
+import com.github.kr328.clash.v2board.V2BoardSession
 import com.github.kr328.clash.v2board.SyncLog
 import com.github.kr328.clash.v2board.V2BoardSync
 import kotlinx.coroutines.CancellationException
@@ -54,7 +57,9 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var isRefreshingAccountInfo = false
     private var lastAccountRefreshTime = 0L
     private var accountRefreshCooldown = ACCOUNT_REFRESH_COOLDOWN_MS
-    private var refreshedIdentity: com.github.kr328.clash.v2board.SessionIdentity? = null
+    private var refreshedIdentity: SessionIdentity? = null
+    private var rejectedIdentity: SessionIdentity? = null
+    private var confirmedIdentity: SessionIdentity? = null
     private var syncJob: Job? = null
     private val quickStart = Channel<Unit>(Channel.CONFLATED)
     private var connectionTimeout: Job? = null
@@ -64,6 +69,11 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     override suspend fun main() {
         val design = MainDesign(this)
+        // A saved current session is an account, not a new sign-in, even before
+        // the first profile load. Wait for the existing refresh to confirm its email.
+        accountSnapshot(V2BoardSync.getInstance(this).session).let {
+            design.setAccountInfo(it.loggedIn, it.email)
+        }
 
         setContentDesign(design)
         // ActivityStart is queued by BaseActivity, including on first launch.
@@ -144,8 +154,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                             startActivity(ProfilesActivity::class.intent)
                         MainDesign.Request.OpenSettings ->
                             startActivity(SettingsActivity::class.intent)
-                        MainDesign.Request.OpenV2BoardLogin ->
-                            startActivity(V2BoardActivity.openLogin(this@MainActivity))
+                        MainDesign.Request.OpenV2BoardLogin -> openAccount()
                         MainDesign.Request.SyncSubscription -> {
                             if (syncJob?.isActive != true) {
                                 syncJob = launch {
@@ -191,8 +200,58 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
+    // Read identity and its metadata together, using the session's own mutation lock.
+    // No profile name, prior UI value or independent cache can stand in for an account email.
+    private class AccountSnapshot(
+        val loggedIn: Boolean,
+        val email: String?,
+        val plan: String,
+        val expiredAt: Long,
+        val profileUuid: String,
+    )
+
+    private fun accountSnapshot(session: V2BoardSession): AccountSnapshot = synchronized(session) {
+        val identity = session.identity()
+        val loggedIn = session.isLoggedIn && session.isCurrent(identity) && rejectedIdentity != identity
+        AccountSnapshot(
+            loggedIn,
+            HomeAccountPresentation.emailForDisplay(loggedIn && confirmedIdentity == identity, session.email),
+            if (loggedIn) session.planName else "",
+            if (loggedIn) session.expiredAt else 0L,
+            if (loggedIn) session.v2boardProfileUuid else "",
+        )
+    }
+
+    private fun openAccount() {
+        val session = V2BoardSync.getInstance(this).session
+        // A locally stored credential can have been rejected by the server.
+        // Offer a fresh login in that case, but never silently delete credentials.
+        val rejected = rejectedIdentity?.let(session::isCurrent) == true
+        if (rejected) lastAccountRefreshTime = 0L
+        startActivity(if (rejected) V2BoardActivity.openFreshLogin(this) else V2BoardActivity.openLogin(this))
+    }
+
+    private fun recordAccountResult(session: V2BoardSession, identity: SessionIdentity, result: Result<*>) {
+        if (!session.isCurrent(identity)) return
+        val previousRejected = rejectedIdentity
+        val previousConfirmed = confirmedIdentity
+        if (result.isSuccess) {
+            confirmedIdentity = identity
+            if (rejectedIdentity == identity) rejectedIdentity = null
+        } else if (HomeAccountPresentation.authorizationRejected(result.exceptionOrNull()?.message)) {
+            rejectedIdentity = identity
+            confirmedIdentity = null
+        }
+        if ((previousRejected != rejectedIdentity || previousConfirmed != confirmedIdentity) && activityStarted) {
+            events.trySend(Event.V2BoardLoginChanged)
+        }
+    }
+
     private suspend fun MainDesign.fetch(connectionSettled: Boolean = false) {
         val running = clashRunning
+        val sync = V2BoardSync.getInstance(this@MainActivity)
+        val session = sync.session
+        accountSnapshot(session).let { setAccountInfo(it.loggedIn, it.email) }
         // Do not retain an old mode when returning from the proxy screen or
         // when the service is restarted. We read it only from the live core.
         setMode(null)
@@ -202,13 +261,13 @@ class MainActivity : BaseActivity<MainDesign>() {
             expiryWarned = false
             trafficWarned = false
         }
-        val sync = V2BoardSync.getInstance(this@MainActivity)
-        val session = sync.session
-
         val nowMs = System.currentTimeMillis()
         val elapsed = android.os.SystemClock.elapsedRealtime()
         val liveIdentity = session.identity()
         if (refreshedIdentity != liveIdentity) {
+            // Prior failures are identity-specific, including the issuing origin.
+            if (rejectedIdentity != liveIdentity) rejectedIdentity = null
+            if (confirmedIdentity != liveIdentity) confirmedIdentity = null
             refreshedIdentity = liveIdentity
             lastAccountRefreshTime = 0L
             accountRefreshCooldown = ACCOUNT_REFRESH_COOLDOWN_MS
@@ -227,6 +286,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                 try {
                     if (needSubscribeMeta) {
                         val result = sync.fetchSubscribeUrl(identity)
+                        recordAccountResult(session, identity, result)
                         if (result.isFailure) {
                             if (session.isCurrent(identity)) accountRefreshCooldown = ACCOUNT_REFRESH_FAILURE_COOLDOWN_MS
                             return@launch // Don't immediately send a second account request to the same broken API.
@@ -234,24 +294,24 @@ class MainActivity : BaseActivity<MainDesign>() {
                     }
                     if (!session.isCurrent(identity)) return@launch
                     val info = sync.fetchUserInfo(identity)
+                    recordAccountResult(session, identity, info)
                     if (session.isCurrent(identity)) accountRefreshCooldown = if (info.isSuccess)
                         ACCOUNT_REFRESH_COOLDOWN_MS else ACCOUNT_REFRESH_FAILURE_COOLDOWN_MS
-                    if (activityStarted && (session.email != oldEmail || session.balance != oldBalance ||
+                    if (activityStarted && (session.identity() != identity || session.email != oldEmail || session.balance != oldBalance ||
                             session.planName != oldPlan || session.expiredAt != oldExpire)) {
                         events.trySend(Event.V2BoardLoginChanged)
                     }
                 } finally {
                     isRefreshingAccountInfo = false
+                    if (activityStarted && session.identity() != identity) events.trySend(Event.V2BoardLoginChanged)
                 }
             }
         }
 
-        val belongsToAccount = session.isLoggedIn && active != null &&
-            active.uuid.toString() == session.v2boardProfileUuid
-        val displayAccountName = session.email.takeIf { it.isNotBlank() }
-            ?: active?.name?.takeIf { belongsToAccount }
-            ?: getString(DesignR.string.v2board_dashboard)
-        setAccountInfo(session.isLoggedIn, displayAccountName, session.balance)
+        val account = accountSnapshot(session)
+        val belongsToAccount = account.loggedIn && active != null &&
+            active.uuid.toString() == account.profileUuid
+        setAccountInfo(account.loggedIn, account.email)
 
         val used = SubscriptionPolicy.usedBytes(active?.upload ?: 0, active?.download ?: 0)
         val total = active?.total ?: 0
@@ -259,7 +319,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         val flowProgress = SubscriptionPolicy.progress(used, total)
         val flowPercentText = if (flowInfo != null) "${flowProgress / 10}%" else null
 
-        val expireMs = if (belongsToAccount && session.expiredAt > 0L) session.expiredAt else active?.expire ?: 0L
+        val expireMs = if (belongsToAccount && account.expiredAt > 0L) account.expiredAt else active?.expire ?: 0L
         val daysLeft = kotlin.math.ceil((expireMs - nowMs).toDouble() / TimeUnit.DAYS.toMillis(1)).toInt()
         val (expiryText, expiryColor) = if (expireMs > 0L) {
             when {
@@ -272,14 +332,20 @@ class MainActivity : BaseActivity<MainDesign>() {
             null to null
         }
 
-        val planName = session.planName.takeIf { belongsToAccount && it.isNotBlank() }
+        val planName = account.plan.takeIf { belongsToAccount && it.isNotBlank() }
+        val repeatsEmail = HomeAccountPresentation.profileRepeatsAccount(belongsToAccount, active?.name, account.email)
+        val profileName = if (repeatsEmail) {
+            planName?.takeUnless { HomeAccountPresentation.profileRepeatsAccount(true, it, account.email) }
+                ?: getString(DesignR.string.home_current_subscription)
+        } else active?.name
+        val distinctPlanName = planName?.takeUnless { repeatsEmail }
 
         setHeroState(
             running = running,
-            loggedIn = session.isLoggedIn,
+            loggedIn = account.loggedIn,
             hasActiveProfile = active?.imported == true,
-            profileName = active?.name,
-            planName = planName,
+            profileName = profileName,
+            planName = distinctPlanName,
             expiryText = expiryText,
             expiryColor = expiryColor,
             connectionSettled = connectionSettled,
@@ -297,14 +363,14 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         val profileSubtitle = when {
             active == null -> null
-            !expiryText.isNullOrBlank() && !planName.isNullOrBlank() -> "$planName · $expiryText"
+            !expiryText.isNullOrBlank() && !distinctPlanName.isNullOrBlank() -> "$distinctPlanName · $expiryText"
             !expiryText.isNullOrBlank() -> expiryText
-            !planName.isNullOrBlank() -> planName
+            !distinctPlanName.isNullOrBlank() -> distinctPlanName
             else -> null
         }
 
         setProfileCard(
-            profileName = active?.name,
+            profileName = profileName,
             subtitle = profileSubtitle,
             flowInfo = flowInfo,
             flowPercentText = flowPercentText,
@@ -375,15 +441,16 @@ class MainActivity : BaseActivity<MainDesign>() {
         val sync = V2BoardSync.getInstance(this)
         val session = sync.session
 
-        if (!session.isLoggedIn) {
+        if (!accountSnapshot(session).loggedIn) {
             SyncLog.add("未登录，请先登录")
-            startActivity(V2BoardActivity.openLogin(this))
+            openAccount()
             return
         }
 
         SyncLog.add("已登录，开始通过API获取订阅...")
         val identity = session.identity()
         val result = sync.fetchSubscribeUrl(identity)
+        recordAccountResult(session, identity, result)
         if (!session.isCurrent(identity)) return
 
         if (result.isSuccess) {
@@ -397,7 +464,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                     ToastDuration.Short
                 )
                 design.fetch()
-                sync.fetchUserInfo(identity)
+                recordAccountResult(session, identity, sync.fetchUserInfo(identity))
                 if (activityStarted && session.isCurrent(identity)) events.trySend(Event.V2BoardLoginChanged)
             } else {
                 design.showSubscriptionRetry(syncResult.exceptionOrNull())

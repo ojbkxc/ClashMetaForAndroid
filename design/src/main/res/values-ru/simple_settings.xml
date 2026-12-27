@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_simple_appearance">Оформление и язык</string>
+    <string name="settings_simple_appearance_summary">Тема и язык системы</string>
+    <string name="settings_simple_network_summary">TUN и маршрутизация приложений</string>
+    <string name="settings_simple_advanced_note">Параметры для опытных пользователей. Меняйте их только при необходимости.</string>
+    <string name="settings_simple_expand">Расширенные настройки</string>
+    <string name="settings_simple_collapse">Скрыть расширенные настройки</string>
+    <string name="settings_simple_app_intro">Используйте системную тему или выберите оформление. Язык задаётся в настройках Android.</string>
+    <string name="settings_simple_network_intro">Для обычного подключения рекомендуется TUN. Без особых требований сети оставьте текущие настройки DNS, маршрутов и стека.</string>
+    <string name="settings_simple_language">Язык</string>
+    <string name="settings_simple_language_app">Выберите язык этого приложения в настройках Android.</string>
+    <string name="settings_simple_language_device">В этой версии Android используется язык устройства. Открыть настройки языка устройства.</string>
+    <string name="settings_simple_language_unavailable">Не удалось открыть настройки языка. Измените язык в настройках Android.</string>
+    <string name="settings_simple_tun_title">Виртуальный адаптер TUN (рекомендуется)</string>
+    <string name="settings_simple_tun_stack">Сетевой стек TUN</string>
+</resources>

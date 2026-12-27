@@ -13,4 +13,7 @@
     <string name="home_mode_direct_explanation">ダイレクトモード · プロキシを経由せず通信します。</string>
     <string name="home_mode_script_explanation">スクリプトモード · 設定されたスクリプトに従って通信を処理します。</string>
     <string name="home_mode_unavailable">現在のモードを取得できません。タップしてモードとノードを確認。</string>
+    <string name="home_header_sign_in">ログイン</string>
+    <string name="home_current_subscription">現在のサブスクリプション</string>
+    <string name="home_header_account">アカウント</string>
 </resources>

@@ -15,6 +15,7 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
         CheckUpdate,
         ViewSyncLog,
         DiagnoseConnection,
+        OpenHelp,
         StartNetwork,
         StartOverride,
         StartMetaFeature,
@@ -52,7 +53,7 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
     private fun applyAdvancedVisibility() {
         binding.advancedGroup.visibility = if (advancedExpanded) View.VISIBLE else View.GONE
         binding.advancedToggle.title = context.getText(
-            if (advancedExpanded) R.string.settings_collapse_advanced else R.string.settings_expand_advanced
+            if (advancedExpanded) R.string.settings_simple_collapse else R.string.settings_simple_expand
         )
         binding.advancedToggle.setDisclosure(advancedExpanded)
     }

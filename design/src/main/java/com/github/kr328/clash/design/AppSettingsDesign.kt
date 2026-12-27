@@ -1,9 +1,8 @@
 package com.github.kr328.clash.design
 
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import android.os.Build
 import android.view.View
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
 import com.github.kr328.clash.design.model.Behavior
@@ -27,6 +26,7 @@ class AppSettingsDesign(
     enum class Request {
         ReCreateAllActivities,
         OpenGitHub,
+        OpenLanguageSettings,
         CheckUpdate,
     }
 
@@ -49,16 +49,7 @@ class AppSettingsDesign(
             ""
         }
 
-        val screen = groupedSettingsPage(context, R.string.nested_app_intro) {
-            section(R.string.behavior)
-
-            switch(
-                value = behavior::autoRestart,
-                icon = R.drawable.ic_baseline_restore,
-                title = R.string.auto_restart,
-                summary = R.string.allow_clash_auto_restart,
-            )
-
+        val screen = groupedSettingsPage(context, R.string.settings_simple_app_intro) {
             section(R.string.interface_)
 
             selectableList(
@@ -77,58 +68,79 @@ class AppSettingsDesign(
                 }
             }
 
-            switch(
-                value = uiStore::hideAppIcon,
-                icon = R.drawable.ic_baseline_hide,
-                title = R.string.hide_app_icon_title,
-                summary = R.string.hide_app_icon_desc,
-            ) {
-                listener = OnChangedListener {
-                    onHideIconChange(uiStore::hideAppIcon.get())
-                }
-            }
-
-            switch(
-                value = uiStore::hideFromRecents,
-                icon = R.drawable.ic_baseline_stack,
-                title = R.string.hide_from_recents_title,
-                summary = R.string.hide_from_recents_desc,
-            ) {
-                listener = OnChangedListener {
-                    requests.trySend(Request.ReCreateAllActivities)
-                }
-            }
-
-            section(R.string.service)
-
-            switch(
-                value = srvStore::dynamicNotification,
-                icon = R.drawable.ic_baseline_domain,
-                title = R.string.show_traffic,
-                summary = R.string.show_traffic_summary
-            ) {
-                enabled = !running
-            }
-
-            section(R.string.about)
-
             clickable(
-                icon = R.drawable.ic_github,
-                title = R.string.about,
-                summary = "github.com/ojbkxc/ClashMetaForAndroid"
+                title = R.string.settings_simple_language,
+                summary = if (Build.VERSION.SDK_INT >= 33)
+                    R.string.settings_simple_language_app else R.string.settings_simple_language_device,
             ) {
-                clicked {
-                    requests.trySend(Request.OpenGitHub)
-                }
+                clicked { requests.trySend(Request.OpenLanguageSettings) }
             }
 
-            clickable(
-                icon = R.drawable.ic_baseline_info,
-                title = R.string.version,
-                summary = currentVersion
-            ) {
-                clicked {
-                    requests.trySend(Request.CheckUpdate)
+            advanced {
+                section(R.string.behavior)
+
+                switch(
+                    value = behavior::autoRestart,
+                    icon = R.drawable.ic_baseline_restore,
+                    title = R.string.auto_restart,
+                    summary = R.string.allow_clash_auto_restart,
+                )
+
+                section(R.string.interface_)
+
+                switch(
+                    value = uiStore::hideAppIcon,
+                    icon = R.drawable.ic_baseline_hide,
+                    title = R.string.hide_app_icon_title,
+                    summary = R.string.hide_app_icon_desc,
+                ) {
+                    listener = OnChangedListener {
+                        onHideIconChange(uiStore::hideAppIcon.get())
+                    }
+                }
+
+                switch(
+                    value = uiStore::hideFromRecents,
+                    icon = R.drawable.ic_baseline_stack,
+                    title = R.string.hide_from_recents_title,
+                    summary = R.string.hide_from_recents_desc,
+                ) {
+                    listener = OnChangedListener {
+                        requests.trySend(Request.ReCreateAllActivities)
+                    }
+                }
+
+                section(R.string.service)
+
+                switch(
+                    value = srvStore::dynamicNotification,
+                    icon = R.drawable.ic_baseline_domain,
+                    title = R.string.show_traffic,
+                    summary = R.string.show_traffic_summary
+                ) {
+                    enabled = !running
+                }
+
+                section(R.string.about)
+
+                clickable(
+                    icon = R.drawable.ic_github,
+                    title = R.string.about,
+                    summary = "github.com/ojbkxc/ClashMetaForAndroid"
+                ) {
+                    clicked {
+                        requests.trySend(Request.OpenGitHub)
+                    }
+                }
+
+                clickable(
+                    icon = R.drawable.ic_baseline_info,
+                    title = R.string.version,
+                    summary = currentVersion
+                ) {
+                    clicked {
+                        requests.trySend(Request.CheckUpdate)
+                    }
                 }
             }
         }

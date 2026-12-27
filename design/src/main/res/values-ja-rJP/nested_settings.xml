@@ -3,7 +3,7 @@
     <string name="nested_app_intro">アプリの見た目と動作を変更します。接続方法を変更するには、前の画面でネットワークを選んでください。</string>
     <string name="nested_network_intro">Android VPN に入る通信を選びます。その先の経路は使用中のプロファイルとプロキシモードで決まります。</string>
     <string name="nested_device_traffic">この端末の通信</string>
-    <string name="nested_vpn_hint">この端末のアプリの通信を Android VPN で処理します。これだけではテザリング先の端末はプロキシを使用しません。</string>
+    <string name="nested_vpn_hint">有効にすると Android VPN の仮想アダプターが対象の端末通信を処理します。Root 権限は不要です。無効の場合はプロキシコアのみが動作し、TUN は作成されません。テザリング先の端末は自動ではプロキシを使用しません。</string>
     <string name="nested_app_routing">VPN を使うアプリ</string>
     <string name="nested_apps_all">すべてのアプリが対象です。この一覧の選択を反映するには、ネットワーク設定でモードを変更してください。</string>
     <string name="nested_apps_include">選択したアプリだけが VPN を使います。それ以外は通常の接続を使います。</string>

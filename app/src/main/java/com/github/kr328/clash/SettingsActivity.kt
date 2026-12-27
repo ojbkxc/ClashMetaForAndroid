@@ -62,6 +62,8 @@ class SettingsActivity : BaseActivity<SettingsDesign>() {
                                 diagnosticJob = launch { showConnectionDiagnostic() }
                             }
                         }
+                        SettingsDesign.Request.OpenHelp ->
+                            startActivity(HelpActivity::class.intent)
                         SettingsDesign.Request.ViewSyncLog ->
                             startActivity(SyncLogActivity::class.intent)
                         SettingsDesign.Request.StartNetwork ->
