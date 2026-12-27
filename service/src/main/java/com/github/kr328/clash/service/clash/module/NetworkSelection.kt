@@ -2,10 +2,10 @@ package com.github.kr328.clash.service.clash.module
 
 /** Selection is driven by callback lifetimes, never wall time. No sensitive link details are logged. */
 internal class NetworkSelection<K : Any> {
-    data class Choice<K>(val network: K?, val generation: Long, val dns: List<String>)
+    data class Choice<K>(val network: K?, val generation: Long, val dns: List<String>, val probeEpoch: Long = generation)
     /** Only interface/default-router changes invalidate a path; DHCP DNS updates and
      * address-list churn (such as temporary IPv6 addresses) do not close live traffic. */
-    data class LinkPath(val interfaceName: String?, val defaultRoutes: Set<String>)
+    data class LinkPath(val interfaceName: String?, val defaultRoutes: Set<String>, val nat64Prefix: String? = null)
 
     private data class Candidate(
         var generation: Long,
@@ -16,6 +16,7 @@ internal class NetworkSelection<K : Any> {
         var linksKnown: Boolean = true,
         var linkPath: LinkPath? = null,
         var blocked: Boolean = false,
+        var probeEpoch: Long = generation,
     )
 
     private val candidates = LinkedHashMap<K, Candidate>()
@@ -28,26 +29,37 @@ internal class NetworkSelection<K : Any> {
             candidates[key] = Candidate(++generation, priority, validated, dns = dns.toList(), linksKnown = linksKnown, linkPath = path)
         } else {
             // Duplicate availability from a callback is not a different physical path.
+            if (existing.losing) existing.probeEpoch = ++generation
             existing.losing = false
             if (priority != null) {
-                existing.priority = priority
-                existing.validated = validated
+                updateCapabilities(existing, priority, validated)
                 if (linksKnown) {
                     updateLinks(existing, dns, path)
                 }
             }
         }
+        best()
     }
 
     @Synchronized fun capabilities(key: K, priority: Int?, validated: Boolean) {
-        candidates[key]?.apply {
-            this.priority = priority
-            this.validated = validated
+        candidates[key]?.let { updateCapabilities(it, priority, validated) }
+        best()
+    }
+
+    private fun updateCapabilities(candidate: Candidate, priority: Int?, validated: Boolean) {
+        // If the same Android handle was temporarily disallowed and restored before
+        // the consumer wakes, the former measurements/connection path are stale.
+        if (candidate.priority != null && candidate.priority != priority) {
+            candidate.generation = ++generation
+            candidate.probeEpoch = candidate.generation
         }
+        candidate.priority = priority
+        candidate.validated = validated
     }
 
     @Synchronized fun dns(key: K, values: List<String>, path: LinkPath? = null) {
         candidates[key]?.let { updateLinks(it, values, path) }
+        best()
     }
 
     private fun updateLinks(candidate: Candidate, values: List<String>, path: LinkPath?) {
@@ -56,8 +68,15 @@ internal class NetworkSelection<K : Any> {
         // using an existing path. Replacement/removal or interface changes do.
         if (path != null && previous != null &&
             ((previous.interfaceName != null && previous.interfaceName != path.interfaceName) ||
-                !path.defaultRoutes.containsAll(previous.defaultRoutes))) {
+                !path.defaultRoutes.containsAll(previous.defaultRoutes) ||
+                (previous.nat64Prefix != null && previous.nat64Prefix != path.nat64Prefix))) {
             candidate.generation = ++generation
+            candidate.probeEpoch = candidate.generation
+        } else if (candidate.linksKnown && (candidate.dns != values ||
+                (previous != null && path != null && previous.nat64Prefix != path.nat64Prefix))) {
+            // DNS/NAT64 additions need fresh hostname test results but should not
+            // terminate existing connections on an unchanged physical path.
+            candidate.probeEpoch = ++generation
         }
         if (path != null) candidate.linkPath = path
         candidate.dns = values.toList()
@@ -65,24 +84,39 @@ internal class NetworkSelection<K : Any> {
     }
 
     @Synchronized fun blocked(key: K, blocked: Boolean) {
-        candidates[key]?.blocked = blocked
+        candidates[key]?.let {
+            if (it.blocked != blocked) {
+                it.blocked = blocked
+                it.generation = ++generation
+                it.probeEpoch = it.generation
+            }
+        }
+        best()
     }
 
     @Synchronized fun losing(key: K) {
         // A deadline passing does not mean connectivity recovered. Use the OS lifecycle.
-        candidates[key]?.losing = true
+        candidates[key]?.let {
+            if (!it.losing) {
+                it.losing = true
+                it.probeEpoch = ++generation
+            }
+        }
+        best()
     }
 
     @Synchronized fun lost(key: K) {
         candidates.remove(key)
+        best()
     }
 
     @Synchronized fun isProbePath(choice: Choice<K>): Boolean {
         val key = choice.network ?: return false
         val candidate = candidates[key] ?: return false
-        return candidate.generation == choice.generation && !candidate.losing && !candidate.blocked &&
+        return candidate.generation == choice.generation && candidate.probeEpoch == choice.probeEpoch &&
+            !candidate.losing && !candidate.blocked && candidate.linksKnown &&
             candidate.priority != null && candidate.priority!! < 20 &&
-            best().let { it.network == key && it.generation == choice.generation }
+            best().let { it.network == key && it.generation == choice.generation && it.probeEpoch == choice.probeEpoch }
     }
 
     @Synchronized fun best(): Choice<K> {
@@ -92,8 +126,15 @@ internal class NetworkSelection<K : Any> {
                 { it.key != preferred }, { it.value.generation }
             )
         )
-        preferred = best?.key
-        return Choice(best?.key, best?.value?.generation ?: 0L, best?.value?.dns.orEmpty())
+        // Evaluate selection at callback time, not only in the conflated
+        // consumer. A Wi-Fi -> cellular -> Wi-Fi sequence can otherwise
+        // leave a pre-handoff measurement valid after returning.
+        if (preferred != best?.key) {
+            best?.value?.probeEpoch = ++generation
+            preferred = best?.key
+        }
+        return Choice(best?.key, best?.value?.generation ?: 0L, best?.value?.dns.orEmpty(),
+            best?.value?.probeEpoch ?: 0L)
     }
 }
 

@@ -7,7 +7,7 @@ import java.util.*
 @TypeConverters(Converters::class)
 interface SelectionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    fun setSelected(selection: Selection)
+    suspend fun setSelected(selection: Selection)
 
     @Query("DELETE FROM selections WHERE uuid = :uuid AND proxy = :proxy")
     fun removeSelected(uuid: UUID, proxy: String)

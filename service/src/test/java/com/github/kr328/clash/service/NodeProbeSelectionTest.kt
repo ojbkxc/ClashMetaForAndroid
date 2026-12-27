@@ -15,7 +15,8 @@ class NodeProbeSelectionTest {
         assertFalse(paths.isProbePath(wifi))
         assertTrue(paths.isProbePath(paths.best()))
         paths.lost("cell")
-        assertTrue(paths.isProbePath(wifi))
+        assertFalse(paths.isProbePath(wifi))
+        assertTrue(paths.isProbePath(paths.best()))
     }
 
     @Test fun onlyCurrentKnownNonLosingGenerationMayProbe() {

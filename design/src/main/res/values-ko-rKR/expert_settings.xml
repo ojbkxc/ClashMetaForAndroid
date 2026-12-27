@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="expert_connection_summary">모드, DNS 및 로컬 접근</string>
+    <string name="expert_routing_summary">트래픽 식별 및 라우팅 데이터베이스</string>
+    <string name="expert_ports_help">로컬 프록시 서비스 포트입니다. 필요한 경우에만 변경하세요.</string>
+    <string name="expert_controller_help">외부 제어로 네트워크 설정이 노출될 수 있습니다. 신뢰할 수 있는 출처와 비밀 키로 보호하세요.</string>
+    <string name="expert_dns_help">일반적으로 프로필의 DNS 설정을 사용하세요.</string>
+    <string name="expert_resolvers_help">사용자 지정 DNS 서버와 필터는 도메인 확인에 영향을 줍니다.</string>
+    <string name="expert_engine_help">지연 테스트, 연결 시도, 앱별 라우팅에 영향을 줍니다.</string>
+    <string name="expert_identification_help">트래픽 헤더에서 목적지를 식별하여 라우팅 규칙 적용을 지원합니다.</string>
+    <string name="expert_identification">트래픽 식별</string>
+    <string name="expert_identification_details">식별 세부 설정</string>
+    <string name="expert_geo_help">신뢰할 수 있는 데이터만 가져오세요. 해당 로컬 파일을 교체합니다.</string>
+    <string name="expert_geoip_format">IP 지리 정보 (.dat, .mmdb, .metadb, .db)</string>
+    <string name="expert_geosite_format">도메인 그룹 (.dat)</string>
+    <string name="expert_country_format">국가 및 지역 정보 (.mmdb)</string>
+    <string name="expert_asn_format">네트워크 사업자 정보 (.mmdb)</string>
+    <string name="import_asn_file">네트워크 사업자 정보 가져오기</string>
+    <string name="skip_src_address">제외할 출발지 IP 범위</string>
+    <string name="skip_dst_address">제외할 목적지 IP 범위</string>
+    <string name="external_controller">제어 주소</string>
+    <string name="external_controller_tls">보안 제어 주소 (TLS)</string>
+    <string name="allow_origins">허용 웹 출처 (CORS)</string>
+    <string name="allow_private_network">사설 네트워크 접근 허용 (CORS)</string>
+</resources>

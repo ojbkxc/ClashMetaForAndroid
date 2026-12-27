@@ -64,10 +64,17 @@ class ClashManager(private val context: Context) : IClashManager,
         return Clash.queryOverride(slot)
     }
 
-    override fun patchSelector(group: String, name: String): Boolean {
-        val profile = store.activeProfile
-        return rememberAcceptedSelection(profile, { Clash.patchSelector(group, name) }, { store.activeProfile }) {
-            SelectionDao().setSelected(Selection(it, group, name))
+    override suspend fun patchSelector(group: String, name: String): Boolean = ProfileProcessor.edit {
+        val profile = store.activeProfile ?: return@edit false
+        if (!LocalPurposeRoutes.isLoadedProfile(profile)) return@edit false
+        currentCoroutineContext().ensureActive()
+        // Serialize core mutation and durable persistence with configuration
+        // loading/restoration. Once the core accepts, finish the write even if
+        // this Binder caller goes away; never save a rejected selection.
+        withContext(NonCancellable) {
+            rememberAcceptedSelection(profile, { Clash.patchSelector(group, name) }, { store.activeProfile }) {
+                SelectionDao().setSelected(Selection(it, group, name))
+            }
         }
     }
 

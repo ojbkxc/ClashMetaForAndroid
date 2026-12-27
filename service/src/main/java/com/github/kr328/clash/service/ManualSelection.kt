@@ -8,3 +8,7 @@ internal inline fun <P : Any> rememberAcceptedSelection(
     if (profile != null && currentProfile() == profile) save(profile)
     return true
 }
+
+/** Active preference and successfully loaded core identity must both agree. */
+internal fun <P : Any> canApplyManualSelection(active: P?, loaded: P?, runtimeReady: Boolean): Boolean =
+    runtimeReady && active != null && active == loaded

@@ -16,6 +16,7 @@ data class FetchStatus(
         FetchConfiguration,
         FetchProviders,
         Verifying,
+        SubscriptionMetadata, // Internal normalized primary-response headers; not a UI progress event.
     }
 
     override fun describeContents(): Int {

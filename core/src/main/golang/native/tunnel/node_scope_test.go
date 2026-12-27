@@ -136,13 +136,16 @@ func TestManualSelectionRejectsStaleRowWithoutDisconnecting(t *testing.T) {
 	}
 	previous := selector.Now()
 	disconnected := 0
-	closeGroup := func(string) { disconnected++ }
-	if applyManualSelection("manual", "removed node", selector.Set, closeGroup) || disconnected != 0 || selector.Now() != previous {
+	prepareClose := func(string) func() { return func() { disconnected++ } }
+	if applyManualSelection("manual", "removed node", selector.Set, prepareClose, func() bool { return selector.Now() != previous }) || disconnected != 0 || selector.Now() != previous {
 		t.Fatal("rejected choice changed route or closed connections")
 	}
 	next := pd.Proxies()[1].Name()
-	if !applyManualSelection("manual", next, selector.Set, closeGroup) || disconnected != 1 || selector.Now() != next {
+	if !applyManualSelection("manual", next, selector.Set, prepareClose, func() bool { return selector.Now() != previous }) || disconnected != 1 || selector.Now() != next {
 		t.Fatal("valid manual choice did not apply once")
+	}
+	if !applyManualSelection("manual", next, selector.Set, prepareClose, func() bool { return selector.Now() != next }) || disconnected != 1 {
+		t.Fatal("unchanged choice disconnected traffic")
 	}
 }
 

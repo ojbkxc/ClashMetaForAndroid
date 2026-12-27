@@ -281,7 +281,11 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 (state == HomeConnectionState.Disconnecting && running)
             // A high-contrast white power glyph on green indicates the local service,
             // not a verified VPN tunnel or external connectivity.
-            statusIcon.backgroundTintList = if (active) ColorStateList.valueOf(0xff0d9270.toInt()) else null
+            // Tinting a whole ripple can also tint its mask; set the exact
+            // circular state drawable instead, with no inherited button shadow.
+            statusIcon.backgroundTintList = null
+            statusIcon.setBackgroundResource(if (active) R.drawable.bg_home_hero_symbol_active
+                else R.drawable.bg_home_hero_symbol)
             statusIcon.imageTintList = ColorStateList.valueOf(
                 if (active) android.graphics.Color.WHITE else colorTextPrimary
             )
@@ -291,15 +295,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 HomeConnectionState.Connecting -> R.string.home_connecting
                 else -> R.string.home_disconnecting
             }) else null
-            // Ready already says "Tap to connect" in its primary heading.
-            // Only the connected state needs a separate disconnect hint.
-            val hint = R.string.home_tap_disconnect.takeIf { state == HomeConnectionState.Connected }
-            statusPowerHint.visibility = when {
-                hint != null -> View.VISIBLE
-                state == HomeConnectionState.Disconnecting -> View.INVISIBLE
-                else -> View.GONE
-            }
-            if (hint != null) statusPowerHint.setText(hint)
             statusTitle.setText(title)
             statusSubtitle.text = subtitle
             statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE

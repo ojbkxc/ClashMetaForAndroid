@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sniffer_setting">Nhận diện lưu lượng</string>
+    <string name="unified_delay">Đo độ trễ nhất quán</string>
+    <string name="geodata_mode">Định dạng dữ liệu địa lý</string>
+    <string name="tcp_concurrent">Thử kết nối TCP đồng thời</string>
+    <string name="find_process_mode">Nhận diện ứng dụng</string>
+    <string name="geox_files">Dữ liệu định tuyến</string>
+    <string name="expert_connection_summary">Chế độ, DNS và truy cập cục bộ</string>
+    <string name="expert_routing_summary">Nhận diện lưu lượng và dữ liệu định tuyến</string>
+    <string name="expert_ports_help">Các cổng dịch vụ proxy cục bộ. Chỉ đổi khi cần thiết.</string>
+    <string name="expert_controller_help">Điều khiển bên ngoài có thể làm lộ cài đặt mạng. Giới hạn nguồn tin cậy và đặt khóa bí mật.</string>
+    <string name="expert_dns_help">Mặc định sử dụng DNS của hồ sơ.</string>
+    <string name="expert_resolvers_help">Máy chủ DNS và bộ lọc tùy chỉnh ảnh hưởng đến phân giải tên miền.</string>
+    <string name="expert_engine_help">Ảnh hưởng đo độ trễ, thử kết nối và định tuyến theo ứng dụng.</string>
+    <string name="expert_identification_help">Nhận diện đích từ phần đầu lưu lượng để hỗ trợ khớp quy tắc.</string>
+    <string name="expert_identification">Nhận diện lưu lượng</string>
+    <string name="expert_identification_details">Chi tiết nhận diện</string>
+    <string name="expert_geo_help">Chỉ nhập dữ liệu tin cậy. Tệp cục bộ tương ứng sẽ được thay thế.</string>
+    <string name="expert_geoip_format">Dữ liệu địa lý IP (.dat, .mmdb, .metadb, .db)</string>
+    <string name="expert_geosite_format">Nhóm tên miền (.dat)</string>
+    <string name="expert_country_format">Quốc gia và khu vực (.mmdb)</string>
+    <string name="expert_asn_format">Dữ liệu nhà mạng (.mmdb)</string>
+    <string name="import_geoip_file">Nhập dữ liệu địa lý IP</string>
+    <string name="import_geosite_file">Nhập nhóm tên miền</string>
+    <string name="import_country_file">Nhập dữ liệu quốc gia</string>
+    <string name="import_asn_file">Nhập dữ liệu nhà mạng</string>
+    <string name="force_dns_mapping">Nhận diện lưu lượng ánh xạ DNS</string>
+    <string name="parse_pure_ip">Nhận diện lưu lượng chỉ có IP</string>
+    <string name="override_destination">Dùng đích đã nhận diện</string>
+    <string name="force_domain">Luôn nhận diện tên miền</string>
+    <string name="skip_domain">Bỏ qua tên miền</string>
+    <string name="skip_src_address">Bỏ qua dải IP nguồn</string>
+    <string name="skip_dst_address">Bỏ qua dải IP đích</string>
+    <string name="external_controller">Địa chỉ điều khiển</string>
+    <string name="external_controller_tls">Địa chỉ điều khiển bảo mật (TLS)</string>
+    <string name="allow_origins">Nguồn web được phép (CORS)</string>
+    <string name="allow_private_network">Cho phép truy cập mạng riêng (CORS)</string>
+</resources>

@@ -3,12 +3,16 @@ package app
 import (
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 var appVersionName string
 var platformVersion int
-var installedAppsUid = map[int]string{}
+// Install broadcasts publish a complete immutable UID map while the tunnel
+// resolves process rules concurrently. Atomically swap snapshots rather than
+// racing on a map header or adding a lock to every connection lookup.
+var installedAppsUid atomic.Pointer[map[int]string]
 
 func ApplyVersionName(versionName string) {
 	appVersionName = versionName
@@ -41,11 +45,15 @@ func NotifyInstallAppsChanged(uidList string) {
 		}
 	}
 
-	installedAppsUid = uids
+	installedAppsUid.Store(&uids)
 }
 
 func QueryAppByUid(uid int) string {
-	return installedAppsUid[uid]
+	snapshot := installedAppsUid.Load()
+	if snapshot == nil {
+		return ""
+	}
+	return (*snapshot)[uid]
 }
 
 func NotifyTimeZoneChanged(name string, offset int) {

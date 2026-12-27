@@ -142,7 +142,8 @@ class ConnectionLifecycleTest {
         publication.accept(old)
         routes.dns("wifi", listOf("d2"), initial.copy(defaultRoutes = setOf("ipv6|gateway2", "ipv4|gateway1")))
         assertEquals(NetworkPublication.Change(false, false, true), publication.accept(routes.best()))
-        assertTrue(routes.isProbePath(old))
+        assertFalse(routes.isProbePath(old))
+        assertTrue(routes.isProbePath(routes.best()))
 
         val moved = initial.copy(defaultRoutes = setOf("ipv4|gateway3", "ipv6|gateway2"))
         routes.dns("wifi", listOf("d2"), moved)

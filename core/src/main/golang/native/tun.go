@@ -6,12 +6,9 @@ package main
 import "C"
 
 import (
-	"context"
 	"io"
 	"sync"
 	"unsafe"
-
-	"golang.org/x/sync/semaphore"
 
 	"github.com/metacubex/mihomo/log"
 
@@ -27,37 +24,26 @@ type remoteTun struct {
 	closer   io.Closer
 	callback unsafe.Pointer
 
-	closed bool
-	limit  *semaphore.Weighted
+	gate *app.TunCallbackGate
 }
 
 func (t *remoteTun) markSocket(fd int) bool {
-	_ = t.limit.Acquire(context.Background(), 1)
-	defer t.limit.Release(1)
-
-	if t.closed {
-		return false
-	}
-
-	return C.mark_socket(t.callback, C.int(fd)) != 0
+	return t.gate.Protect(func() bool {
+		return C.mark_socket(t.callback, C.int(fd)) != 0
+	})
 }
 
 func (t *remoteTun) querySocketUid(protocol int, source, target string) int {
-	_ = t.limit.Acquire(context.Background(), 1)
-	defer t.limit.Release(1)
-
-	if t.closed {
-		return -1
-	}
-
-	return int(C.query_socket_uid(t.callback, C.int(protocol), C.CString(source), C.CString(target)))
+	return t.gate.QueryUID(func() int {
+		return int(C.query_socket_uid(t.callback, C.int(protocol), C.CString(source), C.CString(target)))
+	})
 }
 
 func (t *remoteTun) close() {
-	_ = t.limit.Acquire(context.TODO(), 4)
-	defer t.limit.Release(4)
-
-	t.closed = true
+	// Refuse new protection/UID callbacks and drain active JNI invocations
+	// before stopping the underlying interface or deleting the global ref.
+	// Do not hold a callback lock while the listener tears down.
+	t.gate.CloseAndWait()
 
 	if t.closer != nil {
 		_ = t.closer.Close()
@@ -86,7 +72,7 @@ func startTun(fd C.int, stack, gateway, portal, dns C.c_string, callback unsafe.
 	p := C.GoString(portal)
 	d := C.GoString(dns)
 
-	remote := &remoteTun{callback: callback, closed: false, limit: semaphore.NewWeighted(4)}
+	remote := &remoteTun{callback: callback, gate: app.NewTunCallbackGate()}
 
 	app.ApplyTunContext(remote.markSocket, remote.querySocketUid)
 	tunnel.InvalidateNodeDelays()

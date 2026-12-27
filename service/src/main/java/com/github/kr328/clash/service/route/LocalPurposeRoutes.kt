@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import com.github.kr328.clash.service.StatusProvider
+import com.github.kr328.clash.service.canApplyManualSelection
 import kotlinx.serialization.json.*
 import java.io.File
 import java.io.FileNotFoundException
@@ -32,6 +33,11 @@ internal object LocalPurposeRoutes {
     @Volatile private var rejected: Loaded? = null
 
     fun invalidate() { loaded = null }
+
+    // Called under ProfileProcessor.edit. An active preference alone is not
+    // proof that the core has loaded that profile.
+    fun isLoadedProfile(id: UUID): Boolean =
+        canApplyManualSelection(id.toString(), loaded?.profileId, StatusProvider.currentProfile != null)
 
     private fun atomic(context: Context, id: UUID): AtomicFile =
         AtomicFile(File(context.filesDir, "local-route-policies/$id.json"))

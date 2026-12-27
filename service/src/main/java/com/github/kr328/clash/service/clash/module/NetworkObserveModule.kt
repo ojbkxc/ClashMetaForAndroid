@@ -50,7 +50,7 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
     private fun publishProbe(choice: NetworkSelection.Choice<Network>) {
         val network = choice.network
         val next = if (network != null && runCatching { canProbe(choice) }.getOrDefault(false))
-            network to choice.generation else null
+            network to choice.probeEpoch else null
         if (next == probePath) return
         probePath = next
         Clash.setNodeProbeNetwork(this, next?.let {
@@ -81,8 +81,12 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
         addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
     }.build()
 
+    private fun suspended(caps: NetworkCapabilities): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+
     private fun priority(caps: NetworkCapabilities?): Int? = when {
-        caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+        caps == null || suspended(caps) || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
                 !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
                 !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
                 !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) -> null
@@ -106,7 +110,8 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
         // underlying egress path. Reset only when the interface or default router changes.
         val routes = it.routes.asSequence().filter { route -> route.isDefaultRoute }
             .map { route -> "${route.destination}|${route.gateway?.hostAddress.orEmpty()}" }.toSet()
-        NetworkSelection.LinkPath(it.interfaceName, routes)
+        val nat64Prefix = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.nat64Prefix?.toString() else null
+        NetworkSelection.LinkPath(it.interfaceName, routes, nat64Prefix)
     }
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
@@ -165,7 +170,6 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
                 val next = selection.best()
                 val change = publication.accept(next)
                 val accepted = ownership.publish(this) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) publishProbe(next)
                     if (change.dnsChanged) {
                         Clash.notifyDnsChanged(next.dns)
                         D.record(D.Source.NETWORK, D.Event.DNS_CHANGED, detail = next.dns.size.coerceAtMost(999))
@@ -174,6 +178,9 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
                         Clash.notifyNetworkChanged()
                         service.sendBroadcastSelf(Intent(Intents.ACTION_PHYSICAL_NETWORK_CHANGED))
                     }
+                    // A new probe callback must not run against previous-path DNS
+                    // or race the reset which invalidates fresh measurements.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) publishProbe(next)
                 }
                 if (accepted && change.pathChanged) {
                     D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_CHANGED, detail = if (next.network == null) 0 else 1)

@@ -120,7 +120,7 @@
     <string name="behavior">Behavior</string>
     <string name="network">Network</string>
     <string name="interface_">Interface</string>
-    <string name="override">Override</string>
+    <string name="override">Connection settings</string>
 
     <string name="auto_restart">Auto Restart</string>
     <string name="allow_clash_auto_restart">Allow clash auto restart</string>
@@ -161,10 +161,10 @@
     <string name="mode">Mode</string>
     <string name="log_level">Log Level</string>
     <string name="ipv6">IPv6</string>
-    <string name="external_controller">External Controller</string>
-    <string name="external_controller_tls">External Controller TLS</string>
-    <string name="allow_origins">External Controller Allow Origins</string>
-    <string name="allow_private_network">External Controller Allow Private Network</string>
+    <string name="external_controller">Control address</string>
+    <string name="external_controller_tls">Secure control address (TLS)</string>
+    <string name="allow_origins">Allowed web origins (CORS)</string>
+    <string name="allow_private_network">Allow private-network access (CORS)</string>
     <string name="secret">Secret</string>
     <string name="hosts">Hosts</string>
     <string name="_new">New</string>
@@ -186,7 +186,7 @@
     <string name="domain_fallback">Domain Fallback</string>
     <string name="name_server_policy">Name Server Policy</string>
 
-    <string name="dont_modify">Do not modify</string>
+    <string name="dont_modify">Use profile</string>
     <string name="empty">Empty</string>
 
     <string name="enabled">Enabled</string>
@@ -279,8 +279,8 @@
     <string name="file_name">File Name</string>
     <string name="invalid_file_name">Invalid file name</string>
 
-    <string name="reset_override_settings">Reset Override Settings</string>
-    <string name="reset_override_settings_message">All override settings will be discarded</string>
+    <string name="reset_override_settings">Reset custom settings?</string>
+    <string name="reset_override_settings_message">All custom connection and routing settings will be cleared. Imported databases are kept.</string>
     <string name="key">Key</string>
 
     <string name="use_built_in">Use Built-in</string>
@@ -310,21 +310,21 @@
     <string name="clash_meta_wiki">Clash Meta Wiki</string>
     <string name="clash_meta_wiki_url" translatable="false">https://wiki.metacubex.one</string>
 
-    <string name="meta_features">Meta Features</string>
-    <string name="unified_delay">Unified Delay</string>
-    <string name="geodata_mode">Geodata Mode</string>
-    <string name="tcp_concurrent">TCP Concurrent</string>
-    <string name="find_process_mode">Find Process Mode</string>
+    <string name="meta_features">Routing &amp; identification</string>
+    <string name="unified_delay">Comparable delay tests</string>
+    <string name="geodata_mode">Geo data format</string>
+    <string name="tcp_concurrent">Concurrent TCP connection attempts</string>
+    <string name="find_process_mode">App identification</string>
 
-    <string name="sniffer_setting">Sniffer Setting</string>
+    <string name="sniffer_setting">Traffic identification</string>
     <string name="sniffer">Sniffer</string>
-    <string name="force_dns_mapping">Force DNS Mapping</string>
-    <string name="parse_pure_ip">Parse Pure IP</string>
-    <string name="override_destination">Override Destination</string>
-    <string name="force_domain">Force Domain</string>
-    <string name="skip_domain">Skip Domain</string>
-    <string name="skip_src_address">Skip Src Address</string>
-    <string name="skip_dst_address">Skip Dst Address</string>
+    <string name="force_dns_mapping">Identify mapped DNS traffic</string>
+    <string name="parse_pure_ip">Identify IP-only traffic</string>
+    <string name="override_destination">Use identified destination</string>
+    <string name="force_domain">Always identify domains</string>
+    <string name="skip_domain">Skip domains</string>
+    <string name="skip_src_address">Skip source IP ranges</string>
+    <string name="skip_dst_address">Skip destination IP ranges</string>
     <string name="sniff_http_ports">Sniff HTTP Ports</string>
     <string name="sniff_tls_ports">Sniff TLS Ports</string>
     <string name="sniff_quic_ports">Sniff QUIC Ports</string>
@@ -339,11 +339,11 @@
     <string name="geoip_url" translatable="false">https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/release/geoip.dat</string>
     <string name="mmdb_url" translatable="false">https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/release/country.mmdb</string>
     <string name="geosite_url" translatable="false">https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/release/geosite.dat</string>
-    <string name="geox_files" >Geo Files</string>
-    <string name="import_geoip_file">Import GeoIP Database</string>
-    <string name="import_geosite_file">Import GeoSite Database</string>
-    <string name="import_country_file">Import Country Database</string>
-    <string name="import_asn_file">Import ASN Database</string>
+    <string name="geox_files" >Routing databases</string>
+    <string name="import_geoip_file">Import IP locations</string>
+    <string name="import_geosite_file">Import domain groups</string>
+    <string name="import_country_file">Import country data</string>
+    <string name="import_asn_file">Import network provider data</string>
     <string name="press_to_import">Press to import...</string>
     <string name="geofile_import_failed">Import failed</string>
     <string name="geofile_unknown_db_format">Unknown Database format</string>

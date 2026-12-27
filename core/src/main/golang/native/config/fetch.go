@@ -24,10 +24,10 @@ type Status struct {
 	MaxProgress int      `json:"max"`
 }
 
-func openUrl(ctx context.Context, url string) (io.ReadCloser, error) {
+func openUrl(ctx context.Context, url string) (io.ReadCloser, subscriptionMetadata, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil || !sameHTTPSOrigin(req.URL, req.URL) {
-		return nil, errDownloadTLS
+		return nil, subscriptionMetadata{}, errDownloadTLS
 	}
 	req.Header.Set("User-Agent", "ClashMetaForAndroid/"+app.VersionName())
 	tr := subscriptionTransport()
@@ -39,28 +39,33 @@ func openUrl(ctx context.Context, url string) (io.ReadCloser, error) {
 	}
 	response, err := subscriptionClient(tr).Do(req)
 	if err != nil {
-		return nil, classifyDownloadError(err)
+		return nil, subscriptionMetadata{}, classifyDownloadError(err)
 	}
 
-	return subscriptionBody(response)
+	body, err := subscriptionBody(response)
+	if err != nil {
+		return nil, subscriptionMetadata{}, err
+	}
+	return body, cleanSubscriptionMetadata(response.Header), nil
 }
 
 func openContent(url string) (io.ReadCloser, error) {
 	return app.OpenContent(url)
 }
 
-func fetch(url *U.URL, file string) error {
+func fetch(url *U.URL, file string) (subscriptionMetadata, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	var reader io.ReadCloser
 	var err error
+	var metadata subscriptionMetadata
 
 	switch url.Scheme {
 	case "http":
-		return errDownloadTLS
+		return subscriptionMetadata{}, errDownloadTLS
 	case "https":
-		reader, err = openUrl(ctx, url.String())
+		reader, metadata, err = openUrl(ctx, url.String())
 	case "content":
 		reader, err = openContent(url.String())
 	default:
@@ -69,14 +74,17 @@ func fetch(url *U.URL, file string) error {
 
 	if err != nil {
 		if url.Scheme == "content" {
-			return errDownloadInvalid
+			return subscriptionMetadata{}, errDownloadInvalid
 		}
-		return err
+		return subscriptionMetadata{}, err
 	}
 
 	defer reader.Close()
 
-	return storeDownload(file, reader)
+	if err := storeDownload(file, reader); err != nil {
+		return subscriptionMetadata{}, err
+	}
+	return metadata, nil
 }
 
 func FetchAndValid(
@@ -86,6 +94,7 @@ func FetchAndValid(
 	reportStatus func(string),
 ) error {
 	configPath := P.Join(path, "config.yaml")
+	var metadata subscriptionMetadata
 
 	if _, err := os.Stat(configPath); os.IsNotExist(err) || force {
 		url, err := U.Parse(url)
@@ -102,7 +111,8 @@ func FetchAndValid(
 
 		reportStatus(string(bytes))
 
-		if err := fetch(url, configPath); err != nil {
+		metadata, err = fetch(url, configPath)
+		if err != nil {
 			return err
 		}
 	}
@@ -153,7 +163,7 @@ func FetchAndValid(
 		if _, err := os.Stat(ps); err == nil {
 			return
 		}
-		providerErr = fetch(url, ps)
+		_, providerErr = fetch(url, ps)
 	})
 	if providerErr != nil {
 		return providerErr
@@ -175,5 +185,12 @@ func FetchAndValid(
 
 	destroyProviders(cfg)
 
+	// Do not expose arbitrary provider headers or metadata from incomplete or
+	// invalid downloads. Only metadata from the validated primary response.
+	if metadata.present {
+		data, _ := json.Marshal(&Status{Action: "SubscriptionMetadata",
+			Args: []string{metadata.userInfo, metadata.interval}, Progress: 0xffff, MaxProgress: 0xffff})
+		reportStatus(string(data))
+	}
 	return nil
 }

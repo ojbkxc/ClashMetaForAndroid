@@ -31,6 +31,14 @@ class SettingsSurfaceTest {
         assertTrue(main.contains("UpdateChecker.allowForegroundStart"))
     }
 
+    @Test fun aboutContainsNoManualUpdateEntry() {
+        val about = repo.resolve("design/src/main/java/com/github/kr328/clash/design/AboutDesign.kt").readText()
+        val activity = repo.resolve("app/src/main/java/com/github/kr328/clash/AboutActivity.kt").readText()
+        assertFalse(about.contains("Request.CheckUpdate"))
+        assertFalse(about.contains("R.string.check_update"))
+        assertFalse(activity.contains("UpdateChecker.checkAndPrompt"))
+    }
+
     @Test fun networkPageAllowsTopLevelRunningTipsWithoutAnInitializedSection() {
         val grouped = repo.resolve("design/src/main/java/com/github/kr328/clash/design/GroupedSettings.kt").readText()
         assertFalse(grouped.contains("lateinit var rows"))
@@ -38,6 +46,51 @@ class SettingsSurfaceTest {
         val network = repo.resolve("design/src/main/java/com/github/kr328/clash/design/NetworkSettingsDesign.kt").readText()
         assertTrue(network.contains("if (running) tips(R.string.settings_simple_network_locked)"))
         assertTrue(network.contains("view.visibility = if (availability.filtersApps) View.VISIBLE else View.GONE"))
+    }
+
+    @Test fun expertPagesKeepPrimaryOptionsVisibleAndDetailsCollapsed() {
+        val design = repo.resolve("design/src/main/java/com/github/kr328/clash/design")
+        val connection = design.resolve("OverrideSettingsDesign.kt").readText()
+        val routing = design.resolve("MetaFeatureSettingsDesign.kt").readText()
+        val connectionAdvanced = connection.indexOf("advanced {")
+        val routingAdvanced = routing.indexOf("advanced {")
+        assertTrue(connectionAdvanced > 0)
+        assertTrue(routingAdvanced > 0)
+        assertTrue(connection.indexOf("value = configuration::mode") in 0 until connectionAdvanced)
+        assertTrue(connection.indexOf("value = configuration.dns::enable") in 0 until connectionAdvanced)
+        assertTrue(connection.indexOf("value = configuration::externalController") > connectionAdvanced)
+        assertTrue(connection.indexOf("dns.listener?.onChanged()") > connection.indexOf("configure = dnsDependencies::add"))
+        assertTrue(routing.indexOf("value = configuration.sniffer::enable") in 0 until routingAdvanced)
+        assertTrue(routing.indexOf("value = configuration.sniffer.sniff.http::ports") > routingAdvanced)
+        assertTrue(routing.indexOf("sniffer.listener?.onChanged()") > routing.indexOf("configure = snifferDependencies::add"))
+        listOf("ImportGeoIp", "ImportGeoSite", "ImportCountry", "ImportASN").forEach {
+            assertTrue(routing.indexOf("requests.trySend(Request.$it)") > routingAdvanced)
+        }
+        assertTrue(connection.contains("requests.trySend(Request.ResetOverride)"))
+        assertTrue(routing.contains("requests.trySend(Request.ResetOverride)"))
+        assertTrue(design.resolve("GroupedSettings.kt").readText().contains("render(false)"))
+    }
+
+    @Test fun expertSettingsHaveExactlyOneTranslationPerSupportedLanguage() {
+        val res = repo.resolve("design/src/main/res")
+        val factory = DocumentBuilderFactory.newInstance()
+        val keys = listOf("override", "meta_features", "dont_modify", "reset_override_settings_message",
+            "expert_connection_summary", "expert_routing_summary", "expert_ports_help", "expert_controller_help",
+            "expert_dns_help", "expert_resolvers_help", "expert_engine_help", "expert_identification_help",
+            "expert_identification", "expert_identification_details", "expert_geo_help", "expert_geoip_format",
+            "expert_geosite_format", "expert_country_format", "expert_asn_format")
+        for (locale in listOf("values", "values-zh", "values-zh-rHK", "values-zh-rTW", "values-ru",
+            "values-vi", "values-ja-rJP", "values-ko-rKR")) {
+            val strings = res.resolve(locale).listFiles()!!.filter { it.extension == "xml" }.flatMap { file ->
+                val nodes = factory.newDocumentBuilder().parse(file).getElementsByTagName("string")
+                (0 until nodes.length).map { nodes.item(it) as Element }
+            }
+            for (key in keys) {
+                val matches = strings.filter { it.getAttribute("name") == key }
+                assertEquals("$locale: $key", 1, matches.size)
+                assertTrue("$locale: $key", matches.single().textContent.isNotBlank())
+            }
+        }
     }
 
     @Test fun legalDocumentsAreBundledVerbatimForOfflineAccess() {

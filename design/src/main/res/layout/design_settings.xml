@@ -160,6 +160,7 @@
                             android:foreground="?attr/selectableItemBackground"
                             android:onClick="@{() -> self.request(Request.StartOverride)}"
                             app:icon="@drawable/ic_baseline_extension"
+                            app:subtext="@string/expert_connection_summary"
                             app:text="@string/override" />
 
                         <com.github.kr328.clash.design.view.SettingsRow
@@ -169,7 +170,8 @@
                             android:focusable="true"
                             android:foreground="?attr/selectableItemBackground"
                             android:onClick="@{() -> self.request(Request.StartMetaFeature)}"
-                            app:icon="@drawable/ic_meta_logo"
+                            app:icon="@drawable/ic_baseline_dns"
+                            app:subtext="@string/expert_routing_summary"
                             app:text="@string/meta_features" />
 
                     </LinearLayout>

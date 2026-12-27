@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="expert_connection_summary">Режим, DNS и локальный доступ</string>
+    <string name="expert_routing_summary">Распознавание трафика и базы маршрутизации</string>
+    <string name="expert_ports_help">Порты локальных прокси-сервисов. Меняйте только при необходимости.</string>
+    <string name="expert_controller_help">Внешнее управление может открыть доступ к настройкам сети. Ограничьте источники и установите секретный ключ.</string>
+    <string name="expert_dns_help">Обычно используются DNS-настройки профиля.</string>
+    <string name="expert_resolvers_help">Пользовательские DNS-серверы и фильтры влияют на разрешение доменов.</string>
+    <string name="expert_engine_help">Влияет на измерение задержки, попытки подключения и правила для приложений.</string>
+    <string name="expert_identification_help">Распознаёт адрес назначения по заголовкам трафика для применения правил.</string>
+    <string name="expert_identification">Распознавать трафик</string>
+    <string name="expert_identification_details">Параметры распознавания</string>
+    <string name="expert_geo_help">Импортируйте только доверенные данные. Соответствующий локальный файл будет заменён.</string>
+    <string name="expert_geoip_format">Геоданные IP (.dat, .mmdb, .metadb, .db)</string>
+    <string name="expert_geosite_format">Группы доменов (.dat)</string>
+    <string name="expert_country_format">Страны и регионы (.mmdb)</string>
+    <string name="expert_asn_format">Данные операторов сети (.mmdb)</string>
+    <string name="import_asn_file">Импорт данных операторов</string>
+    <string name="skip_src_address">Пропускать диапазоны IP источника</string>
+    <string name="skip_dst_address">Пропускать диапазоны IP назначения</string>
+    <string name="external_controller">Адрес управления</string>
+    <string name="external_controller_tls">Защищённый адрес управления (TLS)</string>
+    <string name="allow_origins">Разрешённые веб-источники (CORS)</string>
+    <string name="allow_private_network">Доступ к частной сети (CORS)</string>
+</resources>

@@ -4,7 +4,7 @@
     <string name="toast_profile_updated_complete">Cập nhật thành công %s</string>
     <string name="toast_profile_updated_failed">Cập nhật không thành công %1$s %2$s</string>
     <string name="press_to_import">Chạm để nhập...</string>
-    <string name="meta_features">Tính năng của Clash Meta</string>
+    <string name="meta_features">Định tuyến và nhận diện</string>
     <string name="allow_ipv6">IPv6</string>
     <string name="allow_ipv6_summary">Định tuyến IPv6 qua VPN.</string>
     <string name="tun_stack_gvisor">gVisor</string>
@@ -74,7 +74,7 @@
     <string name="document">Tài liệu</string>
     <string name="domain_fallback">Dự phòng miền</string>
     <string name="donate">Quyên góp</string>
-    <string name="dont_modify">Chưa sửa đổi</string>
+    <string name="dont_modify">Theo hồ sơ</string>
     <string name="duplicate">Tạo bản sao</string>
     <string name="edit">Sửa</string>
     <string name="empty">Trống</string>
@@ -162,7 +162,7 @@
     <string name="not_selected">Trống. Nhấn vào để thêm</string>
     <string name="ok">OK</string>
     <string name="options_unavailable">Tùy chọn không khả dụng cho đến khi Clash ngắt kết nối</string>
-    <string name="override">Cài đặt thêm</string>
+    <string name="override">Cài đặt kết nối</string>
     <string name="package_name">Tên gói</string>
     <string name="profile">Cấu hình</string>
     <string name="profile_name">Tên cấu hình</string>
@@ -183,8 +183,8 @@
     <string name="reinstall">Cài đặt lại</string>
     <string name="rename">Đổi tên</string>
     <string name="reset">Đặt lại</string>
-    <string name="reset_override_settings">Đặt lại cài đặt ghi đè</string>
-    <string name="reset_override_settings_message">Tất cả cài đặt ghi đè sẽ bị hủy</string>
+    <string name="reset_override_settings">Đặt lại cài đặt tùy chỉnh?</string>
+    <string name="reset_override_settings_message">Cài đặt tùy chỉnh của cả hai trang sẽ bị xóa. Giữ nguyên cơ sở dữ liệu đã nhập.</string>
     <string name="reverse">Đảo ngược</string>
     <string name="route_system_traffic">Định tuyến lưu lượng hệ thống</string>
     <string name="routing_via_vpn_service">Tự động định tuyến tất cả lưu lượng hệ thống qua VpnService</string>

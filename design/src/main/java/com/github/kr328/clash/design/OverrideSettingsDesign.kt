@@ -70,116 +70,6 @@ class OverrideSettingsDesign(
         )
 
         val screen = groupedSettingsPage(context, R.string.nested_override_intro) {
-            section(R.string.nested_ports)
-
-            editableText(
-                value = configuration::httpPort,
-                adapter = NullableTextAdapter.Port,
-                title = R.string.http_port,
-                placeholder = R.string.dont_modify,
-                empty = R.string.disabled,
-            )
-
-            editableText(
-                value = configuration::socksPort,
-                adapter = NullableTextAdapter.Port,
-                title = R.string.socks_port,
-                placeholder = R.string.dont_modify,
-                empty = R.string.disabled,
-            )
-
-            editableText(
-                value = configuration::redirectPort,
-                adapter = NullableTextAdapter.Port,
-                title = R.string.redirect_port,
-                placeholder = R.string.dont_modify,
-                empty = R.string.disabled,
-            )
-
-            editableText(
-                value = configuration::tproxyPort,
-                adapter = NullableTextAdapter.Port,
-                title = R.string.tproxy_port,
-                placeholder = R.string.dont_modify,
-                empty = R.string.disabled,
-            )
-
-            editableText(
-                value = configuration::mixedPort,
-                adapter = NullableTextAdapter.Port,
-                title = R.string.mixed_port,
-                placeholder = R.string.dont_modify,
-                empty = R.string.disabled,
-            )
-
-            editableTextList(
-                value = configuration::authentication,
-                adapter = TextAdapter.String,
-                title = R.string.authentication,
-                placeholder = R.string.dont_modify,
-            )
-
-            selectableList(
-                value = configuration::allowLan,
-                values = booleanValues,
-                valuesText = booleanValuesText,
-                title = R.string.allow_lan,
-            )
-
-            selectableList(
-                value = configuration::ipv6,
-                values = booleanValues,
-                valuesText = booleanValuesText,
-                title = R.string.ipv6,
-            )
-
-            editableText(
-                value = configuration::bindAddress,
-                adapter = NullableTextAdapter.String,
-                title = R.string.bind_address,
-                placeholder = R.string.dont_modify,
-                empty = R.string.default_
-            )
-
-            section(R.string.nested_controller)
-            editableText(
-                value = configuration::externalController,
-                adapter = NullableTextAdapter.String,
-                title = R.string.external_controller,
-                placeholder = R.string.dont_modify,
-                empty = R.string.default_
-            )
-
-            editableText(
-                value = configuration::externalControllerTLS,
-                adapter = NullableTextAdapter.String,
-                title = R.string.external_controller_tls,
-                placeholder = R.string.dont_modify,
-                empty = R.string.default_
-            )
-
-            editableTextList(
-                value = configuration.externalControllerCors::allowOrigins,
-                adapter = TextAdapter.String,
-                title = R.string.allow_origins,
-                placeholder = R.string.dont_modify,
-            )
-
-            selectableList(
-                value = configuration.externalControllerCors::allowPrivateNetwork,
-                values = booleanValues,
-                valuesText = booleanValuesText,
-                title = R.string.allow_private_network,
-            )
-
-            editableText(
-                value = configuration::secret,
-                adapter = NullableTextAdapter.String,
-                title = R.string.secret,
-                placeholder = R.string.dont_modify,
-                empty = R.string.default_
-            )
-
             section(R.string.nested_core_routing)
             selectableList(
                 value = configuration::mode,
@@ -198,43 +88,8 @@ class OverrideSettingsDesign(
                 title = R.string.mode
             )
 
-            selectableList(
-                value = configuration::logLevel,
-                values = arrayOf(
-                    null,
-                    LogMessage.Level.Info,
-                    LogMessage.Level.Warning,
-                    LogMessage.Level.Error,
-                    LogMessage.Level.Debug,
-                    LogMessage.Level.Silent,
-                ),
-                valuesText = arrayOf(
-                    R.string.dont_modify,
-                    R.string.info,
-                    R.string.warning,
-                    R.string.error,
-                    R.string.debug,
-                    R.string.silent,
-                ),
-                title = R.string.log_level,
-            )
-
-            editableTextMap(
-                value = configuration::hosts,
-                keyAdapter = TextAdapter.String,
-                valueAdapter = TextAdapter.String,
-                title = R.string.hosts,
-                placeholder = R.string.dont_modify,
-            )
-
-            editableTextList(
-                value = configuration::rule,
-                adapter = TextAdapter.String,
-                title = R.string.rule,
-                placeholder = R.string.dont_modify,
-            )
-
             section(R.string.dns)
+            tips(R.string.expert_dns_help)
 
             val dnsDependencies: MutableList<Preference> = mutableListOf()
 
@@ -265,155 +120,308 @@ class OverrideSettingsDesign(
                 }
             }
 
-            selectableList(
-                value = configuration.dns::preferH3,
-                values = booleanValues,
-                valuesText = booleanValuesText,
-                title = R.string.prefer_h3,
-                configure = dnsDependencies::add,
-            )
+            advanced {
+                section(R.string.nested_core_routing)
+                selectableList(
+                    value = configuration::logLevel,
+                    values = arrayOf(
+                        null,
+                        LogMessage.Level.Info,
+                        LogMessage.Level.Warning,
+                        LogMessage.Level.Error,
+                        LogMessage.Level.Debug,
+                        LogMessage.Level.Silent,
+                    ),
+                    valuesText = arrayOf(
+                        R.string.dont_modify,
+                        R.string.info,
+                        R.string.warning,
+                        R.string.error,
+                        R.string.debug,
+                        R.string.silent,
+                    ),
+                    title = R.string.log_level,
+                )
 
-            editableText(
-                value = configuration.dns::listen,
-                adapter = NullableTextAdapter.String,
-                title = R.string.listen,
-                placeholder = R.string.dont_modify,
-                empty = R.string.disabled,
-                configure = dnsDependencies::add,
-            )
+                editableTextMap(
+                    value = configuration::hosts,
+                    keyAdapter = TextAdapter.String,
+                    valueAdapter = TextAdapter.String,
+                    title = R.string.hosts,
+                    placeholder = R.string.dont_modify,
+                )
 
-            selectableList(
-                value = configuration.app::appendSystemDns,
-                values = booleanValues,
-                valuesText = booleanValuesText,
-                title = R.string.append_system_dns,
-                configure = dnsDependencies::add,
-            )
+                editableTextList(
+                    value = configuration::rule,
+                    adapter = TextAdapter.String,
+                    title = R.string.rule,
+                    placeholder = R.string.dont_modify,
+                )
 
-            selectableList(
-                value = configuration.dns::ipv6,
-                values = booleanValues,
-                valuesText = booleanValuesText,
-                title = R.string.ipv6,
-                configure = dnsDependencies::add,
-            )
+                section(R.string.nested_ports)
+                tips(R.string.expert_ports_help)
 
-            selectableList(
-                value = configuration.dns::useHosts,
-                values = booleanValues,
-                valuesText = booleanValuesText,
-                title = R.string.use_hosts,
-                configure = dnsDependencies::add,
-            )
+                editableText(
+                    value = configuration::httpPort,
+                    adapter = NullableTextAdapter.Port,
+                    title = R.string.http_port,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.disabled,
+                )
 
-            selectableList(
-                value = configuration.dns::enhancedMode,
-                values = arrayOf(
-                    null,
-                    ConfigurationOverride.DnsEnhancedMode.None,
-                    ConfigurationOverride.DnsEnhancedMode.FakeIp,
-                    ConfigurationOverride.DnsEnhancedMode.Mapping
-                ),
-                valuesText = arrayOf(
-                    R.string.dont_modify,
-                    R.string.disabled,
-                    R.string.fakeip,
-                    R.string.mapping
-                ),
-                title = R.string.enhanced_mode,
-                configure = dnsDependencies::add,
-            )
+                editableText(
+                    value = configuration::socksPort,
+                    adapter = NullableTextAdapter.Port,
+                    title = R.string.socks_port,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.disabled,
+                )
 
-            section(R.string.nested_resolvers)
-            editableTextList(
-                value = configuration.dns::nameServer,
-                adapter = TextAdapter.String,
-                title = R.string.name_server,
-                placeholder = R.string.dont_modify,
-                configure = dnsDependencies::add,
-            )
+                editableText(
+                    value = configuration::redirectPort,
+                    adapter = NullableTextAdapter.Port,
+                    title = R.string.redirect_port,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.disabled,
+                )
 
-            editableTextList(
-                value = configuration.dns::fallback,
-                adapter = TextAdapter.String,
-                title = R.string.fallback,
-                placeholder = R.string.dont_modify,
-                configure = dnsDependencies::add,
-            )
+                editableText(
+                    value = configuration::tproxyPort,
+                    adapter = NullableTextAdapter.Port,
+                    title = R.string.tproxy_port,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.disabled,
+                )
 
-            editableTextList(
-                value = configuration.dns::defaultServer,
-                adapter = TextAdapter.String,
-                title = R.string.default_name_server,
-                placeholder = R.string.dont_modify,
-                configure = dnsDependencies::add,
-            )
+                editableText(
+                    value = configuration::mixedPort,
+                    adapter = NullableTextAdapter.Port,
+                    title = R.string.mixed_port,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.disabled,
+                )
 
-            editableTextList(
-                value = configuration.dns::fakeIpFilter,
-                adapter = TextAdapter.String,
-                title = R.string.fakeip_filter,
-                placeholder = R.string.dont_modify,
-                configure = dnsDependencies::add,
-            )
+                editableTextList(
+                    value = configuration::authentication,
+                    adapter = TextAdapter.String,
+                    title = R.string.authentication,
+                    placeholder = R.string.dont_modify,
+                )
 
-            selectableList(
-                value = configuration.dns::fakeIPFilterMode,
-                values = arrayOf(
-                    null,
-                    ConfigurationOverride.FilterMode.BlackList,
-                    ConfigurationOverride.FilterMode.WhiteList
-                ),
-                valuesText = arrayOf(
-                    R.string.dont_modify,
-                    R.string.blacklist,
-                    R.string.whitelist
-                ),
-                title = R.string.fakeip_filter_mode,
-                configure = dnsDependencies::add,
-            )
+                selectableList(
+                    value = configuration::allowLan,
+                    values = booleanValues,
+                    valuesText = booleanValuesText,
+                    title = R.string.allow_lan,
+                )
 
-            selectableList(
-                value = configuration.dns.fallbackFilter::geoIp,
-                values = booleanValues,
-                valuesText = booleanValuesText,
-                title = R.string.geoip_fallback,
-                configure = dnsDependencies::add,
-            )
+                selectableList(
+                    value = configuration::ipv6,
+                    values = booleanValues,
+                    valuesText = booleanValuesText,
+                    title = R.string.ipv6,
+                )
 
-            editableText(
-                value = configuration.dns.fallbackFilter::geoIpCode,
-                adapter = NullableTextAdapter.String,
-                title = R.string.geoip_fallback_code,
-                placeholder = R.string.dont_modify,
-                empty = R.string.raw_cn,
-                configure = dnsDependencies::add,
-            )
+                editableText(
+                    value = configuration::bindAddress,
+                    adapter = NullableTextAdapter.String,
+                    title = R.string.bind_address,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.default_
+                )
 
-            editableTextList(
-                value = configuration.dns.fallbackFilter::domain,
-                adapter = TextAdapter.String,
-                title = R.string.domain_fallback,
-                placeholder = R.string.dont_modify,
-                configure = dnsDependencies::add,
-            )
+                section(R.string.nested_controller)
+                tips(R.string.expert_controller_help)
+                editableText(
+                    value = configuration::externalController,
+                    adapter = NullableTextAdapter.String,
+                    title = R.string.external_controller,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.default_
+                )
 
-            editableTextList(
-                value = configuration.dns.fallbackFilter::ipcidr,
-                adapter = TextAdapter.String,
-                title = R.string.ipcidr_fallback,
-                placeholder = R.string.dont_modify,
-                configure = dnsDependencies::add,
-            )
+                editableText(
+                    value = configuration::externalControllerTLS,
+                    adapter = NullableTextAdapter.String,
+                    title = R.string.external_controller_tls,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.default_
+                )
 
-            editableTextMap(
-                value = configuration.dns::nameserverPolicy,
-                keyAdapter = TextAdapter.String,
-                valueAdapter = TextAdapter.String,
-                title = R.string.name_server_policy,
-                placeholder = R.string.dont_modify,
-                configure = dnsDependencies::add,
-            )
+                editableTextList(
+                    value = configuration.externalControllerCors::allowOrigins,
+                    adapter = TextAdapter.String,
+                    title = R.string.allow_origins,
+                    placeholder = R.string.dont_modify,
+                )
+
+                selectableList(
+                    value = configuration.externalControllerCors::allowPrivateNetwork,
+                    values = booleanValues,
+                    valuesText = booleanValuesText,
+                    title = R.string.allow_private_network,
+                )
+
+                editableText(
+                    value = configuration::secret,
+                    adapter = NullableTextAdapter.String,
+                    title = R.string.secret,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.default_
+                )
+
+                section(R.string.dns)
+                selectableList(
+                    value = configuration.dns::preferH3,
+                    values = booleanValues,
+                    valuesText = booleanValuesText,
+                    title = R.string.prefer_h3,
+                    configure = dnsDependencies::add,
+                )
+
+                editableText(
+                    value = configuration.dns::listen,
+                    adapter = NullableTextAdapter.String,
+                    title = R.string.listen,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.disabled,
+                    configure = dnsDependencies::add,
+                )
+
+                selectableList(
+                    value = configuration.app::appendSystemDns,
+                    values = booleanValues,
+                    valuesText = booleanValuesText,
+                    title = R.string.append_system_dns,
+                    configure = dnsDependencies::add,
+                )
+
+                selectableList(
+                    value = configuration.dns::ipv6,
+                    values = booleanValues,
+                    valuesText = booleanValuesText,
+                    title = R.string.ipv6,
+                    configure = dnsDependencies::add,
+                )
+
+                selectableList(
+                    value = configuration.dns::useHosts,
+                    values = booleanValues,
+                    valuesText = booleanValuesText,
+                    title = R.string.use_hosts,
+                    configure = dnsDependencies::add,
+                )
+
+                selectableList(
+                    value = configuration.dns::enhancedMode,
+                    values = arrayOf(
+                        null,
+                        ConfigurationOverride.DnsEnhancedMode.None,
+                        ConfigurationOverride.DnsEnhancedMode.FakeIp,
+                        ConfigurationOverride.DnsEnhancedMode.Mapping
+                    ),
+                    valuesText = arrayOf(
+                        R.string.dont_modify,
+                        R.string.disabled,
+                        R.string.fakeip,
+                        R.string.mapping
+                    ),
+                    title = R.string.enhanced_mode,
+                    configure = dnsDependencies::add,
+                )
+
+                section(R.string.nested_resolvers)
+                tips(R.string.expert_resolvers_help)
+                editableTextList(
+                    value = configuration.dns::nameServer,
+                    adapter = TextAdapter.String,
+                    title = R.string.name_server,
+                    placeholder = R.string.dont_modify,
+                    configure = dnsDependencies::add,
+                )
+
+                editableTextList(
+                    value = configuration.dns::fallback,
+                    adapter = TextAdapter.String,
+                    title = R.string.fallback,
+                    placeholder = R.string.dont_modify,
+                    configure = dnsDependencies::add,
+                )
+
+                editableTextList(
+                    value = configuration.dns::defaultServer,
+                    adapter = TextAdapter.String,
+                    title = R.string.default_name_server,
+                    placeholder = R.string.dont_modify,
+                    configure = dnsDependencies::add,
+                )
+
+                editableTextList(
+                    value = configuration.dns::fakeIpFilter,
+                    adapter = TextAdapter.String,
+                    title = R.string.fakeip_filter,
+                    placeholder = R.string.dont_modify,
+                    configure = dnsDependencies::add,
+                )
+
+                selectableList(
+                    value = configuration.dns::fakeIPFilterMode,
+                    values = arrayOf(
+                        null,
+                        ConfigurationOverride.FilterMode.BlackList,
+                        ConfigurationOverride.FilterMode.WhiteList
+                    ),
+                    valuesText = arrayOf(
+                        R.string.dont_modify,
+                        R.string.blacklist,
+                        R.string.whitelist
+                    ),
+                    title = R.string.fakeip_filter_mode,
+                    configure = dnsDependencies::add,
+                )
+
+                selectableList(
+                    value = configuration.dns.fallbackFilter::geoIp,
+                    values = booleanValues,
+                    valuesText = booleanValuesText,
+                    title = R.string.geoip_fallback,
+                    configure = dnsDependencies::add,
+                )
+
+                editableText(
+                    value = configuration.dns.fallbackFilter::geoIpCode,
+                    adapter = NullableTextAdapter.String,
+                    title = R.string.geoip_fallback_code,
+                    placeholder = R.string.dont_modify,
+                    empty = R.string.raw_cn,
+                    configure = dnsDependencies::add,
+                )
+
+                editableTextList(
+                    value = configuration.dns.fallbackFilter::domain,
+                    adapter = TextAdapter.String,
+                    title = R.string.domain_fallback,
+                    placeholder = R.string.dont_modify,
+                    configure = dnsDependencies::add,
+                )
+
+                editableTextList(
+                    value = configuration.dns.fallbackFilter::ipcidr,
+                    adapter = TextAdapter.String,
+                    title = R.string.ipcidr_fallback,
+                    placeholder = R.string.dont_modify,
+                    configure = dnsDependencies::add,
+                )
+
+                editableTextMap(
+                    value = configuration.dns::nameserverPolicy,
+                    keyAdapter = TextAdapter.String,
+                    valueAdapter = TextAdapter.String,
+                    title = R.string.name_server_policy,
+                    placeholder = R.string.dont_modify,
+                    configure = dnsDependencies::add,
+                )
+            }
 
             dns.listener?.onChanged()
         }

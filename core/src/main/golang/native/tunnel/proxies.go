@@ -303,12 +303,21 @@ func PatchSelector(selector, name string) bool {
 		return false
 	}
 
-	return applyManualSelection(selector, name, s.Set, closeConnByGroup)
+	// Selector, URLTest and Fallback unwrap without touching provider activity.
+	// Compare actual member instances, not just names (providers may replace
+	// same-name nodes). Same-effective choices still validate and persist but
+	// do not disconnect traffic.
+	before := g.Unwrap(nil, false)
+	return applyManualSelection(selector, name, s.Set, prepareConnCloseByGroup, func() bool {
+		after := g.Unwrap(nil, false)
+		return before != after
+	})
 }
 
 // Stale rows are common when a provider refreshes. A rejected choice must
 // leave existing connections and the saved selection untouched.
-func applyManualSelection(selector, name string, set func(string) error, closeGroup func(string)) bool {
+func applyManualSelection(selector, name string, set func(string) error, prepareClose func(string) func(), changed func() bool) bool {
+	closePrevious := prepareClose(selector)
 	if err := set(name); err != nil {
 		log.Warnln("Patch selector `%s`: %s", selector, err.Error())
 		return false
@@ -316,7 +325,9 @@ func applyManualSelection(selector, name string, set func(string) error, closeGr
 
 	log.Infoln("Patch selector %s -> %s", selector, name)
 
-	closeGroup(selector)
+	if changed() && closePrevious != nil {
+		closePrevious()
+	}
 
 	return true
 }

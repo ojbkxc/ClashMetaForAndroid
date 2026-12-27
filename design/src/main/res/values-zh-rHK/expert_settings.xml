@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="expert_connection_summary">模式、DNS 與本機存取</string>
+    <string name="expert_routing_summary">流量識別與分流資料庫</string>
+    <string name="expert_ports_help">連接埠提供本機代理服務，按需修改。</string>
+    <string name="expert_controller_help">外部控制可能暴露網絡設定。請限制可信來源並設定密鑰。</string>
+    <string name="expert_dns_help">預設跟隨設定檔的 DNS 設定。</string>
+    <string name="expert_resolvers_help">自訂 DNS 伺服器與篩選規則會影響網域解析。</string>
+    <string name="expert_engine_help">影響延遲測試、連線嘗試及應用程式分流。</string>
+    <string name="expert_identification_help">從流量標頭識別目的地，協助比對規則。</string>
+    <string name="expert_identification">識別流量</string>
+    <string name="expert_identification_details">識別細節</string>
+    <string name="expert_geo_help">只匯入可信資料，將取代對應本機檔案。</string>
+    <string name="expert_geoip_format">IP 地理資料（.dat、.mmdb、.metadb、.db）</string>
+    <string name="expert_geosite_format">網域群組（.dat）</string>
+    <string name="expert_country_format">國家地區資料（.mmdb）</string>
+    <string name="expert_asn_format">網絡營運商資料（.mmdb）</string>
+    <string name="import_asn_file">匯入網絡營運商資料</string>
+    <string name="skip_src_address">略過來源 IP 網段</string>
+    <string name="skip_dst_address">略過目的 IP 網段</string>
+    <string name="external_controller">控制位址</string>
+    <string name="external_controller_tls">安全控制位址（TLS）</string>
+    <string name="allow_origins">允許的網頁來源（CORS）</string>
+    <string name="allow_private_network">允許存取私有網絡（CORS）</string>
+</resources>

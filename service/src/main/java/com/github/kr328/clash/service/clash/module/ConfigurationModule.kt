@@ -69,25 +69,27 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
                         ?: throw NullPointerException("No profile selected")
                     service.ensureBundledGeo()
                     LocalPurposeRoutes.load(service, profile)
+
+                    // Restore saved selections while still owning the same edit
+                    // lock as manual patches. A new accepted tap cannot be
+                    // overwritten by a late restoration or stale-row cleanup.
+                    val remove = SelectionDao().querySelections(profile.uuid)
+                        .filterNot { Clash.patchSelector(it.proxy, it.selected) }
+                        .map { it.proxy }
+                    if (remove.isNotEmpty()) SelectionDao().removeSelections(profile.uuid, remove)
+
+                    StatusProvider.profileLoaded(service, profile.name) { first ->
+                        if (first) {
+                            service.sendClashStarted()
+                            D.record(D.Source.PROXY, D.Event.SERVICE_READY)
+                        }
+                        service.sendProfileLoaded(current)
+                    }
                     profile
                 }
                 if (active == null || store.activeProfile != current) {
                     reload.trySend(Unit)
                     continue
-                }
-
-                val remove = SelectionDao().querySelections(active.uuid)
-                    .filterNot { Clash.patchSelector(it.proxy, it.selected) }
-                    .map { it.proxy }
-
-                SelectionDao().removeSelections(active.uuid, remove)
-
-                StatusProvider.profileLoaded(service, active.name) { first ->
-                    if (first) {
-                        service.sendClashStarted()
-                        D.record(D.Source.PROXY, D.Event.SERVICE_READY)
-                    }
-                    service.sendProfileLoaded(current)
                 }
 
                 Log.d("Profile ${active.name} loaded")

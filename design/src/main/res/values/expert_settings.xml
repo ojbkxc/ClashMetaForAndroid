@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="expert_connection_summary">Mode, DNS and local access</string>
+    <string name="expert_routing_summary">Traffic identification and routing databases</string>
+    <string name="expert_ports_help">These ports expose local proxy services. Only change them for a known need.</string>
+    <string name="expert_controller_help">Allowing external control can expose network settings. Protect access with a secret and trusted origins.</string>
+    <string name="expert_dns_help">Use your profile’s DNS settings unless you need to change them.</string>
+    <string name="expert_resolvers_help">Custom DNS servers and filtering can change how domains resolve.</string>
+    <string name="expert_engine_help">These settings affect testing, connection attempts and app-based rules.</string>
+    <string name="expert_identification_help">Identify destinations from traffic headers to help match routing rules.</string>
+    <string name="expert_identification">Identify traffic</string>
+    <string name="expert_identification_details">Identification details</string>
+    <string name="expert_geo_help">Import only trusted routing databases. This replaces the selected local file.</string>
+    <string name="expert_geoip_format">IP location (.dat, .mmdb, .metadb, .db)</string>
+    <string name="expert_geosite_format">Domain groups (.dat)</string>
+    <string name="expert_country_format">Country data (.mmdb)</string>
+    <string name="expert_asn_format">Network provider data (.mmdb)</string>
+</resources>

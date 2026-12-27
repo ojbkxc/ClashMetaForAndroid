@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="expert_connection_summary">モード、DNS、ローカルアクセス</string>
+    <string name="expert_routing_summary">通信の識別とルーティング用データベース</string>
+    <string name="expert_ports_help">ローカルプロキシ用ポートです。必要な場合のみ変更します。</string>
+    <string name="expert_controller_help">外部から接続設定にアクセスできます。信頼できる接続元と秘密鍵で保護してください。</string>
+    <string name="expert_dns_help">通常はプロファイルの DNS 設定を使用します。</string>
+    <string name="expert_resolvers_help">カスタム DNS サーバーやフィルターは名前解決に影響します。</string>
+    <string name="expert_engine_help">遅延測定、接続試行、アプリ別ルーティングに影響します。</string>
+    <string name="expert_identification_help">通信ヘッダーから接続先を識別してルール照合を補助します。</string>
+    <string name="expert_identification">通信を識別</string>
+    <string name="expert_identification_details">識別の詳細</string>
+    <string name="expert_geo_help">信頼できるデータのみ読み込んでください。対応するローカルファイルを置き換えます。</string>
+    <string name="expert_geoip_format">IP 地理情報（.dat、.mmdb、.metadb、.db）</string>
+    <string name="expert_geosite_format">ドメイングループ（.dat）</string>
+    <string name="expert_country_format">国・地域情報（.mmdb）</string>
+    <string name="expert_asn_format">ネットワーク事業者情報（.mmdb）</string>
+    <string name="import_asn_file">ネットワーク事業者情報を読み込む</string>
+    <string name="skip_src_address">除外する送信元 IP 範囲</string>
+    <string name="skip_dst_address">除外する送信先 IP 範囲</string>
+    <string name="external_controller">操作用アドレス</string>
+    <string name="external_controller_tls">安全な操作用アドレス（TLS）</string>
+    <string name="allow_origins">許可する Web オリジン（CORS）</string>
+    <string name="allow_private_network">プライベートネットワークアクセスを許可（CORS）</string>
+</resources>

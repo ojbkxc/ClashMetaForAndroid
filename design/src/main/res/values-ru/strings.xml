@@ -103,7 +103,7 @@
     <string name="behavior">Поведение</string>
     <string name="network">Сеть</string>
     <string name="interface_">Интерфейс</string>
-    <string name="override">Переопределение</string>
+    <string name="override">Настройки подключения</string>
 
     <string name="auto_restart">Автоматический перезапуск</string>
     <string name="allow_clash_auto_restart">Разрешить Clash автоматически перезапускаться</string>
@@ -161,7 +161,7 @@
     <string name="domain_fallback">Резервный домен</string>
     <string name="name_server_policy">Политика сервера имён</string>
 
-    <string name="dont_modify">Не менять</string>
+    <string name="dont_modify">Из профиля</string>
     <string name="empty">Пусто</string>
 
     <string name="enabled">Включено</string>
@@ -245,8 +245,8 @@
     <string name="file_name">Название файла</string>
     <string name="invalid_file_name">Недопустимое название файла</string>
 
-    <string name="reset_override_settings">Сбросить переопределённые настройки</string>
-    <string name="reset_override_settings_message">Все переопределённые настройки будут сброшены</string>
+    <string name="reset_override_settings">Сбросить пользовательские настройки?</string>
+    <string name="reset_override_settings_message">Настройки обеих страниц будут сброшены. Импортированные базы сохранятся.</string>
     <string name="key">Ключ</string>
 
     <string name="use_built_in">Использовать встроенный</string>
@@ -275,17 +275,17 @@
     <string name="clash_meta_wiki">Clash Meta Wiki</string>
     <string name="clash_meta_wiki_url" translatable="false">https://docs.metacubex.one/</string>
 
-    <string name="meta_features">Функции Meta</string>
-    <string name="unified_delay">Унифицированная задержка</string>
-    <string name="geodata_mode">Режим геоданных</string>
-    <string name="tcp_concurrent">Многопоточный TCP</string>
-    <string name="find_process_mode">Найти режим процесса</string>
+    <string name="meta_features">Маршрутизация и распознавание</string>
+    <string name="unified_delay">Единое измерение задержки</string>
+    <string name="geodata_mode">Формат геоданных</string>
+    <string name="tcp_concurrent">Параллельные попытки TCP</string>
+    <string name="find_process_mode">Распознавание приложений</string>
 
-    <string name="sniffer_setting">Настройки перехвата доменов</string>
+    <string name="sniffer_setting">Распознавание трафика</string>
     <string name="sniffer">Перехват доменов</string>
     <string name="sniffing">Режим перехвата доменов</string>
-    <string name="force_domain">Принудительный перехват доменов</string>
-    <string name="skip_domain">Исключения перехвата доменов</string>
+    <string name="force_domain">Всегда распознавать домены</string>
+    <string name="skip_domain">Пропускать домены</string>
     <string name="port_whitelist">Список портов для перехвата</string>
     <string name="disable_sniffer">Отключить перехват доменов</string>
     <string name="sniffer_config">Использовать перехват доменов из конфига</string>
@@ -298,11 +298,11 @@
     <string name="geoip_url" translatable="false">https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/geoip.dat</string>
     <string name="mmdb_url" translatable="false">https://raw.githubusercontent.com/Loyalsoldier/geoip/release/Country.mmdb</string>
     <string name="geosite_url" translatable="false">https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/geosite.dat</string>
-    <string name="geox_files" >Geo Files</string>
-    <string name="import_geoip_file">Import GeoIP Database</string>
+    <string name="geox_files" >Базы маршрутизации</string>
+    <string name="import_geoip_file">Импорт геоданных IP</string>
     <string name="press_to_import">Press to import...</string>
-    <string name="import_geosite_file">Import GeoSite Database</string>
-    <string name="import_country_file">Import Country Database</string>
+    <string name="import_geosite_file">Импорт групп доменов</string>
+    <string name="import_country_file">Импорт данных о странах</string>
     <string name="geofile_import_failed">Import failed</string>
     <string name="geofile_unknown_db_format">Unknown Database format</string>
     <string name="geofile_unknown_db_format_message">Only %1$s are supported</string>
@@ -312,9 +312,9 @@
     <string name="external_control_activity">External Control</string>
     <string name="external_control_started">Clash.Meta service started</string>
     <string name="external_control_stopped">Clash.Meta service stopped</string>
-    <string name="force_dns_mapping">Force DNS Mapping</string>
-    <string name="parse_pure_ip">Parse Pure IP</string>
-    <string name="override_destination">Override Destination</string>
+    <string name="force_dns_mapping">Распознавать трафик с DNS-сопоставлением</string>
+    <string name="parse_pure_ip">Распознавать трафик только по IP</string>
+    <string name="override_destination">Использовать распознанный адрес</string>
     <string name="import_from_qr_no_permission">Доступ к камере ограничен. Разрешите его в настройках.</string>
     <string name="import_from_qr_exception">Произошла не обрабатываемая системная ошибка.</string>
     <string name="update_downloading_verifying">Загрузка обновления и проверка SHA-256…</string>

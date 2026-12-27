@@ -6,8 +6,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
 import com.github.kr328.clash.service.data.Database
-import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.core.model.FetchStatus
 import com.github.kr328.clash.service.data.Imported
 import com.github.kr328.clash.service.data.ImportedDao
 import com.github.kr328.clash.service.data.Pending
@@ -26,6 +26,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -38,9 +43,10 @@ object ProfileProcessor {
     private val processLock = Mutex()
     private val httpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()
@@ -54,17 +60,30 @@ object ProfileProcessor {
     private suspend fun validate(context: Context, draft: Pending, callback: IFetchObserver?): SubscriptionMeta? = try {
         context.ensureBundledGeo()
         var cb = callback
+        var metadata: SubscriptionMeta? = null
+        var primaryMetadataSeen = false
         withContext(NonCancellable) {
             Clash.fetchAndValid(context.processingDir, draft.source, draft.type != Profile.Type.File) {
-                try {
-                    cb?.updateStatus(it)
-                } catch (_: Exception) {
-                    cb = null
+                if (it.action == FetchStatus.Action.SubscriptionMetadata) {
+                    // The native event contains normalized numbers only and is
+                    // emitted after the primary GET and full configuration validation.
+                    primaryMetadataSeen = true
+                    if (it.args.size == 2) {
+                        metadata = SubscriptionMeta.parse(it.args[0], it.args[1]).takeIf { meta -> meta.hasValues }
+                    }
+                } else {
+                    try {
+                        cb?.updateStatus(it)
+                    } catch (_: Exception) {
+                        cb = null
+                    }
                 }
             }.await()
         }
         currentCoroutineContext().ensureActive()
-        if (draft.type == Profile.Type.Url) fetchSubscriptionMeta(context, draft.source) else null
+        if (draft.type == Profile.Type.Url) {
+            selectSubscriptionMetadata(primaryMetadataSeen, metadata) { fetchSubscriptionMetaHead(context, draft.source) }
+        } else null
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
     } catch (error: Exception) {
@@ -172,53 +191,33 @@ object ProfileProcessor {
         }
     }
 
-    private fun fetchSubscriptionMeta(context: Context, url: String): SubscriptionMeta? {
-        if (!url.startsWith("https://", true)) {
-            return null
-        }
-
-        return try {
-            val versionName = context.packageManager
-                .getPackageInfo(context.packageName, 0).versionName ?: "unknown"
-            val userAgent = "ClashMetaForAndroid/$versionName"
-
-            val headReq = Request.Builder()
-                .url(url)
-                .header("User-Agent", userAgent)
-                .head()
-                .build()
-
-            var userinfo: String? = null
-            var updateIntervalHeader: String? = null
-            var gotUsefulHeader = false
-
-            httpClient.newCall(headReq).execute().use { response ->
-                if (response.isSuccessful) {
-                    userinfo = response.headers["subscription-userinfo"]
-                    updateIntervalHeader = response.headers["profile-update-interval"]
-                    gotUsefulHeader = !userinfo.isNullOrBlank() || !updateIntervalHeader.isNullOrBlank()
+    // Compatibility for providers exposing metadata only to HEAD. Never send
+    // a second GET: that would download the subscription again on weak networks.
+    private suspend fun fetchSubscriptionMetaHead(context: Context, url: String): SubscriptionMeta? {
+        if (!url.startsWith("https://", true)) return null
+        val request = try {
+            val versionName = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
+            Request.Builder().url(url)
+                .header("User-Agent", "ClashMetaForAndroid/$versionName")
+                .head().build()
+        } catch (_: Exception) { return null }
+        return suspendCancellableCoroutine { continuation ->
+            val call = httpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resume(null)
                 }
-            }
-
-            if (!gotUsefulHeader) {
-                val getReq = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", userAgent)
-                    .get()
-                    .build()
-                httpClient.newCall(getReq).execute().use { response ->
-                    if (!response.isSuccessful) return null
-                    userinfo = response.headers["subscription-userinfo"]
-                    updateIntervalHeader = response.headers["profile-update-interval"] ?: updateIntervalHeader
+                override fun onResponse(call: Call, response: Response) {
+                    val meta = response.use {
+                        if (!it.isSuccessful) null else SubscriptionMeta.parseHeaders(
+                            it.headers.values("subscription-userinfo"),
+                            it.headers.values("profile-update-interval")
+                        ).takeIf { result -> result.hasValues }
+                    }
+                    if (continuation.isActive) continuation.resume(meta)
                 }
-            }
-
-            if (userinfo == null && updateIntervalHeader == null) return null
-
-            SubscriptionMeta.parse(userinfo, updateIntervalHeader)
-        } catch (e: Exception) {
-            Log.w("Fetch subscription metadata failed: ${e.javaClass.simpleName}")
-            null
+            })
         }
     }
 
