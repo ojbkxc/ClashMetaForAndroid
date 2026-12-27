@@ -21,6 +21,7 @@ import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.model.HomeAllowanceFormat
 import com.github.kr328.clash.design.model.RouteLatencyLabel
+import com.github.kr328.clash.design.model.RouteNodePresentation
 import com.github.kr328.clash.design.model.LocalPurposeRecovery
 import com.github.kr328.clash.util.parseLocalPurposeRoutes
 import com.github.kr328.clash.service.model.HomeRouteReadback
@@ -652,7 +653,8 @@ class MainActivity : BaseActivity<MainDesign>() {
         } else {
             val node = snapshot?.node?.takeIf {
                 confirmed && (mode == TunnelState.Mode.Rule || mode == TunnelState.Mode.Global) &&
-                    !it.isGroup && it.name.isNotBlank()
+                    !it.isGroup && it.name.isNotBlank() &&
+                    !RouteNodePresentation.isSubscriptionHint(it.name, it.isGroup)
             }
             val delay = node?.let { selected ->
                 selected.nodeDelay.takeIf {

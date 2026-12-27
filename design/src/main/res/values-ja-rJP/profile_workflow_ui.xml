@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_ui_import_label">購読リンク</string>
+    <string name="profile_ui_import_advanced">詳細設定</string>
+    <string name="profile_ui_import_advanced_hide">詳細を閉じる</string>
+    <string name="profile_ui_import_alternatives">ほかの方法</string>
+</resources>

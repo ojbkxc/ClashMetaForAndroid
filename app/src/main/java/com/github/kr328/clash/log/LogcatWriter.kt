@@ -13,7 +13,14 @@ class LogcatWriter(context: Context) : AutoCloseable {
     private var sequence = 0
     private lateinit var active: File
     private var bytesWritten = 0L
-    private var writer = openSegment()
+    private lateinit var writer: BufferedWriter
+
+    init {
+        synchronized(ioLock) {
+            writer = openSegment()
+            current = this
+        }
+    }
 
     private fun openSegment(): BufferedWriter {
         do {
@@ -37,11 +44,12 @@ class LogcatWriter(context: Context) : AutoCloseable {
         previous.drop(MAX_FILES - 1).forEach { if (!it.delete()) throw java.io.IOException("Capture rotation failed") }
     }
 
-    override fun close() {
-        writer.close()
+    override fun close() = synchronized(ioLock) {
+        try { writer.close() } finally { if (current === this) current = null }
     }
 
-    fun appendMessage(message: LogMessage) {
+    fun appendMessage(message: LogMessage) = synchronized(ioLock) {
+        if (message.time.time <= clearCutoff) return@synchronized
         // A record's own newline is escaped; do not write partially parseable lines.
         val line = "%d:%s:%s\n".format(message.time.time, message.level.name,
             message.message.replace("\r", "\\r").replace("\n", "\\n"))
@@ -54,9 +62,32 @@ class LogcatWriter(context: Context) : AutoCloseable {
         bytesWritten += bytes
     }
 
-    fun flush() = writer.flush()
+    fun flush() = synchronized(ioLock) { writer.flush() }
 
     companion object {
+        private val ioLock = Any()
+        private var current: LogcatWriter? = null
+        @Volatile var clearCutoff = -1L
+            private set
+
+        /** Keep the live writer usable; delete only recognized capture files. */
+        fun clearRetained(context: Context): Boolean = synchronized(ioLock) {
+            runCatching {
+                clearCutoff = maxOf(clearCutoff, System.currentTimeMillis())
+                val live = current
+                if (live != null) {
+                    live.writer.close()
+                    live.writer = live.active.bufferedWriter(Charsets.UTF_8)
+                    live.bytesWritten = 0L
+                }
+                val directory = context.logsDir
+                val files = if (!directory.exists()) emptyArray()
+                    else directory.listFiles() ?: throw java.io.IOException("Cannot list core logs")
+                files.filter { it.isFile && it != live?.active && LogFile.parseFromFileName(it.name) != null }
+                    .map { it.delete() }.all { it }
+            }.getOrDefault(false)
+        }
+
         const val MAX_BYTES = 512 * 1024L
         const val MAX_FILES = 8
     }

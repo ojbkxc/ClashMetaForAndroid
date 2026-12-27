@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_ui_import_label">Ссылка подписки</string>
+    <string name="profile_ui_import_advanced">Дополнительно</string>
+    <string name="profile_ui_import_advanced_hide">Скрыть настройки</string>
+    <string name="profile_ui_import_alternatives">Другие способы</string>
+</resources>

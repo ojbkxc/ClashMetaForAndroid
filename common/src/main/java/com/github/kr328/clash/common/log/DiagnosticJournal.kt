@@ -22,19 +22,33 @@ object DiagnosticJournal {
         CRASH_DETECTED, CAPTURE_STARTED, CAPTURE_STOPPED, CAPTURE_FAILED, QUEUE_OVERFLOW,
         UPDATE_PRIMARY_HTTP, UPDATE_LIST_HTTP, UPDATE_BACKUP_HTTP,
         UPDATE_CHECK_FAILED, UPDATE_DIALOG_FAILED, UPDATE_DIALOG_SHOWN,
-        UPDATE_DOWNLOAD_FAILED, UPDATE_VERIFY_FAILED, UPDATE_INSTALL_FAILED
+        UPDATE_DOWNLOAD_FAILED, UPDATE_VERIFY_FAILED, UPDATE_INSTALL_FAILED,
+        UPDATE_INSTALLED_BUILD, UPDATE_TARGET_BUILD, UPDATE_DECISION
     }
-    data class Entry(val time: Long, val source: Source, val level: Level, val event: Event, val detail: Int? = null) {
-        fun line(): String = "$time|${source.name}|${level.name}|${event.name}|${detail ?: ""}"
+    private fun validDetail(event: Event, value: Int): Boolean = when (event) {
+        Event.UPDATE_INSTALLED_BUILD, Event.UPDATE_TARGET_BUILD -> value in 1..2_100_000_000
+        else -> value in 0..999
+    }
+    private val releaseTagPattern = Regex("""v[1-9]\d{0,8}(?:\.(?:0|[1-9]\d{0,8})){2,3}""")
+    data class Entry(val time: Long, val source: Source, val level: Level, val event: Event,
+                     val detail: Int? = null, val releaseTag: String? = null) {
+        fun line(): String = "$time|${source.name}|${level.name}|${event.name}|${detail ?: ""}" +
+            (releaseTag?.takeIf { event == Event.UPDATE_TARGET_BUILD && source == Source.UPDATE && releaseTagPattern.matches(it) }
+                ?.let { "|$it" } ?: "")
         companion object {
             fun parse(line: String): Entry? {
-                val parts = line.split('|', limit = 5)
-                if (parts.size != 5) return null
+                val parts = line.split('|', limit = 6)
+                if (parts.size !in 5..6) return null
                 return runCatching {
+                    val event = Event.valueOf(parts[3])
                     val detail = if (parts[4].isEmpty()) null else
-                        (parts[4].toInt().takeIf { it in 0..999 } ?: return null)
-                    Entry(parts[0].toLong().takeIf { it >= 0 } ?: return null, Source.valueOf(parts[1]),
-                        Level.valueOf(parts[2]), Event.valueOf(parts[3]), detail)
+                        (parts[4].toInt().takeIf { validDetail(event, it) } ?: return null)
+                    val source = Source.valueOf(parts[1])
+                    val tag = if (parts.size == 6) parts[5].takeIf {
+                        event == Event.UPDATE_TARGET_BUILD && source == Source.UPDATE && releaseTagPattern.matches(it)
+                    } ?: return null else null
+                    Entry(parts[0].toLong().takeIf { it >= 0 } ?: return null, source,
+                        Level.valueOf(parts[2]), event, detail, tag)
                 }.getOrNull()
             }
         }
@@ -59,8 +73,7 @@ object DiagnosticJournal {
      * The structured marker and a bounded class/frame-only stack are written separately. */
     fun recordCrash(error: Throwable) {
         runCatching {
-            val dir = directory ?: return
-            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return
+            val time = System.currentTimeMillis()
             val code = when (error) {
                 is OutOfMemoryError -> 1
                 is SecurityException -> 2
@@ -69,13 +82,15 @@ object DiagnosticJournal {
                 is NullPointerException -> 5
                 else -> 0
             }
-            val entry = Entry(System.currentTimeMillis(), Source.CRASH, Level.ERROR, Event.CRASH_DETECTED, code)
-            val temporary = dir.resolve("$process.crash.tmp")
-            temporary.writeText(entry.line() + "\n", StandardCharsets.UTF_8)
-            if (!temporary.renameTo(dir.resolve("$process.crash"))) temporary.delete()
-            // Avoid journaling free-form exception messages, local paths, or arbitrary thread names.
-            // Use a separate atomic replacement so the marker survives even if stack capture fails.
-            writeExceptionDetail(dir, "crash", entry.time, error)
+            val entry = Entry(time, Source.CRASH, Level.ERROR, Event.CRASH_DETECTED, code)
+            locked { dir ->
+                if (time <= clearedAt(dir)) return@locked
+                val temporary = dir.resolve("$process.crash.tmp")
+                temporary.writeText(entry.line() + "\n", StandardCharsets.UTF_8)
+                if (!temporary.renameTo(dir.resolve("$process.crash"))) temporary.delete()
+                // The fixed marker survives even if the bounded stack capture fails.
+                writeExceptionDetail(dir, "crash", entry.time, error)
+            }
         }
     }
 
@@ -95,18 +110,29 @@ object DiagnosticJournal {
             else Event.UPDATE_FAILED
         record(Source.UPDATE, stage, Level.WARNING)
         runCatching {
-            val dir = directory ?: return
-            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return
-            writeExceptionDetail(dir, "update", System.currentTimeMillis(), error)
+            val time = System.currentTimeMillis()
+            locked { dir ->
+                if (time > clearedAt(dir)) writeExceptionDetail(dir, "update", time, error)
+            }
         }
     }
 
     fun record(source: Source, event: Event, level: Level = Level.INFO, detail: Int? = null) {
+        enqueue(Entry(System.currentTimeMillis(), source, level, event, detail?.takeIf { validDetail(event, it) }))
+    }
+
+    fun recordReleaseTarget(tag: String, build: Int?) {
+        enqueue(Entry(System.currentTimeMillis(), Source.UPDATE, Level.INFO, Event.UPDATE_TARGET_BUILD,
+            build?.takeIf { validDetail(Event.UPDATE_TARGET_BUILD, it) },
+            tag.takeIf(releaseTagPattern::matches)))
+    }
+
+    private fun enqueue(entry: Entry) {
         if (directory == null) return
-        val entry = Entry(System.currentTimeMillis(), source, level, event, detail?.takeIf { it in 0..999 })
         executor.execute {
             runCatching {
                 locked { dir ->
+                    if (entry.time <= clearedAt(dir)) return@locked
                     val count = drops.getAndSet(0)
                     if (count > 0) append(dir, Entry(entry.time, Source.APP, Level.WARNING, Event.QUEUE_OVERFLOW, count.coerceAtMost(999)))
                     append(dir, entry)
@@ -124,6 +150,27 @@ object DiagnosticJournal {
     private fun files(dir: File): List<File> = listOf("app", "service").flatMap {
         listOf(dir.resolve("$it.old"), dir.resolve("$it.current"), dir.resolve("$it.crash"))
     }
+    private fun detailFiles(dir: File): List<File> = listOf("app", "service").flatMap { owner ->
+        listOf("crash", "update").map { dir.resolve("$owner.$it-detail") }
+    }
+
+    private fun clearedAt(dir: File): Long =
+        dir.resolve("cleared-at").takeIf(File::isFile)?.readText()?.trim()?.toLongOrNull() ?: -1L
+
+    /** Clear only files owned by this journal. The persisted cutoff rejects queued writes from either process. */
+    fun clearRetained(): Boolean = runCatching {
+        locked { dir ->
+            val cutoff = maxOf(System.currentTimeMillis(), clearedAt(dir))
+            val marker = dir.resolve("cleared-at")
+            val temp = dir.resolve("cleared-at.tmp")
+            temp.writeText(cutoff.toString())
+            if (!temp.renameTo(marker)) throw java.io.IOException("Unable to reset journal cutoff")
+            drops.set(0)
+            val targets = files(dir) + detailFiles(dir) + listOf("app", "service").map { dir.resolve("$it.crash.tmp") }
+            targets.map { !it.exists() || it.delete() }.all { it }
+        } == true
+    }.getOrDefault(false)
+
     private fun append(dir: File, entry: Entry) {
         val file = dir.resolve("$process.current")
         val bytes = (entry.line() + "\n").toByteArray(StandardCharsets.UTF_8)
@@ -136,9 +183,7 @@ object DiagnosticJournal {
     }
     /** Cheap metadata only; read/parse records on a change. */
     fun stamp(): List<Pair<Long, Long>> = directory?.let { dir ->
-        (files(dir) + listOf("app", "service").flatMap { owner ->
-            listOf("crash", "update").map { dir.resolve("$owner.$it-detail") }
-        })
+        (files(dir) + detailFiles(dir) + dir.resolve("cleared-at"))
             .map { f -> f.lastModified() to f.length() }
     }.orEmpty()
 
@@ -154,7 +199,7 @@ object DiagnosticJournal {
                 val text = file.readText(Charsets.UTF_8)
                 val header = text.substringBefore('\n').split('|', limit = 2)
                 if (header.size != 2) return@runCatching null
-                val time = header[0].toLongOrNull()?.takeIf { it >= 0 } ?: return@runCatching null
+                val time = header[0].toLongOrNull()?.takeIf { it >= 0 && it > clearedAt(dir) } ?: return@runCatching null
                 val code = header[1].toIntOrNull()?.takeIf { it >= 0 }
                 val summary = text.substringAfter('\n', "").lineSequence().filter { line ->
                     line.startsWith("Exception: ") || line.startsWith("Caused by: ") || line.startsWith("  at ")
@@ -170,6 +215,7 @@ object DiagnosticJournal {
     /** Export is independent of the timeline window; the on-disk rotation remains bounded. */
     fun readRetainedOrNull(): List<Entry>? = runCatching {
         locked { dir ->
+            val cutoff = clearedAt(dir)
             files(dir).filter(File::isFile).flatMap { file ->
                 RandomAccessFile(file, "r").use { reader ->
                     val start = (reader.length() - MAX_BYTES).coerceAtLeast(0L)
@@ -187,7 +233,7 @@ object DiagnosticJournal {
                             reader.seek(end)
                             if (!complete) break
                         }
-                        Entry.parse(line)?.let(result::add)
+                        Entry.parse(line)?.takeIf { it.time > cutoff }?.let(result::add)
                     }
                     result
                 }

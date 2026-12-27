@@ -11,4 +11,6 @@
     <string name="diag_core_unavailable">核心日志暂不可用 · 显示应用与历史日志</string>
     <string name="diag_sync_details">订阅同步详情</string>
     <string name="diag_export_all">导出全部日志</string>
+    <string name="diag_clear_all">清空日志</string>
+    <string name="diag_clear_confirm">清除已保存的日志？新日志会继续记录。</string>
 </resources>

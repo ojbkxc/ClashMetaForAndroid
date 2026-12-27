@@ -22,6 +22,7 @@ import com.github.kr328.clash.design.util.showExceptionToast
 import com.github.kr328.clash.log.LogcatFilter
 import com.github.kr328.clash.log.DiagnosticEventText
 import com.github.kr328.clash.log.LogcatReader
+import com.github.kr328.clash.log.LogcatWriter
 import com.github.kr328.clash.remote.StatusClient
 import com.github.kr328.clash.log.DiagnosticCapturePolicy
 import kotlinx.coroutines.Job
@@ -140,6 +141,19 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                     when (it) {
                         LogcatDesign.Request.Close -> finish()
                         LogcatDesign.Request.SyncDetails -> startActivity(SyncLogActivity::class.intent)
+                        LogcatDesign.Request.ClearAll -> {
+                            val cleared = withContext(Dispatchers.IO) {
+                                val app = DiagnosticJournal.clearRetained()
+                                val core = LogcatWriter.clearRetained(this@LogcatActivity)
+                                val sync = runCatching { SyncLog.clearAsync().get() }.isSuccess
+                                app && core && sync
+                            }
+                            stamp = null
+                            design.resetAfterClear()
+                            refresh()
+                            design.showToast(if (cleared) R.string.sync_log_cleared else R.string.log_clear_failed,
+                                ToastDuration.Short)
+                        }
                         LogcatDesign.Request.Export -> {
                             val output = startActivityForResult(ActivityResultContracts.CreateDocument("text/plain"), "clash-diagnostics.txt")
                             if (output != null) {

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_ui_import_label">訂閱連結</string>
+    <string name="profile_ui_import_advanced">進階設定</string>
+    <string name="profile_ui_import_advanced_hide">收起進階設定</string>
+    <string name="profile_ui_import_alternatives">其他方式</string>
+</resources>

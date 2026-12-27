@@ -7,7 +7,7 @@ import java.util.Locale
 object DiagnosticEventText {
     fun describe(entry: D.Entry, locale: Locale = Locale.getDefault()): String {
         val code = "[${entry.source.name}] ${entry.event.name}"
-        val numeric = entry.detail?.let { " ($it)" }.orEmpty()
+        val numeric = entry.releaseTag?.let { " $it" }.orEmpty() + entry.detail?.let { " ($it)" }.orEmpty()
         if (locale.language != "zh") return code + numeric
         val label = when (entry.event) {
             D.Event.PROCESS_STARTED -> if (entry.detail == 1) "后台进程启动" else "应用进程启动"
@@ -47,6 +47,14 @@ object DiagnosticEventText {
             D.Event.UPDATE_BACKUP_HTTP -> "备用更新接口（HTTP；0 为异常）"
             D.Event.UPDATE_CHECK -> "检查更新"
             D.Event.UPDATE_CHECK_RESULT -> if (entry.detail == 1) "获取有效版本信息" else "未取得有效版本信息"
+            D.Event.UPDATE_INSTALLED_BUILD -> "已安装构建号"
+            D.Event.UPDATE_TARGET_BUILD -> if (entry.detail == null) "目标版本（构建号未提供）" else "检测到的目标版本与构建号"
+            D.Event.UPDATE_DECISION -> when (entry.detail) {
+                0 -> "无需更新（目标版本或构建号未更新）"
+                1 -> "发现更高版本，需要更新"
+                2 -> "更新已暂缓"
+                else -> "无法确定是否有更新"
+            }
             D.Event.UPDATE_CHECK_FAILED -> "更新接口请求或解析失败"
             D.Event.UPDATE_DIALOG_FAILED -> "更新弹窗创建或显示失败"
             D.Event.UPDATE_DIALOG_SHOWN -> "已显示更新弹窗"

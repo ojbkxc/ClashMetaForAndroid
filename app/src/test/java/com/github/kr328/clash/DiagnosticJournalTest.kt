@@ -18,6 +18,45 @@ class DiagnosticJournalTest {
         assertNull(D.Entry.parse("123|APP|INFO|PROCESS_STARTED|secret"))
         assertNull(D.Entry.parse("123|APP|INFO|PROCESS_STARTED|1000"))
         assertNull(D.Entry.parse("123|APP|INFO|PROCESS_STARTED"))
+        val update = D.Entry.parse("123|UPDATE|INFO|UPDATE_TARGET_BUILD|200032|v2.0.4")
+        assertEquals(200032, update?.detail)
+        assertEquals("v2.0.4", update?.releaseTag)
+        assertEquals(update, D.Entry.parse(update!!.line()))
+        assertNull(D.Entry.parse("123|UPDATE|INFO|UPDATE_TARGET_BUILD|200032|https://private.invalid/secret"))
+        assertNull(D.Entry.parse("123|APP|INFO|PROCESS_STARTED|200032"))
+    }
+
+    @Test fun clearRemovesBothProcessesAndExceptionDetailsAndKeepsNewLogs() {
+        val temp = java.nio.file.Files.createTempDirectory("diagnostic-clear").toFile()
+        try {
+            D.init(temp, background = true, versionCode = 200031)
+            D.recordCrash(IllegalStateException())
+            D.init(temp, background = false, versionCode = 200031)
+            D.recordUpdateException(IllegalArgumentException(), D.Event.UPDATE_DIALOG_FAILED)
+            D.recordCrash(RuntimeException())
+            val dir = temp.resolve("app-diagnostics")
+            dir.resolve("app.old").writeText("1|APP|INFO|PROCESS_STARTED|\n")
+            dir.resolve("service.current").writeText("1|TUN|INFO|SERVICE_READY|\n")
+            dir.resolve("unrelated").writeText("keep")
+            assertTrue(D.exceptionDetails().size >= 2)
+            assertTrue(D.clearRetained())
+            assertTrue(D.exceptionDetails().isEmpty())
+            assertTrue(D.snapshot().isEmpty())
+            assertFalse(dir.resolve("app.old").exists())
+            assertFalse(dir.resolve("service.current").exists())
+            assertEquals("keep", dir.resolve("unrelated").readText())
+            // The persistent cutoff also rejects stale data left by an interrupted write.
+            dir.resolve("app.current").writeText("1|APP|INFO|PROCESS_STARTED|\n")
+            assertTrue(D.snapshot().isEmpty())
+            val cutoff = dir.resolve("cleared-at").readText().toLong()
+            while (System.currentTimeMillis() <= cutoff) Thread.sleep(1)
+            D.recordCrash(IllegalArgumentException())
+            assertTrue(D.exceptionDetails().any { it.versionCode == 200031 })
+            assertTrue(D.snapshot().any { it.event == D.Event.CRASH_DETECTED })
+        } finally {
+            D.clearRetained()
+            temp.deleteRecursively()
+        }
     }
 
     @Test fun managedCaptureNamesCannotMatchLegacyOrTraversal() {

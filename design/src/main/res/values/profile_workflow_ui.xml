@@ -18,4 +18,8 @@
     <string name="profile_ui_empty_title">Start with a subscription</string>
     <string name="profile_ui_update_requested">Update requested. Results will appear when ready.</string>
     <string name="profile_ui_update_all_request_failed">Could not request all updates: %1$s. Some subscriptions may already be updating.</string>
+    <string name="profile_ui_import_label">Subscription link</string>
+    <string name="profile_ui_import_advanced">Advanced</string>
+    <string name="profile_ui_import_advanced_hide">Hide advanced</string>
+    <string name="profile_ui_import_alternatives">Other methods</string>
 </resources>

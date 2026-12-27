@@ -11,4 +11,6 @@
     <string name="diag_core_unavailable">Журнал ядра недоступен · события и история</string>
     <string name="diag_sync_details">Сведения о синхронизации подписки</string>
     <string name="diag_export_all">Экспорт всех журналов</string>
+    <string name="diag_clear_all">Очистить журналы</string>
+    <string name="diag_clear_confirm">Удалить сохранённые журналы? Новые записи продолжат сохраняться.</string>
 </resources>

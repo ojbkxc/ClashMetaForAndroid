@@ -70,13 +70,21 @@ object CustomSubscriptionDialog {
         val padH = (20 * density).toInt()
         val padTop = (12 * density).toInt()
         val gap = (10 * density).toInt()
+        fun dp(value: Int) = (value * density).toInt()
+        val primary = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
+        val secondary = activity.resolveThemedColor(DesignR.attr.colorTextSecondary)
+        val outline = activity.resolveThemedColor(DesignR.attr.colorFieldOutline)
         val urlInput = TextInputEditText(activity).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setHorizontallyScrolling(false)
-            minLines = 2
-            maxLines = 4
+            minLines = 1
+            maxLines = 3
+            minHeight = dp(54)
+            textSize = 15f
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(dp(14), dp(12), dp(10), dp(12))
             isSaveEnabled = false
             background = null
         }
@@ -89,9 +97,28 @@ object CustomSubscriptionDialog {
             val radius = 18f * density
             setBoxCornerRadii(radius, radius, radius, radius)
             boxBackgroundColor = activity.resolveThemedColor(DesignR.attr.colorSubtlePill)
-            boxStrokeColor = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
-            hint = activity.getString(DesignR.string.profile_ui_import_hint)
+            boxStrokeColor = primary
+            setBoxStrokeColorStateList(ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                intArrayOf(primary, outline)))
+            boxStrokeWidth = dp(1)
+            boxStrokeWidthFocused = dp(1)
+            hint = activity.getString(DesignR.string.profile_ui_import_label)
             addView(urlInput)
+            endIconMode = TextInputLayout.END_ICON_CUSTOM
+            setEndIconDrawable(DesignR.drawable.ic_subscription_paste)
+            setEndIconContentDescription(DesignR.string.custom_subscription_paste)
+            setEndIconTintList(ColorStateList.valueOf(secondary))
+            setEndIconOnClickListener {
+                val link = readClipboardUrl(activity)
+                if (link == null) {
+                    error = activity.getString(DesignR.string.profile_ui_clipboard_empty)
+                } else {
+                    error = null
+                    urlInput.setText(link)
+                    urlInput.setSelection(link.length)
+                }
+            }
         }
 
         urlInput.addTextChangedListener { urlLayout.error = null }
@@ -99,6 +126,9 @@ object CustomSubscriptionDialog {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setSingleLine(true)
+            textSize = 15f
+            minHeight = dp(54)
+            setPaddingRelative(dp(14), dp(12), dp(14), dp(12))
             isSaveEnabled = false
             background = null
         }
@@ -124,19 +154,6 @@ object CustomSubscriptionDialog {
 
         fun textButton() =
             activity.layoutInflater.inflate(DesignR.layout.profile_ui_text_button, null) as MaterialButton
-        val paste = textButton().apply {
-            setText(DesignR.string.custom_subscription_paste)
-            setOnClickListener {
-                val link = readClipboardUrl(activity)
-                if (link == null) {
-                    urlLayout.error = activity.getString(DesignR.string.profile_ui_clipboard_empty)
-                } else {
-                    urlLayout.error = null
-                    urlInput.setText(link)
-                    urlInput.setSelection(link.length)
-                }
-            }
-        }
         var selectedIntervalIndex = INTERVAL_OPTIONS.lastIndex // Existing 24 hour default.
         val interval = textButton().apply {
             fun refresh() {
@@ -164,17 +181,21 @@ object CustomSubscriptionDialog {
             addView(interval)
         }
         val more = textButton().apply {
-            setText(DesignR.string.profile_ui_options)
+            setText(DesignR.string.profile_ui_import_advanced)
+            setTextColor(secondary)
+            textSize = 14f
             setOnClickListener {
                 val open = extra.visibility == View.GONE
                 extra.visibility = if (open) View.VISIBLE else View.GONE
-                setText(if (open) DesignR.string.profile_ui_hide_options else DesignR.string.profile_ui_options)
+                setText(if (open) DesignR.string.profile_ui_import_advanced_hide else DesignR.string.profile_ui_import_advanced)
             }
         }
         val importButton = activity.layoutInflater.inflate(DesignR.layout.profile_ui_import_button, null) as MaterialButton
-        val alternate = textButton().apply { setText(DesignR.string.custom_subscription_more) }
-        val primary = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
-        fun dp(value: Int) = (value * density).toInt()
+        val alternate = textButton().apply {
+            setText(DesignR.string.profile_ui_import_alternatives)
+            setTextColor(secondary)
+            textSize = 14f
+        }
         val cancel = ImageButton(activity).apply {
             setImageResource(DesignR.drawable.ic_baseline_close)
             imageTintList = ColorStateList.valueOf(primary)
@@ -198,44 +219,40 @@ object CustomSubscriptionDialog {
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(cancel, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
-        // Keep paste beside the field when it fits, but stack it on a narrow window.
-        val fields = object : LinearLayout(activity) {
+        // Secondary actions use one quiet row on ordinary phones and stack on
+        // narrow or enlarged-font layouts. The primary field is always full width.
+        val actions = object : LinearLayout(activity) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val width = MeasureSpec.getSize(widthMeasureSpec)
-                paste.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST),
-                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-                val stacked = SubscriptionSheetLayout.stackPaste(width / density,
-                    paste.measuredWidth / density, resources.configuration.fontScale)
-                val direction = if (stacked) VERTICAL else HORIZONTAL
-                if (orientation != direction) orientation = direction
-                (urlLayout.layoutParams as LinearLayout.LayoutParams).apply {
-                    this.width = if (stacked) LinearLayout.LayoutParams.MATCH_PARENT else 0
-                    weight = if (stacked) 0f else 1f
-                }
-                (paste.layoutParams as LinearLayout.LayoutParams).apply {
-                    gravity = if (stacked) Gravity.END else Gravity.CENTER_VERTICAL
-                    marginStart = if (stacked) 0 else dp(6)
+                val stacked = SubscriptionSheetLayout.stackSecondary(width / density,
+                    resources.configuration.fontScale)
+                orientation = if (stacked) VERTICAL else HORIZONTAL
+                for (child in listOf(more, alternate)) {
+                    (child.layoutParams as LinearLayout.LayoutParams).apply {
+                        this.width = if (stacked) LinearLayout.LayoutParams.MATCH_PARENT else 0
+                        weight = if (stacked) 0f else 1f
+                    }
                 }
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }.apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(urlLayout, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(paste, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(more, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(alternate, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padH, padTop, padH, padTop)
             isFocusableInTouchMode = true
             addView(header)
-            addView(fields)
-            addView(more)
+            addView(urlLayout, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = gap })
             addView(extra)
             addView(importButton, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = gap })
-            addView(alternate)
+            addView(actions)
         }
 
         val scroll = NestedScrollView(activity).apply { addView(container) }
@@ -253,12 +270,20 @@ object CustomSubscriptionDialog {
 
         // Keep input visible on recoverable failure; the sheet cannot dismiss/swipe
         // during the import and the primary action is disabled until a result arrives.
-        val controls = listOf<View>(urlInput, nameInput, paste, interval, more, importButton, alternate, cancel)
+        val controls = listOf<View>(urlLayout, urlInput, nameLayout, nameInput, interval, more, importButton, alternate, cancel)
+        var importingNow = false
+        fun refreshImportEnabled() {
+            importButton.isEnabled = !importingNow && !urlInput.text.isNullOrBlank()
+        }
+        urlInput.addTextChangedListener { refreshImportEnabled() }
+        refreshImportEnabled()
         fun setImporting(importing: Boolean) {
+            importingNow = importing
             dialog.setCancelable(!importing)
             dialog.setCanceledOnTouchOutside(!importing)
             dialog.behavior.isDraggable = !importing
             controls.forEach { it.isEnabled = !importing }
+            refreshImportEnabled()
             importButton.setText(if (importing) DesignR.string.custom_subscription_importing else DesignR.string.custom_subscription_import)
         }
 

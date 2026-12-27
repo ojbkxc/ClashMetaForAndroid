@@ -98,6 +98,16 @@ internal object UpdateChecker {
                     ?: checkForUpdateInternal(GITHUB_API_CDN, D.Event.UPDATE_BACKUP_HTTP)
                 gate = snapshot.checked(android.os.SystemClock.elapsedRealtime(), release)
                 D.record(D.Source.UPDATE, D.Event.UPDATE_CHECK_RESULT, detail = if (release == null) 0 else 1)
+                D.record(D.Source.UPDATE, D.Event.UPDATE_INSTALLED_BUILD, detail = BuildConfig.VERSION_CODE)
+                if (release != null) {
+                    D.recordReleaseTarget(release.tag, release.code)
+                    val decision = when {
+                        !release.isNewerThan(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) -> 0
+                        gate.deferredRelease == release -> 2
+                        else -> 1
+                    }
+                    D.record(D.Source.UPDATE, D.Event.UPDATE_DECISION, detail = decision)
+                } else D.record(D.Source.UPDATE, D.Event.UPDATE_DECISION, detail = 3)
                 release
             }
         }

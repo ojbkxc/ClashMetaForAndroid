@@ -23,7 +23,7 @@ class LogcatDesign(
     private val diagnostic: Boolean = false,
 ) : Design<LogcatDesign.Request>(context) {
     enum class Request {
-        Close, Delete, Export, SyncDetails
+        Close, Delete, Export, SyncDetails, ClearAll
     }
 
     enum class CaptureStatus { NotReady, Connecting, Live, Unavailable }
@@ -66,10 +66,10 @@ class LogcatDesign(
                 (search.isBlank() || it.message.contains(search, ignoreCase = true)) &&
                 (sourceFilter == null || it.message.startsWith("[${sourceFilter?.name}]"))
         }
+        binding.emptyLog.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         if (adapter.messages == rows) return
         val wasAtEnd = !binding.recyclerList.canScrollVertically(1)
         adapter.messages = rows
-        binding.emptyLog.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         adapter.notifyDataSetChanged()
         if (streaming && rows.isNotEmpty() && wasAtEnd) binding.recyclerList.scrollToPosition(rows.lastIndex)
     }
@@ -79,6 +79,13 @@ class LogcatDesign(
             latest = messages
             if (!paused) renderMessages()
         }
+    }
+
+    suspend fun resetAfterClear() = withContext(Dispatchers.Main.immediate) {
+        latest = emptyList()
+        frozen = emptyList()
+        paused = false
+        renderMessages()
     }
 
     override val root: View
@@ -147,6 +154,15 @@ class LogcatDesign(
                     }
                     menu.add(R.string.diag_export_all).setOnMenuItemClickListener {
                         requests.trySend(Request.Export)
+                        true
+                    }
+                    menu.add(R.string.diag_clear_all).setOnMenuItemClickListener {
+                        com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                            .setTitle(R.string.diag_clear_all)
+                            .setMessage(R.string.diag_clear_confirm)
+                            .setNegativeButton(R.string.cancel, null)
+                            .setPositiveButton(R.string.clear) { _, _ -> requests.trySend(Request.ClearAll) }
+                            .show()
                         true
                     }
                     menu.add(android.R.string.cancel).setOnMenuItemClickListener {

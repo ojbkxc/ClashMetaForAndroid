@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SubscriptionSheetLayoutTest {
+    @Test fun secondaryActionsStackOnNarrowOrLargeFontScreens() {
+        assertFalse(SubscriptionSheetLayout.stackSecondary(320f, 1f))
+        assertTrue(SubscriptionSheetLayout.stackSecondary(240f, 1f))
+        assertTrue(SubscriptionSheetLayout.stackSecondary(320f, 1.5f))
+        assertTrue(SubscriptionSheetLayout.stackSecondary(Float.NaN, 1f))
+    }
     @Test fun typicalPhoneShowsPasteBesideLink() {
         assertFalse(SubscriptionSheetLayout.stackPaste(320f, 80f, 1f))
     }

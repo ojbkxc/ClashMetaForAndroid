@@ -18,4 +18,8 @@
     <string name="profile_ui_empty_title">添加第一个订阅</string>
     <string name="profile_ui_update_requested">已请求更新，完成后会提示结果。</string>
     <string name="profile_ui_update_all_request_failed">部分更新请求未能提交：%1$s。其他订阅可能已在更新。</string>
+    <string name="profile_ui_import_label">订阅链接</string>
+    <string name="profile_ui_import_advanced">高级设置</string>
+    <string name="profile_ui_import_advanced_hide">收起高级设置</string>
+    <string name="profile_ui_import_alternatives">其他方式</string>
 </resources>

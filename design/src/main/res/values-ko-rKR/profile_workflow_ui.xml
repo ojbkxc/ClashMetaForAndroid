@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_ui_import_label">구독 링크</string>
+    <string name="profile_ui_import_advanced">고급 설정</string>
+    <string name="profile_ui_import_advanced_hide">고급 설정 닫기</string>
+    <string name="profile_ui_import_alternatives">다른 방법</string>
+</resources>

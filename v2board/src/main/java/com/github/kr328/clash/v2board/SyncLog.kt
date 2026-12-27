@@ -81,7 +81,9 @@ object SyncLog {
             entries.clear()
             ioExecutor.submit {
                 logFile?.takeIf { it.exists() }?.writeText("")
-                legacyExternalLog?.takeIf { it.isFile }?.delete()
+                legacyExternalLog?.takeIf { it.isFile }?.let {
+                    if (!it.delete()) throw java.io.IOException("Cannot clear legacy sync log")
+                }
             }
         }
         listeners.forEach { it() }
