@@ -92,7 +92,7 @@ class FilesProvider : DocumentsProvider() {
                     throw FileNotFoundException("invalid path $documentId")
                 }
 
-                document.file.deleteRecursively()
+                if (!document.file.deleteRecursively()) throw FileNotFoundException("Unable to delete file")
             }
         }
     }
@@ -122,7 +122,7 @@ class FilesProvider : DocumentsProvider() {
                     throw IllegalArgumentException("unable to rename $document")
                 }
 
-                document.file.renameTo(parent.resolve(name))
+                if (!document.file.renameTo(parent.resolve(name))) throw FileNotFoundException("Unable to rename file")
 
                 path.copy(relative = path.relative.dropLast(1) + name).toString()
             }
@@ -148,8 +148,9 @@ class FilesProvider : DocumentsProvider() {
                         }
                     }
                 }
-            } catch (e: Exception) {
-                MatrixCursor(resolveDocumentProjection(projection))
+            } catch (_: Exception) {
+                // A failed directory read is not an empty, successful directory.
+                throw FileNotFoundException("Unable to read folder")
             }
         }
     }

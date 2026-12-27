@@ -14,4 +14,8 @@
     <string name="settings_simple_language_unavailable">無法開啟語言設定。請到 Android 設定中調整語言。</string>
     <string name="settings_simple_tun_title">TUN 虛擬網卡（建議）</string>
     <string name="settings_simple_tun_stack">TUN 協定堆疊</string>
+    <string name="settings_simple_network_locked">連線正在運行。請返回首頁中斷連線，再調整鎖定的網路設定。</string>
+    <string name="settings_simple_tun_gate">這些選項僅在 TUN 開啟時生效。</string>
+    <string name="settings_simple_apps_restart">連線中仍可編輯清單；儲存變更後將重新啟動連線。</string>
+    <string name="settings_simple_root_busy">正在處理剛剛請求的系統操作，請等待結果。</string>
 </resources>

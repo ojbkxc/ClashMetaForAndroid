@@ -122,7 +122,11 @@ class RootSettingsDesign(
     private fun render() {
         val authorized = state.authorized
         sessionNote.text = context.getString(
-            if (authorized) R.string.root_session_active else R.string.root_session_external
+            when {
+                busy -> R.string.settings_simple_root_busy
+                authorized -> R.string.root_session_active
+                else -> R.string.root_session_external
+            }
         )
         permission.view.visibility = if (authorized) View.GONE else View.VISIBLE
         permission.enabled = !busy

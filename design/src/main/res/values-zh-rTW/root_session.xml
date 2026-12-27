@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="root_session_external">此功能為選用。Android VPN 不需要 Root。開啟本頁不會申請權限。是否授權或記住授權，由 Root 管理器（如 Magisk 或 KernelSU）決定。</string>
+    <string name="root_session_active">目前有已授權的 Root 工作階段。開關顯示儲存設定，不代表已驗證裝置規則。</string>
+    <string name="root_session_permission_summary">透過 Root 管理器申請一次授權。是否再次詢問由其設定決定。</string>
+    <string name="root_session_granted">Root 工作階段可用。</string>
+    <string name="root_session_not_granted">未獲 Root 授權，沒有啟用任何功能。請檢查 Root 管理器或繼續使用一般 VPN。</string>
+    <string name="root_session_lost">Root 工作階段已不可用。儲存設定未更改。</string>
+    <string name="root_clear_confirm">要求清理由 Clash 管理的 Root 規則並關閉這些已儲存的選項？</string>
+    <string name="root_cleanup_requested">已要求清理並更新儲存設定；裝置規則尚未獨立驗證。</string>
+    <string name="root_feature_unavailable">系統未套用此變更。已儲存的開關維持不變。</string>
+</resources>

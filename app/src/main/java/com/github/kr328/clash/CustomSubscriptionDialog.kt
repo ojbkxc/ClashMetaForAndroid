@@ -162,9 +162,10 @@ object CustomSubscriptionDialog {
             addView(cancel)
         }
 
+        val scroll = android.widget.ScrollView(activity).apply { addView(container) }
         val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(DesignR.string.custom_subscription_title)
-            .setView(android.widget.ScrollView(activity).apply { addView(container) })
+            .setView(scroll)
             .create()
 
         alternate.setOnClickListener {
@@ -173,7 +174,18 @@ object CustomSubscriptionDialog {
         }
         cancel.setOnClickListener { dialog.dismiss() }
 
+        // Keep the draft visible on recoverable failure, and block another submission
+        // until the real import result arrives. No credentials are persisted by the UI.
+        val controls = listOf<View>(urlInput, nameInput, paste, interval, more, importButton, alternate, cancel)
+        fun setImporting(importing: Boolean) {
+            dialog.setCancelable(!importing)
+            dialog.setCanceledOnTouchOutside(!importing)
+            controls.forEach { it.isEnabled = !importing }
+            importButton.setText(if (importing) DesignR.string.custom_subscription_importing else DesignR.string.custom_subscription_import)
+        }
+
         importButton.setOnClickListener {
+            if (!importButton.isEnabled) return@setOnClickListener
             val rawUrl = urlInput.text?.toString()?.trim().orEmpty()
             if (!isValidSubscriptionUrl(rawUrl)) {
                 urlInput.requestFocus()
@@ -185,16 +197,34 @@ object CustomSubscriptionDialog {
             val rawName = nameInput.text?.toString()?.trim().orEmpty()
             val finalName = rawName.ifBlank { deriveNameFromUrl(activity, rawUrl) }
             val intervalMs = INTERVAL_OPTIONS[selectedIntervalIndex].second
-            dialog.dismiss()
+            setImporting(true)
+            // Hide the keyboard so the disabled progress action remains visible.
+            val keyboard = activity.getSystemService(Context.INPUT_METHOD_SERVICE)
+                as? android.view.inputmethod.InputMethodManager
+            keyboard?.hideSoftInputFromWindow(urlInput.windowToken, 0)
 
             importCustomSubscription(
                 activity = activity,
                 name = finalName,
                 url = rawUrl,
                 intervalMs = intervalMs,
-                onImported = onImported,
-                onDuplicateSwitched = onDuplicateSwitched,
-                onError = onError,
+                onImported = { name ->
+                    dialog.dismiss()
+                    onImported?.invoke(name)
+                },
+                onDuplicateSwitched = { name ->
+                    dialog.dismiss()
+                    (onDuplicateSwitched ?: onImported)?.invoke(name)
+                },
+                onError = { message ->
+                    if (dialog.isShowing) {
+                        setImporting(false)
+                        urlLayout.error = message
+                        scroll.post { scroll.smoothScrollTo(0, 0) }
+                    } else {
+                        onError?.invoke(message)
+                    }
+                },
             )
         }
 
@@ -211,14 +241,7 @@ object CustomSubscriptionDialog {
         onError: (suspend (message: String) -> Unit)?,
     ) {
         activity.lifecycleScope.launch {
-            val progressDialog = withContext(Dispatchers.Main) {
-                if (activity.isFinishing || activity.isDestroyed) return@withContext null
-                MaterialAlertDialogBuilder(activity)
-                    .setTitle(DesignR.string.custom_subscription_title)
-                    .setMessage(DesignR.string.custom_subscription_importing)
-                    .setCancelable(false)
-                    .show()
-            }
+            if (activity.isFinishing || activity.isDestroyed) return@launch
 
             // Pair<isDuplicate, profileName>
             val result = withContext(Dispatchers.IO) {
@@ -245,11 +268,7 @@ object CustomSubscriptionDialog {
                 }
             }
 
-            withContext(Dispatchers.Main) {
-                if (progressDialog?.isShowing == true) {
-                    progressDialog.dismiss()
-                }
-            }
+            if (activity.isFinishing || activity.isDestroyed) return@launch
 
             if (result.isSuccess) {
                 val (isDuplicate, resolvedName) = result.getOrThrow()

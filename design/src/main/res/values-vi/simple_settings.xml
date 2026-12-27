@@ -14,4 +14,8 @@
     <string name="settings_simple_language_unavailable">Không thể mở cài đặt ngôn ngữ. Hãy đổi ngôn ngữ trong cài đặt Android.</string>
     <string name="settings_simple_tun_title">Bộ điều hợp mạng ảo TUN (khuyến nghị)</string>
     <string name="settings_simple_tun_stack">Ngăn xếp mạng TUN</string>
+    <string name="settings_simple_network_locked">Đang kết nối. Hãy ngắt kết nối trên màn hình chính để thay đổi các tùy chọn mạng bị khóa.</string>
+    <string name="settings_simple_tun_gate">Các tùy chọn này chỉ có hiệu lực khi bật TUN.</string>
+    <string name="settings_simple_apps_restart">Bạn vẫn có thể sửa danh sách khi đang kết nối. Lưu thay đổi sẽ khởi động lại kết nối.</string>
+    <string name="settings_simple_root_busy">Đang xử lý thao tác hệ thống vừa yêu cầu. Vui lòng đợi kết quả.</string>
 </resources>

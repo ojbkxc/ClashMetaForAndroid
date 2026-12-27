@@ -14,4 +14,8 @@
     <string name="settings_simple_language_unavailable">언어 설정을 열 수 없습니다. Android 설정에서 언어를 변경하세요.</string>
     <string name="settings_simple_tun_title">TUN 가상 네트워크 어댑터 (권장)</string>
     <string name="settings_simple_tun_stack">TUN 네트워크 스택</string>
+    <string name="settings_simple_network_locked">연결 중입니다. 잠긴 네트워크 설정을 바꾸려면 홈 화면에서 연결을 해제하세요.</string>
+    <string name="settings_simple_tun_gate">이 옵션은 TUN이 켜져 있을 때만 적용됩니다.</string>
+    <string name="settings_simple_apps_restart">연결 중에도 목록을 편집할 수 있습니다. 변경 사항을 저장하면 연결이 다시 시작됩니다.</string>
+    <string name="settings_simple_root_busy">요청한 시스템 작업을 처리하고 있습니다. 결과를 기다려 주세요.</string>
 </resources>

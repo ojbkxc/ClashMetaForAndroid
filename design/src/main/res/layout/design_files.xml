@@ -9,6 +9,9 @@
             name="currentInBaseDir"
             type="boolean" />
         <variable
+            name="directoryReady"
+            type="boolean" />
+        <variable
             name="configurationEditable"
             type="boolean" />
 
@@ -26,18 +29,32 @@
             layout="@layout/common_recycler_list"
             app:insets="@{self.surface.insets}" />
 
-        <TextView
-            android:id="@+id/empty_message"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:visibility="gone"
+            android:layout_gravity="center"
             android:gravity="center"
-            android:paddingHorizontal="24dp"
-            android:paddingVertical="16dp"
-            android:textSize="16sp"
-            android:textColor="?attr/colorTextSecondary"
-            android:text="@string/ph_empty_files"
-            android:layout_gravity="center" />
+            android:orientation="vertical"
+            android:paddingHorizontal="24dp">
+
+            <TextView
+                android:id="@+id/empty_message"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:paddingVertical="16dp"
+                android:textSize="16sp"
+                android:textColor="?attr/colorTextSecondary"
+                android:text="@string/pr_files_loading" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/retry_files"
+                style="@style/PeripheralGptPrimary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/retry"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <com.github.kr328.clash.design.view.ActivityBarLayout
             android:id="@+id/activity_bar_layout"
@@ -60,20 +77,20 @@
 
                 <ImageView
                     android:id="@+id/new_view"
-                    android:layout_width="@dimen/item_tailing_component_size"
-                    android:layout_height="@dimen/item_tailing_component_size"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
                     android:layout_gravity="end|center_vertical"
                     android:layout_marginStart="@dimen/item_tailing_margin"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:clickable="true"
-                    android:contentDescription="@string/_new"
+                    android:contentDescription="@string/import_"
                     android:focusable="true"
                     android:onClick="@{() -> self.requestNew()}"
-                    android:padding="@dimen/toolbar_image_action_padding"
+                    android:padding="12dp"
                     android:src="@drawable/ic_baseline_add"
-                    android:visibility="@{currentInBaseDir ? View.GONE : View.VISIBLE}" />
+                    android:visibility="@{currentInBaseDir || !directoryReady ? View.GONE : View.VISIBLE}" />
 
             </RelativeLayout>
         </com.github.kr328.clash.design.view.ActivityBarLayout>

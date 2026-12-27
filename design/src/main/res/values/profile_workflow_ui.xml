@@ -16,4 +16,6 @@
     <string name="profile_ui_provider_open">App details for %1$s</string>
     <string name="profile_ui_add_short">Add</string>
     <string name="profile_ui_empty_title">Start with a subscription</string>
+    <string name="profile_ui_update_requested">Update requested. Results will appear when ready.</string>
+    <string name="profile_ui_update_all_request_failed">Could not request all updates: %1$s. Some subscriptions may already be updating.</string>
 </resources>

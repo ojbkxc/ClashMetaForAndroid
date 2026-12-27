@@ -6,14 +6,12 @@ import android.view.View
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
 import com.github.kr328.clash.design.preference.*
 import com.github.kr328.clash.design.store.UiStore
-import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.bindAppBarElevation
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.root
 import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.service.store.ServiceStore
-import kotlinx.coroutines.launch
 
 class NetworkSettingsDesign(
     context: Context,
@@ -42,6 +40,9 @@ class NetworkSettingsDesign(
             val vpnDependencies: MutableList<Preference> = mutableListOf()
 
             section(R.string.nested_device_traffic)
+            if (running) {
+                tips(R.string.settings_simple_network_locked)
+            }
             val vpn = switch(
                 value = uiStore::enableVpn,
                 icon = R.drawable.ic_baseline_vpn_lock,
@@ -57,6 +58,7 @@ class NetworkSettingsDesign(
 
             advanced {
                 section(R.string.vpn_service_options)
+                tips(R.string.settings_simple_tun_gate)
 
                 switch(
                     value = srvStore::bypassPrivateNetwork,
@@ -126,13 +128,13 @@ class NetworkSettingsDesign(
 
                 clickable(
                     title = R.string.access_control_packages,
-                    summary = R.string.access_control_packages_summary,
+                    summary = if (running) R.string.settings_simple_apps_restart
+                        else R.string.access_control_packages_summary,
                 ) {
                     clicked {
                         requests.trySend(Request.StartAccessControlList)
                     }
                 }
-
             }
 
             if (running) {
@@ -147,11 +149,5 @@ class NetworkSettingsDesign(
         }
 
         binding.content.addView(screen.root)
-
-        if (running) {
-            launch {
-                showToast(R.string.options_unavailable, ToastDuration.Indefinite)
-            }
-        }
     }
 }

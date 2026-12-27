@@ -14,4 +14,8 @@
     <string name="settings_simple_language_unavailable">无法打开语言设置。请到 Android 设置中调整语言。</string>
     <string name="settings_simple_tun_title">TUN 虚拟网卡（推荐）</string>
     <string name="settings_simple_tun_stack">TUN 协议栈</string>
+    <string name="settings_simple_network_locked">连接正在运行。请返回首页断开连接，再调整锁定的网络设置。</string>
+    <string name="settings_simple_tun_gate">这些选项仅在 TUN 开启时生效。</string>
+    <string name="settings_simple_apps_restart">连接中仍可编辑名单；保存变更后将重启连接。</string>
+    <string name="settings_simple_root_busy">正在处理刚刚请求的系统操作，请等待结果。</string>
 </resources>

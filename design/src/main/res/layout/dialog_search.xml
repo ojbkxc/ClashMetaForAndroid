@@ -55,7 +55,8 @@
         <com.github.kr328.clash.design.view.AppRecyclerView
             android:id="@+id/main_list"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
             android:clipToPadding="false"
             android:paddingBottom="@dimen/dialog_padding" />
     </LinearLayout>

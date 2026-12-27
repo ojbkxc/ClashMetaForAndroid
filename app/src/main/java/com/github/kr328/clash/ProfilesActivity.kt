@@ -11,6 +11,8 @@ import com.github.kr328.clash.design.ProfilesDesign
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.withProfile
+import com.github.kr328.clash.service.SubscriptionFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -59,22 +61,47 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                                 }
                             )
                         }
-                        ProfilesDesign.Request.UpdateAll ->
-                            withProfile {
-                                try {
-                                    queryAll().forEach { p ->
-                                        if (p.imported && p.type != Profile.Type.File)
-                                            update(p.uuid)
+                        ProfilesDesign.Request.UpdateAll -> {
+                            try {
+                                withProfile {
+                                    queryAll().forEach { profile ->
+                                        if (profile.imported && profile.type != Profile.Type.File)
+                                            update(profile.uuid)
                                     }
                                 }
-                                finally {
-                                    withContext(Dispatchers.Main) {
-                                        design.finishUpdateAll();
+                                design.showToast(R.string.profile_ui_update_requested, ToastDuration.Short)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                // The earlier rows may already have been scheduled. Do not
+                                // imply that none started, or repeat them automatically.
+                                design.showToast(
+                                    getString(R.string.profile_ui_update_all_request_failed,
+                                        getString(SubscriptionFailure.from(failure).messageId)),
+                                    ToastDuration.Long
+                                )
+                            } finally {
+                                withContext(Dispatchers.Main) { design.finishUpdateAll() }
+                            }
+                        }
+                        is ProfilesDesign.Request.Update -> {
+                            try {
+                                withProfile { update(it.profile.uuid) }
+                                design.showToast(R.string.profile_ui_update_requested, ToastDuration.Short)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                design.showToast(
+                                    getString(R.string.toast_profile_updated_failed, it.profile.name,
+                                        getString(SubscriptionFailure.from(failure).messageId)),
+                                    ToastDuration.Long
+                                ) {
+                                    setAction(R.string.edit) {
+                                        startActivity(PropertiesActivity::class.intent.setUUID(it.profile.uuid))
                                     }
                                 }
                             }
-                        is ProfilesDesign.Request.Update ->
-                            withProfile { update(it.profile.uuid) }
+                        }
                         is ProfilesDesign.Request.Delete ->
                             withProfile { delete(it.profile.uuid) }
                         is ProfilesDesign.Request.Edit ->

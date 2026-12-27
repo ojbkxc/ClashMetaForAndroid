@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="root_session_external">Tính năng tùy chọn. VPN Android không cần quyền root. Mở trang này không yêu cầu quyền. Chỉ trình quản lý root như Magisk hoặc KernelSU mới có thể cấp hoặc ghi nhớ quyền.</string>
+    <string name="root_session_active">Đã có phiên root được cấp quyền. Công tắc hiển thị cài đặt đã lưu, không xác nhận quy tắc trên thiết bị.</string>
+    <string name="root_session_permission_summary">Yêu cầu quyền một lần qua trình quản lý root. Việc hỏi lại phụ thuộc vào cài đặt của trình quản lý.</string>
+    <string name="root_session_granted">Phiên root khả dụng.</string>
+    <string name="root_session_not_granted">Không được cấp quyền root. Chưa bật tính năng nào. Kiểm tra trình quản lý root hoặc tiếp tục dùng VPN thông thường.</string>
+    <string name="root_session_lost">Phiên root không còn khả dụng. Cài đặt đã lưu không thay đổi.</string>
+    <string name="root_clear_confirm">Yêu cầu dọn dẹp các quy tắc root do Clash quản lý và tắt các tùy chọn đã lưu này?</string>
+    <string name="root_cleanup_requested">Đã yêu cầu dọn dẹp và cập nhật tùy chọn đã lưu; các quy tắc trên thiết bị chưa được xác minh độc lập.</string>
+    <string name="root_feature_unavailable">Hệ thống không áp dụng thay đổi. Công tắc đã lưu không thay đổi.</string>
+</resources>

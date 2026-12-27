@@ -134,7 +134,7 @@ class ProxyPageAdapter(
             val list = factory.fromRoot(pager.getChildAt(i)).recyclerView
             for (j in 0 until list.childCount) {
                 val view = list.getChildAt(j) as? com.github.kr328.clash.design.component.ProxyView ?: continue
-                view.isSelected = view.state?.isSelected == true
+                view.refreshSemantics()
                 view.invalidate()
             }
         }

@@ -75,9 +75,11 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
         }
 
         binding.btnRetry.setOnClickListener {
-            hideLoadError()
-            requests.trySend(Request.Refresh)
+            // Keep the error visible until an allowed navigation actually starts.
+            if (refreshAvailable) requests.trySend(Request.Refresh)
         }
+        binding.btnErrorBrowser.setOnClickListener { requests.trySend(Request.OpenInBrowser) }
+        binding.btnErrorBrowserPrimary.setOnClickListener { requests.trySend(Request.OpenInBrowser) }
 
         binding.webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
 
@@ -118,7 +120,7 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
         
         binding.webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                if (binding.errorView.visibility == View.VISIBLE) return
+                if (binding.errorView.visibility == View.VISIBLE || binding.emptyView.visibility == View.VISIBLE) return
                 binding.progressBar.progress = newProgress
                 binding.progressBar.visibility =
                     if (newProgress in 0..99) View.VISIBLE else View.GONE
@@ -175,13 +177,19 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
         binding.errorTitle.setText(R.string.ph_panel_update_title)
         binding.errorMessage.setText(R.string.panel_webview_update_required)
         binding.btnRetry.visibility = View.GONE
+        binding.btnErrorBrowser.visibility = View.GONE
+        binding.btnErrorBrowserPrimary.visibility = View.VISIBLE
     }
 
     fun showLoadError() {
         binding.webView.visibility = View.GONE
         binding.emptyView.visibility = View.GONE
         binding.progressBar.visibility = View.GONE
+        binding.errorTitle.setText(R.string.v2board_load_error_title)
         binding.errorMessage.setText(R.string.v2board_load_error_hint)
+        binding.btnRetry.visibility = if (refreshAvailable) View.VISIBLE else View.GONE
+        binding.btnErrorBrowser.visibility = if (refreshAvailable) View.VISIBLE else View.GONE
+        binding.btnErrorBrowserPrimary.visibility = if (refreshAvailable) View.GONE else View.VISIBLE
         binding.errorView.visibility = View.VISIBLE
     }
 

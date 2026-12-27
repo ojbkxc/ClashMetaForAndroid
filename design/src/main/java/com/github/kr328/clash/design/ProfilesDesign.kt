@@ -145,9 +145,11 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
 
     private fun changeUpdateAllButtonStatus() {
         if (allUpdating) {
+            binding.updateView.isEnabled = false
             binding.updateView.startAnimation(rotateAnimation)
         } else {
             binding.updateView.clearAnimation()
+            binding.updateView.isEnabled = true
         }
     }
 }

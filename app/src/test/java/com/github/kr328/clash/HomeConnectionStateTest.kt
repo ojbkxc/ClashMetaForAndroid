@@ -70,6 +70,24 @@ class HomeConnectionStateTest {
         }
     }
 
+    @Test fun primaryActionDoesNotMoveOrAcceptTapsDuringTransition() {
+        assertEquals(Ready.primaryAction, Connecting.primaryAction)
+        assertEquals(Connected.primaryAction, Disconnecting.primaryAction)
+        assertEquals(GetRoutes.primaryAction, Syncing.primaryAction)
+        assertEquals(null, Loading.primaryAction)
+        for (state in listOf(Loading, Connecting, Disconnecting, Syncing)) {
+            assertEquals(false, state.primaryActionEnabled())
+        }
+        for (state in listOf(Ready, Connected, GetRoutes, SignIn)) {
+            assertEquals(true, state.primaryActionEnabled())
+        }
+        assertEquals(false, Ready.primaryActionEnabled(awaitingDispatch = true))
+        assertEquals(false, Connected.primaryActionEnabled(awaitingDispatch = true))
+        // A refused start or timeout can restore the same state without a new title.
+        assertEquals(true, Ready.primaryActionEnabled(awaitingDispatch = false))
+        assertEquals(true, Connected.primaryActionEnabled(awaitingDispatch = false))
+    }
+
     @Test fun pendingConnectionTransitionsNeverClaimSuccess() {
         assertEquals(Connecting, state(hasProfile = true, targetRunning = true))
         assertEquals(Connecting, state(running = true, targetRunning = true))

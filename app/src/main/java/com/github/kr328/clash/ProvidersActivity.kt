@@ -3,7 +3,8 @@ package com.github.kr328.clash
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.ProvidersDesign
-import com.github.kr328.clash.design.util.showExceptionToast
+import com.github.kr328.clash.design.ui.ToastDuration
+import kotlinx.coroutines.CancellationException
 import com.github.kr328.clash.util.withClash
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -46,15 +47,10 @@ class ProvidersActivity : BaseActivity<ProvidersDesign>() {
                                     }
 
                                     design.notifyChanged(it.index)
-                                } catch (e: Exception) {
-                                    design.showExceptionToast(
-                                        getString(
-                                            R.string.format_update_provider_failure,
-                                            it.provider.name,
-                                            e.message
-                                        )
-                                    )
-
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    design.showToast(R.string.pr_providers_update_failed, ToastDuration.Long)
                                     design.notifyUpdated(it.index)
                                 }
                             }

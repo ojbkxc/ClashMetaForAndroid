@@ -7,6 +7,8 @@ import android.graphics.Path
 import android.text.TextPaint
 import android.view.View
 import com.github.kr328.clash.common.compat.getDrawableCompat
+import com.github.kr328.clash.design.R
+import com.github.kr328.clash.design.model.RouteCardLayout
 import kotlin.math.ceil
 
 class ProxyView(
@@ -84,7 +86,7 @@ class ProxyView(
     }
 
     private fun stackBadge(inner: Float, badge: Float, cfg: ProxyViewConfig) =
-        badge > 0 && inner - badge - cfg.textMargin - cfg.checkSize - cfg.checkGap < cfg.textSize * 4.5f
+        RouteCardLayout.stackLatency(inner, badge, cfg.textMargin + cfg.checkSize + cfg.checkGap, cfg.textSize)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val state = state ?: return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -158,6 +160,27 @@ class ProxyView(
         return state?.update(snap) ?: false
     }
 
+    /** Refresh accessibility alongside the confirmed selection/link label on already-bound rows. */
+    fun refreshSemantics() {
+        val row = state ?: return
+        row.update(false)
+        val proxy = row.proxy
+        val direct = when {
+            proxy.isGroup -> ""
+            proxy.nodeDelay in 1 until 0xffff && proxy.nodeDelayKind == "tcp" ->
+                context.getString(R.string.node_tcp_latency_ms, proxy.nodeDelay)
+            proxy.nodeDelay in 1 until 0xffff && proxy.nodeDelayKind == "quic" ->
+                context.getString(R.string.node_quic_latency_ms, proxy.nodeDelay)
+            proxy.nodeTestState == "failed" -> context.getString(R.string.route_rtt_failed)
+            proxy.nodeTestState == "pending" -> context.getString(R.string.route_rtt_pending)
+            proxy.nodeTestState == "unsupported" -> context.getString(R.string.route_rtt_unsupported)
+            else -> context.getString(R.string.node_latency_unknown)
+        }
+        val description = listOf(row.title, row.subtitle, direct).filter { it.isNotBlank() }.joinToString(", ")
+        if (contentDescription != description) contentDescription = description
+        isSelected = row.isSelected
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
@@ -202,8 +225,9 @@ class ProxyView(
             textPaint.color = if (state.delayTextColor != 0) state.delayTextColor else state.controls
             val baseline = badgeTop + cfg.badgePaddingV - cachedDelayAscent
             // Extreme font/display scales can exceed even a separate line. Keep every digit visible.
-            textPaint.textScaleX = ((badgeW - cfg.badgePaddingH * 2) / delayWidth.coerceAtLeast(1f)).coerceIn(.01f, 1f)
-            canvas.drawText(state.delayText, badgeLeft + cfg.badgePaddingH, baseline, textPaint)
+            val padding = RouteCardLayout.horizontalPadding(badgeW, cfg.badgePaddingH)
+            textPaint.textScaleX = RouteCardLayout.latencyScale(badgeW, padding, delayWidth)
+            canvas.drawText(state.delayText, badgeLeft + padding, baseline, textPaint)
             textPaint.textScaleX = 1f
             textPaint.isFakeBoldText = false
 

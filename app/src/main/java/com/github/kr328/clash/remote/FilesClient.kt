@@ -35,19 +35,22 @@ class FilesClient(private val context: Context) {
                     cursor.moveToNext()
                 }
             }.sortedWith(compareBy({ !it.isDirectory }, { it.name }))
-        } ?: emptyList()
+        } ?: throw java.io.IOException("Unable to read folder")
     }
 
     suspend fun renameDocument(documentId: String, name: String) = withContext(Dispatchers.IO) {
         val uri = buildDocumentUri(documentId)
 
         DC.renameDocument(context.contentResolver, uri, name)
+            ?: throw java.io.IOException("Unable to rename file")
     }
 
     suspend fun deleteDocument(documentId: String) = withContext(Dispatchers.IO) {
         val uri = buildDocumentUri(documentId)
 
-        DC.deleteDocument(context.contentResolver, uri)
+        if (!DC.deleteDocument(context.contentResolver, uri)) {
+            throw java.io.IOException("Unable to delete file")
+        }
     }
 
     suspend fun importDocument(

@@ -52,8 +52,8 @@
 
                 <ImageView
                     android:id="@+id/update_view"
-                    android:layout_width="@dimen/item_tailing_component_size"
-                    android:layout_height="@dimen/item_tailing_component_size"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
                     android:layout_gravity="end|center_vertical"
@@ -63,7 +63,7 @@
                     android:contentDescription="@string/update_all"
                     android:focusable="true"
                     android:onClick="@{() -> self.requestUpdateAll()}"
-                    android:padding="@dimen/toolbar_image_action_padding"
+                    android:padding="12dp"
                     android:src="@drawable/ic_baseline_sync" />
 
             </RelativeLayout>

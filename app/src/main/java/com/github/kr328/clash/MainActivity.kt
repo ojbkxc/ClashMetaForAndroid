@@ -344,8 +344,6 @@ class MainActivity : BaseActivity<MainDesign>() {
             running = running,
             loggedIn = account.loggedIn,
             hasActiveProfile = active?.imported == true,
-            profileName = profileName,
-            planName = distinctPlanName,
             expiryText = expiryText,
             expiryColor = expiryColor,
             connectionSettled = connectionSettled,

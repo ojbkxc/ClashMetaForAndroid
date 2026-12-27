@@ -14,4 +14,8 @@
     <string name="settings_simple_language_unavailable">Не удалось открыть настройки языка. Измените язык в настройках Android.</string>
     <string name="settings_simple_tun_title">Виртуальный адаптер TUN (рекомендуется)</string>
     <string name="settings_simple_tun_stack">Сетевой стек TUN</string>
+    <string name="settings_simple_network_locked">Подключение активно. Отключитесь на главном экране, чтобы изменить заблокированные параметры сети.</string>
+    <string name="settings_simple_tun_gate">Эти параметры действуют только при включённом TUN.</string>
+    <string name="settings_simple_apps_restart">Список можно менять при подключении. Сохранение изменений перезапускает подключение.</string>
+    <string name="settings_simple_root_busy">Выполняется запрошенная системная операция. Дождитесь результата.</string>
 </resources>

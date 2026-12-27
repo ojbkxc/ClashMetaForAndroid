@@ -30,8 +30,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         .inflate(context.layoutInflater, context.root, false)
 
     private data class ProfileSummary(
-        val name: String?,
-        val plan: String?,
         val expiry: String?,
         val expiryColor: Int?,
     )
@@ -70,8 +68,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         running: Boolean,
         loggedIn: Boolean,
         hasActiveProfile: Boolean,
-        profileName: String?,
-        planName: String?,
         expiryText: String?,
         expiryColor: Int?,
         connectionSettled: Boolean,
@@ -85,10 +81,11 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 toggleRequested = false
                 targetRunning = null
             }
-            summary = ProfileSummary(profileName, planName, expiryText, expiryColor)
+            summary = ProfileSummary(expiryText, expiryColor)
             binding.clashRunning = running
             binding.homeLoaded = true
-            if (!running && lastTraffic != null) {
+            if (!running) {
+                binding.hasTrafficReading = false
                 lastTraffic = null
                 binding.trafficUpload.text = ""
                 binding.trafficDownload.text = ""
@@ -120,6 +117,11 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         // Login can change while the service stays connected.
         // Refresh the quick-sync affordance independently of the hero cache.
         binding.showQuickSync = state.showSyncShortcut(loggedIn)
+        // The enabled state must also update on a same-state gate rejection:
+        // the presentation cache below is deliberately independent of tap suppression.
+        val actionEnabled = state.primaryActionEnabled(toggleRequested)
+        binding.statusActionPill.isEnabled = actionEnabled
+        binding.statusActionPill.alpha = if (actionEnabled) 1f else 0.55f
         val profile = summary
         val presentation = state to profile
         if (presentation == lastHero) return
@@ -143,21 +145,20 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             HomeConnectionState.Disconnecting -> R.string.home_disconnecting
         }
 
-        val profileLabel = profile?.plan?.takeIf(String::isNotBlank)
-            ?: profile?.name?.takeIf(String::isNotBlank)
         val subtitle = when (state) {
             HomeConnectionState.SignIn -> context.getString(R.string.home_first_subscription_hint)
             HomeConnectionState.GetRoutes -> context.getString(R.string.home_routes_hint)
-            HomeConnectionState.Ready, HomeConnectionState.Connected -> profileLabel.orEmpty()
             else -> ""
         }
 
-        val cta = when (state) {
-            HomeConnectionState.SignIn -> R.string.home_onboarding_cta
-            HomeConnectionState.GetRoutes -> R.string.home_routes_cta
-            HomeConnectionState.Ready -> R.string.home_connect_cta
-            HomeConnectionState.Connected -> R.string.home_disconnect_cta
-            else -> null
+        // A disabled, still visible pill preserves the main action position during
+        // connecting/disconnecting/syncing instead of shifting the navigation upward.
+        val cta = when (state.primaryAction) {
+            HomeConnectionState.PrimaryAction.SignIn -> R.string.home_onboarding_cta
+            HomeConnectionState.PrimaryAction.Sync -> R.string.home_routes_cta
+            HomeConnectionState.PrimaryAction.Connect -> R.string.home_connect_cta
+            HomeConnectionState.PrimaryAction.Disconnect -> R.string.home_disconnect_cta
+            null -> null
         }
         val icon = when (state) {
             HomeConnectionState.SignIn -> R.drawable.ic_baseline_person
@@ -195,6 +196,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         withContext(Dispatchers.Main) {
             if (binding.clashRunning && lastTraffic != value) {
                 lastTraffic = value
+                binding.hasTrafficReading = true
                 binding.trafficUpload.text = value.trafficCompactUpload()
                 binding.trafficDownload.text = value.trafficCompactDownload()
             }
@@ -254,6 +256,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         if (action == Request.ToggleStatus) {
             if (toggleRequested) return
             toggleRequested = true
+            renderHero()
+            if (!requests.trySend(action).isSuccess) {
+                toggleRequested = false
+                renderHero()
+            }
+            return
         }
         request(action)
     }

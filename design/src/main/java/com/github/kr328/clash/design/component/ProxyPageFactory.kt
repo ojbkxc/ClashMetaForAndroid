@@ -34,16 +34,22 @@ class ProxyPageFactory(private val config: ProxyViewConfig, private val changeCo
         root.addView(recyclerView)
 
         recyclerView.apply {
-            layoutManager = GridLayoutManager(config.context, 6).apply {
+            layoutManager = GridLayoutManager(config.context, 6).apply grid@ {
                 spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                     override fun getSpanSize(position: Int): Int {
                         val metrics = recyclerView.resources.displayMetrics
-                        val width = (recyclerView.width - recyclerView.paddingLeft - recyclerView.paddingRight)
+                        val width = (this@grid.width - recyclerView.paddingLeft - recyclerView.paddingRight)
                             .coerceAtLeast(0) / metrics.density
                         return 6 / RouteGrid.columns(config.proxyLine, width,
                             recyclerView.resources.configuration.fontScale)
                     }
                 }
+            }
+
+            // RecyclerView's first measurement can precede its first nonzero width. Reflow
+            // one time on a real width change so a persisted three-column choice is restored.
+            addOnLayoutChangeListener { view, left, _, right, _, oldLeft, _, oldRight, _ ->
+                if (right - left != oldRight - oldLeft) view.post { view.requestLayout() }
             }
 
             // Do not steal one-finger taps, scrolling, long-press retests or pager swipes.

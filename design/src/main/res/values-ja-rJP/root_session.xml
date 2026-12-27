@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="root_session_external">オプション機能です。Android VPN には Root 権限は不要です。この画面を開いても権限を要求しません。権限の付与・記憶は Magisk や KernelSU などの Root 管理アプリで制御します。</string>
+    <string name="root_session_active">現在、認証済みの Root セッションが利用できます。スイッチは保存済みの設定を表示するもので、端末のルールを検証した結果ではありません。</string>
+    <string name="root_session_permission_summary">Root 管理アプリで一度権限を要求します。再確認するかどうかは管理アプリの設定によります。</string>
+    <string name="root_session_granted">Root セッションを利用できます。</string>
+    <string name="root_session_not_granted">Root 権限が付与されませんでした。機能は有効になっていません。Root 管理アプリを確認するか、通常の VPN を使用してください。</string>
+    <string name="root_session_lost">Root セッションを利用できなくなりました。保存済みの設定は変更されていません。</string>
+    <string name="root_clear_confirm">Clash が管理する Root ルールの削除を要求し、これらの保存済みオプションをオフにしますか？</string>
+    <string name="root_cleanup_requested">削除を要求し、保存済みオプションを更新しました。端末のルールは独立して検証されていません。</string>
+    <string name="root_feature_unavailable">システムが変更を適用しませんでした。保存済みのスイッチは変更されていません。</string>
+</resources>

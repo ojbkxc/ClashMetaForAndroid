@@ -9,6 +9,9 @@
             name="clashRunning"
             type="boolean" />
         <variable
+            name="hasTrafficReading"
+            type="boolean" />
+        <variable
             name="hasFlowInfo"
             type="boolean" />
         <variable
@@ -148,6 +151,17 @@
                             android:textColor="?attr/colorTextSecondary"
                             android:textSize="15sp" />
 
+                        <TextView
+                            android:id="@+id/status_expiry"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:gravity="center"
+                            android:textColor="?attr/colorTextSecondary"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/status_action_pill"
                             android:layout_width="match_parent"
@@ -178,7 +192,7 @@
                             android:layout_marginTop="16dp"
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
-                            android:visibility="@{clashRunning ? View.VISIBLE : View.GONE}">
+                            android:visibility="@{clashRunning &amp;&amp; hasTrafficReading ? View.VISIBLE : View.GONE}">
 
                             <TextView
                                 android:id="@+id/traffic_upload"
@@ -199,17 +213,6 @@
                                 android:textColor="?attr/colorTextSecondary"
                                 android:textSize="13sp" />
                         </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/status_expiry"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:gravity="center"
-                            android:textColor="?attr/colorTextSecondary"
-                            android:textSize="13sp"
-                            android:textStyle="bold"
-                            android:visibility="gone" />
                     </LinearLayout>
 
                     <!-- Flat navigation rows, not separate outlined cards. -->

@@ -1,6 +1,11 @@
 package com.github.kr328.clash.design
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -373,15 +378,30 @@ class ProxyDesign(
         updateRegionChipStyles()
     }
 
+    // Round clipped ripple for every chip: immediate touch feedback without optimistic mode changes.
+    private fun routeChipBackground(selected: Boolean, neutralFill: Boolean): Drawable {
+        val radius = 24f * context.resources.displayMetrics.density
+        fun shape(color: Int) = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(color)
+        }
+        val fg = if (selected) chipSelectedTextColor else chipUnselectedTextColor
+        val content = when {
+            selected -> context.resolveThemedColor(R.attr.colorPrimaryButtonBg)
+            neutralFill -> context.resolveThemedColor(R.attr.colorSubtlePill)
+            else -> Color.TRANSPARENT
+        }
+        return RippleDrawable(ColorStateList.valueOf((fg and 0x00ffffff) or 0x26000000),
+            shape(content), shape(Color.WHITE))
+    }
+
     private fun updateRegionChipStyles() {
         updateRegionVisibility()
         val activePattern = uiStore.proxyRegionFilter
         for ((pattern, chip) in regionChipViews) {
             val selected = pattern == activePattern
             chip.isSelected = selected
-            chip.setBackgroundResource(
-                if (selected) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
-            )
+            chip.background = routeChipBackground(selected, neutralFill = true)
             chip.setTextColor(if (selected) chipSelectedTextColor else chipUnselectedTextColor)
             chip.paint.isFakeBoldText = selected
             chip.invalidate()
@@ -506,7 +526,7 @@ class ProxyDesign(
         fun style(button: android.widget.Button, selected: Boolean) {
             button.isSelected = selected
             androidx.core.view.ViewCompat.setBackgroundTintList(button, null)
-            button.setBackgroundResource(if (selected) R.drawable.bg_proxy_active_pill else android.R.color.transparent)
+            button.background = routeChipBackground(selected, neutralFill = false)
             button.setTextColor(if (selected) chipSelectedTextColor else chipUnselectedTextColor)
         }
         style(binding.routeModeRule, rule)

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="root_session_external">Необязательная функция. Для Android VPN права root не нужны. Открытие этой страницы не запрашивает доступ. Выдачу и запоминание разрешения контролирует менеджер root, например Magisk или KernelSU.</string>
+    <string name="root_session_active">Доступна авторизованная сессия root. Переключатели показывают сохранённые настройки, а не результат проверки правил устройства.</string>
+    <string name="root_session_permission_summary">Запросить права один раз через менеджер root. Повторный запрос зависит от его настроек.</string>
+    <string name="root_session_granted">Сессия root доступна.</string>
+    <string name="root_session_not_granted">Права root не предоставлены. Ничего не включено. Проверьте менеджер root или продолжайте использовать обычный VPN.</string>
+    <string name="root_session_lost">Сессия root больше недоступна. Сохранённые настройки не изменены.</string>
+    <string name="root_clear_confirm">Запросить очистку правил root, которыми управляет Clash, и отключить эти сохранённые параметры?</string>
+    <string name="root_cleanup_requested">Очистка запрошена, сохранённые параметры обновлены. Правила устройства не проверены отдельно.</string>
+    <string name="root_feature_unavailable">Система не применила изменение. Сохранённое состояние переключателя не изменилось.</string>
+</resources>

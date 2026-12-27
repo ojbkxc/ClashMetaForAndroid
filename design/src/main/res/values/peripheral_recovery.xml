@@ -1,0 +1,9 @@
+<resources>
+    <string name="pr_panel_retry_browser">Open in browser</string>
+    <string name="pr_panel_browser_failed">No browser could open the panel. Return to Home to import your HTTPS subscription link.</string>
+    <string name="pr_files_loading">Loading files…</string>
+    <string name="pr_files_unavailable">Could not read this folder. Retry or return to the previous folder.</string>
+    <string name="pr_file_action_failed">The file operation did not complete. Refresh the folder and try again.</string>
+    <string name="pr_file_changed">This file is no longer in the current list. Please select it again.</string>
+    <string name="pr_providers_update_failed">Could not update this provider. Check your connection and try again.</string>
+</resources>

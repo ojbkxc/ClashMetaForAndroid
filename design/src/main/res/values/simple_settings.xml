@@ -14,4 +14,8 @@
     <string name="settings_simple_language_unavailable">Language settings are unavailable. Open Android Settings to change the language.</string>
     <string name="settings_simple_tun_title">TUN virtual adapter (recommended)</string>
     <string name="settings_simple_tun_stack">TUN network stack</string>
+    <string name="settings_simple_network_locked">Connection is running. Disconnect from the home screen to change locked network settings.</string>
+    <string name="settings_simple_tun_gate">These options only take effect with TUN enabled.</string>
+    <string name="settings_simple_apps_restart">You can edit this list while connected. Saving a changed list restarts the connection.</string>
+    <string name="settings_simple_root_busy">Working on the requested system operation. Wait for the result.</string>
 </resources>

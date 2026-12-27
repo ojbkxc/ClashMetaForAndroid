@@ -215,7 +215,9 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         V2BoardDesign.Request.Back -> if (design.canGoBack()) design.goBack() else finish()
                         V2BoardDesign.Request.Refresh -> if (isolated && browser.isCurrent() && allowedPage(lastPage)) design.loadUrl(lastPage)
                         V2BoardDesign.Request.OpenInBrowser -> if (origin in origins) {
-                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(origin))) }
+                            if (runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(origin))) }.isFailure) {
+                                design.showToast(DesignR.string.pr_panel_browser_failed, ToastDuration.Long)
+                            }
                         }
                     }
                 }

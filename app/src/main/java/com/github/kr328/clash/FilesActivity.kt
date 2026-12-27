@@ -2,18 +2,16 @@
 
 package com.github.kr328.clash
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import com.github.kr328.clash.common.util.grantPermissions
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.common.util.uuid
 import com.github.kr328.clash.design.FilesDesign
-import com.github.kr328.clash.design.util.showExceptionToast
+import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.design.R as DesignR
+import kotlinx.coroutines.CancellationException
 import com.github.kr328.clash.remote.FilesClient
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.fileName
@@ -34,9 +32,9 @@ class FilesActivity : BaseActivity<FilesDesign>() {
         val stack = Stack<String>()
 
         design.configurationEditable = profile.type != Profile.Type.Url
-        design.fetch(client, stack, root)
-
         setContentDesign(design)
+
+        design.fetch(client, stack, root)
 
         val ticker = ticker(TimeUnit.MINUTES.toMillis(1))
 
@@ -50,22 +48,42 @@ class FilesActivity : BaseActivity<FilesDesign>() {
             select<Unit> {
                 events.onReceive {
                     when (it) {
-                        Event.ActivityStart, Event.ActivityStop -> {
+                        Event.ActivityStart -> {
                             design.fetch(client, stack, root)
                         }
                         else -> Unit
                     }
                 }
                 design.requests.onReceive {
+                    // Stale taps/confirmations must never act on a different directory.
+                    val current = when (it) {
+                        is FilesDesign.Request.OpenFile -> design.containsCurrentFile(it.file)
+                        is FilesDesign.Request.OpenDirectory -> design.containsCurrentFile(it.file)
+                        is FilesDesign.Request.DeleteFile -> design.containsCurrentFile(it.file)
+                        is FilesDesign.Request.RenameFile -> design.containsCurrentFile(it.file)
+                        is FilesDesign.Request.ImportFile -> it.file?.let(design::containsCurrentFile) ?: design.canImportNew()
+                        is FilesDesign.Request.ExportFile -> design.containsCurrentFile(it.file)
+                        FilesDesign.Request.Refresh, FilesDesign.Request.PopStack -> true
+                    }
+                    if (!current) {
+                        design.showToast(DesignR.string.pr_file_changed, ToastDuration.Short)
+                        return@onReceive
+                    }
+                    if (it == FilesDesign.Request.Refresh) {
+                        design.fetch(client, stack, root)
+                        return@onReceive
+                    }
                     try {
                         when (it) {
                             FilesDesign.Request.PopStack -> {
                                 if (stack.empty()) {
                                     finish()
+                                    return@onReceive
                                 } else {
                                     stack.pop()
                                 }
                             }
+                            FilesDesign.Request.Refresh -> Unit
                             is FilesDesign.Request.OpenDirectory -> {
                                 stack.push(it.file.id)
                             }
@@ -84,7 +102,9 @@ class FilesActivity : BaseActivity<FilesDesign>() {
                             is FilesDesign.Request.RenameFile -> {
                                 val newName = design.requestFileName(it.file.name)
 
-                                client.renameDocument(it.file.id, newName)
+                                if (newName != null && newName != it.file.name) {
+                                    client.renameDocument(it.file.id, newName)
+                                }
                             }
                             is FilesDesign.Request.ImportFile -> {
                                 val uri: Uri? = startActivityForResult(
@@ -96,7 +116,7 @@ class FilesActivity : BaseActivity<FilesDesign>() {
                                     if (it.file == null) {
                                         val name = design.requestFileName(uri.fileName ?: "File")
 
-                                        client.importDocument(stack.last(), uri, name)
+                                        if (name != null) client.importDocument(stack.last(), uri, name)
                                     } else {
                                         client.copyDocument(it.file!!.id, uri)
                                     }
@@ -113,8 +133,10 @@ class FilesActivity : BaseActivity<FilesDesign>() {
                                 }
                             }
                         }
-                    } catch (e: Exception) {
-                        design.showExceptionToast(e)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        design.showToast(DesignR.string.pr_file_action_failed, ToastDuration.Long)
                     }
 
                     design.fetch(client, stack, root)
@@ -129,16 +151,22 @@ class FilesActivity : BaseActivity<FilesDesign>() {
     }
 
     private suspend fun FilesDesign.fetch(client: FilesClient, stack: Stack<String>, root: String) {
-        val documentId = stack.lastOrNull() ?: root
-        val files = if (stack.empty()) {
-            val list = client.list(documentId)
-            val config = list.firstOrNull { it.id.endsWith("config.yaml") }
+        setDirectoryUnavailable(loading = true)
+        try {
+            val documentId = stack.lastOrNull() ?: root
+            val files = if (stack.empty()) {
+                val list = client.list(documentId)
+                val config = list.firstOrNull { it.id.endsWith("config.yaml") }
 
-            if (config == null || config.size > 0) list else listOf(config)
-        } else {
-            client.list(documentId)
+                if (config == null || config.size > 0) list else listOf(config)
+            } else {
+                client.list(documentId)
+            }
+            swapFiles(files, stack.empty())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            setDirectoryUnavailable(loading = false)
         }
-
-        swapFiles(files, stack.empty())
     }
 }

@@ -1,0 +1,9 @@
+<resources>
+    <string name="pr_panel_retry_browser">在浏览器中打开</string>
+    <string name="pr_panel_browser_failed">无法在浏览器中打开面板。请返回首页手动导入 HTTPS 订阅链接。</string>
+    <string name="pr_files_loading">正在读取文件…</string>
+    <string name="pr_files_unavailable">无法读取此文件夹。请重试或返回上一级。</string>
+    <string name="pr_file_action_failed">文件操作未完成。请刷新文件夹后重试。</string>
+    <string name="pr_file_changed">此文件已不在当前列表中，请重新选择。</string>
+    <string name="pr_providers_update_failed">提供者更新失败。请检查网络后重试。</string>
+</resources>

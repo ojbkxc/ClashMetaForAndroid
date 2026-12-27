@@ -14,4 +14,8 @@
     <string name="settings_simple_language_unavailable">言語設定を開けません。Android の設定で言語を変更してください。</string>
     <string name="settings_simple_tun_title">TUN 仮想ネットワークアダプター（推奨）</string>
     <string name="settings_simple_tun_stack">TUN ネットワークスタック</string>
+    <string name="settings_simple_network_locked">接続中です。ロックされたネットワーク設定を変更するにはホーム画面から切断してください。</string>
+    <string name="settings_simple_tun_gate">これらの設定は TUN が有効な場合にのみ適用されます。</string>
+    <string name="settings_simple_apps_restart">接続中も一覧を編集できます。変更を保存すると接続が再起動します。</string>
+    <string name="settings_simple_root_busy">要求されたシステム操作を処理しています。結果をお待ちください。</string>
 </resources>

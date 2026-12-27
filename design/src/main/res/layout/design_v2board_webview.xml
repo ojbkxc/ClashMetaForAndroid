@@ -169,6 +169,24 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="24dp"
                             android:text="@string/retry" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_error_browser"
+                            style="@style/Widget.MaterialComponents.Button.TextButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="48dp"
+                            android:textAllCaps="false"
+                            android:text="@string/pr_panel_retry_browser" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_error_browser_primary"
+                            style="@style/PeripheralGptPrimary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="24dp"
+                            android:visibility="gone"
+                            android:text="@string/pr_panel_retry_browser" />
                     </LinearLayout>
                 </ScrollView>
 
