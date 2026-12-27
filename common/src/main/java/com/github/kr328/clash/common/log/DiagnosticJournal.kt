@@ -19,7 +19,8 @@ object DiagnosticJournal {
         VPN_PERMISSION_REQUIRED, NETWORK_PATH_CHANGED, DNS_CHANGED,
         ROOT_REQUEST, ROOT_APPLY, ROOT_CLEANUP,
         UPDATE_CHECK, UPDATE_CHECK_RESULT, UPDATE_FAILED, UPDATE_INSTALL,
-        CRASH_DETECTED, CAPTURE_STARTED, CAPTURE_STOPPED, CAPTURE_FAILED, QUEUE_OVERFLOW
+        CRASH_DETECTED, CAPTURE_STARTED, CAPTURE_STOPPED, CAPTURE_FAILED, QUEUE_OVERFLOW,
+        UPDATE_PRIMARY_HTTP, UPDATE_LIST_HTTP, UPDATE_BACKUP_HTTP
     }
     data class Entry(val time: Long, val source: Source, val level: Level, val event: Event, val detail: Int? = null) {
         fun line(): String = "$time|${source.name}|${level.name}|${event.name}|${detail ?: ""}"

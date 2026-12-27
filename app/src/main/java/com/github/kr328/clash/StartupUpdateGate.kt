@@ -12,6 +12,12 @@ internal data class StartupUpdateGate(
         return now >= checked && now - checked < ttl
     }
 
+    // A visible, already running VPN may retry after the cache expires or when
+    // an earlier check happened before VPN readiness. Never use this to start a VPN.
+    fun foregroundCheckDue(now: Long, connected: Boolean, checkedWithVpn: Boolean,
+                           nextAttempt: Long): Boolean =
+        connected && now >= nextAttempt && (!checkedWithVpn || !fresh(now))
+
     fun requiresUpdate(version: String, code: Int): Boolean =
         release?.isNewerThan(version, code) == true && release != deferredRelease
 

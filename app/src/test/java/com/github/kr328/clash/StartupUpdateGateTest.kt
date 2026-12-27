@@ -5,6 +5,18 @@ import org.junit.Test
 
 class StartupUpdateGateTest {
     private val candidate = ReleasePolicy.Release("v2.0.3", 200006, "apk", "https://example.invalid")
+    @Test fun foregroundChecksRetryWithoutStartingOrHammeringVpn() {
+        val failed = StartupUpdateGate().checked(1000, null)
+        assertFalse(failed.foregroundCheckDue(61_000, false, true, 0))
+        assertFalse(failed.foregroundCheckDue(60_999, true, true, 0))
+        assertTrue(failed.foregroundCheckDue(61_000, true, true, 0))
+        assertTrue(failed.foregroundCheckDue(3000, true, false, 0))
+        assertFalse(failed.foregroundCheckDue(3000, true, false, 10_001))
+        val known = StartupUpdateGate().checked(1000, candidate)
+        assertFalse(known.foregroundCheckDue(300_999, true, true, 0))
+        assertTrue(known.foregroundCheckDue(301_000, true, true, 0))
+    }
+
     @Test fun explicitStopRevokesEvenAnAlreadyClaimedBootstrap() {
         val startup = StartupConnectionClaim()
         assertFalse(startup.canDispatch())

@@ -37,6 +37,7 @@ internal object UpdateChecker {
     private const val GITHUB_REPO = ReleasePolicy.REPOSITORY
     private const val GITHUB_API_CDN = "https://cdn.lxseek.com/https://api.github.com/repos/$GITHUB_REPO/releases"
     private const val GITHUB_API_DIRECT = "https://api.github.com/repos/$GITHUB_REPO/releases"
+    private const val GITHUB_API_LATEST = "$GITHUB_API_DIRECT/latest"
     private val checkLock = Mutex()
     private val installLock = Mutex()
     private val startupConnectionClaim = StartupConnectionClaim()
@@ -92,12 +93,17 @@ internal object UpdateChecker {
                     return@withLock snapshot.release
                 }
                 D.record(D.Source.UPDATE, D.Event.UPDATE_CHECK)
-                val release = checkForUpdateInternal(GITHUB_API_DIRECT) ?: checkForUpdateInternal(GITHUB_API_CDN)
+                val release = checkForUpdateInternal(GITHUB_API_LATEST, D.Event.UPDATE_PRIMARY_HTTP, single = true)
+                    ?: checkForUpdateInternal(GITHUB_API_DIRECT, D.Event.UPDATE_LIST_HTTP)
+                    ?: checkForUpdateInternal(GITHUB_API_CDN, D.Event.UPDATE_BACKUP_HTTP)
                 gate = snapshot.checked(android.os.SystemClock.elapsedRealtime(), release)
                 D.record(D.Source.UPDATE, D.Event.UPDATE_CHECK_RESULT, detail = if (release == null) 0 else 1)
                 release
             }
         }
+
+    fun foregroundCheckDue(connected: Boolean, checkedWithVpn: Boolean, nextAttempt: Long): Boolean =
+        gate.foregroundCheckDue(android.os.SystemClock.elapsedRealtime(), connected, checkedWithVpn, nextAttempt)
 
     // Shortcut/tile callers only use the fast path after a recent check. A known
     // newer release or an unknown state must be handled by the visible activity.
@@ -147,17 +153,20 @@ internal object UpdateChecker {
         }
     }
 
-    private suspend fun checkForUpdateInternal(apiUrl: String): ReleasePolicy.Release? {
+    private suspend fun checkForUpdateInternal(apiUrl: String, event: D.Event, single: Boolean = false): ReleasePolicy.Release? {
         return try {
             val request = Request.Builder()
                 .url(apiUrl)
                 .header("Accept", "application/vnd.github.v3+json")
+                .header("Cache-Control", "no-cache")
                 .build()
             val releasesArray = executeUpdateHttp(client, request) { response ->
+                D.record(D.Source.UPDATE, event,
+                    if (response.isSuccessful) D.Level.INFO else D.Level.WARNING, response.code)
                 if (!response.isSuccessful) return@executeUpdateHttp null
                 val body = response.peekBody(2L * 1024 * 1024 + 1)
                 if (body.contentLength() > 2L * 1024 * 1024) return@executeUpdateHttp null
-                JSONArray(body.string())
+                if (single) JSONArray().put(org.json.JSONObject(body.string())) else JSONArray(body.string())
             } ?: return null
 
             var latest: ReleasePolicy.Release? = null
@@ -176,7 +185,9 @@ internal object UpdateChecker {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            D.record(D.Source.UPDATE, D.Event.UPDATE_FAILED, D.Level.WARNING)
+            // No private URL, payload, or exception message in diagnostics.
+            D.record(D.Source.UPDATE, event, D.Level.WARNING, 0)
+            D.recordUpdateException(e)
             Log.w("UpdateChecker error: ${e.javaClass.simpleName}")
             null
         }

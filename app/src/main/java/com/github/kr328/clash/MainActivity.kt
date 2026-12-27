@@ -79,6 +79,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     private val updateConnect = Channel<CompletableDeferred<Boolean>>(Channel.BUFFERED)
     private var updateCheckJob: Job? = null
     private var checkedWithVpn = false
+    private var nextForegroundUpdateAttempt = 0L
     private var userConnectionAction = false
     private var autoStartedForUpdate = false
     private var pendingMode: TunnelState.Mode? = null
@@ -136,6 +137,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                         Event.ProfileChanged,
                         Event.V2BoardLoginChanged -> design.fetch()
                         Event.ClashStop, Event.ClashStart -> {
+                            checkedWithVpn = false
+                            nextForegroundUpdateAttempt = 0L
                             pendingMode = null
                             design.setModePending(false)
                             connectionTimeout?.cancel()
@@ -300,6 +303,10 @@ class MainActivity : BaseActivity<MainDesign>() {
                         if (android.os.SystemClock.elapsedRealtime() >= nextModeRead) {
                             design.refreshHomeMode()
                         }
+                        if (activityStarted && clashRunning && updateCheckJob?.isActive != true &&
+                            UpdateChecker.foregroundCheckDue(clashRunning, checkedWithVpn, nextForegroundUpdateAttempt)) {
+                            design.scheduleUpdateCheck(allowAutoConnect = false)
+                        }
                     }
                 }
             }
@@ -347,6 +354,8 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     private fun MainDesign.scheduleUpdateCheck(allowAutoConnect: Boolean) {
         if (updateCheckJob?.isActive == true) return
+        // Bound readiness retries even when the service exists but TUN is not yet ready.
+        nextForegroundUpdateAttempt = android.os.SystemClock.elapsedRealtime() + 10_000L
         updateCheckJob = launch {
             try {
                 if (allowAutoConnect) delay(1000)
@@ -385,7 +394,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                     ready = true
                     release = UpdateChecker.checkForUpdate(this@MainActivity, manual = true)
                 }
-                checkedWithVpn = ready
+                checkedWithVpn = ready && vpnReadyForUpdate()
                 if (release != null && activityStarted && !isFinishing && !isDestroyed && UpdateChecker.requiresUpdate(release)) {
                     UpdateChecker.showUpdateDialog(this@MainActivity, BuildConfig.VERSION_NAME, release,
                         connectionReady = ready && vpnReadyForUpdate(),
