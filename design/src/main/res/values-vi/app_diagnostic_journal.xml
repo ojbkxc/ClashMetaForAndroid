@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="diag_open">Nhật ký chẩn đoán ứng dụng</string>
-    <string name="diag_note">Sự kiện ứng dụng tự lưu. Nhật ký lõi chỉ hiển thị sau khi bắt đầu ghi. Bản ghi mới tự xoay vòng; không xóa tệp cũ.</string>
+    <string name="diag_note">Sự kiện ứng dụng tự lưu. Khi proxy sẵn sàng, nhật ký lõi được ghi trong lúc xem trang chẩn đoán. Bản ghi mới tự xoay vòng; giữ tệp cũ.</string>
     <string name="diag_search_hint">Nguồn hoặc sự kiện (ROOT, TUN, PROFILE)</string>
     <string name="diag_source_filter">Lọc theo nguồn</string>
     <string name="diag_source_all">Mọi nguồn</string>
+    <string name="diag_core_not_ready">Chưa xác nhận lõi · hiển thị ứng dụng và lịch sử</string>
+    <string name="diag_core_connecting">Đang kết nối nhật ký lõi…</string>
+    <string name="diag_core_live">Nhật ký lõi và ứng dụng · trực tiếp</string>
+    <string name="diag_core_unavailable">Không thể ghi nhật ký lõi · hiển thị ứng dụng và lịch sử</string>
+    <string name="diag_sync_details">Chi tiết đồng bộ đăng ký</string>
 </resources>

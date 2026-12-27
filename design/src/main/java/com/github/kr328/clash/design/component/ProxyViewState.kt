@@ -7,6 +7,7 @@ import com.github.kr328.clash.core.model.Proxy
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.RouteLatencyLabel
+import com.github.kr328.clash.design.model.RouteDisplayLatency
 import kotlin.math.roundToInt
 
 class ProxyViewState(
@@ -32,8 +33,9 @@ class ProxyViewState(
     val isSelected: Boolean
         get() = proxy.name == parent.now
 
-    private var delay: Int = Int.MIN_VALUE
+    private var delayInitialized = false
     val latency = RouteLatencyLabel.from(proxy.isGroup, proxy.nodeDelay, proxy.nodeDelayKind, proxy.nodeTestState, proxy.type)
+    val displayLatency = RouteDisplayLatency.from(latency, proxy.nodeDelay, proxy.nodeFreshForMs, proxy.delay, proxy.routeFreshForMs)
     private var selected: Boolean = false
     private var parentNow: String = ""
     private var linkNow: String? = null
@@ -80,12 +82,12 @@ class ProxyViewState(
             selected = proxy.name == parent.now
         }
 
-        // Only the direct endpoint measurement belongs in this badge.
-        // The URL-test estimate is retained for Mihomo route health, not used as a fallback.
-        val hasDelay = latency == RouteLatencyLabel.Numeric
-        if (delay != proxy.nodeDelay) {
-            delay = proxy.nodeDelay
-            delayText = when (latency) {
+        // The fallback is visibly marked as proxy latency; never render it as endpoint RTT.
+        val hasDelay = displayLatency.directMs != null || displayLatency.proxyMs != null
+        if (!delayInitialized) {
+            delayInitialized = true
+            delayText = displayLatency.proxyMs?.let { config.context.getString(R.string.route_proxy_latency_badge, it) }
+                ?: when (displayLatency.direct) {
                 RouteLatencyLabel.Hidden -> ""
                 RouteLatencyLabel.Numeric -> "${proxy.nodeDelay}ms"
                 RouteLatencyLabel.Pending -> config.context.getString(R.string.route_rtt_pending)
@@ -99,7 +101,7 @@ class ProxyViewState(
         controls = if (selected) config.selectedControl else config.unselectedControl
         subtitleColor = config.unselectedSubtitleControl
         delayTextColor = when {
-            latency == RouteLatencyLabel.Failed -> config.delayFailureColor
+            !hasDelay && displayLatency.direct == RouteLatencyLabel.Failed -> config.delayFailureColor
             selected && hasDelay -> config.delaySelectedTextColor
             else -> config.unselectedSubtitleControl
         }

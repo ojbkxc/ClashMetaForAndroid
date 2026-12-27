@@ -401,7 +401,6 @@ class MainActivity : BaseActivity<MainDesign>() {
             StatusClient(this@MainActivity).currentStatus()?.tun
         } else null
         setHeroState(
-            configuredTun = uiStore.enableVpn,
             activeTun = activeTun,
             running = running,
             loggedIn = account.loggedIn,
@@ -516,18 +515,15 @@ class MainActivity : BaseActivity<MainDesign>() {
             return false
         }
 
-        // Pin the explicitly selected start type across the Android permission prompt.
-        // If it changes meanwhile, ask the user to retry rather than silently starting
-        // the other service after a VPN approval.
-        val requestedTun = uiStore.enableVpn
-        val vpnRequest = startClashService(requestedTun) ?: return true
+        // The permission result must be rechecked through VpnService.prepare.
+        // No local-core fallback exists when permission is denied or revoked.
+        val vpnRequest = startClashService() ?: return true
         val result = startActivityForResult(
             ActivityResultContracts.StartActivityForResult(),
             vpnRequest
         )
         if (isFinishing || isDestroyed) return false
-        if (result.resultCode == RESULT_OK && uiStore.enableVpn == requestedTun &&
-            startClashService(requestedTun) == null) return true
+        if (result.resultCode == RESULT_OK && startClashService() == null) return true
 
         showToast(DesignR.string.home_vpn_retry, ToastDuration.Long) {
             setAction(DesignR.string.retry) {

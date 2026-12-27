@@ -129,3 +129,37 @@ func TestLinkedGroupReadbackIsExactAndAligned(t *testing.T) {
 		t.Fatal("accepted replacement group outside exact membership")
 	}
 }
+
+func TestRouteDelayFreshnessIndependentFromNodeRTT(t *testing.T) {
+	now := time.Unix(2000, 0)
+	for _, tt := range []struct {
+		name string
+		age time.Duration
+		value uint16
+		alive bool
+		wantMS int
+		wantTTL int64
+	}{
+		{"fresh", time.Second, 42, true, 42, (displayDelayMaxAge-time.Second).Milliseconds()},
+		{"last sub-ms", displayDelayMaxAge-time.Nanosecond, 42, true, 42, 1},
+		{"expired", displayDelayMaxAge, 42, true, unknownDisplayDelay, 0},
+		{"zero", 0, 0, true, unknownDisplayDelay, 0},
+		{"unknown sentinel", 0, 65535, true, unknownDisplayDelay, 0},
+		{"future", -time.Millisecond, 42, true, unknownDisplayDelay, 0},
+		{"failure", 0, 42, false, unknownDisplayDelay, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rows := map[string]C.ProxyState{
+				"exact": {Alive: tt.alive, History: []C.DelayHistory{{Time: now.Add(-tt.age), Delay: tt.value}}},
+				"other": {Alive: true, History: []C.DelayHistory{{Time: now, Delay: 1}}},
+			}
+			ms, ttl := routeDelayReading(rows, "exact", now)
+			if ms != tt.wantMS || ttl != tt.wantTTL {
+				t.Fatalf("got %d/%d, want %d/%d", ms, ttl, tt.wantMS, tt.wantTTL)
+			}
+			if ms, ttl := routeDelayReading(rows, "missing", now); ms != unknownDisplayDelay || ttl != 0 {
+				t.Fatal("substituted another URL's history", ms, ttl)
+			}
+		})
+	}
+}

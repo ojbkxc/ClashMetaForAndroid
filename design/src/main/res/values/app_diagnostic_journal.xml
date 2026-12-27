@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="diag_open">App diagnostics</string>
-    <string name="diag_note">App events are saved automatically. Core logs appear only after starting capture. Recent records rotate; older manual files remain. Export stays local.</string>
+    <string name="diag_note">App events are automatic. Core capture runs while the diagnostic page is visible and the proxy is ready. Recent records rotate; older files are kept.</string>
     <string name="diag_search_hint">Source or event (e.g. ROOT, TUN, PROFILE)</string>
     <string name="diag_source_filter">Filter source</string>
     <string name="diag_source_all">All sources</string>
+    <string name="diag_core_not_ready">Core not ready · app events and history</string>
+    <string name="diag_core_connecting">Connecting to core logs…</string>
+    <string name="diag_core_live">Live core and app logs</string>
+    <string name="diag_core_unavailable">Core capture unavailable · app events and history</string>
+    <string name="diag_sync_details">Subscription sync details</string>
 </resources>

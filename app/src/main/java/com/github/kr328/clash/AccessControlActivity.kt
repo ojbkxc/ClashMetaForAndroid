@@ -42,7 +42,7 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
                 service.accessControlPackages = merged
                 true
             }
-            if (changed && clashRunning && uiStore.enableVpn && service.accessControlMode != AccessControlMode.AcceptAll) {
+            if (changed && clashRunning && service.accessControlMode != AccessControlMode.AcceptAll) {
                 // Broadcast status is updated on the UI thread. A missing stop acknowledgement
                 // must not trap Back forever or start a second VPN over the first.
                 stopClashService()

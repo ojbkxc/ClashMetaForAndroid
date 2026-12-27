@@ -3,7 +3,7 @@
     <string name="nested_app_intro">Thay đổi giao diện và hoạt động của ứng dụng. Để thay đổi kết nối, hãy quay lại và chọn Mạng.</string>
     <string name="nested_network_intro">Chọn lưu lượng đi vào VPN của Android. Hồ sơ đang dùng và chế độ proxy quyết định đường đi tiếp theo.</string>
     <string name="nested_device_traffic">Lưu lượng của thiết bị</string>
-    <string name="nested_vpn_hint">Khi bật, VPN Android định tuyến lưu lượng phù hợp của thiết bị qua bộ điều hợp ảo mà không cần root. Khi tắt, chỉ lõi proxy chạy và không tạo bộ điều hợp TUN. Thiết bị kết nối qua điểm phát sóng không tự động dùng proxy.</string>
+
     <string name="nested_app_routing">Ứng dụng sử dụng VPN</string>
     <string name="nested_apps_all">Đang dùng chế độ tất cả ứng dụng. Muốn áp dụng danh sách đã chọn, hãy đổi chế độ trong cài đặt mạng.</string>
     <string name="nested_apps_include">Chỉ ứng dụng được chọn mới dùng VPN. Các ứng dụng còn lại dùng kết nối thông thường.</string>

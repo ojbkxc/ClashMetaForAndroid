@@ -3,9 +3,9 @@
     <string name="home_scope_local_running">本机代理已开启</string>
     <string name="home_scope_tun_running">VPN 虚拟网卡已建立</string>
     <string name="home_scope_unknown_running">代理服务运行中</string>
-    <string name="home_scope_local_ready">本机代理模式 · 不显示系统 VPN 图标。</string>
+
     <string name="home_scope_tun_ready">TUN 模式 · 可能需要 Android VPN 授权。</string>
-    <string name="home_scope_local_active">本次连接未建立 TUN。其他应用需主动使用本机代理；不会显示系统 VPN 图标。</string>
+    <string name="home_scope_local_active">检测到旧版本机代理仍在运行，尚未建立 TUN。请断开后重新连接以建立 VPN 虚拟网卡。</string>
     <string name="home_scope_tun_active">Android VPN 虚拟网卡已建立，流量按当前分流及应用设置转发。</string>
     <string name="home_scope_unknown">暂时无法确认当前 VPN 虚拟网卡状态。</string>
     <string name="home_scope_network_settings">网络设置 ›</string>

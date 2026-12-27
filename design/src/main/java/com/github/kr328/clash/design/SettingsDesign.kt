@@ -13,14 +13,10 @@ import com.github.kr328.clash.design.util.root
 class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = false) : Design<SettingsDesign.Request>(context) {
     enum class Request {
         StartApp,
-        CheckUpdate,
-        ViewSyncLog,
-        DiagnoseConnection,
-        OpenHelp,
+        OpenAbout,
         StartNetwork,
         StartOverride,
         StartMetaFeature,
-        OpenProviders,
         OpenLogs,
         StartRoot,
     }

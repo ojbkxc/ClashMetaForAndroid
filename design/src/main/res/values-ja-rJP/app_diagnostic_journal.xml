@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="diag_open">アプリ診断ログ</string>
-    <string name="diag_note">アプリイベントは自動保存。コアログは記録開始後のみ表示されます。最近のログは自動更新され、以前のファイルは削除されません。</string>
+    <string name="diag_note">アプリイベントは自動保存。プロキシ稼働中は診断画面の表示中のみコアログを取得。過去のファイルは保持し、新しいログは自動更新します。</string>
     <string name="diag_search_hint">ソースまたはイベント（ROOT、TUN、PROFILE など）</string>
     <string name="diag_source_filter">ソースで絞り込む</string>
     <string name="diag_source_all">すべてのソース</string>
+    <string name="diag_core_not_ready">コア未確認 · アプリと履歴ログ</string>
+    <string name="diag_core_connecting">コアログに接続中…</string>
+    <string name="diag_core_live">コア・アプリログ · ライブ</string>
+    <string name="diag_core_unavailable">コアログ利用不可 · アプリと履歴ログ</string>
+    <string name="diag_sync_details">サブスクリプション同期の詳細</string>
 </resources>

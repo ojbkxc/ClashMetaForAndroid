@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_about_legal">プライバシーとライセンス</string>
+    <string name="settings_about_privacy">プライバシーポリシー</string>
+    <string name="settings_about_license">オープンソースライセンス</string>
+    <string name="settings_about_notices">サードパーティライセンス</string>
+    <string name="settings_about_source">ソースコード</string>
+    <string name="settings_about_document_unavailable">文書を開けません。</string>
+</resources>

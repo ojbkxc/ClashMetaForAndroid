@@ -7,15 +7,15 @@
     <string name="settings_simple_expand">詳細設定</string>
     <string name="settings_simple_collapse">詳細設定を閉じる</string>
     <string name="settings_simple_app_intro">システムテーマを使うか、好みの外観を選びます。言語は Android の設定で管理します。</string>
-    <string name="settings_simple_network_intro">TUN は初期設定でオンです。Android VPN で対象アプリの通信を処理します。オフにするとローカルプロキシ専用となり、この接続では VPN アイコンは表示されません。</string>
+    <string name="settings_simple_network_intro">接続には常に Android VPN アダプターを使用します。システムの許可が必要で、いつでも切断できます。Root は不要です。テザリング端末には TUN が自動適用されません。</string>
     <string name="settings_simple_language">言語</string>
     <string name="settings_simple_language_app">Android の設定でこのアプリの言語を選びます。</string>
     <string name="settings_simple_language_device">この Android バージョンでは端末の言語に従います。端末の言語設定を開きます。</string>
     <string name="settings_simple_language_unavailable">言語設定を開けません。Android の設定で言語を変更してください。</string>
-    <string name="settings_simple_tun_title">TUN 仮想ネットワークアダプター</string>
+
     <string name="settings_simple_tun_stack">TUN ネットワークスタック</string>
     <string name="settings_simple_network_locked">接続中です。ロックされたネットワーク設定を変更するにはホーム画面から切断してください。</string>
-    <string name="settings_simple_tun_gate">これらの設定は TUN が有効な場合にのみ適用されます。</string>
+
     <string name="settings_simple_apps_restart">接続中も一覧を編集できます。変更を保存すると接続が再起動します。</string>
     <string name="settings_simple_root_busy">要求されたシステム操作を処理しています。結果をお待ちください。</string>
 </resources>

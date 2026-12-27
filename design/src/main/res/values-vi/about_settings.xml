@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_about_legal">Quyền riêng tư và giấy phép</string>
+    <string name="settings_about_privacy">Chính sách quyền riêng tư</string>
+    <string name="settings_about_license">Giấy phép mã nguồn mở</string>
+    <string name="settings_about_notices">Thông báo bên thứ ba</string>
+    <string name="settings_about_source">Mã nguồn</string>
+    <string name="settings_about_document_unavailable">Không thể mở tài liệu.</string>
+</resources>

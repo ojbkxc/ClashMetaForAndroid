@@ -1,0 +1,26 @@
+package com.github.kr328.clash.design.model
+
+/**
+ * Presentation of two distinct measurements. Endpoint RTT wins when available.
+ * Website-through-proxy latency is useful only as an explicitly marked fallback.
+ */
+data class RouteDisplayLatency(val direct: RouteLatencyLabel, val directMs: Int?, val proxyMs: Int?) {
+    val needsFallback: Boolean get() = direct != RouteLatencyLabel.Hidden && directMs == null && proxyMs == null
+
+    companion object {
+        fun from(
+            direct: RouteLatencyLabel,
+            nodeMs: Int,
+            nodeFreshForMs: Long,
+            routeMs: Int,
+            routeFreshForMs: Long,
+        ): RouteDisplayLatency {
+            if (direct == RouteLatencyLabel.Hidden) return RouteDisplayLatency(direct, null, null)
+            val measured = direct == RouteLatencyLabel.Numeric && nodeMs in 1 until 0xffff && nodeFreshForMs > 0
+            if (measured) return RouteDisplayLatency(direct, nodeMs, null)
+            val status = if (direct == RouteLatencyLabel.Numeric) RouteLatencyLabel.Unknown else direct
+            val fallback = routeMs.takeIf { it in 1 until 0xffff && routeFreshForMs > 0 }
+            return RouteDisplayLatency(status, null, fallback)
+        }
+    }
+}

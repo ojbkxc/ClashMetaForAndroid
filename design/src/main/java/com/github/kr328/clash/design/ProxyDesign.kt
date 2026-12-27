@@ -27,6 +27,7 @@ import com.github.kr328.clash.design.component.showRoutePurposePicker
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.databinding.DesignProxyBinding
 import com.github.kr328.clash.design.model.RouteLatencyLabel
+import com.github.kr328.clash.design.model.RouteDisplayLatency
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.RouteScope
 import com.github.kr328.clash.design.model.RouteGrid
@@ -57,9 +58,10 @@ class ProxyDesign(
         data class PatchMode(val mode: TunnelState.Mode?) : Request()
         data class Visit(val index: Int) : Request()
         data class Reload(val index: Int) : Request()
-        data class Select(val index: Int, val name: String) : Request()
+        data class Select(val index: Int, val name: String, val pageEpoch: Long) : Request()
         sealed class ManualTest(val index: Int) : Request() {
             class Direct(index: Int, val nodeId: String?) : ManualTest(index)
+            class Combined(index: Int, val direct: Boolean) : ManualTest(index)
             class RouteHealth(index: Int) : ManualTest(index)
         }
     }
@@ -108,6 +110,8 @@ class ProxyDesign(
         TunnelState.Mode.Script -> RouteScope.Script
     }
     private val coverage = arrayOfNulls<NodeTestCoverage>(groupNames.size)
+    private val fallbackCounts = IntArray(groupNames.size)
+    private var pendingSelection: Triple<Int, Long, String>? = null
 
     private fun renderCoverage() {
         val stats = coverage.getOrNull(visibleGroup)
@@ -123,10 +127,15 @@ class ProxyDesign(
                 stats.unavailable to R.string.node_coverage_unavailable,
                 stats.unknown to R.string.node_coverage_unknown
             ).filter { it.first > 0 }.joinToString(" · ") { (count, label) -> context.getString(label, count) }
-            binding.nodeTestCoverage.text = context.getString(R.string.node_coverage_compact, visible)
-            binding.nodeTestCoverage.contentDescription = context.getString(
+            val fallback = fallbackCounts[visibleGroup].takeIf { it > 0 }
+                ?.let { context.getString(R.string.node_coverage_http, it) }.orEmpty()
+            val direct = context.getString(R.string.node_coverage_compact, visible)
+            binding.nodeTestCoverage.text = listOf(direct, fallback).filter { it.isNotEmpty() }.joinToString(" · ")
+            val directDescription = context.getString(
                 R.string.node_test_coverage, stats.measured, stats.pending, stats.failed, stats.unsupported, stats.unavailable, stats.unknown
             )
+            binding.nodeTestCoverage.contentDescription =
+                listOf(directDescription, fallback).filter { it.isNotEmpty() }.joinToString(" · ")
         }
     }
 
@@ -154,9 +163,16 @@ class ProxyDesign(
         if (!adapter.updateAdapter(position, proxies, selectable, parent, links, canPublish)) return
         retryingLoads[position] = false
         failedLoads[position] = false
+        var fallbackCount = 0
         coverage[position] = NodeTestCoverage.from(proxies.asSequence().map {
-            RouteLatencyLabel.from(it.isGroup, it.nodeDelay, it.nodeDelayKind, it.nodeTestState, it.type)
+            val display = RouteDisplayLatency.from(
+                RouteLatencyLabel.from(it.isGroup, it.nodeDelay, it.nodeDelayKind, it.nodeTestState, it.type),
+                it.nodeDelay, it.nodeFreshForMs, it.delay, it.routeFreshForMs
+            )
+            if (display.proxyMs != null) fallbackCount++
+            display.direct
         })
+        fallbackCounts[position] = fallbackCount
         if (position == visibleGroup) renderCoverage()
         filterGroup(position)
     }
@@ -167,6 +183,7 @@ class ProxyDesign(
         retryingLoads[position] = false
         failedLoads[position] = false
         coverage[position] = null
+        fallbackCounts[position] = 0
         if (position == visibleGroup) {
             renderCoverage()
             updateListHint(position)
@@ -314,10 +331,11 @@ class ProxyDesign(
                     List(groupNames.size) { index ->
                         ProxyAdapter(config,
                             clicked = { name ->
-                                if (this@ProxyDesign.adapter.canSelectAt(index) && scope.allows(groupNames[index]))
-                                    requests.trySend(Request.Select(index, name))
+                                if (canSelect(index, name))
+                                    requests.trySend(Request.Select(index, name, visibleEpoch))
                             },
                             retest = { id -> if (index == visibleGroup) startManualTest(Request.ManualTest.Direct(index, id)) },
+                            fallbackTest = { if (index == visibleGroup) requestFallbackGroupTest(index) },
                         )
                     }
                 )
@@ -438,16 +456,32 @@ class ProxyDesign(
         binding.regionFilterScroll.visibility = if (show) View.VISIBLE else View.GONE
     }
 
-    // Read only the group's confirmed selection, never a search match or a guessed first row.
+    fun showSelectionPending(index: Int?, epoch: Long = visibleEpoch, name: String? = null) {
+        pendingSelection = if (index != null && name != null) Triple(index, epoch, name) else null
+        renderCurrentRoute()
+    }
+
+    // Keep the actual selected check mark until the engine confirms the write.
+    // The pending label acknowledges the tap without pretending it has succeeded.
     private fun renderCurrentRoute() {
         if (!scope.allows(groupNames.getOrNull(visibleGroup))) {
             binding.currentRoute.visibility = View.GONE
             return
         }
         val name = adapter.selectedNameAt(visibleGroup)
-        binding.currentRoute.visibility = if (name == null || binding.searchBar.visibility == View.VISIBLE)
+        val requested = pendingSelection?.takeIf { (index, epoch, _) ->
+            index == visibleGroup && epoch == visibleEpoch
+        }?.third
+        val showingPending = requested != null
+        binding.currentRoute.visibility = if ((name == null && !showingPending) || binding.searchBar.visibility == View.VISIBLE)
             View.GONE else View.VISIBLE
-        if (name != null) {
+        binding.currentRoute.isClickable = !showingPending
+        binding.currentRoute.isFocusable = !showingPending
+        if (requested != null) {
+            val label = context.getString(R.string.route_selection_pending, requested)
+            binding.currentRoute.text = label
+            binding.currentRoute.contentDescription = label
+        } else if (name != null) {
             binding.currentRoute.text = context.getString(R.string.route_active_label, name)
             binding.currentRoute.contentDescription = context.getString(R.string.route_active_locate, name)
         }
@@ -615,7 +649,41 @@ class ProxyDesign(
     fun canSelect(index: Int, name: String): Boolean =
         canActOnGroup(index) && adapter.canSelectMember(index, name)
 
-    fun requestDirectTest() = startManualTest(Request.ManualTest.Direct(visibleGroup, null))
+    private fun requestFallbackGroupTest(index: Int) {
+        if (!canActOnGroup(index) || adapter.states.any { it.urlTesting }) return
+        val epoch = visibleEpoch
+        androidx.appcompat.app.AlertDialog.Builder(context)
+            .setTitle(R.string.route_url_health_label)
+            .setMessage(R.string.route_url_health_confirm)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (epoch == visibleEpoch) startManualTest(Request.ManualTest.RouteHealth(index))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    fun requestDirectTest() {
+        val index = visibleGroup
+        val epoch = visibleEpoch
+        if (!canActOnGroup(index) || adapter.states.any { it.urlTesting }) return
+        val stats = coverage.getOrNull(index) ?: return
+        if (stats.total == 0) {
+            Toast.makeText(context, R.string.node_test_no_targets_hint, Toast.LENGTH_LONG).show()
+            return
+        }
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(context)
+            .setTitle(R.string.route_combined_test_title)
+            .setMessage(R.string.route_combined_test_note)
+            .setPositiveButton(R.string.route_combined_test_action) { _, _ ->
+                if (epoch == visibleEpoch) startManualTest(Request.ManualTest.Combined(index,
+                    coverage.getOrNull(index)?.canProbe == true))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+        if (stats.canProbe) dialog.setNeutralButton(R.string.route_direct_test_only) { _, _ ->
+            if (epoch == visibleEpoch) startManualTest(Request.ManualTest.Direct(index, null))
+        }
+        dialog.show()
+    }
 
     private fun startManualTest(test: Request.ManualTest) {
         if (!canActOnGroup(test.index) || adapter.states.any { it.urlTesting }) return

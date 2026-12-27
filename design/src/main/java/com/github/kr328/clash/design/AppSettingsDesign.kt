@@ -1,7 +1,6 @@
 package com.github.kr328.clash.design
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import android.view.View
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
@@ -25,9 +24,7 @@ class AppSettingsDesign(
 ) : Design<AppSettingsDesign.Request>(context) {
     enum class Request {
         ReCreateAllActivities,
-        OpenGitHub,
         OpenLanguageSettings,
-        CheckUpdate,
     }
 
     private val binding = DesignSettingsCommonBinding
@@ -42,12 +39,6 @@ class AppSettingsDesign(
         binding.activityBarLayout.applyFrom(context)
 
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
-
-        val currentVersion = try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
-        } catch (e: PackageManager.NameNotFoundException) {
-            ""
-        }
 
         val screen = groupedSettingsPage(context, R.string.settings_simple_app_intro) {
             section(R.string.interface_)
@@ -121,27 +112,6 @@ class AppSettingsDesign(
                     enabled = !running
                 }
 
-                section(R.string.about)
-
-                clickable(
-                    icon = R.drawable.ic_github,
-                    title = R.string.about,
-                    summary = "github.com/ojbkxc/ClashMetaForAndroid"
-                ) {
-                    clicked {
-                        requests.trySend(Request.OpenGitHub)
-                    }
-                }
-
-                clickable(
-                    icon = R.drawable.ic_baseline_info,
-                    title = R.string.version,
-                    summary = currentVersion
-                ) {
-                    clicked {
-                        requests.trySend(Request.CheckUpdate)
-                    }
-                }
             }
         }
 

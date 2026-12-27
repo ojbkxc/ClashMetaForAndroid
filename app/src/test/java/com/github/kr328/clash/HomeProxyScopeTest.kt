@@ -5,18 +5,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeProxyScopeTest {
-    @Test fun disconnectedShowsConfiguredNextStartNotLastService() {
-        assertEquals(HomeProxyScope.Local, HomeProxyScope.resolve(false, false, true))
-        assertEquals(HomeProxyScope.Tun, HomeProxyScope.resolve(false, true, false))
+    @Test fun everyNewConnectionUsesTunRegardlessOfOldService() {
+        assertEquals(HomeProxyScope.Tun, HomeProxyScope.resolve(false, true))
+        assertEquals(HomeProxyScope.Tun, HomeProxyScope.resolve(false, false))
+        assertEquals(HomeProxyScope.Tun, HomeProxyScope.resolve(false, null))
     }
 
-    @Test fun readyOwnerTakesPrecedenceOverSavedSwitch() {
-        assertEquals(HomeProxyScope.Local, HomeProxyScope.resolve(true, true, false))
-        assertEquals(HomeProxyScope.Tun, HomeProxyScope.resolve(true, false, true))
+    @Test fun actualLegacyServiceDoesNotLookLikeAVpn() {
+        assertEquals(HomeProxyScope.Local, HomeProxyScope.resolve(true, false))
+        assertEquals(HomeProxyScope.Tun, HomeProxyScope.resolve(true, true))
     }
 
-    @Test fun unknownOwnerNeverGuessesVpnFromSettings() {
-        assertEquals(HomeProxyScope.Unknown, HomeProxyScope.resolve(true, true, null))
-        assertEquals(HomeProxyScope.Unknown, HomeProxyScope.resolve(true, false, null))
+    @Test fun unknownOwnerNeverGuessesVpnFromFixedStartPolicy() {
+        assertEquals(HomeProxyScope.Unknown, HomeProxyScope.resolve(true, null))
     }
 }

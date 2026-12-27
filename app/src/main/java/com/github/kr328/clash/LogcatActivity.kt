@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.IBinder
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import com.github.kr328.clash.common.compat.startForegroundServiceCompat
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.log.DiagnosticJournal
 import java.util.Date
@@ -23,6 +22,10 @@ import com.github.kr328.clash.design.util.showExceptionToast
 import com.github.kr328.clash.log.LogcatFilter
 import com.github.kr328.clash.log.DiagnosticEventText
 import com.github.kr328.clash.log.LogcatReader
+import com.github.kr328.clash.remote.StatusClient
+import com.github.kr328.clash.log.DiagnosticCapturePolicy
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import com.github.kr328.clash.util.logsDir
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -37,6 +40,10 @@ import com.github.kr328.clash.design.R
 
 class LogcatActivity : BaseActivity<LogcatDesign>() {
     private var conn: ServiceConnection? = null
+    private var capture: LogcatService? = null
+    private var captureJob: Job? = null
+    private var attempted = false
+    private var captureDeadline = 0L
 
     override suspend fun main() {
         if (intent.getBooleanExtra(EXTRA_DIAGNOSTICS, false)) return mainDiagnostic()
@@ -48,7 +55,7 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
             return mainLocalFile(file)
         }
 
-        return mainStreaming()
+        return mainDiagnostic()
     }
 
     private suspend fun mainDiagnostic() {
@@ -90,13 +97,40 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
         }
 
         refresh()
+        if (activityStarted) ensureCapture(design)
         while (isActive) {
             select<Unit> {
-                events.onReceive { if (it == Event.ActivityStart) refresh() }
-                if (activityStarted) ticker.onReceive { refresh() }
+                events.onReceive {
+                    when (it) {
+                        Event.ActivityStart, Event.ClashStart -> {
+                            attempted = false
+                            ensureCapture(design)
+                            refresh()
+                        }
+                        Event.ClashStop -> {
+                            releaseCapture()
+                            design.setCaptureStatus(LogcatDesign.CaptureStatus.NotReady)
+                            refresh()
+                        }
+                        else -> Unit
+                    }
+                }
+                if (activityStarted) ticker.onReceive {
+                    capture?.let { service ->
+                        if (service.captureEnded || (!service.captureActive && android.os.SystemClock.elapsedRealtime() >= captureDeadline)) {
+                            releaseCapture()
+                            attempted = true
+                            design.setCaptureStatus(LogcatDesign.CaptureStatus.Unavailable)
+                        } else design.setCaptureStatus(if (service.captureActive)
+                            LogcatDesign.CaptureStatus.Live else LogcatDesign.CaptureStatus.Connecting)
+                    }
+                    if (capture == null && !attempted) ensureCapture(design)
+                    refresh()
+                }
                 design.requests.onReceive {
                     when (it) {
                         LogcatDesign.Request.Close -> finish()
+                        LogcatDesign.Request.SyncDetails -> startActivity(SyncLogActivity::class.intent)
                         LogcatDesign.Request.Export -> {
                             val snapshot = latest
                             val output = startActivityForResult(ActivityResultContracts.CreateDocument("text/plain"), "clash-diagnostics.txt")
@@ -139,7 +173,7 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
         while (isActive) {
             when (design.requests.receive()) {
                 LogcatDesign.Request.Delete -> {
-                    if (LogcatService.running) {
+                    if (LogcatService.busy) {
                         design.showToast(R.string.log_stop_before_delete, ToastDuration.Long)
                         continue
                     }
@@ -171,65 +205,54 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
         }
     }
 
-    private suspend fun mainStreaming() {
-        val design = LogcatDesign(this, true)
-
-        setContentDesign(design)
-
-        val existingCapture = LogcatService.running
-        val started = runCatching { startForegroundServiceCompat(LogcatService::class.intent) }.isSuccess
-        if (!started) {
-            design.showToast(R.string.log_capture_unavailable, ToastDuration.Long)
-            finish()
-            return
-        }
-
-        val logcat = withTimeoutOrNull(5000L) { bindLogcatService() }
-        if (logcat == null) {
-            if (!existingCapture) stopService(LogcatService::class.intent)
-            design.showToast(R.string.log_capture_unavailable, ToastDuration.Long)
-            finish()
-            return
-        }
-        val ticker = ticker(500)
-        var generation = -1L
-
-        while (isActive) {
-            select<Unit> {
-                events.onReceive {
-
-                }
-                design.requests.onReceive {
-                    when (it) {
-                        LogcatDesign.Request.Close -> {
-                            stopService(LogcatService::class.intent)
-                            finish()
-                        }
-                        else -> Unit
-                    }
-                }
-                if (activityStarted) {
-                    ticker.onReceive {
-                        if (!LogcatService.running || logcat.captureEnded) {
-                            design.showToast(R.string.log_capture_unavailable, ToastDuration.Long)
-                            finish()
-                            return@onReceive
-                        }
-                        val snapshot = logcat.snapshot(generation) ?: return@onReceive
-
-                        design.patchMessages(snapshot.messages, snapshot.removed, snapshot.appended)
-                        generation = snapshot.generation
-
-                    }
-                }
+    private fun ensureCapture(design: LogcatDesign) {
+        if (!DiagnosticCapturePolicy.canAttempt(activityStarted, attempted, capture != null,
+                captureJob?.isActive == true)) return
+        attempted = true
+        captureJob = launch {
+            // Read actual service readiness rather than the VPN setting or a
+            // guessed startup flag. Do not start the proxy/VPN from this page.
+            val ready = withContext(Dispatchers.IO) { StatusClient(this@LogcatActivity).currentStatus() != null }
+            if (!activityStarted) return@launch
+            if (!ready) {
+                design.setCaptureStatus(LogcatDesign.CaptureStatus.NotReady)
+                return@launch
             }
+            design.setCaptureStatus(LogcatDesign.CaptureStatus.Connecting)
+            val service = withTimeoutOrNull(5000L) { bindLogcatService() }
+            if (!activityStarted || service == null || service.captureEnded) {
+                releaseBinding()
+                if (activityStarted) design.setCaptureStatus(LogcatDesign.CaptureStatus.Unavailable)
+                return@launch
+            }
+            capture = service
+            captureDeadline = android.os.SystemClock.elapsedRealtime() + 8000L
+            design.setCaptureStatus(if (service.captureActive)
+                LogcatDesign.CaptureStatus.Live else LogcatDesign.CaptureStatus.Connecting)
         }
     }
 
-    override fun onDestroy() {
+    private fun releaseBinding() {
         conn?.let { runCatching { unbindService(it) } }
         conn = null
+        capture = null
+        captureDeadline = 0L
+    }
 
+    private fun releaseCapture() {
+        captureJob?.cancel()
+        captureJob = null
+        releaseBinding()
+    }
+
+    override fun onStop() {
+        releaseCapture()
+        attempted = false
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        releaseCapture()
         super.onDestroy()
     }
 

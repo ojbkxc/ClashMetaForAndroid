@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="diag_open">앱 진단 로그</string>
-    <string name="diag_note">앱 이벤트는 자동 저장됩니다. 코어 로그는 실시간 기록 시작 후 표시됩니다. 최근 로그는 자동 순환하며 이전 파일은 삭제하지 않습니다.</string>
+    <string name="diag_note">앱 이벤트는 자동 저장합니다. 프록시가 실행 중이면 진단 화면을 보는 동안 코어 로그를 수집합니다. 이전 파일은 유지하고 최근 기록은 자동 순환합니다.</string>
     <string name="diag_search_hint">출처 또는 이벤트(예: ROOT, TUN, PROFILE)</string>
     <string name="diag_source_filter">출처 필터</string>
     <string name="diag_source_all">모든 출처</string>
+    <string name="diag_core_not_ready">코어 실행 미확인 · 앱 및 기록 로그</string>
+    <string name="diag_core_connecting">코어 로그 연결 중…</string>
+    <string name="diag_core_live">코어 및 앱 로그 · 실시간</string>
+    <string name="diag_core_unavailable">코어 기록 불가 · 앱 및 기록 로그</string>
+    <string name="diag_sync_details">구독 동기화 세부정보</string>
 </resources>

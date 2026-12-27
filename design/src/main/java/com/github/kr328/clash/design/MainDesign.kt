@@ -73,7 +73,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     }
 
     suspend fun setHeroState(
-        configuredTun: Boolean,
         activeTun: Boolean?,
         running: Boolean,
         loggedIn: Boolean,
@@ -83,7 +82,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         withContext(Dispatchers.Main) {
             loaded = true
             this@MainDesign.running = running
-            this@MainDesign.proxyScope = HomeProxyScope.resolve(running, configuredTun, activeTun)
+            this@MainDesign.proxyScope = HomeProxyScope.resolve(running, activeTun)
             this@MainDesign.loggedIn = loggedIn
             this@MainDesign.hasActiveProfile = hasActiveProfile
             if (connectionSettled) {
@@ -165,11 +164,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val subtitle = when (state) {
             HomeConnectionState.SignIn -> context.getString(R.string.home_first_subscription_hint)
             HomeConnectionState.GetRoutes -> context.getString(R.string.home_routes_hint)
-            HomeConnectionState.Ready -> context.getString(when (proxyScope) {
-                HomeProxyScope.Local -> R.string.home_scope_local_ready
-                HomeProxyScope.Tun -> R.string.home_scope_tun_ready
-                HomeProxyScope.Unknown -> R.string.home_scope_unknown
-            })
+            HomeConnectionState.Ready -> context.getString(R.string.home_scope_tun_ready)
             HomeConnectionState.Connected -> context.getString(when (proxyScope) {
                 HomeProxyScope.Local -> R.string.home_scope_local_active
                 HomeProxyScope.Tun -> R.string.home_scope_tun_active

@@ -16,7 +16,6 @@ import com.github.kr328.clash.design.store.UiStore.Companion.mainActivityAlias
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.util.ApplicationObserver
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 
 class AppSettingsActivity : BaseActivity<AppSettingsDesign>(), Behavior {
@@ -48,13 +47,7 @@ class AppSettingsActivity : BaseActivity<AppSettingsDesign>(), Behavior {
                                 activity.recreate()
                             }
                         }
-                        AppSettingsDesign.Request.OpenGitHub -> {
-                            openGitHub()
-                        }
                         AppSettingsDesign.Request.OpenLanguageSettings -> openLanguageSettings()
-                        AppSettingsDesign.Request.CheckUpdate -> {
-                            launch { UpdateChecker.checkAndPrompt(this@AppSettingsActivity) }
-                        }
                     }
                 }
             }
@@ -109,10 +102,5 @@ class AppSettingsActivity : BaseActivity<AppSettingsDesign>(), Behavior {
         } catch (_: SecurityException) {
             Toast.makeText(this, DesignR.string.settings_simple_language_unavailable, Toast.LENGTH_LONG).show()
         }
-    }
-
-    private fun openGitHub() {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ojbkxc/ClashMetaForAndroid"))
-        startActivity(intent)
     }
 }

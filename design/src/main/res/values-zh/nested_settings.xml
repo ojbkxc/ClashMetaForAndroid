@@ -3,7 +3,7 @@
     <string name="nested_app_intro">这里调整外观和应用行为。要改连接方式，请返回并选择「网络」。</string>
     <string name="nested_network_intro">先决定哪些流量进入 Android VPN。进入后，如何分流取决于当前配置和代理模式。</string>
     <string name="nested_device_traffic">本机流量</string>
-    <string name="nested_vpn_hint">开启后通过 Android VPN 虚拟网卡接管符合分流设置的本机流量，无需 Root。关闭后仅启动代理核心，不建立 TUN 网卡。热点设备不会自动走代理。</string>
+
     <string name="nested_app_routing">哪些应用走 VPN</string>
     <string name="nested_apps_all">当前为「所有应用」：勾选不会筛选流量。要让列表生效，请到网络设置更改应用模式。</string>
     <string name="nested_apps_include">仅勾选的应用使用 VPN，未勾选的应用使用原网络。</string>

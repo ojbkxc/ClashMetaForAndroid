@@ -13,6 +13,7 @@ class ProxyAdapter(
     private val config: ProxyViewConfig,
     private val clicked: (String) -> Unit,
     private val retest: (String) -> Unit,
+    private val fallbackTest: () -> Unit,
 ) : ListAdapter<ProxyViewState, ProxyAdapter.Holder>(ProxyDiffCallback()) {
     
     class Holder(val view: ProxyView) : RecyclerView.ViewHolder(view)
@@ -42,6 +43,10 @@ class ProxyAdapter(
             }
             if (testId.isNotEmpty() && canRetest) {
                 setOnLongClickListener { retest(testId); true }
+            } else if (current.latency != RouteLatencyLabel.Hidden) {
+                // No exact single-node HTTP test contract: offer the explicitly
+                // confirmed shared provider/group health test instead.
+                setOnLongClickListener { fallbackTest(); true }
             } else {
                 setOnLongClickListener(null)
                 isLongClickable = false
@@ -74,6 +79,7 @@ class ProxyAdapter(
                    oldItem.sharesLinkState(newItem) &&
                    oldItem.proxy.type == newItem.proxy.type &&
                    oldItem.proxy.isGroup == newItem.proxy.isGroup &&
+                   oldItem.displayLatency == newItem.displayLatency &&
                    oldItem.proxy.nodeDelay == newItem.proxy.nodeDelay &&
                    oldItem.proxy.nodeDelayKind == newItem.proxy.nodeDelayKind &&
                    oldItem.proxy.nodeTestState == newItem.proxy.nodeTestState &&

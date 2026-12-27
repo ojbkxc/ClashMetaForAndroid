@@ -195,7 +195,7 @@ class ProxyView(
         val row = state ?: return
         row.update(false)
         val proxy = row.proxy
-        val direct = when (row.latency) {
+        val direct = when (row.displayLatency.direct) {
             RouteLatencyLabel.Hidden -> ""
             RouteLatencyLabel.Numeric -> context.getString(
                 if (proxy.nodeDelayKind == "tcp") R.string.node_tcp_latency_ms else R.string.node_quic_latency_ms,
@@ -207,7 +207,8 @@ class ProxyView(
             RouteLatencyLabel.Unavailable -> context.getString(R.string.route_rtt_unavailable)
             RouteLatencyLabel.Unknown -> context.getString(R.string.node_latency_unknown)
         }
-        val description = listOf(row.title, row.subtitle, direct).filter { it.isNotBlank() }.joinToString(", ")
+        val fallback = row.displayLatency.proxyMs?.let { context.getString(R.string.route_proxy_latency_description, it) }.orEmpty()
+        val description = listOf(row.title, row.subtitle, direct, fallback).filter { it.isNotBlank() }.joinToString(", ")
         if (contentDescription != description) contentDescription = description
         isSelected = row.isSelected
     }

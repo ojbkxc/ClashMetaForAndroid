@@ -6,7 +6,6 @@ import android.view.View
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
 import com.github.kr328.clash.design.model.NetworkSettingsAvailability
 import com.github.kr328.clash.design.preference.*
-import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.bindAppBarElevation
 import com.github.kr328.clash.design.util.layoutInflater
@@ -16,7 +15,6 @@ import com.github.kr328.clash.service.store.ServiceStore
 
 class NetworkSettingsDesign(
     context: Context,
-    uiStore: UiStore,
     srvStore: ServiceStore,
     running: Boolean,
 ) : Design<NetworkSettingsDesign.Request>(context) {
@@ -42,13 +40,12 @@ class NetworkSettingsDesign(
             var accessList: ClickablePreference? = null
             fun applyAvailability() {
                 val availability = NetworkSettingsAvailability(
-                    uiStore.enableVpn, running, srvStore.accessControlMode != AccessControlMode.AcceptAll,
+                    running, srvStore.accessControlMode != AccessControlMode.AcceptAll,
                 )
                 vpnDependencies.forEach { it.enabled = availability.tunOptionsEditable }
                 accessList?.apply {
                     enabled = availability.appListEditable
                     summary = context.getText(when {
-                        !availability.tunEnabled -> R.string.settings_simple_tun_gate
                         !availability.filtersApps -> R.string.nested_apps_all
                         availability.appListNeedsRestart -> R.string.settings_simple_apps_restart
                         else -> R.string.access_control_packages_summary
@@ -56,24 +53,10 @@ class NetworkSettingsDesign(
                 }
             }
 
-            section(R.string.nested_device_traffic)
-            if (running) {
-                tips(R.string.settings_simple_network_locked)
-            }
-            val vpn = switch(
-                value = uiStore::enableVpn,
-                icon = R.drawable.ic_baseline_vpn_lock,
-                title = R.string.settings_simple_tun_title,
-                summary = R.string.nested_vpn_hint
-            ) {
-                listener = OnChangedListener {
-                    applyAvailability()
-                }
-            }
+            if (running) tips(R.string.settings_simple_network_locked)
 
             advanced {
                 section(R.string.vpn_service_options)
-                tips(R.string.settings_simple_tun_gate)
 
                 switch(
                     value = srvStore::bypassPrivateNetwork,
@@ -146,14 +129,13 @@ class NetworkSettingsDesign(
 
                 accessList = clickable(title = R.string.access_control_packages) {
                     clicked {
-                        if (uiStore.enableVpn && srvStore.accessControlMode != AccessControlMode.AcceptAll) {
+                        if (srvStore.accessControlMode != AccessControlMode.AcceptAll) {
                             requests.trySend(Request.StartAccessControlList)
                         }
                     }
                 }
             }
 
-            vpn.enabled = !running
             applyAvailability()
         }
 

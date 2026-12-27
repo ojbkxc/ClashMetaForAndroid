@@ -7,15 +7,15 @@
     <string name="settings_simple_expand">Расширенные настройки</string>
     <string name="settings_simple_collapse">Скрыть расширенные настройки</string>
     <string name="settings_simple_app_intro">Используйте системную тему или выберите оформление. Язык задаётся в настройках Android.</string>
-    <string name="settings_simple_network_intro">TUN по умолчанию включён и направляет выбранные приложения через Android VPN. Если отключить TUN, останется только локальный прокси без значка VPN для этого соединения.</string>
+    <string name="settings_simple_network_intro">Подключения всегда используют адаптер Android VPN. Требуется системное разрешение; отключиться можно в любой момент. Root не нужен. TUN не проксирует клиентов точки доступа автоматически.</string>
     <string name="settings_simple_language">Язык</string>
     <string name="settings_simple_language_app">Выберите язык этого приложения в настройках Android.</string>
     <string name="settings_simple_language_device">В этой версии Android используется язык устройства. Открыть настройки языка устройства.</string>
     <string name="settings_simple_language_unavailable">Не удалось открыть настройки языка. Измените язык в настройках Android.</string>
-    <string name="settings_simple_tun_title">Виртуальный адаптер TUN</string>
+
     <string name="settings_simple_tun_stack">Сетевой стек TUN</string>
     <string name="settings_simple_network_locked">Подключение активно. Отключитесь на главном экране, чтобы изменить заблокированные параметры сети.</string>
-    <string name="settings_simple_tun_gate">Эти параметры действуют только при включённом TUN.</string>
+
     <string name="settings_simple_apps_restart">Список можно менять при подключении. Сохранение изменений перезапускает подключение.</string>
     <string name="settings_simple_root_busy">Выполняется запрошенная системная операция. Дождитесь результата.</string>
 </resources>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_about_legal">隐私与许可</string>
+    <string name="settings_about_privacy">隐私政策</string>
+    <string name="settings_about_license">开源许可证</string>
+    <string name="settings_about_notices">第三方许可声明</string>
+    <string name="settings_about_source">源代码</string>
+    <string name="settings_about_document_unavailable">暂时无法打开此文档。</string>
+</resources>

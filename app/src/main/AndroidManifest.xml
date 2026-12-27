@@ -174,10 +174,10 @@
             android:exported="false"
             android:label="@string/access_control_packages" />
         <activity
-            android:name=".HelpActivity"
+            android:name=".AboutActivity"
             android:configChanges="uiMode"
             android:exported="false"
-            android:label="@string/help" />
+            android:label="@string/about" />
         <activity
             android:name=".FilesActivity"
             android:configChanges="uiMode"

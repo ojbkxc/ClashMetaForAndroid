@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_about_legal">Конфиденциальность и лицензии</string>
+    <string name="settings_about_privacy">Политика конфиденциальности</string>
+    <string name="settings_about_license">Лицензия открытого ПО</string>
+    <string name="settings_about_notices">Лицензии сторонних компонентов</string>
+    <string name="settings_about_source">Исходный код</string>
+    <string name="settings_about_document_unavailable">Не удалось открыть документ.</string>
+</resources>

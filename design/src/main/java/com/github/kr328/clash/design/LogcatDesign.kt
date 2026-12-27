@@ -23,7 +23,22 @@ class LogcatDesign(
     private val diagnostic: Boolean = false,
 ) : Design<LogcatDesign.Request>(context) {
     enum class Request {
-        Close, Delete, Export
+        Close, Delete, Export, SyncDetails
+    }
+
+    enum class CaptureStatus { NotReady, Connecting, Live, Unavailable }
+
+    private var captureStatus: CaptureStatus? = null
+
+    fun setCaptureStatus(status: CaptureStatus) {
+        if (!diagnostic || captureStatus == status) return
+        captureStatus = status
+        binding.captureStatus.setText(when (status) {
+            CaptureStatus.NotReady -> R.string.diag_core_not_ready
+            CaptureStatus.Connecting -> R.string.diag_core_connecting
+            CaptureStatus.Live -> R.string.diag_core_live
+            CaptureStatus.Unavailable -> R.string.diag_core_unavailable
+        })
     }
 
     private val binding = DesignLogcatBinding
@@ -72,6 +87,8 @@ class LogcatDesign(
     init {
         binding.self = this
         binding.streaming = streaming
+        binding.captureStatus.visibility = if (diagnostic) View.VISIBLE else View.GONE
+        if (diagnostic) setCaptureStatus(CaptureStatus.NotReady)
         binding.logMore.setOnClickListener { anchor ->
             androidx.appcompat.widget.PopupMenu(context, anchor).apply {
                 if (streaming) menu.add(if (paused) R.string.log_resume else R.string.log_pause).setOnMenuItemClickListener {
@@ -111,6 +128,10 @@ class LogcatDesign(
                     true
                 }
                 if (diagnostic) {
+                    menu.add(R.string.diag_sync_details).setOnMenuItemClickListener {
+                        requests.trySend(Request.SyncDetails)
+                        true
+                    }
                     menu.add(R.string.diag_source_filter).setOnMenuItemClickListener {
                         val sources = DiagnosticJournal.Source.entries
                         val choices = listOf(context.getString(R.string.diag_source_all)) + sources.map { it.name }

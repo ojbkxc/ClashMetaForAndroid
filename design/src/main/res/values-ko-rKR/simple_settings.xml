@@ -7,15 +7,15 @@
     <string name="settings_simple_expand">고급 설정</string>
     <string name="settings_simple_collapse">고급 설정 닫기</string>
     <string name="settings_simple_app_intro">시스템 테마를 사용하거나 원하는 모양을 선택하세요. 언어는 Android 설정에서 관리됩니다.</string>
-    <string name="settings_simple_network_intro">TUN은 기본적으로 켜져 있으며 Android VPN으로 대상 앱을 연결합니다. 끄면 로컬 프록시만 실행되고 이 연결에는 시스템 VPN 아이콘이 표시되지 않습니다.</string>
+    <string name="settings_simple_network_intro">연결은 항상 Android VPN 어댑터를 사용합니다. 시스템 권한이 필요하고 언제든 연결을 끊을 수 있습니다. Root는 필요하지 않으며 핫스팟 기기에는 TUN이 자동 적용되지 않습니다.</string>
     <string name="settings_simple_language">언어</string>
     <string name="settings_simple_language_app">Android 설정에서 이 앱의 언어를 선택합니다.</string>
     <string name="settings_simple_language_device">이 Android 버전에서는 기기 언어를 따릅니다. 기기 언어 설정을 엽니다.</string>
     <string name="settings_simple_language_unavailable">언어 설정을 열 수 없습니다. Android 설정에서 언어를 변경하세요.</string>
-    <string name="settings_simple_tun_title">TUN 가상 네트워크 어댑터</string>
+
     <string name="settings_simple_tun_stack">TUN 네트워크 스택</string>
     <string name="settings_simple_network_locked">연결 중입니다. 잠긴 네트워크 설정을 바꾸려면 홈 화면에서 연결을 해제하세요.</string>
-    <string name="settings_simple_tun_gate">이 옵션은 TUN이 켜져 있을 때만 적용됩니다.</string>
+
     <string name="settings_simple_apps_restart">연결 중에도 목록을 편집할 수 있습니다. 변경 사항을 저장하면 연결이 다시 시작됩니다.</string>
     <string name="settings_simple_root_busy">요청한 시스템 작업을 처리하고 있습니다. 결과를 기다려 주세요.</string>
 </resources>

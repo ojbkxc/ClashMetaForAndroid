@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_about_legal">Legal information</string>
+    <string name="settings_about_privacy">Privacy policy</string>
+    <string name="settings_about_license">Open-source license</string>
+    <string name="settings_about_notices">Third-party notices</string>
+    <string name="settings_about_source">Source code</string>
+    <string name="settings_about_document_unavailable">The document is unavailable.</string>
+</resources>

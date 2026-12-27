@@ -75,16 +75,16 @@
                         app:text="@string/network"
                         app:subtext="@string/settings_simple_network_summary" />
 
-                    <com.github.kr328.clash.design.view.SettingsRow
+                        <com.github.kr328.clash.design.view.SettingsRow
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:clickable="true"
                         android:focusable="true"
                         android:foreground="?attr/selectableItemBackground"
-                        android:onClick="@{() -> self.request(Request.CheckUpdate)}"
-                        app:icon="@drawable/ic_baseline_update"
-                        app:subtext="@string/stable_update_hint"
-                        app:text="@string/check_update" />
+                        android:onClick="@{() -> self.request(Request.OpenLogs)}"
+                        app:icon="@drawable/ic_outline_article"
+                        app:text="@string/logs" />
+
 
                     <com.github.kr328.clash.design.view.SettingsRow
                         android:layout_width="match_parent"
@@ -92,20 +92,9 @@
                         android:clickable="true"
                         android:focusable="true"
                         android:foreground="?attr/selectableItemBackground"
-                        android:onClick="@{() -> self.request(Request.DiagnoseConnection)}"
-                        app:icon="@drawable/ic_baseline_help_center"
-                        app:subtext="@string/settings_diagnostic_summary"
-                        app:text="@string/settings_diagnostic_title" />
-
-                    <com.github.kr328.clash.design.view.SettingsRow
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?attr/selectableItemBackground"
-                        android:onClick="@{() -> self.request(Request.OpenHelp)}"
+                        android:onClick="@{() -> self.request(Request.OpenAbout)}"
                         app:icon="@drawable/ic_baseline_info"
-                        app:text="@string/help" />
+                        app:text="@string/about" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -183,15 +172,6 @@
                             app:icon="@drawable/ic_meta_logo"
                             app:text="@string/meta_features" />
 
-                        <com.github.kr328.clash.design.view.SettingsRow
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:foreground="?attr/selectableItemBackground"
-                            android:onClick="@{() -> self.request(Request.OpenProviders)}"
-                            app:icon="@drawable/ic_baseline_swap_vertical_circle"
-                            app:text="@string/providers" />
                     </LinearLayout>
 
                     <TextView
@@ -217,25 +197,7 @@
                         android:orientation="vertical"
                         android:showDividers="middle">
 
-                        <com.github.kr328.clash.design.view.SettingsRow
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:foreground="?attr/selectableItemBackground"
-                            android:onClick="@{() -> self.request(Request.ViewSyncLog)}"
-                            app:icon="@drawable/ic_baseline_info"
-                            app:text="@string/v2board_sync_log" />
 
-                        <com.github.kr328.clash.design.view.SettingsRow
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:foreground="?attr/selectableItemBackground"
-                            android:onClick="@{() -> self.request(Request.OpenLogs)}"
-                            app:icon="@drawable/ic_outline_article"
-                            app:text="@string/logs" />
 
                         <com.github.kr328.clash.design.view.SettingsRow
                             android:layout_width="match_parent"

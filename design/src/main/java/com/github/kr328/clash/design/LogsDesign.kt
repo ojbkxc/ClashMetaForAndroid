@@ -14,7 +14,6 @@ import kotlin.coroutines.resume
 
 class LogsDesign(context: Context) : Design<LogsDesign.Request>(context) {
     sealed class Request {
-        object StartLogcat : Request()
         object OpenDiagnostics : Request()
         object DeleteAll : Request()
 

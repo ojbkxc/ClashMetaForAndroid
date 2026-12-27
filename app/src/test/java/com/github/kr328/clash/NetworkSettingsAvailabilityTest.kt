@@ -5,25 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NetworkSettingsAvailabilityTest {
-    @Test fun newInstallDefaultsToAndroidVpn() {
-        assertTrue(NetworkSettingsAvailability.TUN_DEFAULT)
+    @Test fun advancedTunOptionsRemainEditableOnlyWhileDisconnected() {
+        assertTrue(NetworkSettingsAvailability(false, false).tunOptionsEditable)
+        assertFalse(NetworkSettingsAvailability(true, true).tunOptionsEditable)
     }
 
-    @Test fun disablingTunLocksItsOptionsEvenIfAppRulesAreSaved() {
+    @Test fun appListOnlyEditsWhenFilteringIsEnabled() {
         for (running in listOf(false, true)) {
-            val s = NetworkSettingsAvailability(false, running, true)
-            assertEquals(!running, s.tunEditable)
-            assertFalse(s.tunOptionsEditable)
-            assertFalse(s.appListEditable)
-            assertFalse(s.appListNeedsRestart)
-        }
-    }
-
-    @Test fun appListOnlyEditsWhenTunAndFilteringAreEnabled() {
-        for (running in listOf(false, true)) {
-            val all = NetworkSettingsAvailability(true, running, false)
+            val all = NetworkSettingsAvailability(running, false)
             assertFalse(all.appListEditable)
-            val filtered = NetworkSettingsAvailability(true, running, true)
+            assertFalse(all.appListNeedsRestart)
+            val filtered = NetworkSettingsAvailability(running, true)
             assertTrue(filtered.appListEditable)
             assertEquals(running, filtered.appListNeedsRestart)
             assertEquals(!running, filtered.tunOptionsEditable)

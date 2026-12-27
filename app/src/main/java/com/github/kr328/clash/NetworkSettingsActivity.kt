@@ -12,7 +12,6 @@ class NetworkSettingsActivity : BaseActivity<NetworkSettingsDesign>() {
         val service = ServiceStore(this)
         val design = NetworkSettingsDesign(
             this,
-            uiStore,
             service,
             clashRunning,
         )
@@ -31,7 +30,7 @@ class NetworkSettingsActivity : BaseActivity<NetworkSettingsDesign>() {
                 design.requests.onReceive {
                     when (it) {
                         NetworkSettingsDesign.Request.StartAccessControlList ->
-                            if (uiStore.enableVpn && service.accessControlMode != AccessControlMode.AcceptAll) {
+                            if (service.accessControlMode != AccessControlMode.AcceptAll) {
                                 startActivity(AccessControlActivity::class.intent)
                             }
                     }

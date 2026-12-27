@@ -79,19 +79,10 @@
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="20dp"
                 android:layout_marginTop="8dp"
+                android:layout_marginBottom="12dp"
                 android:text="@string/diag_note"
                 android:textColor="?attr/colorTextSecondary"
                 android:textSize="13sp" />
-
-            <com.google.android.material.button.MaterialButton
-                style="@style/PeripheralGptPrimary"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="20dp"
-                android:layout_marginTop="12dp"
-                android:layout_marginBottom="12dp"
-                android:text="@string/pg_start_live"
-                android:onClick="@{() -> self.requests.offer(Request.StartLogcat.INSTANCE)}" />
 
             <TextView
                 android:layout_width="match_parent"

@@ -8,27 +8,21 @@ import android.net.VpnService
 import com.github.kr328.clash.common.compat.startForegroundServiceCompat
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.intent
-import com.github.kr328.clash.design.store.UiStore
-import com.github.kr328.clash.service.ClashService
 import com.github.kr328.clash.service.TunService
 import com.github.kr328.clash.service.util.sendBroadcastSelf
 
-fun Context.startClashService(startTun: Boolean = UiStore(this).enableVpn): Intent? {
-    D.record(if (startTun) D.Source.TUN else D.Source.PROXY, D.Event.START_REQUEST)
-
-    if (startTun) {
-        val vpnRequest = VpnService.prepare(this)
-        if (vpnRequest != null) {
-            D.record(D.Source.TUN, D.Event.VPN_PERMISSION_REQUIRED)
-            return vpnRequest
-        }
-
-        startForegroundServiceCompat(TunService::class.intent)
-    } else {
-        startForegroundServiceCompat(ClashService::class.intent)
-    }
-
-    return null
+/** All ordinary starts use the system VPN. An old saved enable_vpn value is
+ * deliberately ignored; it must neither bypass Android consent nor start a local core. */
+fun Context.startClashService(): Intent? {
+    D.record(D.Source.TUN, D.Event.START_REQUEST)
+    return dispatchVpnStart(
+        prepare = {
+            VpnService.prepare(this).also { permission ->
+                if (permission != null) D.record(D.Source.TUN, D.Event.VPN_PERMISSION_REQUIRED)
+            }
+        },
+        startVpn = { startForegroundServiceCompat(TunService::class.intent) },
+    )
 }
 
 fun Context.stopClashService() {

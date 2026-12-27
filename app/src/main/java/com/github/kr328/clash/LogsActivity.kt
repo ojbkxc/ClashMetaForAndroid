@@ -38,12 +38,8 @@ class LogsActivity : BaseActivity<LogsDesign>() {
                         LogsDesign.Request.OpenDiagnostics -> startActivity(
                             LogcatActivity::class.intent.putExtra(LogcatActivity.EXTRA_DIAGNOSTICS, true)
                         )
-                        LogsDesign.Request.StartLogcat -> {
-                            startActivity(LogcatActivity::class.intent)
-
-                        }
                         LogsDesign.Request.DeleteAll -> {
-                            if (LogcatService.running) {
+                            if (LogcatService.busy) {
                                 design.showToast(R.string.log_stop_before_delete, ToastDuration.Long)
                                 return@onReceive
                             }

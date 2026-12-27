@@ -8,7 +8,6 @@ import com.github.kr328.clash.common.store.asStoreProvider
 import com.github.kr328.clash.core.model.ProxySort
 import com.github.kr328.clash.design.model.AppInfoSort
 import com.github.kr328.clash.design.model.DarkMode
-import com.github.kr328.clash.design.model.NetworkSettingsAvailability
 
 class UiStore(context: Context) {
     private val store = Store(
@@ -17,10 +16,6 @@ class UiStore(context: Context) {
             .asStoreProvider()
     )
 
-    var enableVpn: Boolean by store.boolean(
-        key = "enable_vpn",
-        defaultValue = NetworkSettingsAvailability.TUN_DEFAULT
-    )
 
     var darkMode: DarkMode by store.enum(
         key = "dark_mode",

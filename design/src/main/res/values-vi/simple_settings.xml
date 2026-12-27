@@ -7,15 +7,15 @@
     <string name="settings_simple_expand">Cài đặt nâng cao</string>
     <string name="settings_simple_collapse">Ẩn cài đặt nâng cao</string>
     <string name="settings_simple_app_intro">Dùng chủ đề hệ thống hoặc chọn giao diện bạn thích. Ngôn ngữ được quản lý trong cài đặt Android.</string>
-    <string name="settings_simple_network_intro">TUN mặc định bật để định tuyến ứng dụng phù hợp qua Android VPN. Khi tắt, chỉ chạy proxy cục bộ và kết nối này không có biểu tượng VPN hệ thống.</string>
+    <string name="settings_simple_network_intro">Kết nối luôn dùng bộ điều hợp Android VPN. Cần quyền hệ thống và có thể ngắt kết nối bất cứ lúc nào. Không cần Root. Thiết bị dùng điểm phát sóng không tự động dùng TUN.</string>
     <string name="settings_simple_language">Ngôn ngữ</string>
     <string name="settings_simple_language_app">Chọn ngôn ngữ ứng dụng này trong cài đặt Android.</string>
     <string name="settings_simple_language_device">Phiên bản Android này dùng ngôn ngữ thiết bị. Mở cài đặt ngôn ngữ thiết bị.</string>
     <string name="settings_simple_language_unavailable">Không thể mở cài đặt ngôn ngữ. Hãy đổi ngôn ngữ trong cài đặt Android.</string>
-    <string name="settings_simple_tun_title">Bộ điều hợp mạng ảo TUN</string>
+
     <string name="settings_simple_tun_stack">Ngăn xếp mạng TUN</string>
     <string name="settings_simple_network_locked">Đang kết nối. Hãy ngắt kết nối trên màn hình chính để thay đổi các tùy chọn mạng bị khóa.</string>
-    <string name="settings_simple_tun_gate">Các tùy chọn này chỉ có hiệu lực khi bật TUN.</string>
+
     <string name="settings_simple_apps_restart">Bạn vẫn có thể sửa danh sách khi đang kết nối. Lưu thay đổi sẽ khởi động lại kết nối.</string>
     <string name="settings_simple_root_busy">Đang xử lý thao tác hệ thống vừa yêu cầu. Vui lòng đợi kết quả.</string>
 </resources>

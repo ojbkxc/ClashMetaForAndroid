@@ -12,6 +12,9 @@ import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.design.ProxyDesign
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.VisibleRouteLoad
+import com.github.kr328.clash.design.model.RouteSelectionGate
+import com.github.kr328.clash.design.model.RouteDisplayLatency
+import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.design.util.showExceptionToast
 import kotlinx.coroutines.CancellationException
@@ -70,6 +73,10 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
         // At most one expensive Binder read in flight and one latest queued
         // request; cancellation cannot interrupt a transaction already dispatched.
         val loadQueue = Channel<VisibleRouteLoad.Ticket>(Channel.CONFLATED)
+        val selectionGate = RouteSelectionGate()
+        val selectionQueue = Channel<RouteSelectionGate.Ticket>(Channel.CONFLATED)
+        var selectionWriting: RouteSelectionGate.Ticket? = null
+        var loadGeneration = 0L
         var filterJob: Job? = null
         var expiryJob: Job? = null
         val selections = IntArray(names.size)
@@ -84,7 +91,14 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
 
         setContentDesign(design)
 
+        fun invalidateSelections() {
+            selectionGate.invalidate()
+            design.showSelectionPending(null)
+        }
+
         fun invalidateLoads(clearRows: Boolean = true) {
+            invalidateSelections()
+            loadGeneration++
             loadGate.invalidate()
             expiryJob?.cancel()
             expiryJob = null
@@ -154,8 +168,9 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         canPublish = { canPublish(ticket) },
                     )
                     if (canPublish(ticket)) {
-                        val ttl = group.proxies.asSequence().map { it.nodeFreshForMs }
-                            .filter { it > 0 }.minOrNull()
+                        val ttl = group.proxies.asSequence().flatMap {
+                            sequenceOf(it.nodeFreshForMs, it.routeFreshForMs)
+                        }.filter { it > 0 }.minOrNull()
                         if (ttl != null) expiryJob = this@ProxyActivity.launch {
                             val elapsed = android.os.SystemClock.elapsedRealtime() - queryStartedAt
                             delay((ttl - elapsed).coerceIn(1L, 900001L))
@@ -174,6 +189,57 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                     }
                 } finally {
                     loadGate.complete(ticket)
+                }
+            }
+        }
+
+        fun showPendingSelection() {
+            val ticket = selectionGate.latest
+            design.showSelectionPending(ticket?.index, ticket?.pageEpoch ?: design.visibleEpoch, ticket?.name)
+        }
+
+        fun inSelectionScope(ticket: RouteSelectionGate.Ticket): Boolean =
+            activityStarted && selectionGate.isInScope(ticket, design.visibleEpoch) &&
+                design.canBrowseGroup(ticket.index)
+
+        // Binding calls may wait for connection shutdown. Keep them outside the
+        // UI event consumer; serialize actual writes and coalesce taps still queued.
+        launch {
+            for (ticket in selectionQueue) {
+                val index = ticket.index
+                try {
+                    if (selectionGate.latest !== ticket || !inSelectionScope(ticket) ||
+                        !design.canSelect(index, ticket.name)) continue
+                    if (states[index].now == ticket.name) continue
+                    selectionWriting = ticket
+                    val accepted = withClash { patchSelector(names[index], ticket.name) }
+                    if (!inSelectionScope(ticket)) {
+                        // An already dispatched write cannot be undone. If the user is
+                        // still viewing this group after a refresh, read actual state.
+                        if (accepted && activityStarted && design.canBrowseGroup(index))
+                            scheduleVisible(index, refresh = true)
+                        continue
+                    }
+                    if (accepted) {
+                        // This is a real confirmed selection even if a newer tap is queued.
+                        selections[index]++
+                        states[index].now = ticket.name
+                        design.requestRedrawVisible()
+                    } else if (selectionGate.latest === ticket) {
+                        design.showToast(DesignR.string.proxy_selection_stale, ToastDuration.Short)
+                        scheduleVisible(index, refresh = true)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (inSelectionScope(ticket) && selectionGate.latest === ticket) {
+                        design.showExceptionToast(error)
+                        scheduleVisible(index, refresh = true)
+                    }
+                } finally {
+                    if (selectionWriting === ticket) selectionWriting = null
+                    selectionGate.complete(ticket)
+                    showPendingSelection()
                 }
             }
         }
@@ -243,25 +309,13 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         is ProxyDesign.Request.Reload -> scheduleVisible(it.index, refresh = true)
                         is ProxyDesign.Request.Select -> {
                             val index = it.index
-                            val name = it.name
-                            if (!design.canSelect(index, name)) return@onReceive
-                            if (states[index].now != name) {
-                                try {
-                                    val accepted = withClash { patchSelector(names[index], name) }
-                                    if (accepted) {
-                                        selections[index]++
-                                        states[index].now = name
-                                        design.requestRedrawVisible()
-                                    } else {
-                                        design.showToast(DesignR.string.proxy_selection_stale, ToastDuration.Short)
-                                        design.requests.trySend(ProxyDesign.Request.Reload(index))
-                                    }
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    design.showExceptionToast(error)
-                                }
-                            }
+                            if (!activityStarted || it.pageEpoch != design.visibleEpoch ||
+                                !design.canSelect(index, it.name)) return@onReceive
+                            val confirmed = if (selectionWriting?.index == index) "" else states[index].now
+                            val ticket = selectionGate.request(index, it.name, it.pageEpoch, confirmed)
+                                ?: return@onReceive
+                            showPendingSelection()
+                            selectionQueue.trySend(ticket)
                         }
                         is ProxyDesign.Request.ManualTest -> {
                             val test = it
@@ -271,25 +325,21 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 return@onReceive
                             }
                             val routeHealth = test is ProxyDesign.Request.ManualTest.RouteHealth
+                            val generation = loadGeneration
+                            val pageEpoch = design.visibleEpoch
+                            fun stillCurrent() = generation == loadGeneration && pageEpoch == design.visibleEpoch &&
+                                activityStarted && design.canBrowseGroup(index)
                             launch {
                                 val progress = launch {
                                     while (!routeHealth && isActive) {
                                         delay(1500)
-                                        if (activityStarted && design.visibleGroup == index && !loadGate.isPending(index)) {
+                                        if (stillCurrent() && !loadGate.isPending(index)) {
                                             design.requests.trySend(ProxyDesign.Request.Reload(index))
                                         }
                                     }
                                 }
-                                try {
-                                    withClash {
-                                        when (test) {
-                                            is ProxyDesign.Request.ManualTest.RouteHealth -> healthCheck(names[index])
-                                            is ProxyDesign.Request.ManualTest.Direct -> retestNode(names[index], test.nodeId.orEmpty())
-                                        }
-                                    }
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
+                                suspend fun reportTestError(error: Exception) {
+                                    if (!stillCurrent()) return
                                     val hint = when (error.message) {
                                         "node_test_recent" -> DesignR.string.node_test_recent
                                         "node_changed" -> DesignR.string.node_test_changed
@@ -297,16 +347,55 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                         else -> null
                                     }
                                     if (hint != null) design.showToast(hint, ToastDuration.Short) else design.showExceptionToast(error)
+                                }
+                                try {
+                                    if (!stillCurrent()) return@launch
+                                    when (test) {
+                                        is ProxyDesign.Request.ManualTest.RouteHealth ->
+                                            withClash { healthCheck(names[index]) }
+                                        is ProxyDesign.Request.ManualTest.Direct ->
+                                            withClash { retestNode(names[index], test.nodeId.orEmpty()) }
+                                        is ProxyDesign.Request.ManualTest.Combined -> {
+                                            if (test.direct) {
+                                                try {
+                                                    withClash { retestNode(names[index], "") }
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (error: Exception) {
+                                                    reportTestError(error)
+                                                }
+                                            }
+                                            if (!stillCurrent()) return@launch
+                                            // The user just explicitly confirmed the provider test scope.
+                                            // Read fresh direct outcomes, not the old screen snapshot.
+                                            val needsFallback = withClash {
+                                                queryProxyGroup(names[index], uiStore.proxySort).proxies.any { node ->
+                                                    val display = RouteDisplayLatency.from(
+                                                        RouteLatencyLabel.from(node.isGroup, node.nodeDelay, node.nodeDelayKind,
+                                                            node.nodeTestState, node.type),
+                                                        node.nodeDelay, node.nodeFreshForMs, node.delay, node.routeFreshForMs
+                                                    )
+                                                    display.needsFallback
+                                                }
+                                            }
+                                            if (needsFallback && stillCurrent()) withClash { healthCheck(names[index]) }
+                                        }
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    reportTestError(error)
                                 } finally {
                                     progress.cancel()
                                     if (isActive) {
                                         design.finishUrlTest(index)
-                                        design.requests.trySend(ProxyDesign.Request.Reload(index))
+                                        if (stillCurrent()) design.requests.trySend(ProxyDesign.Request.Reload(index))
                                     }
                                 }
                             }
                         }
                         is ProxyDesign.Request.PatchMode -> {
+                            invalidateSelections()
                             try {
                                 val (confirmed, actual) = withClash {
                                     val slot = Clash.OverrideSlot.Session

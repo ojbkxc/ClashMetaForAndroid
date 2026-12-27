@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_about_legal">개인정보 및 라이선스</string>
+    <string name="settings_about_privacy">개인정보 처리방침</string>
+    <string name="settings_about_license">오픈 소스 라이선스</string>
+    <string name="settings_about_notices">타사 라이선스 고지</string>
+    <string name="settings_about_source">소스 코드</string>
+    <string name="settings_about_document_unavailable">문서를 열 수 없습니다.</string>
+</resources>
