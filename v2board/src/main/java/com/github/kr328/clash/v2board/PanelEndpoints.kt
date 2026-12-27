@@ -36,6 +36,21 @@ object PanelEndpoints {
         return configured[frontend] ?: frontend
     }
 
+    /**
+     * Display-only reverse lookup for a manually imported HTTPS subscription.
+     * Never fetch a URL, change its destination, or infer credential authority.
+     * Multiple frontends sharing an API are ambiguous; keep the real source name.
+     */
+    fun subscriptionPanelHost(url: String): String? = subscriptionPanelHost(url, bindings)
+
+    internal fun subscriptionPanelHost(url: String, configured: Map<String, String>?): String? {
+        val origin = PanelOrigin.of(url.trim()) ?: return null
+        val frontend = configured?.entries
+            ?.filter { (panel, api) -> api == origin && panel != api }
+            ?.singleOrNull()?.key ?: return null
+        return runCatching { URI(frontend).host }.getOrNull()
+    }
+
     fun isBound(frontend: String, api: String): Boolean =
         apiFor(frontend) == api && PanelOrigin.configuredBase(api) == api
 

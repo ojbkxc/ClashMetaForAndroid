@@ -35,6 +35,24 @@ class PanelEndpointsTest {
         }
     }
 
+    @Test fun subscriptionNameUsesOnlyAnUnambiguousReviewedApiBinding() {
+        assertEquals("jc.lxseek.com", PanelEndpoints.subscriptionPanelHost(
+            "$backend/assets/font/config.json?token=fixture"))
+        assertEquals("jc.lxseek.com", PanelEndpoints.subscriptionPanelHost(
+            "HTTPS://CDN.LXSEEK.LINK:443/path?token=fixture"))
+        val single = mapOf("https://panel.example" to "https://api.example")
+        assertEquals("panel.example", PanelEndpoints.subscriptionPanelHost("https://api.example/sub", single))
+        assertNull(PanelEndpoints.subscriptionPanelHost("https://api.example/sub",
+            single + ("https://another.example" to "https://api.example")))
+        assertNull(PanelEndpoints.subscriptionPanelHost("https://api.example/sub", null))
+        for (url in listOf("https://cdn.lxseek.link.evil.example/sub",
+            "https://cdn.lxseek.link:8443/sub", "http://cdn.lxseek.link/sub",
+            "https://cdn.lxseek.link@evil.example/sub", "https://user@cdn.lxseek.link/sub",
+            "https://other.example/sub?origin=cdn.lxseek.link")) {
+            assertNull(url, PanelEndpoints.subscriptionPanelHost(url))
+        }
+    }
+
     @Test fun apiOriginCanBeUsedForRequestsButNeverForPageOrBridge() {
         assertTrue(PanelEndpoints.allowsPage(frontend, "$frontend/#/login"))
         assertTrue(PanelEndpoints.allowsResource(frontend, "$frontend/static/js/app.js"))

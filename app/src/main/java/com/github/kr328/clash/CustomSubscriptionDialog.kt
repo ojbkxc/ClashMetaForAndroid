@@ -23,6 +23,7 @@ import com.github.kr328.clash.common.util.isHttpsSubscriptionLink
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.withProfile
+import com.github.kr328.clash.v2board.PanelEndpoints
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -51,11 +52,9 @@ object CustomSubscriptionDialog {
     internal fun isValidSubscriptionUrl(url: String) = isHttpsSubscriptionLink(url)
 
     internal fun deriveHostFromUrl(url: String): String? {
-        return try {
-            URI(url.trim()).host?.removePrefix("www.")?.takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
-        }
+        if (!isValidSubscriptionUrl(url)) return null
+        return PanelEndpoints.subscriptionPanelHost(url)
+            ?: runCatching { URI(url.trim()).host?.removePrefix("www.")?.takeIf { it.isNotBlank() } }.getOrNull()
     }
 
     fun show(
