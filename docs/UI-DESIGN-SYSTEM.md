@@ -22,3 +22,9 @@ The goal is a quiet, contemporary, ChatGPT-inspired interface, not an imitation 
 ## Review gate
 
 Compile resources and the arm64 release package; preserve functional tests. Review light and dark mode, narrow screens (320–360 dp), normal and large font sizes, all supported locales, connection states, empty/loading/error states, keyboard and scrolling behavior. On a real device, check the Home → Proxy → Settings → Profiles path and the primary dialogs. Static XML checks or successful compilation do not substitute for this device review. Do not claim visual/device acceptance without evidence.
+
+## Responsive details
+
+- The home account/settings header stays visible while connection and subscription details scroll. The header and readable body use the same centered maximum page width (600 dp, including side insets), based on the measured window rather than display size; split-screen returns to phone gutters.
+- Settings and nested preference pages use the same readable width and themed monochrome navigation icons. Preserve every advanced control and the actual values.
+- Proxy toolbar actions stay fixed; the remaining controls scroll when height is constrained so the node list retains room. This does not change the default two columns, pinch gesture, mode selection or test behavior.

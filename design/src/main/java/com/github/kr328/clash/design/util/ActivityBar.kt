@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.view.ActivityBarLayout
 
@@ -21,6 +22,7 @@ fun ActivityBarLayout.applyFrom(context: Context) {
         }
         findViewById<TextView>(R.id.activity_bar_title_view)?.apply {
             text = context.title
+            ViewCompat.setAccessibilityHeading(this, true)
         }
     }
 }

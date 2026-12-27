@@ -23,6 +23,7 @@
             android:scrollbars="none">
 
             <LinearLayout
+                android:id="@+id/settings_readable_body"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
@@ -33,14 +34,14 @@
                     android:id="@+id/general_heading"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="24dp"
+                    android:layout_marginTop="20dp"
                     android:layout_marginBottom="8dp"
                     android:paddingStart="20dp"
                     android:paddingEnd="20dp"
                     android:text="@string/settings_category_general"
-                    android:textColor="?attr/colorOnSurface"
+                    android:textColor="?attr/colorTextSecondary"
                     android:textSize="14sp"
-                    android:textStyle="bold" />
+                    android:fontFamily="sans-serif-medium" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -142,14 +143,14 @@
                         android:id="@+id/network_heading"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="24dp"
+                        android:layout_marginTop="20dp"
                         android:layout_marginBottom="8dp"
                         android:paddingStart="20dp"
                         android:paddingEnd="20dp"
                         android:text="@string/settings_group_network"
-                        android:textColor="?attr/colorOnSurface"
+                        android:textColor="?attr/colorTextSecondary"
                         android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:fontFamily="sans-serif-medium" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -197,14 +198,14 @@
                         android:id="@+id/maintenance_heading"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="24dp"
+                        android:layout_marginTop="20dp"
                         android:layout_marginBottom="8dp"
                         android:paddingStart="20dp"
                         android:paddingEnd="20dp"
                         android:text="@string/settings_group_maintenance"
-                        android:textColor="?attr/colorOnSurface"
+                        android:textColor="?attr/colorTextSecondary"
                         android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:fontFamily="sans-serif-medium" />
 
                     <LinearLayout
                         android:layout_width="match_parent"

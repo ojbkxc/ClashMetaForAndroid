@@ -10,6 +10,7 @@ import androidx.core.view.ViewCompat
 import com.github.kr328.clash.design.preference.PreferenceScreen
 import com.github.kr328.clash.design.preference.preferenceScreen
 import com.github.kr328.clash.design.util.layoutInflater
+import com.github.kr328.clash.design.util.limitReadableWidth
 import com.github.kr328.clash.design.view.SettingsRow
 import kotlinx.coroutines.CoroutineScope
 
@@ -61,4 +62,5 @@ internal fun CoroutineScope.groupedSettingsPage(
     intro.setText(guidance)
     root.addView(intro)
     SettingsGroups(this).configure()
+    root.limitReadableWidth()
 }

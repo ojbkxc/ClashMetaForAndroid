@@ -7,6 +7,7 @@ import com.github.kr328.clash.design.databinding.DesignSettingsBinding
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.bindAppBarElevation
 import com.github.kr328.clash.design.util.layoutInflater
+import com.github.kr328.clash.design.util.limitReadableWidth
 import com.github.kr328.clash.design.util.root
 
 class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = false) : Design<SettingsDesign.Request>(context) {
@@ -39,6 +40,7 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
         binding.activityBarLayout.applyFrom(context)
 
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
+        binding.settingsReadableBody.limitReadableWidth()
         listOf(binding.generalHeading, binding.networkHeading, binding.maintenanceHeading).forEach {
             ViewCompat.setAccessibilityHeading(it, true)
         }

@@ -9,6 +9,7 @@ import com.github.kr328.clash.core.util.trafficCompactUpload
 import com.github.kr328.clash.design.databinding.DesignMainBinding
 import com.github.kr328.clash.design.model.HomeConnectionState
 import com.github.kr328.clash.design.util.layoutInflater
+import com.github.kr328.clash.design.util.limitReadableWidth
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.util.root
 import kotlinx.coroutines.Dispatchers
@@ -264,6 +265,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     init {
         binding.self = this
         binding.executePendingBindings()
+        binding.homeHeader.limitReadableWidth()
+        binding.homeReadableBody.limitReadableWidth()
         renderHero()
     }
 }

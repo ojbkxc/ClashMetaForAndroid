@@ -1,6 +1,7 @@
 package com.github.kr328.clash.design.view
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.util.AttributeSet
 import android.view.View
 import android.widget.Button
@@ -8,6 +9,7 @@ import android.widget.FrameLayout
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.databinding.ComponentSettingsRowBinding
 import com.github.kr328.clash.design.util.layoutInflater
+import com.github.kr328.clash.design.util.resolveThemedColor
 
 /** A single keyboard/touch target with optional body text and a directional affordance. */
 class SettingsRow @JvmOverloads constructor(
@@ -27,6 +29,9 @@ class SettingsRow @JvmOverloads constructor(
         val attributes = context.obtainStyledAttributes(attrs, R.styleable.ActionLabel, defStyleAttr, 0)
         try {
             binding.icon.setImageDrawable(attributes.getDrawable(R.styleable.ActionLabel_icon))
+            binding.icon.imageTintList = ColorStateList.valueOf(
+                context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface),
+            )
             title = attributes.getText(R.styleable.ActionLabel_text)
             binding.hint.text = attributes.getText(R.styleable.ActionLabel_subtext)
             binding.hint.visibility = if (binding.hint.text.isNullOrBlank()) View.GONE else View.VISIBLE
