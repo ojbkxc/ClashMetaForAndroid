@@ -12,6 +12,43 @@ enum class RouteRegionPreset(val legacyPattern: String, val pattern: String) {
     SouthKorea("KR|Korea|韩国|首尔|Seoul", "KR|Korea|韩国|韓國|首尔|首爾|Seoul|🇰🇷");
 
     companion object {
+        /** Only concrete loaded node names determine availability, not a fixed list of countries. */
+        fun availablePatterns(names: List<String>): Set<String> {
+            val known = values().filter { preset ->
+                preset == All || names.any(RouteRegionFilter(preset.pattern)::matches)
+            }.mapTo(linkedSetOf()) { it.pattern }
+            // Include other explicitly named flag regions without inventing a geographic classification.
+            for (name in names) {
+                var index = 0
+                while (index + 3 < name.length) {
+                    val first = name.codePointAt(index)
+                    if (first in 0x1F1E6..0x1F1FF) {
+                        val next = name.codePointAt(index + 2)
+                        if (next in 0x1F1E6..0x1F1FF) {
+                            val flag = name.substring(index, index + 4)
+                            if (flag !in known && values().none { it.pattern.isNotEmpty() && flag in it.pattern } && flagCountry(flag) != null) {
+                                known.add(flag)
+                            }
+                            index += 4
+                            continue
+                        }
+                    }
+                    index += Character.charCount(first)
+                }
+            }
+            return known
+        }
+
+        fun flagCountry(flag: String, locale: java.util.Locale = java.util.Locale.getDefault()): String? {
+            if (flag.length != 4) return null
+            val first = flag.codePointAt(0)
+            val second = flag.codePointAt(2)
+            if (first !in 0x1F1E6..0x1F1FF || second !in 0x1F1E6..0x1F1FF) return null
+            val code = "${('A'.code + first - 0x1F1E6).toChar()}${('A'.code + second - 0x1F1E6).toChar()}"
+            if (code !in java.util.Locale.getISOCountries()) return null
+            return java.util.Locale("", code).getDisplayCountry(locale).takeIf { it.isNotBlank() }
+        }
+
         // Existing users store the literal old pattern rather than an enum ID.
         // Migrate only exact known preset values; preserve any other custom filter.
         fun canonical(pattern: String): String =

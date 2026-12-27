@@ -91,8 +91,13 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                     runCatching { LogcatReader(this@LogcatActivity, parsed).use { it.readTail() } }.getOrDefault(emptyList())
                         .map { it.copy(message = "[CORE] ${it.message}") }
                 }
+                val crashes = DiagnosticJournal.exceptionDetails().map { detail ->
+                    val summary = detail.summary.lineSequence().take(4).joinToString("\n")
+                    LogMessage(LogMessage.Level.Error,
+                        "[${detail.source.name}] ${detail.process} build=${detail.versionCode ?: "?"}\n$summary", Date(detail.time))
+                }
                 stamp = nextStamp
-                (appEvents + coreEvents).sortedBy { it.time.time }.takeLast(4096)
+                (appEvents + coreEvents + crashes).sortedBy { it.time.time }.takeLast(4096)
             }
             if (updated != null) {
                 latest = updated
@@ -291,11 +296,19 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                     .sortedWith(compareBy<Pair<LogFile, java.io.File>> { it.first.date.time }.thenBy { it.first.fileName })
             // SyncLog reads behind its queued writes. The UI's 100-entry memory window is not used.
             val sync = SyncLog.readAsync().get()
+            val crashes = DiagnosticJournal.exceptionDetails()
             val coroutine = currentCoroutineContext()
             LogcatFilter(OutputStreamWriter(contentResolver.openOutputStream(uri, "wt")
                 ?: error("Cannot open export output"), Charsets.UTF_8), this@LogcatActivity, includeDate = true).use { out ->
                 out.writeHeader(Date())
                 out.appendLine("# All retained application diagnostics (rotated/cleared records cannot be recovered)")
+                out.appendLine("# App ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android SDK ${android.os.Build.VERSION.SDK_INT}")
+                out.appendLine("# Crash and handled exceptions (class and stack frames only): ${crashes.size}")
+                for (detail in crashes) {
+                    coroutine.ensureActive()
+                    out.appendLine("# [${detail.source.name}] ${Date(detail.time)} process=${detail.process} build=${detail.versionCode ?: "?"}")
+                    out.appendLine(detail.summary)
+                }
                 out.appendLine("# Application events: ${journal.size}")
                 for (entry in journal) {
                     coroutine.ensureActive()

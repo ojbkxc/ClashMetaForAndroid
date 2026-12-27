@@ -10,6 +10,25 @@ import org.junit.Test
  * instrumented device or upstream routing tests.
  */
 class ProxyPageInteractionContractTest {
+    @Test fun regionsReflectPresentNodeNamesAndNotFixedEmptyChoices() {
+        val names = listOf("美国洛杉矶", "日本2", "台湾01", "香港1")
+        val available = RouteRegionPreset.availablePatterns(names)
+        assertEquals(setOf("", RouteRegionPreset.UnitedStates.pattern, RouteRegionPreset.Japan.pattern,
+            RouteRegionPreset.Taiwan.pattern, RouteRegionPreset.HongKong.pattern), available)
+        assertEquals(setOf(""), RouteRegionPreset.availablePatterns(emptyList()))
+        assertEquals(setOf("", RouteRegionPreset.Japan.pattern, "🇨🇦"),
+            RouteRegionPreset.availablePatterns(listOf("🇯🇵 日本", "🇨🇦 加拿大")))
+    }
+
+    @Test fun oneManualGroupDoesNotShowRedundantChooserAndAutomaticGroupsAreNotDefault() {
+        val groups = listOf("自动选择", "故障转移", "蓝星", "AI")
+        val single = setOf("蓝星")
+        assertEquals(2, RouteScope.Rule.preferredRulePage(groups, single, "自动选择"))
+        assertEquals(listOf(2), RouteScope.Rule.ruleNavigationChoices(groups, single, 2))
+        assertEquals(listOf(0, 2), RouteScope.Rule.ruleNavigationChoices(groups, single, 0))
+        assertEquals(listOf(2, 3), RouteScope.Rule.ruleNavigationChoices(groups, setOf("蓝星", "AI"), 2))
+    }
+
     @Test fun successiveRegionFiltersAndClearRestoreOriginalCandidatesAndOrder() {
         val all = listOf("香港 01", "JP-02", "Singapore-01", "大阪 03",
             "Russia-04", "US-05", "Business 06", "韩国 07")

@@ -131,7 +131,7 @@ func TestPurposeOverlayPreservesAuthoredRulesAndOriginalMatching(t *testing.T) {
 func TestPurposeSelectorEligibilityAndRejection(t *testing.T) {
 	_, cfg, fingerprints := parsedPurposeFixture(t)
 	names := availablePurposeGroups(fingerprints)
-	if len(names) != 1 || names[0] != "static" {
+	if len(names) != 3 || names[0] != "a" || names[1] != "b" || names[2] != "static" {
 		t.Fatalf("unexpected validated groups %v", names)
 	}
 	for _, name := range []string{"", "missing", "mixed", "nested", "dynamic", "auto", "DIRECT", "GLOBAL"} {
@@ -189,7 +189,7 @@ func TestPurposePolicyIdentityAndReceipt(t *testing.T) {
 		MT.SetMode(mode)
 		var receipt PurposeRouteReceipt
 		if err := json.Unmarshal([]byte(QueryPurposeRoutes()), &receipt); err != nil || receipt.Status != status ||
-			receipt.ProfileID != id || receipt.Revision != "42" || len(receipt.AvailableGroups) != 1 || receipt.GroupFingerprints["static"] != fingerprints["static"] {
+			receipt.ProfileID != id || receipt.Revision != "42" || len(receipt.AvailableGroups) != 3 || receipt.GroupFingerprints["static"] != fingerprints["static"] {
 			t.Fatalf("invalid receipt mode %s: %+v %v", mode, receipt, err)
 		}
 	}
@@ -218,6 +218,9 @@ func TestPurposeFingerprintSurvivesIdenticalReloadAndRejectsChangedMember(t *tes
 		t.Fatal(err)
 	}
 	third := purposeGroupFingerprints(raw, changed)
+	if third["a"] == "" || third["a"] == first["a"] || third["b"] != first["b"] {
+		t.Fatal("node identity not scoped to its own declaration")
+	}
 	if third["static"] == "" || third["static"] == first["static"] {
 		t.Fatal("changed endpoint reused old fingerprint")
 	}
@@ -249,4 +252,23 @@ func TestPurposePackDomainsAreDisjoint(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestIndependentServiceNode(t *testing.T) {
+	_, cfg, fps := parsedPurposeFixture(t)
+	rules, err := buildPurposeOverlay(cfg, PurposeRoutePolicy{Routes: []PurposeRoute{
+		{Purpose: "google", Group: "b", Fingerprint: fps["b"]},
+	}}, fps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range rules {
+		if matched, target := rule.Match(&C.Metadata{Host: "www.google.com"}, C.RuleMatchHelper{}); matched {
+			if target != "b" {
+				t.Fatalf("service reached %s, not b", target)
+			}
+			return
+		}
+	}
+	t.Fatal("missing service rule")
 }

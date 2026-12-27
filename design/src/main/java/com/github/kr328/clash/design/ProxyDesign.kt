@@ -35,7 +35,9 @@ import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.RouteScope
 import com.github.kr328.clash.design.model.RouteGrid
 import com.github.kr328.clash.design.model.RouteListHint
+import com.github.kr328.clash.design.model.RouteRegionFilter
 import com.github.kr328.clash.design.model.RouteRegionPreset
+import com.github.kr328.clash.design.model.RouteNodePresentation
 import com.github.kr328.clash.design.model.RouteTestContext
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
 import com.github.kr328.clash.design.model.LocalPurposeKind
@@ -55,6 +57,7 @@ class ProxyDesign(
     private var overrideMode: TunnelState.Mode?,
     private var effectiveMode: TunnelState.Mode,
     private val groupNames: List<String>,
+    private val manualGroups: Set<String>,
     private val uiStore: UiStore,
 ) : Design<ProxyDesign.Request>(context) {
     sealed class Request {
@@ -87,7 +90,7 @@ class ProxyDesign(
     private val refreshSearch = Runnable { requests.trySend(Request.Filter) }
     private val regionChipViews = mutableListOf<Pair<String, TextView>>()
     private var lastDisplayedRegion: String? = null
-    private var showSubscriptionHints = false
+    private var availableRegionPatterns: Set<String>? = null
     private var pendingLocate: Pair<Int, Long>? = null
     private var localPurposeSheet: LocalPurposeRouteSheet? = null
     private val nodeShare = NodeShareInteraction()
@@ -213,6 +216,20 @@ class ProxyDesign(
             display.direct
         })
         fallbackCounts[position] = fallbackCount
+        if (position == visibleGroup) {
+            val names = proxies.filter { !it.isGroup && !RouteNodePresentation.isSubscriptionHint(it.name, false) }
+                .map { it.name }
+            val available = RouteRegionPreset.availablePatterns(names)
+            if (availableRegionPatterns != available) {
+                availableRegionPatterns = available
+                if (uiStore.proxyRegionFilter.isNotEmpty() &&
+                    !names.any(RouteRegionFilter(uiStore.proxyRegionFilter)::matches)) {
+                    uiStore.proxyRegionFilter = ""
+                    lastDisplayedRegion = null
+                }
+                buildRegionChips()
+            }
+        }
         filterGroup(position)
     }
 
@@ -222,7 +239,8 @@ class ProxyDesign(
         adapter.invalidateGroup(position)
         if (position == visibleGroup) {
             pendingLocate = null
-            binding.subscriptionHintsToggle.visibility = View.GONE
+            availableRegionPatterns = null
+            updateRegionChipStyles()
         }
         retryingLoads[position] = false
         failedLoads[position] = false
@@ -255,7 +273,7 @@ class ProxyDesign(
         val query = searchQuery
         val pattern = uiStore.proxyRegionFilter
         val epoch = visibleEpoch
-        val result = adapter.filter(position, pattern, query, showSubscriptionHints) {
+        adapter.filter(position, pattern, query, false) {
             if (pendingLocate == (position to epoch) && visibleGroup == position && visibleEpoch == epoch && canBrowseGroup(position)) {
                 pendingLocate = null
                 if (!adapter.scrollToSelected(position)) {
@@ -264,16 +282,6 @@ class ProxyDesign(
             }
         } ?: return
         if (position == visibleGroup && epoch == visibleEpoch) {
-            binding.subscriptionHintsToggle.visibility = if (result.collapsible && scope.allows(groupNames.getOrNull(position)))
-                View.VISIBLE else View.GONE
-            binding.subscriptionHintsToggle.text = context.getString(
-                if (showSubscriptionHints) R.string.route_hide_subscription_hints else R.string.route_show_subscription_hints,
-                result.hintCount
-            )
-            binding.subscriptionHintsToggle.isSelected = showSubscriptionHints
-            androidx.core.view.ViewCompat.setStateDescription(binding.subscriptionHintsToggle, context.getString(
-                if (showSubscriptionHints) R.string.home_mode_selected else R.string.home_mode_not_selected
-            ))
             updateListHint(position)
         }
     }
@@ -303,11 +311,6 @@ class ProxyDesign(
         binding.routeModeRule.setOnClickListener { requestMode(TunnelState.Mode.Rule) }
         binding.routeModeGlobal.setOnClickListener { requestMode(TunnelState.Mode.Global) }
         binding.localPurposeSettings.setOnClickListener { openLocalPurposeRoutes() }
-        binding.subscriptionHintsToggle.setOnClickListener {
-            showSubscriptionHints = !showSubscriptionHints
-            requests.trySend(Request.Filter)
-        }
-
         binding.chooseRoutePurpose.setOnClickListener {
             if (effectiveMode == TunnelState.Mode.Rule) requests.trySend(Request.ChoosePurpose)
         }
@@ -384,7 +387,8 @@ class ProxyDesign(
             binding.elevationView.visibility = View.GONE
             binding.pagesView.visibility = View.GONE
         } else {
-            val initialPosition = scope.initialPage(groupNames, uiStore.proxyLastGroup)
+            val initialPosition = if (effectiveMode == TunnelState.Mode.Rule)
+                initialRulePage() else scope.initialPage(groupNames, uiStore.proxyLastGroup)
             binding.pagesView.apply {
                 adapter = ProxyPageAdapter(
                     surface,
@@ -418,14 +422,14 @@ class ProxyDesign(
                     if (position != previousPage) {
                         visibleEpoch++
                         pendingLocate = null
-                        showSubscriptionHints = false
-                        binding.subscriptionHintsToggle.visibility = View.GONE
+                        availableRegionPatterns = null
+                        updateRegionChipStyles()
                         dismissNodeShare()
                         val old = previousPage
                         previousPage = position
                         invalidateGroup(old)
                     }
-                    if (effectiveMode == TunnelState.Mode.Rule) uiStore.proxyLastGroup = groupNames[position]
+                    if (effectiveMode == TunnelState.Mode.Rule && groupNames[position] in manualGroups) uiStore.proxyLastGroup = groupNames[position]
                     updateRegionVisibility()
                     renderGroupButton()
                     requests.trySend(Request.Visit(position))
@@ -458,9 +462,12 @@ class ProxyDesign(
         val padV = (5f * density).toInt()
         val marginEnd = (6f * density).toInt()
 
-        for (preset in ProxyMenu.REGION_PRESETS) {
+        val presets = ProxyMenu.REGION_PRESETS.map { it.pattern to context.getString(it.labelResId) }
+        val extra = availableRegionPatterns.orEmpty().filter { pattern -> presets.none { it.first == pattern } }
+            .mapNotNull { flag -> RouteRegionPreset.flagCountry(flag)?.let { flag to it } }
+        for ((pattern, label) in presets + extra) {
             val chip = TextView(context).apply {
-                text = context.getString(preset.labelResId)
+                text = label
                 contentDescription = context.getString(R.string.route_region_filter_option, text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setPadding(padH, padV, padH, padV)
@@ -475,14 +482,14 @@ class ProxyDesign(
                     this.marginEnd = marginEnd
                 }
                 setOnClickListener {
-                    if (uiStore.proxyRegionFilter == preset.pattern) return@setOnClickListener
+                    if (uiStore.proxyRegionFilter == pattern) return@setOnClickListener
                     binding.searchInput.removeCallbacks(refreshSearch)
-                    uiStore.proxyRegionFilter = preset.pattern
+                    uiStore.proxyRegionFilter = pattern
                     updateRegionChipStyles()
                     requests.trySend(Request.Filter)
                 }
             }
-            regionChipViews.add(preset.pattern to chip)
+            regionChipViews.add(pattern to chip)
             container.addView(chip)
         }
 
@@ -510,6 +517,7 @@ class ProxyDesign(
         updateRegionVisibility()
         val activePattern = uiStore.proxyRegionFilter
         for ((pattern, chip) in regionChipViews) {
+            chip.visibility = if (pattern in (availableRegionPatterns ?: emptySet())) View.VISIBLE else View.GONE
             val selected = pattern == activePattern
             chip.isSelected = selected
             chip.background = routeChipBackground(selected, neutralFill = true)
@@ -526,7 +534,8 @@ class ProxyDesign(
     }
 
     private fun updateRegionVisibility() {
-        val show = scope.allows(groupNames.getOrNull(visibleGroup))
+        val show = scope.allows(groupNames.getOrNull(visibleGroup)) &&
+            availableRegionPatterns?.any { it.isNotEmpty() } == true
         binding.regionFilterScroll.visibility = if (show) View.VISIBLE else View.GONE
         if (!show) lastDisplayedRegion = null
         else revealSelectedRegion()
@@ -649,14 +658,22 @@ class ProxyDesign(
 
     private fun renderGroupButton() {
         val group = groupNames.getOrNull(visibleGroup) ?: return
-        binding.chooseRoutePurpose.text = context.getString(R.string.route_group_button, group)
+        binding.chooseRoutePurpose.text = group
+        binding.chooseRoutePurpose.visibility = if (effectiveMode == TunnelState.Mode.Rule &&
+            RouteScope.Rule.ruleNavigationChoices(groupNames, manualGroups, visibleGroup).size > 1) View.VISIBLE else View.GONE
         binding.chooseRoutePurpose.contentDescription = context.getString(R.string.route_group_button_description, group)
     }
 
+    private fun initialRulePage(): Int =
+        RouteScope.Rule.preferredRulePage(groupNames, manualGroups, uiStore.proxyLastGroup)
+
     fun showPurposes(selectable: Set<String>) {
         if (effectiveMode != TunnelState.Mode.Rule) return
-        showRoutePurposePicker(context, groupNames, selectable, visibleGroup) { index ->
-            if (effectiveMode == TunnelState.Mode.Rule) binding.pagesView.setCurrentItem(index, false)
+        val choices = RouteScope.Rule.ruleNavigationChoices(groupNames, selectable, visibleGroup)
+        if (choices.size <= 1) return
+        showRoutePurposePicker(context, choices.map { groupNames[it] }, selectable, choices.indexOf(visibleGroup)) { index ->
+            val target = choices.getOrNull(index) ?: return@showRoutePurposePicker
+            if (effectiveMode == TunnelState.Mode.Rule) binding.pagesView.setCurrentItem(target, false)
         }
     }
 
@@ -670,7 +687,8 @@ class ProxyDesign(
         if (effectiveMode != confirmedEffective) dismissNodeShare()
         overrideMode = confirmedOverride
         effectiveMode = confirmedEffective
-        val target = scope.pageAfterTransition(previousScope, groupNames, visibleGroup, uiStore.proxyLastGroup)
+        val target = if (effectiveMode == TunnelState.Mode.Rule && previousScope != RouteScope.Rule)
+            initialRulePage() else scope.pageAfterTransition(previousScope, groupNames, visibleGroup, uiStore.proxyLastGroup)
         if (target >= 0 && target != visibleGroup) binding.pagesView.setCurrentItem(target, false)
         renderMode()
     }
@@ -728,7 +746,6 @@ class ProxyDesign(
         binding.pagesView.isUserInputEnabled = effectiveMode == TunnelState.Mode.Script
         val canBrowse = scope.initialPage(groupNames, uiStore.proxyLastGroup) >= 0
         binding.routeSelectionPanel.visibility = if (canBrowse && !global) View.VISIBLE else View.GONE
-        if (!canBrowse) binding.subscriptionHintsToggle.visibility = View.GONE
         binding.pagesView.visibility = if (canBrowse) View.VISIBLE else View.GONE
         binding.searchView.visibility = if (canBrowse) View.VISIBLE else View.GONE
         binding.urlTestLayout.visibility = if (canBrowse) View.VISIBLE else View.GONE

@@ -36,7 +36,7 @@ class MainApplication : Application() {
         SyncLog.init(this)
 
         val processName = currentProcessName
-        DiagnosticJournal.init(filesDir, processName != packageName)
+        DiagnosticJournal.init(filesDir, processName != packageName, BuildConfig.VERSION_CODE)
         DiagnosticJournal.record(DiagnosticJournal.Source.APP, DiagnosticJournal.Event.PROCESS_STARTED,
             detail = if (processName == packageName) 0 else 1)
 

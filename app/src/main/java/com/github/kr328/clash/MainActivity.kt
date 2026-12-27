@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import com.github.kr328.clash.common.log.DiagnosticJournal
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
@@ -339,50 +340,57 @@ class MainActivity : BaseActivity<MainDesign>() {
     private fun MainDesign.scheduleUpdateCheck(allowAutoConnect: Boolean) {
         if (updateCheckJob?.isActive == true) return
         updateCheckJob = launch {
-            if (allowAutoConnect) delay(1000)
-            if (!activityStarted || isFinishing || isDestroyed) return@launch
-            if (allowAutoConnect && !userConnectionAction && !clashRunning && connectionTimeout?.isActive != true) {
-                val imported = try {
-                    withTimeoutOrNull(5000L) { withProfile { hasActiveImportedProfile() } } == true
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) { false }
-                if (imported && activityStarted && !userConnectionAction && !clashRunning &&
-                    connectionTimeout?.isActive != true && UpdateChecker.claimStartupConnection(this@MainActivity)) {
-                    val reply = CompletableDeferred<Boolean>()
-                    updateConnect.send(reply)
-                    // Android's consent screen is an explicit system-owned operation.
-                    // No update prompt is drawn on top of it.
-                    reply.await()
+            try {
+                if (allowAutoConnect) delay(1000)
+                if (!activityStarted || isFinishing || isDestroyed) return@launch
+                if (allowAutoConnect && !userConnectionAction && !clashRunning && connectionTimeout?.isActive != true) {
+                    val imported = try {
+                        withTimeoutOrNull(5000L) { withProfile { hasActiveImportedProfile() } } == true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) { false }
+                    if (imported && activityStarted && !userConnectionAction && !clashRunning &&
+                        connectionTimeout?.isActive != true && UpdateChecker.claimStartupConnection(this@MainActivity)) {
+                        val reply = CompletableDeferred<Boolean>()
+                        updateConnect.send(reply)
+                        // Android's consent screen is an explicit system-owned operation.
+                        // No update prompt is drawn on top of it.
+                        reply.await()
+                    }
                 }
-            }
-            // Never check the update first and block the VPN on that result. Allow
-            // the normal service start and profile load to settle, with a bounded wait.
-            var ready = withTimeoutOrNull(CONNECTION_STATUS_TIMEOUT_MS) {
-                while (activityStarted && !isFinishing && !isDestroyed) {
-                    if (vpnReadyForUpdate()) return@withTimeoutOrNull true
-                    if (!clashRunning && connectionTimeout?.isActive != true) break
-                    delay(500)
+                // Never check the update first and block the VPN on that result. Allow
+                // the normal service start and profile load to settle, with a bounded wait.
+                var ready = withTimeoutOrNull(CONNECTION_STATUS_TIMEOUT_MS) {
+                    while (activityStarted && !isFinishing && !isDestroyed) {
+                        if (vpnReadyForUpdate()) return@withTimeoutOrNull true
+                        if (!clashRunning && connectionTimeout?.isActive != true) break
+                        delay(500)
+                    }
+                    false
+                } == true
+                if (!activityStarted || isFinishing || isDestroyed) return@launch
+                // A failed offline metadata lookup must not poison the subsequent
+                // lookup after the VPN actually comes up.
+                var release = UpdateChecker.checkForUpdate(this@MainActivity, manual = ready && !checkedWithVpn)
+                if (!ready && activityStarted && vpnReadyForUpdate()) {
+                    // Connection may finish during the first (offline) lookup.
+                    ready = true
+                    release = UpdateChecker.checkForUpdate(this@MainActivity, manual = true)
                 }
-                false
-            } == true
-            if (!activityStarted || isFinishing || isDestroyed) return@launch
-            // A failed offline metadata lookup must not poison the subsequent
-            // lookup after the VPN actually comes up.
-            var release = UpdateChecker.checkForUpdate(this@MainActivity, manual = ready && !checkedWithVpn)
-            if (!ready && activityStarted && vpnReadyForUpdate()) {
-                // Connection may finish during the first (offline) lookup.
-                ready = true
-                release = UpdateChecker.checkForUpdate(this@MainActivity, manual = true)
-            }
-            checkedWithVpn = ready
-            if (release != null && activityStarted && !isFinishing && !isDestroyed && UpdateChecker.requiresUpdate(release)) {
-                UpdateChecker.showUpdateDialog(this@MainActivity, BuildConfig.VERSION_NAME, release,
-                    connectionReady = ready && vpnReadyForUpdate(),
-                    onExit = {
-                        if (autoStartedForUpdate && clashRunning) stopClashService()
-                        finishAffinity()
-                    })
+                checkedWithVpn = ready
+                if (release != null && activityStarted && !isFinishing && !isDestroyed && UpdateChecker.requiresUpdate(release)) {
+                    UpdateChecker.showUpdateDialog(this@MainActivity, BuildConfig.VERSION_NAME, release,
+                        connectionReady = ready && vpnReadyForUpdate(),
+                        onExit = {
+                            if (autoStartedForUpdate && clashRunning) stopClashService()
+                            finishAffinity()
+                        })
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // Update metadata, VPN startup and transient UI failures must not cancel the activity's MainScope.
+                DiagnosticJournal.recordUpdateException(error)
             }
         }
     }

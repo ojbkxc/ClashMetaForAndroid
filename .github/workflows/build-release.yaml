@@ -259,6 +259,8 @@ jobs:
           Android ARM64 · `com.lxseek.alpha` · 200025
 
           - 一键导出目前保留的应用事件、全部核心历史文件和订阅同步日志，独立于页面筛选。
+          - 崩溃和更新异常保存异常类型与脱敏调用堆栈，更新弹窗进行窗口和生命周期保护。
+          - 代理地区自动按现有节点显示，单手选组不再重复显示分组，更多菜单收起高级选项；分流可选真实静态节点。
           - 首页规则模式副标题简化为“分流”。
           - 精简首页、节点和设置页，小屏大字号下更易阅读。
           - 首页流量仅显示上下箭头和数值，账户和余额不添加冗余标签；订阅列表不再显示使用中文字。
@@ -316,3 +318,31 @@ jobs:
           trap - ERR
 
           gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --argjson id "$id" 'add | length == 1 and .[0].id == $id and .[0].tag_name == "v2.0.3"'
+          # Owner requested retiring the previous version tags, not deleting source history.
+          # All four commits must remain reachable from main and tag IDs must be unchanged.
+          while read -r obsolete expected; do
+            [[ -n "$obsolete" && -n "$expected" && "$obsolete" != "$TAG" ]]
+            ref="refs/tags/$obsolete"
+            actual=$(git ls-remote origin "$ref" | awk '{print $1}')
+            [[ -n "$actual" ]] || continue
+            [[ "$actual" == "$expected" ]]
+            git merge-base --is-ancestor "$expected" "$target"
+          done <<'OLD_TAGS'
+          Prerelease-alpha-v2.0.1 12cdd7275c61043e823a829b5658bbb7e9af6c75
+          Prerelease-alpha-v2.0.2 d8780cda00b97ba330d499c8486fff533f21f469
+          v2.0.1 5bdae7c4e57be2e5890dbef6fc432b475d2b04a9
+          v2.0.2 646f69886672598dac889eb4e8cf6285c55b8522
+          OLD_TAGS
+          while read -r obsolete expected; do
+            ref="refs/tags/$obsolete"
+            actual=$(git ls-remote origin "$ref" | awk '{print $1}')
+            [[ -n "$actual" ]] || continue
+            [[ "$actual" == "$expected" ]]
+            git push --force-with-lease="$ref:$expected" origin ":$ref"
+          done <<'OLD_TAGS'
+          Prerelease-alpha-v2.0.1 12cdd7275c61043e823a829b5658bbb7e9af6c75
+          Prerelease-alpha-v2.0.2 d8780cda00b97ba330d499c8486fff533f21f469
+          v2.0.1 5bdae7c4e57be2e5890dbef6fc432b475d2b04a9
+          v2.0.2 646f69886672598dac889eb4e8cf6285c55b8522
+          OLD_TAGS
+          git ls-remote --tags origin

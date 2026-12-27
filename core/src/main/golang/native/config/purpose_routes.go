@@ -210,6 +210,17 @@ func purposeGroupFingerprints(raw *config.RawConfig, cfg *config.Config) map[str
 			rawMembers[name] = mapping
 		}
 	}
+	for name, declaration := range rawMembers {
+		if !purposeLeaf(cfg, name) || declaration["dialer-proxy"] != nil {
+			continue
+		}
+		content, err := json.Marshal(declaration)
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(append([]byte("purpose-node-v1:"), content...))
+		result[name] = hex.EncodeToString(sum[:])
+	}
 	for name, declaration := range rawGroups {
 		if !eligiblePurposeGroup(cfg, name) {
 			continue
@@ -249,6 +260,18 @@ func purposeGroupFingerprints(raw *config.RawConfig, cfg *config.Config) map[str
 	return result
 }
 
+// Leaf selections do not change the shared selector used by other services.
+func purposeLeaf(cfg *config.Config, name string) bool {
+	if cfg == nil || cfg.Proxies[name] == nil || cfg.Proxies[name].Name() != name {
+		return false
+	}
+	switch cfg.Proxies[name].Type() {
+	case C.Shadowsocks, C.Vmess, C.Vless, C.Trojan, C.Hysteria2, C.AnyTLS:
+		return true
+	}
+	return false
+}
+
 func availablePurposeGroups(fingerprints map[string]string) []string {
 	names := make([]string, 0, len(fingerprints))
 	for name := range fingerprints {
@@ -274,7 +297,7 @@ func buildPurposeOverlay(cfg *config.Config, policy PurposeRoutePolicy, fingerpr
 		if _, exists := targets[route.Purpose]; exists || len(purposeDomains[route.Purpose]) == 0 {
 			return nil, errPurposeInvalid
 		}
-		if !eligiblePurposeGroup(cfg, route.Group) || !fingerprintPattern.MatchString(route.Fingerprint) ||
+		if (!eligiblePurposeGroup(cfg, route.Group) && !purposeLeaf(cfg, route.Group)) || !fingerprintPattern.MatchString(route.Fingerprint) ||
 			fingerprints[route.Group] != route.Fingerprint {
 			return nil, errPurposeReselect
 		}
@@ -327,7 +350,7 @@ func purposeOverlayInstalled(cfg *config.Config, policy PurposeRoutePolicy) bool
 	}
 	proxies := MT.Proxies()
 	for _, route := range policy.Routes {
-		if proxies[route.Group] != cfg.Proxies[route.Group] || !eligiblePurposeGroup(cfg, route.Group) {
+		if proxies[route.Group] != cfg.Proxies[route.Group] || (!eligiblePurposeGroup(cfg, route.Group) && !purposeLeaf(cfg, route.Group)) {
 			return false
 		}
 	}

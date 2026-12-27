@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="local_purpose_entry">分流設定</string>
-    <string name="local_purpose_title">本地用途分流</string>
-    <string name="local_purpose_explanation">僅在規則模式下使用。在訂閱預設 MATCH 前補充有限的已知官方服務網域，現有訂閱規則優先；未列網域、共用 CDN 仍跟隨訂閱。僅可選擇已驗證的手選群組，不涵蓋全部服務或 UDP 流量。</string>
+    <string name="local_purpose_title">依服務分流</string>
+    <string name="local_purpose_explanation">為服務選擇節點。僅在規則模式生效，訂閱既有規則優先。</string>
     <string name="local_purpose_follow">跟隨訂閱</string>
-    <string name="local_purpose_configured">已設定群組：%1$s</string>
-    <string name="local_purpose_target_invalid">已設定群組無法使用：%1$s</string>
+    <string name="local_purpose_configured">%1$s</string>
+    <string name="local_purpose_target_invalid">無法使用：%1$s</string>
     <string name="local_purpose_refresh">重新整理狀態</string>
-    <string name="local_purpose_confirm_title">確認用途設定</string>
-    <string name="local_purpose_confirm">儲存 %1$s → %2$s？只修改此用途，原訂閱規則仍優先。選擇跟隨訂閱可撤銷本地補充規則。</string>
+    <string name="local_purpose_confirm_title">儲存路線</string>
+    <string name="local_purpose_confirm">%1$s 使用「%2$s」？</string>
     <string name="local_purpose_saving">正在儲存並驗證…</string>
     <string name="local_purpose_status_unavailable">暫無活動設定或核心回執。</string>
     <string name="local_purpose_status_pending">已儲存，等待核心驗證。</string>

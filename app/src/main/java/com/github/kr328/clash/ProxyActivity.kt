@@ -9,6 +9,7 @@ import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.constants.Permissions
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.ProxyDesign
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.VisibleRouteLoad
@@ -75,16 +76,19 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
 
     override suspend fun main() {
         // No page is usable until its group identity and effective scope are known.
+        data class ScopeSnapshot(val names: List<String>, val overrideMode: TunnelState.Mode?,
+            val effectiveMode: TunnelState.Mode, val manualGroups: Set<String>)
         suspend fun readScope() = withClash {
-            Triple(queryProxyGroupNames(uiStore.proxyExcludeNotSelectable),
-                queryOverride(Clash.OverrideSlot.Session).mode, queryTunnelState().mode)
+            val manual = queryProxyGroupNames(true)
+            ScopeSnapshot(if (uiStore.proxyExcludeNotSelectable) manual else queryProxyGroupNames(false),
+                queryOverride(Clash.OverrideSlot.Session).mode, queryTunnelState().mode, manual.toSet())
         }
         fun closeUnreadablePage() {
             android.widget.Toast.makeText(this, DesignR.string.route_load_failed,
                 android.widget.Toast.LENGTH_LONG).show()
             finish()
         }
-        val (names, mode, effectiveMode) = try {
+        val (names, mode, effectiveMode, manualGroups) = try {
             readScope()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -112,6 +116,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
             mode,
             effectiveMode,
             names,
+            manualGroups,
             uiStore
         )
 
@@ -304,7 +309,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             // Broadcast observers detach in onStop; the profile/mode may have changed
                             // while this page was in the background, even if group names are identical.
                             invalidateLoads()
-                            val (newNames, confirmed, actual) = try {
+                            val (newNames, confirmed, actual, newManualGroups) = try {
                                 readScope()
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -313,7 +318,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 return@onReceive
                             }
 
-                            if (newNames != names) {
+                            if (newNames != names || newManualGroups != manualGroups) {
                                 startActivity(ProxyActivity::class.intent)
 
                                 finish()

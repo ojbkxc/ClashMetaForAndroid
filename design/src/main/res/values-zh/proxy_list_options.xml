@@ -1,0 +1,8 @@
+<resources>
+    <string name="proxy_more_columns_value">%1$d 列</string>
+    <string name="proxy_more_delay">延迟说明</string>
+    <string name="proxy_more_check">检测线路</string>
+    <string name="proxy_more_manual_only">只显示可手选的分组</string>
+    <string name="proxy_more_open">已展开</string>
+    <string name="proxy_more_closed">已收起</string>
+</resources>

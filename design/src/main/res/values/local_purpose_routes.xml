@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="local_purpose_entry">Routing rules</string>
-    <string name="local_purpose_title">Local purpose rules</string>
-    <string name="local_purpose_explanation">Rule mode only. Supplements a limited set of known official service domains immediately before the subscription default MATCH. Existing subscription rules win; unlisted domains and shared CDNs still follow the subscription. Only verified manual groups are offered; not all service or UDP traffic is covered.</string>
+    <string name="local_purpose_title">Service routes</string>
+    <string name="local_purpose_explanation">Choose a route per service. Existing subscription rules take priority in Rule mode.</string>
     <string name="local_purpose_follow">Follow subscription</string>
-    <string name="local_purpose_configured">Configured group: %1$s</string>
-    <string name="local_purpose_target_invalid">Configured group unavailable: %1$s</string>
+    <string name="local_purpose_configured">%1$s</string>
+    <string name="local_purpose_target_invalid">Unavailable: %1$s</string>
     <string name="local_purpose_refresh">Refresh status</string>
-    <string name="local_purpose_confirm_title">Confirm purpose rule</string>
-    <string name="local_purpose_confirm">Save %1$s → %2$s? Only this purpose changes. Existing subscription rules remain first; choosing Follow subscription removes this local supplement.</string>
+    <string name="local_purpose_confirm_title">Save route</string>
+    <string name="local_purpose_confirm">Use %2$s for %1$s?</string>
     <string name="local_purpose_saving">Saving and verifying…</string>
     <string name="local_purpose_status_unavailable">No active profile or core receipt.</string>
     <string name="local_purpose_status_pending">Saved; waiting for core verification.</string>

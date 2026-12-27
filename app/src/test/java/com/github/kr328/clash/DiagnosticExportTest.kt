@@ -7,6 +7,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DiagnosticExportTest {
+    @Test fun crashExportContainsTypeFramesAndCauseButNotSecretMessages() {
+        val root = Files.createTempDirectory("diag-crash").toFile()
+        try {
+            D.init(root, false, 200025)
+            val error = IllegalArgumentException("secret-account-data", IllegalStateException("another-secret"))
+            error.stackTrace = arrayOf(StackTraceElement("com.example.Crash", "connect", "secret-path", 42))
+            D.recordCrash(error)
+            val detail = D.crashDetails().single()
+            assertEquals(200025, detail.versionCode)
+            assertTrue(detail.summary.contains("Exception: java.lang.IllegalArgumentException"))
+            assertTrue(detail.summary.contains("Caused by: java.lang.IllegalStateException"))
+            assertTrue(detail.summary.contains("com.example.Crash.connect:42"))
+            assertFalse(detail.summary.contains("secret"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun exportReadsPastTimelineLimitAcrossRetainedJournalSegments() {
         val root = Files.createTempDirectory("diag-export").toFile()
         try {

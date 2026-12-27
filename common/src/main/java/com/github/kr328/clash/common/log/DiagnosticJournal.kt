@@ -44,12 +44,16 @@ object DiagnosticJournal {
         { _, _ -> drops.incrementAndGet() })
     @Volatile private var directory: File? = null
     @Volatile private var process = "app"
-    fun init(filesDir: File, background: Boolean) {
+    @Volatile private var buildCode: Int? = null
+    fun init(filesDir: File, background: Boolean, versionCode: Int? = null) {
         directory = filesDir.resolve("app-diagnostics")
         process = if (background) "service" else "app"
+        buildCode = versionCode
     }
+    data class CrashDetail(val time: Long, val process: String, val versionCode: Int?, val summary: String, val source: Source = Source.CRASH)
+
     /** Crash reporting is best effort and never intercepts Android's normal crash path.
-     * Each process owns one fixed tiny crash marker; no stack, throwable message or user data. */
+     * The structured marker and a bounded class/frame-only stack are written separately. */
     fun recordCrash(error: Throwable) {
         runCatching {
             val dir = directory ?: return
@@ -66,6 +70,27 @@ object DiagnosticJournal {
             val temporary = dir.resolve("$process.crash.tmp")
             temporary.writeText(entry.line() + "\n", StandardCharsets.UTF_8)
             if (!temporary.renameTo(dir.resolve("$process.crash"))) temporary.delete()
+            // Avoid journaling free-form exception messages, local paths, or arbitrary thread names.
+            // Use a separate atomic replacement so the marker survives even if stack capture fails.
+            writeExceptionDetail(dir, "crash", entry.time, error)
+        }
+    }
+
+    private fun writeExceptionDetail(dir: File, kind: String, time: Long, error: Throwable) {
+        val detail = File.createTempFile("$process.$kind-", ".tmp", dir)
+        try {
+            detail.writeText("$time|${buildCode ?: -1}\n" + CrashSummary.format(error), StandardCharsets.UTF_8)
+            detail.renameTo(dir.resolve("$process.$kind-detail"))
+        } finally { detail.delete() }
+    }
+
+    /** Retain one nonfatal update exception per process without replacing the crash record. */
+    fun recordUpdateException(error: Throwable) {
+        record(Source.UPDATE, Event.UPDATE_FAILED, Level.WARNING)
+        runCatching {
+            val dir = directory ?: return
+            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return
+            writeExceptionDetail(dir, "update", System.currentTimeMillis(), error)
         }
     }
 
@@ -103,7 +128,34 @@ object DiagnosticJournal {
         file.appendBytes(bytes)
     }
     /** Cheap metadata only; read/parse records on a change. */
-    fun stamp(): List<Pair<Long, Long>> = directory?.let { files(it).map { f -> f.lastModified() to f.length() } }.orEmpty()
+    fun stamp(): List<Pair<Long, Long>> = directory?.let { dir ->
+        (files(dir) + listOf("app", "service").flatMap { owner ->
+            listOf("crash", "update").map { dir.resolve("$owner.$it-detail") }
+        })
+            .map { f -> f.lastModified() to f.length() }
+    }.orEmpty()
+
+    /** Read only our fixed private crash records, no system logcat. */
+    fun crashDetails(): List<CrashDetail> = exceptionDetails().filter { it.source == Source.CRASH }
+
+    fun exceptionDetails(): List<CrashDetail> = directory?.let { dir ->
+        listOf("app", "service").flatMap { owner -> listOf("crash" to Source.CRASH, "update" to Source.UPDATE).map { (kind, source) -> Triple(owner, kind, source) } }
+            .mapNotNull { (owner, kind, source) ->
+            runCatching {
+                val file = dir.resolve("$owner.$kind-detail")
+                if (!file.isFile || file.length() !in 1..(64 * 1024L)) return@runCatching null
+                val text = file.readText(Charsets.UTF_8)
+                val header = text.substringBefore('\n').split('|', limit = 2)
+                if (header.size != 2) return@runCatching null
+                val time = header[0].toLongOrNull()?.takeIf { it >= 0 } ?: return@runCatching null
+                val code = header[1].toIntOrNull()?.takeIf { it >= 0 }
+                val summary = text.substringAfter('\n', "").lineSequence().filter { line ->
+                    line.startsWith("Exception: ") || line.startsWith("Caused by: ") || line.startsWith("  at ")
+                }.take(100).joinToString("\n") { LogPrivacy.redact(it) }
+                if (summary.isBlank()) null else CrashDetail(time, owner, code, summary, source)
+            }.getOrNull()
+        }.sortedBy { it.time }
+    }.orEmpty()
     fun snapshot(): List<Entry> = snapshotOrNull().orEmpty()
 
     fun snapshotOrNull(): List<Entry>? = readRetainedOrNull()?.takeLast(4096)

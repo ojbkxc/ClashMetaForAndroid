@@ -1,0 +1,8 @@
+<resources>
+    <string name="proxy_more_columns_value">%1$d columns</string>
+    <string name="proxy_more_delay">About latency</string>
+    <string name="proxy_more_check">Check connection</string>
+    <string name="proxy_more_manual_only">Show manual groups only</string>
+    <string name="proxy_more_open">Expanded</string>
+    <string name="proxy_more_closed">Collapsed</string>
+</resources>

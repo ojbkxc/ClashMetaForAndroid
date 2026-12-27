@@ -24,9 +24,13 @@ class AppCrashedActivity : BaseActivity<AppCrashedDesign>() {
         Log.i("App version: versionName = ${packageInfo.versionName} versionCode = ${packageInfo.versionCodeCompat}")
 
         val logs = withContext(Dispatchers.IO) {
-            D.snapshot().takeLast(100).joinToString("\n") { entry ->
+            val details = D.crashDetails().joinToString("\n") { detail ->
+                "[CRASH] ${java.util.Date(detail.time)} ${detail.process} build=${detail.versionCode ?: "?"}\n${detail.summary}"
+            }
+            val events = D.snapshot().takeLast(100).joinToString("\n") { entry ->
                 "${java.util.Date(entry.time)} ${entry.level} ${DiagnosticEventText.describe(entry)}"
             }
+            listOf(details, events).filter { it.isNotBlank() }.joinToString("\n\n")
         }
 
         design.setAppLogs(logs)

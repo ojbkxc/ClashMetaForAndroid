@@ -167,6 +167,20 @@ internal object UpdateChecker {
         }
     }
 
+    /** The activity can leave its visible window between an update check and the dialog show.
+     * A rejected window must not crash the app or clear the mandatory-update state. */
+    private fun showWhileVisible(activity: AppCompatActivity,
+        builder: MaterialAlertDialogBuilder): androidx.appcompat.app.AlertDialog? {
+        if (activity.isFinishing || activity.isDestroyed ||
+            !activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return null
+        return try {
+            builder.show()
+        } catch (error: android.view.WindowManager.BadTokenException) {
+            D.recordUpdateException(error)
+            null
+        }
+    }
+
     fun showUpdateDialog(
         context: AppCompatActivity, currentVersion: String, release: ReleasePolicy.Release,
         connectionReady: Boolean = true,
@@ -194,7 +208,7 @@ internal object UpdateChecker {
             .setMessage(message)
 
         if (!needUpdate) {
-            builder.setPositiveButton(DesignR.string.btn_ok, null).show()
+            showWhileVisible(context, builder.setPositiveButton(DesignR.string.btn_ok, null))
             return
         }
 
@@ -202,13 +216,13 @@ internal object UpdateChecker {
         // Only one mandatory dialog may be active in the process at a time.
         if (activePrompt?.get()?.isShowing == true) return
         // Keep the prompt underneath the installer, including after cancellation or failure.
-        val dialog = builder.setCancelable(false)
+        val dialog = showWhileVisible(context, builder.setCancelable(false)
             .setPositiveButton(DesignR.string.download_update, null)
             .setNegativeButton(if (connectionReady) DesignR.string.home_exit_update else DesignR.string.update_continue_current) { _, _ ->
-                if (connectionReady) onExit()
-                else gate = gate.deferAfterInstallerFailure(release)
-            }
-            .show()
+                if (connectionReady) {
+                    try { onExit() } catch (error: Exception) { D.recordUpdateException(error) }
+                } else gate = gate.deferAfterInstallerFailure(release)
+            }) ?: return
         activePrompt = java.lang.ref.WeakReference(dialog)
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
             downloadVerifyAndInstall(context, release) {
@@ -225,6 +239,12 @@ internal object UpdateChecker {
             if (!installLock.tryLock()) return@launch
             try {
                 installUpdate(activity, release, dismissGate)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                D.recordUpdateException(error)
+                // Preserve the update gate; recovery is only offered on a valid visible window.
+                runCatching { showRecovery(activity, release, DesignR.string.update_unavailable, dismissGate) }
             } finally {
                 installLock.unlock()
             }
@@ -236,11 +256,10 @@ internal object UpdateChecker {
     ) {
         val progressDialog = withContext(Dispatchers.Main) {
             if (activity.isFinishing || activity.isDestroyed) return@withContext null
-            MaterialAlertDialogBuilder(activity)
+            showWhileVisible(activity, MaterialAlertDialogBuilder(activity)
                 .setTitle(DesignR.string.check_update)
                 .setMessage(DesignR.string.update_downloading_verifying)
-                .setCancelable(false)
-                .show()
+                .setCancelable(false))
         } ?: return
 
         val verifyResult = withContext(Dispatchers.IO) {
@@ -326,12 +345,11 @@ internal object UpdateChecker {
     private fun showRecovery(
         activity: AppCompatActivity, release: ReleasePolicy.Release, message: Int, dismissGate: () -> Unit,
     ) {
-        MaterialAlertDialogBuilder(activity)
+        showWhileVisible(activity, MaterialAlertDialogBuilder(activity)
             .setTitle(DesignR.string.check_update)
             .setMessage(message)
             .setPositiveButton(DesignR.string.retry) { _, _ -> downloadVerifyAndInstall(activity, release, dismissGate) }
-            .setNegativeButton(DesignR.string.update_continue_current) { _, _ -> dismissGate() }
-            .show()
+            .setNegativeButton(DesignR.string.update_continue_current) { _, _ -> dismissGate() })
     }
 
     // Follow only HTTPS redirects to GitHub's release storage.

@@ -55,14 +55,7 @@ class ProxyMenu(
                 ViewCompat.setAccessibilityHeading(this, true)
             })
         }
-        fun group(title: Int): LinearLayout {
-            heading(title)
-            return LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                body.addView(this)
-            }
-        }
-        fun row(parent: LinearLayout, icon: Int, title: Int, summary: String? = null, enabled: Boolean = true, action: () -> Unit) {
+        fun row(parent: LinearLayout, icon: Int, title: Int, summary: String? = null, dismiss: Boolean = true, action: () -> Unit): LinearLayout {
             val fg = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
             val secondary = context.resolveThemedColor(R.attr.colorTextSecondary)
             val r = LinearLayout(context).apply {
@@ -75,9 +68,7 @@ class ProxyMenu(
                     setBackgroundResource(ripple.resourceId)
                 isFocusable = true
                 contentDescription = listOfNotNull(context.getString(title), summary).joinToString(", ")
-                setOnClickListener { dialog.dismiss(); action() }
-                isEnabled = enabled
-                if (!enabled) alpha = 0.5f
+                setOnClickListener { if (dismiss) dialog.dismiss(); action() }
             }
             fun image(res: Int, size: Int, tint: Int) {
                 r.addView(ImageView(context).apply {
@@ -99,6 +90,7 @@ class ProxyMenu(
             r.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
             image(R.drawable.ic_proxy_disclosure, 16, secondary)
             parent.addView(r)
+            return r
         }
         fun choice(parent: LinearLayout, icon: Int, title: Int, options: List<Int>, index: Int, apply: (Int) -> Unit) {
             row(parent, icon, title, options.getOrNull(index)?.let(context::getString)) {
@@ -108,41 +100,52 @@ class ProxyMenu(
             }
         }
         heading(R.string.proxy_more_title, main = true)
-        val nodes = group(R.string.proxy_more_nodes)
-        row(nodes, R.drawable.ic_outline_info, R.string.route_latency_help_title) {
-            val detail = listOfNotNull(context.getString(R.string.route_latency_help_body), testCoverage()).joinToString("\n\n")
-            AlertDialog.Builder(context).setTitle(R.string.route_latency_help_title)
-                .setMessage(detail).setPositiveButton(android.R.string.ok, null).show()
+        val list = body
+        selectedNode()?.takeIf { it.isNotBlank() }?.let { selected ->
+            row(list, R.drawable.ic_baseline_search, R.string.route_locate_current, selected, action = locateCurrent)
         }
-        val list = group(R.string.proxy_more_list)
-        val selected = selectedNode()
-        row(list, R.drawable.ic_baseline_search, R.string.route_locate_current, selected, selected != null, locateCurrent)
         val preferred = RouteGrid.preferred(uiStore.proxyLine)
         val next = if (preferred == 2) 3 else 2
-        val actual = actualColumns()
-        val columnHint = if (actual != preferred) context.getString(R.string.route_columns_compact)
-            else context.getString(R.string.route_columns_hint, actual, next)
-        row(list, R.drawable.ic_baseline_view_list, R.string.route_columns_title, columnHint) { changeColumns(next) }
+        row(list, R.drawable.ic_baseline_view_list, R.string.route_columns_title,
+            context.getString(R.string.proxy_more_columns_value, actualColumns())) { changeColumns(next) }
         val sorts = listOf(ProxySort.Default, ProxySort.Title, ProxySort.Delay)
         choice(list, R.drawable.ic_baseline_swap_vert, R.string.sort, listOf(R.string.default_, R.string.name, R.string.route_sort_node_latency),
             sorts.indexOf(uiStore.proxySort)) { uiStore.proxySort = sorts[it]; requests.trySend(ProxyDesign.Request.ReloadAll) }
-        val advanced = group(R.string.proxy_more_advanced)
-        row(advanced, R.drawable.ic_baseline_sync, R.string.route_follow_profile,
-            context.getString(if (canRestoreDefaultMode()) R.string.route_restore_default_note
-                else R.string.route_default_mode_active), canRestoreDefaultMode()) {
+        val advanced = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        lateinit var disclosure: LinearLayout
+        fun updateDisclosure() {
+            val expanded = advanced.visibility == View.VISIBLE
+            disclosure.getChildAt(disclosure.childCount - 1).rotation = if (expanded) 270f else 90f
+            ViewCompat.setStateDescription(disclosure, context.getString(
+                if (expanded) R.string.proxy_more_open else R.string.proxy_more_closed))
+        }
+        disclosure = row(body, R.drawable.ic_baseline_view_list, R.string.proxy_more_advanced, dismiss = false) {
+            advanced.visibility = if (advanced.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            updateDisclosure()
+        }
+        updateDisclosure()
+        body.addView(advanced)
+        row(advanced, R.drawable.ic_outline_info, R.string.proxy_more_delay) {
+            val detail = listOfNotNull(context.getString(R.string.route_latency_help_body), testCoverage()).joinToString("\n\n")
+            AlertDialog.Builder(context).setTitle(R.string.proxy_more_delay)
+                .setMessage(detail).setPositiveButton(android.R.string.ok, null).show()
+        }
+        if (canRestoreDefaultMode()) row(advanced, R.drawable.ic_baseline_sync, R.string.route_follow_profile) {
             AlertDialog.Builder(context).setTitle(R.string.route_follow_profile)
                 .setMessage(R.string.route_restore_default_note)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ -> restoreDefaultMode() }.show()
         }
-        choice(advanced, R.drawable.ic_baseline_hide, R.string.route_hide_auto_groups, listOf(R.string.disabled, R.string.enabled),
+        choice(advanced, R.drawable.ic_baseline_hide, R.string.proxy_more_manual_only, listOf(R.string.disabled, R.string.enabled),
             if (uiStore.proxyExcludeNotSelectable) 1 else 0) {
             uiStore.proxyExcludeNotSelectable = it == 1
             requests.trySend(ProxyDesign.Request.ReLaunch)
         }
-        row(advanced, R.drawable.ic_baseline_sync, R.string.route_url_health_label,
-            context.getString(R.string.proxy_more_health_note), canTest()) {
-            AlertDialog.Builder(context).setTitle(R.string.route_url_health_label)
+        if (canTest()) row(advanced, R.drawable.ic_baseline_sync, R.string.proxy_more_check) {
+            AlertDialog.Builder(context).setTitle(R.string.proxy_more_check)
                 .setMessage(R.string.route_url_health_confirm).setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ -> checkRouteHealth() }.show()
         }

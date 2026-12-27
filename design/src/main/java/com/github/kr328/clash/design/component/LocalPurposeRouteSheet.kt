@@ -258,7 +258,10 @@ internal class LocalPurposeRouteSheet(
 
     private fun choose(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind) {
         if (!isShowing || busy || current !== snapshot || !canChoose(snapshot, purpose)) return
-        val choices = listOf("") + if (!restoreOnly && snapshot.canEdit) snapshot.selectableGroups else emptyList()
+        val choices = listOf("") + if (!restoreOnly && snapshot.canEdit) snapshot.selectableGroups.filterNot {
+            it != snapshot.group(purpose) &&
+                com.github.kr328.clash.design.model.RouteNodePresentation.isSubscriptionHint(it, false)
+        } else emptyList()
         fun confirm(group: String) {
             if (!isShowing || busy || current !== snapshot || (restoreOnly && group.isNotEmpty()) ||
                 !snapshot.canChange(purpose, group)) return
