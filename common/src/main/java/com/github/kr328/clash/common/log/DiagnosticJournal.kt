@@ -20,7 +20,9 @@ object DiagnosticJournal {
         ROOT_REQUEST, ROOT_APPLY, ROOT_CLEANUP,
         UPDATE_CHECK, UPDATE_CHECK_RESULT, UPDATE_FAILED, UPDATE_INSTALL,
         CRASH_DETECTED, CAPTURE_STARTED, CAPTURE_STOPPED, CAPTURE_FAILED, QUEUE_OVERFLOW,
-        UPDATE_PRIMARY_HTTP, UPDATE_LIST_HTTP, UPDATE_BACKUP_HTTP
+        UPDATE_PRIMARY_HTTP, UPDATE_LIST_HTTP, UPDATE_BACKUP_HTTP,
+        UPDATE_CHECK_FAILED, UPDATE_DIALOG_FAILED, UPDATE_DIALOG_SHOWN,
+        UPDATE_DOWNLOAD_FAILED, UPDATE_VERIFY_FAILED, UPDATE_INSTALL_FAILED
     }
     data class Entry(val time: Long, val source: Source, val level: Level, val event: Event, val detail: Int? = null) {
         fun line(): String = "$time|${source.name}|${level.name}|${event.name}|${detail ?: ""}"
@@ -86,8 +88,12 @@ object DiagnosticJournal {
     }
 
     /** Retain one nonfatal update exception per process without replacing the crash record. */
-    fun recordUpdateException(error: Throwable) {
-        record(Source.UPDATE, Event.UPDATE_FAILED, Level.WARNING)
+    fun recordUpdateException(error: Throwable, event: Event = Event.UPDATE_FAILED) {
+        // Retain existing generic event for compatibility, but allow only fixed update-failure stages.
+        val stage = if (event in setOf(Event.UPDATE_CHECK_FAILED, Event.UPDATE_DIALOG_FAILED,
+                Event.UPDATE_DOWNLOAD_FAILED, Event.UPDATE_VERIFY_FAILED, Event.UPDATE_INSTALL_FAILED)) event
+            else Event.UPDATE_FAILED
+        record(Source.UPDATE, stage, Level.WARNING)
         runCatching {
             val dir = directory ?: return
             if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return

@@ -7,8 +7,8 @@ on:
         description: 'Release Tag (v2.x.x)'
         required: true
         type: string
-      replace-v203:
-        description: 'Legacy v2.0.3 replacement (not for new stable releases)'
+      replace-existing:
+        description: 'Replace the verified existing v2.0.3 / v2.0.4 release after checks'
         type: boolean
         default: false
 
@@ -84,15 +84,24 @@ jobs:
         id: version
         env:
           TAG: ${{ inputs.release-tag }}
-          REPLACE: ${{ inputs.replace-v203 }}
+          REPLACE: ${{ inputs.replace-existing }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[1-9][0-9]{0,4}\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]{0,2})(\.[1-9][0-9]?)?$ ]]
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200029 ]]
-            [[ "$(git rev-parse "refs/tags/$TAG")" == 5ed92e737ec21a43496c9e6779fd609ddf988ecf ]]
+            case "$TAG" in
+              v2.0.3)
+                [[ "$name" == 2.0.3 && "$code" == 200031 ]]
+                [[ "$(git rev-parse "refs/tags/$TAG")" == 475967739bf920712f9b78154974b37472a86dc7 ]]
+                ;;
+              v2.0.4)
+                [[ "$name" == 2.0.4 && "$code" == 200032 ]]
+                [[ "$(git rev-parse "refs/tags/$TAG")" == 4d36a6babc5e8f713450eef444ff62668e8c64f7 ]]
+                ;;
+              *) exit 1 ;;
+            esac
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
             [[ "$(printf '%s\n' "$name" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]
@@ -213,7 +222,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release-tag }}
           CODE: ${{ steps.version.outputs.code }}
-          REPLACE: ${{ inputs.replace-v203 }}
+          REPLACE: ${{ inputs.replace-existing }}
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
@@ -272,57 +281,66 @@ jobs:
             exit 0
           fi
 
-          # This opt-in replacement is tied to the verified currently published release, tag and commit.
-          old=5ed92e737ec21a43496c9e6779fd609ddf988ecf
-          [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && "$TAG" == v2.0.3 ]]
+          # Explicitly authorized replacement of exactly the two verified prior releases.
+          [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid ]]
+          case "$TAG" in
+            v2.0.3)
+              old=475967739bf920712f9b78154974b37472a86dc7
+              old_code=200029
+              old_apk=92fd919de722accbd26421e634a5e02acbc625f205b393726823772594ddb35a
+              old_sidecar=af5d30c217ad709a1497ffd555a90f8d492a03f56bb3f2c21bb010718dbf010e
+              make_latest=false
+              ;;
+            v2.0.4)
+              old=4d36a6babc5e8f713450eef444ff62668e8c64f7
+              old_code=200030
+              old_apk=095d504ae12ee17dbed230a75427a0c045275e3b9251ce140012934710b6eb40
+              old_sidecar=86c21a44cf107d0f4c30fbbf68e08a9e00407577cef17e863a5fa322dff65228
+              make_latest=true
+              ;;
+            *) exit 1 ;;
+          esac
           old_id=$(gh api "$repo/releases/tags/$TAG" --jq .id)
-          [[ "$old_id" =~ ^[0-9]+$ ]]
+          latest_id=$(gh api "$repo/releases/latest" --jq .id)
+          [[ "$old_id" =~ ^[0-9]+$ && "$latest_id" =~ ^[0-9]+$ ]]
+          [[ "$(gh api "$repo/releases/latest" --jq .tag_name)" == v2.0.4 ]]
+          [[ "$(gh api "$repo/git/ref/tags/v2.0.4" --jq .object.sha)" == 4d36a6babc5e8f713450eef444ff62668e8c64f7 ]]
+          if [[ "$make_latest" == true ]]; then [[ "$old_id" == "$latest_id" ]]; else [[ "$old_id" != "$latest_id" ]]; fi
           assert_original() {
-            [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && "$TAG" == v2.0.3 ]]
             [[ "$(gh api "$repo/releases/tags/$TAG" --jq .id)" == "$old_id" ]]
-            [[ "$(gh api "$repo/releases/latest" --jq .id)" == "$old_id" ]]
+            [[ "$(gh api "$repo/releases/latest" --jq .id)" == "$latest_id" ]]
             [[ "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" == "$old" ]]
             [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]
           }
           assert_original
-          # Exactly one verified release existed after the previous owner-authorized cleanup.
-          # Never delete any concurrent or unknown release/draft.
-          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --argjson id "$old_id" 'add | length == 1 and .[0].id == $id'
+          # Never touch any other release or tag. Only the exact selected release
+          # may be replaced, and v2.0.4 stays Latest when republishing v2.0.3.
+          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --argjson id "$old_id" \
+            'add | length == 2 and (map(.tag_name) | sort) == ["v2.0.3","v2.0.4"] and all(.[]; (.draft == false) and (.prerelease == false)) and any(.[]; .id == $id)'
           gh api "$repo/releases/$old_id" > original.json
-          jq -e '(.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-            (.body | contains("<!-- android-version-code: 200028 -->")) and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:b21a071d536c6692d120af2a12ddc9cce2515a56d186690711e429769a7900e6") and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:3907d5da0347e3fadf3ec320b0e9f61749d1184af0a03b59337b2445539f6cdf")' original.json
+          apk_name="cmfa-$TAG-alpha-arm64-v8a.apk"
+          jq -e --arg marker "<!-- android-version-code: $old_code -->" --arg apk "$apk_name" \
+            --arg hash "sha256:$old_apk" --arg sidecar "sha256:$old_sidecar" \
+            '(.draft == false) and (.prerelease == false) and (.assets | length == 2) and
+            (.body | contains($marker)) and
+            any(.assets[]; .name == $apk and .digest == $hash) and
+            any(.assets[]; .name == ($apk + ".sha256") and .digest == $sidecar)' original.json
           gh release download "$TAG" --dir original
           jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  original/" + .name' original.json | sha256sum -c -
           (cd original && sha256sum -c *.sha256)
           jq -r .body original.json > original.md
-          cat >> notes.md <<'NOTES'
+          cat >> notes.md <<NOTES
 
-          ## 蓝星网络 v2.0.3
-          Android ARM64 · `com.lxseek.alpha` · 200029
+          ## 蓝星网络 $TAG
+          Android ARM64 · com.lxseek.alpha · $CODE
 
-          - 服务分流扩展到 86 项（156 个产品域名匹配），默认跟随订阅，原规则优先。
-          - 首页规则与全局切换增加轻量按压反馈及确认后的淡入动效。
-          - 代理页隐藏分流设置和无内容的分组卡片，分流功能移至更多高级选项。
-          - 首页线路名称直接显示，不添加“分组”前缀。
-          - 首页仅显示大于零的已确认余额，设置入口恢复齿轮图标。
-          - 订阅卡片恢复醒目的绿色流量进度条，右上角保留导入与同步图标，移除重复操作行。
-          - 首页只显示“连接”或真实生效的“规则”“全局”，点击首页状态文字可在规则和全局间切换，等待内核确认后刷新。
-          - 首页代理卡片单行显示节点，订阅卡片更紧凑，流量以已用量/总量与纯百分比显示。
-          - 一键导出目前保留的应用事件、全部核心历史文件和订阅同步日志，独立于页面筛选。
-          - 崩溃和更新异常保存异常类型与脱敏调用堆栈，更新弹窗进行窗口和生命周期保护。
-          - 代理地区自动按现有节点显示，单手选组不再重复显示分组，更多菜单收起高级选项；分流可选真实静态节点。
-          - 首页规则模式副标题简化为“分流”。
-          - 精简首页、节点和设置页，小屏大字号下更易阅读。
-          - 首页流量仅显示上下箭头和数值，账户和余额不添加冗余标签；订阅列表不再显示使用中文字。
-          - 切换网络后，过滤旧网络的测速结果。
-          - 分批测速时，排队中的节点不再单独触发整组补测。
-          - 连接前减少订阅目录扫描。
+          - 修复更新检查成功后在后台线程创建弹窗导致的闪退和未提示更新。
+          - VPN 已连接时定时重试；优先读取官方最新版接口，保留发布列表和备用接口。
+          - 更新日志区分接口 HTTP、弹窗、下载、校验和安装失败，不记录密钥或请求内容。
+          - 保留此前六路稳定性、测速、分流、首页、异常恢复、订阅轻量化优化。
+          - 原签名及 SHA-256 校验不变；受旧版弹窗崩溃影响时需先手动覆盖安装。
 
-          签名与上版一致，可直接覆盖安装。200006–200028 支持应用内升级，更早版本可手动下载安装。
           NOTES
-          # Upload a private draft first. The old release stays live until both hashes match.
           draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           gh release create "$draft" dist/* --draft --target "$target" --title "蓝星网络 $TAG" --notes-file notes.md
           id=$(gh api "$repo/releases" --jq ".[] | select(.draft and .tag_name == \"$draft\") | .id")
@@ -339,7 +357,6 @@ jobs:
             ref=$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)
             if [[ "$current" == "$old_id" ]]; then return; fi
             if [[ -n "$current" ]]; then
-              # Never touch a concurrently published release that this workflow did not create.
               [[ "$current" == "$id" && "$ref" == "$target" ]] || return
               gh api --method DELETE "$repo/releases/$id" || return
             fi
@@ -348,10 +365,9 @@ jobs:
             elif [[ -n "$ref" && "$ref" != "$old" ]]; then
               return
             fi
-            gh release create "$TAG" original/* --target "$old" --latest --title "$(jq -r .name original.json)" --notes-file original.md
+            gh release create "$TAG" original/* --target "$old" --latest="$make_latest" --title "$(jq -r .name original.json)" --notes-file original.md
           }
           assert_original
-          # A concurrent asset or body edit is not covered by the earlier snapshot.
           gh api "$repo/releases/$old_id" > original-current.json
           jq -S '{id,tag_name,body,draft,prerelease,assets: [.assets[] | {id,name,digest,size}] | sort_by(.id)}' original.json > original-identity.json
           jq -S '{id,tag_name,body,draft,prerelease,assets: [.assets[] | {id,name,digest,size}] | sort_by(.id)}' original-current.json > original-current-identity.json
@@ -361,40 +377,18 @@ jobs:
           gh api --method DELETE "$repo/git/refs/tags/$TAG"
           gh api --method POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$target" --silent
           gh api --method PATCH "$repo/releases/$id" -f tag_name="$TAG" -f target_commitish="$target" \
-            -F draft=false -F prerelease=false -f make_latest=true --jq .html_url
-          [[ "$(gh api "$repo/releases/latest" --jq .id)" == "$id" ]]
+            -F draft=false -F prerelease=false -f make_latest="$make_latest" --jq .html_url
+          if [[ "$make_latest" == true ]]; then
+            [[ "$(gh api "$repo/releases/latest" --jq .id)" == "$id" ]]
+          else
+            [[ "$(gh api "$repo/releases/latest" --jq .id)" == "$latest_id" ]]
+          fi
           [[ "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" == "$target" ]]
           gh release download "$TAG" --dir published
           (cd published && sha256sum -c *.sha256)
           cmp published/*.apk dist/*.apk
+          cmp published/*.sha256 dist/*.sha256
           trap - ERR
-
-          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --argjson id "$id" 'add | length == 1 and .[0].id == $id and .[0].tag_name == "v2.0.3"'
-          # Owner requested retiring the previous version tags, not deleting source history.
-          # All four commits must remain reachable from main and tag IDs must be unchanged.
-          while read -r obsolete expected; do
-            [[ -n "$obsolete" && -n "$expected" && "$obsolete" != "$TAG" ]]
-            ref="refs/tags/$obsolete"
-            actual=$(git ls-remote origin "$ref" | awk '{print $1}')
-            [[ -n "$actual" ]] || continue
-            [[ "$actual" == "$expected" ]]
-            git merge-base --is-ancestor "$expected" "$target"
-          done <<'OLD_TAGS'
-          Prerelease-alpha-v2.0.1 12cdd7275c61043e823a829b5658bbb7e9af6c75
-          Prerelease-alpha-v2.0.2 d8780cda00b97ba330d499c8486fff533f21f469
-          v2.0.1 5bdae7c4e57be2e5890dbef6fc432b475d2b04a9
-          v2.0.2 646f69886672598dac889eb4e8cf6285c55b8522
-          OLD_TAGS
-          while read -r obsolete expected; do
-            ref="refs/tags/$obsolete"
-            actual=$(git ls-remote origin "$ref" | awk '{print $1}')
-            [[ -n "$actual" ]] || continue
-            [[ "$actual" == "$expected" ]]
-            git push --force-with-lease="$ref:$expected" origin ":$ref"
-          done <<'OLD_TAGS'
-          Prerelease-alpha-v2.0.1 12cdd7275c61043e823a829b5658bbb7e9af6c75
-          Prerelease-alpha-v2.0.2 d8780cda00b97ba330d499c8486fff533f21f469
-          v2.0.1 5bdae7c4e57be2e5890dbef6fc432b475d2b04a9
-          v2.0.2 646f69886672598dac889eb4e8cf6285c55b8522
-          OLD_TAGS
+          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --argjson id "$id" \
+            'add | length == 2 and (map(.tag_name) | sort) == ["v2.0.3","v2.0.4"] and any(.[]; .id == $id)'
           git ls-remote --tags origin

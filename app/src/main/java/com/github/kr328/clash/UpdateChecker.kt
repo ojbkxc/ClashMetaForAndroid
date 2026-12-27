@@ -124,10 +124,12 @@ internal object UpdateChecker {
 
         val progressDialog = withContext(Dispatchers.Main) {
             if (activity.isFinishing || activity.isDestroyed) return@withContext null
-            showWhileVisible(activity, MaterialAlertDialogBuilder(activity)
-                .setTitle(DesignR.string.check_update)
-                .setMessage(DesignR.string.checking_update)
-                .setCancelable(false))
+            showWhileVisible(activity) {
+                MaterialAlertDialogBuilder(activity)
+                    .setTitle(DesignR.string.check_update)
+                    .setMessage(DesignR.string.checking_update)
+                    .setCancelable(false)
+            }
         } ?: return
 
         val release = try {
@@ -142,10 +144,12 @@ internal object UpdateChecker {
             if (!visible(activity)) return@withContext
 
             if (release == null) {
-                showWhileVisible(activity, MaterialAlertDialogBuilder(activity)
-                    .setTitle(DesignR.string.check_update)
-                    .setMessage(DesignR.string.check_update_failed)
-                    .setPositiveButton(DesignR.string.btn_ok, null))
+                showWhileVisible(activity) {
+                    MaterialAlertDialogBuilder(activity)
+                        .setTitle(DesignR.string.check_update)
+                        .setMessage(DesignR.string.check_update_failed)
+                        .setPositiveButton(DesignR.string.btn_ok, null)
+                }
                 return@withContext
             }
 
@@ -187,7 +191,7 @@ internal object UpdateChecker {
         } catch (e: Exception) {
             // No private URL, payload, or exception message in diagnostics.
             D.record(D.Source.UPDATE, event, D.Level.WARNING, 0)
-            D.recordUpdateException(e)
+            D.recordUpdateException(e, D.Event.UPDATE_CHECK_FAILED)
             Log.w("UpdateChecker error: ${e.javaClass.simpleName}")
             null
         }
@@ -199,21 +203,40 @@ internal object UpdateChecker {
         !activity.isFinishing && !activity.isDestroyed &&
             activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
-    private fun showWhileVisible(activity: AppCompatActivity,
-        builder: MaterialAlertDialogBuilder): androidx.appcompat.app.AlertDialog? {
-        if (!visible(activity)) return null
-        return try {
-            builder.show()
-        } catch (error: android.view.WindowManager.BadTokenException) {
-            D.recordUpdateException(error)
-            null
+    // The factory MUST be lazy: even constructing MaterialAlertDialogBuilder
+    // can use Android window/theme state. Dispatch before the factory runs.
+    private suspend fun showWhileVisible(activity: AppCompatActivity,
+        builder: () -> MaterialAlertDialogBuilder): androidx.appcompat.app.AlertDialog? =
+        withContext(Dispatchers.Main.immediate) {
+            if (!visible(activity)) return@withContext null
+            try {
+                builder().show()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                D.recordUpdateException(error, D.Event.UPDATE_DIALOG_FAILED)
+                null
+            }
         }
-    }
 
-    fun showUpdateDialog(
+    suspend fun showUpdateDialog(
         context: AppCompatActivity, currentVersion: String, release: ReleasePolicy.Release,
         connectionReady: Boolean = true,
         onExit: () -> Unit = { context.finishAffinity() },
+    ): Unit = withContext(Dispatchers.Main.immediate) {
+        try {
+            showUpdateDialogOnMain(context, currentVersion, release, connectionReady, onExit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            D.recordUpdateException(error, D.Event.UPDATE_DIALOG_FAILED)
+        }
+    }
+
+    // All access to activePrompt and its lifecycle observers is on main.
+    private suspend fun showUpdateDialogOnMain(
+        context: AppCompatActivity, currentVersion: String, release: ReleasePolicy.Release,
+        connectionReady: Boolean, onExit: () -> Unit,
     ) {
         if (!visible(context)) return
         val needUpdate = release.isNewerThan(currentVersion, BuildConfig.VERSION_CODE)
@@ -238,7 +261,7 @@ internal object UpdateChecker {
             .setMessage(message)
 
         if (!needUpdate) {
-            showWhileVisible(context, builder.setPositiveButton(DesignR.string.btn_ok, null))
+            showWhileVisible(context) { builder.setPositiveButton(DesignR.string.btn_ok, null) }
             return
         }
 
@@ -250,15 +273,20 @@ internal object UpdateChecker {
         // A recreated or different owner must never be blocked by the old window.
         previousPrompt?.dialog?.get()?.dismiss()
         // Keep the prompt underneath the installer, including after cancellation or failure.
-        val dialog = showWhileVisible(context, builder.setCancelable(false)
-            .setPositiveButton(DesignR.string.download_update, null)
-            .setNegativeButton(if (connectionReady) DesignR.string.home_exit_update else DesignR.string.update_continue_current) { _, _ ->
-                if (connectionReady) {
-                    try { onExit() } catch (error: Exception) { D.recordUpdateException(error) }
-                } else gate = gate.deferAfterInstallerFailure(release)
-            }) ?: return
+        val dialog = showWhileVisible(context) {
+            builder.setCancelable(false)
+                .setPositiveButton(DesignR.string.download_update, null)
+                .setNegativeButton(if (connectionReady) DesignR.string.home_exit_update else DesignR.string.update_continue_current) { _, _ ->
+                    if (connectionReady) {
+                        try { onExit() } catch (error: Exception) {
+                            D.recordUpdateException(error, D.Event.UPDATE_DIALOG_FAILED)
+                        }
+                    } else gate = gate.deferAfterInstallerFailure(release)
+                }
+        } ?: return
         val prompt = Prompt(java.lang.ref.WeakReference(context), java.lang.ref.WeakReference(dialog))
         activePrompt = prompt
+        D.record(D.Source.UPDATE, D.Event.UPDATE_DIALOG_SHOWN)
         val destroyObserver = object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
                 if (activePrompt === prompt) activePrompt = null
@@ -281,16 +309,16 @@ internal object UpdateChecker {
     private fun downloadVerifyAndInstall(
         activity: AppCompatActivity, release: ReleasePolicy.Release, dismissGate: () -> Unit,
     ) {
-        activity.lifecycleScope.launch {
+        activity.lifecycleScope.launch(Dispatchers.Main.immediate) {
             if (!installLock.tryLock()) return@launch
             try {
                 installUpdate(activity, release, dismissGate)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                D.recordUpdateException(error)
+                D.recordUpdateException(error, D.Event.UPDATE_DOWNLOAD_FAILED)
                 // Preserve the update gate; recovery is only offered on a valid visible window.
-                runCatching { showRecovery(activity, release, DesignR.string.update_unavailable, dismissGate) }
+                showRecovery(activity, release, DesignR.string.update_unavailable, dismissGate)
             } finally {
                 installLock.unlock()
             }
@@ -302,10 +330,12 @@ internal object UpdateChecker {
     ) {
         val progressDialog = withContext(Dispatchers.Main) {
             if (activity.isFinishing || activity.isDestroyed) return@withContext null
-            showWhileVisible(activity, MaterialAlertDialogBuilder(activity)
-                .setTitle(DesignR.string.check_update)
-                .setMessage(DesignR.string.update_downloading_verifying)
-                .setCancelable(false))
+            showWhileVisible(activity) {
+                MaterialAlertDialogBuilder(activity)
+                    .setTitle(DesignR.string.check_update)
+                    .setMessage(DesignR.string.update_downloading_verifying)
+                    .setCancelable(false)
+            }
         } ?: return
 
         // Every attempt owns a distinct directory. Cancelling an old socket must
@@ -347,6 +377,8 @@ internal object UpdateChecker {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                D.recordUpdateException(error, if (error is SecurityException)
+                    D.Event.UPDATE_VERIFY_FAILED else D.Event.UPDATE_DOWNLOAD_FAILED)
                 Result.failure(error)
             }
 
@@ -373,13 +405,12 @@ internal object UpdateChecker {
                         dispatched = true
                         D.record(D.Source.UPDATE, D.Event.UPDATE_INSTALL)
                     } catch (e: Exception) {
-                        D.recordUpdateException(e)
+                        D.recordUpdateException(e, D.Event.UPDATE_INSTALL_FAILED)
                         Log.w("UpdateChecker install error: ${e.javaClass.simpleName}")
                         showRecovery(activity, release, DesignR.string.update_installer_unavailable, dismissGate)
                     }
                 } else {
                     val err = verifyResult.exceptionOrNull()
-                    D.record(D.Source.UPDATE, D.Event.UPDATE_FAILED, D.Level.WARNING)
                     Log.w("Update package unavailable: ${err?.javaClass?.simpleName}")
                     showRecovery(
                         activity, release,
@@ -414,14 +445,16 @@ internal object UpdateChecker {
 
     // Release metadata alone cannot lock a user out when there is no usable installer.
     // Continuing dismisses only this check, not future ones.
-    private fun showRecovery(
+    private suspend fun showRecovery(
         activity: AppCompatActivity, release: ReleasePolicy.Release, message: Int, dismissGate: () -> Unit,
     ) {
-        showWhileVisible(activity, MaterialAlertDialogBuilder(activity)
-            .setTitle(DesignR.string.check_update)
-            .setMessage(message)
-            .setPositiveButton(DesignR.string.retry) { _, _ -> downloadVerifyAndInstall(activity, release, dismissGate) }
-            .setNegativeButton(DesignR.string.update_continue_current) { _, _ -> dismissGate() })
+        showWhileVisible(activity) {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(DesignR.string.check_update)
+                .setMessage(message)
+                .setPositiveButton(DesignR.string.retry) { _, _ -> downloadVerifyAndInstall(activity, release, dismissGate) }
+                .setNegativeButton(DesignR.string.update_continue_current) { _, _ -> dismissGate() }
+        }
     }
 
     private sealed interface AssetResult<out T> {

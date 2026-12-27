@@ -356,7 +356,10 @@ class MainActivity : BaseActivity<MainDesign>() {
         if (updateCheckJob?.isActive == true) return
         // Bound readiness retries even when the service exists but TUN is not yet ready.
         nextForegroundUpdateAttempt = android.os.SystemClock.elapsedRealtime() + 10_000L
-        updateCheckJob = launch {
+        // MainDesign has an Unconfined scope; after a Room/Binder suspension
+        // its continuation can run on a worker. Own the entire check in the
+        // activity's main scope, including request dispatch and prompt delivery.
+        updateCheckJob = this@MainActivity.launch(Dispatchers.Main.immediate) {
             try {
                 if (allowAutoConnect) delay(1000)
                 if (!activityStarted || isFinishing || isDestroyed) return@launch
@@ -407,7 +410,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                 throw cancelled
             } catch (error: Exception) {
                 // Update metadata, VPN startup and transient UI failures must not cancel the activity's MainScope.
-                DiagnosticJournal.recordUpdateException(error)
+                DiagnosticJournal.recordUpdateException(error, DiagnosticJournal.Event.UPDATE_CHECK_FAILED)
             }
         }
     }
