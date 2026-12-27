@@ -398,7 +398,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             expiryColor = expiryColor,
             connectionSettled = connectionSettled,
         )
-        if (running) design.refreshHomeMode()
+        if (running) refreshHomeMode()
 
 
         val profileSubtitle = when {
