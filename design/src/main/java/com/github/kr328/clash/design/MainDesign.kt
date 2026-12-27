@@ -97,6 +97,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private var heroAction: Request? = null
     private var toggleRequested = false
     private var lastHero: Triple<HomeConnectionState, HomeProxyScope, Boolean>? = null
+    private var lastHeroMode: TunnelState.Mode? = null
     private var connectionIssue = false
     private var proxyScope = HomeProxyScope.Unknown
     private var loaded = false
@@ -116,6 +117,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private val colorModeSelected = context.resolveThemedColor(R.attr.colorPrimaryButtonBg)
     private val colorModeSelectedText = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
     private val colorModeIdle = context.resolveThemedColor(R.attr.colorSubtlePill)
+    private val colorSuccess = context.resolveThemedColor(R.attr.colorStatusSuccess)
     private val colorWarning = context.resolveThemedColor(R.attr.colorStatusWarning)
     private val colorError = context.resolveThemedColor(R.attr.colorStatusError)
 
@@ -222,8 +224,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         binding.statusActionPill.isEnabled = actionEnabled && state.showsSetupAction
         binding.statusActionPill.alpha = if (actionEnabled) 1f else 0.55f
         val presentation = Triple(state, proxyScope, connectionIssue)
-        if (presentation == lastHero) return
+        val heroMode = effectiveMode.takeIf { state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun }
+        if (presentation == lastHero && heroMode == lastHeroMode) return
         lastHero = presentation
+        lastHeroMode = heroMode
 
         heroAction = when (state) {
             HomeConnectionState.SignIn -> Request.OpenV2BoardLogin
@@ -297,7 +301,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 HomeConnectionState.Connecting -> R.string.home_connecting
                 else -> R.string.home_disconnecting
             }) else null
-            statusTitle.setText(title)
+            val modeLabel = when (heroMode) {
+                TunnelState.Mode.Rule -> R.string.route_mode_rule_label
+                TunnelState.Mode.Global -> R.string.route_mode_global_label
+                TunnelState.Mode.Direct -> R.string.direct_mode
+                TunnelState.Mode.Script -> R.string.route_script
+                null -> null
+            }
+            statusTitle.setText(modeLabel ?: title)
             statusSubtitle.text = subtitle
             statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
             statusSubtitle.setTextColor(colorTextSecondary)
@@ -371,6 +382,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 TunnelState.Mode.Script -> R.string.home_mode_script_explanation
                 null -> R.string.home_mode_unavailable
             })
+            renderHero()
         }
     }
 
@@ -438,7 +450,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 val indicatorColor = when {
                     flowProgress >= 850 -> colorError
                     flowProgress >= 600 -> colorWarning
-                    else -> colorTextPrimary
+                    else -> colorSuccess
                 }
                 binding.profileFlowProgressBar.setIndicatorColor(indicatorColor)
             }

@@ -35,6 +35,23 @@ class CompactListsTest {
         assertTrue(menu.contains("if (canConfigurePurposes()) row(advanced"))
     }
 
+    @Test fun homeUsesCompactSubscriptionActionsAndNoInlineModeButtons() {
+        val doc = layout("design_main.xml")
+        val nodes = doc.getElementsByTagName("*")
+        fun byId(id: String) = (0 until nodes.length).map { nodes.item(it) as Element }.single {
+            it.getAttributeNS(android, "id") == "@+id/$id"
+        }
+        val plus = byId("btn_import_subscription")
+        val sync = byId("btn_quick_sync")
+        assertEquals("ImageButton", plus.tagName)
+        assertEquals("ImageButton", sync.tagName)
+        assertEquals(plus.parentNode, sync.parentNode)
+        assertEquals("gone", (byId("home_mode_rule").parentNode as Element).getAttributeNS(android, "visibility"))
+        val source = repo.resolve("design/src/main/java/com/github/kr328/clash/design/MainDesign.kt").readText()
+        assertTrue(source.contains("heroMode == lastHeroMode"))
+        assertTrue(source.contains("effectiveMode.takeIf { state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun }"))
+    }
+
     @Test fun proxyPageNoLongerHasThePermanentLatencySummary() {
         val doc = layout("design_proxy.xml")
         val nodes = doc.getElementsByTagName("*")

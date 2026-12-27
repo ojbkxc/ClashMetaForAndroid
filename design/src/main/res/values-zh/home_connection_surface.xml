@@ -3,7 +3,7 @@
     <string name="home_connection_heading">连接</string>
     <string name="home_first_subscription">开始使用</string>
     <string name="home_first_subscription_hint">登录或导入订阅</string>
-    <string name="home_local_ready">点击连接</string>
+    <string name="home_local_ready">连接</string>
     <string name="home_service_on">本机代理已启动</string>
     <string name="home_open_subscriptions_hint">选择已保存的订阅。</string>
     <string name="home_no_active_subscription">选择订阅</string>
