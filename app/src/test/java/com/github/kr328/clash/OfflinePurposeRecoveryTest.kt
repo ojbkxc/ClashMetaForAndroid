@@ -20,9 +20,14 @@ class OfflinePurposeRecoveryTest {
         val domestic = setOf("bilibili", "douyin", "baidu", "tencent_video", "tencent_social", "hongguo",
             "deepseek", "alibaba", "iqiyi", "youku", "migu", "netease", "xiaohongshu")
         val all = LocalPurposeKind.values()
-        assertEquals(16, all.size)
-        assertEquals(overseas, all.filter { it.section == LocalPurposeSection.Overseas }.map { it.wireName }.toSet())
-        assertEquals(domestic, all.filter { it.section == LocalPurposeSection.Domestic }.map { it.wireName }.toSet())
+        assertEquals(86, all.size)
+        assertEquals(86, all.map { it.wireName }.distinct().size)
+        val overseasActual = all.filter { it.section == LocalPurposeSection.Overseas }.map { it.wireName }.toSet()
+        assertEquals(41, overseasActual.size)
+        assertTrue(overseasActual.containsAll(overseas))
+        val domesticActual = all.filter { it.section == LocalPurposeSection.Domestic }.map { it.wireName }.toSet()
+        assertEquals(45, domesticActual.size)
+        assertTrue(domesticActual.containsAll(domestic))
         all.forEach { assertEquals(it, LocalPurposeKind.fromWire(it.wireName)) }
         for (unknown in listOf("wechat", "", "GOOGLE", "tencent", "douyinx"))
             assertNull(LocalPurposeKind.fromWire(unknown))
@@ -37,7 +42,7 @@ class OfflinePurposeRecoveryTest {
         assertTrue(LocalPurposeKind.DeepSeek.matches(" ", "DeepSeek"))
     }
 
-    @Test fun offlineRecoveryClearOnlyForAnExplicitExistingRuleAllSixteenKinds() {
+    @Test fun offlineRecoveryClearOnlyForAnExplicitExistingRuleAllKinds() {
         for (purpose in LocalPurposeKind.values()) {
             val pending = snapshot(LocalPurposeStatus.Pending, mapOf(purpose to "old"))
             val invalid = pending.copy(status = LocalPurposeStatus.Invalid)
