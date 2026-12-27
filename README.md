@@ -2,7 +2,7 @@
 
 基于 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid) 定制的 V2Board 订阅客户端，集成了 V2Board 账号登录、订阅自动同步、多域名回退、多账号管理等功能，同时完整保留原版 Clash Meta 的代理能力。
 
-**当前版本 v2.0.4** · [下载正式版](https://github.com/ojbkxc/ClashMetaForAndroid/releases/latest) · Android ARM64
+**当前版本 v2.0.3** · [下载正式版](https://github.com/ojbkxc/ClashMetaForAndroid/releases/latest) · Android ARM64
 
 ## 功能特性
 
@@ -335,7 +335,7 @@ WebView 加载时
 
 只构建 `alpha`，应用包名固定为 `com.lxseek.alpha`，支持 `arm64-v8a`。正式版只提供一个 APK。
 
-v2.0.4（内部版本号 200032）沿用 `com.lxseek.alpha` 包名和原签名，可覆盖同包名的 v2.0.3 安装。支持应用内检查更新的版本可直接升级；也可从正式发布页手动下载安装。早期不同包名的安装需单独安装，确认订阅迁移成功后再处理旧应用。
+v2.0.3（内部版本号 200033）沿用 `com.lxseek.alpha` 包名和原签名，可覆盖同包名的旧 v2.0.3 和 v2.0.4（200032）安装。旧 v2.0.4 按版本名称判断更新，需要先从正式发布页手动覆盖安装一次。早期不同包名的安装需单独安装，确认订阅迁移成功后再处理旧应用。
 
 ## 依赖说明
 
