@@ -12,38 +12,34 @@ import kotlinx.coroutines.withContext
 
 class SuspendModule(service: Service) : Module<Unit>(service) {
     override suspend fun run() {
-        val interactive = service.getSystemService<PowerManager>()?.isInteractive ?: true
-
-        Clash.suspendCore(!interactive)
-
-        val screenToggle = receiveBroadcast(false, Channel.CONFLATED) {
+        val powerManager = service.getSystemService<PowerManager>()
+        val screenToggle = receiveBroadcast(requireSelf = false, capacity = Channel.CONFLATED) {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
         }
+        var suspended: Boolean? = null
+
+        fun setSuspended(next: Boolean) {
+            if (suspended == next) return
+            Clash.suspendCore(next)
+            suspended = next
+            Log.d(if (next) "Clash suspended" else "Clash resumed")
+        }
 
         try {
-            while (true) {
-                when (screenToggle.receive().action) {
-                    Intent.ACTION_SCREEN_ON -> {
-                        Clash.suspendCore(false)
-
-                        Log.d("Clash resumed")
-                    }
-                    Intent.ACTION_SCREEN_OFF -> {
-                        Clash.suspendCore(true)
-
-                        Log.d("Clash suspended")
-                    }
-                    else -> {
-                        // unreachable
-
-                        Clash.healthCheckAll()
-                    }
+            setSuspended(powerManager?.isInteractive == false)
+            for (event in screenToggle) {
+                val next = when (event.action) {
+                    Intent.ACTION_SCREEN_ON -> false
+                    Intent.ACTION_SCREEN_OFF -> true
+                    else -> continue
                 }
+                // Recheck the platform state; a queued broadcast can predate another toggle.
+                setSuspended(powerManager?.isInteractive?.not() ?: next)
             }
         } finally {
             withContext(NonCancellable) {
-                Clash.suspendCore(false)
+                setSuspended(false)
             }
         }
     }

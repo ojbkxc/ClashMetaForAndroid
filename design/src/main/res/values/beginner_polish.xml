@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_choose_route_hint">Choose a region or node</string>
+    <string name="settings_diagnostic_title">Connection check</string>
+    <string name="settings_diagnostic_summary">See what is ready and what to try next</string>
+    <string name="settings_expand_advanced">Advanced settings</string>
+    <string name="settings_collapse_advanced">Hide advanced settings</string>
+    <string name="settings_advanced_summary">Network, providers, advanced tools</string>
+    <string name="settings_group_network">Network &amp; routing</string>
+    <string name="settings_group_maintenance">Maintenance</string>
+    <string name="diagnostic_snapshot">Device network: %1$s\nSelected subscription: %2$s\nClash configuration: %3$s\n\n%4$s\n\nThis check reads local status only. It does not test your node or send data.</string>
+    <string name="diagnostic_network_validated">Android reports internet access</string>
+    <string name="diagnostic_network_unverified">Active network; internet access not verified</string>
+    <string name="diagnostic_network_none">No active connection reported</string>
+    <string name="diagnostic_unknown">Status unavailable</string>
+    <string name="diagnostic_subscription_ready">Selected and imported</string>
+    <string name="diagnostic_subscription_missing">No imported subscription selected</string>
+    <string name="diagnostic_service_loaded">Configuration loaded</string>
+    <string name="diagnostic_service_unconfirmed">Load not confirmed</string>
+    <string name="diagnostic_next_network">Connect to Wi-Fi or mobile data, then run this check again.</string>
+    <string name="diagnostic_next_subscription">Select an imported subscription or add a subscription link.</string>
+    <string name="diagnostic_next_verify">Check whether Wi-Fi needs a sign-in, or try switching to mobile data.</string>
+    <string name="diagnostic_next_connect">Check the home screen. If not connected, tap Connect and review any Android VPN prompt.</string>
+    <string name="diagnostic_next_route">If pages still do not load, return to the home screen and try another route.</string>
+    <string name="diagnostic_next_refresh">A local status check is unavailable. Try again in a moment.</string>
+    <string name="diagnostic_open_subscriptions">Open subscriptions</string>
+    <string name="diagnostic_return_home">Return home</string>
+</resources>

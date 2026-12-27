@@ -33,7 +33,7 @@ class ProfileManager(private val context: Context) : IProfileManager,
         }
     }
 
-    override suspend fun create(type: Profile.Type, name: String, source: String): UUID {
+    override suspend fun create(type: Profile.Type, name: String, source: String): UUID = ProfileProcessor.edit {
         val uuid = generateProfileUUID()
         val pending = Pending(
             uuid = uuid,
@@ -58,10 +58,10 @@ class ProfileManager(private val context: Context) : IProfileManager,
             resolve("providers").mkdir()
         }
 
-        return uuid
+        uuid
     }
 
-    override suspend fun clone(uuid: UUID): UUID {
+    override suspend fun clone(uuid: UUID): UUID = ProfileProcessor.edit {
         val newUUID = generateProfileUUID()
 
         val imported = ImportedDao().queryByUUID(uuid)
@@ -83,10 +83,10 @@ class ProfileManager(private val context: Context) : IProfileManager,
 
         PendingDao().insert(pending)
 
-        return newUUID
+        newUUID
     }
 
-    override suspend fun patch(uuid: UUID, name: String, source: String, interval: Long) {
+    override suspend fun patch(uuid: UUID, name: String, source: String, interval: Long): Unit = ProfileProcessor.edit {
         val pending = PendingDao().queryByUUID(uuid)
 
         if (pending == null) {
@@ -122,6 +122,15 @@ class ProfileManager(private val context: Context) : IProfileManager,
             PendingDao().update(newPending)
         }
     }
+
+    override suspend fun installUrl(existing: UUID?, expectedSource: String, name: String, source: String, interval: Long): UUID {
+        val uuid = ProfileProcessor.installUrl(context, existing, expectedSource, name, source, interval)
+        scheduleUpdate(uuid, false)
+        return uuid
+    }
+
+    override suspend fun setActiveIfCurrent(uuid: UUID, expected: UUID?): Boolean =
+        ProfileProcessor.activeIfCurrent(context, uuid, expected)
 
     override suspend fun update(uuid: UUID) {
         // ProfileWorker already refreshes traffic and expiry with the validated profile.

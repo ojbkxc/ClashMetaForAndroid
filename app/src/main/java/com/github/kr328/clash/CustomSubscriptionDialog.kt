@@ -17,7 +17,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
+import com.github.kr328.clash.service.SubscriptionFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URI
@@ -35,7 +36,7 @@ object CustomSubscriptionDialog {
     internal fun isValidSubscriptionUrl(url: String): Boolean {
         val trimmed = url.trim()
         val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
-        return (uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) &&
+        return uri.scheme.equals("https", true) && uri.rawUserInfo == null &&
             !uri.host.isNullOrBlank() && (uri.port == -1 || uri.port in 1..65535)
     }
 
@@ -198,7 +199,8 @@ object CustomSubscriptionDialog {
                 val rawUrl = urlInput.text?.toString()?.trim().orEmpty()
                 if (!isValidSubscriptionUrl(rawUrl)) {
                     urlInput.requestFocus()
-                    urlLayout.error = activity.getString(DesignR.string.custom_subscription_invalid_url)
+                    urlLayout.error = activity.getString(if (rawUrl.startsWith("http://", true))
+                        com.github.kr328.clash.service.R.string.subscription_issue_https else DesignR.string.custom_subscription_invalid_url)
                     return@setOnClickListener
                 }
                 urlLayout.error = null
@@ -250,35 +252,17 @@ object CustomSubscriptionDialog {
                             { it.uuid.toString() }, { it.source }, { it.pending }
                         )
                         check(existing?.pending != true) {
-                            activity.getString(DesignR.string.profile_review_draft)
+                            "subscription:draft"
                         }
                         if (existing != null) {
                             setActive(existing)
                             return@withProfile true to existing.name
                         }
 
-                        val uuid = create(Profile.Type.Url, name, url)
-                        try {
-                            patch(uuid, name, url, intervalMs)
-                            withContext(NonCancellable) {
-                                commit(uuid)
-                            }
-                        } catch (e: Exception) {
-                            // Only release the draft. A completed import can outlive its activity.
-                            withContext(NonCancellable) {
-                                runCatching {
-                                    val draft = queryByUUID(uuid)
-                                    if (draft != null && !draft.imported && draft.pending &&
-                                        draft.name == name && draft.source == url && draft.interval == intervalMs
-                                    ) release(uuid)
-                                }
-                            }
-                            throw e
-                        }
-                        val created = checkNotNull(queryByUUID(uuid)?.takeIf {
-                            it.imported && !it.pending && it.source == url
-                        })
-                        setActive(created)
+                        val previousActive = queryActive()?.uuid
+                        val uuid = installUrl(null, "", name, url, intervalMs)
+                        val created = checkNotNull(queryByUUID(uuid)?.takeIf { it.imported && it.source == url })
+                        setActiveIfCurrent(uuid, previousActive)
                         false to created.name
                     }
                 }
@@ -302,8 +286,9 @@ object CustomSubscriptionDialog {
                     onImported?.invoke(resolvedName)
                 }
             } else {
-                val reason = result.exceptionOrNull()?.message
-                    ?: activity.getString(DesignR.string.unknown_error)
+                val failure = result.exceptionOrNull()
+                if (failure is CancellationException) throw failure
+                val reason = activity.getString(SubscriptionFailure.from(failure).messageId)
                 onError?.invoke(activity.getString(DesignR.string.custom_subscription_failed, reason))
             }
         }

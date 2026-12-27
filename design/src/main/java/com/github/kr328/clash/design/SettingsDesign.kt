@@ -8,11 +8,12 @@ import com.github.kr328.clash.design.util.bindAppBarElevation
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.root
 
-class SettingsDesign(context: Context) : Design<SettingsDesign.Request>(context) {
+class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = false) : Design<SettingsDesign.Request>(context) {
     enum class Request {
         StartApp,
         CheckUpdate,
         ViewSyncLog,
+        DiagnoseConnection,
         StartNetwork,
         StartOverride,
         StartMetaFeature,
@@ -27,18 +28,29 @@ class SettingsDesign(context: Context) : Design<SettingsDesign.Request>(context)
     override val root: View
         get() = binding.root
 
+    var advancedExpanded: Boolean = advancedInitiallyExpanded
+        private set
+
     init {
         binding.self = this
 
         binding.activityBarLayout.applyFrom(context)
 
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
+        applyAdvancedVisibility()
     }
 
     fun toggleAdvanced() {
-        val expand = binding.advancedGroup.visibility != View.VISIBLE
-        binding.advancedGroup.visibility = if (expand) View.VISIBLE else View.GONE
-        binding.advancedToggle.setText(if (expand) R.string.hide_advanced else R.string.show_advanced)
+        advancedExpanded = !advancedExpanded
+        applyAdvancedVisibility()
+    }
+
+    private fun applyAdvancedVisibility() {
+        binding.advancedGroup.visibility = if (advancedExpanded) View.VISIBLE else View.GONE
+        binding.advancedToggle.title = context.getText(
+            if (advancedExpanded) R.string.settings_collapse_advanced else R.string.settings_expand_advanced
+        )
+        binding.advancedToggle.setDisclosure(advancedExpanded)
     }
 
     fun request(request: Request) {

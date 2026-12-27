@@ -6,8 +6,8 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import java.io.File
-import java.util.zip.ZipFile
 
+// Lifecycle callbacks and listeners are confined to the app's main thread.
 object ApplicationObserver {
     private val _createdActivities: MutableSet<Activity> = mutableSetOf()
     private val _visibleActivities: MutableSet<Activity> = mutableSetOf()
@@ -24,15 +24,16 @@ object ApplicationObserver {
         }
 
     val createdActivities: Set<Activity>
-        get() = _createdActivities
+        get() = _createdActivities.toSet()
+
+    val isVisible: Boolean
+        get() = appVisible
 
     private val activityObserver = object : Application.ActivityLifecycleCallbacks {
-        @Synchronized
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
             _createdActivities.add(activity)
         }
 
-        @Synchronized
         override fun onActivityDestroyed(activity: Activity) {
             _createdActivities.remove(activity)
             _visibleActivities.remove(activity)
@@ -66,19 +67,8 @@ object ApplicationObserver {
 fun Context.verifyApk(): Boolean {
     return try {
         val info = applicationInfo
-        val sources = info.splitSourceDirs ?: arrayOf(info.sourceDir) ?: return false
-
-        val regexNativeLibrary = Regex("lib/(\\S+)/libclash.so")
-        val availableAbi = Build.SUPPORTED_ABIS.toSet()
-        val apkAbi = sources
-            .asSequence()
-            .filter { File(it).exists() }
-            .flatMap { ZipFile(it).entries().asSequence() }
-            .mapNotNull { regexNativeLibrary.matchEntire(it.name) }
-            .mapNotNull { it.groups[1]?.value }
-            .toSet()
-
-        availableAbi.intersect(apkAbi).isNotEmpty()
+        val sources = (listOfNotNull(info.sourceDir) + info.splitSourceDirs.orEmpty()).map(::File)
+        apkContainsSupportedClashLibrary(sources, Build.SUPPORTED_ABIS.asList())
     } catch (e: Exception) {
         false
     }

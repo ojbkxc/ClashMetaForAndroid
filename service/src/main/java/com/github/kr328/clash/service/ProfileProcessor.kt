@@ -19,11 +19,15 @@ import com.github.kr328.clash.service.util.processingDir
 import com.github.kr328.clash.service.util.sendProfileChanged
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -34,126 +38,133 @@ object ProfileProcessor {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
-    suspend fun apply(context: Context, uuid: UUID, callback: IFetchObserver? = null) {
+    internal suspend fun <T> edit(block: suspend () -> T): T = profileLock.withLock { block() }
+
+    // processLock owns the shared native staging directory. JNI has no cancellation method:
+    // drain an in-flight native writer before reusing its directory, but never commit a
+    // cancelled validation. Queued callers remain cancellable, as does lock acquisition.
+    private suspend fun validate(context: Context, draft: Pending, callback: IFetchObserver?): SubscriptionMeta? {
+        var cb = callback
         withContext(NonCancellable) {
-            processLock.withLock {
-                val snapshot = profileLock.withLock {
-                    val pending = PendingDao().queryByUUID(uuid)
-                        ?: throw IllegalArgumentException("profile $uuid not found")
-
-                    pending.enforceFieldValid()
-
-                    context.processingDir.deleteRecursively()
-                    context.processingDir.mkdirs()
-
-                    context.pendingDir.resolve(pending.uuid.toString())
-                        .copyRecursively(context.processingDir, overwrite = true)
-
-                    pending
+            Clash.fetchAndValid(context.processingDir, draft.source, draft.type != Profile.Type.File) {
+                try {
+                    cb?.updateStatus(it)
+                } catch (_: Exception) {
+                    cb = null
                 }
+            }.await()
+        }
+        currentCoroutineContext().ensureActive()
+        return if (draft.type == Profile.Type.Url) fetchSubscriptionMeta(context, draft.source) else null
+    }
 
-                val force = snapshot.type != Profile.Type.File
-                var cb = callback
+    private fun stage(context: Context, source: File?) {
+        val dir = context.processingDir
+        if (dir.exists() && !dir.deleteRecursively()) throw IOException("subscription:storage")
+        if (!dir.mkdirs()) throw IOException("subscription:storage")
+        if (source != null && (!source.isDirectory || !source.copyRecursively(dir, overwrite = true))) {
+            throw IOException("subscription:storage")
+        }
+    }
 
-                Clash.fetchAndValid(context.processingDir, snapshot.source, force) {
-                    try {
-                        cb?.updateStatus(it)
-                    } catch (e: Exception) {
-                        cb = null
-
-                        Log.w("Report fetch status: $e", e)
-                    }
-                }.await()
-
-                val subscriptionMeta = if (snapshot.type == Profile.Type.Url) {
-                    withContext(Dispatchers.IO) {
-                        fetchSubscriptionMeta(context, snapshot.source)
-                    }
-                } else null
-
-                profileLock.withLock {
-                    check(PendingDao().queryByUUID(snapshot.uuid) == snapshot) {
-                        "Profile changed during import; reopen it and retry"
-                    }
-                    val old = ImportedDao().queryByUUID(snapshot.uuid)
-                    val installed = snapshot.toInstalled(old, subscriptionMeta)
-                    // External-provider profiles have already passed the same fetch/validation.
-                    ProfileStorage.replace(context.processingDir, context.importedDir.resolve(snapshot.uuid.toString())) {
-                        Database.database.withTransaction {
-                            if (old != null) ImportedDao().update(installed) else ImportedDao().insert(installed)
-                            PendingDao().remove(snapshot.uuid)
-                        }
-                    }
-
-                    context.pendingDir.resolve(snapshot.uuid.toString()).deleteRecursively()
-                    context.sendProfileChanged(snapshot.uuid)
+    private suspend fun install(context: Context, draft: Pending, old: Imported?, meta: SubscriptionMeta?, removeDraft: Boolean) {
+        currentCoroutineContext().ensureActive()
+        // Once the first rename happens, finish the paired database/filesystem transaction.
+        withContext(NonCancellable) {
+            val installed = draft.toInstalled(old, meta)
+            ProfileStorage.replace(context.processingDir, context.importedDir.resolve(draft.uuid.toString())) {
+                Database.database.withTransaction {
+                    if (old == null) ImportedDao().insert(installed) else ImportedDao().update(installed)
+                    if (removeDraft) PendingDao().remove(draft.uuid)
                 }
+            }
+            if (removeDraft) context.pendingDir.resolve(draft.uuid.toString()).deleteRecursively()
+            context.sendProfileChanged(draft.uuid)
+        }
+    }
+
+    suspend fun apply(context: Context, uuid: UUID, callback: IFetchObserver? = null) = withContext(Dispatchers.IO) {
+        processLock.withLock {
+            val (draft, old) = edit {
+                val pending = PendingDao().queryByUUID(uuid) ?: error("subscription:changed")
+                pending.enforceFieldValid()
+                val previous = ImportedDao().queryByUUID(uuid)
+                val newUrl = pending.type == Profile.Type.Url && previous != null && previous.source != pending.source
+                stage(context, if (newUrl) null else context.pendingDir.resolve(uuid.toString()))
+                pending to previous
+            }
+            val meta = validate(context, draft, callback)
+            edit {
+                check(PendingDao().queryByUUID(uuid) == draft && ImportedDao().queryByUUID(uuid) == old) {
+                    "subscription:changed"
+                }
+                install(context, draft, old, meta, true)
             }
         }
     }
 
-    suspend fun update(context: Context, uuid: UUID, callback: IFetchObserver?) {
-        withContext(NonCancellable) {
-            processLock.withLock {
-                val snapshot = profileLock.withLock {
-                    val imported = ImportedDao().queryByUUID(uuid)
-                        ?: throw IllegalArgumentException("profile $uuid not found")
-
-                    context.processingDir.deleteRecursively()
-                    context.processingDir.mkdirs()
-
-                    context.importedDir.resolve(imported.uuid.toString())
-                        .copyRecursively(context.processingDir, overwrite = true)
-
-                    imported
+    // Automated imports/refreshes prepare their own validated staging copy. They never patch,
+    // consume, or "clean up" a draft owned by a person editing the same subscription.
+    suspend fun installUrl(context: Context, id: UUID?, expectedSource: String, name: String, source: String,
+                           interval: Long, callback: IFetchObserver? = null): UUID = withContext(Dispatchers.IO) {
+        processLock.withLock {
+            val uuid = id ?: UUID.randomUUID()
+            suspend fun requireUniqueSource() {
+                if (id != null) return
+                check(ImportedDao().queryAll().none { it.type == Profile.Type.Url && it.source == source }) { "subscription:changed" }
+                check(PendingDao().queryAll().none { it.type == Profile.Type.Url && it.source == source }) { "subscription:draft" }
+            }
+            val (draft, old) = edit {
+                requireUniqueSource()
+                val previous = ImportedDao().queryByUUID(uuid)
+                check((id == null && previous == null) ||
+                        (id != null && previous?.type == Profile.Type.Url && previous.source == expectedSource)) {
+                    "subscription:changed"
                 }
+                check(!PendingDao().exists(uuid)) { "subscription:draft" }
+                val pending = Pending(uuid, previous?.name ?: name, Profile.Type.Url, source,
+                    previous?.interval ?: interval, 0, 0, 0, 0)
+                pending.enforceFieldValid()
+                // A different subscription source must not inherit another source's provider files.
+                stage(context, previous?.takeIf { it.source == source }?.let { context.importedDir.resolve(uuid.toString()) })
+                pending to previous
+            }
+            val meta = validate(context, draft, callback)
+            edit {
+                requireUniqueSource()
+                check(!PendingDao().exists(uuid)) { "subscription:draft" }
+                check(ImportedDao().queryByUUID(uuid) == old) { "subscription:changed" }
+                install(context, draft, old, meta, false)
+            }
+            uuid
+        }
+    }
 
-                var cb = callback
-
-                Clash.fetchAndValid(context.processingDir, snapshot.source, true) {
-                    try {
-                        cb?.updateStatus(it)
-                    } catch (e: Exception) {
-                        cb = null
-
-                        Log.w("Report fetch status: $e", e)
-                    }
-                }.await()
-
-                val subscriptionMeta = if (snapshot.type == Profile.Type.Url) {
-                    withContext(Dispatchers.IO) {
-                        fetchSubscriptionMeta(context, snapshot.source)
-                    }
-                } else null
-
-                profileLock.withLock {
-                    val current = ImportedDao().queryByUUID(snapshot.uuid)
-                    if (current != null && current.source == snapshot.source) {
-                        ProfileStorage.replace(context.processingDir, context.importedDir.resolve(snapshot.uuid.toString())) {
-                            if (subscriptionMeta != null) {
-                                ImportedDao().update(
-                                    current.copy(
-                                        upload = subscriptionMeta.upload ?: current.upload,
-                                        download = subscriptionMeta.download ?: current.download,
-                                        total = subscriptionMeta.total ?: current.total,
-                                        expire = subscriptionMeta.expire ?: current.expire,
-                                    )
-                                )
-                            }
-                        }
-
-                        context.sendProfileChanged(snapshot.uuid)
-                    }
-                }
+    suspend fun update(context: Context, uuid: UUID, callback: IFetchObserver?) = withContext(Dispatchers.IO) {
+        processLock.withLock {
+            val old = edit {
+                val current = ImportedDao().queryByUUID(uuid) ?: error("subscription:changed")
+                check(current.type != Profile.Type.File) { "subscription:invalid" }
+                stage(context, context.importedDir.resolve(uuid.toString()))
+                current
+            }
+            val draft = Pending(uuid, old.name, old.type, old.source, old.interval, 0, 0, 0, 0)
+            val meta = validate(context, draft, callback)
+            edit {
+                check(ImportedDao().queryByUUID(uuid) == old) { "subscription:changed" }
+                install(context, draft, old, meta, false)
             }
         }
     }
 
     private fun fetchSubscriptionMeta(context: Context, url: String): SubscriptionMeta? {
-        if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) {
+        if (!url.startsWith("https://", true)) {
             return null
         }
 
@@ -176,7 +187,7 @@ object ProfileProcessor {
                 if (response.isSuccessful) {
                     userinfo = response.headers["subscription-userinfo"]
                     updateIntervalHeader = response.headers["profile-update-interval"]
-                    gotUsefulHeader = !userinfo.isNullOrBlank()
+                    gotUsefulHeader = !userinfo.isNullOrBlank() || !updateIntervalHeader.isNullOrBlank()
                 }
             }
 
@@ -205,8 +216,11 @@ object ProfileProcessor {
     suspend fun delete(context: Context, uuid: UUID) {
         withContext(NonCancellable) {
             profileLock.withLock {
-                ImportedDao().remove(uuid)
-                PendingDao().remove(uuid)
+                Database.database.withTransaction {
+                    ImportedDao().remove(uuid)
+                    PendingDao().remove(uuid)
+                }
+                ServiceStore(context).let { if (it.activeProfile == uuid) it.activeProfile = null }
 
                 val pending = context.pendingDir.resolve(uuid.toString())
                 val imported = context.importedDir.resolve(uuid.toString())
@@ -227,6 +241,17 @@ object ProfileProcessor {
                 context.pendingDir.resolve(uuid.toString()).deleteRecursively()
             }
         }
+    }
+
+    suspend fun activeIfCurrent(context: Context, uuid: UUID, expected: UUID?): Boolean = edit {
+        val store = ServiceStore(context)
+        val effective = store.activeProfile?.takeIf { ImportedDao().exists(it) }
+        if (effective != expected || !ImportedDao().exists(uuid)) return@edit false
+        if (expected != uuid) {
+            store.activeProfile = uuid
+            context.sendProfileChanged(uuid)
+        }
+        true
     }
 
     suspend fun active(context: Context, uuid: UUID) {
@@ -253,7 +278,10 @@ object ProfileProcessor {
             source.isEmpty() && type != Profile.Type.File ->
                 throw IllegalArgumentException("Invalid url")
 
-            source.isNotEmpty() && scheme != "https" && scheme != "http" && scheme != "content" ->
+            type == Profile.Type.Url && (scheme != "https" || Uri.parse(source).userInfo != null || Uri.parse(source).host.isNullOrBlank()) ->
+                throw IllegalArgumentException("subscription:https")
+
+            source.isNotEmpty() && scheme != "https" && scheme != "content" ->
                 throw IllegalArgumentException("Unsupported subscription URL scheme")
 
             interval != 0L && TimeUnit.MILLISECONDS.toMinutes(interval) < 15 ->

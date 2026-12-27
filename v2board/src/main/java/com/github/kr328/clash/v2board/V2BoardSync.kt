@@ -34,44 +34,33 @@ class V2BoardSync(private val context: Context) {
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .callTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(false)
             .followSslRedirects(false)
             .proxy(Proxy.NO_PROXY)
             .build()
     }
 
-    fun isConfiguredServer(value: String): Boolean {
-        val normalized = ensureProtocol(value)
-        if (!normalized.startsWith("https://")) return false
-        return (ConfigManager.getDomains() + ConfigManager.getServerUrl()).any {
-            ensureProtocol(it).equals(normalized, ignoreCase = true)
-        }
-    }
+    fun configuredOrigins(): Set<String> =
+        (listOf(ConfigManager.getServerUrl()) + ConfigManager.getDomains())
+            .mapNotNull(PanelOrigin::configuredBase).toSet()
+
+    fun isConfiguredServer(value: String): Boolean = PanelOrigin.configuredBase(value) in configuredOrigins()
+    fun isPanelPage(value: String?): Boolean = PanelOrigin.of(value) in configuredOrigins()
 
     fun getActiveUrl(): String {
-        if (isConfiguredServer(config.serverUrl)) return ensureProtocol(config.serverUrl)
-        val primaryUrl = ConfigManager.getServerUrl()
-        if (primaryUrl.isNotBlank()) return ensureProtocol(primaryUrl)
-        val domain = config.getDomainList().firstOrNull()?.takeIf { it.isNotBlank() } ?: return ""
-        return ensureProtocol(domain)
-    }
-
-    private fun ensureProtocol(url: String): String {
-        val trimmed = url.trim().trimEnd('/')
-        if (trimmed.isBlank()) return ""
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            return trimmed
-        }
-        return "https://$trimmed"
+        val origins = configuredOrigins()
+        val identity = session.identity()
+        if (identity.auth.isNotBlank() && identity.origin in origins) return identity.origin
+        return PanelOrigin.configuredBase(config.serverUrl)?.takeIf { it in origins } ?: origins.firstOrNull().orEmpty()
     }
 
     fun resetApi() {}
 
     suspend fun findWorkingDomain(excludeUrl: String? = null): String? {
         return withContext(Dispatchers.IO) {
-            val normalizedExclude = excludeUrl?.let { ensureProtocol(it) }
-            for (domain in config.getDomainList()) {
+            val normalizedExclude = PanelOrigin.of(excludeUrl)
+            for (url in configuredOrigins()) {
                 currentCoroutineContext().ensureActive()
-                val url = ensureProtocol(domain)
                 if (url.isBlank() || url == normalizedExclude) continue
                 try {
                     val request = Request.Builder()
@@ -90,6 +79,13 @@ class V2BoardSync(private val context: Context) {
         }
     }
 
+    private fun safeFailure(e: Exception): String = when {
+        e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLHandshakeException -> "subscription:cert"
+        e.message == "subscription:http:401" -> "subscription:http:401"
+        e.message == "subscription:invalid" || e is org.json.JSONException -> "subscription:invalid"
+        else -> "subscription:network"
+    }
+
     private fun executeAuthedGet(baseUrl: String, path: String, cleanAuth: String): Pair<Int, String> {
         // Only send credentials via Authorization header (supported by V2Board User middleware);
         // avoid query-string auth_data so tokens are not recorded in server/proxy access logs.
@@ -101,38 +97,45 @@ class V2BoardSync(private val context: Context) {
             .build()
 
         return httpClient.newCall(headerReq).execute().use { response ->
-            response.code to (response.body?.string() ?: "")
+            if (!response.isSuccessful) return@use response.code to ""
+            val body = response.body ?: return@use response.code to ""
+            val max = 1024L * 1024
+            val source = body.source()
+            require(body.contentLength() <= max && !source.request(max + 1)) { "subscription:invalid" }
+            response.code to source.readUtf8()
         }
     }
 
-    private suspend fun executeAuthedGetWithFailover(path: String, cleanAuth: String): Pair<String, Pair<Int, String>> {
-        var currentUrl = getActiveUrl()
-        if (currentUrl.isBlank()) {
-            currentUrl = findWorkingDomain()
-                ?: throw IllegalStateException("No working server URL found")
-        }
-
-        // Try the backup once. Do not retry the backup inside the primary request's catch.
-        val result = try {
-            executeAuthedGet(currentUrl, path, cleanAuth)
-        } catch (failure: java.io.IOException) {
+    /** A stored value from the page is only a candidate until the issuing panel accepts it. */
+    suspend fun verifyLogin(origin: String, candidate: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            check(origin in configuredOrigins() && candidate.isNotBlank()) { "subscription:http:401" }
+            val (code, response) = executeAuthedGet(origin, "/api/v1/user/info", candidate)
             currentCoroutineContext().ensureActive()
-            val backup = findWorkingDomain(currentUrl) ?: throw failure
-            SyncLog.add("主域名连接失败，已切换至备用域名")
-            return backup to executeAuthedGet(backup, path, cleanAuth)
+            when {
+                code !in 200..299 -> Result.failure(IllegalStateException("subscription:http:$code"))
+                JSONObject(response).optJSONObject("data") == null -> Result.failure(IllegalStateException("subscription:invalid"))
+                else -> Result.success(Unit)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(safeFailure(e)))
         }
-        if (result.first in 500..599) {
-            val backup = findWorkingDomain(currentUrl) ?: return currentUrl to result
-            SyncLog.add("主域名异常 (HTTP ${result.first})，已切换至备用域名")
-            return backup to executeAuthedGet(backup, path, cleanAuth)
-        }
-        return currentUrl to result
     }
 
-    suspend fun fetchSubscribeUrl(): Result<String> {
+    // An authenticated request belongs to its login origin, even when another configured
+    // panel is healthy. Do not follow a redirect or transparently copy the Authorization header.
+    private fun sessionGet(path: String, identity: SessionIdentity, cleanAuth: String): Pair<String, Pair<Int, String>> {
+        val origin = identity.origin
+        check(origin in configuredOrigins() && session.isCurrent(identity)) { "subscription:http:401" }
+        return origin to executeAuthedGet(origin, path, cleanAuth)
+    }
+
+    suspend fun fetchSubscribeUrl(identity: SessionIdentity = session.identity()): Result<String> {
         return withContext(Dispatchers.IO) {
             try {
-                val auth = session.authData
+                val auth = identity.auth
                 if (auth.isBlank()) {
                     SyncLog.add("获取订阅失败: 未登录")
                     return@withContext Result.failure(Exception("Not logged in"))
@@ -147,7 +150,7 @@ class V2BoardSync(private val context: Context) {
                     SyncLog.add("正在探测可用域名...")
                 }
 
-                val (activeUrl, result) = executeAuthedGetWithFailover("/api/v1/user/getSubscribe", cleanAuth)
+                val (activeUrl, result) = sessionGet("/api/v1/user/getSubscribe", identity, cleanAuth)
                 val (code, responseBody) = result
 
                 SyncLog.add("服务器响应: HTTP $code")
@@ -158,7 +161,7 @@ class V2BoardSync(private val context: Context) {
 
                     if (data != null) {
                         currentCoroutineContext().ensureActive()
-                        if (!session.updateSubscription(auth, data)) {
+                        if (!session.updateSubscription(identity, data)) {
                             return@withContext Result.failure(IllegalStateException("Account changed"))
                         }
                         val subscribeUrl = if (data.isNull("subscribe_url")) "" else data.optString("subscribe_url").trim()
@@ -166,64 +169,48 @@ class V2BoardSync(private val context: Context) {
 
                         val finalUrl = when {
                             subscribeUrl.isNotBlank() -> subscribeUrl
-                            token.isNotBlank() -> "$activeUrl/api/v1/client/subscribe?token=$token"
+                            token.isNotBlank() -> android.net.Uri.parse("$activeUrl/api/v1/client/subscribe").buildUpon().appendQueryParameter("token", token).build().toString()
                             else -> null
                         }
 
-                        SyncLog.add("最终订阅URL: ${finalUrl?.let { SyncLog.maskUrl(it) }}")
+                        SyncLog.add("已读取订阅信息")
 
                         if (finalUrl != null) {
-                            if (finalUrl.startsWith("http://") || finalUrl.startsWith("https://")) {
+                            if (PanelOrigin.of(finalUrl) != null) {
                                 Result.success(finalUrl)
                             } else {
                                 SyncLog.add("错误: 订阅URL格式无效")
-                                Result.failure(Exception("Invalid subscribe URL format"))
+                                Result.failure(Exception("subscription:https"))
                             }
                         } else {
                             SyncLog.add("错误: 服务器未返回订阅地址")
                             Result.failure(Exception("Subscribe URL is empty"))
                         }
                     } else {
-                        val msg = json.optString("message", "Unknown error")
-                        SyncLog.add("服务器返回异常: $msg")
-                        Result.failure(Exception(msg))
+                        Result.failure(Exception("subscription:invalid"))
                     }
                 } else {
-                    Log.w("V2BoardSync: HTTP error: $code")
-
-                    if (code == 401 || code == 403) {
-                        SyncLog.add("请求被拒绝 (HTTP $code)，可能需要重新登录")
-                        Result.failure(Exception("HTTP $code，可能需要重新登录"))
-                    } else {
-                        try {
-                            val json = JSONObject(responseBody)
-                            val msg = json.optString("message", "HTTP $code")
-                            SyncLog.add("请求失败: $msg")
-                            Result.failure(Exception(msg))
-                        } catch (_: Exception) {
-                            SyncLog.add("请求失败: HTTP $code")
-                            Result.failure(Exception("HTTP $code"))
-                        }
-                    }
+                    SyncLog.add("获取订阅失败 (HTTP $code)")
+                    Result.failure(Exception("subscription:http:$code"))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                Log.w("V2BoardSync: Network error", e)
-                SyncLog.add("网络错误: ${e.message}")
-                Result.failure(e)
+                Log.w("V2BoardSync: Subscription request failed")
+                SyncLog.add("获取订阅失败，请检查网络或重新登录")
+                Result.failure(IllegalStateException(safeFailure(e)))
             }
         }
     }
 
-    suspend fun fetchUserInfo(): Result<Unit> {
+    suspend fun fetchUserInfo(identity: SessionIdentity = session.identity()): Result<Unit> {
         return withContext(Dispatchers.IO) {
             try {
-                val auth = session.authData
+                val auth = identity.auth
                 if (auth.isBlank()) return@withContext Result.failure(Exception("Not logged in"))
 
                 val cleanAuth = auth.trim().removeSurrounding("\"").removeSurrounding("'")
-                val (_, result) = executeAuthedGetWithFailover("/api/v1/user/info", cleanAuth)
+                val (_, result) = sessionGet("/api/v1/user/info", identity, cleanAuth)
                 val (code, responseBody) = result
 
                 if (code in 200..299) {
@@ -231,7 +218,7 @@ class V2BoardSync(private val context: Context) {
                     val data = json.optJSONObject("data")
                     if (data != null) {
                         currentCoroutineContext().ensureActive()
-                        if (!session.updateBalance(auth, data.optInt("balance", 0))) {
+                        if (!session.updateBalance(identity, data.optInt("balance", 0))) {
                             return@withContext Result.failure(IllegalStateException("Account changed"))
                         }
                     }
@@ -242,8 +229,8 @@ class V2BoardSync(private val context: Context) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                Log.w("V2BoardSync: fetchUserInfo error", e)
-                Result.failure(e)
+                Log.w("V2BoardSync: Account request failed")
+                Result.failure(IllegalStateException(safeFailure(e)))
             }
         }
     }

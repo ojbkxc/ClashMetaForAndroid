@@ -50,20 +50,11 @@ object RootHelper {
         cachedProxyUid = uid
     }
 
-    /**
-     * Check if root permission is available (passive check only, no dialog)
-     * Use requestRootWithRetry() for active root request with dialog
-     */
-    fun isRootAvailable(): Boolean {
-        return RootChecker.isRooted()
-    }
+    /** A passive check of the current process' authorized, live shell. */
+    fun isRootAvailable(): Boolean = RootChecker.hasAuthorizedSession()
 
-    /**
-     * Request root permission again (with retry)
-     */
-    fun requestRootWithRetry(): Boolean {
-        return RootChecker.requestRootWithRetry()
-    }
+    /** Explicit permission request, never called in the background. */
+    fun requestRoot(): Boolean = RootChecker.requestRoot()
 
     /**
      * Set DNS hijack mode
@@ -387,6 +378,7 @@ object RootHelper {
         // Try with retry
         var lastError = ""
         for (retry in 0..MAX_RETRY_COUNT) {
+            if (!isRootAvailable()) return false to "Root session unavailable"
             clearTransparentProxy()
 
             val proxyUid = getAppUid()
@@ -961,6 +953,7 @@ object RootHelper {
      * Apply lock background rules
      */
     suspend fun applyLockBackground(): Pair<Boolean, String> {
+        if (!isRootAvailable()) return false to "Root session unavailable"
         clearLockBackground()
 
         if (!ensureChain("mangle", CHAIN_LOCK_BG)) {
@@ -997,6 +990,7 @@ object RootHelper {
      * Apply DNS hijack rules (independent call)
      */
     suspend fun applyDnsHijack(): Pair<Boolean, String> {
+        if (!isRootAvailable()) return false to "Root session unavailable"
         clearDnsHijack()
 
         val proxyUid = getAppUid()
@@ -1079,7 +1073,7 @@ object RootHelper {
     fun cleanupLeftoverRules() {
         try {
             // Check if root is available
-            if (!RootChecker.isRooted()) {
+            if (!isRootAvailable()) {
                 return
             }
             

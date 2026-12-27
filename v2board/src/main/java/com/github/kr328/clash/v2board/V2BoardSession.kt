@@ -4,22 +4,23 @@ import android.content.Context
 import com.github.kr328.clash.common.store.Store
 import com.github.kr328.clash.common.store.asStoreProvider
 
+data class SessionIdentity(val auth: String, val origin: String) {
+    override fun toString(): String = "SessionIdentity(redacted)"
+}
+
 class V2BoardSession(context: Context) {
-    private val store = Store(
-        context
-            .getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
-            .asStoreProvider()
-    )
+    private val preferences = context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+    private val store = Store(preferences.asStoreProvider())
+    private val credentialStore = SecureCredentialStore(preferences)
+    @Volatile private var credentials = credentialStore.load()
 
-    var authData: String by store.string(
-        key = "auth_data",
-        defaultValue = "",
-    )
-
-    var userToken: String by store.string(
-        key = "user_token",
-        defaultValue = "",
-    )
+    val authData: String get() = credentials.auth
+    val userToken: String get() = credentials.token
+    val authOrigin: String get() = credentials.origin
+    fun identity(): SessionIdentity = credentials.let { SessionIdentity(it.auth, it.origin) }
+    private fun configured(origin: String): Boolean = origin.isNotBlank() &&
+        (origin == ConfigManager.getServerUrl() || origin in ConfigManager.getDomains())
+    fun isCurrent(identity: SessionIdentity): Boolean = identity.auth.isNotBlank() && configured(identity.origin) && this.identity() == identity
 
     var email: String by store.string(
         key = "email",
@@ -70,37 +71,49 @@ class V2BoardSession(context: Context) {
         if (email.isBlank()) return null
         return try {
             val json = org.json.JSONObject(profileUuidByEmail)
-            val key = json.keys().asSequence().firstOrNull { it.equals(email.trim(), ignoreCase = true) }
-                ?: return null
+            val key = accountKey(email) ?: return null
             json.optString(key, "").takeIf { it.isNotBlank() }
         } catch (_: Exception) {
             null
         }
     }
 
-    val isLoggedIn: Boolean
-        get() = authData.isNotBlank()
+    private fun accountKey(account: String): String? =
+        authOrigin.takeIf { it.isNotBlank() }?.let { "$it|${account.trim().lowercase(java.util.Locale.ROOT)}" }
+
+    val isLoggedIn: Boolean get() = credentials.let { it.valid && configured(it.origin) }
+
+    init {
+        if (!isLoggedIn) {
+            credentials = SessionCredentials()
+            credentialStore.save(credentials)
+            resetAccount()
+        }
+    }
 
     @Synchronized
-    fun bindProfile(auth: String, uuid: String): Boolean {
-        if (auth.isBlank() || auth != authData) return false
+    fun bindProfile(identity: SessionIdentity, uuid: String): Boolean {
+        if (!isCurrent(identity)) return false
         val account = email.trim()
         if (account.isNotBlank()) {
             val mappings = runCatching { org.json.JSONObject(profileUuidByEmail) }
                 .getOrElse { org.json.JSONObject() }
-            val key = mappings.keys().asSequence().firstOrNull { it.equals(account, ignoreCase = true) }
-            mappings.put(key ?: account, uuid)
-            profileUuidByEmail = mappings.toString()
+            accountKey(account)?.let { key ->
+                mappings.put(key, uuid)
+                profileUuidByEmail = mappings.toString()
+            }
         }
         v2boardProfileUuid = uuid
         return true
     }
 
     @Synchronized
-    fun save(authData: String, userToken: String, email: String = "") {
-        if (this.authData != authData) resetAccount()
-        this.authData = authData
-        this.userToken = userToken
+    fun save(authData: String, userToken: String, email: String = "", origin: String = "") {
+        val candidate = SessionCredentials(authData, userToken, PanelOrigin.configuredBase(origin).orEmpty())
+        if (!candidate.valid || !configured(candidate.origin)) return
+        if (this.authData != authData || authOrigin != candidate.origin) resetAccount()
+        credentials = candidate
+        credentialStore.save(candidate)
         if (email.isNotBlank()) selectAccount(email)
         hasEverLoggedIn = true
     }
@@ -113,8 +126,8 @@ class V2BoardSession(context: Context) {
     }
 
     @Synchronized
-    fun updateSubscription(auth: String, data: org.json.JSONObject): Boolean {
-        if (auth.isBlank() || authData != auth) return false
+    fun updateSubscription(identity: SessionIdentity, data: org.json.JSONObject): Boolean {
+        if (!isCurrent(identity)) return false
         if (!data.isNull("email")) selectAccount(data.optString("email"))
         planName = data.optJSONObject("plan")?.optString("name", "").orEmpty()
         resetDay = data.optInt("reset_day", 0)
@@ -123,8 +136,8 @@ class V2BoardSession(context: Context) {
     }
 
     @Synchronized
-    fun updateBalance(auth: String, amount: Int): Boolean {
-        if (auth.isBlank() || authData != auth) return false
+    fun updateBalance(identity: SessionIdentity, amount: Int): Boolean {
+        if (!isCurrent(identity)) return false
         balance = amount
         return true
     }
@@ -140,8 +153,8 @@ class V2BoardSession(context: Context) {
 
     @Synchronized
     fun clear() {
-        authData = ""
-        userToken = ""
+        credentials = SessionCredentials()
+        credentialStore.save(credentials)
         // Keep the account-specific mappings, never the previous active identity.
         resetAccount()
     }

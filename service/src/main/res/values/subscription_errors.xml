@@ -1,0 +1,13 @@
+<resources>
+    <string name="subscription_issue_https">Use a direct HTTPS subscription link. Insecure or cross-site redirects are not allowed.</string>
+    <string name="subscription_issue_auth">Access denied. Sign in again or check the subscription with your provider.</string>
+    <string name="subscription_issue_link">Link no longer available. Copy a new subscription link from your account.</string>
+    <string name="subscription_issue_busy">The subscription server is busy. Try again later.</string>
+    <string name="subscription_issue_network">Cannot securely reach the subscription server. Check your network and try again.</string>
+    <string name="subscription_issue_format">Not a usable Clash configuration. Check the subscription format and its providers.</string>
+    <string name="subscription_issue_storage">Cannot save the subscription. Check free storage and try again.</string>
+    <string name="subscription_issue_changed">The subscription or selected account changed. Reopen it before retrying.</string>
+    <string name="subscription_issue_draft">There are unsaved changes. Save or discard the draft before syncing.</string>
+    <string name="subscription_issue_unknown">Could not update the subscription. Check the link before retrying.</string>
+    <string name="subscription_issue_cert">The server certificate could not be verified. Check your device clock or contact your provider; keep certificate verification enabled.</string>
+</resources>

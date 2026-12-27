@@ -50,20 +50,26 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
 
     override suspend fun run() {
         val loaded = receiveBroadcast(capacity = Channel.CONFLATED) {
+            addAction(Intents.ACTION_CLASH_STARTED)
             addAction(Intents.ACTION_PROFILE_LOADED)
         }
+        var lastTitle: CharSequence? = null
 
         while (true) {
+            val profile = StatusProvider.currentProfile
+            if (profile != null) {
+                val title = profile.takeIf { it.isNotBlank() } ?: defaultTitle
+                if (title != lastTitle) {
+                    val notification = builder
+                        .setContentTitle(title)
+                        .setContentText(service.getText(R.string.running))
+                        .build()
+
+                    service.startForegroundCompat(R.id.nf_clash_status, notification)
+                    lastTitle = title
+                }
+            }
             loaded.receive()
-
-            val profileName = StatusProvider.currentProfile ?: defaultTitle
-
-            val notification = builder
-                .setContentTitle(profileName)
-                .setContentText(service.getText(R.string.running))
-                .build()
-
-            service.startForegroundCompat(R.id.nf_clash_status, notification)
         }
     }
 

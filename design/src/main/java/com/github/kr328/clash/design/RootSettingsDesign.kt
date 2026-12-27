@@ -2,149 +2,135 @@ package com.github.kr328.clash.design
 
 import android.content.Context
 import android.view.View
+import android.widget.LinearLayout
+import com.github.kr328.clash.common.compat.getDrawableCompat
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
-import com.github.kr328.clash.design.preference.*
-import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.design.databinding.PreferenceSwitchBinding
+import com.github.kr328.clash.design.preference.ClickablePreference
+import com.github.kr328.clash.design.preference.PreferenceScreen
+import com.github.kr328.clash.design.preference.TipsPreference
+import com.github.kr328.clash.design.preference.category
+import com.github.kr328.clash.design.preference.clickable
+import com.github.kr328.clash.design.preference.preferenceScreen
+import com.github.kr328.clash.design.preference.tips
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.bindAppBarElevation
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.root
-import com.github.kr328.clash.design.R
-import com.github.kr328.clash.service.store.ServiceStore
-import kotlinx.coroutines.launch
 
 class RootSettingsDesign(
     context: Context,
-    srvStore: ServiceStore,
-    rootAvailable: Boolean,
+    initialState: State,
 ) : Design<RootSettingsDesign.Request>(context) {
-    enum class Request {
-        ApplyTransparentProxy,
-        ApplyLockBackground,
-        ApplyDnsHijack,
-        ClearTransparentProxy,
-        ClearLockBackground,
-        ClearDnsHijack,
-        ClearAllRules,
-        RequestRoot,
+    enum class Feature { TransparentProxy, LockBackground, DnsHijack }
+
+    data class State(
+        val authorized: Boolean,
+        val enabled: Set<Feature>,
+    )
+
+    sealed interface Request {
+        data class SetFeature(val feature: Feature, val enabled: Boolean) : Request
+        data object ClearAllRules : Request
+        data object RequestRoot : Request
     }
 
     private val binding = DesignSettingsCommonBinding
         .inflate(context.layoutInflater, context.root, false)
+    private val switches = mutableMapOf<Feature, PreferenceSwitchBinding>()
+    private lateinit var permission: ClickablePreference
+    private lateinit var clearAll: ClickablePreference
+    private lateinit var sessionNote: TipsPreference
+    private var state = initialState
+    private var busy = false
 
     override val root: View
         get() = binding.root
 
     init {
         binding.surface = surface
-
         binding.activityBarLayout.applyFrom(context)
-
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
 
         val screen = preferenceScreen(context) {
-            val rootDependencies: MutableList<Preference> = mutableListOf()
-
             category(R.string.root_settings)
-
-            // Root 状态提示
-            if (!rootAvailable) {
-                clickable(
-                    icon = R.drawable.ic_baseline_sync,
-                    title = R.string.root_request_permission,
-                    summary = R.string.root_request_permission_summary,
-                ) {
-                    clicked {
-                        requests.trySend(Request.RequestRoot)
-                    }
-                }
-            }
-
-            switch(
-                value = srvStore::rootTransparentProxy,
-                icon = R.drawable.ic_baseline_vpn_lock,
-                title = R.string.root_transparent_proxy,
-                summary = R.string.root_transparent_proxy_summary,
+            sessionNote = tips(R.string.root_session_external)
+            permission = clickable(
+                icon = R.drawable.ic_baseline_sync,
+                title = R.string.root_request_permission,
+                summary = R.string.root_session_permission_summary,
             ) {
-                rootDependencies.add(this)
-                enabled = rootAvailable
-                listener = OnChangedListener {
-                    if (srvStore.rootTransparentProxy) {
-                        // 智能提示：检查是否同时启用了DNS劫持
-                        if (!srvStore.rootDnsHijack) {
-                            launch {
-                                showToast(
-                                    context.getString(R.string.root_transparent_proxy_dns_hint),
-                                    ToastDuration.Long
-                                )
-                            }
-                        }
-                        requests.trySend(Request.ApplyTransparentProxy)
-                    } else {
-                        requests.trySend(Request.ClearTransparentProxy)
-                    }
-                }
+                clicked { submit(Request.RequestRoot) }
             }
 
-            switch(
-                value = srvStore::rootLockBackground,
-                icon = R.drawable.ic_baseline_restore,
-                title = R.string.root_lock_background,
-                summary = R.string.root_lock_background_summary,
-            ) {
-                rootDependencies.add(this)
-                enabled = rootAvailable
-                listener = OnChangedListener {
-                    if (srvStore.rootLockBackground) {
-                        requests.trySend(Request.ApplyLockBackground)
-                    } else {
-                        requests.trySend(Request.ClearLockBackground)
-                    }
-                }
-            }
+            addFeature(Feature.TransparentProxy, R.drawable.ic_baseline_vpn_lock,
+                R.string.root_transparent_proxy, R.string.root_transparent_proxy_summary)
+            tips(R.string.root_hotspot_scope)
+            addFeature(Feature.LockBackground, R.drawable.ic_baseline_restore,
+                R.string.root_lock_background, R.string.root_lock_background_summary)
+            addFeature(Feature.DnsHijack, R.drawable.ic_baseline_dns,
+                R.string.root_dns_hijack, R.string.root_dns_hijack_summary)
 
-            switch(
-                value = srvStore::rootDnsHijack,
-                icon = R.drawable.ic_baseline_dns,
-                title = R.string.root_dns_hijack,
-                summary = R.string.root_dns_hijack_summary,
-            ) {
-                rootDependencies.add(this)
-                enabled = rootAvailable
-                listener = OnChangedListener {
-                    if (srvStore.rootDnsHijack) {
-                        // 智能提示：检查是否同时启用了透明代理
-                        if (!srvStore.rootTransparentProxy) {
-                            launch {
-                                showToast(
-                                    context.getString(R.string.root_dns_hijack_warning),
-                                    ToastDuration.Long
-                                )
-                            }
-                        }
-                        requests.trySend(Request.ApplyDnsHijack)
-                    } else {
-                        requests.trySend(Request.ClearDnsHijack)
-                    }
-                }
-            }
-
-            clickable(
+            clearAll = clickable(
                 icon = R.drawable.ic_baseline_clear_all,
                 title = R.string.clear_all_root_rules,
                 summary = R.string.clear_all_root_rules_summary,
             ) {
-                enabled = rootAvailable
-                clicked {
-                    requests.trySend(Request.ClearAllRules)
-                }
+                clicked { submit(Request.ClearAllRules) }
             }
         }
 
         binding.content.addView(screen.root)
+        updateState(initialState)
     }
 
-    fun request(request: Request) {
-        requests.trySend(request)
+    private fun PreferenceScreen.addFeature(feature: Feature, icon: Int, title: Int, summary: Int) {
+        val row = PreferenceSwitchBinding.inflate(context.layoutInflater, root, false)
+        row.iconView.background = context.getDrawableCompat(icon)
+        row.titleView.setText(title)
+        row.summaryView.setText(summary)
+        row.root.setOnClickListener {
+            // These are intent controls: do not flip the switch until the operation is accepted.
+            submit(Request.SetFeature(feature, !row.switchView.isChecked))
+        }
+        switches[feature] = row
+        root.addView(row.root, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
+    }
+
+    private fun submit(request: Request) {
+        if (busy || (request != Request.RequestRoot && !state.authorized)) return
+        busy = true
+        render()
+        if (!requests.trySend(request).isSuccess) updateState(state)
+    }
+
+    fun updateState(state: State) {
+        busy = false
+        refreshState(state)
+    }
+
+    fun refreshState(state: State) {
+        this.state = state
+        render()
+    }
+
+    private fun render() {
+        val authorized = state.authorized
+        sessionNote.text = context.getString(
+            if (authorized) R.string.root_session_active else R.string.root_session_external
+        )
+        permission.view.visibility = if (authorized) View.GONE else View.VISIBLE
+        permission.enabled = !busy
+        clearAll.enabled = authorized && !busy
+        switches.forEach { (feature, row) ->
+            row.switchView.isChecked = feature in state.enabled
+            val enabled = authorized && !busy
+            row.root.isEnabled = enabled
+            row.root.isFocusable = enabled
+            row.root.isClickable = enabled
+            row.root.alpha = if (enabled) 1f else 0.45f
+        }
     }
 }

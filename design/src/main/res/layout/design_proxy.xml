@@ -76,7 +76,7 @@
                                 android:clickable="true"
                                 android:contentDescription="@string/route_test_node_latency"
                                 android:focusable="true"
-                                android:onClick="@{() -> self.requestUrlTesting()}"
+                                android:onClick="@{() -> self.requestDirectTest()}"
                                 android:padding="12dp"
                                 android:src="@drawable/ic_baseline_flash_on" />
 
@@ -163,6 +163,16 @@
                     app:tabMode="scrollable"
                     app:tabSelectedTextColor="?attr/colorOnSurface"
                     app:tabTextColor="?attr/colorTextSecondary" />
+
+                <TextView
+                    android:id="@+id/node_test_coverage"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="4dp"
+                    android:textColor="?attr/colorTextSecondary"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
 
                 <!-- Horizontal region quick-filter pills -->
                 <HorizontalScrollView

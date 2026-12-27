@@ -18,9 +18,6 @@
             name="homeLoaded"
             type="boolean" />
         <variable
-            name="hasActiveProfile"
-            type="boolean" />
-        <variable
             name="syncingSubscription"
             type="boolean" />
 
@@ -45,91 +42,78 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:animateLayoutChanges="true"
                 android:clipToPadding="false"
                 android:orientation="vertical"
-                android:paddingHorizontal="@dimen/main_padding_horizontal"
+                android:paddingStart="@dimen/main_padding_horizontal"
+                android:paddingEnd="@dimen/main_padding_horizontal"
                 android:paddingTop="@{(float) self.surface.insets.top + @dimen/main_card_margin_vertical}"
                 android:paddingBottom="@{(float) self.surface.insets.bottom + @dimen/dialog_padding}">
 
-                <!-- Top Bar: Account pill on left, fixed Settings button on right -->
+                <!-- Keep one account action and reserve the full settings touch target. -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="16dp"
+                    android:layout_marginBottom="12dp"
                     android:gravity="center_vertical"
-                    android:minHeight="@dimen/main_top_banner_height"
                     android:orientation="horizontal">
 
                     <LinearLayout
                         android:id="@+id/account_pill"
-                        android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
                         android:background="@drawable/bg_pill_subtle"
                         android:clickable="true"
                         android:focusable="true"
-                        android:foreground="?attr/selectableItemBackgroundBorderless"
+                        android:foreground="?attr/selectableItemBackground"
                         android:gravity="center_vertical"
-                        android:maxWidth="220dp"
+                        android:minHeight="48dp"
                         android:onClick="@{() -> self.request(Request.OpenV2BoardLogin)}"
                         android:orientation="horizontal"
-                        android:paddingStart="10dp"
-                        android:paddingEnd="14dp">
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingBottom="6dp">
 
                         <ImageView
                             android:layout_width="@dimen/main_logo_size"
                             android:layout_height="@dimen/main_logo_size"
-                            android:contentDescription="@string/v2board_dashboard"
+                            android:importantForAccessibility="no"
                             android:src="@drawable/ic_clash" />
 
-                        <TextView
-                            android:id="@+id/account_label"
-                            android:layout_width="wrap_content"
+                        <LinearLayout
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:maxWidth="156dp"
-                            android:text="@string/home_login_account"
-                            android:textColor="?attr/colorOnSurface"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
+                            android:layout_weight="1"
+                            android:orientation="vertical">
 
-                    <View
-                        android:layout_width="0dp"
-                        android:layout_height="0dp"
-                        android:layout_weight="1" />
+                            <TextView
+                                android:id="@+id/account_label"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="@string/home_login_account"
+                                android:textColor="?attr/colorOnSurface"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
 
-                    <LinearLayout
-                        android:id="@+id/balance_pill"
-                        android:layout_width="wrap_content"
-                        android:layout_height="34dp"
-                        android:layout_marginEnd="6dp"
-                        android:background="@drawable/bg_pill_subtle"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?attr/selectableItemBackgroundBorderless"
-                        android:gravity="center_vertical"
-                        android:onClick="@{() -> self.request(Request.OpenV2BoardLogin)}"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="10dp"
-                        android:visibility="gone">
-
-                        <TextView
-                            android:id="@+id/account_balance"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:singleLine="true"
-                            android:textColor="?attr/colorPrimary"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
+                            <TextView
+                                android:id="@+id/account_balance"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="?attr/colorPrimary"
+                                android:textSize="12sp"
+                                android:visibility="gone" />
+                        </LinearLayout>
                     </LinearLayout>
 
                     <FrameLayout
                         android:id="@+id/settings_button"
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
                         android:contentDescription="@string/settings"
@@ -150,7 +134,8 @@
                     android:id="@+id/card_status"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginVertical="@dimen/main_card_margin_vertical"
+                    android:layout_marginTop="@dimen/main_card_margin_vertical"
+                    android:layout_marginBottom="@dimen/main_card_margin_vertical"
                     android:clickable="false"
                     android:focusable="false"
                     android:foreground="?attr/selectableItemBackground"
@@ -183,7 +168,8 @@
                             <LinearLayout
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_marginHorizontal="12dp"
+                                android:layout_marginStart="12dp"
+                                android:layout_marginEnd="12dp"
                                 android:layout_weight="1"
                                 android:orientation="vertical">
 
@@ -208,21 +194,25 @@
                                     android:textSize="13sp" />
                             </LinearLayout>
 
-                            <TextView
-                                android:id="@+id/status_action_pill"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:background="@drawable/bg_home_action_pill"
-                                android:gravity="center"
-                                android:maxWidth="120dp"
-                                android:paddingHorizontal="14dp"
-                                android:paddingVertical="7dp"
-                                android:text="@string/home_connect_cta"
-                                android:textColor="?attr/colorPrimaryButtonText"
-                                android:textSize="13sp"
-                                android:textStyle="bold"
-                                android:visibility="gone" />
                         </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/status_action_pill"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:background="@drawable/bg_home_action_pill"
+                            android:gravity="center"
+                            android:minHeight="48dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
+                            android:paddingTop="8dp"
+                            android:paddingBottom="8dp"
+                            android:text="@string/home_connect_cta"
+                            android:textColor="?attr/colorPrimaryButtonText"
+                            android:textSize="15sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
 
                         <!-- Live traffic row (shown only when connected) -->
                         <LinearLayout
@@ -236,33 +226,31 @@
 
                             <TextView
                                 android:id="@+id/traffic_upload"
-                                android:layout_width="wrap_content"
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
+                                android:layout_weight="1"
                                 android:textColor="?attr/colorTextSecondary"
                                 android:textSize="12sp" />
 
                             <TextView
                                 android:id="@+id/traffic_download"
-                                android:layout_width="wrap_content"
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="16dp"
+                                android:layout_marginStart="8dp"
+                                android:layout_weight="1"
                                 android:textColor="?attr/colorTextSecondary"
                                 android:textSize="12sp" />
-
-                            <View
-                                android:layout_width="0dp"
-                                android:layout_height="0dp"
-                                android:layout_weight="1" />
-
-                            <TextView
-                                android:id="@+id/status_expiry"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:textColor="?attr/colorTextSecondary"
-                                android:textSize="12sp"
-                                android:textStyle="bold"
-                                android:visibility="gone" />
                         </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/status_expiry"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:textColor="?attr/colorTextSecondary"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
@@ -271,7 +259,8 @@
                     android:id="@+id/card_proxy"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginVertical="@dimen/main_card_margin_vertical"
+                    android:layout_marginTop="@dimen/main_card_margin_vertical"
+                    android:layout_marginBottom="@dimen/main_card_margin_vertical"
                     android:clickable="true"
                     android:focusable="true"
                     android:foreground="?attr/selectableItemBackground"
@@ -288,8 +277,10 @@
                         android:layout_height="wrap_content"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
-                        android:paddingHorizontal="18dp"
-                        android:paddingVertical="18dp">
+                        android:paddingStart="18dp"
+                        android:paddingEnd="18dp"
+                        android:paddingTop="18dp"
+                        android:paddingBottom="18dp">
 
                         <ImageView
                             android:layout_width="24dp"
@@ -318,7 +309,8 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="3dp"
                                 android:ellipsize="end"
-                                android:maxLines="1"
+                                android:maxLines="2"
+                                android:text="@string/home_choose_route_hint"
                                 android:textColor="?attr/colorTextSecondary"
                                 android:textSize="13sp" />
                         </LinearLayout>
@@ -327,9 +319,8 @@
                             android:layout_width="20dp"
                             android:layout_height="20dp"
                             android:importantForAccessibility="no"
-                            android:rotation="180"
                             android:alpha="0.5"
-                            android:src="@drawable/ic_baseline_arrow_back" />
+                            android:src="@drawable/ic_home_chevron" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
@@ -338,7 +329,8 @@
                     android:id="@+id/card_profile"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginVertical="@dimen/main_card_margin_vertical"
+                    android:layout_marginTop="@dimen/main_card_margin_vertical"
+                    android:layout_marginBottom="@dimen/main_card_margin_vertical"
                     android:clickable="true"
                     android:focusable="true"
                     android:foreground="?attr/selectableItemBackground"
@@ -353,8 +345,10 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:orientation="vertical"
-                        android:paddingHorizontal="18dp"
-                        android:paddingVertical="18dp">
+                        android:paddingStart="18dp"
+                        android:paddingEnd="18dp"
+                        android:paddingTop="18dp"
+                        android:paddingBottom="18dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -376,15 +370,23 @@
                                 android:orientation="vertical">
 
                                 <TextView
-                                    android:id="@+id/profile_title"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:ellipsize="end"
-                                    android:maxLines="1"
-                                    android:text="@string/home_no_subscription"
+                                    android:text="@string/home_subscription_title"
                                     android:textColor="?attr/colorOnSurface"
                                     android:textSize="16sp"
                                     android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/profile_title"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="3dp"
+                                    android:ellipsize="end"
+                                    android:maxLines="2"
+                                    android:text="@string/home_no_subscription"
+                                    android:textColor="?attr/colorOnSurface"
+                                    android:textSize="14sp" />
 
                                 <TextView
                                     android:id="@+id/profile_subtitle"
@@ -398,66 +400,70 @@
                                     android:textSize="13sp" />
                             </LinearLayout>
 
-                            <FrameLayout
-                                android:id="@+id/btn_quick_sync"
-                                android:layout_width="48dp"
-                                android:layout_height="48dp"
-                                android:alpha="@{syncingSubscription ? 0.45f : 1f}"
-                                android:background="?attr/selectableItemBackgroundBorderless"
-                                android:clickable="true"
-                                android:contentDescription="@{syncingSubscription ? @string/home_syncing_routes : @string/home_sync_now}"
-                                android:enabled="@{!syncingSubscription}"
-                                android:focusable="true"
-                                android:onClick="@{() -> self.request(Request.SyncSubscription)}"
-                                android:visibility="@{isLoggedIn ? View.VISIBLE : View.GONE}">
-
-                                <ImageView
-                                    android:layout_width="20dp"
-                                    android:layout_height="20dp"
-                                    android:layout_gravity="center"
-                                    android:importantForAccessibility="no"
-                                    android:src="@drawable/ic_baseline_sync" />
-                            </FrameLayout>
-
-                            <FrameLayout
-                                android:id="@+id/btn_add_subscription"
-                                android:layout_width="48dp"
-                                android:layout_height="48dp"
-                                android:background="?attr/selectableItemBackgroundBorderless"
-                                android:clickable="true"
-                                android:contentDescription="@string/home_import_link"
-                                android:focusable="true"
-                                android:onClick="@{() -> self.request(Request.AddSubscription)}"
-                                android:visibility="@{hasActiveProfile ? View.VISIBLE : View.GONE}">
-
-                                <ImageView
-                                    android:layout_width="22dp"
-                                    android:layout_height="22dp"
-                                    android:layout_gravity="center"
-                                    android:importantForAccessibility="no"
-                                    android:src="@drawable/ic_baseline_add" />
-                            </FrameLayout>
+                            <ImageView
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_marginStart="8dp"
+                                android:alpha="0.5"
+                                android:importantForAccessibility="no"
+                                    android:src="@drawable/ic_home_chevron" />
                         </LinearLayout>
 
-                        <TextView
-                            android:id="@+id/btn_import_subscription"
-                            android:layout_width="wrap_content"
+                        <!-- Labeled actions, independent of the subscription card's open action. -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_pill_subtle"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:foreground="?attr/selectableItemBackground"
-                            android:gravity="center"
-                            android:minHeight="48dp"
-                            android:onClick="@{() -> self.request(Request.AddSubscription)}"
-                            android:paddingHorizontal="14dp"
-                            android:paddingVertical="8dp"
-                            android:text="@string/home_import_link"
-                            android:textColor="?attr/colorOnSurface"
-                            android:textSize="14sp"
-                            android:textStyle="bold"
-                            android:visibility="@{homeLoaded &amp;&amp; !hasActiveProfile ? View.VISIBLE : View.GONE}" />
+                            android:layout_marginTop="10dp"
+                            android:baselineAligned="false"
+                            android:orientation="horizontal"
+                            android:visibility="@{homeLoaded ? View.VISIBLE : View.GONE}">
+
+                            <TextView
+                                android:id="@+id/btn_import_subscription"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_pill_subtle"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:gravity="center"
+                                android:minHeight="48dp"
+                                android:onClick="@{() -> self.request(Request.AddSubscription)}"
+                                android:paddingStart="8dp"
+                                android:paddingEnd="8dp"
+                                android:paddingTop="8dp"
+                                android:paddingBottom="8dp"
+                                android:text="@string/home_import_link"
+                                android:textColor="?attr/colorOnSurface"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btn_quick_sync"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:layout_weight="1"
+                                android:alpha="@{syncingSubscription ? 0.45f : 1f}"
+                                android:background="@drawable/bg_pill_subtle"
+                                android:clickable="true"
+                                android:enabled="@{!syncingSubscription}"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:gravity="center"
+                                android:minHeight="48dp"
+                                android:onClick="@{() -> self.request(Request.SyncSubscription)}"
+                                android:paddingStart="8dp"
+                                android:paddingEnd="8dp"
+                                android:paddingTop="8dp"
+                                android:paddingBottom="8dp"
+                                android:text="@{syncingSubscription ? @string/home_syncing_routes : @string/home_sync_now}"
+                                android:textColor="?attr/colorOnSurface"
+                                android:textSize="14sp"
+                                android:textStyle="bold"
+                                android:visibility="@{isLoggedIn ? View.VISIBLE : View.GONE}" />
+                        </LinearLayout>
 
                         <LinearLayout
                             android:layout_width="match_parent"

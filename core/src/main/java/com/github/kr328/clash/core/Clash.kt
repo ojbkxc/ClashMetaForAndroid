@@ -75,10 +75,9 @@ object Clash {
         markSocket: (Int) -> Boolean,
         querySocketUid: (protocol: Int, source: InetSocketAddress, target: InetSocketAddress) -> Int
     ) {
-        Bridge.nativeStartTun(fd, stack, gateway, portal, dns, object : TunInterface {
-            override fun markSocket(fd: Int) {
-                markSocket(fd)
-            }
+        val protect = markSocket
+        val status = Bridge.nativeStartTun(fd, stack, gateway, portal, dns, object : TunInterface {
+            override fun markSocket(fd: Int): Boolean = protect(fd)
 
             override fun querySocketUid(protocol: Int, source: String, target: String): Int {
                 return querySocketUid(
@@ -88,6 +87,7 @@ object Clash {
                 )
             }
         })
+        check(status == 0) { "Unable to start VPN tunnel" }
     }
 
     fun stopTun() {
@@ -126,6 +126,9 @@ object Clash {
             Bridge.nativeHealthCheck(this, name)
         }
     }
+
+    fun retestNode(name: String, id: String): CompletableDeferred<Unit> =
+        CompletableDeferred<Unit>().apply { Bridge.nativeRetestNode(this, name, id) }
 
     fun healthCheckAll() {
         Bridge.nativeHealthCheckAll()

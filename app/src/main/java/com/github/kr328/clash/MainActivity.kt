@@ -24,6 +24,7 @@ import com.github.kr328.clash.v2board.V2BoardSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -36,7 +37,11 @@ import com.github.kr328.clash.design.R as DesignR
 class MainActivity : BaseActivity<MainDesign>() {
     companion object {
         private const val ACCOUNT_REFRESH_COOLDOWN_MS = 60_000L
-        private const val CONNECTION_STATUS_TIMEOUT_MS = 12_000L
+        private const val CONNECTION_STATUS_TIMEOUT_MS = 30_000L
+        fun startFromQuickControl(context: android.content.Context): Intent =
+            Intent(context, MainActivity::class.java)
+                .setAction(Intents.ACTION_START_CLASH)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         private val dateFormat = object : ThreadLocal<SimpleDateFormat>() {
             override fun initialValue(): SimpleDateFormat {
                 return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
@@ -47,6 +52,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var isRefreshingAccountInfo = false
     private var lastAccountRefreshTime = 0L
     private var syncJob: Job? = null
+    private val quickStart = Channel<Unit>(Channel.CONFLATED)
     private var connectionTimeout: Job? = null
     private var warningProfile: java.util.UUID? = null
     private var expiryWarned = false
@@ -61,7 +67,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         launch {
             delay(3000)
             val release = UpdateChecker.checkForUpdate(this@MainActivity) ?: return@launch
-            if (!isFinishing && !isDestroyed && release.isNewerThan(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)) {
+            if (!isFinishing && !isDestroyed && UpdateChecker.requiresUpdate(release)) {
                 UpdateChecker.showUpdateDialog(this@MainActivity, BuildConfig.VERSION_NAME, release)
             }
         }
@@ -70,6 +76,11 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         while (isActive) {
             select<Unit> {
+                quickStart.onReceive {
+                    if (!clashRunning && connectionTimeout?.isActive != true) {
+                        design.requests.trySend(MainDesign.Request.ToggleStatus)
+                    }
+                }
                 events.onReceive {
                     when (it) {
                         Event.ActivityStart,
@@ -90,6 +101,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                         MainDesign.Request.ToggleStatus -> {
                             if (connectionTimeout?.isActive == true) return@onReceive
                             val targetRunning = !clashRunning
+                            if (targetRunning && !UpdateChecker.allowForegroundStart(this@MainActivity)) return@onReceive
+                            if (isFinishing || isDestroyed) return@onReceive
                             design.setConnectionTarget(targetRunning)
                             val dispatched = try {
                                 if (targetRunning) {
@@ -187,7 +200,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             (lastAccountRefreshTime == 0L || elapsed - lastAccountRefreshTime >= ACCOUNT_REFRESH_COOLDOWN_MS)) {
             isRefreshingAccountInfo = true
             lastAccountRefreshTime = elapsed
-            val auth = session.authData
+            val identity = session.identity()
             val oldEmail = session.email
             val oldBalance = session.balance
             val oldPlan = session.planName
@@ -196,10 +209,10 @@ class MainActivity : BaseActivity<MainDesign>() {
             this@MainActivity.launch {
                 try {
                     if (needSubscribeMeta) {
-                        sync.fetchSubscribeUrl()
+                        sync.fetchSubscribeUrl(identity)
                     }
-                    if (auth != session.authData) return@launch
-                    sync.fetchUserInfo()
+                    if (!session.isCurrent(identity)) return@launch
+                    sync.fetchUserInfo(identity)
                     if (activityStarted && (session.email != oldEmail || session.balance != oldBalance ||
                             session.planName != oldPlan || session.expiredAt != oldExpire)) {
                         events.trySend(Event.V2BoardLoginChanged)
@@ -339,23 +352,23 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
 
         SyncLog.add("已登录，开始通过API获取订阅...")
-        val auth = session.authData
-        val result = sync.fetchSubscribeUrl()
-        if (session.authData != auth) return
+        val identity = session.identity()
+        val result = sync.fetchSubscribeUrl(identity)
+        if (!session.isCurrent(identity)) return
 
         if (result.isSuccess) {
             val subscribeUrl = result.getOrNull() ?: return
             SyncLog.add("API获取订阅URL成功")
-            val syncResult = V2BoardAutoSync.sync(this, subscribeUrl, auth)
-            if (session.authData != auth) return
+            val syncResult = V2BoardAutoSync.sync(this, subscribeUrl, identity)
+            if (!session.isCurrent(identity)) return
             if (syncResult.isSuccess) {
                 design.showToast(
                     syncResult.getOrNull() ?: getString(DesignR.string.sync_subscription_success),
                     ToastDuration.Short
                 )
                 design.fetch()
-                sync.fetchUserInfo()
-                if (activityStarted) events.trySend(Event.V2BoardLoginChanged)
+                sync.fetchUserInfo(identity)
+                if (activityStarted && session.isCurrent(identity)) events.trySend(Event.V2BoardLoginChanged)
             } else {
                 design.showSubscriptionRetry()
             }
@@ -373,6 +386,9 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.action == Intents.ACTION_START_CLASH) {
+            quickStart.trySend(Unit)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val requestPermissionLauncher =
                 registerForActivityResult(RequestPermission()) { _ -> }
@@ -385,6 +401,12 @@ class MainActivity : BaseActivity<MainDesign>() {
             }
         }
         setupShortcuts()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == Intents.ACTION_START_CLASH) quickStart.trySend(Unit)
     }
 
     private fun setupShortcuts() {

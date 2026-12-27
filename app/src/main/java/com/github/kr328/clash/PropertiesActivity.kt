@@ -5,7 +5,8 @@ import com.github.kr328.clash.common.util.setUUID
 import com.github.kr328.clash.common.util.uuid
 import com.github.kr328.clash.design.PropertiesDesign
 import com.github.kr328.clash.design.ui.ToastDuration
-import com.github.kr328.clash.design.util.showExceptionToast
+import com.github.kr328.clash.service.SubscriptionFailure
+import kotlinx.coroutines.CancellationException
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.withProfile
 import kotlinx.coroutines.coroutineScope
@@ -115,8 +116,10 @@ class PropertiesActivity : BaseActivity<PropertiesDesign>() {
                     setResult(RESULT_OK)
 
                     finish()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
-                    showExceptionToast(e)
+                    showToast(SubscriptionFailure.from(e).messageId, ToastDuration.Long)
                 }
             }
         }

@@ -11,12 +11,7 @@ class StatusProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         return when (method) {
             METHOD_CURRENT_PROFILE -> {
-                return if (serviceRunning)
-                    Bundle().apply {
-                        putString("name", currentProfile)
-                    }
-                else
-                    null
+                currentProfile?.let { name -> Bundle().apply { putString("name", name) } }
             }
             else -> super.call(method, arg, extras)
         }
@@ -62,12 +57,21 @@ class StatusProvider : ContentProvider() {
 
         private const val CLASH_SERVICE_RUNNING_FILE = "service_running.lock"
 
-        var serviceRunning: Boolean = false
-            set(value) {
-                field = value
+        private val readiness = ServiceReadiness()
 
-                shouldStartClashOnBoot = value
-            }
+        internal fun claim(owner: Any): Boolean =
+            readiness.begin(owner) { shouldStartClashOnBoot = true }
+
+        internal fun profileLoaded(owner: Any, name: String, notify: (first: Boolean) -> Unit) =
+            readiness.loaded(owner, name, notify)
+
+        internal fun quiesce(owner: Any) = readiness.quiesce(owner)
+
+        internal fun release(owner: Any, notify: () -> Unit): Boolean = readiness.end(owner) {
+            shouldStartClashOnBoot = false
+            notify()
+        }
+
         var shouldStartClashOnBoot: Boolean
             get() = Global.application.filesDir.resolve(CLASH_SERVICE_RUNNING_FILE).exists()
             set(value) {
@@ -78,6 +82,6 @@ class StatusProvider : ContentProvider() {
                         delete()
                 }
             }
-        var currentProfile: String? = null
+        val currentProfile: String? get() = readiness.currentProfile()
     }
 }

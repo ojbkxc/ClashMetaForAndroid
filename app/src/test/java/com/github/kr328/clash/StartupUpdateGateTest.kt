@@ -1,0 +1,30 @@
+package com.github.kr328.clash
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class StartupUpdateGateTest {
+    private val candidate = ReleasePolicy.Release("v2.0.3", 200006, "apk", "https://example.invalid")
+    @Test fun initialOrExpiredCheckRoutesToVisibleActivity() {
+        assertFalse(StartupUpdateGate().allowBackgroundStart(0, "2.0.2", 200002))
+        val latest = StartupUpdateGate().checked(1_000, candidate)
+        assertTrue(latest.allowBackgroundStart(1_001, "2.0.3", 200006))
+        assertFalse(latest.allowBackgroundStart(301_000, "2.0.3", 200006))
+        assertFalse(latest.allowBackgroundStart(999, "2.0.3", 200006))
+    }
+    @Test fun verifiedNewerCandidateBlocksEvenSameTag() {
+        val gate = StartupUpdateGate().checked(1_000, candidate)
+        assertTrue(gate.requiresUpdate("2.0.3", 200003))
+        assertFalse(gate.allowBackgroundStart(1_001, "2.0.3", 200003))
+        val unrelated = candidate.copy(code = 200007)
+        assertFalse(gate.deferAfterInstallerFailure(unrelated).allowBackgroundStart(1001,"2.0.3",200003))
+        val deferred = gate.deferAfterInstallerFailure(candidate)
+        assertTrue(deferred.allowBackgroundStart(1001,"2.0.3",200003))
+        assertTrue(deferred.checked(3000,candidate).requiresUpdate("2.0.3",200003))
+    }
+    @Test fun unavailableMetadataPermitsBriefOfflineUse() {
+        val failed = StartupUpdateGate().checked(1000, null)
+        assertTrue(failed.allowBackgroundStart(1001, "2.0.2", 200002))
+        assertFalse(failed.allowBackgroundStart(61000, "2.0.2", 200002))
+    }
+}

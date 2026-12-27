@@ -52,8 +52,6 @@ func Init(home, versionName, gitVersion string, platformVersion int) {
 			return errBlocked
 		}
 
-		return conn.Control(func(fd uintptr) {
-			app.MarkSocket(int(fd))
-		})
+		return protectSocket(conn, app.MarkSocket)
 	}
 }

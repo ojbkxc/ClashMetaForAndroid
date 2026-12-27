@@ -13,10 +13,11 @@ import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.root
 
-class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
+class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Design<V2BoardDesign.Request>(context) {
     sealed class Request {
         object Close : Request()
         object Back : Request()
+        object SignOut : Request()
         object Refresh : Request()
         object OpenInBrowser : Request()
     }
@@ -40,9 +41,12 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
         }
 
     init {
+        configureProfile(binding.webView)
         binding.self = this
 
         binding.activityBarLayout.applyFrom(context)
+
+        binding.btnSignOut.setOnClickListener { requests.trySend(Request.SignOut) }
 
         binding.btnRefresh.setOnClickListener {
             requests.trySend(Request.Refresh)
@@ -72,7 +76,7 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
             loadWithOverviewMode = true
             useWideViewPort = true
             cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
-            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 isAlgorithmicDarkeningAllowed = true
             }
@@ -94,18 +98,6 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
             ins
         }
         
-        // Android 11+ WebView 数据目录配置（如果需要隔离数据）
-        // 注意：setDataDirectorySuffix 是进程级别的设置，需要在 WebView 创建前设置
-        // 这里仅做配置提示，实际使用需要在 Application 中提前设置
-
-        // 持久化 Cookie - 允许第三方 cookies（V2Board 服务器）
-        android.webkit.CookieManager.getInstance().apply {
-            setAcceptCookie(true)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
-                setAcceptThirdPartyCookies(binding.webView, true)
-            }
-        }
-
         binding.webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (binding.errorView.visibility == View.VISIBLE) return
@@ -121,13 +113,11 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
             }
         }
 
-        binding.webView.setDownloadListener { url, _, _, _, _ ->
-            try {
-                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                context.startActivity(intent)
-            } catch (_: Exception) {}
-        }
+        // Remote content cannot launch arbitrary native intents or downloads.
+        binding.webView.setDownloadListener { _, _, _, _, _ -> }
     }
+
+    fun setSignOutVisible(visible: Boolean) { binding.btnSignOut.visibility = if (visible) View.VISIBLE else View.GONE }
 
     fun loadUrl(url: String) {
         binding.webView.loadUrl(url)
@@ -147,60 +137,18 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
         return binding.webView.url ?: ""
     }
 
-    fun evaluateAuthCheck() {
-        val js = """
-            (function() {
-                try {
-                    // 获取后端API地址
-                    function getApiUrl() {
-                        try {
-                            var envUrl = (window.EnvConfig && window.EnvConfig.serverUrl) || '';
-                            if (envUrl && envUrl.indexOf('http') === 0) return envUrl;
-                        } catch(e) {}
-                        return window.location.origin || '';
-                    }
-
-                    // AuroraForV2board uses vue-ls with namespace __AURORA__
-                    var auth = localStorage.getItem('__AURORA__authorization') || '';
-                    if (!auth) {
-                        auth = localStorage.getItem('authorization') || '';
-                    }
-                    if (!auth) {
-                        auth = localStorage.getItem('auth_data') || '';
-                    }
-                    if (!auth) {
-                        var cookies = document.cookie.split(';');
-                        for (var i = 0; i < cookies.length; i++) {
-                            var c = cookies[i].trim();
-                            if (c.indexOf('auth_data=') === 0) {
-                                auth = c.substring('auth_data='.length);
-                                break;
-                            }
-                        }
-                    }
-                    if (auth) {
-                        AndroidBridge.onAuthData(auth, '', getApiUrl());
-                    }
-                } catch(e) {}
-            })();
-        """.trimIndent()
-        binding.webView.evaluateJavascript(js, null)
-    }
-
-    fun addJavascriptInterface(obj: Any, name: String) {
-        binding.webView.addJavascriptInterface(obj, name)
-    }
-
-    fun evaluateJavascript(script: String) {
-        binding.webView.evaluateJavascript(script, null)
-    }
-
     fun showNoServerUrl() {
         binding.webView.visibility = View.GONE
         binding.btnRefresh.visibility = View.GONE
         binding.btnOpenInBrowser.visibility = View.GONE
         binding.errorView.visibility = View.GONE
         binding.emptyView.visibility = View.VISIBLE
+    }
+
+    fun showWebViewUpdateRequired() {
+        showLoadError()
+        binding.errorMessage.setText(R.string.panel_webview_update_required)
+        binding.btnRetry.visibility = View.GONE
     }
 
     fun showLoadError() {
@@ -221,7 +169,6 @@ class V2BoardDesign(context: Context) : Design<V2BoardDesign.Request>(context) {
     fun destroyWebView() {
         val view = binding.webView
         view.stopLoading()
-        view.removeJavascriptInterface("AndroidBridge")
         view.webChromeClient = null
         view.webViewClient = WebViewClient()
         (view.parent as? android.view.ViewGroup)?.removeView(view)

@@ -24,14 +24,17 @@ const (
 )
 
 type Proxy struct {
-	Name          string `json:"name"`
-	Title         string `json:"title"`
-	Subtitle      string `json:"subtitle"`
-	Type          string `json:"type"`
-	Delay         int    `json:"delay"`
-	NodeDelay     int    `json:"nodeDelay"`
-	NodeDelayKind string `json:"nodeDelayKind,omitempty"`
-	IsGroup       bool   `json:"isGroup"`
+	Name           string `json:"name"`
+	Title          string `json:"title"`
+	Subtitle       string `json:"subtitle"`
+	Type           string `json:"type"`
+	Delay          int    `json:"delay"`
+	NodeDelay      int    `json:"nodeDelay"`
+	NodeTestID     string `json:"nodeTestId,omitempty"`
+	NodeTestState  string `json:"nodeTestState,omitempty"`
+	NodeFreshForMs int64  `json:"nodeFreshForMs,omitempty"`
+	NodeDelayKind  string `json:"nodeDelayKind,omitempty"`
+	IsGroup        bool   `json:"isGroup"`
 }
 
 type ProxyGroup struct {
@@ -102,7 +105,7 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 		return nil
 	}
 
-	proxies := convertProxies(g.Proxies(), uiSubtitlePattern, groupDelayURL(g), time.Now())
+	proxies := convertProxies(g.Proxies(), uiSubtitlePattern, groupDelayURL(g), time.Now(), nodes.scope(g.Providers()))
 
 	switch sortMode {
 	case Title:
@@ -157,13 +160,20 @@ func PatchSelector(selector, name string) bool {
 		return false
 	}
 
-	if err := s.Set(name); err != nil {
+	return applyManualSelection(selector, name, s.Set, closeConnByGroup)
+}
+
+// Stale rows are common when a provider refreshes. A rejected choice must
+// leave existing connections and the saved selection untouched.
+func applyManualSelection(selector, name string, set func(string) error, closeGroup func(string)) bool {
+	if err := set(name); err != nil {
 		log.Warnln("Patch selector `%s`: %s", selector, err.Error())
+		return false
 	}
 
 	log.Infoln("Patch selector %s -> %s", selector, name)
 
-	closeConnByGroup(selector)
+	closeGroup(selector)
 
 	return true
 }
@@ -213,7 +223,7 @@ func displayDelay(histories map[string]C.ProxyState, url string, now time.Time) 
 	return int(last.Delay)
 }
 
-func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testURL string, now time.Time) []*Proxy {
+func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testURL string, now time.Time, scope nodeScope) []*Proxy {
 	result := make([]*Proxy, 0, 128)
 
 	for _, p := range proxies {
@@ -238,7 +248,11 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 
 		_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)
 
-		nodeDelay, kind := nodes.result(p, now)
+		nodeDelay, kind, state, remaining := nodes.state(p, now, scope)
+		id := ""
+		if state != "unsupported" {
+			id = nodeID(p)
+		}
 		result = append(result, &Proxy{
 			Name:          name,
 			Title:         strings.TrimSpace(title),
@@ -246,8 +260,8 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 			Type:          p.Type().String(),
 			Delay:         delay,
 			NodeDelay:     nodeDelay,
-			NodeDelayKind: kind,
-			IsGroup:       isGroup,
+			NodeDelayKind: kind, NodeTestID: id, NodeTestState: state, NodeFreshForMs: remaining,
+			IsGroup: isGroup,
 		})
 	}
 	return result

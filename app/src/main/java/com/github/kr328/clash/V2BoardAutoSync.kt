@@ -7,9 +7,10 @@ import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.v2board.ConfigManager
 import com.github.kr328.clash.v2board.SyncLog
 import com.github.kr328.clash.v2board.V2BoardSync
+import com.github.kr328.clash.v2board.SessionIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
+import com.github.kr328.clash.service.SubscriptionFailure
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -21,14 +22,14 @@ import java.util.concurrent.TimeUnit
 object V2BoardAutoSync {
     private val lock = Mutex()
 
-    suspend fun sync(context: Context, subscribeUrl: String, auth: String): Result<String> =
+    suspend fun sync(context: Context, subscribeUrl: String, identity: SessionIdentity): Result<String> =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 try {
                     val session = V2BoardSync.getInstance(context).session
-                    fun checkAccount() = check(auth.isNotBlank() && session.authData == auth) { "Account changed" }
+                    fun checkAccount() = check(session.isCurrent(identity)) { "Account changed" }
                     checkAccount()
-                    require(CustomSubscriptionDialog.isValidSubscriptionUrl(subscribeUrl)) { "Invalid subscription URL" }
+                    require(CustomSubscriptionDialog.isValidSubscriptionUrl(subscribeUrl)) { "subscription:https" }
                     val interval = TimeUnit.MINUTES.toMillis(ConfigManager.getSyncIntervalMinutes())
                     SyncLog.add("正在同步订阅")
                     withProfile {
@@ -39,57 +40,32 @@ object V2BoardAutoSync {
                             { it.uuid.toString() }, { it.source }, { it.pending }
                         )
                         check(existing?.pending != true) {
-                            context.getString(R.string.profile_review_draft)
+                            "subscription:draft"
                         }
                         val base = session.email.ifBlank { ConfigManager.getAppName() }
                         val name = existing?.name?.takeIf { it.isNotBlank() }
                             ?: SubscriptionPolicy.availableName(base, profiles.map { it.name }.toSet())
                         checkAccount()
-                        val uuid = existing?.uuid ?: create(Profile.Type.Url, name, subscribeUrl)
-                        var committed = false
-                        try {
-                            // patch writes a pending profile. update(uuid) would schedule the OLD source.
-                            patch(uuid, name, subscribeUrl, interval)
-                            for (attempt in 1..2) {
-                                currentCoroutineContext().ensureActive()
-                                checkAccount()
-                                try {
-                                    commit(uuid)
-                                    committed = true
-                                    break
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (failure: Exception) {
-                                    if (attempt == 2) throw failure
-                                    SyncLog.add("订阅下载失败，稍后重试")
-                                    delay(1000L)
-                                }
-                            }
-                            val updated = queryByUUID(uuid)
-                            check(updated != null && updated.imported && !updated.pending && updated.source == subscribeUrl) {
-                                "订阅已更改，请重新同步"
-                            }
+                        val previousActive = queryActive()?.uuid
+                        suspend fun install() = installUrl(existing?.uuid, existing?.source.orEmpty(),
+                            name, subscribeUrl, existing?.interval ?: interval)
+                        val uuid = try { install() } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            if (!SubscriptionFailure.from(failure).transient) throw failure
+                            SyncLog.add("订阅服务暂不可用，稍后重试")
+                            delay(1000L)
                             checkAccount()
-                            check(session.bindProfile(auth, uuid.toString()))
-                            if (!updated.active) setActive(updated)
-                            SyncLog.add("订阅已更新并激活")
-                            Result.success(
-                                if (existing == null) context.getString(R.string.v2board_subscription_added, name)
-                                else context.getString(R.string.v2board_subscription_updated)
-                            )
-                        } finally {
-                            // Discard only the failed draft created here. Keep installed profiles and user edits.
-                            if (!committed && existing?.pending != true) {
-                                withContext(NonCancellable) {
-                                    runCatching {
-                                        val draft = queryByUUID(uuid)
-                                        if (draft?.pending == true && draft.source == subscribeUrl && draft.name == name) {
-                                            release(uuid)
-                                        }
-                                    }
-                                }
-                            }
+                            install()
                         }
+                        currentCoroutineContext().ensureActive()
+                        checkAccount()
+                        check(session.bindProfile(identity, uuid.toString())) { "Account changed" }
+                        // Do not undo a manual switch made while this download was in flight.
+                        setActiveIfCurrent(uuid, previousActive)
+                        SyncLog.add("订阅已更新")
+                        Result.success(if (existing == null) context.getString(R.string.v2board_subscription_added, name)
+                            else context.getString(R.string.v2board_subscription_updated))
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

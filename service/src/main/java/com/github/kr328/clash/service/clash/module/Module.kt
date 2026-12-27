@@ -14,8 +14,8 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.selects.SelectClause1
 import kotlinx.coroutines.withContext
 
-abstract class Module<E>(val service: Service) {
-    private val events: Channel<E> = Channel(Channel.UNLIMITED)
+abstract class Module<E>(val service: Service, eventCapacity: Int = Channel.UNLIMITED) {
+    private val events: Channel<E> = Channel(eventCapacity)
     private val receivers: MutableList<BroadcastReceiver> = mutableListOf()
 
     val onEvent: SelectClause1<E>

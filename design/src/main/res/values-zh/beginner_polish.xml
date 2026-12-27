@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_choose_route_hint">选择地区或节点</string>
+    <string name="settings_diagnostic_title">连接检查</string>
+    <string name="settings_diagnostic_summary">看看问题出在哪一步，接下来怎么做</string>
+    <string name="settings_expand_advanced">高级设置</string>
+    <string name="settings_collapse_advanced">收起高级设置</string>
+    <string name="settings_advanced_summary">网络、提供者与高级工具</string>
+    <string name="settings_group_network">网络与路由</string>
+    <string name="settings_group_maintenance">维护与排查</string>
+    <string name="diagnostic_snapshot">设备网络：%1$s\n当前订阅：%2$s\nClash 配置：%3$s\n\n%4$s\n\n此检查只读取本机状态，不测试节点，也不会发送数据。</string>
+    <string name="diagnostic_network_validated">Android 已验证可联网</string>
+    <string name="diagnostic_network_unverified">已接入网络，联网状态未验证</string>
+    <string name="diagnostic_network_none">系统未报告可用连接</string>
+    <string name="diagnostic_unknown">暂时无法读取</string>
+    <string name="diagnostic_subscription_ready">已导入并选中</string>
+    <string name="diagnostic_subscription_missing">未选中已导入的订阅</string>
+    <string name="diagnostic_service_loaded">已加载配置</string>
+    <string name="diagnostic_service_unconfirmed">未确认配置已加载</string>
+    <string name="diagnostic_next_network">连接 Wi-Fi 或移动数据，再检查一次。</string>
+    <string name="diagnostic_next_subscription">选择已导入的订阅，或添加订阅链接。</string>
+    <string name="diagnostic_next_verify">检查 Wi-Fi 是否需要网页登录，也可切换到移动数据后重试。</string>
+    <string name="diagnostic_next_connect">回首页查看连接状态。未连接时点「连接」，并按需确认 Android 的 VPN 请求。</string>
+    <string name="diagnostic_next_route">如果网页仍打不开，回首页切换一条线路试试。</string>
+    <string name="diagnostic_next_refresh">有一项本机状态暂时不可用，稍后再检查一次。</string>
+    <string name="diagnostic_open_subscriptions">打开订阅</string>
+    <string name="diagnostic_return_home">回首页</string>
+</resources>

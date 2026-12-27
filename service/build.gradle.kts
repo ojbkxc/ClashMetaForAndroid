@@ -8,6 +8,7 @@ plugins {
 dependencies {
     implementation(project(":core"))
     implementation(project(":common"))
+    testImplementation("junit:junit:4.13.2")
 
     ksp(libs.kaidl.compiler)
     ksp(libs.androidx.room.compiler)

@@ -69,9 +69,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 binding.accountBalance.setTextColor(
                     if (balanceFen > 0) colorPrimary else colorTextSecondary
                 )
-                binding.balancePill.visibility = View.VISIBLE
+                binding.accountBalance.visibility = View.VISIBLE
             } else {
-                binding.balancePill.visibility = View.GONE
+                binding.accountBalance.visibility = View.GONE
             }
         }
     }
@@ -94,7 +94,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             if (connectionSettled) targetRunning = null
             summary = ProfileSummary(profileName, planName, expiryText, expiryColor)
             binding.clashRunning = running
-            binding.hasActiveProfile = hasActiveProfile
             binding.homeLoaded = true
             if (!running && lastTraffic != null) {
                 lastTraffic = null

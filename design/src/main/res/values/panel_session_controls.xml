@@ -1,0 +1,2 @@
+<resources><string name="panel_sign_out_this_app">Sign out of app</string>    <string name="panel_webview_update_required">This Android System WebView cannot securely link a panel login. Update WebView, or open the panel in your browser, copy its HTTPS subscription link and import it from Home.</string>
+</resources>

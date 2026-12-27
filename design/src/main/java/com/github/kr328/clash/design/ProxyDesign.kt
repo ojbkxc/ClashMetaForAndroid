@@ -39,13 +39,17 @@ class ProxyDesign(
 ) : Design<ProxyDesign.Request>(context) {
     sealed class Request {
         object ReloadAll : Request()
+        object RefreshNetwork : Request()
         object Filter : Request()
         object ReLaunch : Request()
 
         data class PatchMode(val mode: TunnelState.Mode?) : Request()
         data class Reload(val index: Int) : Request()
         data class Select(val index: Int, val name: String) : Request()
-        data class UrlTest(val index: Int) : Request()
+        sealed class ManualTest(val index: Int) : Request() {
+            class Direct(index: Int, val nodeId: String?) : ManualTest(index)
+            class RouteHealth(index: Int) : ManualTest(index)
+        }
     }
 
     private val binding = DesignProxyBinding
@@ -59,7 +63,6 @@ class ProxyDesign(
     private val menu: ProxyMenu by lazy {
         ProxyMenu(
             context = context,
-            menuView = binding.menuView,
             mode = overrideMode,
             uiStore = uiStore,
             requests = requests,
@@ -67,6 +70,9 @@ class ProxyDesign(
                 config.proxyLine = uiStore.proxyLine
                 if (groupNames.isNotEmpty()) adapter.refreshColumns()
             },
+            testNodes = { requestDirectTest() },
+            canTest = { groupNames.isNotEmpty() && adapter.states.none { it.urlTesting } },
+            checkRouteHealth = { startManualTest(Request.ManualTest.RouteHealth(visibleGroup)) },
             onRegionFilterChanged = {
                 updateRegionChipStyles()
                 binding.searchInput.removeCallbacks(refreshSearch)
@@ -78,6 +84,17 @@ class ProxyDesign(
     private val adapter: ProxyPageAdapter
         get() = binding.pagesView.adapter as? ProxyPageAdapter
             ?: throw IllegalStateException("ViewPager2 adapter not initialized")
+
+    val visibleGroup: Int get() = binding.pagesView.currentItem
+    private val coverage = arrayOfNulls<NodeTestCoverage>(groupNames.size)
+
+    private fun renderCoverage() {
+        val stats = coverage.getOrNull(visibleGroup)
+        binding.nodeTestCoverage.visibility = if (stats == null || stats.total == 0) View.GONE else View.VISIBLE
+        if (stats != null) binding.nodeTestCoverage.text = context.getString(
+            R.string.node_test_coverage, stats.measured, stats.pending, stats.failed, stats.unsupported
+        )
+    }
 
     private val retryingLoads = BooleanArray(groupNames.size)
     private val failedLoads = BooleanArray(groupNames.size)
@@ -104,8 +121,20 @@ class ProxyDesign(
     ) {
         retryingLoads[position] = false
         failedLoads[position] = false
+        coverage[position] = NodeTestCoverage.from(proxies.asSequence().filterNot { it.isGroup }.map { it.nodeTestState })
+        if (position == visibleGroup) renderCoverage()
         adapter.updateAdapter(position, proxies, selectable, parent, links)
         filterGroup(position)
+    }
+
+    fun invalidateGroup(position: Int) {
+        if (position !in groupNames.indices) return
+        adapter.invalidateGroup(position)
+        coverage[position] = null
+        if (position == visibleGroup) {
+            renderCoverage()
+            updateListHint(position)
+        }
     }
 
     fun groupLoadFailed(position: Int) {
@@ -237,9 +266,10 @@ class ProxyDesign(
                     surface,
                     config,
                     List(groupNames.size) { index ->
-                        ProxyAdapter(config) { name ->
-                            requests.trySend(Request.Select(index, name))
-                        }
+                        ProxyAdapter(config,
+                            clicked = { name -> requests.trySend(Request.Select(index, name)) },
+                            retest = { id -> if (index == visibleGroup) startManualTest(Request.ManualTest.Direct(index, id)) },
+                        )
                     }
                 ) {
                     if (it == currentItem) {
@@ -255,6 +285,8 @@ class ProxyDesign(
 
                     override fun onPageSelected(position: Int) {
                         uiStore.proxyLastGroup = groupNames[position]
+                        renderCoverage()
+                        requests.trySend(Request.Reload(position))
                         updateListHint(position)
                     }
                 })
@@ -380,10 +412,14 @@ class ProxyDesign(
         if (action != null) binding.filterResetButton.setText(action)
     }
 
-    fun requestUrlTesting() {
-        if (groupNames.isEmpty() || urlTesting) return
+    fun modeApplied(mode: TunnelState.Mode?) = menu.setConfirmedMode(mode)
+
+    fun requestDirectTest() = startManualTest(Request.ManualTest.Direct(visibleGroup, null))
+
+    private fun startManualTest(test: Request.ManualTest) {
+        if (groupNames.isEmpty() || adapter.states.any { it.urlTesting }) return
         urlTesting = true
-        requests.trySend(Request.UrlTest(binding.pagesView.currentItem))
+        requests.trySend(test)
         updateUrlTestButtonStatus()
     }
 

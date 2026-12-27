@@ -68,7 +68,10 @@ jobs:
           go test -v -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/...
 
       - name: Build and test the unsigned arm64 package
-        run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest app:assembleAlphaRelease
+        run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest common:testAlphaDebugUnitTest service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest app:assembleAlphaRelease
+
+      - name: Report ARM64 APK footprint
+        run: python3 .github/scripts/apk-size-report.py app/build/outputs/apk/alpha/release/*.apk
 
       - uses: actions/upload-artifact@v7
         with:

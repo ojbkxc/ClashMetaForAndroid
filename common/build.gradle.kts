@@ -9,4 +9,5 @@ dependencies {
     implementation(libs.kotlin.coroutine)
     implementation(libs.androidx.core)
     implementation(libs.libsu.core)
+    testImplementation("junit:junit:4.13.2")
 }

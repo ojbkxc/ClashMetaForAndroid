@@ -77,7 +77,7 @@ func Load(path string) error {
 	}
 
 	// Cancel old endpoint measurements before swapping the live adapter instances.
-	tunnel.ConfigureNodeMeasurements(rawCfg.Proxy, cfg.Proxies)
+	tunnel.ConfigureNodeMeasurements(rawCfg.Proxy, cfg.Proxies, cfg.Providers, rawCfg.ProxyProvider)
 	// like hub.Parse()
 	hub.ApplyConfig(cfg)
 
@@ -94,6 +94,6 @@ func LoadDefault() {
 		panic(err.Error())
 	}
 
-	tunnel.ConfigureNodeMeasurements(nil, nil)
+	tunnel.ConfigureNodeMeasurements(nil, nil, nil, nil)
 	hub.ApplyConfig(cfg)
 }

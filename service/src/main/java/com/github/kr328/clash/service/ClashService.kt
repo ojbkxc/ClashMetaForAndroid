@@ -7,8 +7,6 @@ import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.service.clash.clashRuntime
 import com.github.kr328.clash.service.clash.module.*
 import com.github.kr328.clash.service.store.ServiceStore
-import com.github.kr328.clash.service.util.cancelAndJoinBlocking
-import com.github.kr328.clash.service.util.sendClashStarted
 import com.github.kr328.clash.service.util.sendClashStopped
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
@@ -61,6 +59,7 @@ class ClashService : BaseService() {
             reason = e.message
         } finally {
             withContext(NonCancellable) {
+                StatusProvider.quiesce(self)
                 stopSelf()
             }
         }
@@ -69,10 +68,7 @@ class ClashService : BaseService() {
     override fun onCreate() {
         super.onCreate()
 
-        if (StatusProvider.serviceRunning)
-            return stopSelf()
-
-        StatusProvider.serviceRunning = true
+        if (!StatusProvider.claim(this)) return stopSelf()
 
         StaticNotificationModule.createNotificationChannel(this)
         StaticNotificationModule.notifyLoadingNotification(this)
@@ -81,8 +77,6 @@ class ClashService : BaseService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        sendClashStarted()
-
         return START_STICKY
     }
 
@@ -91,11 +85,7 @@ class ClashService : BaseService() {
     }
 
     override fun onDestroy() {
-        StatusProvider.serviceRunning = false
-
-        sendClashStopped(reason)
-
-        cancelAndJoinBlocking()
+        StatusProvider.release(this) { sendClashStopped(reason) }
 
         Log.i("ClashService destroyed: ${reason ?: "successfully"}")
 

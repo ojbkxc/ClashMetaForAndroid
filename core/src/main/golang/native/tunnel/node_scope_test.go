@@ -1,0 +1,176 @@
+package tunnel
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	impl "github.com/metacubex/mihomo/adapter/provider"
+	C "github.com/metacubex/mihomo/constant"
+	P "github.com/metacubex/mihomo/constant/provider"
+)
+
+// Use the real provider/adapter parse path, without starting a fetcher, opening
+// a socket or using any real credentials. Overrides and membership are those
+// of the live runtime objects, not guesses from their label.
+func fixturePD(t *testing.T, name, dialer string) P.ProxyProvider {
+	t.Helper()
+	pd, err := impl.ParseProxyProvider(name, map[string]any{
+		"type": "inline", "dialer-proxy": dialer, "payload": []map[string]any{
+			{"type": "anytls", "name": "duplicate label", "password": "test", "server": "127.0.0.1", "port": 443},
+			{"type": "vless", "name": "private transport", "uuid": "11111111-1111-4111-8111-111111111111", "server": "127.0.0.1", "port": 444},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if c, ok := pd.(interface{ Close() error }); ok {
+			_ = c.Close()
+		}
+	})
+	return pd
+}
+
+func TestLiveProviderEligibilityCoverageAndExactRetest(t *testing.T) {
+	pd := fixturePD(t, "feed", "")
+	old := fixturePD(t, "feed", "") // same name/address, entirely different adapter
+	chain := fixturePD(t, "chain", "previous-hop")
+	b := &nodeBatch{providers: map[string]P.ProxyProvider{"feed": pd, "chain": chain}, samples: map[C.Proxy]nodeReading{}}
+	sc := b.scope([]P.ProxyProvider{pd, old, chain})
+	live := pd.Proxies()[0]
+	other := old.Proxies()[0]
+	for _, p := range []C.Proxy{other, pd.Proxies()[1], chain.Proxies()[0]} {
+		if _, _, state, _ := b.state(p, time.Now(), sc); state != "unsupported" {
+			t.Fatal("unverified candidate accepted", state)
+		}
+	}
+	if _, _, state, _ := b.state(live, time.Now(), sc); state != "pending" {
+		t.Fatal(state)
+	}
+	id := nodeID(live)
+	if len(id) != 36 || id == nodeID(other) {
+		t.Fatal("unstable instance id")
+	}
+	calls := 0
+	probe := func(_ context.Context, p C.Proxy, target nodeTarget) int {
+		calls++
+		if p != live || target.kind != "tcp" || target.provider != pd {
+			t.Error("incorrect endpoint")
+		}
+		return 24
+	}
+	members := append([]C.Proxy{other}, pd.Proxies()...)
+	if err := b.measureMembers(members, sc, nodeID(other), probe); err != errNodeUnavailable {
+		t.Fatal(err)
+	}
+	if err := b.measureMembers(members, sc, id, probe); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.measureMembers(members, sc, id, probe); err != errNodeRecent {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatal("expected single exact probe, got", calls)
+	}
+	if ms, kind, state, remaining := b.state(live, time.Now(), sc); ms != 24 || kind != "tcp" || state != "measured" || remaining <= 0 {
+		t.Fatal(ms, kind, state, remaining)
+	}
+	if ms, _, state, _ := b.state(live, time.Now().Add(displayDelayMaxAge), sc); ms != unknownDisplayDelay || state != "pending" {
+		t.Fatal(ms, state)
+	}
+	b.mu.Lock()
+	b.invalidate()
+	b.mu.Unlock()
+	if err := b.measureMembers(members, sc, id, probe); err != errNodeUnavailable {
+		t.Fatal("stale network scope reused", err)
+	}
+}
+func TestFailedSampleHasNoNumericRTTAndCanExpire(t *testing.T) {
+	p := sampleProxy("127.0.0.1:1", C.Vless)
+	b := &nodeBatch{eligible: map[C.Proxy]nodeTarget{p: {kind: "tcp"}}, samples: map[C.Proxy]nodeReading{}}
+	sc := b.scope(nil)
+	err := b.measureMembers([]C.Proxy{p}, sc, "", func(context.Context, C.Proxy, nodeTarget) int { return unknownDisplayDelay })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ms, kind, s, r := b.state(p, time.Now(), sc); ms != unknownDisplayDelay || kind != "" || s != "failed" || r <= 0 {
+		t.Fatal(ms, kind, s, r)
+	}
+}
+
+type revisionFixture struct {
+	P.ProxyProvider
+	revision atomic.Uint32
+}
+
+func (p *revisionFixture) Version() uint32 { return p.revision.Load() }
+
+func TestProviderRefreshDuringSingleProbeRejectsOldReceipt(t *testing.T) {
+	pd := &revisionFixture{ProxyProvider: fixturePD(t, "feed", "")}
+	p := pd.Proxies()[0]
+	b := &nodeBatch{samples: map[C.Proxy]nodeReading{}}
+	sc := nodeScope{targets: map[C.Proxy]nodeTarget{p: {kind: "tcp", provider: pd, version: pd.Version()}}}
+	if err := b.measureMembers([]C.Proxy{p}, sc, nodeID(p), func(context.Context, C.Proxy, nodeTarget) int {
+		pd.revision.Add(1)
+		return 37
+	}); err != errNodeUnavailable {
+		t.Fatal("receipt survived replaced provider", err)
+	}
+	if len(b.samples) != 0 {
+		t.Fatal("published obsolete success")
+	}
+}
+
+func TestManualSelectionRejectsStaleRowWithoutDisconnecting(t *testing.T) {
+	pd := fixturePD(t, "fixture", "")
+	selector, err := outboundgroup.NewSelector(outboundgroup.GroupCommonOption{Name: "manual"},
+		outboundgroup.SelectorOption{}, pd.Proxies()[0], []P.ProxyProvider{pd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := selector.Now()
+	disconnected := 0
+	closeGroup := func(string) { disconnected++ }
+	if applyManualSelection("manual", "removed node", selector.Set, closeGroup) || disconnected != 0 || selector.Now() != previous {
+		t.Fatal("rejected choice changed route or closed connections")
+	}
+	next := pd.Proxies()[1].Name()
+	if !applyManualSelection("manual", next, selector.Set, closeGroup) || disconnected != 1 || selector.Now() != next {
+		t.Fatal("valid manual choice did not apply once")
+	}
+}
+
+func TestInlinePayloadProvenanceAndTransports(t *testing.T) {
+	rows := []map[string]any{
+		{"type": "vless", "name": "direct TCP", "network": "ws", "uuid": "11111111-1111-4111-8111-111111111111", "server": "127.0.0.1", "port": 443},
+		{"type": "hysteria2", "name": "direct QUIC", "password": "fixture", "server": "127.0.0.1", "sni": "localhost", "port": 17000},
+		{"type": "hysteria2", "name": "obfuscated", "password": "fixture", "server": "127.0.0.1", "obfs": "salamander", "obfs-password": "fixture", "port": 17001},
+	}
+	src := map[string]any{"type": "inline", "payload": rows}
+	raw, err := impl.ParseProxyProvider("local", src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pd := raw.(*impl.InlineProvider)
+	defer pd.Close()
+	out := map[C.Proxy]nodeTarget{}
+	recordInlineTargets(out, src, pd)
+	ps := pd.Proxies()
+	if out[ps[0]].kind != "tcp" || out[ps[1]].kind != "quic" || out[ps[2]].kind != "" {
+		t.Fatal("unexpected inline transports")
+	}
+	for _, bad := range []map[string]any{
+		{"type": "inline", "payload": rows, "override": map[string]any{}},
+		{"type": "inline", "payload": []any{rows[1], rows[0], rows[2]}},
+		{"type": "http", "payload": rows},
+	} {
+		out = map[C.Proxy]nodeTarget{}
+		recordInlineTargets(out, bad, pd)
+		if len(out) > 0 {
+			t.Fatal("accepted ambiguous provider")
+		}
+	}
+}

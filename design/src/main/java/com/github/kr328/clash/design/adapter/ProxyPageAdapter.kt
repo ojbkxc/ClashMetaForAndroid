@@ -82,6 +82,14 @@ class ProxyPageAdapter(
         return result.size
     }
 
+    fun invalidateGroup(position: Int) {
+        ++generations[position]
+        ++filterVersions[position]
+        snapshots[position] = null
+        counts[position] = -1
+        adapters[position].updateStates(emptyList())
+    }
+
     fun itemCountAt(position: Int): Int = counts.getOrNull(position) ?: 0
 
     fun sourceCountAt(position: Int): Int = snapshots.getOrNull(position)?.size ?: -1

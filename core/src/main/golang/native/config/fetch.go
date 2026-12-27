@@ -3,8 +3,8 @@ package config
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
+	"net"
 	"net/http"
 	U "net/url"
 	"os"
@@ -14,7 +14,8 @@ import (
 
 	"cfa/native/app"
 
-	clashHttp "github.com/metacubex/mihomo/component/http"
+	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/listener/inner"
 )
 
 type Status struct {
@@ -25,13 +26,24 @@ type Status struct {
 }
 
 func openUrl(ctx context.Context, url string) (io.ReadCloser, error) {
-	response, err := clashHttp.HttpRequest(ctx, url, http.MethodGet, http.Header{"User-Agent": {"ClashMetaForAndroid/" + app.VersionName()}}, nil)
-
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil || !sameHTTPSOrigin(req.URL, req.URL) {
+		return nil, errDownloadTLS
+	}
+	req.Header.Set("User-Agent", "ClashMetaForAndroid/"+app.VersionName())
+	tr := subscriptionTransport()
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if c, e := inner.HandleTcp(inner.GetTunnel(), addr, ""); e == nil {
+			return c, nil
+		}
+		return dialer.DialContext(ctx, network, addr)
+	}
+	response, err := subscriptionClient(tr).Do(req)
 	if err != nil {
-		return nil, err
+		return nil, classifyDownloadError(err)
 	}
 
-	return response.Body, nil
+	return subscriptionBody(response)
 }
 
 func openContent(url string) (io.ReadCloser, error) {
@@ -46,35 +58,26 @@ func fetch(url *U.URL, file string) error {
 	var err error
 
 	switch url.Scheme {
-	case "http", "https":
+	case "http":
+		return errDownloadTLS
+	case "https":
 		reader, err = openUrl(ctx, url.String())
 	case "content":
 		reader, err = openContent(url.String())
 	default:
-		err = fmt.Errorf("unsupported scheme %s of %s", url.Scheme, url)
+		err = errDownloadInvalid
 	}
 
 	if err != nil {
+		if url.Scheme == "content" {
+			return errDownloadInvalid
+		}
 		return err
 	}
 
 	defer reader.Close()
 
-	_ = os.MkdirAll(P.Dir(file), 0700)
-
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0600)
-	if err != nil {
-		return err
-	}
-
-	defer f.Close()
-
-	_, err = io.Copy(f, reader)
-	if err != nil {
-		_ = os.Remove(file)
-	}
-
-	return err
+	return storeDownload(file, reader)
 }
 
 func FetchAndValid(
@@ -88,7 +91,7 @@ func FetchAndValid(
 	if _, err := os.Stat(configPath); os.IsNotExist(err) || force {
 		url, err := U.Parse(url)
 		if err != nil {
-			return err
+			return errDownloadInvalid
 		}
 
 		bytes, _ := json.Marshal(&Status{
@@ -109,10 +112,14 @@ func FetchAndValid(
 
 	rawCfg, err := UnmarshalAndPatch(path)
 	if err != nil {
-		return err
+		return errDownloadInvalid
 	}
 
+	var providerErr error
 	forEachProviders(rawCfg, func(index int, total int, name string, provider map[string]any, prefix string) {
+		if providerErr != nil {
+			return
+		}
 		bytes, _ := json.Marshal(&Status{
 			Action:      "FetchProviders",
 			Args:        []string{name},
@@ -136,17 +143,24 @@ func FetchAndValid(
 			return
 		}
 
+		url, err := U.Parse(us)
+		if err != nil {
+			providerErr = errDownloadInvalid
+			return
+		}
+
+		if url.Scheme != "https" || !sameHTTPSOrigin(url, url) {
+			providerErr = errDownloadTLS
+			return
+		}
 		if _, err := os.Stat(ps); err == nil {
 			return
 		}
-
-		url, err := U.Parse(us)
-		if err != nil {
-			return
-		}
-
-		_ = fetch(url, ps)
+		providerErr = fetch(url, ps)
 	})
+	if providerErr != nil {
+		return providerErr
+	}
 
 	bytes, _ := json.Marshal(&Status{
 		Action:      "Verifying",
@@ -159,7 +173,7 @@ func FetchAndValid(
 
 	cfg, err := Parse(rawCfg)
 	if err != nil {
-		return err
+		return errDownloadInvalid
 	}
 
 	destroyProviders(cfg)

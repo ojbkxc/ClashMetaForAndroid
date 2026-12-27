@@ -64,11 +64,12 @@ object ConfigManager {
         initialized = true
     }
 
-    fun getServerUrl(): String = if (initialized) properties.getProperty("v2board.server.url", DEFAULT_SERVER_URL) else DEFAULT_SERVER_URL
+    fun getServerUrl(): String = PanelOrigin.configuredBase(
+        if (initialized) properties.getProperty("v2board.server.url", DEFAULT_SERVER_URL) else DEFAULT_SERVER_URL,
+    ).orEmpty()
     fun getDomains(): List<String> = (if (initialized) properties.getProperty("v2board.server.domains", DEFAULT_DOMAINS) else DEFAULT_DOMAINS)
         .split(",")
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
+        .mapNotNull { PanelOrigin.configuredBase(it.trim()) }
         .distinct()
     fun getSyncIntervalMinutes(): Long = (if (initialized) properties.getProperty("v2board.sync.interval", DEFAULT_SYNC_INTERVAL) else DEFAULT_SYNC_INTERVAL).toLongOrNull() ?: 1440L
     fun getAppName(): String = if (initialized) properties.getProperty("v2board.app.name", DEFAULT_APP_NAME) else DEFAULT_APP_NAME

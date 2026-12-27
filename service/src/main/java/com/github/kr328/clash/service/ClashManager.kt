@@ -47,14 +47,9 @@ class ClashManager(private val context: Context) : IClashManager,
     }
 
     override fun patchSelector(group: String, name: String): Boolean {
-        return Clash.patchSelector(group, name).also {
-            val current = store.activeProfile ?: return@also
-
-            if (it) {
-                SelectionDao().setSelected(Selection(current, group, name))
-            } else {
-                SelectionDao().removeSelected(current, group)
-            }
+        val profile = store.activeProfile
+        return rememberAcceptedSelection(profile, { Clash.patchSelector(group, name) }, { store.activeProfile }) {
+            SelectionDao().setSelected(Selection(it, group, name))
         }
     }
 
@@ -71,6 +66,8 @@ class ClashManager(private val context: Context) : IClashManager,
     override suspend fun healthCheck(group: String) {
         return Clash.healthCheck(group).await()
     }
+
+    override suspend fun retestNode(group: String, id: String) = Clash.retestNode(group, id).await()
 
     override suspend fun updateProvider(type: Provider.Type, name: String) {
         return Clash.updateProvider(type, name).await()

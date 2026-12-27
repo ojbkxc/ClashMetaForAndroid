@@ -27,10 +27,9 @@ class TileService : TileService() {
 
         when (tile.state) {
             Tile.STATE_INACTIVE -> {
-                val vpnRequest = startClashService()
-                if (vpnRequest != null) {
-                    val mainIntent = Intent(this, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                val needsActivity = !UpdateChecker.allowBackgroundStart() || startClashService() != null
+                if (needsActivity) {
+                    val mainIntent = MainActivity.startFromQuickControl(this)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         val pending = android.app.PendingIntent.getActivity(
                             this,
@@ -104,7 +103,7 @@ class TileService : TileService() {
                 Intents.ACTION_CLASH_STARTED -> {
                     clashRunning = true
 
-                    currentProfile = ""
+                    currentProfile = StatusClient(this@TileService).currentProfile() ?: ""
                 }
                 Intents.ACTION_CLASH_STOPPED, Intents.ACTION_SERVICE_RECREATED -> {
                     clashRunning = false

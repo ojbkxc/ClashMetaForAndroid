@@ -11,35 +11,48 @@ import com.github.kr328.clash.store.AppStore
 import com.github.kr328.clash.util.ApplicationObserver
 import com.github.kr328.clash.util.verifyApk
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object Remote {
     val broadcasts: Broadcasts = Broadcasts(Global.application)
     val service: Service = Service(Global.application) {
-        ApplicationObserver.createdActivities.forEach { it.finish() }
-
-        val intent = AppCrashedActivity::class.intent
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-        Global.application.startActivity(intent)
+        // Do not bring a crash screen to the foreground during the background grace period.
+        if (ApplicationObserver.isVisible) {
+            ApplicationObserver.createdActivities.forEach { it.finish() }
+            Global.application.startActivity(
+                AppCrashedActivity::class.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
     }
 
-    private val visible = Channel<Boolean>(Channel.CONFLATED)
+    // A rotation or quick task switch need not tear down and recreate the RPC binding.
+    private const val BACKGROUND_GRACE_MS = 250L
+    private var backgroundCleanup: Job? = null
+    private var launched = false
 
     fun launch() {
+        if (launched) return
+        launched = true
         ApplicationObserver.attach(Global.application)
 
-        ApplicationObserver.onVisibleChanged {
-            if(it) {
+        ApplicationObserver.onVisibleChanged { visible ->
+            backgroundCleanup?.cancel()
+            backgroundCleanup = null
+            if (visible) {
                 Log.d("App becomes visible")
-                service.bind()
                 broadcasts.register()
-            }
-            else {
-                Log.d("App becomes invisible")
-                service.unbind()
-                broadcasts.unregister()
+                service.bind()
+            } else {
+                backgroundCleanup = Global.launch(Dispatchers.Main.immediate) {
+                    delay(BACKGROUND_GRACE_MS)
+                    Log.d("App becomes invisible")
+                    broadcasts.unregister()
+                    service.unbind()
+                    backgroundCleanup = null
+                }
             }
         }
 
@@ -55,12 +68,10 @@ object Remote {
 
         if (store.updatedAt != updatedAt) {
             if (!context.verifyApk()) {
-                ApplicationObserver.createdActivities.forEach { it.finish() }
-
-                val intent = ApkBrokenActivity::class.intent
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-                return context.startActivity(intent)
+                withContext(Dispatchers.Main.immediate) {
+                    ApplicationObserver.createdActivities.forEach { it.finish() }
+                    context.startActivity(ApkBrokenActivity::class.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
             } else {
                 store.updatedAt = updatedAt
             }

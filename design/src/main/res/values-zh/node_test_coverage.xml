@@ -1,0 +1,15 @@
+<resources>
+    <string name="node_test_coverage">本组节点直连：%1$d 已测 · %2$d 待测 · %3$d 失败 · %4$d 不支持。长按支持的节点可单独重测。</string>
+    <string name="node_test_recent">节点刚刚测过，请稍后再试。</string>
+    <string name="node_test_changed">节点已变更，请刷新列表后再试。</string>
+    <string name="node_test_busy">已有测速进行中。</string>
+    <string name="route_url_health_label">线路可用性检查（高级）</string>
+    <string name="route_url_health_confirm">通过该分组访问已配置的测试网站？这会更新线路健康状态，不会更新列表里的节点直连延迟。</string>
+    <string name="proxy_more_title">代理选项</string>
+    <string name="proxy_more_nodes">节点测速</string>
+    <string name="proxy_more_list">列表显示</string>
+    <string name="proxy_more_advanced">高级选项</string>
+    <string name="proxy_more_direct_note">只测本机到节点，不访问测试网站。</string>
+    <string name="proxy_more_health_note">通过代理访问配置的测试网站。</string>
+    <string name="proxy_selection_stale">该节点已不可选，原来的选择没有改变。</string>
+</resources>

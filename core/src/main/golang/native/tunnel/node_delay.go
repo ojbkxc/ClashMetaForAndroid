@@ -2,16 +2,23 @@ package tunnel
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"cfa/native/app"
+
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	impl "github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/component/dialer"
 	C "github.com/metacubex/mihomo/constant"
+	P "github.com/metacubex/mihomo/constant/provider"
 	MT "github.com/metacubex/mihomo/tunnel"
 )
 
@@ -26,12 +33,15 @@ const (
 
 type nodeTarget struct {
 	kind       string
+	provider   P.ProxyProvider // exact parsed provider, only for dynamic rows
+	version    uint32
 	serverName string // only for verified, single-port QUIC; never credentials
 }
 
 type nodeReading struct {
-	at time.Time
-	ms int
+	at     time.Time
+	ms     int
+	target nodeTarget
 }
 
 type nodeBatch struct {
@@ -39,14 +49,15 @@ type nodeBatch struct {
 	cancel     context.CancelFunc
 	generation uint64
 	// Only exact instances from the active parsed profile, not names or addresses.
-	eligible map[C.Proxy]nodeTarget
-	samples  map[C.Proxy]nodeReading
+	providers map[string]P.ProxyProvider
+	eligible  map[C.Proxy]nodeTarget
+	samples   map[C.Proxy]nodeReading
 }
 
 var nodes nodeBatch
 var nodeRun = make(chan struct{}, 1)
 
-func ConfigureNodeMeasurements(raw []map[string]any, parsed map[string]C.Proxy) {
+func ConfigureNodeMeasurements(raw []map[string]any, parsed map[string]C.Proxy, providers map[string]P.ProxyProvider, sources map[string]map[string]any) {
 	eligible := make(map[C.Proxy]nodeTarget)
 	for _, row := range raw {
 		name, _ := row["name"].(string)
@@ -57,10 +68,89 @@ func ConfigureNodeMeasurements(raw []map[string]any, parsed map[string]C.Proxy) 
 			}
 		}
 	}
+	for name, source := range sources {
+		if pd, ok := providers[name].(*impl.InlineProvider); ok && pd.Name() == name {
+			recordInlineTargets(eligible, source, pd)
+		}
+	}
 	nodes.mu.Lock()
 	defer nodes.mu.Unlock()
 	nodes.invalidate()
 	nodes.eligible = eligible
+	nodes.providers = make(map[string]P.ProxyProvider, len(providers))
+	for name, p := range providers {
+		nodes.providers[name] = p
+	}
+}
+
+// Inline providers can prove VLESS transport / Hysteria TLS options from the
+// local profile. Only the exact immutable, untransformed 1:1 payload qualifies.
+// Retain no source records, credentials or URLs, only the necessary QUIC TLS name.
+func recordInlineTargets(out map[C.Proxy]nodeTarget, source map[string]any, pd *impl.InlineProvider) {
+	if typ, ok := source["type"].(string); !ok || typ != "inline" {
+		return
+	}
+	for key := range source {
+		switch key {
+		case "type", "payload", "health-check":
+		default:
+			return
+		}
+	}
+	var rows []map[string]any
+	switch v := source["payload"].(type) {
+	case []map[string]any:
+		rows = v
+	case []any:
+		for _, elem := range v {
+			row, ok := elem.(map[string]any)
+			if !ok {
+				return
+			}
+			rows = append(rows, row)
+		}
+	default:
+		return
+	}
+	ver := pd.Version()
+	members := pd.Proxies()
+	if len(members) != len(rows) {
+		return
+	}
+	// The pinned parser preserves order and deduplicates names; reject any
+	// mismatch instead of trying to match duplicate or transformed display names.
+	for i, row := range rows {
+		name, ok := row["name"].(string)
+		if !ok || members[i].Name() != name || members[i].ProxyInfo().ProviderName != pd.Name() {
+			return
+		}
+	}
+	for i, row := range rows {
+		p := members[i]
+		host, ok := row["server"].(string)
+		if !ok || host == "" {
+			continue
+		}
+		var port string
+		switch n := row["port"].(type) {
+		case int:
+			port = strconv.Itoa(n)
+		case uint64:
+			port = strconv.FormatUint(n, 10)
+		case string:
+			port = n
+		default:
+			continue
+		}
+		if net.JoinHostPort(host, port) != p.Addr() {
+			continue
+		}
+		if t, ok := directNodeTarget(row, p); ok {
+			t.provider = pd
+			t.version = ver
+			out[p] = t
+		}
+	}
 }
 
 // Active dialers may be rebound by Android when the underlying network changes.
@@ -122,46 +212,164 @@ func directNodeTarget(row map[string]any, p C.Proxy) (nodeTarget, bool) {
 	return nodeTarget{kind: "tcp"}, true
 }
 
-func (b *nodeBatch) result(p C.Proxy, now time.Time) (int, string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	r := b.samples[p]
-	if r.ms <= 0 || r.ms >= unknownDisplayDelay || r.at.IsZero() || now.Before(r.at) || now.Sub(r.at) > displayDelayMaxAge {
-		return unknownDisplayDelay, ""
-	}
-	return r.ms, b.eligible[p].kind
+// A provider may replace a node with another using the same name and address.
+func (t nodeTarget) current() bool {
+	return t.provider == nil || t.version == t.provider.Version()
 }
 
-// MeasureNodeDelays is a separate user gesture. Querying rows and ordinary
-// provider health checks must not generate any additional node connections.
-func MeasureNodeDelays(name string) {
+type nodeScope struct {
+	gen     uint64
+	targets map[C.Proxy]nodeTarget
+}
+
+// Only trust exact members of the current configured provider, after provider
+// overrides. In the pinned upstream only AnyTLS proves TCP from type alone;
+// VLESS transport and Hysteria2 TLS/obfuscation settings aren't exposed here.
+func (b *nodeBatch) scope(providers []P.ProxyProvider) nodeScope {
+	b.mu.Lock()
+	active, gen := b.providers, b.generation
+	b.mu.Unlock()
+	scope := nodeScope{gen: gen, targets: map[C.Proxy]nodeTarget{}}
+	for _, pd := range providers {
+		switch pd.(type) {
+		case *impl.InlineProvider, *impl.ProxySetProvider:
+		default:
+			continue
+		}
+		if active[pd.Name()] != pd {
+			continue
+		}
+		ver := pd.Version()
+		for _, p := range pd.Proxies() {
+			if p.Type() != C.AnyTLS || p.ProxyInfo().ProviderName != pd.Name() {
+				continue
+			}
+			t, ok := directNodeTarget(map[string]any{"type": "anytls"}, p)
+			if ok {
+				t.provider = pd
+				t.version = ver
+				scope.targets[p] = t
+			}
+		}
+	}
+	return scope
+}
+
+func (b *nodeBatch) target(p C.Proxy, sc nodeScope) nodeTarget {
+	if b.generation != sc.gen || (runtime.GOOS == "android" && app.ActiveTunGuard() == nil) {
+		return nodeTarget{}
+	}
+	if t := b.eligible[p]; t.kind != "" && t.current() {
+		return t
+	}
+	if t := sc.targets[p]; t.current() {
+		return t
+	}
+	return nodeTarget{}
+}
+
+func nodeID(p C.Proxy) string {
+	// The pinned base adapter produces its own UUID; serialize the adapter,
+	// not the proxy (which would also include its health histories).
+	raw, err := p.Adapter().MarshalJSON()
+	var v struct {
+		ID string `json:"id"`
+	}
+	if err != nil || json.Unmarshal(raw, &v) != nil || len(v.ID) != 36 {
+		return ""
+	}
+	return v.ID
+}
+
+func (b *nodeBatch) state(p C.Proxy, now time.Time, sc nodeScope) (int, string, string, int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	target := b.target(p, sc)
+	if target.kind == "" {
+		return unknownDisplayDelay, "", "unsupported", 0
+	}
+	r := b.samples[p]
+	age := now.Sub(r.at)
+	if r.at.IsZero() || !r.target.current() || r.target.provider != target.provider || r.target.version != target.version || age < 0 || age >= displayDelayMaxAge {
+		return unknownDisplayDelay, "", "pending", 0
+	}
+	remaining := (displayDelayMaxAge - age).Milliseconds() + 1
+	if r.ms <= 0 || r.ms >= unknownDisplayDelay {
+		return unknownDisplayDelay, "", "failed", remaining
+	}
+	return r.ms, target.kind, "measured", remaining
+}
+
+// Group and single requests re-resolve only current members. A stale ID cannot
+// select a different same-name node. Querying coverage never probes the network.
+func MeasureNodeDelays(name, id string) error {
 	group := MT.Proxies()[name]
 	if group == nil || group.Type() == C.Relay {
-		return
+		return errNodeUnavailable
 	}
 	g, ok := group.Adapter().(outboundgroup.ProxyGroup)
 	if !ok {
-		return
+		return errNodeUnavailable
 	}
-	nodes.run(g.Proxies(), measureNode)
+	sc := nodes.scope(g.Providers())
+	list := g.Proxies()
+	return nodes.measureMembers(list, sc, id, measureNode)
 }
 
-func (b *nodeBatch) run(candidates []C.Proxy, probe func(context.Context, C.Proxy, nodeTarget) int) {
+func (b *nodeBatch) measureMembers(list []C.Proxy, sc nodeScope, id string, probe func(context.Context, C.Proxy, nodeTarget) int) error {
+	if id != "" {
+		if len(id) != 36 {
+			return errNodeUnavailable
+		}
+		var match C.Proxy
+		for _, p := range list {
+			b.mu.Lock()
+			t := b.target(p, sc)
+			b.mu.Unlock()
+			if t.kind != "" && nodeID(p) == id {
+				if match != nil && match != p {
+					return errNodeUnavailable
+				}
+				match = p
+			}
+		}
+		if match == nil {
+			return errNodeUnavailable
+		}
+		list = []C.Proxy{match}
+	}
+	return b.runScoped(list, sc, probe, id != "")
+}
+
+var errNodeUnavailable = errors.New("node_changed")
+var errNodeBusy = errors.New("node_batch_busy")
+var errNodeRecent = errors.New("node_test_recent")
+
+func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(context.Context, C.Proxy, nodeTarget) int, single bool) error {
 	select {
 	case nodeRun <- struct{}{}:
 	default:
-		return
+		return errNodeBusy
 	}
 	defer func() { <-nodeRun }()
 	b.mu.Lock()
+	if sc.gen != b.generation {
+		b.mu.Unlock()
+		return errNodeUnavailable
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), nodeBatchTimeout)
 	b.cancel = cancel
 	gen := b.generation
 	now := time.Now()
+	for p, r := range b.samples {
+		if !r.target.current() || now.Sub(r.at) >= displayDelayMaxAge {
+			delete(b.samples, p)
+		}
+	}
 	list := make([]C.Proxy, 0, len(candidates))
 	targets := make(map[C.Proxy]nodeTarget)
 	for _, p := range candidates {
-		if target := b.eligible[p]; target.kind != "" && targets[p].kind == "" && now.Sub(b.samples[p].at) >= nodeRepeatInterval {
+		if target := b.target(p, sc); target.kind != "" && targets[p].kind == "" && now.Sub(b.samples[p].at) >= nodeRepeatInterval {
 			list = append(list, p)
 			targets[p] = target
 		}
@@ -190,12 +398,15 @@ func (b *nodeBatch) run(candidates []C.Proxy, probe func(context.Context, C.Prox
 				if ctx.Err() != nil {
 					return
 				}
+				if !targets[p].current() {
+					continue
+				}
 				single, stop := context.WithTimeout(ctx, nodeConnectTimeout)
 				ms := probe(single, p, targets[p])
 				stop()
 				b.mu.Lock()
-				if gen == b.generation && ctx.Err() == nil {
-					b.samples[p] = nodeReading{at: time.Now(), ms: ms}
+				if gen == b.generation && ctx.Err() == nil && targets[p].current() {
+					b.samples[p] = nodeReading{at: time.Now(), ms: ms, target: targets[p]}
 				}
 				b.mu.Unlock()
 			}
@@ -211,9 +422,36 @@ send:
 	}
 	close(queue)
 	wg.Wait()
+	if single {
+		b.mu.Lock()
+		current := b.target(candidates[0], sc).kind != ""
+		b.mu.Unlock()
+		if !current {
+			return errNodeUnavailable
+		}
+		if len(list) == 0 {
+			return errNodeRecent
+		}
+	}
+	return nil
 }
 
 func measureNode(ctx context.Context, p C.Proxy, target nodeTarget) int {
+	if runtime.GOOS == "android" {
+		guard := app.ActiveTunGuard()
+		if guard == nil {
+			return unknownDisplayDelay
+		}
+		ms := measureNodeRTT(ctx, p, target)
+		if !guard() {
+			return unknownDisplayDelay
+		}
+		return ms
+	}
+	return measureNodeRTT(ctx, p, target)
+}
+
+func measureNodeRTT(ctx context.Context, p C.Proxy, target nodeTarget) int {
 	// No net.Dial fallback. Respect Mihomo's Android VPN socket hook,
 	// proxy-host resolver and adapter IP-family preference. The Android hook
 	// overrides explicit interface/mark; those aren't eligible for direct test.

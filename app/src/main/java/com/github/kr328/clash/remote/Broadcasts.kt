@@ -7,8 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import com.github.kr328.clash.common.compat.registerReceiverCompat
 import com.github.kr328.clash.common.constants.Intents
+import com.github.kr328.clash.common.constants.Permissions
 import com.github.kr328.clash.common.log.Log
-import java.util.*
+import java.util.UUID
 
 class Broadcasts(private val context: Application) {
     interface Observer {
@@ -22,53 +23,50 @@ class Broadcasts(private val context: Application) {
     }
 
     var clashRunning: Boolean = false
+        private set
 
     private var registered = false
-    private val receivers = mutableListOf<Observer>()
+    private val receivers = mutableSetOf<Observer>()
     private val broadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.`package` != context?.packageName)
+            if (!registered || intent == null || intent.`package` != this@Broadcasts.context.packageName)
                 return
 
-            when (intent?.action) {
+            val observers = receivers.toList()
+            when (intent.action) {
                 Intents.ACTION_SERVICE_RECREATED -> {
                     clashRunning = false
 
-                    receivers.forEach {
+                    observers.forEach {
                         it.onServiceRecreated()
                     }
                 }
                 Intents.ACTION_CLASH_STARTED -> {
                     clashRunning = true
 
-                    receivers.forEach {
+                    observers.forEach {
                         it.onStarted()
                     }
                 }
                 Intents.ACTION_CLASH_STOPPED -> {
                     clashRunning = false
+                    val cause = intent.getStringExtra(Intents.EXTRA_STOP_REASON)
 
-                    receivers.forEach {
-                        it.onStopped(intent.getStringExtra(Intents.EXTRA_STOP_REASON))
-                    }
+                    observers.forEach { it.onStopped(cause) }
                 }
                 Intents.ACTION_PROFILE_CHANGED ->
-                    receivers.forEach {
-                        it.onProfileChanged()
-                    }
-                Intents.ACTION_PROFILE_UPDATE_COMPLETED ->
-                    receivers.forEach {
-                        it.onProfileUpdateCompleted(
-                            UUID.fromString(intent.getStringExtra(Intents.EXTRA_UUID)))
-                    }
-                Intents.ACTION_PROFILE_UPDATE_FAILED ->
-                    receivers.forEach {
-                        it.onProfileUpdateFailed(
-                            UUID.fromString(intent.getStringExtra(Intents.EXTRA_UUID)),
-                            intent.getStringExtra(Intents.EXTRA_FAIL_REASON))
-                    }
+                    observers.forEach { it.onProfileChanged() }
+                Intents.ACTION_PROFILE_UPDATE_COMPLETED -> {
+                    val uuid = intent.profileUuid()
+                    observers.forEach { it.onProfileUpdateCompleted(uuid) }
+                }
+                Intents.ACTION_PROFILE_UPDATE_FAILED -> {
+                    val uuid = intent.profileUuid()
+                    val cause = intent.getStringExtra(Intents.EXTRA_FAIL_REASON)
+                    observers.forEach { it.onProfileUpdateFailed(uuid, cause) }
+                }
                 Intents.ACTION_PROFILE_LOADED -> {
-                    receivers.forEach {
+                    observers.forEach {
                         it.onProfileLoaded()
                     }
                 }
@@ -97,8 +95,10 @@ class Broadcasts(private val context: Application) {
                 addAction(Intents.ACTION_PROFILE_UPDATE_COMPLETED)
                 addAction(Intents.ACTION_PROFILE_UPDATE_FAILED)
                 addAction(Intents.ACTION_PROFILE_LOADED)
-            })
+            }, Permissions.RECEIVE_SELF_BROADCASTS)
 
+            // Mark the receiver installed before taking a fresh status snapshot.
+            registered = true
             clashRunning = StatusClient(context).currentProfile() != null
         } catch (e: Exception) {
             Log.w("Register global receiver: $e", e)
@@ -111,10 +111,21 @@ class Broadcasts(private val context: Application) {
 
         try {
             context.unregisterReceiver(broadcastReceiver)
-
-            clashRunning = false
+            registered = false
+        } catch (_: IllegalArgumentException) {
+            // The platform no longer has the receiver registered.
+            registered = false
         } catch (e: Exception) {
             Log.w("Unregister global receiver: $e", e)
+        }
+        clashRunning = false
+    }
+
+    private fun Intent.profileUuid(): UUID? = getStringExtra(Intents.EXTRA_UUID)?.let {
+        try {
+            UUID.fromString(it)
+        } catch (_: IllegalArgumentException) {
+            null
         }
     }
 }

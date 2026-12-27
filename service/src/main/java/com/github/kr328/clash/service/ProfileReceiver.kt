@@ -47,7 +47,6 @@ class ProfileReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        private val RETRY_DELAY = TimeUnit.MINUTES.toMillis(15)
         private val failures = ConcurrentHashMap<UUID, Int>()
 
         private val lock = Mutex()
@@ -106,7 +105,7 @@ class ProfileReceiver : BroadcastReceiver() {
                 ?.set(AlarmManager.RTC, current + interval, intent)
         }
 
-        fun scheduleRetry(context: Context, imported: Imported) {
+        fun scheduleRetry(context: Context, imported: Imported, reason: SubscriptionFailure) {
             val intent = pendingIntentOf(context, imported)
 
             context.getSystemService<AlarmManager>()?.cancel(intent)
@@ -116,9 +115,9 @@ class ProfileReceiver : BroadcastReceiver() {
 
             // retry after a failed update: 15, 30, 60 ... minutes, never later than the profile's own interval
             val attempt = synchronized(failures) {
-                ((failures[imported.uuid] ?: 0) + 1).also { failures[imported.uuid] = it }
+                ((failures[imported.uuid] ?: 0) + 1).coerceAtMost(11).also { failures[imported.uuid] = it }
             }
-            val delay = minOf(imported.interval, RETRY_DELAY shl (attempt - 1).coerceAtMost(10))
+            val delay = reason.retryDelay(imported.interval, attempt) ?: return
 
             context.getSystemService<AlarmManager>()
                 ?.set(AlarmManager.RTC, System.currentTimeMillis() + delay, intent)

@@ -31,15 +31,15 @@ internal object UpdateChecker {
     private const val GITHUB_API_DIRECT = "https://api.github.com/repos/$GITHUB_REPO/releases"
     private val checkLock = Mutex()
     private val installLock = Mutex()
-    private var cached: ReleasePolicy.Release? = null
-    private var lastCheck = 0L
+    @Volatile private var gate = StartupUpdateGate()
+    private var activePrompt: java.lang.ref.WeakReference<androidx.appcompat.app.AlertDialog>? = null
     private const val MAX_CHECKSUM_BYTES = 4096L
     private const val MAX_APK_BYTES = 256L * 1024 * 1024
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
         .followSslRedirects(false)
         .build()
 
@@ -57,17 +57,46 @@ internal object UpdateChecker {
             }
             val started = android.os.SystemClock.elapsedRealtime()
             checkLock.withLock {
-                if (cached != null && (lastCheck >= started || (!manual && started - lastCheck < 300_000L))) {
-                    return@withLock cached
+                val snapshot = gate
+                if ((snapshot.checkedAt?.let { it >= started } == true) ||
+                    (!manual && snapshot.fresh(android.os.SystemClock.elapsedRealtime()))) {
+                    return@withLock snapshot.release
                 }
                 val release = checkForUpdateInternal(GITHUB_API_DIRECT) ?: checkForUpdateInternal(GITHUB_API_CDN)
-                if (release != null) {
-                    cached = release
-                    lastCheck = android.os.SystemClock.elapsedRealtime()
-                }
+                gate = snapshot.checked(android.os.SystemClock.elapsedRealtime(), release)
                 release
             }
         }
+
+    // Shortcut/tile callers only use the fast path after a recent check. A known
+    // newer release or an unknown state must be handled by the visible activity.
+    fun allowBackgroundStart(): Boolean = gate.allowBackgroundStart(
+        android.os.SystemClock.elapsedRealtime(), BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+    )
+
+    fun requiresUpdate(release: ReleasePolicy.Release): Boolean =
+        release.isNewerThan(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) &&
+            gate.deferredRelease != release
+
+    suspend fun allowForegroundStart(activity: AppCompatActivity): Boolean {
+        val progress = if (!gate.fresh(android.os.SystemClock.elapsedRealtime()) &&
+            !activity.isFinishing && !activity.isDestroyed) {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(DesignR.string.check_update)
+                .setMessage(DesignR.string.checking_update)
+                .setCancelable(false).show()
+        } else null
+        val release = try {
+            checkForUpdate(activity)
+        } finally {
+            progress?.dismiss()
+        } ?: return true
+        if (!requiresUpdate(release)) return true
+        if (!activity.isFinishing && !activity.isDestroyed) {
+            showUpdateDialog(activity, BuildConfig.VERSION_NAME, release)
+        }
+        return false
+    }
 
     suspend fun checkAndPrompt(activity: AppCompatActivity) {
         val currentVersion = try {
@@ -114,8 +143,9 @@ internal object UpdateChecker {
                 .build()
             val releasesArray = client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return null
-                val body = response.body?.string() ?: return null
-                JSONArray(body)
+                val body = response.peekBody(2L * 1024 * 1024 + 1)
+                if (body.contentLength() > 2L * 1024 * 1024) return null
+                JSONArray(body.string())
             }
 
             var latest: ReleasePolicy.Release? = null
@@ -164,13 +194,20 @@ internal object UpdateChecker {
             return
         }
 
+        // Startup and explicit Connect can complete the same metadata lookup together.
+        // Only one mandatory dialog may be active in the process at a time.
+        if (activePrompt?.get()?.isShowing == true) return
         // Keep the prompt underneath the installer, including after cancellation or failure.
         val dialog = builder.setCancelable(false)
             .setPositiveButton(DesignR.string.download_update, null)
             .setNegativeButton(DesignR.string.home_exit_update) { _, _ -> context.finishAffinity() }
             .show()
+        activePrompt = java.lang.ref.WeakReference(dialog)
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-            downloadVerifyAndInstall(context, release) { dialog.dismiss() }
+            downloadVerifyAndInstall(context, release) {
+                gate = gate.deferAfterInstallerFailure(release)
+                dialog.dismiss()
+            }
         }
     }
 

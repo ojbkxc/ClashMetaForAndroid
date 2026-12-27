@@ -29,67 +29,106 @@
                 android:paddingTop="@{(float) self.surface.insets.top + @dimen/toolbar_height}"
                 android:paddingBottom="@{(float) self.surface.insets.bottom + @dimen/item_padding_vertical}">
 
-                <!-- General category -->
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingHorizontal="20dp"
-                    android:paddingTop="16dp"
-                    android:paddingBottom="6dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="6dp"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
                     android:text="@string/settings_category_general"
                     android:textColor="?attr/colorTextSecondary"
-                    android:textSize="14sp"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
 
-                <com.github.kr328.clash.design.view.ActionLabel
+                <com.google.android.material.card.MaterialCardView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:onClick="@{() -> self.request(Request.StartApp)}"
-                    app:icon="@drawable/ic_baseline_settings"
-                    app:subtext="@string/general_options_hint"
-                    app:text="@string/app" />
+                    android:layout_marginStart="16dp"
+                    android:layout_marginTop="0dp"
+                    android:layout_marginEnd="16dp"
+                    app:cardBackgroundColor="?attr/colorCardBackground"
+                    app:cardCornerRadius="@dimen/large_action_card_radius"
+                    app:cardElevation="0dp"
+                    app:strokeColor="?attr/colorCardStroke"
+                    app:strokeWidth="1dp">
 
-                <com.github.kr328.clash.design.view.ActionLabel
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:divider="@drawable/bg_settings_divider"
+                        android:dividerPadding="14dp"
+                        android:orientation="vertical"
+                        android:showDividers="middle">
+
+                        <com.github.kr328.clash.design.view.SettingsRow
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:onClick="@{() -> self.request(Request.StartApp)}"
+                            app:icon="@drawable/ic_baseline_settings"
+                            app:subtext="@string/general_options_hint"
+                            app:text="@string/app" />
+
+                        <com.github.kr328.clash.design.view.SettingsRow
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:onClick="@{() -> self.request(Request.CheckUpdate)}"
+                            app:icon="@drawable/ic_baseline_update"
+                            app:subtext="@string/stable_update_hint"
+                            app:text="@string/check_update" />
+
+                        <com.github.kr328.clash.design.view.SettingsRow
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:onClick="@{() -> self.request(Request.DiagnoseConnection)}"
+                            app:icon="@drawable/ic_baseline_help_center"
+                            app:subtext="@string/settings_diagnostic_summary"
+                            app:text="@string/settings_diagnostic_title" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:onClick="@{() -> self.request(Request.CheckUpdate)}"
-                    app:icon="@drawable/ic_baseline_update"
-                    app:subtext="@string/stable_update_hint"
-                    app:text="@string/check_update" />
+                    android:layout_marginStart="16dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginEnd="16dp"
+                    app:cardBackgroundColor="?attr/colorCardBackground"
+                    app:cardCornerRadius="@dimen/large_action_card_radius"
+                    app:cardElevation="0dp"
+                    app:strokeColor="?attr/colorCardStroke"
+                    app:strokeWidth="1dp">
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginHorizontal="20dp"
-                    android:layout_marginVertical="8dp"
-                    android:background="?attr/colorCardStroke" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:divider="@drawable/bg_settings_divider"
+                        android:dividerPadding="14dp"
+                        android:orientation="vertical"
+                        android:showDividers="middle">
 
-                <TextView
-                    android:id="@+id/advanced_toggle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="16dp"
-                    android:background="@drawable/bg_search_box"
-                    android:foreground="?attr/selectableItemBackground"
-                    android:gravity="center_vertical"
-                    android:minHeight="52dp"
-                    android:paddingHorizontal="16dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:onClick="@{() -> self.toggleAdvanced()}"
-                    android:text="@string/show_advanced"
-                    android:textColor="?attr/colorOnSurface"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingHorizontal="22dp"
-                    android:paddingVertical="10dp"
-                    android:text="@string/advanced_defaults_hint"
-                    android:textColor="?attr/colorTextSecondary"
-                    android:textSize="13sp" />
+                        <com.github.kr328.clash.design.view.SettingsRow
+                            android:id="@+id/advanced_toggle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:onClick="@{() -> self.toggleAdvanced()}"
+                            app:icon="@drawable/ic_baseline_extension"
+                            app:subtext="@string/settings_advanced_summary"
+                            app:text="@string/settings_expand_advanced" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
 
                 <LinearLayout
                     android:id="@+id/advanced_group"
@@ -98,54 +137,143 @@
                     android:orientation="vertical"
                     android:visibility="gone">
 
-                    <com.github.kr328.clash.design.view.ActionLabel
+                    <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:onClick="@{() -> self.request(Request.ViewSyncLog)}"
-                        app:icon="@drawable/ic_baseline_info"
-                        app:text="@string/v2board_sync_log" />
+                        android:layout_marginTop="12dp"
+                        android:layout_marginBottom="6dp"
+                        android:paddingStart="20dp"
+                        android:paddingEnd="20dp"
+                        android:text="@string/settings_group_network"
+                        android:textColor="?attr/colorTextSecondary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
 
-                    <com.github.kr328.clash.design.view.ActionLabel
+                    <com.google.android.material.card.MaterialCardView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:onClick="@{() -> self.request(Request.StartNetwork)}"
-                        app:icon="@drawable/ic_baseline_dns"
-                        app:text="@string/network" />
+                        android:layout_marginStart="16dp"
+                        android:layout_marginTop="0dp"
+                        android:layout_marginEnd="16dp"
+                        app:cardBackgroundColor="?attr/colorCardBackground"
+                        app:cardCornerRadius="@dimen/large_action_card_radius"
+                        app:cardElevation="0dp"
+                        app:strokeColor="?attr/colorCardStroke"
+                        app:strokeWidth="1dp">
 
-                    <com.github.kr328.clash.design.view.ActionLabel
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:onClick="@{() -> self.request(Request.StartOverride)}"
-                        app:icon="@drawable/ic_baseline_extension"
-                        app:text="@string/override" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:divider="@drawable/bg_settings_divider"
+                            android:dividerPadding="14dp"
+                            android:orientation="vertical"
+                            android:showDividers="middle">
 
-                    <com.github.kr328.clash.design.view.ActionLabel
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:onClick="@{() -> self.request(Request.StartMetaFeature)}"
-                        app:icon="@drawable/ic_meta_logo"
-                        app:text="@string/meta_features" />
+                            <com.github.kr328.clash.design.view.SettingsRow
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:onClick="@{() -> self.request(Request.StartNetwork)}"
+                                app:icon="@drawable/ic_baseline_dns"
+                                app:text="@string/network" />
 
-                    <com.github.kr328.clash.design.view.ActionLabel
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:onClick="@{() -> self.request(Request.OpenProviders)}"
-                        app:icon="@drawable/ic_baseline_swap_vertical_circle"
-                        app:text="@string/providers" />
+                            <com.github.kr328.clash.design.view.SettingsRow
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:onClick="@{() -> self.request(Request.StartOverride)}"
+                                app:icon="@drawable/ic_baseline_extension"
+                                app:text="@string/override" />
 
-                    <com.github.kr328.clash.design.view.ActionLabel
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:onClick="@{() -> self.request(Request.OpenLogs)}"
-                        app:icon="@drawable/ic_outline_article"
-                        app:text="@string/logs" />
+                            <com.github.kr328.clash.design.view.SettingsRow
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:onClick="@{() -> self.request(Request.StartMetaFeature)}"
+                                app:icon="@drawable/ic_meta_logo"
+                                app:text="@string/meta_features" />
 
-                    <com.github.kr328.clash.design.view.ActionLabel
+                            <com.github.kr328.clash.design.view.SettingsRow
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:onClick="@{() -> self.request(Request.OpenProviders)}"
+                                app:icon="@drawable/ic_baseline_swap_vertical_circle"
+                                app:text="@string/providers" />
+                        </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:onClick="@{() -> self.request(Request.StartRoot)}"
-                        app:icon="@drawable/ic_baseline_vpn_lock"
-                        app:text="@string/root_settings" />
+                        android:layout_marginTop="12dp"
+                        android:layout_marginBottom="6dp"
+                        android:paddingStart="20dp"
+                        android:paddingEnd="20dp"
+                        android:text="@string/settings_group_maintenance"
+                        android:textColor="?attr/colorTextSecondary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="16dp"
+                        android:layout_marginTop="0dp"
+                        android:layout_marginEnd="16dp"
+                        app:cardBackgroundColor="?attr/colorCardBackground"
+                        app:cardCornerRadius="@dimen/large_action_card_radius"
+                        app:cardElevation="0dp"
+                        app:strokeColor="?attr/colorCardStroke"
+                        app:strokeWidth="1dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:divider="@drawable/bg_settings_divider"
+                            android:dividerPadding="14dp"
+                            android:orientation="vertical"
+                            android:showDividers="middle">
+
+                            <com.github.kr328.clash.design.view.SettingsRow
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:onClick="@{() -> self.request(Request.ViewSyncLog)}"
+                                app:icon="@drawable/ic_baseline_info"
+                                app:text="@string/v2board_sync_log" />
+
+                            <com.github.kr328.clash.design.view.SettingsRow
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:onClick="@{() -> self.request(Request.OpenLogs)}"
+                                app:icon="@drawable/ic_outline_article"
+                                app:text="@string/logs" />
+
+                            <com.github.kr328.clash.design.view.SettingsRow
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:foreground="?attr/selectableItemBackground"
+                                android:onClick="@{() -> self.request(Request.StartRoot)}"
+                                app:icon="@drawable/ic_baseline_vpn_lock"
+                                app:text="@string/root_settings" />
+                        </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
 
                 </LinearLayout>
             </LinearLayout>

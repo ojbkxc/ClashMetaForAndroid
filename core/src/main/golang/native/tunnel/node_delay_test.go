@@ -18,7 +18,13 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 )
 
-func delayAt(b *nodeBatch, p C.Proxy, now time.Time) int { ms, _ := b.result(p, now); return ms }
+func delayAt(b *nodeBatch, p C.Proxy, now time.Time) int {
+	ms, _, _, _ := b.state(p, now, b.scope(nil))
+	return ms
+}
+func (b *nodeBatch) run(ps []C.Proxy, probe func(context.Context, C.Proxy, nodeTarget) int) {
+	_ = b.runScoped(ps, b.scope(nil), probe, false)
+}
 func sampleProxy(addr string, kind C.AdapterType) C.Proxy {
 	return adapter.NewProxy(outbound.NewBase(outbound.BaseOption{Name: "test", Addr: addr, Type: kind}))
 }
@@ -71,8 +77,8 @@ func TestNodeSnapshotAndNoURLFallback(t *testing.T) {
 	p := sampleProxy("127.0.0.1:443", C.Vless)
 	other := sampleProxy("127.0.0.1:443", C.Vless) // same name, endpoint; different instance.
 	row := map[string]any{"name": "test", "type": "vless", "network": "ws"}
-	ConfigureNodeMeasurements([]map[string]any{row}, map[string]C.Proxy{"test": p})
-	defer ConfigureNodeMeasurements(nil, nil)
+	ConfigureNodeMeasurements([]map[string]any{row}, map[string]C.Proxy{"test": p}, nil, nil)
+	defer ConfigureNodeMeasurements(nil, nil, nil, nil)
 	count := 0
 	nodes.run([]C.Proxy{p, p, other}, func(context.Context, C.Proxy, nodeTarget) int { count++; return 13 })
 	if count != 1 {
@@ -82,7 +88,7 @@ func TestNodeSnapshotAndNoURLFallback(t *testing.T) {
 	if delayAt(&nodes, p, now) != 13 || delayAt(&nodes, other, now) != unknownDisplayDelay || delayAt(&nodes, p, now.Add(displayDelayMaxAge+time.Second)) != unknownDisplayDelay {
 		t.Fatal("cross-instance/expired cache")
 	}
-	rows := convertProxies([]C.Proxy{p}, nil, "", now)
+	rows := convertProxies([]C.Proxy{p}, nil, "", now, nodes.scope(nil))
 	if rows[0].Delay != unknownDisplayDelay || rows[0].NodeDelay != 13 || rows[0].NodeDelayKind != "tcp" {
 		t.Fatalf("URL and node results mixed: %+v", rows[0])
 	}
@@ -90,7 +96,7 @@ func TestNodeSnapshotAndNoURLFallback(t *testing.T) {
 	if delayAt(&nodes, p, now) != unknownDisplayDelay {
 		t.Fatal("survived network change")
 	}
-	ConfigureNodeMeasurements(nil, nil)
+	ConfigureNodeMeasurements(nil, nil, nil, nil)
 	nodes.run([]C.Proxy{p}, func(context.Context, C.Proxy, nodeTarget) int { t.Error("probed unloaded node"); return 1 })
 }
 

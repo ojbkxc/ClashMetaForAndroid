@@ -7,6 +7,8 @@ import java.util.*
 @BinderInterface
 interface IProfileManager {
     suspend fun create(type: Profile.Type, name: String, source: String = ""): UUID
+    suspend fun installUrl(existing: UUID?, expectedSource: String, name: String, source: String, interval: Long): UUID
+    suspend fun setActiveIfCurrent(uuid: UUID, expected: UUID?): Boolean
     suspend fun clone(uuid: UUID): UUID
     suspend fun commit(uuid: UUID, callback: IFetchObserver? = null)
     suspend fun release(uuid: UUID)

@@ -1,74 +1,25 @@
 package com.github.kr328.clash.remote
 
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 
-class Resource<T> {
-    private interface Callback<T> {
-        fun accept(value: T)
+class Resource<T : Any> {
+    // A binder has instance identity, even if the wrapped implementation also defines equals().
+    private class Binding<T>(val value: T)
+
+    private val binding = MutableStateFlow<Binding<T>?>(null)
+
+    suspend fun get(): T = binding.filterNotNull().first().value
+
+    fun set(value: T?) {
+        binding.value = value?.let { Binding(it) }
     }
 
-    private val pending: MutableSet<Callback<T>> = mutableSetOf()
-
-    private var value: T? = null
-
-    suspend fun get(): T {
-        return suspendCancellableCoroutine { ctx ->
-            val callback = object : Callback<T> {
-                override fun accept(value: T) {
-                    ctx.resume(value)
-                }
-            }
-
-            ctx.invokeOnCancellation {
-                cancel(callback)
-            }
-
-            get(callback)
+    fun reset(stale: T) {
+        while (true) {
+            val observed = binding.value ?: return
+            if (observed.value !== stale || binding.compareAndSet(observed, null)) return
         }
-    }
-
-    fun set(v: T?) {
-        setAndNotify(v)
-    }
-
-    fun reset(v: T) {
-        resetIfMatched(v)
-    }
-
-    @Synchronized
-    private fun get(callback: Callback<T>) {
-        val v = value
-
-        if (v == null) {
-            pending.add(callback)
-        } else {
-            callback.accept(v)
-        }
-    }
-
-    @Synchronized
-    private fun setAndNotify(value: T?) {
-        this.value = value
-
-        if (value != null) {
-            pending.forEach {
-                it.accept(value)
-            }
-
-            pending.clear()
-        }
-    }
-
-    @Synchronized
-    private fun resetIfMatched(value: T) {
-        if (this.value === value) {
-            this.value = null
-        }
-    }
-
-    @Synchronized
-    private fun cancel(callback: Callback<T>) {
-        pending.remove(callback)
     }
 }

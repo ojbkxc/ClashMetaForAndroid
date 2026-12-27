@@ -56,21 +56,21 @@ class ExternalControlActivity : Activity(), CoroutineScope by MainScope() {
                 return
             }
 
-            Intents.ACTION_TOGGLE_CLASH -> if(Remote.broadcasts.clashRunning) {
+            Intents.ACTION_TOGGLE_CLASH -> if((StatusClient(this).currentProfile() != null)) {
                 stopClash()
             }
             else {
                 startClash()
             }
 
-            Intents.ACTION_START_CLASH -> if(!Remote.broadcasts.clashRunning) {
+            Intents.ACTION_START_CLASH -> if(!(StatusClient(this).currentProfile() != null)) {
                 startClash()
             }
             else {
                 Toast.makeText(this, R.string.external_control_started, Toast.LENGTH_LONG).show()
             }
 
-            Intents.ACTION_STOP_CLASH -> if(Remote.broadcasts.clashRunning) {
+            Intents.ACTION_STOP_CLASH -> if((StatusClient(this).currentProfile() != null)) {
                 stopClash()
             }
             else {
@@ -81,16 +81,11 @@ class ExternalControlActivity : Activity(), CoroutineScope by MainScope() {
     }
 
     private fun startClash() {
-//        if (currentProfile == null) {
-//            Toast.makeText(this, R.string.no_profile_selected, Toast.LENGTH_LONG).show()
-//            return
-//        }
-        val vpnRequest = startClashService()
-        if (vpnRequest != null) {
-            Toast.makeText(this, R.string.unable_to_start_vpn, Toast.LENGTH_LONG).show()
-            return
+        if (!UpdateChecker.allowBackgroundStart() || startClashService() != null) {
+            startActivity(MainActivity.startFromQuickControl(this))
         }
-        Toast.makeText(this, R.string.external_control_started, Toast.LENGTH_LONG).show()
+        // A dispatch is not a successfully established VPN; the ready broadcast and
+        // the home screen show the final state.
     }
 
     private fun stopClash() {

@@ -15,7 +15,6 @@ import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.cancelAndJoinBlocking
 import com.github.kr328.clash.service.util.parseCIDR
-import com.github.kr328.clash.service.util.sendClashStarted
 import com.github.kr328.clash.service.util.sendClashStopped
 import kotlinx.coroutines.*
 import kotlinx.coroutines.selects.select
@@ -31,7 +30,6 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
 
         val close = install(CloseModule(self))
         val tun = install(TunModule(self))
-        val config = install(ConfigurationModule(self))
         val network = install(NetworkObserveModule(self))
 
         if (store.dynamicNotification)
@@ -45,6 +43,8 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
 
         try {
             tun.open()
+            // Native TUN must have accepted the socket before a profile can signal ready.
+            val config = install(ConfigurationModule(self))
 
             while (isActive) {
                 val quit = select<Boolean> {
@@ -73,6 +73,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
             reason = e.message
         } finally {
             withContext(NonCancellable) {
+                StatusProvider.quiesce(self)
                 tun.close()
 
                 stopSelf()
@@ -83,10 +84,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     override fun onCreate() {
         super.onCreate()
 
-        if (StatusProvider.serviceRunning)
-            return stopSelf()
-
-        StatusProvider.serviceRunning = true
+        if (!StatusProvider.claim(this)) return stopSelf()
 
         StaticNotificationModule.createNotificationChannel(this)
         StaticNotificationModule.notifyLoadingNotification(this)
@@ -95,17 +93,13 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        sendClashStarted()
-
         return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onDestroy() {
-        TunModule.requestStop()
-
-        StatusProvider.serviceRunning = false
-
-        sendClashStopped(reason)
+        if (StatusProvider.release(this) { sendClashStopped(reason) }) {
+            TunModule.requestStop()
+        }
 
         cancelAndJoinBlocking()
 

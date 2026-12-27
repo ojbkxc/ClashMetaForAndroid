@@ -1,116 +1,74 @@
 package com.github.kr328.clash
 
 import com.github.kr328.clash.design.RootSettingsDesign
-import com.github.kr328.clash.design.R as DesignR
-import com.github.kr328.clash.service.store.ServiceStore
+import com.github.kr328.clash.design.RootSettingsDesign.Feature
+import com.github.kr328.clash.design.RootSettingsDesign.Request
+import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.service.root.RootHelper
+import com.github.kr328.clash.service.store.ServiceStore
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import com.github.kr328.clash.design.R as DesignR
 
 class RootSettingsActivity : BaseActivity<RootSettingsDesign>() {
     override suspend fun main() {
         val srvStore = ServiceStore(this)
-
-        // 初始化应用 UID（最可靠的方式）
         RootHelper.initAppUid(applicationInfo.uid)
-
-        // 检测 root 权限
-        var rootAvailable = withContext(Dispatchers.IO) {
-            RootHelper.isRootAvailable()
-        }
-
-        var design = RootSettingsDesign(
-            this,
-            srvStore,
-            rootAvailable,
-        )
-
+        // Viewing this page can only reuse an existing live session. It never requests one.
+        val design = RootSettingsDesign(this, readState(srvStore))
         setContentDesign(design)
 
         while (isActive) {
             select<Unit> {
                 events.onReceive {
-                    when (it) {
-                        Event.ClashStart, Event.ClashStop -> {
-                            // 服务状态变化时重新应用规则
-                            if (rootAvailable) {
-                                applyEnabledRules(srvStore)
-                            }
-                        }
-                        else -> Unit
+                    if (it == Event.ActivityStart || it == Event.ClashStart || it == Event.ClashStop) {
+                        design.refreshState(readState(srvStore))
                     }
                 }
                 design.requests.onReceive {
                     when (it) {
-                        RootSettingsDesign.Request.RequestRoot -> {
-                            // 重新申请 root 权限（带重试机制）
-                            design.showToast(DesignR.string.root_requesting,
-                                com.github.kr328.clash.design.ui.ToastDuration.Short)
-
-                            rootAvailable = withContext(Dispatchers.IO) {
-                                RootHelper.requestRootWithRetry()
+                        Request.RequestRoot -> {
+                            if (!activityStarted || isFinishing || isDestroyed) {
+                                design.updateState(readState(srvStore))
+                                return@onReceive
                             }
-                            // 重新创建设计以更新 UI 状态
-                            design = RootSettingsDesign(
-                                this@RootSettingsActivity,
-                                srvStore,
-                                rootAvailable,
+                            design.showToast(DesignR.string.root_requesting, ToastDuration.Short)
+                            withContext(Dispatchers.IO) { RootHelper.requestRoot() }
+                            val state = readState(srvStore)
+                            design.updateState(state)
+                            val granted = state.authorized
+                            design.showToast(
+                                if (granted) DesignR.string.root_session_granted else DesignR.string.root_session_not_granted,
+                                if (granted) ToastDuration.Short else ToastDuration.Long,
                             )
-                            setContentDesign(design)
-                            if (rootAvailable) {
-                                design.showToast(DesignR.string.root_apply_success,
-                                    com.github.kr328.clash.design.ui.ToastDuration.Short)
-                            } else {
-                                design.showToast(DesignR.string.root_request_failed,
-                                    com.github.kr328.clash.design.ui.ToastDuration.Long)
-                            }
                         }
-                        RootSettingsDesign.Request.ApplyTransparentProxy -> {
-                            showWarningAndApply {
-                                withContext(Dispatchers.IO) {
-                                    RootHelper.applyTransparentProxy()
+                        is Request.SetFeature -> {
+                            setFeature(design, srvStore, it)
+                            design.updateState(readState(srvStore))
+                        }
+                        Request.ClearAllRules -> {
+                            if (hasRoot() && confirm(DesignR.string.root_clear_confirm)) {
+                                val cleanupRequested = withContext(Dispatchers.IO) {
+                                    if (!RootHelper.isRootAvailable()) return@withContext false
+                                    RootHelper.clearAllRules()
+                                    if (!RootHelper.isRootAvailable()) return@withContext false
+                                    srvStore.rootTransparentProxy = false
+                                    srvStore.rootLockBackground = false
+                                    srvStore.rootDnsHijack = false
+                                    true
+                                }
+                                if (cleanupRequested) {
+                                    design.showToast(DesignR.string.root_cleanup_requested, ToastDuration.Long)
+                                } else {
+                                    design.showToast(DesignR.string.root_session_lost, ToastDuration.Long)
                                 }
                             }
-                        }
-                        RootSettingsDesign.Request.ApplyLockBackground -> {
-                            showWarningAndApply {
-                                withContext(Dispatchers.IO) {
-                                    RootHelper.applyLockBackground()
-                                }
-                            }
-                        }
-                        RootSettingsDesign.Request.ApplyDnsHijack -> {
-                            showWarningAndApply {
-                                withContext(Dispatchers.IO) {
-                                    RootHelper.applyDnsHijack()
-                                }
-                            }
-                        }
-                        RootSettingsDesign.Request.ClearTransparentProxy -> {
-                            withContext(Dispatchers.IO) {
-                                RootHelper.clearTransparentProxyRules()
-                            }
-                        }
-                        RootSettingsDesign.Request.ClearLockBackground -> {
-                            withContext(Dispatchers.IO) {
-                                RootHelper.clearLockBackgroundRules()
-                            }
-                        }
-                        RootSettingsDesign.Request.ClearDnsHijack -> {
-                            withContext(Dispatchers.IO) {
-                                RootHelper.clearDnsHijackRules()
-                            }
-                        }
-                        RootSettingsDesign.Request.ClearAllRules -> {
-                            withContext(Dispatchers.IO) {
-                                RootHelper.clearAllRules()
-                            }
-                            design.showToast(DesignR.string.root_rules_cleared,
-                                com.github.kr328.clash.design.ui.ToastDuration.Short)
+                            design.updateState(readState(srvStore))
                         }
                     }
                 }
@@ -118,71 +76,85 @@ class RootSettingsActivity : BaseActivity<RootSettingsDesign>() {
         }
     }
 
-    private suspend fun showWarningAndApply(
-        apply: suspend () -> Pair<Boolean, String>
-    ) {
-        val confirmed = suspendCancellableCoroutine<Boolean> { cont ->
-            val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(this@RootSettingsActivity)
+    private suspend fun setFeature(design: RootSettingsDesign, store: ServiceStore, request: Request.SetFeature) {
+        if (!activityStarted || isFinishing || isDestroyed) return
+        if (!hasRoot()) {
+            design.showToast(DesignR.string.root_session_lost, ToastDuration.Long)
+            return
+        }
+        if (request.enabled && !confirm(DesignR.string.root_warning_message)) return
+        if (!hasRoot()) {
+            design.showToast(DesignR.string.root_session_lost, ToastDuration.Long)
+            return
+        }
+
+        val success = withContext(Dispatchers.IO) {
+            val operationAccepted = if (request.enabled) {
+                when (request.feature) {
+                    Feature.TransparentProxy -> RootHelper.applyTransparentProxy().first
+                    Feature.LockBackground -> RootHelper.applyLockBackground().first
+                    Feature.DnsHijack -> RootHelper.applyDnsHijack().first
+                }
+            } else {
+                when (request.feature) {
+                    Feature.TransparentProxy -> RootHelper.clearTransparentProxyRules()
+                    Feature.LockBackground -> RootHelper.clearLockBackgroundRules()
+                    Feature.DnsHijack -> RootHelper.clearDnsHijackRules()
+                }
+                // Cleanup commands are best-effort; a lost session never changes saved intent.
+                RootHelper.isRootAvailable()
+            }
+            if (!operationAccepted || !RootHelper.isRootAvailable()) return@withContext false
+            when (request.feature) {
+                Feature.TransparentProxy -> store.rootTransparentProxy = request.enabled
+                Feature.LockBackground -> store.rootLockBackground = request.enabled
+                Feature.DnsHijack -> store.rootDnsHijack = request.enabled
+            }
+            true
+        }
+        val authorized = hasRoot()
+        if (!success) {
+            design.showToast(
+                if (!authorized) DesignR.string.root_session_lost else DesignR.string.root_feature_unavailable,
+                ToastDuration.Long,
+            )
+            return
+        }
+        design.showToast(
+            if (request.enabled) DesignR.string.root_apply_success else DesignR.string.root_cleanup_requested,
+            if (request.enabled) ToastDuration.Short else ToastDuration.Long,
+        )
+    }
+
+    private suspend fun readState(store: ServiceStore): RootSettingsDesign.State =
+        withContext(Dispatchers.IO) {
+            RootSettingsDesign.State(
+                authorized = RootHelper.isRootAvailable(),
+                enabled = buildSet {
+                    if (store.rootTransparentProxy) add(Feature.TransparentProxy)
+                    if (store.rootLockBackground) add(Feature.LockBackground)
+                    if (store.rootDnsHijack) add(Feature.DnsHijack)
+                },
+            )
+        }
+
+    private suspend fun hasRoot(): Boolean =
+        withContext(Dispatchers.IO) { RootHelper.isRootAvailable() }
+
+    private suspend fun confirm(message: Int): Boolean {
+        if (!activityStarted || isFinishing || isDestroyed) return false
+        return suspendCancellableCoroutine { cont ->
+            val dialog = MaterialAlertDialogBuilder(this)
                 .setTitle(DesignR.string.root_warning_title)
-                .setMessage(DesignR.string.root_warning_message)
+                .setMessage(message)
                 .setPositiveButton(DesignR.string.btn_ok) { _, _ -> if (cont.isActive) cont.resume(true) }
                 .setNegativeButton(DesignR.string.btn_cancel) { _, _ -> if (cont.isActive) cont.resume(false) }
-                .setCancelable(false)
                 .create()
-
-            cont.invokeOnCancellation { dialog.dismiss() }
+            dialog.setOnDismissListener {
+                if (cont.isActive) cont.resume(false)
+            }
+            cont.invokeOnCancellation { runOnUiThread { dialog.dismiss() } }
             dialog.show()
-        }
-
-        if (!confirmed) return
-
-        val (success, message) = apply()
-        val design = this.design ?: return
-        if (success) {
-            if (message.isNotBlank()) {
-                // 成功但有附加信息（如 REDIRECT 模式提示）
-                design.showToast(message,
-                    com.github.kr328.clash.design.ui.ToastDuration.Long)
-            } else {
-                design.showToast(DesignR.string.root_apply_success,
-                    com.github.kr328.clash.design.ui.ToastDuration.Short)
-            }
-        } else {
-            design.showToast(getString(DesignR.string.root_apply_failed, message),
-                com.github.kr328.clash.design.ui.ToastDuration.Long)
-        }
-    }
-
-    private suspend fun applyEnabledRules(srvStore: ServiceStore) {
-        val design = this.design ?: return
-        withContext(Dispatchers.IO) {
-            if (srvStore.rootTransparentProxy) {
-                val (success, msg) = RootHelper.applyTransparentProxy()
-                if (!success) {
-                    withContext(Dispatchers.Main) {
-                        design.showToast(getString(DesignR.string.root_apply_failed, msg),
-                            com.github.kr328.clash.design.ui.ToastDuration.Long)
-                    }
-                }
-            }
-            if (srvStore.rootLockBackground) {
-                val (success, msg) = RootHelper.applyLockBackground()
-                if (!success) {
-                    withContext(Dispatchers.Main) {
-                        design.showToast(getString(DesignR.string.root_apply_failed, msg),
-                            com.github.kr328.clash.design.ui.ToastDuration.Long)
-                    }
-                }
-            }
-            if (srvStore.rootDnsHijack) {
-                val (success, msg) = RootHelper.applyDnsHijack()
-                if (!success) {
-                    withContext(Dispatchers.Main) {
-                        design.showToast(getString(DesignR.string.root_apply_failed, msg),
-                            com.github.kr328.clash.design.ui.ToastDuration.Long)
-                    }
-                }
-            }
         }
     }
 }

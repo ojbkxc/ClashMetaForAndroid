@@ -1,0 +1,13 @@
+<resources>
+    <string name="subscription_issue_https">请使用直达的 HTTPS 订阅链接，不支持明文或跨站跳转。</string>
+    <string name="subscription_issue_auth">订阅服务拒绝访问。请重新登录，或到服务商处确认订阅状态。</string>
+    <string name="subscription_issue_link">订阅链接已不可用，请在账户页重新复制链接。</string>
+    <string name="subscription_issue_busy">订阅服务暂时繁忙，请稍后重试。</string>
+    <string name="subscription_issue_network">无法安全连接订阅服务，请检查网络后重试。</string>
+    <string name="subscription_issue_format">不是可用的 Clash 配置，请确认订阅格式及节点来源。</string>
+    <string name="subscription_issue_storage">订阅保存失败，请检查手机剩余空间后重试。</string>
+    <string name="subscription_issue_changed">订阅或账号已更改，请重新打开后重试。</string>
+    <string name="subscription_issue_draft">有未保存的修改，请保存或放弃草稿后再同步。</string>
+    <string name="subscription_issue_unknown">订阅更新失败，请确认订阅链接后重试。</string>
+    <string name="subscription_issue_cert">无法验证服务器证书。请确认设备时间或联系服务商，不要关闭证书验证。</string>
+</resources>

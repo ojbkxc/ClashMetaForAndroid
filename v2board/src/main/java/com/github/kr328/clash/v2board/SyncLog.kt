@@ -27,9 +27,11 @@ object SyncLog {
 
     @Volatile
     private var logFile: File? = null
+    @Volatile private var legacyExternalLog: File? = null
 
     fun init(context: Context) {
-        logFile = File(context.getExternalFilesDir(null), "sync_log.txt")
+        logFile = File(context.filesDir, "sync_log.txt")
+        legacyExternalLog = context.getExternalFilesDir(null)?.resolve("sync_log.txt")
     }
 
     fun redact(message: String): String {
@@ -78,6 +80,7 @@ object SyncLog {
             entries.clear()
             ioExecutor.submit {
                 logFile?.takeIf { it.exists() }?.writeText("")
+                legacyExternalLog?.takeIf { it.isFile }?.delete()
             }
         }
         listeners.forEach { it() }

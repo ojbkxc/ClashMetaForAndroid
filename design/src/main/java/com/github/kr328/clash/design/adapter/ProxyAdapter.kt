@@ -12,6 +12,7 @@ import com.github.kr328.clash.design.component.ProxyViewState
 class ProxyAdapter(
     private val config: ProxyViewConfig,
     private val clicked: (String) -> Unit,
+    private val retest: (String) -> Unit,
 ) : ListAdapter<ProxyViewState, ProxyAdapter.Holder>(ProxyDiffCallback()) {
     
     class Holder(val view: ProxyView) : RecyclerView.ViewHolder(view)
@@ -34,7 +35,14 @@ class ProxyAdapter(
 
             val isSelector = selectable
 
-            isFocusable = isSelector
+            val testId = current.proxy.nodeTestId
+            if (!current.proxy.isGroup && testId.isNotEmpty()) {
+                setOnLongClickListener { retest(testId); true }
+            } else {
+                setOnLongClickListener(null)
+                isLongClickable = false
+            }
+            isFocusable = isSelector || isLongClickable
             isClickable = isSelector
 
             updateState(true)
@@ -73,6 +81,8 @@ class ProxyAdapter(
                    oldItem.proxy.delay == newItem.proxy.delay &&
                    oldItem.proxy.nodeDelay == newItem.proxy.nodeDelay &&
                    oldItem.proxy.nodeDelayKind == newItem.proxy.nodeDelayKind &&
+                   oldItem.proxy.nodeTestState == newItem.proxy.nodeTestState &&
+                   oldItem.proxy.nodeTestId == newItem.proxy.nodeTestId &&
                    oldItem.proxy.name == newItem.proxy.name &&
                    oldItem.proxy.title == newItem.proxy.title &&
                    oldItem.proxy.subtitle == newItem.proxy.subtitle
