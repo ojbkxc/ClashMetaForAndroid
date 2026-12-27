@@ -124,14 +124,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     suspend fun setAccountInfo(loggedIn: Boolean, email: String?, balanceFen: Int?) {
         withContext(Dispatchers.Main) {
-            val label = if (loggedIn) email ?: context.getString(R.string.home_header_account)
+            val label = if (loggedIn) email.orEmpty().trim()
                 else context.getString(R.string.home_header_sign_in)
             binding.accountLabel.text = label
-            binding.accountLabel.contentDescription = label
+            binding.accountLabel.contentDescription = label.ifBlank { context.getString(R.string.home_header_account) }
             binding.balancePill.apply {
                 val amount = com.github.kr328.clash.design.model.HomeWalletBalance.amountText(balanceFen)
                 visibility = if (loggedIn) View.VISIBLE else View.GONE
-                text = if (loggedIn) amount ?: context.getString(R.string.home_wallet_unknown_short) else ""
+                text = if (loggedIn) amount ?: "—" else ""
                 contentDescription = if (!loggedIn) null
                     else if (amount != null) context.getString(R.string.home_wallet_verified_description, amount)
                     else context.getString(R.string.home_wallet_unknown_description)
