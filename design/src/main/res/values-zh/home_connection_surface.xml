@@ -8,7 +8,7 @@
     <string name="home_open_subscriptions_hint">选择已保存的订阅。</string>
     <string name="home_no_active_subscription">选择订阅</string>
     <string name="home_mode_switch_heading">切换模式或节点</string>
-    <string name="home_mode_rule_explanation">按规则分流</string>
+    <string name="home_mode_rule_explanation">分流</string>
     <string name="home_mode_global_explanation">统一使用所选节点</string>
     <string name="home_mode_direct_explanation">直连 · 不走代理</string>
     <string name="home_mode_script_explanation">按脚本转发</string>

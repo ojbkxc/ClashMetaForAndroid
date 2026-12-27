@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-v203:
-        description: 'Replace the current v2.0.3 (build 200022) only after verification'
+        description: 'Replace the current v2.0.3 (build 200023) only after verification'
         type: boolean
         default: false
 
@@ -88,8 +88,8 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200023 ]]
-            [[ "$(git rev-parse "refs/tags/$TAG")" == ad4e0459688bc4f54fd7823dce9bcddd7ea74662 ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200024 ]]
+            [[ "$(git rev-parse "refs/tags/$TAG")" == 0ad0c58e209a9e07b05d77b0346a88dfb17c0a63 ]]
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
             [[ "$(printf '%s\n' "$name" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]
@@ -229,7 +229,7 @@ jobs:
           fi
 
           # This opt-in replacement is tied to the verified currently published release, tag and commit.
-          old=ad4e0459688bc4f54fd7823dce9bcddd7ea74662
+          old=0ad0c58e209a9e07b05d77b0346a88dfb17c0a63
           [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && "$TAG" == v2.0.3 ]]
           old_id=$(gh api "$repo/releases/tags/$TAG" --jq .id)
           [[ "$old_id" =~ ^[0-9]+$ ]]
@@ -246,9 +246,9 @@ jobs:
           gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --argjson id "$old_id" 'add | length == 1 and .[0].id == $id'
           gh api "$repo/releases/$old_id" > original.json
           jq -e '(.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-            (.body | contains("<!-- android-version-code: 200022 -->")) and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:3557c736b6c85b3550aeb39839e03e149ec71fef7398b333ab3f1c117188343f") and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:9640caaf97fb848b1fe2a378ac271da58ce3dfb78add3acf557557acbf04dbff")' original.json
+            (.body | contains("<!-- android-version-code: 200023 -->")) and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:db78b907f497d9679800db443e618c78186a000d4cf9596e76053f4a4f5ac9e7") and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:563c9a29716cd93e843f65aaa3206f7c7fdf806f05c71938afa93a49e163108f")' original.json
           gh release download "$TAG" --dir original
           jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  original/" + .name' original.json | sha256sum -c -
           (cd original && sha256sum -c *.sha256)
@@ -256,15 +256,16 @@ jobs:
           cat >> notes.md <<'NOTES'
 
           ## 蓝星网络 v2.0.3
-          Android ARM64 · `com.lxseek.alpha` · 200023
+          Android ARM64 · `com.lxseek.alpha` · 200024
 
+          - 首页规则模式副标题简化为“分流”。
           - 精简首页、节点和设置页，小屏大字号下更易阅读。
           - 首页流量仅显示上下箭头和数值，账户和余额不添加冗余标签；订阅列表不再显示使用中文字。
           - 切换网络后，过滤旧网络的测速结果。
           - 分批测速时，排队中的节点不再单独触发整组补测。
           - 连接前减少订阅目录扫描。
 
-          签名与上版一致，可直接覆盖安装。200006–200022 支持应用内升级，更早版本可手动下载安装。
+          签名与上版一致，可直接覆盖安装。200006–200023 支持应用内升级，更早版本可手动下载安装。
           NOTES
           # Upload a private draft first. The old release stays live until both hashes match.
           draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
