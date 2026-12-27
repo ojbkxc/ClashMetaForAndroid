@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-v203:
-        description: 'Replace the current v2.0.3 (build 200021) only after verification'
+        description: 'Replace the current v2.0.3 (build 200022) only after verification'
         type: boolean
         default: false
 
@@ -74,6 +74,9 @@ jobs:
         working-directory: core/src/main/golang
         run: go test -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/...
 
+      - name: Test network measurement and summaries
+        run: python3 -m unittest discover -s tools -p test_network_acceptance.py
+
       - name: Validate release and calculate Android build number
         id: version
         env:
@@ -85,8 +88,8 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200022 ]]
-            [[ "$(git rev-parse "refs/tags/$TAG")" == 6d0b3b7191f1fe375b0c26a22a4c898b9d1f4eeb ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200023 ]]
+            [[ "$(git rev-parse "refs/tags/$TAG")" == ad4e0459688bc4f54fd7823dce9bcddd7ea74662 ]]
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
             [[ "$(printf '%s\n' "$name" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]
@@ -226,7 +229,7 @@ jobs:
           fi
 
           # This opt-in replacement is tied to the verified currently published release, tag and commit.
-          old=6d0b3b7191f1fe375b0c26a22a4c898b9d1f4eeb
+          old=ad4e0459688bc4f54fd7823dce9bcddd7ea74662
           [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && "$TAG" == v2.0.3 ]]
           old_id=$(gh api "$repo/releases/tags/$TAG" --jq .id)
           [[ "$old_id" =~ ^[0-9]+$ ]]
@@ -243,9 +246,9 @@ jobs:
           gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --argjson id "$old_id" 'add | length == 1 and .[0].id == $id'
           gh api "$repo/releases/$old_id" > original.json
           jq -e '(.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-            (.body | contains("<!-- android-version-code: 200021 -->")) and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:19cacdbe6303055252a92b0e65f6fa99c07e409fab5da64f58c5c2b5af0b7cc8") and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:28edd73c3f6334fc037ec0dfa23709632f127b16afe35ea9ffaa0032e3f84f1e")' original.json
+            (.body | contains("<!-- android-version-code: 200022 -->")) and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:3557c736b6c85b3550aeb39839e03e149ec71fef7398b333ab3f1c117188343f") and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:9640caaf97fb848b1fe2a378ac271da58ce3dfb78add3acf557557acbf04dbff")' original.json
           gh release download "$TAG" --dir original
           jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  original/" + .name' original.json | sha256sum -c -
           (cd original && sha256sum -c *.sha256)
@@ -253,66 +256,14 @@ jobs:
           cat >> notes.md <<'NOTES'
 
           ## 蓝星网络 v2.0.3
-          仅提供一个 ARM64 安装包，包名为 `com.lxseek.alpha`，内部版本号 200022。
+          Android ARM64 · `com.lxseek.alpha` · 200023
 
-          订阅列表不再显示 URL 类型，代理页移除固定已选与直测说明行，定位当前节点和测速详情保留在更多菜单。
+          - 精简首页、节点和设置页，小屏大字号下更易阅读。
+          - 切换网络后，过滤旧网络的测速结果。
+          - 分批测速时，排队中的节点不再单独触发整组补测。
+          - 连接前减少订阅目录扫描。
 
-          修复强制更新启动顺序：有可用配置时先连接 VPN，再检查 GitHub；无法建立连接时不锁死当前版本，仍校验安装包签名与摘要。
-
-          重组代理页：模式、分组与已选线路、地区和搜索、节点卡片；订阅提示按需展开，选中节点保持可定位，测速优先直测并明确本组范围。
-
-          代理顶部仅保留规则与全局模式，恢复默认模式移至更多菜单；配置中的直连与脚本仍按实际状态展示。
-
-          首页节点卡片实时显示所选分组的实际节点名称，自动组选中节点可读回；规则模式保留分组信息。
-
-          左上账户恢复浅灰圆角胶囊与本地品牌图标，余额保持透明。
-
-          - 全局 GPT 风格设计：顶部登录/真实账户邮箱和设置固定，首页提示精简；宽屏居中、小屏代理栏可滚动，统一深浅色和操作反馈。
-          - 精简设置，固定使用 Android VPN/TUN，取消 TUN 开关，保留正常断开及系统授权；IPv6、协议栈及 Root 与热点代理保留高级入口。
-          - 修复分域面板登录：前端/API 明确配置、账户授权绑定确切后端，域名变更需重新登录，原订阅保留。
-          - 规则/全局模式一级切换、按用途选现有策略组，默认双列并支持三列；节点真实选中有勾号，待测、失败、不支持直测分别显示。
-          - 手机到标准节点入口的独立 RTT；支持安全的内联节点与可确认的动态节点，不用网站耗时冒充真实延迟。
-          - 修复切网、规则库首启与订阅更新；拒绝 HTML 冒充面板 API，登录凭据绑定原站，保护已有可用配置。
-          - Root 授权仅在主动申请时触发；加强更新验证、HTTPS 与凭据存储，减少后台无意义刷新。
-          - 首页可直接切换规则/全局，正确显示累计上传下载与剩余流量；节点显示仅使用确定的全局节点和新鲜直测结果。
-          - 修复模式切换残留、节点整组测速空操作误报、订阅重复保存和删除后的状态误报。
-          - 修复面板登录竞态与主页面 HTTP 错误、分应用设置隐藏选择和退出卡死问题。
-          - 修复关闭 TUN 后整组节点误报不支持直测：明确绑定已确认的物理网络，TUN 开启时继续保护测速套接字；网络切换使旧结果失效。
-          - 节点卡片全宽标题、延迟移到底部，明确区分待测、失败、暂不可测和真正不支持。
-          - 首页融合绿色连接圆圈和圆角卡片，优先展示核实的当前套餐名称，简化模式切换和订阅入口。
-          - 修复 Root 关闭后网络残留：不再猜测、覆盖系统内核默认值，仅按已确认的历史规则精确清理，并回读核验；失败提示待清理。
-          - 暂停未建立可验证本机监听器契约的 Root 透明代理、DNS 劫持与后台锁定新启用，保留已授权的旧规则清理入口。普通代理和 TUN 不受此限制。
-          - 修复配置文件描述符泄漏、网络切换与服务退出竞争、日志刷新和敏感信息显示；旧版若已改动系统网络参数，建议清理后重启手机。
-          - 日志恢复实时跟随、暂停/继续、搜索、警告/错误筛选、历史查看与复制导出；凭据脱敏，保留诊断域名和错误。
-
-          - 性能优化：UDP 根据内核实际可用容量调整、不缩小已有缓冲；TCP 保留原生策略及自动调节；确认 Hy2、VLESS、AnyTLS 显式配置参数不被覆盖。
-          - 减少重复 GC、全量节点查询和日志逐条刷盘，切换物理网络时基于真实路径状态更新；实际吞吐仍取决于终端、网络和节点。
-
-          - 首页细节：黑白主题明确突出当前规则/全局模式，短文案说明真实连接范围，套餐/外部配置名称与到期提醒分开，流量额度减少多余小数。
-
-          - 代理节点卡片双指内捏缩小为三列，外扩放大为两列；默认两列并记忆选择。
-          - 新增统一应用诊断日志，覆盖登录、订阅、配置、代理、TUN、网络、Root、更新和崩溃类别，支持按来源筛选、搜索、暂停、复制和导出。进入统一日志页后核心运行时自动开始本次捕获，退出释放页面绑定；保留历史，限定容量，不采集全系统日志或凭据。
-
-          - 固定 Android VPN/TUN 启动方式，不再读取旧关闭偏好；首页按真实服务区分系统 VPN、旧版遗留本机代理或状态未知，并修复授权期间启动类型变化的竞态。
-
-          - 代理测速优先真实端点 RTT；缺失时显示明确标记的有效代理 HTTP 时延，主动确认才执行共享供应商组健康检测，不混排序。节点切换串行合流、按实际核心确认更新。
-          - 普通设置精简为外观与语言、网络、日志、关于，保留自动更新和离线许可声明。
-
-          - 首页电源圆圈直接连接或断开，隐藏重复长按钮；真实套餐/订阅名称直接作为卡片标题。修复运行中打开网络设置的提示布局初始化问题。
-
-          - 首页 116dp 电源圆圈，未连接时直接提示“点击连接”，恢复独立钱包余额（真实余额未确认时不显示假零）。导入订阅改为圆角底部面板。
-          - 地区筛选前置，16 项用途本地补充规则独立选择和恢复；默认继承订阅，原规则优先，仅验证过的静态手选组可用，有限域名范围，不保证全部服务或 UDP。
-          - 支持经确认的本地独立静态 Hy2、VLESS、AnyTLS 节点链接复制、系统分享和本地二维码；只导出无损白名单节点，订阅和动态来源暂不支持。
-
-          - 首页正常状态只显示点击连接、已连接／点击断开；面向普通用户精简网络设置。闪电一键直测优先，缺失时执行已配置共享组的代理测速，无重复选择弹窗。
-
-          - 移动网络/Wi-Fi 适配：修复快速切网旧测速复活，DNS/NAT64新增不无谓断开现有连接；TUN UID查询保留socket保护容量，UID映射原子快照。
-          - 选节点仅关闭切换前仍对应的旧连接，配置恢复和手动选择串行持久化；订阅复用本次 GET 的可信流量信息，缺头时最多一次有界 HEAD。
-          - 保留原有自动更新；专业设置改为连接配置、路由与识别，保留原设置。附跨网络可重复验收工具，真实吞吐/电量仍需自有设备和端点测量。
-
-          - 圆形电源按钮取消方框阴影，连接态仅显示已连接；余额底色和边框常态透明。
-
-          安装包与原正式版签名一致，可覆盖升级。200006–200021 支持同标签较高内部版本号检测；更早的同标签版本可能需手动下载覆盖。部分旧 WebView 可通过浏览器登录后手动导入 HTTPS 订阅。
+          签名与上版一致，可直接覆盖安装。200006–200022 支持应用内升级，更早版本可手动下载安装。
           NOTES
           # Upload a private draft first. The old release stays live until both hashes match.
           draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
