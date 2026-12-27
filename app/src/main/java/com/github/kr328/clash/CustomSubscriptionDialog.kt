@@ -254,12 +254,14 @@ object CustomSubscriptionDialog {
                         check(existing?.pending != true) {
                             "subscription:draft"
                         }
+                        val previousActive = queryActive()?.uuid
                         if (existing != null) {
-                            setActive(existing)
+                            // setActive silently ignores removed profiles. Report a switch
+                            // only when the target still exists and our selection won.
+                            check(setActiveIfCurrent(existing.uuid, previousActive)) { "subscription:changed" }
                             return@withProfile true to existing.name
                         }
 
-                        val previousActive = queryActive()?.uuid
                         val uuid = installUrl(null, "", name, url, intervalMs)
                         val created = checkNotNull(queryByUUID(uuid)?.takeIf { it.imported && it.source == url })
                         setActiveIfCurrent(uuid, previousActive)

@@ -23,7 +23,7 @@ func delayAt(b *nodeBatch, p C.Proxy, now time.Time) int {
 	return ms
 }
 func (b *nodeBatch) run(ps []C.Proxy, probe func(context.Context, C.Proxy, nodeTarget) int) {
-	_ = b.runScoped(ps, b.scope(nil), probe, false)
+	_ = b.runScoped(ps, b.scope(nil), probe)
 }
 func sampleProxy(addr string, kind C.AdapterType) C.Proxy {
 	return adapter.NewProxy(outbound.NewBase(outbound.BaseOption{Name: "test", Addr: addr, Type: kind}))

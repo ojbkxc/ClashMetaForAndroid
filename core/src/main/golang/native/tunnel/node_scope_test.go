@@ -108,19 +108,21 @@ type revisionFixture struct {
 
 func (p *revisionFixture) Version() uint32 { return p.revision.Load() }
 
-func TestProviderRefreshDuringSingleProbeRejectsOldReceipt(t *testing.T) {
+func TestProviderRefreshDuringProbeRejectsOldReceipt(t *testing.T) {
 	pd := &revisionFixture{ProxyProvider: fixturePD(t, "feed", "")}
 	p := pd.Proxies()[0]
 	b := &nodeBatch{samples: map[C.Proxy]nodeReading{}}
-	sc := nodeScope{targets: map[C.Proxy]nodeTarget{p: {kind: "tcp", provider: pd, version: pd.Version()}}}
-	if err := b.measureMembers([]C.Proxy{p}, sc, nodeID(p), func(context.Context, C.Proxy, nodeTarget) int {
-		pd.revision.Add(1)
-		return 37
-	}); err != errNodeUnavailable {
-		t.Fatal("receipt survived replaced provider", err)
-	}
-	if len(b.samples) != 0 {
-		t.Fatal("published obsolete success")
+	for _, id := range []string{nodeID(p), ""} {
+		sc := nodeScope{targets: map[C.Proxy]nodeTarget{p: {kind: "tcp", provider: pd, version: pd.Version()}}}
+		if err := b.measureMembers([]C.Proxy{p}, sc, id, func(context.Context, C.Proxy, nodeTarget) int {
+			pd.revision.Add(1)
+			return 37
+		}); err != errNodeUnavailable {
+			t.Fatal("receipt survived replaced provider", err)
+		}
+		if len(b.samples) != 0 {
+			t.Fatal("published obsolete success")
+		}
 	}
 }
 
@@ -172,5 +174,36 @@ func TestInlinePayloadProvenanceAndTransports(t *testing.T) {
 		if len(out) > 0 {
 			t.Fatal("accepted ambiguous provider")
 		}
+	}
+}
+
+func TestGroupRetestReportsNoWorkAndInvalidation(t *testing.T) {
+	p := sampleProxy("127.0.0.1:1", C.AnyTLS)
+	b := &nodeBatch{samples: map[C.Proxy]nodeReading{}}
+	members := []C.Proxy{p}
+	never := func(context.Context, C.Proxy, nodeTarget) int {
+		t.Fatal("unexpected probe")
+		return 0
+	}
+	if err := b.measureMembers(members, b.scope(nil), "", never); err != errNodeUnavailable {
+		t.Fatal("unsupported batch reported success:", err)
+	}
+	b.eligible = map[C.Proxy]nodeTarget{p: {kind: "tcp"}}
+	if err := b.measureMembers(members, b.scope(nil), "", func(context.Context, C.Proxy, nodeTarget) int { return 12 }); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.measureMembers(members, b.scope(nil), "", never); err != errNodeRecent {
+		t.Fatal("throttled batch reported success:", err)
+	}
+	b.mu.Lock()
+	b.invalidate()
+	b.mu.Unlock()
+	if err := b.measureMembers(members, b.scope(nil), "", func(context.Context, C.Proxy, nodeTarget) int {
+		b.mu.Lock()
+		b.invalidate()
+		b.mu.Unlock()
+		return 13
+	}); err != errNodeUnavailable || len(b.samples) != 0 {
+		t.Fatal("invalidated batch reported success:", err)
 	}
 }

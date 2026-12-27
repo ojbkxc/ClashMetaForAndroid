@@ -338,14 +338,14 @@ func (b *nodeBatch) measureMembers(list []C.Proxy, sc nodeScope, id string, prob
 		}
 		list = []C.Proxy{match}
 	}
-	return b.runScoped(list, sc, probe, id != "")
+	return b.runScoped(list, sc, probe)
 }
 
 var errNodeUnavailable = errors.New("node_changed")
 var errNodeBusy = errors.New("node_batch_busy")
 var errNodeRecent = errors.New("node_test_recent")
 
-func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(context.Context, C.Proxy, nodeTarget) int, single bool) error {
+func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(context.Context, C.Proxy, nodeTarget) int) error {
 	select {
 	case nodeRun <- struct{}{}:
 	default:
@@ -369,9 +369,11 @@ func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(con
 	list := make([]C.Proxy, 0, len(candidates))
 	targets := make(map[C.Proxy]nodeTarget)
 	for _, p := range candidates {
-		if target := b.target(p, sc); target.kind != "" && targets[p].kind == "" && now.Sub(b.samples[p].at) >= nodeRepeatInterval {
-			list = append(list, p)
+		if target := b.target(p, sc); target.kind != "" && targets[p].kind == "" {
 			targets[p] = target
+			if now.Sub(b.samples[p].at) >= nodeRepeatInterval {
+				list = append(list, p)
+			}
 		}
 	}
 	// Large profiles progress on subsequent taps even if the first batch failed.
@@ -422,18 +424,27 @@ send:
 	}
 	close(queue)
 	wg.Wait()
-	if single {
-		b.mu.Lock()
-		current := b.target(candidates[0], sc).kind != ""
-		b.mu.Unlock()
-		if !current {
-			return errNodeUnavailable
-		}
-		if len(list) == 0 {
-			return errNodeRecent
+	// Report a completed test only when this batch produced a current receipt.
+	// An empty group, a network switch, or a provider replacement during the
+	// probe must not be reported to the UI as a successful retest.
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if gen != b.generation {
+		return errNodeUnavailable
+	}
+	if len(list) == 0 {
+		for p := range targets {
+			if b.target(p, sc).kind != "" {
+				return errNodeRecent
+			}
 		}
 	}
-	return nil
+	for _, p := range list {
+		if r := b.samples[p]; !r.at.IsZero() && !r.at.Before(now) && b.target(p, sc).kind != "" && r.target == targets[p] {
+			return nil
+		}
+	}
+	return errNodeUnavailable
 }
 
 func measureNode(ctx context.Context, p C.Proxy, target nodeTarget) int {

@@ -146,8 +146,14 @@ class PropertiesDesign(context: Context) : Design<PropertiesDesign.Request>(cont
         }
     }
 
+    private val commitGate = ProfileActionGate()
+
     fun requestCommit() {
-        requests.trySend(Request.Commit)
+        if (!progressing) commitGate.offer { requests.trySend(Request.Commit).isSuccess }
+    }
+
+    fun allowCommitRetry() {
+        commitGate.ready()
     }
 
     fun requestBrowseFiles() {
@@ -157,11 +163,11 @@ class PropertiesDesign(context: Context) : Design<PropertiesDesign.Request>(cont
     private fun ModelProgressBarConfigure.applyFrom(status: FetchStatus) {
         when (status.action) {
             FetchStatus.Action.FetchConfiguration -> {
-                text = context.getString(R.string.format_fetching_configuration, status.args[0])
+                text = context.getString(R.string.profile_fetch_config_safe)
                 isIndeterminate = true
             }
             FetchStatus.Action.FetchProviders -> {
-                text = context.getString(R.string.format_fetching_provider, status.args[0])
+                text = context.getString(R.string.profile_fetch_provider_safe)
                 isIndeterminate = false
                 max = status.max
                 progress = status.progress

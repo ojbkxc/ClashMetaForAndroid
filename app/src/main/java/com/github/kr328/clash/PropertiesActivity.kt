@@ -59,7 +59,7 @@ class PropertiesActivity : BaseActivity<PropertiesDesign>() {
                         Event.ActivityStop -> {
                             val profile = design.profile
 
-                            if (!canceled && profile != original) {
+                            if (!canceled && !isFinishing && profile != original) {
                                 withProfile {
                                     patch(profile.uuid, profile.name, profile.source, profile.interval)
                                 }
@@ -77,7 +77,11 @@ class PropertiesActivity : BaseActivity<PropertiesDesign>() {
                             startActivity(FilesActivity::class.intent.setUUID(uuid))
                         }
                         PropertiesDesign.Request.Commit -> {
-                            design.verifyAndCommit()
+                            try {
+                                design.verifyAndCommit()
+                            } finally {
+                                if (!isFinishing) design.allowCommitRetry()
+                            }
                         }
                     }
                 }
@@ -86,30 +90,31 @@ class PropertiesActivity : BaseActivity<PropertiesDesign>() {
     }
 
     private suspend fun PropertiesDesign.verifyAndCommit() {
+        val draft = profile
         when {
-            profile.name.isBlank() -> {
+            draft.name.isBlank() -> {
                 showToast(R.string.empty_name, ToastDuration.Long)
             }
-            profile.type != Profile.Type.File && profile.source.isBlank() -> {
+            draft.type != Profile.Type.File && draft.source.isBlank() -> {
                 showToast(R.string.invalid_url, ToastDuration.Long)
             }
             else -> {
                 try {
                     withProcessing { updateStatus ->
                         withProfile {
-                            patch(profile.uuid, profile.name, profile.source, profile.interval)
+                            patch(draft.uuid, draft.name, draft.source, draft.interval)
 
                             coroutineScope {
-                                commit(profile.uuid) {
+                                commit(draft.uuid) {
                                     launch {
                                         updateStatus(it)
                                     }
                                 }
                             }
 
-                            if (queryActive() == null) {
-                                queryByUUID(profile.uuid)?.let { setActive(it) }
-                            }
+                            // Atomically activate only if there is still no selection.
+                            // A concurrent user choice wins over this default.
+                            setActiveIfCurrent(draft.uuid, null)
                         }
                     }
 

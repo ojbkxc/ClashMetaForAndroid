@@ -14,6 +14,9 @@ import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.ProfileProvider
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.withProfile
+import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.service.SubscriptionFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
@@ -38,37 +41,23 @@ class NewProfileActivity : BaseActivity<NewProfileDesign>() {
                 design.requests.onReceive {
                     when (it) {
                         is NewProfileDesign.Request.Create -> {
-                            withProfile {
+                            try {
                                 val name = getString(R.string.new_profile)
-
-                                val uuid: UUID? = when (val p = it.provider) {
-                                    is ProfileProvider.File ->
-                                        create(Profile.Type.File, name)
-
-                                    is ProfileProvider.Url ->
-                                        create(Profile.Type.Url, name)
-
+                                val uuid = when (val p = it.provider) {
+                                    is ProfileProvider.File -> withProfile { create(Profile.Type.File, name) }
+                                    is ProfileProvider.Url -> withProfile { create(Profile.Type.Url, name) }
                                     is ProfileProvider.QR -> null
-
-                                    is ProfileProvider.External -> {
-                                        val data = p.get()
-
-                                        if (data != null) {
-                                            val (uri, initialName) = data
-
-                                            create(
-                                                Profile.Type.External,
-                                                initialName ?: name,
-                                                uri.toString()
-                                            )
-                                        } else {
-                                            null
-                                        }
+                                    is ProfileProvider.External -> p.get()?.let { (uri, initialName) ->
+                                        withProfile { create(Profile.Type.External, initialName ?: name, uri.toString()) }
                                     }
                                 }
-
-                                if (uuid != null)
-                                    launchProperties(uuid)
+                                if (uuid != null) launchProperties(uuid)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                design.showToast(SubscriptionFailure.from(failure).messageId, ToastDuration.Long)
+                            } finally {
+                                if (!isFinishing) design.allowCreateRetry()
                             }
                         }
 

@@ -141,10 +141,8 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
         if(uuid == null)
             return;
         launch {
-            var name: String? = null;
-            withProfile {
-                name = queryByUUID(uuid)?.name
-            }
+            // The subscription may have been removed after the worker sent its result.
+            val name = withProfile { queryByUUID(uuid)?.name } ?: return@launch
             design?.showToast(
                 getString(R.string.toast_profile_updated_complete, name),
                 ToastDuration.Long
@@ -155,12 +153,10 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
         if(uuid == null)
             return;
         launch {
-            var name: String? = null;
-            withProfile {
-                name = queryByUUID(uuid)?.name
-            }
+            // The subscription may have been removed after the worker sent its result.
+            val name = withProfile { queryByUUID(uuid)?.name } ?: return@launch
             design?.showToast(
-                getString(R.string.toast_profile_updated_failed, name, reason),
+                getString(R.string.toast_profile_updated_failed, name, reason ?: getString(SubscriptionFailure.Unknown.messageId)),
                 ToastDuration.Long
             ){
                 setAction(R.string.edit) {

@@ -1,0 +1,4 @@
+<resources>
+    <string name="profile_fetch_config_safe">Downloading configuration…</string>
+    <string name="profile_fetch_provider_safe">Updating providers…</string>
+</resources>

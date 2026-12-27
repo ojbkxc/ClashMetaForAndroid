@@ -1,0 +1,4 @@
+<resources>
+    <string name="profile_fetch_config_safe">Загрузка конфигурации…</string>
+    <string name="profile_fetch_provider_safe">Обновление провайдеров…</string>
+</resources>

@@ -22,4 +22,14 @@ class RouteScopeTest {
         assertEquals(0, RouteScope.Rule.initialPage(listOf("Google"), "missing"))
         assertEquals(-1, RouteScope.Rule.initialPage(emptyList(), "missing"))
     }
+
+    @Test fun remembersRuleGroupAcrossGlobalAndDirectWithoutGuessing() {
+        val groups = listOf("AI", "Media", "GLOBAL")
+        assertEquals(2, RouteScope.Global.pageAfterTransition(RouteScope.Rule, groups, 1, "Media"))
+        assertEquals(1, RouteScope.Rule.pageAfterTransition(RouteScope.Global, groups, 2, "Media"))
+        assertEquals(1, RouteScope.Rule.pageAfterTransition(RouteScope.Direct, groups, 0, "Media"))
+        assertEquals(-1, RouteScope.Direct.pageAfterTransition(RouteScope.Global, groups, 2, "Media"))
+        assertEquals(-1, RouteScope.Global.pageAfterTransition(RouteScope.Rule, listOf("global"), 0, "global"))
+        assertEquals(0, RouteScope.Rule.pageAfterTransition(RouteScope.Rule, groups, 0, "Media"))
+    }
 }

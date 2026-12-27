@@ -1,0 +1,4 @@
+<resources>
+    <string name="profile_fetch_config_safe">設定をダウンロード中…</string>
+    <string name="profile_fetch_provider_safe">プロバイダーを更新中…</string>
+</resources>

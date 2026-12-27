@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="acl_show_system_apps">显示系统应用</string>
+    <string name="acl_import_no_match">剪贴板里没有当前列表的应用包名，未更改选择。</string>
+    <string name="acl_reconnect_needed">已保存应用选择，请回到首页重新连接以生效。</string>
+</resources>

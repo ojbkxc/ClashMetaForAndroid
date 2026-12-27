@@ -38,14 +38,15 @@ class NewProfileDesign(context: Context) : Design<NewProfileDesign.Request>(cont
         }
     }
 
-    private fun requestCreate(provider: ProfileProvider) {
-        if (provider is ProfileProvider.QR) {
-            requests.trySend(Request.LaunchScanner(provider))
-        } else {
-            requests.trySend(Request.Create(provider))
-        }
+    private val createGate = ProfileActionGate()
 
+    private fun requestCreate(provider: ProfileProvider) {
+        if (provider !is ProfileProvider.QR) {
+            createGate.offer { requests.trySend(Request.Create(provider)).isSuccess }
+        }
     }
+
+    fun allowCreateRetry() = createGate.ready()
 
     private fun requestDetail(provider: ProfileProvider): Boolean {
         if (provider !is ProfileProvider.External) return false

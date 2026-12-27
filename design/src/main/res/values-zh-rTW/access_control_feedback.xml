@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="acl_show_system_apps">顯示系統應用程式</string>
+    <string name="acl_import_no_match">剪貼簿沒有目前清單的應用程式套件名稱，選取項目未變更。</string>
+    <string name="acl_reconnect_needed">已儲存應用程式選擇，請回首頁重新連線以套用。</string>
+</resources>

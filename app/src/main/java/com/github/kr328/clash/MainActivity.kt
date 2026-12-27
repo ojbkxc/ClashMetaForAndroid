@@ -13,6 +13,9 @@ import androidx.core.graphics.drawable.IconCompat
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
+import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.core.model.ProxySort
+import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.ui.ToastDuration
@@ -146,6 +149,34 @@ class MainActivity : BaseActivity<MainDesign>() {
                                         design.showToast(DesignR.string.home_connection_failed, ToastDuration.Long)
                                     }
                                 }
+                            }
+                        }
+                        MainDesign.Request.ModeRule, MainDesign.Request.ModeGlobal -> {
+                            val desired = if (it == MainDesign.Request.ModeRule) TunnelState.Mode.Rule else TunnelState.Mode.Global
+                            if (!clashRunning) {
+                                design.setMode(null)
+                                return@onReceive
+                            }
+                            // Same session override as the proxy page; only show the effective mode.
+                            try {
+                                val actual = withClash {
+                                    val slot = Clash.OverrideSlot.Session
+                                    val config = queryOverride(slot)
+                                    if (config.mode != desired) {
+                                        config.mode = desired
+                                        patchOverride(slot, config)
+                                    }
+                                    queryTunnelState().mode
+                                }
+                                design.showHomeMode(actual.takeIf { clashRunning })
+                                if (clashRunning && actual != desired) {
+                                    design.showToast(DesignR.string.home_mode_waiting, ToastDuration.Short)
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                design.setMode(null)
+                                design.showToast(DesignR.string.home_mode_change_failed, ToastDuration.Long)
                             }
                         }
                         MainDesign.Request.OpenProxy ->
@@ -315,9 +346,14 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         val used = SubscriptionPolicy.usedBytes(active?.upload ?: 0, active?.download ?: 0)
         val total = active?.total ?: 0
-        val flowInfo = if (total > 0L) "${formatBytes(used)} / ${formatBytes(total)}" else null
+        val flowInfo = if (total > 0L) getString(DesignR.string.home_allowance_left,
+            formatBytes((total - used).coerceAtLeast(0L)), formatBytes(total)) else null
         val flowProgress = SubscriptionPolicy.progress(used, total)
-        val flowPercentText = if (flowInfo != null) "${flowProgress / 10}%" else null
+        val flowPercentText = when {
+            flowInfo == null -> null
+            used > 0L && flowProgress < 10 -> getString(DesignR.string.home_used_under_one)
+            else -> getString(DesignR.string.home_used_percent, flowProgress / 10)
+        }
 
         val expireMs = if (belongsToAccount && account.expiredAt > 0L) account.expiredAt else active?.expire ?: 0L
         val daysLeft = kotlin.math.ceil((expireMs - nowMs).toDouble() / TimeUnit.DAYS.toMillis(1)).toInt()
@@ -356,7 +392,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             } catch (_: Exception) {
                 null
             }
-            setMode(mode.takeIf { clashRunning })
+            showHomeMode(mode.takeIf { clashRunning })
         }
 
         val profileSubtitle = when {
@@ -392,18 +428,48 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
+    private suspend fun MainDesign.showHomeMode(mode: TunnelState.Mode?) {
+        setMode(mode)
+        // Rule/Script can select a different route per destination. There is no universal
+        // current node in those modes. Never substitute the first group or an upstream URL test.
+        if (mode != TunnelState.Mode.Global || !clashRunning) return
+        val measuredAt = android.os.SystemClock.elapsedRealtime()
+        val node = try {
+            withClash {
+                if ("GLOBAL" !in queryProxyGroupNames(false)) return@withClash null
+                val group = queryProxyGroup("GLOBAL", ProxySort.Default)
+                group.proxies.singleOrNull { !it.isGroup && it.name == group.now && it.name.isNotBlank() }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return
+        if (!activityStarted || !clashRunning) return
+        val delay = node.nodeDelay.takeIf { it in 1 until 0xffff &&
+            (node.nodeDelayKind == "tcp" || node.nodeDelayKind == "quic") && node.nodeFreshForMs > 0 }
+        setGlobalNode(node.name, delay, measuredAt + node.nodeFreshForMs.coerceIn(0L, 60_000L))
+    }
+
     private suspend fun MainDesign.fetchTraffic() {
-        withClash {
-            setForwarded(queryTrafficTotal())
+        val value = try {
+            withClash { queryTrafficTotal() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The service can disappear between the tick and its Binder call.
+            // Hide stale totals, but keep the home event loop and controls alive.
+            null
         }
+        setForwarded(value.takeIf { activityStarted && clashRunning })
     }
 
     private fun formatBytes(bytes: Long): String {
         return when {
-            bytes < 1024 -> "${bytes}B"
-            bytes < 1024 * 1024 -> "%.1fKB".format(bytes / 1024.0)
-            bytes < 1024 * 1024 * 1024 -> "%.1fMB".format(bytes / (1024.0 * 1024))
-            else -> "%.2fGB".format(bytes / (1024.0 * 1024 * 1024))
+            bytes < 1024 -> "$bytes B"
+            bytes < 1024 * 1024 -> "%.1f KiB".format(bytes / 1024.0)
+            bytes < 1024 * 1024 * 1024 -> "%.1f MiB".format(bytes / (1024.0 * 1024))
+            else -> "%.2f GiB".format(bytes / (1024.0 * 1024 * 1024))
         }
     }
 

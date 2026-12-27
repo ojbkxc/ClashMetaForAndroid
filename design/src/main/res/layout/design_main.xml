@@ -72,10 +72,10 @@
                     android:textAllCaps="false"
                     android:text="@string/home_header_sign_in"
                     android:textColor="?attr/colorOnSurface"
-                    android:textSize="18sp"
+                    android:textSize="16sp"
                     android:fontFamily="sans-serif-medium"
                     android:onClick="@{() -> self.request(Request.OpenV2BoardLogin)}"
-                    app:icon="@drawable/ic_baseline_person"
+                    app:icon="@drawable/ic_home_account_line"
                     app:iconSize="22dp"
                     app:iconPadding="8dp"
                     app:iconTint="?attr/colorOnSurface"
@@ -87,7 +87,7 @@
                     android:layout_height="48dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/settings"
-                    android:src="@drawable/ic_baseline_settings"
+                    android:src="@drawable/ic_home_settings_line"
                     android:scaleType="center"
                     android:onClick="@{() -> self.request(Request.OpenSettings)}" />
             </LinearLayout>
@@ -116,15 +116,15 @@
                         android:layout_height="wrap_content"
                         android:gravity="center_horizontal"
                         android:orientation="vertical"
-                        android:paddingTop="26dp"
-                        android:paddingBottom="24dp">
+                        android:paddingTop="16dp"
+                        android:paddingBottom="18dp">
 
                         <ImageView
                             android:id="@+id/status_icon"
-                            android:layout_width="68dp"
-                            android:layout_height="68dp"
+                            android:layout_width="52dp"
+                            android:layout_height="52dp"
                             android:background="@drawable/bg_home_hero_symbol"
-                            android:padding="18dp"
+                            android:padding="12dp"
                             android:importantForAccessibility="no"
                             android:src="@drawable/ic_home_power" />
 
@@ -132,13 +132,13 @@
                             android:id="@+id/status_title"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="20dp"
+                            android:layout_marginTop="12dp"
                             android:gravity="center"
                             android:accessibilityHeading="true"
                             android:accessibilityLiveRegion="polite"
                             android:text="@string/home_loading"
                             android:textColor="?attr/colorOnSurface"
-                            android:textSize="28sp"
+                            android:textSize="24sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -166,7 +166,7 @@
                             android:id="@+id/status_action_pill"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="24dp"
+                            android:layout_marginTop="16dp"
                             android:onClick="@{() -> self.onHeroClicked()}"
                             android:textAllCaps="false"
                             android:insetTop="0dp"
@@ -174,7 +174,7 @@
                             app:backgroundTint="?attr/colorPrimaryButtonBg"
                             app:cornerRadius="100dp"
                             android:gravity="center"
-                            android:minHeight="54dp"
+                            android:minHeight="48dp"
                             android:paddingStart="18dp"
                             android:paddingEnd="18dp"
                             android:paddingTop="12dp"
@@ -259,7 +259,8 @@
                                 android:textColor="?attr/colorOnSurface"
                                 android:textSize="16sp"
                                 android:textStyle="bold"
-                                android:text="@string/home_mode_switch_heading" />
+                                android:id="@+id/home_node_title"
+                                android:text="@string/home_choose_node" />
 
                             <TextView
                                 android:id="@+id/proxy_subtitle"
@@ -278,6 +279,30 @@
                             android:importantForAccessibility="no"
                             android:alpha="0.6"
                             android:src="@drawable/ic_home_chevron" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal" android:paddingBottom="8dp"
+                        android:visibility="@{clashRunning ? View.VISIBLE : View.GONE}">
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/home_mode_rule"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp" android:layout_weight="1"
+                            android:layout_height="wrap_content" android:minHeight="48dp"
+                            android:enabled="false" android:textAllCaps="false"
+                            android:text="@string/route_mode_rule_label"
+                            android:onClick="@{() -> self.request(Request.ModeRule)}"
+                            app:cornerRadius="18dp" />
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/home_mode_global"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp" android:layout_weight="1"
+                            android:layout_height="wrap_content" android:minHeight="48dp"
+                            android:enabled="false" android:textAllCaps="false"
+                            android:text="@string/route_mode_global_label"
+                            android:onClick="@{() -> self.request(Request.ModeGlobal)}"
+                            app:cornerRadius="18dp" />
                     </LinearLayout>
 
                     <View
@@ -399,10 +424,14 @@
                             </LinearLayout>
                         </LinearLayout>
 
+                        <LinearLayout
+                            android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:orientation="horizontal">
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btn_import_subscription"
                             style="@style/Widget.MaterialComponents.Button.TextButton"
-                            android:layout_width="match_parent"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
                             android:layout_height="wrap_content"
                             android:minHeight="48dp"
                             android:textAllCaps="false"
@@ -414,19 +443,20 @@
                             android:paddingTop="10dp"
                             android:paddingBottom="10dp"
                             android:onClick="@{() -> self.request(Request.AddSubscription)}"
-                            android:text="@string/home_import_link"
+                            android:text="@string/home_short_import"
                             android:textColor="?attr/colorOnSurface"
                             android:textSize="14sp"
                             app:icon="@drawable/ic_baseline_add"
-                            app:iconSize="24dp"
-                            app:iconPadding="14dp"
+                            app:iconSize="18dp"
+                            app:iconPadding="6dp"
                             app:iconTint="?attr/colorOnSurface"
                             app:iconGravity="start" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btn_quick_sync"
                             style="@style/Widget.MaterialComponents.Button.TextButton"
-                            android:layout_width="match_parent"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
                             android:layout_height="wrap_content"
                             android:minHeight="48dp"
                             android:textAllCaps="false"
@@ -441,14 +471,15 @@
                             android:alpha="@{syncingSubscription ? 0.45f : 1f}"
                             android:enabled="@{!syncingSubscription}"
                             android:visibility="@{showQuickSync ? View.VISIBLE : View.GONE}"
-                            android:text="@{syncingSubscription ? @string/home_syncing_routes : @string/home_sync_now}"
+                            android:text="@{syncingSubscription ? @string/home_syncing_routes : @string/home_short_sync}"
                             android:textColor="?attr/colorOnSurface"
                             android:textSize="14sp"
                             app:icon="@drawable/ic_baseline_sync"
-                            app:iconSize="24dp"
-                            app:iconPadding="14dp"
+                            app:iconSize="18dp"
+                            app:iconPadding="6dp"
                             app:iconTint="?attr/colorOnSurface"
                             app:iconGravity="start" />
+                        </LinearLayout>
                     </LinearLayout>
 
                 </LinearLayout>

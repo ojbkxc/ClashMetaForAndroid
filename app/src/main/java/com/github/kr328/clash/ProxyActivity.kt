@@ -45,10 +45,24 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
     }
 
     override suspend fun main() {
-        val (mode, effectiveMode) = withClash {
-            queryOverride(Clash.OverrideSlot.Session).mode to queryTunnelState().mode
+        // No page is usable until its group identity and effective scope are known.
+        suspend fun readScope() = withClash {
+            Triple(queryProxyGroupNames(uiStore.proxyExcludeNotSelectable),
+                queryOverride(Clash.OverrideSlot.Session).mode, queryTunnelState().mode)
         }
-        val names = withClash { queryProxyGroupNames(uiStore.proxyExcludeNotSelectable) }
+        fun closeUnreadablePage() {
+            android.widget.Toast.makeText(this, DesignR.string.route_load_failed,
+                android.widget.Toast.LENGTH_LONG).show()
+            finish()
+        }
+        val (names, mode, effectiveMode) = try {
+            readScope()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            closeUnreadablePage()
+            return
+        }
         val states = List(names.size) { ProxyState("?") }
         val unorderedStates = names.indices.map { names[it] to states[it] }.toMap()
         val reloadLock = Semaphore(10)
@@ -67,18 +81,21 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
 
         setContentDesign(design)
 
-        design.requests.send(ProxyDesign.Request.ReloadAll)
-
         while (isActive) {
             select<Unit> {
                 events.onReceive {
                     when (it) {
-                        Event.ActivityStart -> design.requests.trySend(ProxyDesign.Request.RefreshNetwork)
                         Event.ActivityStop -> expiryJob?.cancel()
-                        Event.ProfileLoaded -> {
-                            val (newNames, confirmed, actual) = withClash {
-                                Triple(queryProxyGroupNames(uiStore.proxyExcludeNotSelectable),
-                                    queryOverride(Clash.OverrideSlot.Session).mode, queryTunnelState().mode)
+                        Event.ActivityStart, Event.ProfileLoaded, Event.ServiceRecreated, Event.ClashStart, Event.ClashStop -> {
+                            // Broadcast observers detach in onStop; the profile/mode may have changed
+                            // while this page was in the background, even if group names are identical.
+                            val (newNames, confirmed, actual) = try {
+                                readScope()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                closeUnreadablePage()
+                                return@onReceive
                             }
 
                             if (newNames != names) {
@@ -86,6 +103,11 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
 
                                 finish()
                             } else {
+                                expiryJob?.cancel()
+                                for (index in names.indices) {
+                                    loads[index]?.cancel()
+                                    design.invalidateGroup(index)
+                                }
                                 design.modeApplied(confirmed, actual)
                                 design.requests.trySend(ProxyDesign.Request.ReloadAll)
                             }
@@ -175,6 +197,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         is ProxyDesign.Request.Select -> {
                             val index = it.index
                             val name = it.name
+                            if (!design.canSelect(index, name)) return@onReceive
                             if (states[index].now != name) {
                                 try {
                                     val accepted = withClash { patchSelector(names[index], name) }
@@ -196,6 +219,10 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         is ProxyDesign.Request.ManualTest -> {
                             val test = it
                             val index = test.index
+                            if (!design.canActOnGroup(index)) {
+                                design.finishUrlTest(index)
+                                return@onReceive
+                            }
                             val routeHealth = test is ProxyDesign.Request.ManualTest.RouteHealth
                             launch {
                                 val progress = launch {

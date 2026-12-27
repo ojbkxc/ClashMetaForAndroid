@@ -4,8 +4,8 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.view.View
 import com.github.kr328.clash.core.model.TunnelState
-import com.github.kr328.clash.core.util.trafficCompactDownload
-import com.github.kr328.clash.core.util.trafficCompactUpload
+import com.github.kr328.clash.core.util.trafficDownload
+import com.github.kr328.clash.core.util.trafficUpload
 import com.github.kr328.clash.design.databinding.DesignMainBinding
 import com.github.kr328.clash.design.model.HomeConnectionState
 import com.github.kr328.clash.design.util.layoutInflater
@@ -19,6 +19,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     enum class Request {
         ToggleStatus,
         OpenProxy,
+        ModeRule,
+        ModeGlobal,
         OpenProfiles,
         OpenSettings,
         OpenV2BoardLogin,
@@ -45,6 +47,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private var targetRunning: Boolean? = null
     private var summary: ProfileSummary? = null
     private var lastTraffic: Long? = null
+    private var globalNode: String? = null
+    private var nodeDeadline = 0L
 
     private val colorTextPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val colorTextSecondary = context.resolveThemedColor(R.attr.colorTextSecondary)
@@ -141,7 +145,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             HomeConnectionState.Syncing -> R.string.home_syncing_routes
             HomeConnectionState.Ready -> R.string.home_local_ready
             HomeConnectionState.Connecting -> R.string.home_connecting
-            HomeConnectionState.Connected -> R.string.home_service_on
+            HomeConnectionState.Connected -> R.string.home_proxy_on
             HomeConnectionState.Disconnecting -> R.string.home_disconnecting
         }
 
@@ -192,13 +196,20 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
     }
 
-    suspend fun setForwarded(value: Long) {
+    suspend fun setForwarded(value: Long?) {
         withContext(Dispatchers.Main) {
-            if (binding.clashRunning && lastTraffic != value) {
+            if (nodeDeadline != 0L && android.os.SystemClock.elapsedRealtime() >= nodeDeadline) {
+                nodeDeadline = 0L
+                binding.homeNodeTitle.text = globalNode ?: context.getString(R.string.home_choose_node)
+            }
+            if (value == null) {
+                lastTraffic = null
+                binding.hasTrafficReading = false
+            } else if (binding.clashRunning && lastTraffic != value) {
                 lastTraffic = value
                 binding.hasTrafficReading = true
-                binding.trafficUpload.text = value.trafficCompactUpload()
-                binding.trafficDownload.text = value.trafficCompactDownload()
+                binding.trafficUpload.text = context.getString(R.string.home_total_sent, value.trafficUpload())
+                binding.trafficDownload.text = context.getString(R.string.home_total_received, value.trafficDownload())
             }
         }
     }
@@ -207,6 +218,13 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     // result must never be presented as Rule mode.
     suspend fun setMode(mode: TunnelState.Mode?) {
         withContext(Dispatchers.Main) {
+            globalNode = null
+            nodeDeadline = 0L
+            binding.homeNodeTitle.setText(R.string.home_choose_node)
+            binding.homeModeRule.isEnabled = mode != null && mode != TunnelState.Mode.Rule
+            binding.homeModeGlobal.isEnabled = mode != null && mode != TunnelState.Mode.Global
+            binding.homeModeRule.isSelected = mode == TunnelState.Mode.Rule
+            binding.homeModeGlobal.isSelected = mode == TunnelState.Mode.Global
             binding.proxySubtitle.setText(when (mode) {
                 TunnelState.Mode.Rule -> R.string.home_mode_rule_explanation
                 TunnelState.Mode.Global -> R.string.home_mode_global_explanation
@@ -214,6 +232,17 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 TunnelState.Mode.Script -> R.string.home_mode_script_explanation
                 null -> R.string.home_mode_unavailable
             })
+        }
+    }
+
+    suspend fun setGlobalNode(name: String, ms: Int?, deadline: Long) {
+        withContext(Dispatchers.Main) {
+            if (!binding.clashRunning) return@withContext
+            val label = context.getString(R.string.route_active_label, name)
+            globalNode = label
+            val fresh = ms != null && android.os.SystemClock.elapsedRealtime() < deadline
+            nodeDeadline = if (fresh) deadline else 0L
+            binding.homeNodeTitle.text = if (fresh) "$label · $ms ms" else label
         }
     }
 
@@ -267,7 +296,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     }
 
     fun request(request: Request) {
-        requests.trySend(request)
+        if (requests.trySend(request).isSuccess && (request == Request.ModeRule || request == Request.ModeGlobal)) {
+            binding.homeModeRule.isEnabled = false
+            binding.homeModeGlobal.isEnabled = false
+        }
     }
 
     init {

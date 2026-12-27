@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="acl_show_system_apps">시스템 앱 표시</string>
+    <string name="acl_import_no_match">목록과 일치하는 패키지 이름이 없습니다. 선택은 변경되지 않았습니다.</string>
+    <string name="acl_reconnect_needed">앱 선택을 저장했습니다. 홈에서 다시 연결해 적용하세요.</string>
+</resources>

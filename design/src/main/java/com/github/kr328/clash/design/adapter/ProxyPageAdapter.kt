@@ -98,9 +98,12 @@ class ProxyPageAdapter(
     fun sourceCountAt(position: Int): Int = snapshots.getOrNull(position)?.size ?: -1
 
     fun selectedNameAt(position: Int): String? = confirmedParents.getOrNull(position)?.now
-        ?.takeIf { it.isNotBlank() && sourceCountAt(position) > 0 }
+        ?.takeIf { selected -> selected.isNotBlank() && snapshots[position]?.any { it.proxy.name == selected } == true }
 
     fun canSelectAt(position: Int) = snapshots.getOrNull(position) != null && adapters.getOrNull(position)?.selectable == true
+
+    fun canSelectMember(position: Int, name: String): Boolean =
+        canSelectAt(position) && snapshots[position]?.any { it.proxy.name == name } == true
 
     fun hasSelectionAt(position: Int): Boolean =
         snapshots.getOrNull(position)?.any { it.isSelected } == true

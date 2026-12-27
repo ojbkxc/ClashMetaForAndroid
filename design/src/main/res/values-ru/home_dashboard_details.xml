@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_proxy_on">Прокси включён</string>
+    <string name="home_total_sent">Отправлено %1$s</string>
+    <string name="home_total_received">Получено %1$s</string>
+    <string name="home_allowance_left">Осталось %1$s из %2$s</string>
+    <string name="home_used_under_one">Расход &lt;1%</string>
+    <string name="home_used_percent">Расход %1$d%%</string>
+    <string name="home_choose_node">Выбрать узел</string>
+    <string name="home_short_import">Импорт</string>
+    <string name="home_short_sync">Обновить</string>
+    <string name="home_mode_waiting">Обновление режима…</string>
+    <string name="home_mode_change_failed">Не удалось сменить режим. Откройте список узлов и повторите.</string>
+</resources>

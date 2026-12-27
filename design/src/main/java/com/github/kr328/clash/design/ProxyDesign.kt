@@ -82,7 +82,7 @@ class ProxyDesign(
                     res.configuration.fontScale)
             },
             testNodes = { requestDirectTest() },
-            canTest = { scope.allows(groupNames.getOrNull(visibleGroup)) && adapter.states.none { it.urlTesting } },
+            canTest = { canActOnGroup(visibleGroup) && adapter.states.none { it.urlTesting } },
             checkRouteHealth = { startManualTest(Request.ManualTest.RouteHealth(visibleGroup)) },
             onRegionFilterChanged = {
                 updateRegionChipStyles()
@@ -306,7 +306,7 @@ class ProxyDesign(
 
                 registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                     override fun onPageSelected(position: Int) {
-                        if (effectiveMode != TunnelState.Mode.Global) uiStore.proxyLastGroup = groupNames[position]
+                        if (effectiveMode == TunnelState.Mode.Rule) uiStore.proxyLastGroup = groupNames[position]
                         renderGroupButton()
                         renderCoverage()
                         requests.trySend(Request.Reload(position))
@@ -510,14 +510,12 @@ class ProxyDesign(
     }
 
     fun modeApplied(confirmedOverride: TunnelState.Mode?, confirmedEffective: TunnelState.Mode) {
-        val changed = effectiveMode != confirmedEffective
+        val previousScope = scope
         overrideMode = confirmedOverride
         effectiveMode = confirmedEffective
+        val target = scope.pageAfterTransition(previousScope, groupNames, visibleGroup, uiStore.proxyLastGroup)
+        if (target >= 0 && target != visibleGroup) binding.pagesView.setCurrentItem(target, false)
         renderMode()
-        if (changed && effectiveMode == TunnelState.Mode.Global) {
-            val global = groupNames.indexOf("GLOBAL")
-            if (global >= 0) binding.pagesView.setCurrentItem(global, false)
-        }
     }
 
     private fun renderMode() {
@@ -564,6 +562,7 @@ class ProxyDesign(
         binding.searchView.visibility = if (canBrowse) View.VISIBLE else View.GONE
         binding.urlTestLayout.visibility = if (canBrowse) View.VISIBLE else View.GONE
         if (!canBrowse) {
+            if (binding.searchBar.visibility == View.VISIBLE) hideSearchBar()
             binding.nodeTestCoverage.visibility = View.GONE
             binding.currentRoute.visibility = View.GONE
             binding.regionFilterScroll.visibility = View.GONE
@@ -573,12 +572,27 @@ class ProxyDesign(
         else if (groupNames.isEmpty() && uiStore.proxyExcludeNotSelectable)
             showListHint(R.string.route_groups_hidden, R.string.route_show_all_groups)
         else if (groupNames.isEmpty()) showListHint(R.string.route_no_groups)
+        else if (canBrowse) {
+            // Mode changes need not change the page. Restore controls and replace any
+            // previous direct/unavailable hint even when onPageSelected never runs.
+            updateRegionVisibility()
+            renderCoverage()
+            updateListHint(visibleGroup)
+        }
     }
+
+    // Recheck queued taps against the latest scope and data when the activity consumes them.
+    // A profile/mode event can be processed after the tap but before the Binder call.
+    fun canActOnGroup(index: Int): Boolean = index == visibleGroup && scope.allows(groupNames.getOrNull(index)) &&
+        adapter.sourceCountAt(index) > 0
+
+    fun canSelect(index: Int, name: String): Boolean =
+        canActOnGroup(index) && adapter.canSelectMember(index, name)
 
     fun requestDirectTest() = startManualTest(Request.ManualTest.Direct(visibleGroup, null))
 
     private fun startManualTest(test: Request.ManualTest) {
-        if (!scope.allows(groupNames.getOrNull(visibleGroup)) || adapter.states.any { it.urlTesting }) return
+        if (!canActOnGroup(test.index) || adapter.states.any { it.urlTesting }) return
         urlTesting = true
         requests.trySend(test)
         updateUrlTestButtonStatus()

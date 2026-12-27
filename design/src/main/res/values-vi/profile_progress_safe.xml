@@ -1,0 +1,4 @@
+<resources>
+    <string name="profile_fetch_config_safe">Đang tải cấu hình…</string>
+    <string name="profile_fetch_provider_safe">Đang cập nhật nhà cung cấp…</string>
+</resources>

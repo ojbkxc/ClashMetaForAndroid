@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_proxy_on">Proxy đang bật</string>
+    <string name="home_total_sent">Tổng gửi %1$s</string>
+    <string name="home_total_received">Tổng nhận %1$s</string>
+    <string name="home_allowance_left">Còn %1$s / %2$s</string>
+    <string name="home_used_under_one">Đã dùng &lt;1%</string>
+    <string name="home_used_percent">Đã dùng %1$d%%</string>
+    <string name="home_choose_node">Chọn nút</string>
+    <string name="home_short_import">Nhập liên kết</string>
+    <string name="home_short_sync">Đồng bộ</string>
+    <string name="home_mode_waiting">Đang cập nhật chế độ…</string>
+    <string name="home_mode_change_failed">Không thể đổi chế độ. Mở danh sách nút để thử lại.</string>
+</resources>

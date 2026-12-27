@@ -1,0 +1,4 @@
+<resources>
+    <string name="profile_fetch_config_safe">설정 다운로드 중…</string>
+    <string name="profile_fetch_provider_safe">공급자 업데이트 중…</string>
+</resources>

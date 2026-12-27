@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="acl_show_system_apps">システムアプリを表示</string>
+    <string name="acl_import_no_match">一覧に一致するパッケージ名がありません。選択は変更されていません。</string>
+    <string name="acl_reconnect_needed">アプリの選択を保存しました。ホームから再接続して反映してください。</string>
+</resources>

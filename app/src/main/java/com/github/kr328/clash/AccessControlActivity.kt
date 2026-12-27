@@ -6,8 +6,11 @@ import android.content.ClipboardManager
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.core.content.getSystemService
 import com.github.kr328.clash.design.AccessControlDesign
+import com.github.kr328.clash.design.R as DesignR
+import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.model.AppInfo
 import com.github.kr328.clash.design.util.toAppInfo
 import com.github.kr328.clash.service.store.ServiceStore
@@ -18,25 +21,45 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class AccessControlActivity : BaseActivity<AccessControlDesign>() {
     override suspend fun main() {
         val service = ServiceStore(this)
 
-        val (selected, mode) = withContext(Dispatchers.IO) {
-            service.accessControlPackages.toMutableSet() to service.accessControlMode
+        val (initial, mode) = withContext(Dispatchers.IO) {
+            service.accessControlPackages.toSet() to service.accessControlMode
         }
 
+        val selected = initial.toMutableSet()
         defer {
-            withContext(Dispatchers.IO) {
-                val changed = selected != service.accessControlPackages
-                service.accessControlPackages = selected
-                if (clashRunning && changed) {
-                    stopClashService()
-                    while (clashRunning) {
-                        delay(200)
+            val edited = selected.toSet()
+            val changed = withContext(Dispatchers.IO) {
+                val latest = service.accessControlPackages
+                val merged = AccessControlSelection.merge(initial, edited, latest)
+                if (merged == latest) return@withContext false
+                service.accessControlPackages = merged
+                true
+            }
+            if (changed && clashRunning) {
+                // Broadcast status is updated on the UI thread. A missing stop acknowledgement
+                // must not trap Back forever or start a second VPN over the first.
+                stopClashService()
+                val stopped = withTimeoutOrNull(5_000L) {
+                    while (clashRunning) delay(100)
+                    true
+                } == true
+                val restarted = if (stopped && activityStarted && !isDestroyed) {
+                    try {
+                        startClashService() == null // Non-null means fresh VPN consent is required.
+                    } catch (_: IllegalStateException) {
+                        false
+                    } catch (_: SecurityException) {
+                        false
                     }
-                    startClashService()
+                } else false
+                if (!restarted && activityStarted) {
+                    Toast.makeText(this@AccessControlActivity, DesignR.string.acl_reconnect_needed, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -55,50 +78,29 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
                 design.requests.onReceive {
                     when (it) {
                         AccessControlDesign.Request.ReloadApps -> {
-                            design.patchApps(loadApps(selected))
+                            design.patchApps(loadApps(selected.toSet()))
                         }
 
-                        AccessControlDesign.Request.SelectAll -> {
-                            val all = withContext(Dispatchers.Default) {
-                                design.apps.map(AppInfo::packageName)
-                            }
-
-                            selected.clear()
-                            selected.addAll(all)
-
-                            design.rebindAll()
-                        }
-
-                        AccessControlDesign.Request.SelectNone -> {
-                            selected.clear()
-
-                            design.rebindAll()
-                        }
-
+                        AccessControlDesign.Request.SelectAll,
+                        AccessControlDesign.Request.SelectNone,
                         AccessControlDesign.Request.SelectInvert -> {
-                            val all = withContext(Dispatchers.Default) {
-                                design.apps.map(AppInfo::packageName).toSet() - selected
+                            val action = when (it) {
+                                AccessControlDesign.Request.SelectAll -> AccessControlSelection.Edit.All
+                                AccessControlDesign.Request.SelectNone -> AccessControlSelection.Edit.None
+                                else -> AccessControlSelection.Edit.Invert
                             }
-
-                            selected.clear()
-                            selected.addAll(all)
-
+                            AccessControlSelection.edit(selected, design.apps.map(AppInfo::packageName).toSet(), action)
                             design.rebindAll()
                         }
 
                         AccessControlDesign.Request.Import -> {
-                            val clipboard = getSystemService<ClipboardManager>()
-                            val data = clipboard?.primaryClip
-
-                            if (data != null && data.itemCount > 0) {
-                                val packages = data.getItemAt(0).text.split("\n").toSet()
-                                val all = design.apps.map(AppInfo::packageName).intersect(packages)
-
-                                selected.clear()
-                                selected.addAll(all)
+                            val data = getSystemService<ClipboardManager>()?.primaryClip
+                            val text = data?.takeIf { clip -> clip.itemCount > 0 }?.getItemAt(0)?.text
+                            if (AccessControlSelection.importText(selected, design.apps.map(AppInfo::packageName).toSet(), text)) {
+                                design.rebindAll()
+                            } else {
+                                design.showToast(DesignR.string.acl_import_no_match, ToastDuration.Short)
                             }
-
-                            design.rebindAll()
                         }
 
                         AccessControlDesign.Request.Export -> {
