@@ -207,6 +207,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         // Login can change while the service stays connected.
         // Refresh the quick-sync affordance independently of the hero cache.
         binding.showQuickSync = state.showSyncShortcut(loggedIn)
+        // The sign-in hero already opens the same screen. Keep the header for local profiles.
+        binding.accountLabel.visibility = if (state == HomeConnectionState.SignIn) View.INVISIBLE else View.VISIBLE
         binding.homePurposeRecovery.visibility = if (recoveryAllowed()) View.VISIBLE else View.GONE
         if (!recoveryAllowed() && isPurposeRecoveryOpen) dismissPurposeRecovery()
         // The enabled state must also update on a same-state gate rejection:
@@ -391,7 +393,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             if (!binding.clashRunning || effectiveMode != mode) return@withContext
             val label = name
             if (mode == TunnelState.Mode.Rule) {
-                val subtitle = context.getString(R.string.home_mode_rule_explanation) + " · " + group
+                val subtitle = if (group.isBlank()) context.getString(R.string.home_mode_rule_explanation)
+                    else context.getString(R.string.route_group_button, group)
                 if (!android.text.TextUtils.equals(binding.proxySubtitle.text, subtitle)) {
                     binding.proxySubtitle.text = subtitle
                 }
@@ -417,9 +420,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             binding.profileTitle.text = profileName?.takeIf { it.isNotBlank() }
                 ?: context.getString(if (hasActiveProfile) R.string.profile else R.string.home_no_active_subscription)
             val detail = subtitle?.takeIf(String::isNotBlank)
-                ?: if (!hasActiveProfile && profileName.isNullOrBlank()) {
-                    context.getString(R.string.home_open_subscriptions_hint)
-                } else null
             binding.profileSubtitle.text = detail
             binding.profileSubtitle.visibility = if (detail == null) View.GONE else View.VISIBLE
             val expiry = expiryText?.takeIf { it.isNotBlank() }

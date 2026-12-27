@@ -6,7 +6,7 @@
     <string name="settings_simple_advanced_note">按需调整。</string>
     <string name="settings_simple_expand">高级设置</string>
     <string name="settings_simple_collapse">收起高级设置</string>
-    <string name="settings_simple_app_intro">主题默认跟随系统，也可选择喜欢的外观。语言由 Android 设置管理。</string>
+    <string name="settings_simple_app_intro">主题默认跟随系统。语言在系统设置中更改。</string>
     <string name="settings_simple_network_intro">系统 VPN，需授权，无需 Root。</string>
     <string name="settings_simple_language">语言</string>
     <string name="settings_simple_language_app">在 Android 设置中选择本应用的语言。</string>
@@ -17,5 +17,5 @@
     <string name="settings_simple_network_locked">断开后可修改锁定设置。</string>
 
     <string name="settings_simple_apps_restart">修改名单后需重连。</string>
-    <string name="settings_simple_root_busy">正在处理刚刚请求的系统操作，请等待结果。</string>
+    <string name="settings_simple_root_busy">正在处理，请稍候…</string>
 </resources>

@@ -170,6 +170,13 @@ class ProfileManager(private val context: Context) : IProfileManager,
         }
     }
 
+    // The connection gate only needs existence. Avoid loading subscription
+    // data and walking every provider file just to compute the update time.
+    override suspend fun hasActiveImportedProfile(): Boolean {
+        val active = store.activeProfile ?: return false
+        return ImportedDao().exists(active)
+    }
+
     override suspend fun queryActive(): Profile? {
         val active = store.activeProfile ?: return null
         val imported = ImportedDao().queryByUUID(active) ?: return null

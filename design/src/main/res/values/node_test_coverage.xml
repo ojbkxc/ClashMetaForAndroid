@@ -29,5 +29,5 @@
     <string name="route_proxy_latency_description">Proxy website test: %1$d milliseconds (not direct node RTT)</string>
     <string name="node_coverage_http">%1$d proxy fallback</string>
     <string name="route_selection_pending">Switching to %1$s…</string>
-    <string name="route_combined_test_note">Test this entire group: direct first; proxy latency fills gaps (shared providers).</string>
+    <string name="route_combined_test_note">Test nodes in batches. Failed or unsupported tests may use a shared provider, including other groups.</string>
 </resources>

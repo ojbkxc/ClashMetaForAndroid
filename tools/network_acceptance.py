@@ -17,6 +17,7 @@ import urllib.parse
 MIB = 1024 * 1024
 NETWORKS = ("wifi", "4g", "5g", "ethernet", "switching", "unknown")
 MODES = ("tun", "control", "legacy-proxy")
+PROTOCOLS = ("hy2", "vless", "anytls", "other", "unknown")
 PACKAGE = "com.lxseek.alpha"
 
 
@@ -32,7 +33,9 @@ def endpoint_parts(value):
             u.password is not None or u.query or u.fragment or "?" in value or "#" in value):
         raise ValueError("use an HTTPS test resource without credentials, query or fragment")
     try:
-        port = u.port or 443
+        port = u.port if u.port is not None else 443
+        if port == 0:
+            raise ValueError("invalid endpoint port")
     except ValueError:
         raise ValueError("invalid endpoint port") from None
     return u.hostname, port, u.path or "/"
@@ -72,6 +75,9 @@ def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSCon
             # are intentionally discarded and never included in output.
             deadline = headers_at + timeout
             body_start = headers_at
+            # HTTPResponse.read1 can return EOF without IncompleteRead on
+            # a truncated Content-Length body. Check against the original size.
+            expected = response.length
             while total < limit:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -80,15 +86,16 @@ def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSCon
                     conn.sock.settimeout(max(0.001, min(timeout, remaining)))
                 block = response.read1(min(64 * 1024, limit - total))
                 if not block:
-                    complete = True
+                    complete = expected is None or total == expected
                     break
                 total += len(block)
             body_seconds = time.monotonic() - body_start
             # A bounded transfer can end at the limit intentionally.
-            if response.length == 0:
-                complete = True
-            ok = total > 0
-            reason = "ok" if ok else "empty"
+            if expected is not None:
+                complete = total == expected
+            truncated = expected is not None and total < min(limit, expected)
+            ok = total > 0 and not truncated
+            reason = "truncated" if truncated else ("ok" if ok else "empty")
     except ssl.SSLError:
         reason = "tls"
     except (TimeoutError, socket.timeout):
@@ -112,6 +119,12 @@ def output(row):
     print(json.dumps(row, ensure_ascii=False, separators=(",", ":"), allow_nan=False), flush=True)
 
 
+def sample_identity(args):
+    return dict(version_code=args.version_code, network=args.network,
+                network_source="user_observed", mode=args.mode,
+                protocol=getattr(args, "protocol", "unknown"))
+
+
 def run_probe(args):
     if not args.confirm_owned_endpoint:
         raise SystemExit("Pass --confirm-owned-endpoint only for your authorized test resource.")
@@ -126,8 +139,7 @@ def run_probe(args):
             break
         sample = probe_once(endpoint, min(args.sample_mib * MIB, remaining), args.timeout)
         remaining -= sample["bytes"]
-        output(dict(kind="probe", version_code=args.version_code, network=args.network,
-                    network_source="user_observed", mode=args.mode, at_utc=timestamp(),
+        output(dict(kind="probe", **sample_identity(args), at_utc=timestamp(),
                     elapsed_from_run_ms=millis(time.monotonic()-start), sample=number, **sample))
         if number != args.samples and remaining > 0:
             time.sleep(args.interval)
@@ -163,8 +175,7 @@ def run_udp(args):
         address = socket.getaddrinfo(args.host, args.port, family, socket.SOCK_DGRAM)[0]
         used_family = "ipv6" if address[0] == socket.AF_INET6 else "ipv4"
     except (OSError, IndexError, ValueError):
-        output(dict(kind="udp_summary", version_code=args.version_code, network=args.network,
-                    network_source="user_observed", mode=args.mode, sent=0,
+        output(dict(kind="udp_summary", **sample_identity(args), sent=0,
                     succeeded=0, reason="resolve", family=None))
         return
     results = []
@@ -174,19 +185,16 @@ def run_udp(args):
             for number in range(1, args.samples+1):
                 result = udp_echo_once(sock, args.timeout)
                 results.append(result)
-                output(dict(kind="udp", version_code=args.version_code, network=args.network,
-                            network_source="user_observed", mode=args.mode, family=used_family,
+                output(dict(kind="udp", **sample_identity(args), family=used_family,
                             sample=number, at_utc=timestamp(), **result))
                 if number < args.samples:
                     time.sleep(.25)
     except OSError:
-        output(dict(kind="udp_summary", version_code=args.version_code, network=args.network,
-                    network_source="user_observed", mode=args.mode, family=used_family,
+        output(dict(kind="udp_summary", **sample_identity(args), family=used_family,
                     sent=len(results), succeeded=sum(r["ok"] for r in results), reason="io"))
         return
     times = [r["udp_echo_rtt_ms"] for r in results if r["ok"]]
-    output(dict(kind="udp_summary", version_code=args.version_code, network=args.network,
-                network_source="user_observed", mode=args.mode, family=used_family,
+    output(dict(kind="udp_summary", **sample_identity(args), family=used_family,
                 sent=len(results), succeeded=len(times),
                 loss_pct=round(100*(len(results)-len(times))/len(results), 2) if results else None,
                 udp_echo_rtt_median_ms=statistics.median(times) if times else None,
@@ -260,8 +268,7 @@ def snapshot(args):
                 continue
             rows.append(dict(role=role, **after, **memory))
     ticks = adb_read(args.serial, "getconf", "CLK_TCK").strip()
-    output(dict(kind="snapshot", version_code=args.version_code, network=args.network,
-                network_source="user_observed", mode=args.mode, at_utc=timestamp(),
+    output(dict(kind="snapshot", **sample_identity(args), at_utc=timestamp(),
                 processes=rows, clock_ticks_per_second=int(ticks) if ticks.isdigit() and int(ticks)>0 else None,
                 **battery_info(adb_read(args.serial, "dumpsys", "battery")),
                 **frame_info(adb_read(args.serial, "dumpsys", "gfxinfo", PACKAGE))))
@@ -282,16 +289,19 @@ def summarize_rows(rows):
         version = row.get("version_code")
         if type(version) is not int or version <= 0 or type(row.get("ok")) is not bool:
             continue
-        groups.setdefault((version, row["network"], row["mode"]), []).append(row)
+        protocol = row.get("protocol", "unknown")
+        if protocol not in PROTOCOLS:
+            continue
+        groups.setdefault((version, row["network"], row["mode"], protocol), []).append(row)
     def values(rows, key):
         return [row[key] for row in rows
                 if type(row.get(key)) in (float, int) and math.isfinite(row[key]) and row[key] >= 0]
-    for (version, network, mode), samples in sorted(groups.items()):
+    for (version, network, mode, protocol), samples in sorted(groups.items()):
         good = [row for row in samples if row["ok"]]
         throughput = values(good, "throughput_mbps")
         header = values(good, "headers_ms")
         elapsed = values(good, "elapsed_ms")
-        yield dict(kind="summary", version_code=version, network=network, mode=mode,
+        yield dict(kind="summary", version_code=version, network=network, mode=mode, protocol=protocol,
                    samples=len(samples), succeeded=len(good), failed=len(samples)-len(good),
                    headers_median_ms=statistics.median(header) if header else None,
                    headers_p95_ms=nearest_rank(header, .95),
@@ -315,6 +325,8 @@ def common_args(parser):
     parser.add_argument("--version-code", type=bounded_int(1, 2_147_483_647), required=True)
     parser.add_argument("--network", choices=NETWORKS, required=True, help="User-observed network label, not device telemetry.")
     parser.add_argument("--mode", choices=MODES, required=True)
+    parser.add_argument("--protocol", choices=PROTOCOLS, type=str.lower, default="unknown",
+                        help="Manually confirmed proxy protocol. Never inferred from latency.")
 
 
 def main():

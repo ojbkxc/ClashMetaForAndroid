@@ -343,7 +343,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             if (!activityStarted || isFinishing || isDestroyed) return@launch
             if (allowAutoConnect && !userConnectionAction && !clashRunning && connectionTimeout?.isActive != true) {
                 val imported = try {
-                    withTimeoutOrNull(5000L) { withProfile { queryActive()?.imported == true } } == true
+                    withTimeoutOrNull(5000L) { withProfile { hasActiveImportedProfile() } } == true
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) { false }
@@ -655,9 +655,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private suspend fun MainDesign.startClash(): Boolean {
-        val active = withProfile { queryActive() }
-
-        if (active == null || !active.imported) {
+        if (!withProfile { hasActiveImportedProfile() }) {
             showToast(DesignR.string.no_profile_selected, ToastDuration.Long) {
                 setAction(DesignR.string.profiles) {
                     startActivity(ProfilesActivity::class.intent)

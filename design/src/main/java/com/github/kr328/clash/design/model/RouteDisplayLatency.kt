@@ -5,7 +5,10 @@ package com.github.kr328.clash.design.model
  * Website-through-proxy latency is useful only as an explicitly marked fallback.
  */
 data class RouteDisplayLatency(val direct: RouteLatencyLabel, val directMs: Int?, val proxyMs: Int?) {
-    val needsFallback: Boolean get() = direct != RouteLatencyLabel.Hidden && directMs == null && proxyMs == null
+    // A pending node can simply be waiting for the next bounded direct batch.
+    // It must not trigger a provider-wide network check on its own.
+    val needsFallback: Boolean get() = direct != RouteLatencyLabel.Hidden &&
+        direct != RouteLatencyLabel.Pending && directMs == null && proxyMs == null
 
     companion object {
         fun from(

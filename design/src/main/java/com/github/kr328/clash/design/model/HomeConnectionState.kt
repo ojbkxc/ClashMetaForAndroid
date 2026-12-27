@@ -29,7 +29,7 @@ enum class HomeConnectionState {
     fun powerActionEnabled(awaitingDispatch: Boolean = false): Boolean =
         usesPowerControl && primaryActionEnabled(awaitingDispatch)
 
-    // The header always owns account access; the route-setup hero owns sync.
+    // Once signed in, the header owns account access and the route-setup hero owns sync.
     fun showSyncShortcut(loggedIn: Boolean): Boolean = loggedIn && when (this) {
         Loading, SignIn, GetRoutes, Syncing -> false
         else -> true

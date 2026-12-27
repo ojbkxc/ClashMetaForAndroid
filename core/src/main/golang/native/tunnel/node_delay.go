@@ -48,6 +48,7 @@ type nodeBatch struct {
 	mu         sync.Mutex
 	cancel     context.CancelFunc
 	generation uint64
+	pathSince  time.Time
 	// Only exact instances from the active parsed profile, not names or addresses.
 	providers map[string]P.ProxyProvider
 	eligible  map[C.Proxy]nodeTarget
@@ -157,6 +158,9 @@ func recordInlineTargets(out map[C.Proxy]nodeTarget, source map[string]any, pd *
 func InvalidateNodeDelays() {
 	nodes.mu.Lock()
 	defer nodes.mu.Unlock()
+	// URLTest history belongs to Mihomo. Preserve it for routing, but
+	// never display a result recorded before the current probe path.
+	nodes.pathSince = time.Now()
 	nodes.invalidate()
 }
 
@@ -222,8 +226,9 @@ func (t nodeTarget) current() bool {
 }
 
 type nodeScope struct {
-	gen     uint64
-	targets map[C.Proxy]nodeTarget
+	gen       uint64
+	pathSince time.Time
+	targets   map[C.Proxy]nodeTarget
 }
 
 // Only trust exact members of the current configured provider, after provider
@@ -231,9 +236,9 @@ type nodeScope struct {
 // alone; VLESS transport and Hysteria2 TLS/obfuscation aren't exposed here.
 func (b *nodeBatch) scope(providers []P.ProxyProvider) nodeScope {
 	b.mu.Lock()
-	active, gen := b.providers, b.generation
+	active, gen, since := b.providers, b.generation, b.pathSince
 	b.mu.Unlock()
-	scope := nodeScope{gen: gen, targets: map[C.Proxy]nodeTarget{}}
+	scope := nodeScope{gen: gen, pathSince: since, targets: map[C.Proxy]nodeTarget{}}
 	for _, pd := range providers {
 		switch pd.(type) {
 		case *impl.InlineProvider, *impl.ProxySetProvider:

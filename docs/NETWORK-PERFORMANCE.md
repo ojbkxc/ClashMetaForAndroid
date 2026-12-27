@@ -22,6 +22,13 @@ traffic is included by the current TUN/app-split policy and verify the expected
 egress at your own endpoint before interpreting results. A desktop probe is only
 a control measurement. A network label is supplied by the tester after checking
 the device, not inferred from the timing or claimed as verified telemetry.
+Pass `--protocol hy2`, `--protocol vless` or `--protocol anytls` after checking
+the selected node and egress. Repeat each protocol on Wi-Fi, 4G and 5G.
+The summary keeps each protocol and network pair separate. Unlabelled files
+remain in their own `unknown` group. Keep distinct VLESS transports and nodes in
+separate runs and summarize them separately. A short body with unfulfilled
+Content-Length counts as failed unless the requested byte cap was reached.
+
 Normal releases now use TUN; test legacy proxy-only only when comparing an old
 build which actually supports it.
 
@@ -29,7 +36,7 @@ build which actually supports it.
 # On the phone: use the build's real numeric version code and your own HTTPS
 # test resource. Example variables intentionally have no default value.
 python3 tools/network_acceptance.py probe \
-  --version-code "$BUILD_CODE" --network wifi --mode tun \
+  --version-code "$BUILD_CODE" --network wifi --mode tun --protocol hy2 \
   --endpoint "$OWNED_HTTPS_RESOURCE" --confirm-owned-endpoint \
   --samples 5 --sample-mib 8 --budget-mib 40 --timeout 30 > wifi.jsonl
 # Repeat with --network 4g and --network 5g only when the phone actually displays
@@ -38,21 +45,21 @@ python3 tools/network_acceptance.py probe \
 
 # Optional: own UDP echo server that returns the exact 32-byte request.
 python3 tools/network_acceptance.py udp \
-  --version-code "$BUILD_CODE" --network 5g --mode tun \
+  --version-code "$BUILD_CODE" --network 5g --mode tun --protocol hy2 \
   --host "$OWNED_UDP_HOST" --port "$OWNED_UDP_PORT" --confirm-owned-endpoint \
   --family auto --samples 20 > udp.jsonl
 
 # During manual Wi-Fi/cellular changes: use small bounded samples and label the
 # run switching. Note the switch time (UTC) and endpoint verification separately.
 python3 tools/network_acceptance.py probe \
-  --version-code "$BUILD_CODE" --network switching --mode tun \
+  --version-code "$BUILD_CODE" --network switching --mode tun --protocol hy2 \
   --endpoint "$OWNED_HTTPS_RESOURCE" --confirm-owned-endpoint \
   --samples 20 --sample-mib 1 --budget-mib 20 --timeout 10 > switch.jsonl
 
 # On desktop: opt-in single read-only snapshot of the exact authorized phone.
 # Take baseline and end snapshots; do not reset battery counters.
 python3 tools/network_acceptance.py snapshot \
-  --version-code "$BUILD_CODE" --network wifi --mode tun \
+  --version-code "$BUILD_CODE" --network wifi --mode tun --protocol hy2 \
   --serial "$OWNED_DEVICE_SERIAL" --confirm-owned-device > before.jsonl
 
 # Local aggregation (no network requests).

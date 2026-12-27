@@ -155,11 +155,11 @@ func TestRouteDelayFreshnessIndependentFromNodeRTT(t *testing.T) {
 				"exact": {Alive: tt.alive, History: []C.DelayHistory{{Time: now.Add(-tt.age), Delay: tt.value}}},
 				"other": {Alive: true, History: []C.DelayHistory{{Time: now, Delay: 1}}},
 			}
-			ms, ttl := routeDelayReading(rows, "exact", now)
+			ms, ttl := routeDelayReading(rows, "exact", now, time.Time{})
 			if ms != tt.wantMS || ttl != tt.wantTTL {
 				t.Fatalf("got %d/%d, want %d/%d", ms, ttl, tt.wantMS, tt.wantTTL)
 			}
-			if ms, ttl := routeDelayReading(rows, "missing", now); ms != unknownDisplayDelay || ttl != 0 {
+			if ms, ttl := routeDelayReading(rows, "missing", now, time.Time{}); ms != unknownDisplayDelay || ttl != 0 {
 				t.Fatal("substituted another URL's history", ms, ttl)
 			}
 		})
@@ -202,5 +202,25 @@ func TestHomeSelectedLeafFollowsCurrentGroup(t *testing.T) {
 	proxies["auto"] = &readbackGroupProxy{group: auto.group}
 	if verify() {
 		t.Fatal("same-name replacement group accepted")
+	}
+}
+
+func TestURLHistoryIsBoundToTheCurrentNetwork(t *testing.T) {
+	// A fresh endpoint sample from Wi-Fi must not appear on cellular,
+	// even when the provider and the test URL are unchanged.
+	before := time.Now().Add(-time.Second)
+	history := []C.DelayHistory{{Time: before, Delay: 42}}
+	rows := map[string]C.ProxyState{"same": {Alive: true, History: history}}
+	InvalidateNodeDelays()
+	path := nodes.scope(nil).pathSince
+	if ms, ttl := routeDelayReading(rows, "same", time.Now(), path); ms != unknownDisplayDelay || ttl != 0 {
+		t.Fatalf("old path result survived change: %d/%d", ms, ttl)
+	}
+	if history[0].Delay != 42 {
+		t.Fatal("display must not mutate provider history")
+	}
+	history[0] = C.DelayHistory{Time: path.Add(time.Millisecond), Delay: 87}
+	if ms, ttl := routeDelayReading(rows, "same", path.Add(time.Second), path); ms != 87 || ttl <= 0 {
+		t.Fatalf("fresh result discarded: %d/%d", ms, ttl)
 	}
 }

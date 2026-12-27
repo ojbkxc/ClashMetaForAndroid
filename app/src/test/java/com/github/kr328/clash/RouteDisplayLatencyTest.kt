@@ -35,6 +35,17 @@ class RouteDisplayLatencyTest {
         assertEquals(60, expiredDirect.proxyMs)
     }
 
+    @Test fun pendingTailAloneDoesNotExpandADirectBatchIntoAProviderCheck() {
+        val measured = RouteDisplayLatency.from(RouteLatencyLabel.Numeric, 40, 1000, 65535, 0)
+        val pending = RouteDisplayLatency.from(RouteLatencyLabel.Pending, 65535, 0, 65535, 0)
+        val group = List(32) { measured } + pending
+        assertFalse(group.any { it.needsFallback })
+        for (state in listOf(RouteLatencyLabel.Unsupported, RouteLatencyLabel.Failed, RouteLatencyLabel.Unavailable)) {
+            val missing = RouteDisplayLatency.from(state, 65535, 0, 65535, 0)
+            assertTrue((group + missing).any { it.needsFallback })
+        }
+    }
+
     @Test fun mixedGroupNeedsFallbackEvenWhenSeveralNodesHaveValidDirectResults() {
         val direct = RouteDisplayLatency.from(RouteLatencyLabel.Numeric, 38, 1000, 65535, 0)
         val unsupported = RouteDisplayLatency.from(RouteLatencyLabel.Unsupported, 65535, 0, 65535, 0)

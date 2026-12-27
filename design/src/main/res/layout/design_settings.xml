@@ -61,7 +61,6 @@
                         android:foreground="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.request(Request.StartApp)}"
                         app:icon="@drawable/ic_baseline_brightness_4"
-                        app:subtext="@string/settings_simple_appearance_summary"
                         app:text="@string/settings_simple_appearance" />
 
                     <com.github.kr328.clash.design.view.SettingsRow
@@ -117,7 +116,6 @@
                         android:foreground="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.toggleAdvanced()}"
                         app:icon="@drawable/ic_baseline_extension"
-                        app:subtext="@string/settings_simple_advanced_note"
                         app:text="@string/settings_simple_expand" />
                 </LinearLayout>
 

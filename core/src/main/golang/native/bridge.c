@@ -1,3 +1,5 @@
+//go:build android
+
 #include "bridge.h"
 #include "trace.h"
 

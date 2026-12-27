@@ -264,7 +264,8 @@ class ProxyDesign(
             }
         } ?: return
         if (position == visibleGroup && epoch == visibleEpoch) {
-            binding.subscriptionHintsToggle.visibility = if (result.collapsible) View.VISIBLE else View.GONE
+            binding.subscriptionHintsToggle.visibility = if (result.collapsible && scope.allows(groupNames.getOrNull(position)))
+                View.VISIBLE else View.GONE
             binding.subscriptionHintsToggle.text = context.getString(
                 if (showSubscriptionHints) R.string.route_hide_subscription_hints else R.string.route_show_subscription_hints,
                 result.hintCount
@@ -593,7 +594,7 @@ class ProxyDesign(
     private fun hideSearchBar() {
         if (binding.searchInput.text.isNotEmpty()) binding.searchInput.setText("")
         binding.searchBar.visibility = View.GONE
-        binding.routeModeSummary.visibility = View.VISIBLE
+        updateModeSummaryVisibility()
         updateRegionVisibility()
         renderCurrentRoute()
         binding.searchInput.clearFocus()
@@ -674,6 +675,14 @@ class ProxyDesign(
         renderMode()
     }
 
+    private fun updateModeSummaryVisibility() {
+        val mismatch = overrideMode != null && overrideMode != effectiveMode
+        val ordinaryMode = effectiveMode == TunnelState.Mode.Rule ||
+            (effectiveMode == TunnelState.Mode.Global && "GLOBAL" in groupNames)
+        binding.routeModeSummary.visibility =
+            if (binding.searchBar.visibility != View.VISIBLE && (mismatch || !ordinaryMode)) View.VISIBLE else View.GONE
+    }
+
     private fun renderMode() {
         val rule = effectiveMode == TunnelState.Mode.Rule
         val global = effectiveMode == TunnelState.Mode.Global
@@ -704,6 +713,7 @@ class ProxyDesign(
         val preferred = overrideMode
         binding.routeModeSummary.text = if (preferred != null && preferred != effectiveMode)
             context.getString(R.string.route_mode_readback, label(effectiveMode), label(preferred)) else note
+        updateModeSummaryVisibility()
         binding.chooseRoutePurpose.visibility = if (rule && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
         binding.localPurposeSettings.visibility = if (rule) View.VISIBLE else View.GONE
         if (!rule) {
@@ -718,7 +728,6 @@ class ProxyDesign(
         binding.pagesView.isUserInputEnabled = effectiveMode == TunnelState.Mode.Script
         val canBrowse = scope.initialPage(groupNames, uiStore.proxyLastGroup) >= 0
         binding.routeSelectionPanel.visibility = if (canBrowse && !global) View.VISIBLE else View.GONE
-        binding.routeListHeader.visibility = if (canBrowse) View.VISIBLE else View.GONE
         if (!canBrowse) binding.subscriptionHintsToggle.visibility = View.GONE
         binding.pagesView.visibility = if (canBrowse) View.VISIBLE else View.GONE
         binding.searchView.visibility = if (canBrowse) View.VISIBLE else View.GONE

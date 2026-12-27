@@ -1,4 +1,6 @@
 """Offline tests: fake transport and sanitized parsers; zero external traffic."""
+import http.client
+import io
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -36,7 +38,7 @@ class FakeConnection:
 
 class NetworkAcceptanceTest(unittest.TestCase):
     def test_credential_or_query_endpoint_rejected(self):
-        for url in ("http://host/a", "https://u:p@host/a", "https://host/a?token=x",
+        for url in ("https://host:0/a", "http://host/a", "https://u:p@host/a", "https://host/a?token=x",
                     "https://host/a#private", "https://host/a\nsecret"):
             with self.assertRaises(ValueError):
                 endpoint_parts(url)
@@ -54,6 +56,36 @@ class NetworkAcceptanceTest(unittest.TestCase):
         self.assertTrue(conn.closed)
         self.assertNotIn("example.invalid", repr(result))
         self.assertIsNotNone(result["throughput_mbps"])
+
+    def test_short_content_length_response_is_never_a_successful_speed_sample(self):
+        class ShortSocket:
+            def makefile(self, *args, **kwargs):
+                return io.BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n" + b"x" * 131072)
+        response = http.client.HTTPResponse(ShortSocket())
+        response.begin()
+        result = probe_once(("example.invalid", 443, "/test"), 1048576, 3,
+                            lambda *args, **kwargs: FakeConnection(response))
+        self.assertEqual("truncated", result["reason"])
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["response_complete"])
+        self.assertIsNone(result["throughput_mbps"])
+        self.assertEqual(131072, result["bytes"])
+
+    def test_budget_cap_is_not_a_truncated_download(self):
+        conn = FakeConnection(FakeResponse())
+        result = probe_once(("example.invalid", 443, "/"), 65536, 1, lambda *a, **k: conn)
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["response_complete"])
+
+    def test_separate_protocol_network_summary_with_legacy_samples(self):
+        base = dict(kind="probe", version_code=200021, mode="tun", ok=True)
+        rows = [dict(base, network=net, protocol=proto)
+                for net in ("wifi", "4g", "5g") for proto in ("hy2", "vless", "anytls")]
+        rows.extend([dict(base, network="wifi"), dict(base, network="4g", protocol="private")])
+        summaries = list(summarize_rows(rows))
+        self.assertEqual(10, len(summaries))
+        self.assertTrue(all(s["samples"] == 1 for s in summaries))
+        self.assertEqual({"unknown", "hy2", "vless", "anytls"}, {s["protocol"] for s in summaries})
 
     def test_redirect_is_not_followed_or_read(self):
         conn = FakeConnection(FakeResponse(302))
@@ -74,6 +106,7 @@ class NetworkAcceptanceTest(unittest.TestCase):
                 run_probe(args)
             transport.assert_not_called()
         args.confirm_owned_endpoint = True
+        args.protocol = "hy2"
         result = dict(ok=True, reason="ok", status=200, headers_ms=1, elapsed_ms=2,
                       bytes=1024*1024, response_complete=True, throughput_mbps=1)
         with patch("network_acceptance.probe_once", return_value=result) as transport, patch("network_acceptance.output") as out:
@@ -81,6 +114,7 @@ class NetworkAcceptanceTest(unittest.TestCase):
             self.assertEqual(1, transport.call_count)
             self.assertEqual(1024*1024, transport.call_args.args[1])
             self.assertEqual("user_observed", out.call_args.args[0]["network_source"])
+            self.assertEqual("hy2", out.call_args.args[0]["protocol"])
             self.assertNotIn("example.invalid", repr(out.call_args))
         with patch("network_acceptance.socket.getaddrinfo") as resolve:
             with self.assertRaises(SystemExit):

@@ -3,6 +3,7 @@ package tunnel
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -59,22 +60,29 @@ func TestVerifiedQUICHandshakeLoopback(t *testing.T) {
 	defer tlsFixture.Close()
 	cert := tlsFixture.TLS.Certificates[0]
 	serverTLS := &tls.Config{Certificates: []tls.Certificate{{Certificate: cert.Certificate, PrivateKey: cert.PrivateKey}}, NextProtos: []string{"h3"}, MinVersion: tls.VersionTLS13}
-	server, err := quic.ListenAddr("127.0.0.1:0", serverTLS, &quic.Config{EnableDatagrams: true})
+	// Observe the client before handshake completion. A normal listener may
+	// never deliver a connection that closes as soon as its RTT is available.
+	server, err := quic.ListenAddrEarly("127.0.0.1:0", serverTLS, &quic.Config{EnableDatagrams: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	streams := make(chan bool, 1)
+	streams := make(chan error, 1)
 	go func() {
 		c, err := server.Accept(ctx)
 		if err != nil {
-			streams <- false
+			streams <- err
 			return
 		}
-		_, e := c.AcceptStream(ctx)
-		streams <- e == nil
+		if _, err := c.AcceptStream(ctx); err == nil {
+			streams <- errors.New("probe opened application stream")
+		} else if ctx.Err() != nil {
+			streams <- ctx.Err()
+		} else {
+			streams <- nil
+		}
 	}()
 	roots := x509.NewCertPool()
 	roots.AddCert(tlsFixture.Certificate())
@@ -88,9 +96,9 @@ func TestVerifiedQUICHandshakeLoopback(t *testing.T) {
 		t.Fatalf("real QUIC RTT %d, protected socket hooks %d", got, hooks.Load())
 	}
 	select {
-	case yes := <-streams:
-		if yes {
-			t.Fatal("probe opened application stream")
+	case err := <-streams:
+		if err != nil {
+			t.Fatal(err)
 		}
 	case <-ctx.Done():
 		t.Fatal("loopback stream check timed out")

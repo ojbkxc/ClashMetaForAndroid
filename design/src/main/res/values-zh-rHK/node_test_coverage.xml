@@ -17,5 +17,5 @@
     <string name="route_proxy_latency_description">經代理存取測試網站耗時 %1$d 毫秒（不是節點直連延遲）</string>
     <string name="node_coverage_http">%1$d 代理備用</string>
     <string name="route_selection_pending">正在切換至 %1$s…</string>
-    <string name="route_combined_test_note">測試本組全部節點：優先直測，缺失時代理測速（共用提供者）。</string>
+    <string name="route_combined_test_note">分批直測，失敗或無法直測時透過代理補測，可能涉及其他群組。</string>
 </resources>

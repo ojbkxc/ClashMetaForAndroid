@@ -322,40 +322,23 @@
                                 android:src="@drawable/ic_baseline_close" />
                         </LinearLayout>
 
-                        <LinearLayout
-                            android:id="@+id/route_list_header"
-                            android:layout_width="match_parent"
+                        <TextView
+                            android:id="@+id/subscription_hints_toggle"
+                            android:layout_width="wrap_content"
+                            android:layout_gravity="end"
                             android:layout_height="wrap_content"
-                            android:orientation="horizontal"
-                            android:gravity="center_vertical"
-                            android:paddingHorizontal="16dp"
-                            android:paddingVertical="2dp">
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/route_nodes_heading"
-                                android:textStyle="bold"
-                                android:textSize="14sp"
-                                android:textColor="?attr/colorOnSurface" />
-                            <TextView
-                                android:id="@+id/subscription_hints_toggle"
-                                android:layout_width="0dp"
-                                android:layout_weight="1"
-                                android:layout_height="wrap_content"
-                                android:minHeight="48dp"
-                                android:layout_marginStart="8dp"
-                                android:gravity="end|center_vertical"
-                                android:paddingHorizontal="12dp"
-                                android:foreground="?attr/selectableItemBackground"
-                                android:drawableEnd="@drawable/ic_proxy_group_down"
-                                android:drawableTint="?attr/colorTextSecondary"
-                                android:textColor="?attr/colorTextSecondary"
-                                android:textSize="13sp"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:visibility="gone" />
-                        </LinearLayout>
-
+                            android:minHeight="48dp"
+                            android:layout_marginHorizontal="12dp"
+                            android:gravity="end|center_vertical"
+                            android:paddingHorizontal="12dp"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:drawableEnd="@drawable/ic_proxy_group_down"
+                            android:drawableTint="?attr/colorTextSecondary"
+                            android:textColor="?attr/colorTextSecondary"
+                            android:textSize="13sp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:visibility="gone" />
 
                     </LinearLayout>
                 </com.github.kr328.clash.design.view.ProxyControlsScrollView>

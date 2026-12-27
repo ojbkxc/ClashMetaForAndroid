@@ -434,21 +434,21 @@ const unknownDisplayDelay = 0xffff
 const displayDelayMaxAge = 15 * time.Minute
 
 func displayDelay(histories map[string]C.ProxyState, url string, now time.Time) int {
-	ms, _ := routeDelayReading(histories, url, now)
+	ms, _ := routeDelayReading(histories, url, now, time.Time{})
 	return ms
 }
 
 // Route measurements come from exact URLTest history. They are independent
 // of direct endpoint RTT, and expire independently. Never reuse another URL's
 // history or treat unsuccessful/zero/unknown values as latency.
-func routeDelayReading(histories map[string]C.ProxyState, url string, now time.Time) (int, int64) {
+func routeDelayReading(histories map[string]C.ProxyState, url string, now, pathSince time.Time) (int, int64) {
 	state := histories[url]
 	if url == "" || !state.Alive || len(state.History) == 0 {
 		return unknownDisplayDelay, 0
 	}
 	last := state.History[len(state.History)-1]
 	age := now.Sub(last.Time)
-	if last.Time.IsZero() || age < 0 || age >= displayDelayMaxAge || last.Delay == 0 || last.Delay >= unknownDisplayDelay {
+	if last.Time.IsZero() || last.Time.Before(pathSince) || age < 0 || age >= displayDelayMaxAge || last.Delay == 0 || last.Delay >= unknownDisplayDelay {
 		return unknownDisplayDelay, 0
 	}
 	// Round remaining lifetime up to a millisecond for UI expiry scheduling.
@@ -479,7 +479,7 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 		}
 		delay, routeTTL := unknownDisplayDelay, int64(0)
 		if testURL != "" {
-			delay, routeTTL = routeDelayReading(p.ExtraDelayHistories(), testURL, now)
+			delay, routeTTL = routeDelayReading(p.ExtraDelayHistories(), testURL, now, scope.pathSince)
 		}
 
 		_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)

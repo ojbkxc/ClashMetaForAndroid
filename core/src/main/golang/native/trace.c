@@ -1,3 +1,5 @@
+//go:build android
+
 #include "trace.h"
 
 #if ENABLE_TRACE
