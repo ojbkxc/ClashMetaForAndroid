@@ -18,7 +18,7 @@ object DiagnosticJournal {
         START_REQUEST, STOP_REQUEST, SERVICE_READY, SERVICE_STOPPED, SERVICE_FAILED,
         VPN_PERMISSION_REQUIRED, NETWORK_PATH_CHANGED, DNS_CHANGED,
         ROOT_REQUEST, ROOT_APPLY, ROOT_CLEANUP,
-        UPDATE_CHECK, UPDATE_AVAILABLE, UPDATE_FAILED, UPDATE_INSTALL,
+        UPDATE_CHECK, UPDATE_CHECK_RESULT, UPDATE_FAILED, UPDATE_INSTALL,
         CRASH_DETECTED, CAPTURE_STARTED, CAPTURE_STOPPED, CAPTURE_FAILED, QUEUE_OVERFLOW
     }
     data class Entry(val time: Long, val source: Source, val level: Level, val event: Event, val detail: Int? = null) {
@@ -63,7 +63,9 @@ object DiagnosticJournal {
                 else -> 0
             }
             val entry = Entry(System.currentTimeMillis(), Source.CRASH, Level.ERROR, Event.CRASH_DETECTED, code)
-            dir.resolve("$process.crash").writeText(entry.line() + "\n", StandardCharsets.UTF_8)
+            val temporary = dir.resolve("$process.crash.tmp")
+            temporary.writeText(entry.line() + "\n", StandardCharsets.UTF_8)
+            if (!temporary.renameTo(dir.resolve("$process.crash"))) temporary.delete()
         }
     }
 
@@ -102,7 +104,9 @@ object DiagnosticJournal {
     }
     /** Cheap metadata only; read/parse records on a change. */
     fun stamp(): List<Pair<Long, Long>> = directory?.let { files(it).map { f -> f.lastModified() to f.length() } }.orEmpty()
-    fun snapshot(): List<Entry> = runCatching {
+    fun snapshot(): List<Entry> = snapshotOrNull().orEmpty()
+
+    fun snapshotOrNull(): List<Entry>? = runCatching {
         locked { dir ->
             files(dir).filter(File::isFile).flatMap { file ->
                 RandomAccessFile(file, "r").use { reader ->
@@ -126,6 +130,6 @@ object DiagnosticJournal {
                     result
                 }
             }.sortedBy { it.time }.takeLast(4096)
-        }.orEmpty()
-    }.getOrDefault(emptyList())
+        }
+    }.getOrNull()
 }

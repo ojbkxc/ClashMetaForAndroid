@@ -67,8 +67,8 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                     Triple(parsed.fileName, file.lastModified(), file.length())
                 }
                 if (stamp == nextStamp) return@withContext null
-                stamp = nextStamp
-                val appEvents = DiagnosticJournal.snapshot().map { entry ->
+                val journal = DiagnosticJournal.snapshotOrNull() ?: return@withContext null
+                val appEvents = journal.map { entry ->
                     val level = when (entry.level) {
                         DiagnosticJournal.Level.INFO -> LogMessage.Level.Info
                         DiagnosticJournal.Level.WARNING -> LogMessage.Level.Warning
@@ -80,6 +80,7 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                     runCatching { LogcatReader(this@LogcatActivity, parsed).use { it.readTail() } }.getOrDefault(emptyList())
                         .map { it.copy(message = "[CORE] ${it.message}") }
                 }
+                stamp = nextStamp
                 (appEvents + coreEvents).sortedBy { it.time.time }.takeLast(4096)
             }
             if (updated != null) {

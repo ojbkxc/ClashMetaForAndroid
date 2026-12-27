@@ -67,7 +67,7 @@ internal object UpdateChecker {
                 D.record(D.Source.UPDATE, D.Event.UPDATE_CHECK)
                 val release = checkForUpdateInternal(GITHUB_API_DIRECT) ?: checkForUpdateInternal(GITHUB_API_CDN)
                 gate = snapshot.checked(android.os.SystemClock.elapsedRealtime(), release)
-                D.record(D.Source.UPDATE, D.Event.UPDATE_AVAILABLE, detail = if (release == null) 0 else 1)
+                D.record(D.Source.UPDATE, D.Event.UPDATE_CHECK_RESULT, detail = if (release == null) 0 else 1)
                 release
             }
         }

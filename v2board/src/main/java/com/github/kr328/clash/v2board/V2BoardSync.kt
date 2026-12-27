@@ -238,12 +238,23 @@ class V2BoardSync(private val context: Context) {
                 throw cancelled
             } catch (e: Exception) {
                 val reason = safeFailure(e)
-                D.record(D.Source.SUBSCRIPTION, D.Event.SUBSCRIPTION_FAILED, D.Level.WARNING)
                 Log.w("V2BoardSync: Subscription request failed ($reason)")
                 SyncLog.add(if (reason == "panel:html") "面板 API 返回网页而非 JSON，已拒绝；需要检查面板地址或重新登录"
                     else if (reason == "panel:invalid") "面板 API 响应格式无效，已拒绝"
                     else "获取订阅失败，请检查网络或重新登录")
                 Result.failure(IllegalStateException(reason))
+            }
+        }.also { result ->
+            if (result.isFailure) {
+                val code = when (val reason = result.exceptionOrNull()?.message) {
+                    "panel:html" -> 1
+                    "panel:invalid" -> 2
+                    "Not logged in" -> 3
+                    "Account changed" -> 4
+                    "subscription:https" -> 5
+                    else -> reason?.removePrefix("subscription:http:")?.toIntOrNull()?.takeIf { it in 100..599 } ?: 0
+                }
+                D.record(D.Source.SUBSCRIPTION, D.Event.SUBSCRIPTION_FAILED, D.Level.WARNING, code)
             }
         }
     }

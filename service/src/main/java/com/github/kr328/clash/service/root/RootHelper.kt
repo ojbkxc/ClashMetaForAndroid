@@ -371,7 +371,10 @@ object RootHelper {
 
     /** Passive cleanup of exact app-owned rules; never authorize root here. */
     fun cleanupLeftoverRules(): Boolean = synchronized(mutationLock) {
-        if (!isRootAvailable()) return@synchronized false
+        if (!isRootAvailable()) {
+            D.record(D.Source.ROOT, D.Event.ROOT_CLEANUP, D.Level.WARNING, 0)
+            return@synchronized false
+        }
         val transparent = clearTransparentProxy()
         val lock = clearLockBackground()
         (transparent && lock).also { D.record(D.Source.ROOT, D.Event.ROOT_CLEANUP, if (it) D.Level.INFO else D.Level.WARNING, if (it) 1 else 0) }
