@@ -13,4 +13,17 @@
     <string name="node_coverage_unsupported">%1$d unsupported</string>
     <string name="node_coverage_unavailable">%1$d unavailable</string>
     <string name="node_coverage_unknown">%1$d unknown</string>
+
+    <string name="node_test_recent">This node was just tested. Try again in a few seconds.</string>
+    <string name="node_test_changed">The node changed. Refresh the list and try again.</string>
+    <string name="node_test_busy">A test is already running.</string>
+    <string name="route_url_health_label">Route health check (advanced)</string>
+    <string name="route_url_health_confirm">Send requests through this group to its configured test website? This updates route health, not the node RTT shown in the list.</string>
+    <string name="proxy_more_title">Proxy options</string>
+    <string name="proxy_more_nodes">Node tests</string>
+    <string name="proxy_more_list">List appearance</string>
+    <string name="proxy_more_advanced">Advanced</string>
+    <string name="proxy_more_direct_note">Tests the node itself, not a website.</string>
+    <string name="proxy_more_health_note">Checks the configured website through the proxy.</string>
+    <string name="proxy_selection_stale">That choice is no longer available. Your previous choice was kept.</string>
 </resources>
