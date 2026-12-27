@@ -2,41 +2,55 @@
 <layout xmlns:android="http://schemas.android.com/apk/res/android">
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="wrap_content"
         android:background="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
-        android:minHeight="@dimen/item_min_height"
+        android:minHeight="60dp"
         android:orientation="horizontal"
-        android:paddingVertical="@dimen/item_padding_vertical"
-        android:paddingEnd="@dimen/item_tailing_margin">
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="12dp">
 
         <View
             android:id="@+id/icon_view"
-            android:layout_width="@dimen/item_header_component_size"
-            android:layout_height="@dimen/item_header_component_size"
-            android:layout_marginHorizontal="@dimen/item_header_margin" />
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginEnd="12dp"
+            android:visibility="gone"
+            android:importantForAccessibility="no" />
 
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:orientation="vertical">
 
             <TextView
                 android:id="@+id/title_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textAppearance="@style/TextAppearance.MaterialComponents.Body1" />
+                android:textColor="?attr/colorOnSurface"
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/summary_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/item_text_margin"
+                android:layout_marginTop="3dp"
                 android:textColor="?attr/colorTextSecondary"
-                android:textSize="13sp"
-                android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
+                android:textSize="14sp"
+                android:visibility="gone" />
         </LinearLayout>
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_marginStart="8dp"
+            android:importantForAccessibility="no"
+            android:alpha="0.65"
+            android:src="@drawable/ic_home_chevron" />
     </LinearLayout>
 </layout>

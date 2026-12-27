@@ -1,23 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layout xmlns:android="http://schemas.android.com/apk/res/android">
     <LinearLayout
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
+        android:gravity="top"
         android:orientation="horizontal"
-        android:paddingVertical="@dimen/item_padding_vertical">
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="12dp">
 
         <View
-            android:layout_width="@dimen/tips_icon_size"
-            android:layout_height="@dimen/tips_icon_size"
-            android:layout_marginHorizontal="@dimen/tips_icon_margin"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_marginEnd="10dp"
+            android:importantForAccessibility="no"
             android:background="@drawable/ic_outline_info" />
 
         <TextView
             android:id="@+id/tips"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_weight="1"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="@dimen/item_tailing_margin"
-            android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
+            android:textColor="?attr/colorTextSecondary"
+            android:textSize="14sp" />
     </LinearLayout>
 </layout>

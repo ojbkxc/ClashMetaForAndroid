@@ -4,7 +4,9 @@ import android.graphics.Color
 import android.text.TextPaint
 import android.text.TextUtils
 import com.github.kr328.clash.core.model.Proxy
+import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.ProxyState
+import com.github.kr328.clash.design.model.RouteLatencyLabel
 import kotlin.math.roundToInt
 
 class ProxyViewState(
@@ -32,6 +34,7 @@ class ProxyViewState(
         get() = proxy.name == parent.now
 
     private var delay: Int = Int.MIN_VALUE
+    private val latency = RouteLatencyLabel.from(proxy.isGroup, proxy.nodeDelay, proxy.nodeDelayKind, proxy.nodeTestState)
     private var selected: Boolean = false
     private var parentNow: String = ""
     private var linkNow: String? = null
@@ -118,40 +121,27 @@ class ProxyViewState(
 
         // Only the direct endpoint measurement belongs in this badge.
         // The URL-test estimate is retained for Mihomo route health, not used as a fallback.
-        val hasDelay = proxy.nodeDelay in 1 until 0xffff && !proxy.isGroup &&
-            (proxy.nodeDelayKind == "tcp" || proxy.nodeDelayKind == "quic")
+        val hasDelay = latency == RouteLatencyLabel.Numeric
         if (delay != proxy.nodeDelay) {
             delay = proxy.nodeDelay
-            delayText = if (proxy.isGroup) "" else if (hasDelay) "${proxy.nodeDelay}ms" else "—"
-        }
-
-        if (selected) {
-            controls = config.selectedControl
-            subtitleColor = (controls and 0x00FFFFFF) or 0xCC000000.toInt()
-            delayTextColor = config.delaySelectedTextColor
-            delayBadgeBg = config.delaySelectedBg
-        } else {
-            controls = config.unselectedControl
-            subtitleColor = config.unselectedSubtitleControl
-            when {
-                !hasDelay -> {
-                    delayTextColor = config.unselectedSubtitleControl
-                    delayBadgeBg = 0
-                }
-                proxy.nodeDelay < 200 -> {
-                    delayTextColor = config.delayFastColor
-                    delayBadgeBg = config.delayFastBg
-                }
-                proxy.nodeDelay < 500 -> {
-                    delayTextColor = config.delayMediumColor
-                    delayBadgeBg = config.delayMediumBg
-                }
-                else -> {
-                    delayTextColor = config.delaySlowColor
-                    delayBadgeBg = config.delaySlowBg
-                }
+            delayText = when (latency) {
+                RouteLatencyLabel.Hidden -> ""
+                RouteLatencyLabel.Numeric -> "${proxy.nodeDelay}ms"
+                RouteLatencyLabel.Pending -> config.context.getString(R.string.route_rtt_pending)
+                RouteLatencyLabel.Failed -> config.context.getString(R.string.route_rtt_failed)
+                RouteLatencyLabel.Unsupported -> config.context.getString(R.string.route_rtt_unsupported)
+                RouteLatencyLabel.Unknown -> "—"
             }
         }
+
+        controls = if (selected) config.selectedControl else config.unselectedControl
+        subtitleColor = config.unselectedSubtitleControl
+        delayTextColor = when {
+            latency == RouteLatencyLabel.Failed -> config.delayFailureColor
+            selected && hasDelay -> config.delaySelectedTextColor
+            else -> config.unselectedSubtitleControl
+        }
+        delayBadgeBg = 0
 
         val target = if (selected) config.selectedBackground else config.unselectedBackground
         if (snap) {

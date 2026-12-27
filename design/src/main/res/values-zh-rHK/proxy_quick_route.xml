@@ -29,4 +29,9 @@
     <string name="route_mode_readback">目前生效：%1$s · 此連線階段設定：%2$s</string>
     <string name="route_social">社交服務</string>
     <string name="route_domestic">國內服務</string>
+    <string name="route_group_button">群組 · %1$s</string>
+    <string name="route_group_button_description">目前群組：%1$s。按用途選線。</string>
+    <string name="route_rtt_pending">待測</string>
+    <string name="route_rtt_failed">測量失敗</string>
+    <string name="route_rtt_unsupported">不支援直測</string>
 </resources>

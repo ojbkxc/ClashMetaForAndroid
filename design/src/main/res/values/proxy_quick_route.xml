@@ -29,4 +29,9 @@
     <string name="route_mode_readback">Active: %1$s · Session setting: %2$s</string>
     <string name="route_social">Social services</string>
     <string name="route_domestic">Domestic services</string>
+    <string name="route_group_button">Group · %1$s</string>
+    <string name="route_group_button_description">Current group: %1$s. Choose a group by purpose.</string>
+    <string name="route_rtt_pending">Not tested</string>
+    <string name="route_rtt_failed">Test failed</string>
+    <string name="route_rtt_unsupported">Unsupported</string>
 </resources>

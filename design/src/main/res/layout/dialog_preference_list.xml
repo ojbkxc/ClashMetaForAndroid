@@ -9,83 +9,94 @@
     <androidx.coordinatorlayout.widget.CoordinatorLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="?android:windowBackground"
         android:paddingStart="@{surface.insets.start}"
         android:paddingTop="@{surface.insets.top}"
         android:paddingEnd="@{surface.insets.end}"
         android:paddingBottom="@{surface.insets.bottom}">
 
-        <RelativeLayout
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:paddingBottom="@dimen/preference_fullscreen_button_padding">
+            android:orientation="vertical"
+            android:paddingBottom="12dp">
 
-            <TextView
-                android:id="@+id/title_view"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_alignTop="@id/new_view"
-                android:layout_alignBottom="@id/new_view"
-                android:layout_alignParentStart="true"
-                android:layout_marginHorizontal="@dimen/item_header_margin"
-                android:layout_toStartOf="@id/new_view"
                 android:gravity="center_vertical"
-                android:textAppearance="@style/TextAppearance.MaterialComponents.Headline6" />
+                android:orientation="horizontal"
+                android:paddingStart="20dp"
+                android:paddingTop="12dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="12dp">
 
-            <ImageView
-                android:id="@+id/new_view"
-                android:layout_width="@dimen/item_tailing_component_size"
-                android:layout_height="@dimen/item_tailing_component_size"
-                android:layout_alignParentEnd="true"
-                android:layout_margin="@dimen/item_tailing_margin"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:contentDescription="@string/_new"
-                android:focusable="true"
-                android:padding="@dimen/toolbar_image_action_padding"
-                android:src="@drawable/ic_baseline_add" />
+                <TextView
+                    android:id="@+id/title_view"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textAppearance="@style/AppTextAppearance.Title" />
+
+                <ImageView
+                    android:id="@+id/new_view"
+                    android:layout_width="@dimen/minimum_touch_target"
+                    android:layout_height="@dimen/minimum_touch_target"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:contentDescription="@string/_new"
+                    android:focusable="true"
+                    android:padding="@dimen/toolbar_icon_padding"
+                    android:src="@drawable/ic_baseline_add" />
+            </LinearLayout>
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/main_list"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:layout_above="@id/ok_view"
-                android:layout_below="@id/title_view" />
+                android:layout_height="0dp"
+                android:layout_weight="1" />
 
-            <Button
-                android:id="@+id/reset_view"
-                style="@style/Widget.MaterialComponents.Button.TextButton"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_alignParentStart="true"
-                android:layout_alignParentBottom="true"
-                android:layout_marginStart="@dimen/dialog_button_margin"
-                android:text="@string/reset" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp">
 
-            <View
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_alignParentBottom="true"
-                android:layout_toStartOf="@id/cancel_view"
-                android:layout_toEndOf="@id/reset_view" />
+                <Button
+                    android:id="@+id/reset_view"
+                    style="@style/AppButton.Text"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minWidth="0dp"
+                    android:minHeight="@dimen/minimum_touch_target"
+                    android:textAllCaps="false"
+                    android:text="@string/reset" />
 
-            <Button
-                android:id="@+id/cancel_view"
-                style="@style/Widget.MaterialComponents.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_alignParentBottom="true"
-                android:layout_toStartOf="@id/ok_view"
-                android:text="@string/cancel" />
+                <Button
+                    android:id="@+id/cancel_view"
+                    style="@style/AppButton.Text"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minWidth="0dp"
+                    android:minHeight="@dimen/minimum_touch_target"
+                    android:textAllCaps="false"
+                    android:text="@string/cancel" />
 
-            <Button
-                android:id="@+id/ok_view"
-                style="@style/Widget.MaterialComponents.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_alignParentEnd="true"
-                android:layout_alignParentBottom="true"
-                android:layout_marginEnd="@dimen/dialog_button_margin"
-                android:text="@string/ok" />
-        </RelativeLayout>
+                <Button
+                    android:id="@+id/ok_view"
+                    style="@style/AppButton.Filled"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minWidth="0dp"
+                    android:minHeight="@dimen/minimum_touch_target"
+                    android:textAllCaps="false"
+                    android:text="@string/ok" />
+            </LinearLayout>
+        </LinearLayout>
     </androidx.coordinatorlayout.widget.CoordinatorLayout>
 </layout>

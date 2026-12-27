@@ -2,6 +2,7 @@
 <resources>
     <style name="AppBottomSheetStyle" parent="Widget.Design.BottomSheet.Modal">
         <item name="android:background">@drawable/bg_bottom_sheet</item>
+        <item name="android:elevation">0dp</item>
     </style>
 
     <style name="AppFullScreenDialogLightBase" parent="Theme.MaterialComponents.Light.Dialog">
@@ -13,8 +14,20 @@
         <item name="paddingBottomSystemWindowInsets">false</item>
         <item name="paddingLeftSystemWindowInsets">false</item>
 
-        <item name="colorPrimary">@color/color_clash_light</item>
+        <item name="colorPrimary">@color/color_light_text_primary</item>
         <item name="colorOnPrimary">@android:color/white</item>
+        <item name="android:colorBackground">@color/color_light_background</item>
+        <item name="colorError">@color/color_light_status_error</item>
+        <item name="colorStatusSuccess">@color/color_light_status_success</item>
+        <item name="colorStatusWarning">@color/color_light_status_warning</item>
+        <item name="colorStatusError">@color/color_light_status_error</item>
+        <item name="colorFieldOutline">@color/color_light_field_outline</item>
+        <item name="colorControlHighlight">@color/color_light_feedback</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+        <item name="materialButtonStyle">@style/AppButton.Filled</item>
+        <item name="textInputStyle">@style/AppTextInput.Outlined</item>
+        <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
+        <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
         <item name="colorSurface">@color/color_light_surface</item>
         <item name="colorOnSurface">@color/color_light_text_primary</item>
         <item name="colorControlNormal">@color/color_light_text_primary</item>
@@ -45,8 +58,20 @@
         <item name="paddingBottomSystemWindowInsets">false</item>
         <item name="paddingLeftSystemWindowInsets">false</item>
 
-        <item name="colorPrimary">@color/color_clash_dark</item>
-        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorPrimary">@color/color_dark_text_primary</item>
+        <item name="colorOnPrimary">@color/color_light_text_primary</item>
+        <item name="android:colorBackground">@color/color_dark_background</item>
+        <item name="colorError">@color/color_dark_status_error</item>
+        <item name="colorStatusSuccess">@color/color_dark_status_success</item>
+        <item name="colorStatusWarning">@color/color_dark_status_warning</item>
+        <item name="colorStatusError">@color/color_dark_status_error</item>
+        <item name="colorFieldOutline">@color/color_dark_field_outline</item>
+        <item name="colorControlHighlight">@color/color_dark_feedback</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+        <item name="materialButtonStyle">@style/AppButton.Filled</item>
+        <item name="textInputStyle">@style/AppTextInput.Outlined</item>
+        <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
+        <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
         <item name="colorSurface">@color/color_dark_surface</item>
         <item name="colorOnSurface">@color/color_dark_text_primary</item>
         <item name="colorControlNormal">@color/color_dark_text_primary</item>
@@ -84,8 +109,20 @@
         <item name="paddingBottomSystemWindowInsets">false</item>
         <item name="paddingLeftSystemWindowInsets">false</item>
 
-        <item name="colorPrimary">@color/color_clash_light</item>
+        <item name="colorPrimary">@color/color_light_text_primary</item>
         <item name="colorOnPrimary">@android:color/white</item>
+        <item name="android:colorBackground">@color/color_light_background</item>
+        <item name="colorError">@color/color_light_status_error</item>
+        <item name="colorStatusSuccess">@color/color_light_status_success</item>
+        <item name="colorStatusWarning">@color/color_light_status_warning</item>
+        <item name="colorStatusError">@color/color_light_status_error</item>
+        <item name="colorFieldOutline">@color/color_light_field_outline</item>
+        <item name="colorControlHighlight">@color/color_light_feedback</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+        <item name="materialButtonStyle">@style/AppButton.Filled</item>
+        <item name="textInputStyle">@style/AppTextInput.Outlined</item>
+        <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
+        <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
         <item name="colorSurface">@color/color_light_surface</item>
         <item name="colorOnSurface">@color/color_light_text_primary</item>
         <item name="colorControlNormal">@color/color_light_text_primary</item>
@@ -114,8 +151,20 @@
         <item name="paddingBottomSystemWindowInsets">false</item>
         <item name="paddingLeftSystemWindowInsets">false</item>
 
-        <item name="colorPrimary">@color/color_clash_dark</item>
-        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorPrimary">@color/color_dark_text_primary</item>
+        <item name="colorOnPrimary">@color/color_light_text_primary</item>
+        <item name="android:colorBackground">@color/color_dark_background</item>
+        <item name="colorError">@color/color_dark_status_error</item>
+        <item name="colorStatusSuccess">@color/color_dark_status_success</item>
+        <item name="colorStatusWarning">@color/color_dark_status_warning</item>
+        <item name="colorStatusError">@color/color_dark_status_error</item>
+        <item name="colorFieldOutline">@color/color_dark_field_outline</item>
+        <item name="colorControlHighlight">@color/color_dark_feedback</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+        <item name="materialButtonStyle">@style/AppButton.Filled</item>
+        <item name="textInputStyle">@style/AppTextInput.Outlined</item>
+        <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
+        <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
         <item name="colorSurface">@color/color_dark_surface</item>
         <item name="colorOnSurface">@color/color_dark_text_primary</item>
         <item name="colorControlNormal">@color/color_dark_text_primary</item>
@@ -153,8 +202,20 @@
         <item name="android:ambientShadowAlpha">0.04</item>
         <item name="android:spotShadowAlpha">0.04</item>
 
-        <item name="colorPrimary">@color/color_clash_light</item>
+        <item name="colorPrimary">@color/color_light_text_primary</item>
         <item name="colorOnPrimary">@android:color/white</item>
+        <item name="android:colorBackground">@color/color_light_background</item>
+        <item name="colorError">@color/color_light_status_error</item>
+        <item name="colorStatusSuccess">@color/color_light_status_success</item>
+        <item name="colorStatusWarning">@color/color_light_status_warning</item>
+        <item name="colorStatusError">@color/color_light_status_error</item>
+        <item name="colorFieldOutline">@color/color_light_field_outline</item>
+        <item name="colorControlHighlight">@color/color_light_feedback</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+        <item name="materialButtonStyle">@style/AppButton.Filled</item>
+        <item name="textInputStyle">@style/AppTextInput.Outlined</item>
+        <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
+        <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
         <item name="colorSurface">@color/color_light_surface</item>
         <item name="colorOnSurface">@color/color_light_text_primary</item>
         <item name="colorControlNormal">@color/color_light_text_primary</item>
@@ -184,8 +245,20 @@
         <item name="android:ambientShadowAlpha">0.04</item>
         <item name="android:spotShadowAlpha">0.04</item>
 
-        <item name="colorPrimary">@color/color_clash_dark</item>
-        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorPrimary">@color/color_dark_text_primary</item>
+        <item name="colorOnPrimary">@color/color_light_text_primary</item>
+        <item name="android:colorBackground">@color/color_dark_background</item>
+        <item name="colorError">@color/color_dark_status_error</item>
+        <item name="colorStatusSuccess">@color/color_dark_status_success</item>
+        <item name="colorStatusWarning">@color/color_dark_status_warning</item>
+        <item name="colorStatusError">@color/color_dark_status_error</item>
+        <item name="colorFieldOutline">@color/color_dark_field_outline</item>
+        <item name="colorControlHighlight">@color/color_dark_feedback</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+        <item name="materialButtonStyle">@style/AppButton.Filled</item>
+        <item name="textInputStyle">@style/AppTextInput.Outlined</item>
+        <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
+        <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
         <item name="colorSurface">@color/color_dark_surface</item>
         <item name="colorOnSurface">@color/color_dark_text_primary</item>
         <item name="colorControlNormal">@color/color_dark_text_primary</item>

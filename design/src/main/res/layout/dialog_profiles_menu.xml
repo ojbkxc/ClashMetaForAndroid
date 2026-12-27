@@ -16,44 +16,94 @@
         <import type="android.view.View" />
     </data>
 
-    <LinearLayout
+    <ScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical">
-
-        <com.github.kr328.clash.design.view.LargeActionLabel
+        android:scrollbars="none">
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:onClick="@{() -> master.requestUpdate(self, profile)}"
-            android:padding="@dimen/bottom_sheet_menu_items_padding"
-            android:visibility="@{profile.imported &amp;&amp; profile.type != Type.File ? View.VISIBLE : View.GONE}"
-            app:icon="@drawable/ic_baseline_update"
-            app:text="@string/update" />
+            android:orientation="vertical"
+            android:paddingHorizontal="24dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="16dp">
 
-        <com.github.kr328.clash.design.view.LargeActionLabel
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:onClick="@{() -> master.requestEdit(self, profile)}"
-            android:padding="@dimen/bottom_sheet_menu_items_padding"
-            app:icon="@drawable/ic_baseline_edit"
-            app:text="@string/edit" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@{profile.name}"
+                android:textColor="?attr/colorOnSurface"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="12dp"
+                android:maxLines="3"
+                android:ellipsize="end" />
 
-        <com.github.kr328.clash.design.view.LargeActionLabel
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:onClick="@{() -> master.requestDuplicate(self, profile)}"
-            android:padding="@dimen/bottom_sheet_menu_items_padding"
-            android:visibility="@{profile.imported ? View.VISIBLE : View.GONE}"
-            app:icon="@drawable/ic_baseline_content_copy"
-            app:text="@string/duplicate" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingVertical="12dp"
+                android:gravity="center_vertical"
+                android:drawableStart="@drawable/ic_baseline_update"
+                android:drawablePadding="14dp"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
+                android:clickable="true"
+                android:visibility="@{profile.imported &amp;&amp; profile.type != Type.File ? View.VISIBLE : View.GONE}"
+                android:text="@string/update"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:onClick="@{() -> master.requestUpdate(self, profile)}" />
 
-        <com.github.kr328.clash.design.view.LargeActionLabel
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:onClick="@{() -> master.requestDelete(self, profile)}"
-            android:padding="@dimen/bottom_sheet_menu_items_padding"
-            android:theme="@style/ThemeOverlay.ControlColorError"
-            app:icon="@drawable/ic_outline_delete"
-            app:text="@string/delete" />
-    </LinearLayout>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingVertical="12dp"
+                android:gravity="center_vertical"
+                android:drawableStart="@drawable/ic_baseline_edit"
+                android:drawablePadding="14dp"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
+                android:clickable="true"
+                android:text="@string/edit"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:onClick="@{() -> master.requestEdit(self, profile)}" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingVertical="12dp"
+                android:gravity="center_vertical"
+                android:drawableStart="@drawable/ic_baseline_content_copy"
+                android:drawablePadding="14dp"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
+                android:clickable="true"
+                android:visibility="@{profile.imported ? View.VISIBLE : View.GONE}"
+                android:text="@string/duplicate"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:onClick="@{() -> master.requestDuplicate(self, profile)}" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingVertical="12dp"
+                android:gravity="center_vertical"
+                android:drawableStart="@drawable/ic_outline_delete"
+                android:drawablePadding="14dp"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
+                android:clickable="true"
+                android:text="@string/delete"
+                android:textSize="16sp"
+                android:textColor="@color/color_error"
+                android:onClick="@{() -> master.requestDelete(self, profile)}" />
+        </LinearLayout>
+    </ScrollView>
 </layout>

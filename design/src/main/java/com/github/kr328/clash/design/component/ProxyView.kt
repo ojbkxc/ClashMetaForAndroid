@@ -84,7 +84,7 @@ class ProxyView(
     }
 
     private fun stackBadge(inner: Float, badge: Float, cfg: ProxyViewConfig) =
-        badge > 0 && inner - badge - cfg.textMargin < cfg.textSize * 4.5f
+        badge > 0 && inner - badge - cfg.textMargin - cfg.checkSize - cfg.checkGap < cfg.textSize * 4.5f
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val state = state ?: return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -148,16 +148,6 @@ class ProxyView(
         paint.color = state.background
         canvas.drawPath(path, paint)
 
-        // Flat hairline border on unselected cards (ChatGPT aesthetic)
-        if (!state.isSelected) {
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = state.config.strokeWidth
-            paint.color = state.config.cardStrokeColor
-            val halfStroke = state.config.strokeWidth / 2f
-            rectF.set(pad + halfStroke, pad + halfStroke, width - pad - halfStroke, height - pad - halfStroke)
-            canvas.drawRoundRect(rectF, radius, radius, paint)
-        }
-
         canvas.save()
         canvas.clipPath(path)
         super.draw(canvas)
@@ -220,7 +210,8 @@ class ProxyView(
             if (!stack) reservedRight = badgeW + cfg.textMargin
         }
 
-        val maxTextWidth = (innerRight - innerLeft - reservedRight).coerceAtLeast(0f)
+        val checkSlot = if (state.isSelected) cfg.checkSize + cfg.checkGap else 0f
+        val maxTextWidth = (innerRight - innerLeft - reservedRight - checkSlot).coerceAtLeast(0f)
 
         state.ensureEllipsized(
             maxWidth = maxTextWidth,
@@ -242,11 +233,26 @@ class ProxyView(
             ellipsizedTitle,
             0,
             ellipsizedTitle.length,
-            innerLeft,
+            innerLeft + checkSlot,
             blockTop - cachedTitleAscent,
             textPaint
         )
         textPaint.isFakeBoldText = false
+
+        // Explicit check rather than asking users to infer selection from a color.
+        if (state.isSelected) {
+            val size = cfg.checkSize
+            val top = blockTop + (cachedTitleHeight - size) / 2f
+            paint.reset()
+            paint.isAntiAlias = true
+            paint.color = state.controls
+            paint.strokeWidth = cfg.checkStroke
+            paint.strokeCap = Paint.Cap.ROUND
+            canvas.drawLine(innerLeft + size * .14f, top + size * .5f,
+                innerLeft + size * .40f, top + size * .77f, paint)
+            canvas.drawLine(innerLeft + size * .40f, top + size * .77f,
+                innerLeft + size * .90f, top + size * .23f, paint)
+        }
 
         // Subtitle using cached ellipsized text
         val ellipsizedSubtitle = state.cachedEllipsizedSubtitle
@@ -256,7 +262,7 @@ class ProxyView(
             ellipsizedSubtitle,
             0,
             ellipsizedSubtitle.length,
-            innerLeft,
+            innerLeft + checkSlot,
             blockTop + cachedTitleHeight + gap - cachedSubAscent,
             textPaint
         )

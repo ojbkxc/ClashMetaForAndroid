@@ -68,6 +68,7 @@ class FilesDesign(context: Context) : Design<FilesDesign.Request>(context) {
 
         binding.mainList.recyclerList.also {
             it.applyLinearAdapter(context, adapter)
+            it.usePeripheralDividers()
             it.bindAppBarElevation(binding.activityBarLayout)
         }
     }

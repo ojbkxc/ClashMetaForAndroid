@@ -9,6 +9,10 @@
     <attr name="colorCardStroke" format="color" />
     <attr name="colorTextSecondary" format="color" />
     <attr name="colorSubtlePill" format="color" />
+    <attr name="colorFieldOutline" format="color" />
+    <attr name="colorStatusSuccess" format="color" />
+    <attr name="colorStatusWarning" format="color" />
+    <attr name="colorStatusError" format="color" />
     <attr name="colorPrimaryButtonBg" format="color" />
     <attr name="colorPrimaryButtonText" format="color" />
 

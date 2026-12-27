@@ -1,0 +1,12 @@
+<resources>
+    <string name="pg_start_live">开启实时日志</string>
+    <string name="pg_log_local_note">仅在你主动开启时记录实时日志。日志可能包含连接信息。</string>
+    <string name="pg_log_empty">暂无日志消息。</string>
+    <string name="pg_stop_live">停止记录</string>
+    <string name="pg_delete_saved">删除这条已保存的日志？</string>
+    <string name="pg_file_actions">文件操作</string>
+    <string name="pg_provider_updated">最近更新：%1$s</string>
+    <string name="pg_file_modified">修改时间：%1$s</string>
+    <string name="pg_help_docs_summary">在浏览器中查看使用文档</string>
+    <string name="pg_help_source_summary">在浏览器中查看项目源码</string>
+</resources>

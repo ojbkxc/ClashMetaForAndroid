@@ -15,4 +15,5 @@
     <string name="profile_ui_advanced_hide">Hide advanced settings</string>
     <string name="profile_ui_provider_open">App details for %1$s</string>
     <string name="profile_ui_add_short">Add</string>
+    <string name="profile_ui_empty_title">Start with a subscription</string>
 </resources>

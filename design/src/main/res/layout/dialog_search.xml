@@ -20,24 +20,34 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
+            android:paddingVertical="8dp"
             android:paddingEnd="@dimen/item_tailing_margin">
 
             <ImageView
                 android:id="@+id/close_view"
-                android:layout_width="@dimen/item_header_component_size"
-                android:layout_height="@dimen/item_header_component_size"
-                android:layout_margin="@dimen/item_header_margin"
+                android:layout_width="@dimen/minimum_touch_target"
+                android:layout_height="@dimen/minimum_touch_target"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:contentDescription="@string/close"
                 android:focusable="true"
-                android:padding="@dimen/toolbar_image_action_padding"
+                android:padding="@dimen/toolbar_icon_padding"
                 android:src="@drawable/ic_baseline_close" />
 
             <androidx.appcompat.widget.AppCompatEditText
                 android:id="@+id/keyword_view"
-                android:layout_width="match_parent"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:layout_height="wrap_content"
+                android:minHeight="@dimen/minimum_touch_target"
+                android:background="@drawable/bg_search_box"
+                android:backgroundTint="@null"
+                android:paddingHorizontal="16dp"
+                android:textAppearance="@style/TextAppearance.MaterialComponents.Body1"
+                android:textColorHint="?attr/colorTextSecondary"
+                android:inputType="text"
                 android:hint="@string/keyword"
                 android:singleLine="true" />
         </LinearLayout>

@@ -29,4 +29,9 @@
     <string name="route_mode_readback">当前生效：%1$s · 本次会话设置：%2$s</string>
     <string name="route_social">社交服务</string>
     <string name="route_domestic">国内服务</string>
+    <string name="route_group_button">分组 · %1$s</string>
+    <string name="route_group_button_description">当前分组：%1$s。按用途选线。</string>
+    <string name="route_rtt_pending">待测</string>
+    <string name="route_rtt_failed">测量失败</string>
+    <string name="route_rtt_unsupported">不支持直测</string>
 </resources>

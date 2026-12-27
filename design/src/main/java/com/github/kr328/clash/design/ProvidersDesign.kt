@@ -52,6 +52,7 @@ class ProvidersDesign(
 
         binding.mainList.recyclerList.bindAppBarElevation(binding.activityBarLayout)
         binding.mainList.recyclerList.applyLinearAdapter(context, adapter)
+        binding.mainList.recyclerList.usePeripheralDividers()
     }
 
     fun requestUpdateAll() {

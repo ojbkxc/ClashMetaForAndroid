@@ -9,13 +9,14 @@
     <androidx.coordinatorlayout.widget.CoordinatorLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="?android:windowBackground"
         android:paddingStart="@{self.surface.insets.start}"
         android:paddingEnd="@{self.surface.insets.end}">
 
         <com.github.kr328.clash.design.view.ObservableScrollView
             android:id="@+id/scroll_root"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
             android:scrollbars="none">
 
             <FrameLayout
@@ -47,8 +48,8 @@
 
                 <ImageView
                     android:id="@+id/clear_view"
-                    android:layout_width="@dimen/item_tailing_component_size"
-                    android:layout_height="@dimen/item_tailing_component_size"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
                     android:layout_gravity="end|center_vertical"
@@ -58,7 +59,7 @@
                     android:contentDescription="@string/reset"
                     android:focusable="true"
                     android:onClick="@{() -> self.requestClear()}"
-                    android:padding="@dimen/toolbar_image_action_padding"
+                    android:padding="12dp"
                     android:src="@drawable/ic_baseline_replay" />
             </RelativeLayout>
         </com.github.kr328.clash.design.view.ActivityBarLayout>

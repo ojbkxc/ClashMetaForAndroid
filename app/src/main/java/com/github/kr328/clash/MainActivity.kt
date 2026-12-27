@@ -15,6 +15,7 @@ import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
@@ -262,9 +263,9 @@ class MainActivity : BaseActivity<MainDesign>() {
         val daysLeft = kotlin.math.ceil((expireMs - nowMs).toDouble() / TimeUnit.DAYS.toMillis(1)).toInt()
         val (expiryText, expiryColor) = if (expireMs > 0L) {
             when {
-                daysLeft <= 0 -> getString(DesignR.string.home_expired) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
-                daysLeft <= 7 -> getString(DesignR.string.home_days_left, daysLeft) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_error)
-                daysLeft <= 20 -> getString(DesignR.string.home_days_left, daysLeft) to ContextCompat.getColor(this@MainActivity, DesignR.color.color_warning)
+                daysLeft <= 0 -> getString(DesignR.string.home_expired) to this@MainActivity.resolveThemedColor(DesignR.attr.colorStatusError)
+                daysLeft <= 7 -> getString(DesignR.string.home_days_left, daysLeft) to this@MainActivity.resolveThemedColor(DesignR.attr.colorStatusError)
+                daysLeft <= 20 -> getString(DesignR.string.home_days_left, daysLeft) to this@MainActivity.resolveThemedColor(DesignR.attr.colorStatusWarning)
                 else -> getString(DesignR.string.profile_expire_format, dateFormat.get()!!.format(Date(expireMs))) to null
             }
         } else {

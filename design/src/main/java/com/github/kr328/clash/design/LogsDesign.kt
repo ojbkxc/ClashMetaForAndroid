@@ -57,5 +57,6 @@ class LogsDesign(context: Context) : Design<LogsDesign.Request>(context) {
         binding.activityBarLayout.applyFrom(context)
 
         binding.recyclerList.applyLinearAdapter(context, adapter)
+        binding.recyclerList.usePeripheralDividers()
     }
 }

@@ -9,6 +9,7 @@ import com.github.kr328.clash.design.databinding.PreferenceSwitchBinding
 import com.github.kr328.clash.design.preference.ClickablePreference
 import com.github.kr328.clash.design.preference.PreferenceScreen
 import com.github.kr328.clash.design.preference.TipsPreference
+import com.github.kr328.clash.design.preference.bindSwitchAccessibility
 import com.github.kr328.clash.design.preference.clickable
 import com.github.kr328.clash.design.preference.tips
 import com.github.kr328.clash.design.util.applyFrom
@@ -87,6 +88,8 @@ class RootSettingsDesign(
     private fun PreferenceScreen.addFeature(feature: Feature, icon: Int, title: Int, summary: Int) {
         val row = PreferenceSwitchBinding.inflate(context.layoutInflater, root, false)
         row.iconView.background = context.getDrawableCompat(icon)
+        row.iconView.visibility = View.VISIBLE
+        row.bindSwitchAccessibility()
         row.titleView.setText(title)
         row.summaryView.setText(summary)
         row.root.setOnClickListener {

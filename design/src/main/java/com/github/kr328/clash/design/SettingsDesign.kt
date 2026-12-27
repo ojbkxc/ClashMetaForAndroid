@@ -2,6 +2,7 @@ package com.github.kr328.clash.design
 
 import android.content.Context
 import android.view.View
+import androidx.core.view.ViewCompat
 import com.github.kr328.clash.design.databinding.DesignSettingsBinding
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.bindAppBarElevation
@@ -37,6 +38,9 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
         binding.activityBarLayout.applyFrom(context)
 
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
+        listOf(binding.generalHeading, binding.networkHeading, binding.maintenanceHeading).forEach {
+            ViewCompat.setAccessibilityHeading(it, true)
+        }
         applyAdvancedVisibility()
     }
 

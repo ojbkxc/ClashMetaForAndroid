@@ -9,56 +9,58 @@
             type="boolean" />
     </data>
 
-    <RelativeLayout
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true"
-        android:minHeight="@dimen/item_min_height"
-        android:paddingEnd="@dimen/item_tailing_margin">
+        android:gravity="center_vertical"
+        android:minHeight="60dp"
+        android:orientation="horizontal"
+        android:paddingStart="20dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="10dp">
 
         <View
             android:id="@+id/icon_view"
-            android:layout_width="@dimen/item_header_component_size"
-            android:layout_height="@dimen/item_header_component_size"
-            android:layout_centerVertical="true"
-            android:layout_marginHorizontal="@dimen/item_header_margin"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginEnd="12dp"
             android:background="@{app.icon}"
-            android:clickable="false"
-            android:focusable="false" />
+            android:importantForAccessibility="no" />
 
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_centerVertical="true"
-            android:layout_toStartOf="@id/switch_view"
-            android:layout_toEndOf="@id/icon_view"
+            android:layout_weight="1"
             android:orientation="vertical">
 
             <TextView
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@{app.label}"
-                android:textAppearance="@style/TextAppearance.MaterialComponents.Body1" />
+                android:textColor="?attr/colorOnSurface"
+                android:textSize="16sp" />
 
             <TextView
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/item_text_margin"
+                android:layout_marginTop="3dp"
                 android:text="@{app.packageName}"
-                android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
+                android:textColor="?attr/colorTextSecondary"
+                android:textSize="14sp" />
         </LinearLayout>
 
         <com.google.android.material.checkbox.MaterialCheckBox
             android:id="@+id/switch_view"
-            android:layout_width="@dimen/item_tailing_component_size"
-            android:layout_height="@dimen/item_tailing_component_size"
-            android:layout_alignParentEnd="true"
-            android:layout_centerVertical="true"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
             android:checked="@{selected}"
             android:clickable="false"
             android:focusable="false"
-            android:gravity="center_horizontal|end" />
-    </RelativeLayout>
+            android:importantForAccessibility="no" />
+    </LinearLayout>
 </layout>

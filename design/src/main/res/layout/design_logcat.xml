@@ -25,6 +25,18 @@
             android:paddingTop="@{(float) self.surface.insets.top + @dimen/toolbar_height}"
             android:paddingBottom="@{self.surface.insets.bottom}" />
 
+        <TextView
+            android:id="@+id/empty_log"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:paddingHorizontal="24dp"
+            android:text="@string/pg_log_empty"
+            android:textColor="?attr/colorTextSecondary"
+            android:textSize="16sp"
+            android:visibility="gone" />
+
         <com.github.kr328.clash.design.view.ActivityBarLayout
             android:id="@+id/activity_bar_layout"
             android:layout_width="match_parent"
@@ -51,48 +63,31 @@
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true">
 
-                    <LinearLayout
+                    <ImageButton
+                        android:id="@+id/log_more"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:layout_gravity="end|center_vertical"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/more"
+                        android:padding="12dp"
+                        android:src="@drawable/ic_baseline_more_vert"
+                        android:visibility="@{streaming ? View.GONE : View.VISIBLE}" />
+
+                    <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:visibility="@{streaming ? View.GONE : View.VISIBLE}">
-
-                        <ImageView
-                            android:layout_width="@dimen/item_tailing_component_size"
-                            android:layout_height="@dimen/item_tailing_component_size"
-                            android:layout_marginStart="@dimen/item_tailing_margin"
-                            android:background="?selectableItemBackgroundBorderless"
-                            android:clickable="true"
-                            android:contentDescription="@string/delete"
-                            android:focusable="true"
-                            android:onClick="@{() -> self.requests.offer(Request.Delete)}"
-                            android:padding="@dimen/toolbar_image_action_padding"
-                            android:src="@drawable/ic_baseline_delete" />
-
-                        <ImageView
-                            android:layout_width="@dimen/item_tailing_component_size"
-                            android:layout_height="@dimen/item_tailing_component_size"
-                            android:layout_marginStart="@dimen/item_tailing_margin"
-                            android:background="?selectableItemBackgroundBorderless"
-                            android:clickable="true"
-                            android:contentDescription="@string/export"
-                            android:focusable="true"
-                            android:onClick="@{() -> self.requests.offer(Request.Export)}"
-                            android:padding="@dimen/toolbar_image_action_padding"
-                            android:src="@drawable/ic_baseline_publish" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:layout_width="@dimen/item_tailing_component_size"
-                        android:layout_height="@dimen/item_tailing_component_size"
-                        android:layout_gravity="end"
-                        android:layout_marginStart="@dimen/item_tailing_margin"
-                        android:background="?selectableItemBackgroundBorderless"
+                        android:layout_gravity="end|center_vertical"
+                        android:background="?attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
-                        android:contentDescription="@string/close"
                         android:focusable="true"
+                        android:minHeight="48dp"
+                        android:gravity="center"
+                        android:paddingHorizontal="12dp"
+                        android:text="@string/pg_stop_live"
+                        android:textColor="?attr/colorOnSurface"
+                        android:textStyle="bold"
                         android:onClick="@{() -> self.requests.offer(Request.Close)}"
-                        android:padding="@dimen/toolbar_image_action_padding"
-                        android:src="@drawable/ic_baseline_stop"
                         android:visibility="@{streaming ? View.VISIBLE : View.GONE}" />
                 </FrameLayout>
 

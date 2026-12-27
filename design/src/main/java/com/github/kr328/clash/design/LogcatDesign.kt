@@ -37,12 +37,18 @@ class LogcatDesign(
 
     suspend fun patchMessages(messages: List<LogMessage>, removed: Int, appended: Int) {
         withContext(Dispatchers.Main) {
+            val oldSize = adapter.messages.size
             adapter.messages = messages
+            binding.emptyLog.visibility = if (messages.isEmpty()) View.VISIBLE else View.GONE
 
-            adapter.notifyItemRangeInserted(adapter.messages.size, appended)
-            adapter.notifyItemRangeRemoved(0, removed)
+            if (removed in 0..oldSize && appended >= 0 && oldSize - removed + appended == messages.size) {
+                if (removed > 0) adapter.notifyItemRangeRemoved(0, removed)
+                if (appended > 0) adapter.notifyItemRangeInserted(oldSize - removed, appended)
+            } else {
+                adapter.notifyDataSetChanged()
+            }
 
-            if (streaming && binding.recyclerList.isTop) {
+            if (streaming && messages.isNotEmpty() && binding.recyclerList.isTop) {
                 binding.recyclerList.scrollToPosition(messages.size - 1)
             }
         }
@@ -54,6 +60,22 @@ class LogcatDesign(
     init {
         binding.self = this
         binding.streaming = streaming
+        binding.logMore.setOnClickListener { anchor ->
+            androidx.appcompat.widget.PopupMenu(context, anchor).apply {
+                menu.add(R.string.export).setOnMenuItemClickListener {
+                    requests.trySend(Request.Export)
+                    true
+                }
+                menu.add(R.string.delete).setOnMenuItemClickListener {
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                        .setMessage(R.string.pg_delete_saved)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.delete) { _, _ -> requests.trySend(Request.Delete) }
+                        .show()
+                    true
+                }
+            }.show()
+        }
 
         binding.activityBarLayout.applyFrom(context)
 
@@ -66,5 +88,7 @@ class LogcatDesign(
             }
         }
         binding.recyclerList.adapter = adapter
+        binding.recyclerList.usePeripheralDividers()
+        binding.emptyLog.visibility = View.VISIBLE
     }
 }

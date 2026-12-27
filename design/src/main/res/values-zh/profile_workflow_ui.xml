@@ -15,4 +15,5 @@
     <string name="profile_ui_advanced_hide">收起高级设置</string>
     <string name="profile_ui_provider_open">查看 %1$s 应用信息</string>
     <string name="profile_ui_add_short">添加</string>
+    <string name="profile_ui_empty_title">添加第一个订阅</string>
 </resources>

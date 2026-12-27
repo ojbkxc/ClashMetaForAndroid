@@ -52,6 +52,9 @@ class ProxyAdapter(
                     context.getString(R.string.node_tcp_latency_ms, current.proxy.nodeDelay)
                 current.proxy.nodeDelay in 1 until 0xffff && current.proxy.nodeDelayKind == "quic" ->
                     context.getString(R.string.node_quic_latency_ms, current.proxy.nodeDelay)
+                current.proxy.nodeTestState == "failed" -> context.getString(R.string.route_rtt_failed)
+                current.proxy.nodeTestState == "pending" -> context.getString(R.string.route_rtt_pending)
+                current.proxy.nodeTestState == "unsupported" -> context.getString(R.string.route_rtt_unsupported)
                 else -> context.getString(R.string.node_latency_unknown)
             }
             contentDescription = listOf(current.title, current.subtitle, directLatency)

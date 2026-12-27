@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.R as DesignR
 
 object CustomSubscriptionDialog {
@@ -65,6 +66,8 @@ object CustomSubscriptionDialog {
         ).apply {
             val radius = 16f * density
             setBoxCornerRadii(radius, radius, radius, radius)
+            boxBackgroundColor = activity.resolveThemedColor(DesignR.attr.colorSubtlePill)
+            boxStrokeColor = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
             hint = activity.getString(DesignR.string.profile_ui_import_hint)
             isErrorEnabled = true
             addView(urlInput)
@@ -81,6 +84,8 @@ object CustomSubscriptionDialog {
         ).apply {
             val radius = 16f * density
             setBoxCornerRadii(radius, radius, radius, radius)
+            boxBackgroundColor = activity.resolveThemedColor(DesignR.attr.colorSubtlePill)
+            boxStrokeColor = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
             hint = activity.getString(DesignR.string.custom_subscription_name_hint)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -140,50 +145,57 @@ object CustomSubscriptionDialog {
                 setText(if (open) DesignR.string.profile_ui_hide_options else DesignR.string.profile_ui_options)
             }
         }
+        val importButton = activity.layoutInflater.inflate(DesignR.layout.profile_ui_import_button, null) as MaterialButton
+        val alternate = textButton().apply { setText(DesignR.string.custom_subscription_more) }
+        val cancel = textButton().apply { setText(DesignR.string.btn_cancel) }
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padH, padTop, padH, 0)
+            setPadding(padH, padTop, padH, padTop)
             addView(urlLayout)
             addView(paste)
             addView(more)
             addView(extra)
+            addView(importButton, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = gap })
+            addView(alternate)
+            addView(cancel)
         }
 
         val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(DesignR.string.custom_subscription_title)
             .setView(android.widget.ScrollView(activity).apply { addView(container) })
-            .setPositiveButton(DesignR.string.custom_subscription_import, null)
-            .setNegativeButton(DesignR.string.btn_cancel, null)
-            .setNeutralButton(DesignR.string.custom_subscription_more) { _, _ ->
-                activity.startActivity(NewProfileActivity::class.intent)
-            }
             .create()
 
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val rawUrl = urlInput.text?.toString()?.trim().orEmpty()
-                if (!isValidSubscriptionUrl(rawUrl)) {
-                    urlInput.requestFocus()
-                    urlLayout.error = activity.getString(if (rawUrl.startsWith("http://", true))
-                        com.github.kr328.clash.service.R.string.subscription_issue_https else DesignR.string.profile_ui_invalid_link)
-                    return@setOnClickListener
-                }
-                urlLayout.error = null
-                val rawName = nameInput.text?.toString()?.trim().orEmpty()
-                val finalName = rawName.ifBlank { deriveNameFromUrl(activity, rawUrl) }
-                val intervalMs = INTERVAL_OPTIONS[selectedIntervalIndex].second
-                dialog.dismiss()
+        alternate.setOnClickListener {
+            dialog.dismiss()
+            activity.startActivity(NewProfileActivity::class.intent)
+        }
+        cancel.setOnClickListener { dialog.dismiss() }
 
-                importCustomSubscription(
-                    activity = activity,
-                    name = finalName,
-                    url = rawUrl,
-                    intervalMs = intervalMs,
-                    onImported = onImported,
-                    onDuplicateSwitched = onDuplicateSwitched,
-                    onError = onError,
-                )
+        importButton.setOnClickListener {
+            val rawUrl = urlInput.text?.toString()?.trim().orEmpty()
+            if (!isValidSubscriptionUrl(rawUrl)) {
+                urlInput.requestFocus()
+                urlLayout.error = activity.getString(if (rawUrl.startsWith("http://", true))
+                    com.github.kr328.clash.service.R.string.subscription_issue_https else DesignR.string.profile_ui_invalid_link)
+                return@setOnClickListener
             }
+            urlLayout.error = null
+            val rawName = nameInput.text?.toString()?.trim().orEmpty()
+            val finalName = rawName.ifBlank { deriveNameFromUrl(activity, rawUrl) }
+            val intervalMs = INTERVAL_OPTIONS[selectedIntervalIndex].second
+            dialog.dismiss()
+
+            importCustomSubscription(
+                activity = activity,
+                name = finalName,
+                url = rawUrl,
+                intervalMs = intervalMs,
+                onImported = onImported,
+                onDuplicateSwitched = onDuplicateSwitched,
+                onError = onError,
+            )
         }
 
         dialog.show()

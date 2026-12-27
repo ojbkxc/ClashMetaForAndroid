@@ -1,18 +1,34 @@
 package com.github.kr328.clash.design.adapter
 
 import android.content.Context
+import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.github.kr328.clash.design.databinding.AdapterAppBinding
 import com.github.kr328.clash.design.model.AppInfo
 import com.github.kr328.clash.design.util.layoutInflater
-import com.github.kr328.clash.design.util.root
 
 class AppAdapter(
     private val context: Context,
     private val selected: MutableSet<String>,
 ) : RecyclerView.Adapter<AppAdapter.Holder>() {
-    class Holder(val binding: AdapterAppBinding) : RecyclerView.ViewHolder(binding.root)
+    class Holder(val binding: AdapterAppBinding) : RecyclerView.ViewHolder(binding.root) {
+        init {
+            ViewCompat.setAccessibilityDelegate(binding.root, object : AccessibilityDelegateCompat() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = CheckBox::class.java.name
+                    info.isCheckable = true
+                    info.isChecked = binding.selected
+                    binding.app?.let { info.text = "${it.label}\n${it.packageName}" }
+                }
+            })
+        }
+    }
 
     var apps: List<AppInfo> = emptyList()
 
@@ -23,7 +39,7 @@ class AppAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         return Holder(
             AdapterAppBinding
-                .inflate(context.layoutInflater, context.root, false)
+                .inflate(context.layoutInflater, parent, false)
         )
     }
 

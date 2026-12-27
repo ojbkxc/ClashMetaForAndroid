@@ -10,10 +10,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
-        android:layout_marginVertical="5dp"
-        android:minHeight="60dp"
-        android:background="@drawable/profile_ui_card"
-        android:foreground="?attr/selectableItemBackground"
+        android:layout_marginVertical="0dp"
+        android:minHeight="72dp"
+        android:background="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
@@ -37,7 +36,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@{provider.name}"
-                android:textAppearance="@style/TextAppearance.MaterialComponents.Body1" />
+                android:textSize="17sp"
+                android:textColor="?attr/colorOnSurface" />
 
             <TextView
                 android:layout_width="wrap_content"
@@ -45,7 +45,7 @@
                 android:layout_marginTop="@dimen/item_text_margin"
                 android:textColor="?attr/colorTextSecondary"
                 android:text="@{provider.summary}"
-                android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
+                android:textSize="14sp" />
         </LinearLayout>
         <ImageButton
             android:id="@+id/details"

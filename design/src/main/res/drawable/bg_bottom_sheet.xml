@@ -2,10 +2,10 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="?attr/colorSurface" />
+            <solid android:color="?android:attr/colorBackground" />
             <corners
-                android:topLeftRadius="16dp"
-                android:topRightRadius="16dp" />
+                android:topLeftRadius="@dimen/dialog_corner_radius"
+                android:topRightRadius="@dimen/dialog_corner_radius" />
         </shape>
     </item>
     <item
@@ -15,7 +15,7 @@
             <size
                 android:width="40dp"
                 android:height="@dimen/bottom_sheet_header_height" />
-            <solid android:color="?attr/colorControlHighlight" />
+            <solid android:color="?attr/colorFieldOutline" />
             <corners android:radius="5dp" />
         </shape>
     </item>

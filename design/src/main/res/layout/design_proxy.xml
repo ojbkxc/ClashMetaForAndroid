@@ -35,7 +35,7 @@
                     <RelativeLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:paddingEnd="@dimen/item_tailing_margin">
+                        android:paddingEnd="8dp">
 
                         <include
                             layout="@layout/common_activity_bar"
@@ -109,12 +109,13 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginHorizontal="12dp"
-                    android:background="@drawable/bg_search_box"
+                    android:background="@drawable/bg_proxy_soft_pill"
                     android:orientation="horizontal"
                     android:padding="3dp">
                     <Button
                         android:id="@+id/route_mode_rule"
                         style="?attr/borderlessButtonStyle"
+                        android:stateListAnimator="@null"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -127,6 +128,7 @@
                     <Button
                         android:id="@+id/route_mode_global"
                         style="?attr/borderlessButtonStyle"
+                        android:stateListAnimator="@null"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -139,6 +141,7 @@
                     <Button
                         android:id="@+id/route_mode_other"
                         style="?attr/borderlessButtonStyle"
+                        android:stateListAnimator="@null"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -165,10 +168,10 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:minHeight="48dp"
-                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginHorizontal="12dp"
                     android:layout_marginTop="4dp"
                     android:layout_marginBottom="4dp"
-                    android:background="@drawable/bg_search_box"
+                    android:background="@drawable/bg_proxy_soft_row"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingHorizontal="12dp"
@@ -218,18 +221,25 @@
 
                     <TextView
                         android:id="@+id/choose_route_purpose"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:minHeight="48dp"
-                        android:maxWidth="136dp"
-                        android:paddingHorizontal="12dp"
-                        android:gravity="center"
-                        android:background="?attr/selectableItemBackground"
+                        android:layout_marginHorizontal="12dp"
+                        android:layout_marginVertical="4dp"
+                        android:paddingHorizontal="16dp"
+                        android:paddingVertical="8dp"
+                        android:gravity="center_vertical"
+                        android:background="@drawable/bg_proxy_soft_pill"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:drawableEnd="@drawable/ic_proxy_group_down"
+                        android:drawableTint="?attr/colorOnSurface"
+                        android:ellipsize="end"
+                        android:maxLines="2"
                         android:clickable="true"
                         android:focusable="true"
                         android:text="@string/route_choose_by_purpose"
                         android:textColor="?attr/colorOnSurface"
-                        android:textSize="14sp"
+                        android:textSize="16sp"
                         android:textStyle="bold" />
 
                     <com.google.android.material.tabs.TabLayout
@@ -252,7 +262,6 @@
                     android:layout_height="wrap_content"
                     android:layout_marginHorizontal="12dp"
                     android:layout_marginTop="4dp"
-                    android:background="@drawable/bg_search_box"
                     android:foreground="?attr/selectableItemBackground"
                     android:clickable="true"
                     android:drawableEnd="@drawable/ic_proxy_disclosure"
@@ -302,8 +311,8 @@
                 <View
                     android:id="@+id/elevation_view"
                     android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="?attr/colorCardStroke" />
+                    android:layout_height="4dp"
+                    android:background="@android:color/transparent" />
             </LinearLayout>
 
             <!-- Content area sits cleanly below the header -->

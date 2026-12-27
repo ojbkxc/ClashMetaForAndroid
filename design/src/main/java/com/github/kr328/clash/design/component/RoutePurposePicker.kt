@@ -6,7 +6,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.content.res.ColorStateList
+import androidx.core.widget.TextViewCompat
+import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
 import androidx.core.view.ViewCompat
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.RoutePurpose
@@ -15,7 +19,7 @@ import kotlin.math.roundToInt
 
 /** Group navigation only: no edits to rules, filters, the tunnel or a group's selection. */
 internal fun showRoutePurposePicker(
-    context: Context, groups: List<String>, selectable: Set<String>, openGroup: (Int) -> Unit,
+    context: Context, groups: List<String>, selectable: Set<String>, currentGroup: Int, openGroup: (Int) -> Unit,
 ) {
     data class Row(val label: String, val groupIndex: Int? = null, val heading: Boolean = false)
     val sections = groups.indices.groupBy { RoutePurpose.of(groups[it], groups[it] in selectable) }
@@ -42,7 +46,7 @@ internal fun showRoutePurposePicker(
     val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     val secondary = context.resolveThemedColor(R.attr.colorTextSecondary)
     fun dp(n: Int) = (n * density).roundToInt()
-    val adapter = object : BaseAdapter() {
+    val rowAdapter = object : BaseAdapter() {
         override fun getCount() = rows.size
         override fun getItem(position: Int) = rows[position]
         override fun getItemId(position: Int) = position.toLong()
@@ -56,15 +60,46 @@ internal fun showRoutePurposePicker(
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 minimumHeight = dp(if (row.groupIndex == null) 32 else 48)
                 setPaddingRelative(dp(if (row.groupIndex == null) 20 else 28), dp(6), dp(20), dp(6))
-                setTextColor(if (row.heading || row.groupIndex != null) primary else secondary)
+                val active = row.groupIndex == currentGroup
+                isSelected = active
+                setBackgroundResource(if (active) R.drawable.bg_proxy_soft_pill else android.R.color.transparent)
+                setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, if (active) R.drawable.ic_proxy_chosen else 0, 0)
+                TextViewCompat.setCompoundDrawableTintList(this, ColorStateList.valueOf(primary))
+                compoundDrawablePadding = dp(10)
+                setTextColor(if (row.groupIndex != null) primary else secondary)
                 textSize = if (row.groupIndex != null) 16f else 14f
-                setTypeface(Typeface.DEFAULT, if (row.heading) Typeface.BOLD else Typeface.NORMAL)
+                setTypeface(Typeface.DEFAULT, if (row.heading || active) Typeface.BOLD else Typeface.NORMAL)
                 ViewCompat.setAccessibilityHeading(this, row.heading)
             }
         }
     }
-    AlertDialog.Builder(context)
-        .setTitle(R.string.route_choose_by_purpose)
-        .setAdapter(adapter) { _, position -> rows[position].groupIndex?.let(openGroup) }
-        .setNegativeButton(android.R.string.cancel, null).show()
+    val dialog = AppBottomSheetDialog(context)
+    val body = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPaddingRelative(dp(16), dp(4), dp(16), dp(12))
+        addView(TextView(context).apply {
+            setText(R.string.route_choose_by_purpose)
+            textSize = 22f
+            setTextColor(primary)
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setPaddingRelative(dp(4), dp(8), dp(4), dp(8))
+            ViewCompat.setAccessibilityHeading(this, true)
+        })
+        addView(ListView(context).apply {
+            this.adapter = rowAdapter
+            divider = null
+            clipToPadding = false
+            setOnItemClickListener { _, _, position, _ ->
+                rows[position].groupIndex?.let {
+                    dialog.dismiss()
+                    openGroup(it)
+                }
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (context.resources.displayMetrics.heightPixels * .57f).roundToInt()
+        ))
+    }
+    dialog.setContentView(body)
+    dialog.show()
 }

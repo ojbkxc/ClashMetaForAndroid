@@ -11,13 +11,13 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.viewpager2.widget.ViewPager2
 import com.github.kr328.clash.core.model.Proxy
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.adapter.ProxyAdapter
 import com.github.kr328.clash.design.adapter.ProxyPageAdapter
 import com.github.kr328.clash.design.component.ProxyMenu
+import com.github.kr328.clash.design.component.showProxyChoiceSheet
 import com.github.kr328.clash.design.component.showRoutePurposePicker
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.databinding.DesignProxyBinding
@@ -201,12 +201,10 @@ class ProxyDesign(
         binding.routeModeOther.setOnClickListener {
             // Script is recognized on readback, not offered as a new unsupported override.
             val modes = listOf(null, TunnelState.Mode.Direct)
-            val labels = arrayOf(context.getString(R.string.route_follow_profile), context.getString(R.string.direct_mode))
-            AlertDialog.Builder(context).setTitle(R.string.mode)
-                .setSingleChoiceItems(labels, modes.indexOf(overrideMode)) { dialog, index ->
-                    dialog.dismiss()
-                    requestMode(modes[index])
-                }.setNegativeButton(android.R.string.cancel, null).show()
+            val labels = listOf(context.getString(R.string.route_follow_profile), context.getString(R.string.direct_mode))
+            showProxyChoiceSheet(context, R.string.mode, labels, modes.indexOf(overrideMode)) { index ->
+                requestMode(modes[index])
+            }
         }
         binding.chooseRoutePurpose.setOnClickListener {
             if (effectiveMode == TunnelState.Mode.Rule) requests.trySend(Request.ChoosePurpose)
@@ -304,6 +302,7 @@ class ProxyDesign(
                 registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                     override fun onPageSelected(position: Int) {
                         if (effectiveMode != TunnelState.Mode.Global) uiStore.proxyLastGroup = groupNames[position]
+                        renderGroupButton()
                         renderCoverage()
                         requests.trySend(Request.Reload(position))
                         updateListHint(position)
@@ -472,9 +471,15 @@ class ProxyDesign(
         if (action != null) binding.filterResetButton.setText(action)
     }
 
+    private fun renderGroupButton() {
+        val group = groupNames.getOrNull(visibleGroup) ?: return
+        binding.chooseRoutePurpose.text = context.getString(R.string.route_group_button, group)
+        binding.chooseRoutePurpose.contentDescription = context.getString(R.string.route_group_button_description, group)
+    }
+
     fun showPurposes(selectable: Set<String>) {
         if (effectiveMode != TunnelState.Mode.Rule) return
-        showRoutePurposePicker(context, groupNames, selectable) { index ->
+        showRoutePurposePicker(context, groupNames, selectable, visibleGroup) { index ->
             if (effectiveMode == TunnelState.Mode.Rule) binding.pagesView.setCurrentItem(index, false)
         }
     }
@@ -501,7 +506,7 @@ class ProxyDesign(
         fun style(button: android.widget.Button, selected: Boolean) {
             button.isSelected = selected
             androidx.core.view.ViewCompat.setBackgroundTintList(button, null)
-            button.setBackgroundResource(if (selected) R.drawable.bg_chip_selected else android.R.color.transparent)
+            button.setBackgroundResource(if (selected) R.drawable.bg_proxy_active_pill else android.R.color.transparent)
             button.setTextColor(if (selected) chipSelectedTextColor else chipUnselectedTextColor)
         }
         style(binding.routeModeRule, rule)
@@ -530,7 +535,9 @@ class ProxyDesign(
             context.getString(R.string.route_mode_readback, label(effectiveMode), label(preferred)) else note
         binding.chooseRoutePurpose.visibility = if (rule && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
         // GLOBAL is returned explicitly by the core. Never silently edit a lookalike/fallback group.
-        binding.tabLayoutView.visibility = if (!global && effectiveMode != TunnelState.Mode.Direct && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
+        // Rule mode uses one descriptive chooser, not a horizontal strip of half-visible groups.
+        binding.tabLayoutView.visibility = if (effectiveMode == TunnelState.Mode.Script && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
+        renderGroupButton()
         binding.pagesView.isUserInputEnabled = !global
         val canBrowse = scope.initialPage(groupNames, uiStore.proxyLastGroup) >= 0
         binding.pagesView.visibility = if (canBrowse) View.VISIBLE else View.GONE

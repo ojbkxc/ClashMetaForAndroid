@@ -55,8 +55,6 @@ class ProxyMenu(
             heading(title)
             return LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundResource(R.drawable.bg_b)
-                clipToOutline = true
                 body.addView(this)
             }
         }
@@ -66,7 +64,7 @@ class ProxyMenu(
             val r = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPaddingRelative(dp(14), dp(8), dp(14), dp(8))
+                setPaddingRelative(dp(8), dp(8), dp(6), dp(8))
                 minimumHeight = dp(52)
                 val ripple = TypedValue()
                 if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true))
@@ -100,12 +98,9 @@ class ProxyMenu(
         }
         fun choice(parent: LinearLayout, icon: Int, title: Int, options: List<Int>, index: Int, apply: (Int) -> Unit) {
             row(parent, icon, title, options.getOrNull(index)?.let(context::getString)) {
-                AlertDialog.Builder(context).setTitle(title)
-                    .setSingleChoiceItems(options.map { context.getString(it) }.toTypedArray(), index) { picker, i ->
-                        picker.dismiss()
-                        if (i != index) apply(i)
-                    }
-                    .setNegativeButton(android.R.string.cancel, null).show()
+                showProxyChoiceSheet(context, title, options.map(context::getString), index) { i ->
+                    if (i != index) apply(i)
+                }
             }
         }
         heading(R.string.proxy_more_title, main = true)

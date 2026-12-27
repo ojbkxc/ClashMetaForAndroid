@@ -50,9 +50,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private val colorPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorPrimary)
     private val colorTextPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val colorTextSecondary = context.resolveThemedColor(R.attr.colorTextSecondary)
-    private val colorSuccess = context.getColorCompat(R.color.color_success)
-    private val colorWarning = context.getColorCompat(R.color.color_warning)
-    private val colorError = context.getColorCompat(R.color.color_error)
+    private val colorSuccess = context.resolveThemedColor(R.attr.colorStatusSuccess)
+    private val colorWarning = context.resolveThemedColor(R.attr.colorStatusWarning)
+    private val colorError = context.resolveThemedColor(R.attr.colorStatusError)
 
     override val root: View
         get() = binding.root
@@ -178,15 +178,17 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             HomeConnectionState.SignIn -> R.drawable.ic_baseline_person
             HomeConnectionState.GetRoutes, HomeConnectionState.Syncing,
             HomeConnectionState.Loading -> R.drawable.ic_baseline_sync
-            HomeConnectionState.Connected, HomeConnectionState.Disconnecting -> R.drawable.ic_outline_flash
-            else -> R.drawable.ic_baseline_play_arrow
+            HomeConnectionState.Ready, HomeConnectionState.Connecting,
+            HomeConnectionState.Connected, HomeConnectionState.Disconnecting -> R.drawable.ic_home_power
         }
 
         val expiry = profile?.expiry?.takeIf { running && it.isNotBlank() }
 
         with(binding) {
             statusIcon.setImageResource(icon)
-            statusIcon.imageTintList = ColorStateList.valueOf(if (running) colorSuccess else colorTextPrimary)
+            statusIcon.imageTintList = ColorStateList.valueOf(
+                if (state == HomeConnectionState.Connected) colorSuccess else colorTextPrimary
+            )
             statusTitle.setText(title)
             statusSubtitle.text = subtitle
             statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
@@ -252,7 +254,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 val indicatorColor = when {
                     flowProgress >= 850 -> colorError
                     flowProgress >= 600 -> colorWarning
-                    else -> colorSuccess
+                    else -> colorTextPrimary
                 }
                 binding.profileFlowProgressBar.setIndicatorColor(indicatorColor)
             }
@@ -271,10 +273,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     fun request(request: Request) {
         requests.trySend(request)
-    }
-
-    private fun Context.getColorCompat(resId: Int): Int {
-        return androidx.core.content.ContextCompat.getColor(this, resId)
     }
 
     init {
