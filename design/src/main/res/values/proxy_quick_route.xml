@@ -14,8 +14,9 @@
     <string name="route_group_view_only">%1$s (automatic, view only)</string>
     <string name="route_mode_rule_label">Rule</string>
     <string name="route_mode_global_label">Global</string>
-    <string name="route_mode_other_label">Other</string>
-    <string name="route_follow_profile">Follow profile</string>
+    <string name="route_follow_profile">Restore default mode</string>
+    <string name="route_restore_default_note">Clear the manual mode and use the profile default, which may be direct.</string>
+    <string name="route_default_mode_active">Already following the profile default.</string>
     <string name="route_script">Script</string>
     <string name="route_mode_rule_note">Recommended · Rules decide which route each service uses.</string>
     <string name="route_mode_global_note">One global route for proxied traffic. Purpose-based routing is off.</string>

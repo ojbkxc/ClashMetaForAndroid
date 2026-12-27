@@ -14,8 +14,9 @@
     <string name="route_group_view_only">%1$s（自動群組，僅供查看）</string>
     <string name="route_mode_rule_label">規則</string>
     <string name="route_mode_global_label">全域</string>
-    <string name="route_mode_other_label">其他</string>
-    <string name="route_follow_profile">跟隨設定</string>
+    <string name="route_follow_profile">恢復預設模式</string>
+    <string name="route_restore_default_note">清除手動選擇，使用設定的預設模式，可能為直連。</string>
+    <string name="route_default_mode_active">已使用設定的預設模式</string>
     <string name="route_script">腳本</string>
     <string name="route_mode_rule_note">推薦 · 不同服務依設定規則分流。</string>
     <string name="route_mode_global_note">代理流量統一使用全域群組，不按用途分流。</string>

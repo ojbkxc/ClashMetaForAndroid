@@ -23,7 +23,6 @@ import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.adapter.ProxyAdapter
 import com.github.kr328.clash.design.adapter.ProxyPageAdapter
 import com.github.kr328.clash.design.component.ProxyMenu
-import com.github.kr328.clash.design.component.showProxyChoiceSheet
 import com.github.kr328.clash.design.component.showRoutePurposePicker
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
@@ -130,6 +129,8 @@ class ProxyDesign(
             testNodes = { requestQuickTest() },
             canTest = { canActOnGroup(visibleGroup) && adapter.states.none { it.urlTesting } },
             checkRouteHealth = { startManualTest(Request.ManualTest.RouteHealth(visibleGroup, testOrigin())) },
+            restoreDefaultMode = { requestMode(null) },
+            canRestoreDefaultMode = { overrideMode != null },
             onRegionFilterChanged = {
                 updateRegionChipStyles()
                 binding.searchInput.removeCallbacks(refreshSearch)
@@ -291,14 +292,6 @@ class ProxyDesign(
 
         binding.routeModeRule.setOnClickListener { requestMode(TunnelState.Mode.Rule) }
         binding.routeModeGlobal.setOnClickListener { requestMode(TunnelState.Mode.Global) }
-        binding.routeModeOther.setOnClickListener {
-            // Script is recognized on readback, not offered as a new unsupported override.
-            val modes = listOf(null, TunnelState.Mode.Direct)
-            val labels = listOf(context.getString(R.string.route_follow_profile), context.getString(R.string.direct_mode))
-            showProxyChoiceSheet(context, R.string.mode, labels, modes.indexOf(overrideMode)) { index ->
-                requestMode(modes[index])
-            }
-        }
         binding.localPurposeSettings.setOnClickListener { openLocalPurposeRoutes() }
 
         binding.chooseRoutePurpose.setOnClickListener {
@@ -680,18 +673,15 @@ class ProxyDesign(
         val global = effectiveMode == TunnelState.Mode.Global
         fun style(button: android.widget.Button, selected: Boolean) {
             button.isSelected = selected
+            androidx.core.view.ViewCompat.setStateDescription(button, context.getString(
+                if (selected) R.string.home_mode_selected else R.string.home_mode_not_selected
+            ))
             androidx.core.view.ViewCompat.setBackgroundTintList(button, null)
             button.background = routeChipBackground(selected, neutralFill = false)
             button.setTextColor(if (selected) chipSelectedTextColor else chipUnselectedTextColor)
         }
         style(binding.routeModeRule, rule)
         style(binding.routeModeGlobal, global)
-        style(binding.routeModeOther, !rule && !global)
-        binding.routeModeOther.setText(when (effectiveMode) {
-            TunnelState.Mode.Direct -> R.string.direct_mode
-            TunnelState.Mode.Script -> R.string.route_script
-            else -> R.string.route_mode_other_label
-        })
         val note = context.getString(when (effectiveMode) {
             TunnelState.Mode.Rule -> R.string.route_mode_rule_note
             TunnelState.Mode.Global -> if ("GLOBAL" in groupNames) R.string.route_mode_global_note

@@ -32,6 +32,8 @@ class ProxyMenu(
     private val testNodes: () -> Unit,
     private val checkRouteHealth: () -> Unit,
     private val canTest: () -> Boolean,
+    private val restoreDefaultMode: () -> Unit,
+    private val canRestoreDefaultMode: () -> Boolean,
     private val onRegionFilterChanged: () -> Unit,
 ) {
     fun show() {
@@ -128,6 +130,14 @@ class ProxyMenu(
         choice(list, R.drawable.ic_baseline_swap_vert, R.string.sort, listOf(R.string.default_, R.string.name, R.string.route_sort_node_latency),
             sorts.indexOf(uiStore.proxySort)) { uiStore.proxySort = sorts[it]; requests.trySend(ProxyDesign.Request.ReloadAll) }
         val advanced = group(R.string.proxy_more_advanced)
+        row(advanced, R.drawable.ic_baseline_sync, R.string.route_follow_profile,
+            context.getString(if (canRestoreDefaultMode()) R.string.route_restore_default_note
+                else R.string.route_default_mode_active), canRestoreDefaultMode()) {
+            AlertDialog.Builder(context).setTitle(R.string.route_follow_profile)
+                .setMessage(R.string.route_restore_default_note)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ -> restoreDefaultMode() }.show()
+        }
         choice(advanced, R.drawable.ic_baseline_hide, R.string.route_hide_auto_groups, listOf(R.string.disabled, R.string.enabled),
             if (uiStore.proxyExcludeNotSelectable) 1 else 0) {
             uiStore.proxyExcludeNotSelectable = it == 1

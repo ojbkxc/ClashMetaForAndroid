@@ -148,19 +148,6 @@
                                 android:text="@string/route_mode_global_label"
                                 android:textAllCaps="false"
                                 android:textSize="14sp" />
-                            <Button
-                                android:id="@+id/route_mode_other"
-                                style="?attr/borderlessButtonStyle"
-                                android:stateListAnimator="@null"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:minWidth="0dp"
-                                android:minHeight="48dp"
-                                android:paddingHorizontal="4dp"
-                                android:text="@string/route_mode_other_label"
-                                android:textAllCaps="false"
-                                android:textSize="14sp" />
                         </LinearLayout>
 
                         <TextView
