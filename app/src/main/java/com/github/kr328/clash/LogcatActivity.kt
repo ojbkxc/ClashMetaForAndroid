@@ -23,11 +23,13 @@ import com.github.kr328.clash.log.LogcatReader
 import com.github.kr328.clash.util.logsDir
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import java.io.OutputStreamWriter
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 import com.github.kr328.clash.design.R
 
 class LogcatActivity : BaseActivity<LogcatDesign>() {
@@ -47,7 +49,9 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
 
     private suspend fun mainLocalFile(file: LogFile) {
         val messages = try {
-            LogcatReader(this, file).readAll()
+            withContext(Dispatchers.IO) { LogcatReader(this@LogcatActivity, file).use { it.readAll() } }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e("Fail to read log file ${file.fileName}: ${e.message}")
             return showInvalid()
@@ -62,11 +66,14 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
         while (isActive) {
             when (design.requests.receive()) {
                 LogcatDesign.Request.Delete -> {
-                    withContext(Dispatchers.IO) {
+                    if (LogcatService.running) {
+                        design.showToast(R.string.log_stop_before_delete, ToastDuration.Long)
+                        continue
+                    }
+                    val deleted = withContext(Dispatchers.IO) {
                         logsDir.resolve(file.fileName).delete()
                     }
-
-                    finish()
+                    if (deleted) finish() else design.showToast(R.string.log_delete_failed, ToastDuration.Long)
                 }
                 LogcatDesign.Request.Export -> {
                     val output = startActivityForResult(
@@ -98,10 +105,14 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
 
         startForegroundServiceCompat(LogcatService::class.intent)
 
-        val logcat = bindLogcatService()
+        val logcat = withTimeoutOrNull(5000L) { bindLogcatService() }
+        if (logcat == null) {
+            design.showToast(R.string.log_capture_unavailable, ToastDuration.Long)
+            finish()
+            return
+        }
         val ticker = ticker(500)
-
-        var initial = true
+        var generation = -1L
 
         while (isActive) {
             select<Unit> {
@@ -112,7 +123,6 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                     when (it) {
                         LogcatDesign.Request.Close -> {
                             stopService(LogcatService::class.intent)
-                            startActivity(LogsActivity::class.intent)
                             finish()
                         }
                         else -> Unit
@@ -120,11 +130,16 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                 }
                 if (activityStarted) {
                     ticker.onReceive {
-                        val snapshot = logcat.snapshot(initial) ?: return@onReceive
+                        if (!LogcatService.running || logcat.captureEnded) {
+                            design.showToast(R.string.log_capture_unavailable, ToastDuration.Long)
+                            finish()
+                            return@onReceive
+                        }
+                        val snapshot = logcat.snapshot(generation) ?: return@onReceive
 
                         design.patchMessages(snapshot.messages, snapshot.removed, snapshot.appended)
+                        generation = snapshot.generation
 
-                        initial = false
                     }
                 }
             }
@@ -132,32 +147,36 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
     }
 
     override fun onDestroy() {
-        conn?.apply(this::unbindService)
+        conn?.let { runCatching { unbindService(it) } }
+        conn = null
 
         super.onDestroy()
     }
 
-    private suspend fun bindLogcatService(): LogcatService {
-        return suspendCoroutine { ctx ->
-            bindService(LogcatService::class.intent, object : ServiceConnection {
+    private suspend fun bindLogcatService(): LogcatService? =
+        suspendCancellableCoroutine { ctx ->
+            val connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                    val srv = service!!.queryLocalInterface("") as LogcatService
-
-                    ctx.resume(srv)
-
-                    conn = this
+                    if (ctx.isActive) ctx.resume(service?.queryLocalInterface("") as? LogcatService)
                 }
-
                 override fun onServiceDisconnected(name: ComponentName?) {
-                    conn = null
+                    if (ctx.isActive) ctx.resume(null)
                 }
-            }, Context.BIND_AUTO_CREATE)
+                override fun onBindingDied(name: ComponentName?) {
+                    if (ctx.isActive) ctx.resume(null)
+                }
+                override fun onNullBinding(name: ComponentName?) {
+                    if (ctx.isActive) ctx.resume(null)
+                }
+            }
+            val bound = runCatching { bindService(LogcatService::class.intent, connection, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+            if (!bound) ctx.resume(null) else conn = connection
+            // onDestroy runs on the UI thread and releases the registered connection.
         }
-    }
 
     @Suppress("BlockingMethodInNonBlockingContext")
     private suspend fun writeLogTo(messages: List<LogMessage>, file: LogFile, uri: Uri) {
-        LogcatFilter(OutputStreamWriter(contentResolver.openOutputStream(uri)), this).use {
+        LogcatFilter(OutputStreamWriter(contentResolver.openOutputStream(uri) ?: error("Cannot open export output")), this).use {
             withContext(Dispatchers.Main) {
                 withModelProgressBar {
                     configure {
@@ -184,5 +203,6 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
 
     private fun showInvalid() {
         Toast.makeText(this, R.string.invalid_log_file, Toast.LENGTH_LONG).show()
+        finish()
     }
 }

@@ -45,12 +45,13 @@ func notifyDnsChanged(dnsList C.c_string) {
 func notifyNetworkChanged() {
 	// Measurements from the previous physical network must not survive the handoff.
 	tunnel.InvalidateNodeDelays()
-	go func() {
-		log.Infoln("[APP] primary network changed, flushing interface cache and resetting connections")
-		iface.FlushCache()
-		dns.FlushCacheWithDefaultResolver()
-		tunnel.CloseAllConnections()
-	}()
+	// The Android network observer serializes runtime ownership and waits for this
+	// JNI call before publishing the new physical path. A detached goroutine could
+	// instead close traffic that belongs to the successor runtime.
+	log.Infoln("[APP] primary network changed, flushing interface cache and resetting connections")
+	iface.FlushCache()
+	dns.FlushCacheWithDefaultResolver()
+	tunnel.CloseAllConnections()
 }
 
 //export notifyInstalledAppsChanged

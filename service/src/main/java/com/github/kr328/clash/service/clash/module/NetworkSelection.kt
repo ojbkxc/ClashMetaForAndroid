@@ -8,24 +8,28 @@ internal class NetworkSelection<K : Any> {
         var priority: Int?,
         var validated: Boolean,
         var losing: Boolean = false,
-        var dns: List<String> = emptyList()
+        var dns: List<String> = emptyList(),
+        var linksKnown: Boolean = true
     )
 
     private val candidates = LinkedHashMap<K, Candidate>()
     private var generation = 0L
     private var preferred: K? = null
 
-    @Synchronized fun available(key: K, priority: Int?, validated: Boolean, dns: List<String>) {
+    @Synchronized fun available(key: K, priority: Int?, validated: Boolean, dns: List<String>, linksKnown: Boolean = true) {
         val existing = candidates[key]
         if (existing == null) {
-            candidates[key] = Candidate(++generation, priority, validated, dns = dns.toList())
+            candidates[key] = Candidate(++generation, priority, validated, dns = dns.toList(), linksKnown = linksKnown)
         } else {
             // Duplicate availability from a callback is not a different physical path.
             existing.losing = false
             if (priority != null) {
                 existing.priority = priority
                 existing.validated = validated
-                existing.dns = dns.toList()
+                if (linksKnown) {
+                    existing.dns = dns.toList()
+                    existing.linksKnown = true
+                }
             }
         }
     }
@@ -38,7 +42,10 @@ internal class NetworkSelection<K : Any> {
     }
 
     @Synchronized fun dns(key: K, values: List<String>) {
-        candidates[key]?.dns = values.toList()
+        candidates[key]?.apply {
+            dns = values.toList()
+            linksKnown = true
+        }
     }
 
     @Synchronized fun losing(key: K) {
@@ -59,7 +66,7 @@ internal class NetworkSelection<K : Any> {
     }
 
     @Synchronized fun best(): Choice<K> {
-        val best = candidates.entries.filter { it.value.priority != null }.minWithOrNull(
+        val best = candidates.entries.filter { it.value.priority != null && it.value.linksKnown }.minWithOrNull(
             compareBy<Map.Entry<K, Candidate>>(
                 { it.value.losing }, { !it.value.validated }, { it.value.priority!! },
                 { it.key != preferred }, { it.value.generation }
@@ -86,5 +93,29 @@ internal class NetworkPublication<K : Any> {
         last = next
         if (next.network != null) hadLivePath = true
         return Change(changed, reset, dnsChanged)
+    }
+}
+
+
+/** The old service may complete teardown after the replacement starts. Never let it
+ * clear the replacement's DNS, invalidate its connections, or re-publish stale paths. */
+internal class NetworkObserverOwnership {
+    private var owner: Any? = null
+
+    @Synchronized fun claim(key: Any, initialize: () -> Unit) {
+        owner = key
+        initialize()
+    }
+
+    @Synchronized fun publish(key: Any, update: () -> Unit): Boolean {
+        if (owner !== key) return false
+        update()
+        return true
+    }
+
+    @Synchronized fun release(key: Any, cleanup: () -> Unit) {
+        if (owner !== key) return
+        owner = null
+        cleanup()
     }
 }

@@ -9,4 +9,13 @@
     <string name="root_clear_confirm">要求清理由 Clash 管理的 Root 規則並關閉這些已儲存的選項？</string>
     <string name="root_cleanup_requested">已要求清理並更新儲存設定；裝置規則尚未獨立驗證。</string>
     <string name="root_feature_unavailable">系統未套用此變更。已儲存的開關維持不變。</string>
+    <string name="root_cleanup_verified">已確認 Clash 管理的 Root 規則不存在，已更新設定。</string>
+    <string name="root_cleanup_unverified">無法確認系統規則狀態，已保留原設定；可能仍需清理。</string>
+    <string name="root_cleanup_retry">可能仍有 Root 規則殘留。請先重試清理，再開啟相關功能。</string>
+    <string name="root_cleanup_reauthorize">可能仍有 Root 規則殘留。請重新授權後重試清理。</string>
+    <string name="root_cleanup_retry_feature">清理未確認。點選重試清理，不會開啟功能。</string>
+    <string name="root_disconnect_cleanup_hint">代理已停止。已開啟的 Root 選項可能仍有系統規則殘留；不再需要時，請在此清理。</string>
+    <string name="root_transparent_cleanup_dns_confirm">透明代理與 DNS 劫持共用部分規則。清理透明代理時也會清理 DNS 劫持，確認關閉這兩項功能？</string>
+    <string name="root_enable_refused">未啟用：本機監聽器、系統能力或權限未就緒，原設定不變。</string>
+    <string name="root_new_enable_unavailable">本版本暫不支援開啟；仍可清理舊規則。</string>
 </resources>

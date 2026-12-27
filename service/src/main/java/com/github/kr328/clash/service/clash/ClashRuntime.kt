@@ -26,26 +26,26 @@ fun CoroutineScope.clashRuntime(block: suspend ClashRuntimeScope.() -> Unit): Cl
                     Log.d("ClashRuntime: initialize")
 
                     try {
-                        val modules = mutableListOf<Module<*>>()
-
                         Clash.reset()
                         Clash.clearOverride(Clash.OverrideSlot.Session)
 
-                        val scope = object : ClashRuntimeScope {
-                            override fun <E, T : Module<E>> install(module: T): T {
-                                launch {
-                                    modules.add(module)
-
-                                    module.execute()
+                        // Modules belong to this runtime, not merely to its caller. Their
+                        // finalizers (network observation, DNS, TUN) must finish before
+                        // reset or a successor service can acquire the global lock.
+                        coroutineScope {
+                            val jobs = mutableListOf<Job>()
+                            val scope = object : ClashRuntimeScope {
+                                override fun <E, T : Module<E>> install(module: T): T {
+                                    jobs += launch { module.execute() }
+                                    return module
                                 }
-
-                                return module
+                            }
+                            try {
+                                scope.block()
+                            } finally {
+                                stopRuntimeModules(jobs)
                             }
                         }
-
-                        scope.block()
-
-                        cancel()
                     } finally {
                         withContext(NonCancellable) {
                             Clash.reset()
@@ -62,4 +62,9 @@ fun CoroutineScope.clashRuntime(block: suspend ClashRuntimeScope.() -> Unit): Cl
             Clash.forceGc()
         }
     }
+}
+/** Await all child finalizers even when the runtime itself was cancelled. */
+internal suspend fun stopRuntimeModules(jobs: List<Job>) = withContext(NonCancellable) {
+    jobs.forEach { it.cancel() }
+    jobs.joinAll()
 }

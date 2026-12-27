@@ -7,6 +7,7 @@ import android.view.View
 import androidx.core.content.getSystemService
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.github.kr328.clash.core.model.LogMessage
+import com.github.kr328.clash.common.log.LogPrivacy
 import com.github.kr328.clash.design.adapter.LogMessageAdapter
 import com.github.kr328.clash.design.databinding.DesignLogcatBinding
 import com.github.kr328.clash.design.ui.ToastDuration
@@ -27,7 +28,7 @@ class LogcatDesign(
         .inflate(context.layoutInflater, context.root, false)
     private val adapter = LogMessageAdapter(context) {
         launch {
-            val data = ClipData.newPlainText("log_message", it.message)
+            val data = ClipData.newPlainText("log_message", LogPrivacy.redact(it.message))
 
             context.getSystemService<ClipboardManager>()?.setPrimaryClip(data)
 
@@ -35,22 +36,29 @@ class LogcatDesign(
         }
     }
 
+    private var latest = emptyList<LogMessage>()
+    private var paused = false
+    private var frozen = emptyList<LogMessage>()
+    private var search = ""
+    private var errorsOnly = false
+
+    private fun renderMessages() {
+        val rows = (if (paused) frozen else latest).filter {
+            (!errorsOnly || it.level == LogMessage.Level.Warning || it.level == LogMessage.Level.Error) &&
+                (search.isBlank() || it.message.contains(search, ignoreCase = true))
+        }
+        if (adapter.messages == rows) return
+        val wasAtEnd = !binding.recyclerList.canScrollVertically(1)
+        adapter.messages = rows
+        binding.emptyLog.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        adapter.notifyDataSetChanged()
+        if (streaming && rows.isNotEmpty() && wasAtEnd) binding.recyclerList.scrollToPosition(rows.lastIndex)
+    }
+
     suspend fun patchMessages(messages: List<LogMessage>, removed: Int, appended: Int) {
         withContext(Dispatchers.Main) {
-            val oldSize = adapter.messages.size
-            adapter.messages = messages
-            binding.emptyLog.visibility = if (messages.isEmpty()) View.VISIBLE else View.GONE
-
-            if (removed in 0..oldSize && appended >= 0 && oldSize - removed + appended == messages.size) {
-                if (removed > 0) adapter.notifyItemRangeRemoved(0, removed)
-                if (appended > 0) adapter.notifyItemRangeInserted(oldSize - removed, appended)
-            } else {
-                adapter.notifyDataSetChanged()
-            }
-
-            if (streaming && messages.isNotEmpty() && binding.recyclerList.isTop) {
-                binding.recyclerList.scrollToPosition(messages.size - 1)
-            }
+            latest = messages
+            if (!paused) renderMessages()
         }
     }
 
@@ -62,17 +70,57 @@ class LogcatDesign(
         binding.streaming = streaming
         binding.logMore.setOnClickListener { anchor ->
             androidx.appcompat.widget.PopupMenu(context, anchor).apply {
-                menu.add(R.string.export).setOnMenuItemClickListener {
-                    requests.trySend(Request.Export)
+                if (streaming) menu.add(if (paused) R.string.log_resume else R.string.log_pause).setOnMenuItemClickListener {
+                    if (!paused) frozen = latest
+                    paused = !paused
+                    renderMessages()
                     true
                 }
-                menu.add(R.string.delete).setOnMenuItemClickListener {
+                menu.add(R.string.log_search).setOnMenuItemClickListener {
+                    val field = android.widget.EditText(context).apply {
+                        setSingleLine(true)
+                        setText(search)
+                    }
                     com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
-                        .setMessage(R.string.pg_delete_saved)
+                        .setTitle(R.string.log_search).setView(field)
                         .setNegativeButton(R.string.cancel, null)
-                        .setPositiveButton(R.string.delete) { _, _ -> requests.trySend(Request.Delete) }
+                        .setNeutralButton(R.string.clear) { _, _ -> search = ""; renderMessages() }
+                        .setPositiveButton(android.R.string.ok) { _, _ -> search = field.text.toString(); renderMessages() }
                         .show()
                     true
+                }
+                menu.add(R.string.log_errors_only).apply {
+                    isCheckable = true
+                    isChecked = errorsOnly
+                }.setOnMenuItemClickListener {
+                    errorsOnly = !errorsOnly
+                    renderMessages()
+                    true
+                }
+                menu.add(R.string.log_copy_visible).setOnMenuItemClickListener {
+                    val lines = adapter.messages.takeLast(512).joinToString("\n") {
+                        "${it.level}: ${LogPrivacy.redact(it.message)}"
+                    }.takeLast(80_000)
+                    context.getSystemService<ClipboardManager>()?.setPrimaryClip(ClipData.newPlainText("logs", lines))
+                    launch { showToast(R.string.copied, ToastDuration.Short) }
+                    true
+                }
+                if (streaming) menu.add(R.string.pg_stop_live).setOnMenuItemClickListener {
+                    requests.trySend(Request.Close)
+                    true
+                } else {
+                    menu.add(R.string.export).setOnMenuItemClickListener {
+                        requests.trySend(Request.Export)
+                        true
+                    }
+                    menu.add(R.string.delete).setOnMenuItemClickListener {
+                        com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                            .setMessage(R.string.pg_delete_saved)
+                            .setNegativeButton(R.string.cancel, null)
+                            .setPositiveButton(R.string.delete) { _, _ -> requests.trySend(Request.Delete) }
+                            .show()
+                        true
+                    }
                 }
             }.show()
         }
@@ -81,12 +129,7 @@ class LogcatDesign(
 
         binding.recyclerList.bindAppBarElevation(binding.activityBarLayout)
 
-        binding.recyclerList.layoutManager = LinearLayoutManager(context).apply {
-            if (streaming) {
-                reverseLayout = true
-                stackFromEnd = true
-            }
-        }
+        binding.recyclerList.layoutManager = LinearLayoutManager(context)
         binding.recyclerList.adapter = adapter
         binding.recyclerList.usePeripheralDividers()
         binding.emptyLog.visibility = View.VISIBLE

@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import com.github.kr328.clash.design.SyncLogDesign
+import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.v2board.SyncLog
 import kotlinx.coroutines.Dispatchers
@@ -29,11 +30,14 @@ class SyncLogActivity : BaseActivity<SyncLogDesign>() {
         }
 
         loadLogs()
+        val refreshTicker = ticker(1500)
 
         while (isActive) {
             select<Unit> {
                 events.onReceive {
+                    if (it == Event.ActivityStart) loadLogs()
                 }
+                if (activityStarted) refreshTicker.onReceive { loadLogs() }
                 design.requests.onReceive {
                     when (it) {
                         SyncLogDesign.Request.Refresh -> loadLogs()

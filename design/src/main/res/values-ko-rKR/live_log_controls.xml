@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="log_pause">표시 일시정지</string>
+    <string name="log_resume">표시 재개</string>
+    <string name="log_search">로그 검색</string>
+    <string name="log_errors_only">경고와 오류</string>
+    <string name="log_copy_visible">표시 로그 복사(최근 8만 자까지)</string>
+    <string name="log_delete_failed">로그를 삭제할 수 없음</string>
+    <string name="log_capture_unavailable">실시간 로그가 중지되었거나 사용할 수 없음</string>
+    <string name="log_stop_before_delete">저장 로그를 삭제하기 전에 실시간 기록을 중지하세요.</string>
+</resources>

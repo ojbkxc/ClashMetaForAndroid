@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-v203:
-        description: 'Replace the current v2.0.3 (build 200009) only after verification'
+        description: 'Replace the current v2.0.3 (build 200010) only after verification'
         type: boolean
         default: false
 
@@ -85,8 +85,8 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200010 ]]
-            [[ "$(git rev-parse "refs/tags/$TAG")" == 1fd5cf931593cc82bc260d4e3b5922c0a030c32b ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200011 ]]
+            [[ "$(git rev-parse "refs/tags/$TAG")" == 5ea481c6d3a2523a6d03efc8c02778fda3c1f0ae ]]
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
             [[ "$(printf '%s\n' "$name" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]
@@ -226,7 +226,7 @@ jobs:
           fi
 
           # This opt-in replacement is tied to the verified currently published release, tag and commit.
-          old=1fd5cf931593cc82bc260d4e3b5922c0a030c32b
+          old=5ea481c6d3a2523a6d03efc8c02778fda3c1f0ae
           [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && "$TAG" == v2.0.3 ]]
           old_id=$(gh api "$repo/releases/tags/$TAG" --jq .id)
           [[ "$old_id" =~ ^[0-9]+$ ]]
@@ -243,9 +243,9 @@ jobs:
           gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --argjson id "$old_id" 'add | length == 1 and .[0].id == $id'
           gh api "$repo/releases/$old_id" > original.json
           jq -e '(.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-            (.body | contains("<!-- android-version-code: 200009 -->")) and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:223717052284f07059f16dfe5dda9d7f0f577323edf1af0a7de6f31d386ec702") and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:0d087eacf7c1f921f91a20cc81ea00d1cd54343bbde450a09720c71e3cc39112")' original.json
+            (.body | contains("<!-- android-version-code: 200010 -->")) and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:4332eda524718def52e5126cf07fdd36896a5a4dddcf48f0d57844178c7364bc") and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:159724785c2c724c77dfd255ce4bd6a37231c5803685e9051932a5eff8e2be47")' original.json
           gh release download "$TAG" --dir original
           jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  original/" + .name' original.json | sha256sum -c -
           (cd original && sha256sum -c *.sha256)
@@ -253,7 +253,7 @@ jobs:
           cat >> notes.md <<'NOTES'
 
           ## 蓝星网络 v2.0.3
-          仅提供一个 ARM64 安装包，包名为 `com.lxseek.alpha`，内部版本号 200010。
+          仅提供一个 ARM64 安装包，包名为 `com.lxseek.alpha`，内部版本号 200011。
 
           - 全局 GPT 风格设计：顶部登录/真实账户邮箱和设置固定，首页提示精简；宽屏居中、小屏代理栏可滚动，统一深浅色和操作反馈。
           - 精简设置，TUN 虚拟网卡默认关闭，可按需开启；IPv6、协议栈及 Root 与热点代理保留高级入口。
@@ -268,8 +268,12 @@ jobs:
           - 修复关闭 TUN 后整组节点误报不支持直测：明确绑定已确认的物理网络，TUN 开启时继续保护测速套接字；网络切换使旧结果失效。
           - 节点卡片全宽标题、延迟移到底部，明确区分待测、失败、暂不可测和真正不支持。
           - 首页融合绿色连接圆圈和圆角卡片，优先展示核实的当前套餐名称，简化模式切换和订阅入口。
+          - 修复 Root 关闭后网络残留：不再猜测、覆盖系统内核默认值，仅按已确认的历史规则精确清理，并回读核验；失败提示待清理。
+          - 暂停未建立可验证本机监听器契约的 Root 透明代理、DNS 劫持与后台锁定新启用，保留已授权的旧规则清理入口。普通代理和 TUN 不受此限制。
+          - 修复配置文件描述符泄漏、网络切换与服务退出竞争、日志刷新和敏感信息显示；旧版若已改动系统网络参数，建议清理后重启手机。
+          - 日志恢复实时跟随、暂停/继续、搜索、警告/错误筛选、历史查看与复制导出；凭据脱敏，保留诊断域名和错误。
 
-          安装包与原正式版签名一致，可覆盖升级。200006–200009 支持同标签较高内部版本号检测；更早的同标签版本可能需手动下载覆盖。部分旧 WebView 可通过浏览器登录后手动导入 HTTPS 订阅。
+          安装包与原正式版签名一致，可覆盖升级。200006–200010 支持同标签较高内部版本号检测；更早的同标签版本可能需手动下载覆盖。部分旧 WebView 可通过浏览器登录后手动导入 HTTPS 订阅。
           NOTES
           # Upload a private draft first. The old release stays live until both hashes match.
           draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

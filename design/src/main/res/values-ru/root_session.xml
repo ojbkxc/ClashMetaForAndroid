@@ -9,4 +9,13 @@
     <string name="root_clear_confirm">Запросить очистку правил root, которыми управляет Clash, и отключить эти сохранённые параметры?</string>
     <string name="root_cleanup_requested">Очистка запрошена, сохранённые параметры обновлены. Правила устройства не проверены отдельно.</string>
     <string name="root_feature_unavailable">Система не применила изменение. Сохранённое состояние переключателя не изменилось.</string>
+    <string name="root_cleanup_verified">Подтверждено отсутствие правил Root, управляемых Clash. Настройки обновлены.</string>
+    <string name="root_cleanup_unverified">Не удалось проверить правила. Настройки сохранены; может требоваться очистка.</string>
+    <string name="root_cleanup_retry">Возможно, правила Root остались. Повторите очистку перед включением функций.</string>
+    <string name="root_cleanup_reauthorize">Возможно, правила Root остались. Повторно запросите Root и выполните очистку.</string>
+    <string name="root_cleanup_retry_feature">Очистка не подтверждена. Нажмите для повторной очистки, а не включения.</string>
+    <string name="root_disconnect_cleanup_hint">Прокси остановлен. Возможно, правила Root ещё действуют. Если они больше не нужны, выполните очистку здесь.</string>
+    <string name="root_transparent_cleanup_dns_confirm">Прозрачный прокси и перехват DNS используют общие правила. Удалить их и отключить обе функции?</string>
+    <string name="root_enable_refused">Не включено: локальный слушатель, системная возможность или разрешение не готовы. Настройки не изменены.</string>
+    <string name="root_new_enable_unavailable">В этой версии включение недоступно. Старые правила можно удалить.</string>
 </resources>

@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="root_hotspot_scope">一般 TUN 不會自動代理熱點裝置。支援的裝置可透過 Root 透明代理接管識別到的熱點介面，預設關閉。開啟後請實際確認熱點裝置是否走代理。</string>
+    <string name="root_hotspot_scope">本版本暫不開放未經驗證的 Root 轉送、劫持或背景鎖定。可清理舊規則；TUN 不會自動代理熱點裝置。</string>
 </resources>

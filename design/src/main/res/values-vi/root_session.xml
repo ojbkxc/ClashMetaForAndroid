@@ -9,4 +9,13 @@
     <string name="root_clear_confirm">Yêu cầu dọn dẹp các quy tắc root do Clash quản lý và tắt các tùy chọn đã lưu này?</string>
     <string name="root_cleanup_requested">Đã yêu cầu dọn dẹp và cập nhật tùy chọn đã lưu; các quy tắc trên thiết bị chưa được xác minh độc lập.</string>
     <string name="root_feature_unavailable">Hệ thống không áp dụng thay đổi. Công tắc đã lưu không thay đổi.</string>
+    <string name="root_cleanup_verified">Đã xác minh không còn quy tắc Root do Clash quản lý. Đã cập nhật cài đặt.</string>
+    <string name="root_cleanup_unverified">Không thể xác minh quy tắc hệ thống. Giữ nguyên cài đặt; có thể vẫn cần dọn dẹp.</string>
+    <string name="root_cleanup_retry">Có thể còn quy tắc Root. Hãy thử dọn dẹp lại trước khi bật tính năng liên quan.</string>
+    <string name="root_cleanup_reauthorize">Có thể còn quy tắc Root. Hãy cấp quyền Root lại rồi thử dọn dẹp.</string>
+    <string name="root_cleanup_retry_feature">Chưa xác minh dọn dẹp. Chạm để thử dọn dẹp lại, không phải để bật.</string>
+    <string name="root_disconnect_cleanup_hint">Proxy đã dừng. Có thể vẫn còn quy tắc Root. Hãy dọn dẹp tại đây nếu không còn cần.</string>
+    <string name="root_transparent_cleanup_dns_confirm">Proxy trong suốt và chuyển hướng DNS dùng chung một số quy tắc. Dọn dẹp và tắt cả hai tính năng?</string>
+    <string name="root_enable_refused">Chưa bật: bộ lắng nghe cục bộ, khả năng hệ thống hoặc quyền chưa sẵn sàng. Cài đặt không thay đổi.</string>
+    <string name="root_new_enable_unavailable">Phiên bản này chưa cho phép bật mới; vẫn có thể dọn quy tắc cũ.</string>
 </resources>

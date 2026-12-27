@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="log_pause">Pause display</string>
+    <string name="log_resume">Resume display</string>
+    <string name="log_search">Search logs</string>
+    <string name="log_errors_only">Warnings and errors</string>
+    <string name="log_copy_visible">Copy visible log (latest 80k characters max)</string>
+    <string name="log_delete_failed">Could not delete logs</string>
+    <string name="log_capture_unavailable">Live capture stopped or unavailable</string>
+    <string name="log_stop_before_delete">Stop live capture before deleting saved logs.</string>
+</resources>

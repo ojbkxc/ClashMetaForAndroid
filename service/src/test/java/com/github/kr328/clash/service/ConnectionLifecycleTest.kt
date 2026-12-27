@@ -1,6 +1,7 @@
 package com.github.kr328.clash.service
 
 import com.github.kr328.clash.service.clash.module.NetworkPublication
+import com.github.kr328.clash.service.clash.module.NetworkObserverOwnership
 import com.github.kr328.clash.service.clash.module.NetworkSelection
 import org.junit.Assert.*
 import org.junit.Test
@@ -79,6 +80,36 @@ class ConnectionLifecycleTest {
         routes.lost("wifi")
         routes.available("wifi", 0, true, listOf("w"))
         assertEquals(NetworkPublication.Change(true, true, false), p.accept(routes.best()))
+    }
+
+    @Test fun capabilityBeforeLinkPropertiesDoesNotReplaceWorkingDnsOrResetConnections() {
+        val paths = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        paths.available("cell", 4, true, listOf("c"))
+        publication.accept(paths.best())
+        paths.available("wifi", null, false, emptyList(), linksKnown = false)
+        paths.capabilities("wifi", 0, true)
+        assertEquals("cell", paths.best().network)
+        assertFalse(publication.accept(paths.best()).resetConnections)
+        paths.dns("wifi", listOf("w"))
+        assertEquals("wifi", paths.best().network)
+        assertTrue(publication.accept(paths.best()).resetConnections)
+    }
+
+    @Test fun latePreviousObserverCannotClearReplacementDnsOrResetItsPath() {
+        val owners = NetworkObserverOwnership()
+        val old = Any()
+        val replacement = Any()
+        owners.claim(old) {}
+        assertTrue(owners.publish(old) {})
+        owners.claim(replacement) {}
+        assertFalse(owners.publish(old) { fail("old network reset") })
+        owners.release(old) { fail("clear replacement DNS") }
+        assertTrue(owners.publish(replacement) {})
+        var cleaned = false
+        owners.release(replacement) { cleaned = true }
+        assertTrue(cleaned)
+        assertFalse(owners.publish(replacement) { fail("publish after release") })
     }
 
     @Test fun equivalentAndUnrelatedCallbacksDoNotTriggerResetsOrRebinds() {

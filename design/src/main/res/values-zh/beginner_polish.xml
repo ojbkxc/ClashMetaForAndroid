@@ -8,7 +8,7 @@
     <string name="settings_advanced_summary">网络、提供者与高级工具</string>
     <string name="settings_group_network">网络与路由</string>
     <string name="settings_group_maintenance">维护与排查</string>
-    <string name="diagnostic_snapshot">设备网络：%1$s\n当前订阅：%2$s\nClash 配置：%3$s\n\n%4$s\n\n此检查只读取本机状态，不测试节点，也不会发送数据。</string>
+    <string name="diagnostic_snapshot">设备网络：%1$s\n当前订阅：%2$s\nClash 配置：%3$s\n\n%4$s\n\n配置已加载不代表全机流量走代理。TUN 与 Root 转发都关闭时，只有主动配置本地代理的应用才走代理。此检查不测试节点，也不会发送数据。</string>
     <string name="diagnostic_network_validated">Android 已验证可联网</string>
     <string name="diagnostic_network_unverified">已接入网络，联网状态未验证</string>
     <string name="diagnostic_network_none">系统未报告可用连接</string>

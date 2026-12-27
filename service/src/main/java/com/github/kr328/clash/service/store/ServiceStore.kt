@@ -66,6 +66,12 @@ class ServiceStore(context: Context) {
         defaultValue = true
     )
 
+    // Persist uncertainty before a privileged mutation; a killed UI must not hide residue.
+    var rootCleanupPending by store.stringSet(
+        key = "root_cleanup_pending",
+        defaultValue = emptySet()
+    )
+
     var rootTransparentProxy by store.boolean(
         key = "root_transparent_proxy",
         defaultValue = false

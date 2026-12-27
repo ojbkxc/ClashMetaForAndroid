@@ -19,6 +19,7 @@ import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.core.model.LogMessage
 import com.github.kr328.clash.log.LogcatCache
+import com.github.kr328.clash.common.log.LogPrivacy
 import com.github.kr328.clash.log.LogcatWriter
 import com.github.kr328.clash.service.RemoteService
 import com.github.kr328.clash.service.remote.ILogObserver
@@ -27,19 +28,23 @@ import com.github.kr328.clash.service.remote.unwrap
 import com.github.kr328.clash.util.logsDir
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import java.io.IOException
 import java.util.*
 
 class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.Default), IInterface {
     private val cache = LogcatCache()
+    private var remoteBound = false
+    @Volatile var captureEnded: Boolean = false
+        private set
 
     private val connection = object : ServiceConnection {
         override fun onServiceDisconnected(name: ComponentName?) {
+            captureEnded = true
             stopSelf()
         }
 
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            startObserver(service ?: return stopSelf())
+            if (service == null) { captureEnded = true; stopSelf() }
+            else startObserver(service)
         }
     }
 
@@ -52,13 +57,14 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
 
         showNotification()
 
-        bindService(RemoteService::class.intent, connection, Context.BIND_AUTO_CREATE)
+        remoteBound = bindService(RemoteService::class.intent, connection, Context.BIND_AUTO_CREATE)
+        if (!remoteBound) { captureEnded = true; stopSelf() }
     }
 
     override fun onDestroy() {
         cancel()
 
-        unbindService(connection)
+        if (remoteBound) runCatching { unbindService(connection) }
 
         stopForeground(true)
 
@@ -79,17 +85,26 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
         }
     }
 
-    suspend fun snapshot(full: Boolean): LogcatCache.Snapshot? {
-        return cache.snapshot(full)
+    suspend fun snapshot(since: Long): LogcatCache.Snapshot? {
+        return cache.snapshot(since)
     }
 
     private fun startObserver(binder: IBinder) {
-        if (!binder.isBinderAlive)
+        if (!binder.isBinderAlive) {
+            captureEnded = true
             return stopSelf()
+        }
 
         launch(Dispatchers.IO) {
-            val service = binder.unwrap(IRemoteService::class).clash()
+            val service = try {
+                binder.unwrap(IRemoteService::class).clash()
+            } catch (e: Exception) {
+                captureEnded = true
+                stopSelf()
+                return@launch
+            }
             val channel = Channel<LogMessage>(CACHE_CAPACITY)
+            val dropped = java.util.concurrent.atomic.AtomicInteger(0)
 
             try {
                 logsDir.mkdirs()
@@ -97,26 +112,34 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
                 LogcatWriter(this@LogcatService).use {
                     val observer = object : ILogObserver {
                         override fun newItem(log: LogMessage) {
-                            channel.trySend(log)
+                            if (!channel.trySend(log).isSuccess) dropped.incrementAndGet()
                         }
                     }
 
                     service.setLogObserver(observer)
 
                     while (isActive) {
-                        val msg = channel.receive()
-
+                        val raw = channel.receive()
+                        val lost = dropped.getAndSet(0)
+                        if (lost > 0) {
+                            val note = LogMessage(level = LogMessage.Level.Warning, message = "Log buffer overflow: $lost messages dropped", time = raw.time)
+                            it.appendMessage(note)
+                            cache.append(note)
+                        }
+                        val msg = raw.copy(message = LogPrivacy.redact(raw.message))
                         it.appendMessage(msg)
-
                         cache.append(msg)
                     }
                 }
-            } catch (e: IOException) {
-                Log.e("Write log file: $e", e)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Log.e("Log capture failed")
             } finally {
+                captureEnded = true
                 withContext(NonCancellable) {
                     if (binder.isBinderAlive) {
-                        service.setLogObserver(null)
+                        runCatching { service.setLogObserver(null) }
                     }
 
                     stopSelf()
@@ -160,6 +183,6 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
         private const val CHANNEL_ID = "clash_logcat_channel"
         private const val CACHE_CAPACITY = 128
 
-        var running: Boolean = false
+        @Volatile var running: Boolean = false
     }
 }

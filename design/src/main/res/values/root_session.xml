@@ -6,8 +6,17 @@
     <string name="root_session_granted">Root session is available.</string>
     <string name="root_session_not_granted">Root was not granted. Nothing was enabled. Check your Root manager or continue with the regular VPN.</string>
     <string name="root_session_lost">Root session is no longer available. Saved settings were not changed.</string>
-    <string name="root_hotspot_scope">Ordinary TUN does not automatically proxy hotspot clients. Root transparent proxy can include detected hotspot interfaces on supported devices. It is off by default; verify actual client connectivity before relying on it.</string>
+    <string name="root_hotspot_scope">This version does not enable unverified Root forwarding, interception or background locking. You can clear old rules. TUN does not automatically proxy hotspot clients.</string>
     <string name="root_clear_confirm">Request cleanup of the Root rules managed by Clash and switch off these saved options?</string>
     <string name="root_cleanup_requested">Cleanup requested. Saved options updated; device rules have not been independently verified.</string>
     <string name="root_feature_unavailable">The system did not apply this change. The saved switch is unchanged.</string>
+    <string name="root_cleanup_verified">Managed Root rules verified absent. Settings updated.</string>
+    <string name="root_cleanup_unverified">Unable to verify system rules. Saved settings retained; cleanup may still be needed.</string>
+    <string name="root_cleanup_retry">Some Root rules could remain. Retry cleanup below before enabling affected features.</string>
+    <string name="root_cleanup_reauthorize">Some Root rules could remain. Request Root again, then retry cleanup.</string>
+    <string name="root_cleanup_retry_feature">Cleanup not verified. Tap to retry cleanup, not to enable.</string>
+    <string name="root_disconnect_cleanup_hint">The proxy is stopped. Saved Root switches may leave device rules active; clear the managed rules here if you no longer need them.</string>
+    <string name="root_transparent_cleanup_dns_confirm">Cleaning transparent proxy rules also removes the DNS hijack rules that share them. Turn both options off?</string>
+    <string name="root_enable_refused">Not enabled. The required local listener, system capability or authorization is not ready. Saved settings are unchanged.</string>
+    <string name="root_new_enable_unavailable">New activation is unavailable in this version; old rules can still be cleaned.</string>
 </resources>

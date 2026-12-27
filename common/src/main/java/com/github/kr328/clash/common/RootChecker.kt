@@ -51,6 +51,8 @@ object BufferPool {
  */
 object RootChecker {
     private const val NO_SESSION = "Root session unavailable"
+    private const val JOB_TIMEOUT_MS = 45_000L
+    private val jobs = RootJobGate()
 
     private val session = RootSession(
         open = {
@@ -69,29 +71,27 @@ object RootChecker {
         close = { it.close() },
     )
 
-    fun hasAuthorizedSession(): Boolean = session.current() != null
+    fun hasAuthorizedSession(): Boolean = jobs.available && session.current() != null
 
     /** Called only from the explicit permission button. Never retries a denial. */
-    fun requestRoot(): Boolean = session.authorizeFromUserAction()
+    fun requestRoot(): Boolean = jobs.available && session.authorizeFromUserAction()
 
     fun execute(command: String): Pair<Int, String> = executeScript(listOf(command))
 
     fun executeScript(commands: List<String>): Pair<Int, String> {
         if (commands.isEmpty()) return 0 to ""
         val shell = session.current() ?: return -1 to NO_SESSION
-        return try {
+        val outcome = jobs.run(JOB_TIMEOUT_MS, task = {
+            if (session.current() !== shell) return@run -1 to NO_SESSION
             val stdout = mutableListOf<String>()
             val stderr = mutableListOf<String>()
             val result = shell.newJob().add(*commands.toTypedArray()).to(stdout, stderr).exec()
             if (result.code == Shell.Result.JOB_NOT_EXECUTED || !shell.isAlive || !shell.isRoot) {
                 session.invalidate(shell)
-                return -1 to NO_SESSION
-            }
-            result.code to (stdout + stderr).joinToString("\n").trim()
-        } catch (_: Exception) {
-            session.invalidate(shell)
-            -1 to NO_SESSION
-        }
+                -1 to NO_SESSION
+            } else result.code to (stdout + stderr).joinToString("\n").trim()
+        }, retire = { session.invalidate(shell) })
+        return outcome ?: (-1 to NO_SESSION)
     }
 
     fun executeBatch(commands: List<String>): Pair<Int, String> =

@@ -3,10 +3,12 @@ package com.github.kr328.clash
 import com.github.kr328.clash.design.RootSettingsDesign
 import com.github.kr328.clash.design.RootSettingsDesign.Feature
 import com.github.kr328.clash.design.RootSettingsDesign.Request
+import com.github.kr328.clash.design.model.RootCleanupPolicy
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.service.root.RootHelper
 import com.github.kr328.clash.service.store.ServiceStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
@@ -26,7 +28,7 @@ class RootSettingsActivity : BaseActivity<RootSettingsDesign>() {
         while (isActive) {
             select<Unit> {
                 events.onReceive {
-                    if (it == Event.ActivityStart || it == Event.ClashStart || it == Event.ClashStop) {
+                    if (it == Event.ActivityStart || it == Event.ClashStart || it == Event.ClashStop || it == Event.ServiceRecreated) {
                         design.refreshState(readState(srvStore))
                     }
                 }
@@ -52,21 +54,23 @@ class RootSettingsActivity : BaseActivity<RootSettingsDesign>() {
                             design.updateState(readState(srvStore))
                         }
                         Request.ClearAllRules -> {
-                            if (hasRoot() && confirm(DesignR.string.root_clear_confirm)) {
-                                val cleanupRequested = withContext(Dispatchers.IO) {
+                            if (!hasRoot()) {
+                                design.showToast(DesignR.string.root_session_lost, ToastDuration.Long)
+                            } else if (confirm(DesignR.string.root_clear_confirm) && activityStarted && !isFinishing && !isDestroyed) {
+                                val verified = withContext(Dispatchers.IO) {
                                     if (!RootHelper.isRootAvailable()) return@withContext false
-                                    RootHelper.clearAllRules()
-                                    if (!RootHelper.isRootAvailable()) return@withContext false
+                                    srvStore.rootCleanupPending = srvStore.rootCleanupPending + Feature.entries.map { it.name }
+                                    if (!RootCleanupPolicy.maySaveSwitch(checkedOperation { RootHelper.clearAllRules() })) return@withContext false
                                     srvStore.rootTransparentProxy = false
                                     srvStore.rootLockBackground = false
                                     srvStore.rootDnsHijack = false
+                                    srvStore.rootCleanupPending = srvStore.rootCleanupPending - Feature.entries.map { it.name }.toSet()
                                     true
                                 }
-                                if (cleanupRequested) {
-                                    design.showToast(DesignR.string.root_cleanup_requested, ToastDuration.Long)
-                                } else {
-                                    design.showToast(DesignR.string.root_session_lost, ToastDuration.Long)
-                                }
+                                design.showToast(
+                                    if (verified) DesignR.string.root_cleanup_verified else DesignR.string.root_cleanup_unverified,
+                                    ToastDuration.Long,
+                                )
                             }
                             design.updateState(readState(srvStore))
                         }
@@ -83,53 +87,93 @@ class RootSettingsActivity : BaseActivity<RootSettingsDesign>() {
             return
         }
         if (request.enabled && !confirm(DesignR.string.root_warning_message)) return
+        // Legacy transparent proxy and standalone DNS share rules. Disabling transparent
+        // proxy may intentionally clean both, so disclose and confirm before mutating.
+        if (!request.enabled && request.feature == Feature.TransparentProxy &&
+            (store.rootDnsHijack || Feature.DnsHijack.name in store.rootCleanupPending) &&
+            !confirm(DesignR.string.root_transparent_cleanup_dns_confirm)
+        ) return
+        if (!activityStarted || isFinishing || isDestroyed) return
         if (!hasRoot()) {
             design.showToast(DesignR.string.root_session_lost, ToastDuration.Long)
             return
         }
 
-        val success = withContext(Dispatchers.IO) {
-            val operationAccepted = if (request.enabled) {
-                when (request.feature) {
-                    Feature.TransparentProxy -> RootHelper.applyTransparentProxy().first
-                    Feature.LockBackground -> RootHelper.applyLockBackground().first
-                    Feature.DnsHijack -> RootHelper.applyDnsHijack().first
+        val outcome = withContext(Dispatchers.IO) {
+            if (request.enabled && request.feature.name in store.rootCleanupPending) return@withContext MutationOutcome.Unverified
+            if (!RootHelper.isRootAvailable()) return@withContext MutationOutcome.AuthorizationLost
+            // DNS rules from the legacy implementation may belong to transparent proxy.
+            // Enabling DNS cannot authorize removing those rules.
+            if (request.enabled && request.feature == Feature.DnsHijack &&
+                (store.rootTransparentProxy || Feature.TransparentProxy.name in store.rootCleanupPending)
+            ) return@withContext MutationOutcome.Refused
+            val affected = if (!request.enabled && request.feature == Feature.TransparentProxy)
+                setOf(Feature.TransparentProxy.name, Feature.DnsHijack.name)
+            else setOf(request.feature.name)
+            store.rootCleanupPending = store.rootCleanupPending + affected
+            var refused = false
+            val operationAccepted = checkedOperation {
+                if (request.enabled) {
+                    val receipt = when (request.feature) {
+                        Feature.TransparentProxy -> RootHelper.applyTransparentProxy()
+                        Feature.LockBackground -> RootHelper.applyLockBackground()
+                        Feature.DnsHijack -> RootHelper.applyDnsHijack()
+                    }
+                    refused = !receipt.first && receipt.second == RootHelper.PREFLIGHT_REFUSED
+                    receipt.first
+                } else {
+                    when (request.feature) {
+                        Feature.TransparentProxy -> RootHelper.clearTransparentProxyRules()
+                        Feature.LockBackground -> RootHelper.clearLockBackgroundRules()
+                        Feature.DnsHijack -> RootHelper.clearDnsHijackRules()
+                    }
                 }
-            } else {
-                when (request.feature) {
-                    Feature.TransparentProxy -> RootHelper.clearTransparentProxyRules()
-                    Feature.LockBackground -> RootHelper.clearLockBackgroundRules()
-                    Feature.DnsHijack -> RootHelper.clearDnsHijackRules()
-                }
-                // Cleanup commands are best-effort; a lost session never changes saved intent.
-                RootHelper.isRootAvailable()
             }
-            if (!operationAccepted || !RootHelper.isRootAvailable()) return@withContext false
+            if (refused) {
+                // The helper either made no writes or verified rollback. No new cleanup
+                // obligation was created. Saved settings are still unchanged.
+                store.rootCleanupPending = store.rootCleanupPending - affected
+                return@withContext MutationOutcome.Refused
+            }
+            if (!RootCleanupPolicy.maySaveSwitch(operationAccepted)) return@withContext MutationOutcome.Unverified
             when (request.feature) {
                 Feature.TransparentProxy -> store.rootTransparentProxy = request.enabled
                 Feature.LockBackground -> store.rootLockBackground = request.enabled
                 Feature.DnsHijack -> store.rootDnsHijack = request.enabled
             }
-            true
+            if (!request.enabled && request.feature == Feature.TransparentProxy)
+                store.rootDnsHijack = false
+            store.rootCleanupPending = store.rootCleanupPending - affected
+            MutationOutcome.Applied
         }
-        val authorized = hasRoot()
-        if (!success) {
-            design.showToast(
-                if (!authorized) DesignR.string.root_session_lost else DesignR.string.root_feature_unavailable,
-                ToastDuration.Long,
-            )
-            return
+        val message = when (outcome) {
+            MutationOutcome.Unverified -> DesignR.string.root_cleanup_unverified
+            MutationOutcome.Refused -> DesignR.string.root_enable_refused
+            MutationOutcome.AuthorizationLost -> DesignR.string.root_session_lost
+            MutationOutcome.Applied -> if (request.enabled) DesignR.string.root_apply_success else DesignR.string.root_cleanup_verified
         }
-        design.showToast(
-            if (request.enabled) DesignR.string.root_apply_success else DesignR.string.root_cleanup_requested,
-            if (request.enabled) ToastDuration.Short else ToastDuration.Long,
-        )
+        design.showToast(message,
+            if (outcome == MutationOutcome.Applied && request.enabled) ToastDuration.Short else ToastDuration.Long)
+    }
+
+    private enum class MutationOutcome { Applied, Refused, AuthorizationLost, Unverified }
+
+    private suspend fun checkedOperation(operation: suspend () -> Boolean): Boolean {
+        return try {
+            operation()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private suspend fun readState(store: ServiceStore): RootSettingsDesign.State =
         withContext(Dispatchers.IO) {
             RootSettingsDesign.State(
                 authorized = RootHelper.isRootAvailable(),
+                proxyRunning = clashRunning,
+                cleanupPending = Feature.entries.filter { it.name in store.rootCleanupPending }.toSet(),
                 enabled = buildSet {
                     if (store.rootTransparentProxy) add(Feature.TransparentProxy)
                     if (store.rootLockBackground) add(Feature.LockBackground)

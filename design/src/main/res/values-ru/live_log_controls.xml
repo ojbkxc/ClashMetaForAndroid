@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="log_pause">Приостановить показ</string>
+    <string name="log_resume">Продолжить показ</string>
+    <string name="log_search">Поиск журналов</string>
+    <string name="log_errors_only">Предупреждения и ошибки</string>
+    <string name="log_copy_visible">Копировать видимые записи (до 80 тыс. символов)</string>
+    <string name="log_delete_failed">Не удалось удалить журналы</string>
+    <string name="log_capture_unavailable">Запись журнала остановлена или недоступна</string>
+    <string name="log_stop_before_delete">Остановите запись перед удалением журналов.</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="log_pause">表示を一時停止</string>
+    <string name="log_resume">表示を再開</string>
+    <string name="log_search">ログを検索</string>
+    <string name="log_errors_only">警告とエラー</string>
+    <string name="log_copy_visible">表示ログをコピー（最新8万文字まで）</string>
+    <string name="log_delete_failed">ログを削除できません</string>
+    <string name="log_capture_unavailable">ライブログは停止中または利用不可</string>
+    <string name="log_stop_before_delete">ログを削除する前にライブ記録を停止してください。</string>
+</resources>

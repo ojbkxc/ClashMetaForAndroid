@@ -3,5 +3,5 @@
     <string name="root_settings">Root 및 핫스팟 프록시</string>
     <string name="root_transparent_proxy">투명 프록시(Root)</string>
     <string name="root_transparent_proxy_summary">Root 방화벽 규칙으로 트래픽을 전달합니다. 핫스팟 프록시는 기기와 지원 모드에 따라 달라집니다.</string>
-    <string name="root_hotspot_scope">일반 TUN은 핫스팟 기기를 자동으로 프록시하지 않습니다. 지원 기기에서는 Root 투명 프록시로 감지된 핫스팟 인터페이스를 처리할 수 있습니다. 기본값은 꺼짐이며 실제 연결을 확인하세요.</string>
+    <string name="root_hotspot_scope">이 버전에서는 검증되지 않은 Root 전달, 가로채기, 백그라운드 잠금을 활성화할 수 없습니다. 이전 규칙은 정리할 수 있습니다. TUN은 핫스팟 기기를 자동으로 프록시 처리하지 않습니다.</string>
 </resources>

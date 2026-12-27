@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/dlclark/regexp2"
 
@@ -32,12 +31,24 @@ var processors = []processor{
 
 type processor func(cfg *config.RawConfig, profileDir string) error
 
-func patchOverride(cfg *config.RawConfig, _ string) error {
-	if err := json.NewDecoder(strings.NewReader(ReadOverride(OverrideSlotPersist))).Decode(cfg); err != nil {
-		log.Warnln("Apply persist override: %s", err.Error())
+// Validate the entire override before touching subscription defaults: Go's decoder
+// otherwise applies valid fields even when a later malformed field returns an error.
+func applyOverride(cfg *config.RawConfig, content string) error {
+	if !isObjectJSON(content) {
+		return errors.New("malformed override")
 	}
-	if err := json.NewDecoder(strings.NewReader(ReadOverride(OverrideSlotSession))).Decode(cfg); err != nil {
-		log.Warnln("Apply session override: %s", err.Error())
+	if err := json.Unmarshal([]byte(content), new(config.RawConfig)); err != nil {
+		return errors.New("invalid override field")
+	}
+	return json.Unmarshal([]byte(content), cfg)
+}
+
+func patchOverride(cfg *config.RawConfig, _ string) error {
+	if err := applyOverride(cfg, ReadOverride(OverrideSlotPersist)); err != nil {
+		log.Warnln("Ignored invalid persist override")
+	}
+	if err := applyOverride(cfg, ReadOverride(OverrideSlotSession)); err != nil {
+		log.Warnln("Ignored invalid session override")
 	}
 
 	return nil

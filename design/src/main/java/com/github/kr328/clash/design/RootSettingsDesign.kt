@@ -6,6 +6,7 @@ import android.widget.LinearLayout
 import com.github.kr328.clash.common.compat.getDrawableCompat
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
 import com.github.kr328.clash.design.databinding.PreferenceSwitchBinding
+import com.github.kr328.clash.design.model.RootCleanupPolicy
 import com.github.kr328.clash.design.preference.ClickablePreference
 import com.github.kr328.clash.design.preference.PreferenceScreen
 import com.github.kr328.clash.design.preference.TipsPreference
@@ -26,7 +27,11 @@ class RootSettingsDesign(
     data class State(
         val authorized: Boolean,
         val enabled: Set<Feature>,
-    )
+        val cleanupPending: Set<Feature> = emptySet(),
+        val proxyRunning: Boolean = false,
+    ) {
+        fun nextEnabled(feature: Feature): Boolean = RootCleanupPolicy.nextEnabled(feature in enabled, feature in cleanupPending)
+    }
 
     sealed interface Request {
         data class SetFeature(val feature: Feature, val enabled: Boolean) : Request
@@ -37,6 +42,7 @@ class RootSettingsDesign(
     private val binding = DesignSettingsCommonBinding
         .inflate(context.layoutInflater, context.root, false)
     private val switches = mutableMapOf<Feature, PreferenceSwitchBinding>()
+    private val summaries = mutableMapOf<Feature, Int>()
     private lateinit var permission: ClickablePreference
     private lateinit var clearAll: ClickablePreference
     private lateinit var sessionNote: TipsPreference
@@ -94,9 +100,10 @@ class RootSettingsDesign(
         row.summaryView.setText(summary)
         row.root.setOnClickListener {
             // These are intent controls: do not flip the switch until the operation is accepted.
-            submit(Request.SetFeature(feature, !row.switchView.isChecked))
+            submit(Request.SetFeature(feature, state.nextEnabled(feature)))
         }
         switches[feature] = row
+        summaries[feature] = summary
         root.addView(row.root, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
@@ -104,6 +111,7 @@ class RootSettingsDesign(
 
     private fun submit(request: Request) {
         if (busy || (request != Request.RequestRoot && !state.authorized)) return
+        if (request is Request.SetFeature && request.enabled) return
         busy = true
         render()
         if (!requests.trySend(request).isSuccess) updateState(state)
@@ -124,6 +132,8 @@ class RootSettingsDesign(
         sessionNote.text = context.getString(
             when {
                 busy -> R.string.settings_simple_root_busy
+                state.cleanupPending.isNotEmpty() -> if (authorized) R.string.root_cleanup_retry else R.string.root_cleanup_reauthorize
+                state.enabled.isNotEmpty() && !state.proxyRunning -> R.string.root_disconnect_cleanup_hint
                 authorized -> R.string.root_session_active
                 else -> R.string.root_session_external
             }
@@ -132,8 +142,15 @@ class RootSettingsDesign(
         permission.enabled = !busy
         clearAll.enabled = authorized && !busy
         switches.forEach { (feature, row) ->
-            row.switchView.isChecked = feature in state.enabled
-            val enabled = authorized && !busy
+            val pending = feature in state.cleanupPending
+            val saved = feature in state.enabled
+            row.switchView.isChecked = saved
+            row.summaryView.setText(when {
+                pending -> R.string.root_cleanup_retry_feature
+                saved -> summaries.getValue(feature)
+                else -> R.string.root_new_enable_unavailable
+            })
+            val enabled = RootCleanupPolicy.canInteract(authorized, busy, saved, pending)
             row.root.isEnabled = enabled
             row.root.isFocusable = enabled
             row.root.isClickable = enabled

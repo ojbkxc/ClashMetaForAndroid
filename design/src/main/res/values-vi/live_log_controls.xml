@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="log_pause">Tạm dừng hiển thị</string>
+    <string name="log_resume">Tiếp tục hiển thị</string>
+    <string name="log_search">Tìm nhật ký</string>
+    <string name="log_errors_only">Cảnh báo và lỗi</string>
+    <string name="log_copy_visible">Sao chép nhật ký hiển thị (tối đa 80 nghìn ký tự)</string>
+    <string name="log_delete_failed">Không thể xóa nhật ký</string>
+    <string name="log_capture_unavailable">Nhật ký trực tiếp đã dừng hoặc không khả dụng</string>
+    <string name="log_stop_before_delete">Dừng ghi trực tiếp trước khi xóa nhật ký.</string>
+</resources>

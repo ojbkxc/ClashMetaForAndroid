@@ -17,6 +17,7 @@ class LogcatWriter(context: Context) : AutoCloseable {
 
     fun appendMessage(message: LogMessage) {
         writer.appendLine(FORMAT.format(message.time.time, message.level.name, message.message))
+        writer.flush()
     }
 
     companion object {

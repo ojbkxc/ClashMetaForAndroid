@@ -8,7 +8,7 @@
     <string name="settings_advanced_summary">Network, providers, advanced tools</string>
     <string name="settings_group_network">Network &amp; routing</string>
     <string name="settings_group_maintenance">Maintenance</string>
-    <string name="diagnostic_snapshot">Device network: %1$s\nSelected subscription: %2$s\nClash configuration: %3$s\n\n%4$s\n\nThis check reads local status only. It does not test your node or send data.</string>
+    <string name="diagnostic_snapshot">Device network: %1$s\nSelected subscription: %2$s\nClash configuration: %3$s\n\n%4$s\n\nA loaded configuration does not mean all device traffic uses the proxy. With TUN and Root routing off, only apps explicitly configured for the local proxy use it. This check does not test your node or send data.</string>
     <string name="diagnostic_network_validated">Android reports internet access</string>
     <string name="diagnostic_network_unverified">Active network; internet access not verified</string>
     <string name="diagnostic_network_none">No active connection reported</string>

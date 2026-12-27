@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="log_pause">暫停顯示</string>
+    <string name="log_resume">繼續顯示</string>
+    <string name="log_search">搜尋日誌</string>
+    <string name="log_errors_only">警告與錯誤</string>
+    <string name="log_copy_visible">複製可見日誌（最多最新 8 萬字元）</string>
+    <string name="log_delete_failed">無法刪除日誌</string>
+    <string name="log_capture_unavailable">即時日誌已停止或不可用</string>
+    <string name="log_stop_before_delete">刪除日誌前請停止即時記錄。</string>
+</resources>

@@ -9,4 +9,13 @@
     <string name="root_clear_confirm">Clash が管理する Root ルールの削除を要求し、これらの保存済みオプションをオフにしますか？</string>
     <string name="root_cleanup_requested">削除を要求し、保存済みオプションを更新しました。端末のルールは独立して検証されていません。</string>
     <string name="root_feature_unavailable">システムが変更を適用しませんでした。保存済みのスイッチは変更されていません。</string>
+    <string name="root_cleanup_verified">Clash 管理の Root ルールが残っていないことを確認し、設定を更新しました。</string>
+    <string name="root_cleanup_unverified">ルールの状態を確認できません。設定は保持されており、再度削除が必要な場合があります。</string>
+    <string name="root_cleanup_retry">Root ルールが残っている可能性があります。再度削除してから有効にしてください。</string>
+    <string name="root_cleanup_reauthorize">Root ルールが残っている可能性があります。再認証後に削除を再試行してください。</string>
+    <string name="root_cleanup_retry_feature">削除未確認。タップすると有効化ではなく削除を再試行します。</string>
+    <string name="root_disconnect_cleanup_hint">プロキシは停止中です。Root のルールが残っている場合があります。不要になったらここで削除してください。</string>
+    <string name="root_transparent_cleanup_dns_confirm">透過プロキシと DNS ハイジャックはルールを共有します。両方のルールを削除して無効にしますか？</string>
+    <string name="root_enable_refused">有効になりませんでした。必要なローカルリスナー、システム機能、権限が準備できていません。設定は変更されていません。</string>
+    <string name="root_new_enable_unavailable">このバージョンでは新規有効化はできません。以前のルールは削除できます。</string>
 </resources>

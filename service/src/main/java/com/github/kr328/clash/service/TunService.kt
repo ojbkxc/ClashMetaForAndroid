@@ -97,10 +97,11 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     }
 
     override fun onDestroy() {
-        if (StatusProvider.release(this) { sendClashStopped(reason) }) {
-            TunModule.requestStop()
-        }
+        StatusProvider.release(this) { sendClashStopped(reason) }
 
+        // The runtime owns native teardown under its global lock. An old
+        // service's onDestroy must not call a static stop after a successor
+        // has already acquired that lock and installed its own tunnel.
         cancelAndJoinBlocking()
 
         Log.i("TunService destroyed: ${reason ?: "successfully"}")

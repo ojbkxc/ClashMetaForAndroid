@@ -2,11 +2,11 @@ package com.github.kr328.clash.service.root
 
 import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.common.RootChecker
-import kotlinx.coroutines.delay
 
 object RootHelper {
+    const val PREFLIGHT_REFUSED = "root_preflight_refused"
+    private val mutationLock = Any()
     private const val TPROXY_PORT = 7892
-    private const val DNS_HIJACK_PORT = 1053
 
     // Chain names - unified naming style (refer to Surfing)
     private const val CHAIN_EXTERNAL = "CLASH_EXTERNAL"
@@ -39,9 +39,6 @@ object RootHelper {
     @Volatile
     private var cachedProxyUid: Int = -1
     
-    // Retry configuration
-    private const val MAX_RETRY_COUNT = 2
-    private const val RETRY_DELAY_MS = 1000L
 
     /**
      * Initialize app UID (called by Activity, passing applicationInfo.uid)
@@ -199,917 +196,182 @@ object RootHelper {
                (parts[3].toLongOrNull() ?: 0)
     }
 
-    /**
-     * Create iptables chain, clean first if exists
-     */
-    private fun ensureChain(table: String, chain: String): Boolean {
-        RootChecker.execute("iptables -t $table -D OUTPUT -j $chain 2>/dev/null")
-        RootChecker.execute("iptables -t $table -D PREROUTING -j $chain 2>/dev/null")
-        RootChecker.execute("iptables -t $table -F $chain 2>/dev/null")
-        RootChecker.execute("iptables -t $table -X $chain 2>/dev/null")
-        val (code, _) = RootChecker.execute("iptables -t $table -N $chain")
-        return code == 0
-    }
-
-    /**
-     * Create ip6tables chain, clean first if exists
-     */
-    private fun ensureChainV6(table: String, chain: String): Boolean {
-        RootChecker.execute("ip6tables -t $table -D OUTPUT -j $chain 2>/dev/null")
-        RootChecker.execute("ip6tables -t $table -D PREROUTING -j $chain 2>/dev/null")
-        RootChecker.execute("ip6tables -t $table -F $chain 2>/dev/null")
-        RootChecker.execute("ip6tables -t $table -X $chain 2>/dev/null")
-        val (code, _) = RootChecker.execute("ip6tables -t $table -N $chain")
-        return code == 0
-    }
-
-    /**
-     * Check if kernel supports TPROXY
-     */
-    private fun isTProxySupported(): Boolean {
-        RootChecker.execute("iptables -t mangle -F CLASH_TPROXY_TEST 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -X CLASH_TPROXY_TEST 2>/dev/null")
-        val (c1, _) = RootChecker.execute("iptables -t mangle -N CLASH_TPROXY_TEST")
-        if (c1 != 0) return false
-        val (c2, _) = RootChecker.execute("iptables -t mangle -A CLASH_TPROXY_TEST -p tcp -j TPROXY --tproxy-mark 0x1/0x1 --on-port 1")
-        val (c3, _) = RootChecker.execute("iptables -t mangle -A CLASH_TPROXY_TEST -p udp -j TPROXY --tproxy-mark 0x1/0x1 --on-port 1")
-        RootChecker.execute("iptables -t mangle -F CLASH_TPROXY_TEST 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -X CLASH_TPROXY_TEST 2>/dev/null")
-        return c2 == 0 && c3 == 0
-    }
-
-    /**
-     * Check if kernel supports IPv6 TPROXY
-     */
-    private fun isTProxyV6Supported(): Boolean {
-        if (!RootChecker.isIp6tablesAvailable()) return false
-        
-        RootChecker.execute("ip6tables -t mangle -F CLASH_TPROXY_TEST_V6 2>/dev/null")
-        RootChecker.execute("ip6tables -t mangle -X CLASH_TPROXY_TEST_V6 2>/dev/null")
-        val (c1, _) = RootChecker.execute("ip6tables -t mangle -N CLASH_TPROXY_TEST_V6")
-        if (c1 != 0) return false
-        val (c2, _) = RootChecker.execute("ip6tables -t mangle -A CLASH_TPROXY_TEST_V6 -p tcp -j TPROXY --tproxy-mark 0x1/0x1 --on-port 1")
-        val (c3, _) = RootChecker.execute("ip6tables -t mangle -A CLASH_TPROXY_TEST_V6 -p udp -j TPROXY --tproxy-mark 0x1/0x1 --on-port 1")
-        RootChecker.execute("ip6tables -t mangle -F CLASH_TPROXY_TEST_V6 2>/dev/null")
-        RootChecker.execute("ip6tables -t mangle -X CLASH_TPROXY_TEST_V6 2>/dev/null")
-        return c2 == 0 && c3 == 0
-    }
-
-    /**
-     * Restore kernel parameters to default values
-     */
-    private fun restoreKernel(): Boolean {
-        val commands = listOf(
-            // === Restore UDP Parameters to Default ===
-            "sysctl -w net.netfilter.nf_conntrack_udp_timeout=30 2>/dev/null",
-            "sysctl -w net.netfilter.nf_conntrack_udp_timeout_stream=120 2>/dev/null",
-            "echo 30 > /proc/sys/net/netfilter/nf_conntrack_udp_timeout 2>/dev/null",
-            "echo 120 > /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream 2>/dev/null",
-
-            // Restore socket buffer minimums and options
-            "sysctl -w net.core.optmem_max=10240 2>/dev/null",
-            "sysctl -w net.ipv4.udp_rmem_min=4096 2>/dev/null",
-            "sysctl -w net.ipv4.udp_wmem_min=4096 2>/dev/null",
-
-            // Restore IP fragmentation to default
-            "sysctl -w net.ipv4.ipfrag_high_thresh=262144 2>/dev/null",
-            "sysctl -w net.ipv4.ipfrag_low_thresh=196608 2>/dev/null",
-
-            // === Restore Network Queue to Default ===
-            "sysctl -w net.core.netdev_max_backlog=1000 2>/dev/null",
-            "sysctl -w net.core.somaxconn=128 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_max_syn_backlog=512 2>/dev/null",
-
-            // === Restore Connection Tracking to Default ===
-            "sysctl -w net.netfilter.nf_conntrack_max=65536 2>/dev/null",
-            "echo 65536 > /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null",
-            "sysctl -w net.netfilter.nf_conntrack_buckets=16384 2>/dev/null",
-            "sysctl -w net.netfilter.nf_conntrack_tcp_timeout_established=432000 2>/dev/null",
-            "sysctl -w net.netfilter.nf_conntrack_tcp_loose=1 2>/dev/null",
-
-            // === Restore TCP to Default ===
-            "sysctl -w net.ipv4.tcp_tw_reuse=0 2>/dev/null",
-            "sysctl -w net.ipv4.ip_forward=0 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_wmem=\"4096 16384 4194304\" 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_rmem=\"4096 87380 6291456\" 2>/dev/null",
-            "sysctl -w net.core.rmem_max=212992 2>/dev/null",
-            "sysctl -w net.core.wmem_max=212992 2>/dev/null",
-            "sysctl -w net.core.rmem_default=212992 2>/dev/null",
-            "sysctl -w net.core.wmem_default=212992 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_max_tw_buckets=4000 2>/dev/null",
-
-            // === Restore IPv6 to Default ===
-            "sysctl -w net.ipv6.conf.all.forwarding=0 2>/dev/null",
-            "sysctl -w net.ipv6.conf.default.forwarding=0 2>/dev/null",
-            "sysctl -w net.ipv6.conf.all.accept_ra=1 2>/dev/null",
-
-            // === Restore TCP Congestion Control to Default ===
-            "sysctl -w net.ipv4.tcp_congestion_control=cubic 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_timestamps=1 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_synack_retries=5 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_fastopen=0 2>/dev/null"
-        )
-        RootChecker.executeScript(commands)
-        return true
-    }
-
-    /**
-     * Optimize valid Linux/Android kernel parameters for high-throughput proxy traffic.
-     * Socket buffer caps are raised to 8MB for Hysteria2/QUIC and TCP autotuning.
-     */
-    private fun optimizeKernel(): Boolean {
-        val commands = listOf(
-            // === UDP / QUIC Conntrack Timeouts ===
-            // Keep UDP entries alive longer than typical Hysteria2/QUIC keepalives
-            "sysctl -w net.netfilter.nf_conntrack_udp_timeout=60 2>/dev/null",
-            "sysctl -w net.netfilter.nf_conntrack_udp_timeout_stream=180 2>/dev/null",
-            "echo 60 > /proc/sys/net/netfilter/nf_conntrack_udp_timeout 2>/dev/null",
-            "echo 180 > /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream 2>/dev/null",
-
-            // === Socket Buffer Limits (8MB for Hysteria2/QUIC and TCP autotuning) ===
-            "sysctl -w net.core.optmem_max=8388608 2>/dev/null",
-            "sysctl -w net.core.rmem_max=8388608 2>/dev/null",
-            "sysctl -w net.core.wmem_max=8388608 2>/dev/null",
-            "sysctl -w net.core.rmem_default=262144 2>/dev/null",
-            "sysctl -w net.core.wmem_default=262144 2>/dev/null",
-            "sysctl -w net.ipv4.udp_rmem_min=16384 2>/dev/null",
-            "sysctl -w net.ipv4.udp_wmem_min=16384 2>/dev/null",
-
-            // IP fragmentation thresholds
-            "sysctl -w net.ipv4.ipfrag_high_thresh=8388608 2>/dev/null",
-            "sysctl -w net.ipv4.ipfrag_low_thresh=4194304 2>/dev/null",
-
-            // === Network Queue Optimizations ===
-            "sysctl -w net.core.netdev_max_backlog=8192 2>/dev/null",
-            "sysctl -w net.core.somaxconn=8192 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_max_syn_backlog=4096 2>/dev/null",
-
-            // === Connection Tracking Optimizations ===
-            "sysctl -w net.netfilter.nf_conntrack_max=200000 2>/dev/null",
-            "echo 200000 > /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null",
-            "sysctl -w net.netfilter.nf_conntrack_buckets=65536 2>/dev/null",
-            "sysctl -w net.netfilter.nf_conntrack_tcp_timeout_established=3600 2>/dev/null",
-
-            // === TCP Optimizations ===
-            "sysctl -w net.ipv4.tcp_tw_reuse=1 2>/dev/null",
-            "sysctl -w net.ipv4.ip_forward=1 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_wmem=\"4096 16384 8388608\" 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_rmem=\"4096 87380 8388608\" 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_max_tw_buckets=5000 2>/dev/null",
-
-            // === IPv6 Settings ===
-            "sysctl -w net.ipv6.conf.all.forwarding=1 2>/dev/null",
-            "sysctl -w net.ipv6.conf.default.forwarding=1 2>/dev/null",
-            "sysctl -w net.ipv6.conf.all.accept_ra=2 2>/dev/null",
-
-            // === TCP Congestion Control (keep tcp_timestamps enabled for BBR/PAWS) ===
-            "sysctl -w net.ipv4.tcp_congestion_control=bbr 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_synack_retries=2 2>/dev/null",
-            "sysctl -w net.ipv4.tcp_fastopen=3 2>/dev/null"
-        )
-        RootChecker.executeScript(commands)
-        return true
-    }
-
-    /**
-     * Apply transparent proxy rules with retry mechanism
-     */
-    suspend fun applyTransparentProxy(): Pair<Boolean, String> {
-        // Try with retry
-        var lastError = ""
-        for (retry in 0..MAX_RETRY_COUNT) {
-            if (!isRootAvailable()) return false to "Root session unavailable"
-            clearTransparentProxy()
-
-            val proxyUid = getAppUid()
-            if (proxyUid < 0) {
-                lastError = "Cannot get app UID"
-                continue
-            }
-
-            optimizeKernel()
-
-            var success = false
-            var mode = ""
-
-            if (isTProxySupported()) {
-                val result = applyTProxy(proxyUid)
-                if (result.first) {
-                    success = true
-                    mode = "TPROXY mode (TCP+UDP supported)"
-                } else {
-                    lastError = "TPROXY failed: ${result.second}"
-                    clearTransparentProxy()
-                }
-            }
-
-            if (!success) {
-                val result = applyRedirect(proxyUid)
-                if (result.first) {
-                    success = true
-                    mode = "REDIRECT mode (TCP only)"
-                } else {
-                    lastError = "REDIRECT failed: ${result.second}"
-                }
-            }
-
-            if (success) {
-                // Apply IPv6 rules if supported
-                if (isTProxyV6Supported()) {
-                    applyTProxyV6(proxyUid)
-                }
-                return Pair(true, mode)
-            }
-
-            // Wait before retry using coroutine delay (non-blocking)
-            if (retry < MAX_RETRY_COUNT) {
-                delay(RETRY_DELAY_MS)
-            }
-        }
-
-        return Pair(false, lastError)
-    }
-
-    /**
-     * TPROXY mode - reference Surfing implementation
-     */
-    private fun applyTProxy(proxyUid: Int): Pair<Boolean, String> {
-        val proxyUidStr = proxyUid.toString()
-
-        // Setup routing rules (IPv4)
-        RootChecker.execute("ip rule del fwmark $MARK_VALUE table $TABLE_ID pref $TABLE_PREF 2>/dev/null")
-        RootChecker.execute("ip route del local default dev lo table $TABLE_ID 2>/dev/null")
-        var (code, output) = RootChecker.execute("ip rule add fwmark $MARK_VALUE table $TABLE_ID pref $TABLE_PREF")
-        if (code != 0) return Pair(false, "Setup routing rules failed: $output")
-        val (code2, output2) = RootChecker.execute("ip route add local default dev lo table $TABLE_ID")
-        if (code2 != 0) return Pair(false, "Setup local routing table failed: $output2")
-
-        // Create CLASH_EXTERNAL chain (PREROUTING)
-        if (!ensureChain("mangle", CHAIN_EXTERNAL)) {
-            return Pair(false, "Create CLASH_EXTERNAL chain failed")
-        }
-
-        // Socket transparent connection handling
-        RootChecker.execute("iptables -t mangle -A $CHAIN_EXTERNAL -p tcp -m socket --transparent -j MARK --set-xmark $MARK_ID")
-        RootChecker.execute("iptables -t mangle -A $CHAIN_EXTERNAL -p udp -m socket --transparent -j MARK --set-xmark $MARK_ID")
-        RootChecker.execute("iptables -t mangle -A $CHAIN_EXTERNAL -m socket -j RETURN")
-
-        // DNS skip rules
-        if (useNatTableForDns) {
-            RootChecker.execute("iptables -t mangle -I $CHAIN_EXTERNAL 1 -p udp --dport 53 -j RETURN")
-            RootChecker.execute("iptables -t mangle -I $CHAIN_EXTERNAL 2 -p tcp --dport 53 -j RETURN")
-        }
-
-        // Get hotspot subnets
-        val hotspotSubnets = getHotspotSubnets()
-
-        // Create LOCAL_IP chain
-        if (!ensureChain("mangle", CHAIN_LOCAL_IP)) {
-            return Pair(false, "Create LOCAL_IP chain failed")
-        }
-        val localIpv4List = getLocalIpv4Addresses()
-        for (ip in localIpv4List) {
-            RootChecker.execute("iptables -t mangle -A $CHAIN_LOCAL_IP -d $ip -j RETURN")
-        }
-
-        // Bypass LAN traffic (exclude hotspot subnets)
-        val bypassSubnets = listOf(
-            "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
-            "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
-            "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32"
-        )
-        for (subnet in bypassSubnets) {
-            var shouldSkip = false
-            for (hotspotSubnet in hotspotSubnets) {
-                if (isSubnetContained(hotspotSubnet, subnet)) {
-                    shouldSkip = true
-                    break
-                }
-            }
-            if (shouldSkip) {
-                continue
-            }
-            RootChecker.execute("iptables -t mangle -A $CHAIN_EXTERNAL -d $subnet -j RETURN")
-        }
-
-        // Jump to LOCAL_IP chain
-        RootChecker.execute("iptables -t mangle -A $CHAIN_EXTERNAL -j $CHAIN_LOCAL_IP")
-
-        // TPROXY rules on lo interface
-        RootChecker.execute("iptables -t mangle -A $CHAIN_EXTERNAL -p tcp -i lo -j TPROXY --tproxy-mark $MARK_ID --on-port $TPROXY_PORT")
-        RootChecker.execute("iptables -t mangle -A $CHAIN_EXTERNAL -p udp -i lo -j TPROXY --tproxy-mark $MARK_ID --on-port $TPROXY_PORT")
-
-        // Hotspot interface TPROXY rules
-        val hotspotIfaces = getHotspotInterfaces()
-        for (iface in hotspotIfaces) {
-            RootChecker.execute("iptables -t mangle -A $CHAIN_EXTERNAL -p tcp -i $iface -j TPROXY --tproxy-mark $MARK_ID --on-port $TPROXY_PORT")
-            RootChecker.execute("iptables -t mangle -A $CHAIN_EXTERNAL -p udp -i $iface -j TPROXY --tproxy-mark $MARK_ID --on-port $TPROXY_PORT")
-        }
-
-        // Add to PREROUTING chain
-        RootChecker.execute("iptables -t mangle -I PREROUTING -j $CHAIN_EXTERNAL")
-
-        // Create CLASH_LOCAL chain (OUTPUT)
-        if (!ensureChain("mangle", CHAIN_LOCAL)) {
-            return Pair(false, "Create CLASH_LOCAL chain failed")
-        }
-
-        // Position 1: Skip proxy process itself
-        RootChecker.execute("iptables -t mangle -I $CHAIN_LOCAL 1 -m owner --uid-owner $proxyUidStr -j RETURN")
-
-        // Position 2: CONNMARK restore mark
-        RootChecker.execute("iptables -t mangle -I $CHAIN_LOCAL 2 -j CONNMARK --restore-mark")
-
-        // Position 3: Skip already marked connections
-        RootChecker.execute("iptables -t mangle -I $CHAIN_LOCAL 3 -m mark --mark $MARK_ID -j ACCEPT")
-
-        // Position 4-5: DNS skip rules
-        if (useNatTableForDns) {
-            RootChecker.execute("iptables -t mangle -I $CHAIN_LOCAL 4 -p udp --dport 53 -j RETURN")
-            RootChecker.execute("iptables -t mangle -I $CHAIN_LOCAL 5 -p tcp --dport 53 -j RETURN")
-        }
-
-        // Skip LAN traffic
-        for (subnet in bypassSubnets) {
-            RootChecker.execute("iptables -t mangle -A $CHAIN_LOCAL -d $subnet -j RETURN")
-        }
-
-        // Handle local IP addresses
-        RootChecker.execute("iptables -t mangle -A $CHAIN_LOCAL -j $CHAIN_LOCAL_IP")
-
-        // Set mark (TCP and UDP)
-        RootChecker.execute("iptables -t mangle -A $CHAIN_LOCAL -p tcp -j MARK --set-xmark $MARK_ID")
-        RootChecker.execute("iptables -t mangle -A $CHAIN_LOCAL -p udp -j MARK --set-xmark $MARK_ID")
-
-        // End: CONNMARK save mark
-        RootChecker.execute("iptables -t mangle -A $CHAIN_LOCAL -j CONNMARK --save-mark")
-
-        // Add to OUTPUT chain
-        RootChecker.execute("iptables -t mangle -I OUTPUT -j $CHAIN_LOCAL")
-
-        // DNS hijack
-        if (useNatTableForDns) {
-            if (!applyDnsHijackNatMode(proxyUidStr)) {
-                return Pair(false, "DNS hijack failed")
-            }
-        } else {
-            if (!applyDnsHijackMangleMode(proxyUidStr, TPROXY_PORT)) {
-                return Pair(false, "DNS hijack failed")
-            }
-        }
-
-        // Create DIVERT chain - handle transparent socket connections
-        if (!ensureChain("mangle", CHAIN_DIVERT)) {
-            // DIVERT is not essential, continue
-        } else {
-            RootChecker.execute("iptables -t mangle -A $CHAIN_DIVERT -j MARK --set-xmark $MARK_ID")
-            RootChecker.execute("iptables -t mangle -A $CHAIN_DIVERT -j ACCEPT")
-            // Handle TCP transparent socket
-            RootChecker.execute("iptables -t mangle -I PREROUTING -p tcp -m socket -j $CHAIN_DIVERT")
-            // Handle UDP transparent socket
-            RootChecker.execute("iptables -t mangle -I PREROUTING -p udp -m socket -j $CHAIN_DIVERT")
-        }
-
-        return Pair(true, "")
-    }
-
-    /**
-     * IPv6 TPROXY mode
-     */
-    private fun applyTProxyV6(proxyUid: Int): Boolean {
-        val proxyUidStr = proxyUid.toString()
-
-        // Setup IPv6 routing rules
-        RootChecker.execute("ip -6 rule del fwmark $MARK_VALUE table $TABLE_ID pref $TABLE_PREF 2>/dev/null")
-        RootChecker.execute("ip -6 route del local default dev lo table $TABLE_ID 2>/dev/null")
-        
-        val (routeCode, routeOutput) = RootChecker.execute("ip -6 rule add fwmark $MARK_VALUE table $TABLE_ID pref $TABLE_PREF")
-        if (routeCode != 0) {
-            return false
-        }
-        
-        val (routeCode2) = RootChecker.execute("ip -6 route add local default dev lo table $TABLE_ID")
-        if (routeCode2 != 0) {
-            return false
-        }
-
-        // Create CLASH_EXTERNAL_V6 chain (PREROUTING)
-        if (!ensureChainV6("mangle", CHAIN_EXTERNAL_V6)) {
-            return false
-        }
-
-        // Socket transparent connection handling
-        RootChecker.execute("ip6tables -t mangle -A $CHAIN_EXTERNAL_V6 -p tcp -m socket --transparent -j MARK --set-xmark $MARK_ID")
-        RootChecker.execute("ip6tables -t mangle -A $CHAIN_EXTERNAL_V6 -p udp -m socket --transparent -j MARK --set-xmark $MARK_ID")
-        RootChecker.execute("ip6tables -t mangle -A $CHAIN_EXTERNAL_V6 -m socket -j RETURN")
-
-        // DNS skip rules
-        if (useNatTableForDns) {
-            RootChecker.execute("ip6tables -t mangle -I $CHAIN_EXTERNAL_V6 1 -p udp --dport 53 -j RETURN")
-            RootChecker.execute("ip6tables -t mangle -I $CHAIN_EXTERNAL_V6 2 -p tcp --dport 53 -j RETURN")
-        }
-
-        // Create LOCAL_IP_V6 chain
-        if (!ensureChainV6("mangle", CHAIN_LOCAL_IP_V6)) {
-            return false
-        }
-        val localIpv6List = getLocalIpv6Addresses()
-        for (ip in localIpv6List) {
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_LOCAL_IP_V6 -d $ip -j RETURN")
-        }
-
-        // Bypass IPv6 local addresses
-        val bypassSubnetsV6 = listOf(
-            "::1/128", "fe80::/10", "fc00::/7", "ff00::/8"
-        )
-        for (subnet in bypassSubnetsV6) {
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_EXTERNAL_V6 -d $subnet -j RETURN")
-        }
-
-        // Jump to LOCAL_IP_V6 chain
-        RootChecker.execute("ip6tables -t mangle -A $CHAIN_EXTERNAL_V6 -j $CHAIN_LOCAL_IP_V6")
-
-        // TPROXY rules on lo interface
-        RootChecker.execute("ip6tables -t mangle -A $CHAIN_EXTERNAL_V6 -p tcp -i lo -j TPROXY --tproxy-mark $MARK_ID --on-port $TPROXY_PORT")
-        RootChecker.execute("ip6tables -t mangle -A $CHAIN_EXTERNAL_V6 -p udp -i lo -j TPROXY --tproxy-mark $MARK_ID --on-port $TPROXY_PORT")
-
-        // Hotspot interface TPROXY rules
-        val hotspotIfaces = getHotspotInterfaces()
-        for (iface in hotspotIfaces) {
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_EXTERNAL_V6 -p tcp -i $iface -j TPROXY --tproxy-mark $MARK_ID --on-port $TPROXY_PORT")
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_EXTERNAL_V6 -p udp -i $iface -j TPROXY --tproxy-mark $MARK_ID --on-port $TPROXY_PORT")
-        }
-
-        // Add to PREROUTING chain
-        RootChecker.execute("ip6tables -t mangle -I PREROUTING -j $CHAIN_EXTERNAL_V6")
-
-        // Create CLASH_LOCAL_V6 chain (OUTPUT)
-        if (!ensureChainV6("mangle", CHAIN_LOCAL_V6)) {
-            return false
-        }
-
-        // Skip proxy process itself
-        RootChecker.execute("ip6tables -t mangle -I $CHAIN_LOCAL_V6 1 -m owner --uid-owner $proxyUidStr -j RETURN")
-
-        // CONNMARK restore mark
-        RootChecker.execute("ip6tables -t mangle -I $CHAIN_LOCAL_V6 2 -j CONNMARK --restore-mark")
-
-        // Skip already marked connections
-        RootChecker.execute("ip6tables -t mangle -I $CHAIN_LOCAL_V6 3 -m mark --mark $MARK_ID -j ACCEPT")
-
-        // DNS skip rules
-        if (useNatTableForDns) {
-            RootChecker.execute("ip6tables -t mangle -I $CHAIN_LOCAL_V6 4 -p udp --dport 53 -j RETURN")
-            RootChecker.execute("ip6tables -t mangle -I $CHAIN_LOCAL_V6 5 -p tcp --dport 53 -j RETURN")
-        }
-
-        // Skip LAN traffic
-        for (subnet in bypassSubnetsV6) {
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_LOCAL_V6 -d $subnet -j RETURN")
-        }
-
-        // Handle local IP addresses
-        RootChecker.execute("ip6tables -t mangle -A $CHAIN_LOCAL_V6 -j $CHAIN_LOCAL_IP_V6")
-
-        // Set mark (TCP and UDP)
-        RootChecker.execute("ip6tables -t mangle -A $CHAIN_LOCAL_V6 -p tcp -j MARK --set-xmark $MARK_ID")
-        RootChecker.execute("ip6tables -t mangle -A $CHAIN_LOCAL_V6 -p udp -j MARK --set-xmark $MARK_ID")
-
-        // CONNMARK save mark
-        RootChecker.execute("ip6tables -t mangle -A $CHAIN_LOCAL_V6 -j CONNMARK --save-mark")
-
-        // Add to OUTPUT chain
-        RootChecker.execute("ip6tables -t mangle -I OUTPUT -j $CHAIN_LOCAL_V6")
-
-        // IPv6 DNS hijack
-        applyDnsHijackV6(proxyUidStr)
-
-        // Create DIVERT_V6 chain - handle transparent socket connections
-        if (ensureChainV6("mangle", CHAIN_DIVERT_V6)) {
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_DIVERT_V6 -j MARK --set-xmark $MARK_ID")
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_DIVERT_V6 -j ACCEPT")
-            // Handle TCP transparent socket
-            RootChecker.execute("ip6tables -t mangle -I PREROUTING -p tcp -m socket -j $CHAIN_DIVERT_V6")
-            // Handle UDP transparent socket
-            RootChecker.execute("ip6tables -t mangle -I PREROUTING -p udp -m socket -j $CHAIN_DIVERT_V6")
-        }
-
-        return true
-    }
-
-    /**
-     * IPv6 DNS hijack
-     * Support both UDP and TCP DNS queries
-     */
-    private fun applyDnsHijackV6(proxyUidStr: String) {
-        if (useNatTableForDns) {
-            // CLASH_DNS_EXTERNAL_V6 (PREROUTING) - nat mode
-            RootChecker.execute("ip6tables -t nat -F $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t nat -X $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t nat -N $CHAIN_DNS_EXTERNAL_V6")
-            // UDP DNS hijack
-            RootChecker.execute("ip6tables -t nat -A $CHAIN_DNS_EXTERNAL_V6 -p udp --dport 53 -j REDIRECT --to-ports $DNS_HIJACK_PORT")
-            // TCP DNS hijack (for large DNS responses)
-            RootChecker.execute("ip6tables -t nat -A $CHAIN_DNS_EXTERNAL_V6 -p tcp --dport 53 -j REDIRECT --to-ports $DNS_HIJACK_PORT")
-            RootChecker.execute("ip6tables -t nat -I PREROUTING -j $CHAIN_DNS_EXTERNAL_V6")
-
-            // CLASH_DNS_LOCAL_V6 (OUTPUT) - nat mode
-            RootChecker.execute("ip6tables -t nat -F $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t nat -X $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t nat -N $CHAIN_DNS_LOCAL_V6")
-            if (proxyUidStr.isNotEmpty()) {
-                RootChecker.execute("ip6tables -t nat -I $CHAIN_DNS_LOCAL_V6 1 -m owner --uid-owner $proxyUidStr -j RETURN")
-            }
-            // UDP DNS hijack
-            RootChecker.execute("ip6tables -t nat -A $CHAIN_DNS_LOCAL_V6 -p udp --dport 53 -j REDIRECT --to-ports $DNS_HIJACK_PORT")
-            // TCP DNS hijack (for large DNS responses)
-            RootChecker.execute("ip6tables -t nat -A $CHAIN_DNS_LOCAL_V6 -p tcp --dport 53 -j REDIRECT --to-ports $DNS_HIJACK_PORT")
-            RootChecker.execute("ip6tables -t nat -I OUTPUT -j $CHAIN_DNS_LOCAL_V6")
-        } else {
-            // CLASH_DNS_EXTERNAL_V6 (PREROUTING) - mangle mode
-            RootChecker.execute("ip6tables -t mangle -F $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t mangle -X $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t mangle -N $CHAIN_DNS_EXTERNAL_V6")
-            // UDP DNS hijack
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_DNS_EXTERNAL_V6 -p udp --dport 53 -j TPROXY --tproxy-mark $MARK_ID --on-port $DNS_HIJACK_PORT")
-            // TCP DNS hijack (for large DNS responses)
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_DNS_EXTERNAL_V6 -p tcp --dport 53 -j TPROXY --tproxy-mark $MARK_ID --on-port $DNS_HIJACK_PORT")
-            RootChecker.execute("ip6tables -t mangle -I PREROUTING -j $CHAIN_DNS_EXTERNAL_V6")
-
-            // CLASH_DNS_LOCAL_V6 (OUTPUT) - mangle mode
-            RootChecker.execute("ip6tables -t mangle -F $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t mangle -X $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            RootChecker.execute("ip6tables -t mangle -N $CHAIN_DNS_LOCAL_V6")
-            if (proxyUidStr.isNotEmpty()) {
-                RootChecker.execute("ip6tables -t mangle -I $CHAIN_DNS_LOCAL_V6 1 -m owner --uid-owner $proxyUidStr -j RETURN")
-            }
-            // UDP DNS hijack
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_DNS_LOCAL_V6 -p udp --dport 53 -j MARK --set-xmark $MARK_ID")
-            // TCP DNS hijack (for large DNS responses)
-            RootChecker.execute("ip6tables -t mangle -A $CHAIN_DNS_LOCAL_V6 -p tcp --dport 53 -j MARK --set-xmark $MARK_ID")
-            RootChecker.execute("ip6tables -t mangle -I OUTPUT -j $CHAIN_DNS_LOCAL_V6")
-        }
-    }
-
-    /**
-     * DNS hijack - nat table REDIRECT mode
-     * Support both UDP and TCP DNS queries
-     */
-    private fun applyDnsHijackNatMode(proxyUidStr: String): Boolean {
-        if (!ensureChain("nat", CHAIN_DNS_EXTERNAL)) {
-            return false
-        }
-        // UDP DNS hijack
-        RootChecker.execute("iptables -t nat -A $CHAIN_DNS_EXTERNAL -p udp --dport 53 -j REDIRECT --to-ports $DNS_HIJACK_PORT")
-        // TCP DNS hijack (for large DNS responses)
-        RootChecker.execute("iptables -t nat -A $CHAIN_DNS_EXTERNAL -p tcp --dport 53 -j REDIRECT --to-ports $DNS_HIJACK_PORT")
-        RootChecker.execute("iptables -t nat -I PREROUTING -j $CHAIN_DNS_EXTERNAL")
-
-        if (!ensureChain("nat", CHAIN_DNS_LOCAL)) {
-            return false
-        }
-        if (proxyUidStr.isNotEmpty()) {
-            RootChecker.execute("iptables -t nat -I $CHAIN_DNS_LOCAL 1 -m owner --uid-owner $proxyUidStr -j RETURN")
-        }
-        // UDP DNS hijack
-        RootChecker.execute("iptables -t nat -A $CHAIN_DNS_LOCAL -p udp --dport 53 -j REDIRECT --to-ports $DNS_HIJACK_PORT")
-        // TCP DNS hijack (for large DNS responses)
-        RootChecker.execute("iptables -t nat -A $CHAIN_DNS_LOCAL -p tcp --dport 53 -j REDIRECT --to-ports $DNS_HIJACK_PORT")
-        RootChecker.execute("iptables -t nat -I OUTPUT -j $CHAIN_DNS_LOCAL")
-
-        return true
-    }
-
-    /**
-     * DNS hijack - mangle table TPROXY mode
-     * Support both UDP and TCP DNS queries
-     */
-    private fun applyDnsHijackMangleMode(proxyUidStr: String, dnsPort: Int): Boolean {
-        if (!ensureChain("mangle", CHAIN_DNS_EXTERNAL)) {
-            return false
-        }
-        // UDP DNS hijack
-        RootChecker.execute("iptables -t mangle -A $CHAIN_DNS_EXTERNAL -p udp --dport 53 -j TPROXY --tproxy-mark $MARK_ID --on-port $dnsPort")
-        // TCP DNS hijack (for large DNS responses)
-        RootChecker.execute("iptables -t mangle -A $CHAIN_DNS_EXTERNAL -p tcp --dport 53 -j TPROXY --tproxy-mark $MARK_ID --on-port $dnsPort")
-        RootChecker.execute("iptables -t mangle -I PREROUTING -j $CHAIN_DNS_EXTERNAL")
-
-        if (!ensureChain("mangle", CHAIN_DNS_LOCAL)) {
-            return false
-        }
-        if (proxyUidStr.isNotEmpty()) {
-            RootChecker.execute("iptables -t mangle -I $CHAIN_DNS_LOCAL 1 -m owner --uid-owner $proxyUidStr -j RETURN")
-        }
-        // UDP DNS hijack
-        RootChecker.execute("iptables -t mangle -A $CHAIN_DNS_LOCAL -p udp --dport 53 -j MARK --set-xmark $MARK_ID")
-        // TCP DNS hijack (for large DNS responses)
-        RootChecker.execute("iptables -t mangle -A $CHAIN_DNS_LOCAL -p tcp --dport 53 -j MARK --set-xmark $MARK_ID")
-        RootChecker.execute("iptables -t mangle -I OUTPUT -j $CHAIN_DNS_LOCAL")
-
-        return true
-    }
-
-    /**
-     * REDIRECT mode - TCP only
-     */
-    private fun applyRedirect(proxyUid: Int): Pair<Boolean, String> {
-        if (!ensureChain("nat", CHAIN_EXTERNAL)) {
-            return Pair(false, "Create chain failed")
-        }
-
-        val redirectBypassSubnets = listOf(
-            "0.0.0.0/8", "10.0.0.0/8", "100.0.0.0/8", "127.0.0.0/8",
-            "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
-            "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32"
-        )
-        val hotspotSubnets = getHotspotSubnets()
-
-        for (subnet in redirectBypassSubnets) {
-            var shouldSkip = false
-            for (hotspotSubnet in hotspotSubnets) {
-                if (isSubnetContained(hotspotSubnet, subnet)) {
-                    shouldSkip = true
-                    break
-                }
-            }
-            if (shouldSkip) {
-                continue
-            }
-            val (code, output) = RootChecker.execute("iptables -t nat -A $CHAIN_EXTERNAL -d $subnet -j RETURN")
-            if (code != 0) {
-                clearTransparentProxy()
-                return Pair(false, "REDIRECT bypass rule failed: $output")
-            }
-        }
-
-        val (uidCode, uidOutput) = RootChecker.execute("iptables -t nat -A $CHAIN_EXTERNAL -m owner --uid-owner $proxyUid -j RETURN")
-        if (uidCode != 0) {
-            clearTransparentProxy()
-            return Pair(false, "REDIRECT proxy self rule failed: $uidOutput")
-        }
-
-        val hotspotIfaces = getHotspotInterfaces()
-        for (iface in hotspotIfaces) {
-            RootChecker.execute("iptables -t nat -A $CHAIN_EXTERNAL -p tcp -i $iface -j REDIRECT --to-ports $TPROXY_PORT")
-        }
-
-        val (code, output) = RootChecker.execute("iptables -t nat -A $CHAIN_EXTERNAL -p tcp -j REDIRECT --to-ports $TPROXY_PORT")
-        if (code != 0) {
-            clearTransparentProxy()
-            return Pair(false, "REDIRECT execution failed: $output")
-        }
-
-        val (code2, output2) = RootChecker.execute("iptables -t nat -I OUTPUT -j $CHAIN_EXTERNAL")
-        if (code2 != 0) {
-            clearTransparentProxy()
-            return Pair(false, "REDIRECT add OUTPUT failed: $output2")
-        }
-
-        return Pair(true, "")
-    }
+    // Do not mutate global Android kernel settings. Prior releases guessed
+    // defaults on disable (including ip_forward=0), breaking unrelated
+    // routing and tethering. Without an original snapshot no restore is safe.
+
+    // No verified listener contract exists between the app core and shell.
+    // Never redirect traffic or change Android marks to guessed inbound ports.
+    suspend fun applyTransparentProxy(): Pair<Boolean, String> =
+        false to PREFLIGHT_REFUSED
+
+    // No current core contract establishes an app-owned DNS inbound at a
+    // known port for both transports and address families. A wildcard socket
+    // may belong to another app and is not proof. Never install interception
+    // before that contract exists; legacy cleanup remains independently usable.
+    @Suppress("UNUSED_PARAMETER")
+    private fun applyDnsHijackV6(proxyUidStr: String): Boolean = false
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun applyDnsHijackNatMode(proxyUidStr: String): Boolean = false
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun applyDnsHijackMangleMode(proxyUidStr: String, dnsPort: Int): Boolean = false
 
     /**
      * Clear transparent proxy rules - complete cleanup
      */
-    private fun clearTransparentProxy() {
-        // Restore kernel parameters to default values
-        restoreKernel()
+    private var routeOwnedV4 = false
+    private var routeOwnedV6 = false
 
-        val commands = mutableListOf(
-            // Clean IPv4 routing rules
-            "ip rule del fwmark $MARK_VALUE table $TABLE_ID pref $TABLE_PREF 2>/dev/null",
-            "ip route del local default dev lo table $TABLE_ID 2>/dev/null",
-
-            // Clean IPv6 routing rules
-            "ip -6 rule del fwmark $MARK_VALUE table $TABLE_ID pref $TABLE_PREF 2>/dev/null",
-            "ip -6 route del local default dev lo table $TABLE_ID 2>/dev/null",
-
-            // Clean DIVERT chain (TCP + UDP)
-            "iptables -t mangle -D PREROUTING -p tcp -m socket -j $CHAIN_DIVERT 2>/dev/null",
-            "iptables -t mangle -D PREROUTING -p udp -m socket -j $CHAIN_DIVERT 2>/dev/null",
-            "iptables -t mangle -F $CHAIN_DIVERT 2>/dev/null",
-            "iptables -t mangle -X $CHAIN_DIVERT 2>/dev/null",
-
-            // Clean DIVERT_V6 chain (TCP + UDP)
-            "ip6tables -t mangle -D PREROUTING -p tcp -m socket -j $CHAIN_DIVERT_V6 2>/dev/null",
-            "ip6tables -t mangle -D PREROUTING -p udp -m socket -j $CHAIN_DIVERT_V6 2>/dev/null",
-            "ip6tables -t mangle -F $CHAIN_DIVERT_V6 2>/dev/null",
-            "ip6tables -t mangle -X $CHAIN_DIVERT_V6 2>/dev/null",
-        )
-
-        // Clean DNS chains (mangle and nat tables)
-        for (table in listOf("nat", "mangle")) {
-            commands.add("iptables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            commands.add("iptables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL 2>/dev/null")
-            commands.add("iptables -t $table -F $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            commands.add("iptables -t $table -X $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            commands.add("iptables -t $table -F $CHAIN_DNS_LOCAL 2>/dev/null")
-            commands.add("iptables -t $table -X $CHAIN_DNS_LOCAL 2>/dev/null")
-
-            // IPv6 DNS chains
-            commands.add("ip6tables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            commands.add("ip6tables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            commands.add("ip6tables -t $table -F $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            commands.add("ip6tables -t $table -X $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            commands.add("ip6tables -t $table -F $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            commands.add("ip6tables -t $table -X $CHAIN_DNS_LOCAL_V6 2>/dev/null")
+    private fun clearTransparentProxy(): Boolean {
+        if (!isRootAvailable()) return false
+        val (c4, rules4) = RootChecker.execute("iptables -t mangle -S")
+        val (c6, rules6) = RootChecker.execute("ip6tables -t mangle -S")
+        val uid = getAppUid()
+        fun body(lines: List<String>, chain: String) =
+            lines.filter { it.startsWith("-A $chain ") }.map { it.removePrefix("-A $chain ") }
+        val addressReturn = Regex("""-d [0-9a-fA-F.:/]+ -j RETURN""")
+        val dnsReturn = Regex("""-p (tcp|udp) -m (tcp|udp) --dport 53 -j RETURN""")
+        val protocolMark = Regex("""-p (tcp|udp) -j MARK --set-xmark 0x1/0x1""")
+        val socketMark = Regex("""-p (tcp|udp) -m socket --transparent -j MARK --set-xmark 0x1/0x1""")
+        fun standardTproxy(rule: String): Boolean {
+            if (!rule.startsWith("-i ") && !rule.startsWith("-p ")) return false
+            val pattern = Regex("""(?:-i [a-zA-Z0-9._:-]+ -p (?:tcp|udp)|-p (?:tcp|udp) -i [a-zA-Z0-9._:-]+) -j TPROXY (?:--on-port 7892 --on-ip (?:0\.0\.0\.0|::) --tproxy-mark 0x1/0x1|--tproxy-mark 0x1/0x1 --on-port 7892|--on-port 7892 --tproxy-mark 0x1/0x1)""")
+            return pattern.matches(rule)
         }
-
-        commands.addAll(
-            listOf(
-                // Clean BOX_LOCAL and BOX_EXTERNAL
-                "iptables -t mangle -D PREROUTING -j $CHAIN_EXTERNAL 2>/dev/null",
-                "iptables -t mangle -D OUTPUT -j $CHAIN_LOCAL 2>/dev/null",
-                "iptables -t mangle -F $CHAIN_EXTERNAL 2>/dev/null",
-                "iptables -t mangle -X $CHAIN_EXTERNAL 2>/dev/null",
-                "iptables -t mangle -F $CHAIN_LOCAL 2>/dev/null",
-                "iptables -t mangle -X $CHAIN_LOCAL 2>/dev/null",
-
-                // Clean IPv6 chains
-                "ip6tables -t mangle -D PREROUTING -j $CHAIN_EXTERNAL_V6 2>/dev/null",
-                "ip6tables -t mangle -D OUTPUT -j $CHAIN_LOCAL_V6 2>/dev/null",
-                "ip6tables -t mangle -F $CHAIN_EXTERNAL_V6 2>/dev/null",
-                "ip6tables -t mangle -X $CHAIN_EXTERNAL_V6 2>/dev/null",
-                "ip6tables -t mangle -F $CHAIN_LOCAL_V6 2>/dev/null",
-                "ip6tables -t mangle -X $CHAIN_LOCAL_V6 2>/dev/null",
-
-                // Clean nat table
-                "iptables -t nat -D OUTPUT -j $CHAIN_EXTERNAL 2>/dev/null",
-                "iptables -t nat -F $CHAIN_EXTERNAL 2>/dev/null",
-                "iptables -t nat -X $CHAIN_EXTERNAL 2>/dev/null",
-
-                // Clean LOCAL_IP chain
-                "iptables -t mangle -F $CHAIN_LOCAL_IP 2>/dev/null",
-                "iptables -t mangle -X $CHAIN_LOCAL_IP 2>/dev/null",
-                "iptables -t mangle -F $CHAIN_LOCAL_IP_V6 2>/dev/null",
-                "iptables -t mangle -X $CHAIN_LOCAL_IP_V6 2>/dev/null",
-            )
-        )
-
-        RootChecker.executeScript(commands)
+        fun ownsTproxy(lines: List<String>, external: String, local: String, localIP: String, divert: String): Boolean {
+            val ext = body(lines, external)
+            val loc = body(lines, local)
+            return uid > 0 && "-m owner --uid-owner $uid -j RETURN" in loc &&
+                ext.any(::standardTproxy) &&
+                ext.all { addressReturn.matches(it) || dnsReturn.matches(it) || socketMark.matches(it) ||
+                    standardTproxy(it) || it == "-m socket -j RETURN" || it == "-j $localIP" } &&
+                loc.all { addressReturn.matches(it) || dnsReturn.matches(it) || protocolMark.matches(it) ||
+                    it in setOf("-m owner --uid-owner $uid -j RETURN", "-j CONNMARK --restore-mark",
+                        "-m mark --mark 0x1/0x1 -j ACCEPT", "-j CONNMARK --save-mark", "-j $localIP",
+                        "-j CONNMARK --restore-mark --nfmask 0xffffffff --ctmask 0xffffffff",
+                        "-j CONNMARK --save-mark --nfmask 0xffffffff --ctmask 0xffffffff") } &&
+                body(lines, localIP).all(addressReturn::matches) &&
+                body(lines, divert).all { it in setOf("-j MARK --set-xmark 0x1/0x1", "-j ACCEPT") }
+        }
+        fun ownsNat(lines: List<String>): Boolean {
+            val ext = body(lines, CHAIN_EXTERNAL)
+            val redirect = Regex("""(?:-i [a-zA-Z0-9._:-]+ )?-p tcp -j REDIRECT --to-ports 7892""")
+            return uid > 0 && "-m owner --uid-owner $uid -j RETURN" in ext && ext.any(redirect::matches) &&
+                ext.all { addressReturn.matches(it) || redirect.matches(it) || it == "-m owner --uid-owner $uid -j RETURN" } &&
+                body(lines, CHAIN_LOCAL).isEmpty()
+        }
+        // This exact legacy UID+listener signature is positive ownership
+        // evidence; absence or similarly named foreign chains cannot authorize
+        // deletion of Android's shared route table.
+        val owns4 = routeOwnedV4 || c4 == 0 && ownsTproxy(rules4.lines().map(String::trim), CHAIN_EXTERNAL, CHAIN_LOCAL, CHAIN_LOCAL_IP, CHAIN_DIVERT)
+        val owns6 = routeOwnedV6 || c6 == 0 && ownsTproxy(rules6.lines().map(String::trim), CHAIN_EXTERNAL_V6, CHAIN_LOCAL_V6, CHAIN_LOCAL_IP_V6, CHAIN_DIVERT_V6)
+        val cleanup = RootFirewallCleanup
+        fun hook(parent: String, target: String, args: String = "") = RootFirewallCleanup.Hook(parent, args, target)
+        val v4 = cleanup.cleanup("iptables", "mangle", listOf(CHAIN_EXTERNAL, CHAIN_LOCAL, CHAIN_DIVERT, CHAIN_LOCAL_IP), listOf(
+            hook("PREROUTING", CHAIN_EXTERNAL), hook("OUTPUT", CHAIN_LOCAL),
+            hook("PREROUTING", CHAIN_DIVERT, "-p tcp -m socket"), hook("PREROUTING", CHAIN_DIVERT, "-p udp -m socket"),
+        ), RootChecker::execute) { lines -> ownsTproxy(lines, CHAIN_EXTERNAL, CHAIN_LOCAL, CHAIN_LOCAL_IP, CHAIN_DIVERT) }
+        val v6 = cleanup.cleanup("ip6tables", "mangle", listOf(CHAIN_EXTERNAL_V6, CHAIN_LOCAL_V6, CHAIN_DIVERT_V6, CHAIN_LOCAL_IP_V6), listOf(
+            hook("PREROUTING", CHAIN_EXTERNAL_V6), hook("OUTPUT", CHAIN_LOCAL_V6),
+            hook("PREROUTING", CHAIN_DIVERT_V6, "-p tcp -m socket"), hook("PREROUTING", CHAIN_DIVERT_V6, "-p udp -m socket"),
+        ), RootChecker::execute) { lines -> ownsTproxy(lines, CHAIN_EXTERNAL_V6, CHAIN_LOCAL_V6, CHAIN_LOCAL_IP_V6, CHAIN_DIVERT_V6) }
+        val nat = cleanup.cleanup("iptables", "nat", listOf(CHAIN_EXTERNAL, CHAIN_LOCAL), listOf(
+            hook("OUTPUT", CHAIN_EXTERNAL), hook("PREROUTING", CHAIN_EXTERNAL), hook("OUTPUT", CHAIN_LOCAL),
+        ), RootChecker::execute, ::ownsNat)
+        val dns = clearDnsHijack()
+        // Remove route only after app interception hooks are gone.
+        if (owns4) routeOwnedV4 = true
+        if (owns6) routeOwnedV6 = true
+        val route4 = v4 && dns && clearOwnedRoute("", owns4)
+        val route6 = v6 && dns && clearOwnedRoute(" -6", owns6)
+        if (route4) routeOwnedV4 = false
+        if (route6) routeOwnedV6 = false
+        return v4 && v6 && nat && dns && route4 && route6
     }
 
-    /**
-     * Apply lock background rules
-     */
-    suspend fun applyLockBackground(): Pair<Boolean, String> {
-        if (!isRootAvailable()) return false to "Root session unavailable"
-        clearLockBackground()
+    private fun clearOwnedRoute(family: String, owned: Boolean): Boolean =
+        RootFirewallCleanup.cleanupLegacyRoute("ip$family", owned, RootChecker::execute)
 
-        if (!ensureChain("mangle", CHAIN_LOCK_BG)) {
-            return Pair(false, "Create lock chain failed")
-        }
-
-        val steps = listOf(
-            "iptables -t mangle -A $CHAIN_LOCK_BG -j CONNMARK --restore-mark",
-            "iptables -t mangle -A $CHAIN_LOCK_BG -m mark ! --mark 0 -j RETURN",
-            "iptables -t mangle -A $CHAIN_LOCK_BG -j MARK --set-xmark $MARK_ID",
-            "iptables -t mangle -A $CHAIN_LOCK_BG -j CONNMARK --save-mark",
-            "iptables -t mangle -I OUTPUT -j $CHAIN_LOCK_BG",
-        )
-        for (cmd in steps) {
-            val (code, output) = RootChecker.execute(cmd)
-            if (code != 0) {
-                clearLockBackground()
-                return Pair(false, "Lock background execution failed: $output")
-            }
-        }
-        return Pair(true, "")
-    }
+    // Global conntrack marks overlap Android network-selection marks.
+    suspend fun applyLockBackground(): Pair<Boolean, String> =
+        false to PREFLIGHT_REFUSED
 
     /**
      * Clear lock background rules
      */
-    private fun clearLockBackground() {
-        RootChecker.execute("iptables -t mangle -D OUTPUT -j $CHAIN_LOCK_BG 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -F $CHAIN_LOCK_BG 2>/dev/null")
-        RootChecker.execute("iptables -t mangle -X $CHAIN_LOCK_BG 2>/dev/null")
-    }
+    private fun clearLockBackground(): Boolean =
+        isRootAvailable() && RootFirewallCleanup.cleanup("iptables", "mangle",
+            listOf(CHAIN_LOCK_BG), listOf(RootFirewallCleanup.Hook("OUTPUT", "", CHAIN_LOCK_BG)), RootChecker::execute) { lines ->
+                val body = lines.filter { it.startsWith("-A $CHAIN_LOCK_BG ") }
+                body.size == 4 &&
+                    body.any { it.endsWith("-j CONNMARK --restore-mark") || it.endsWith("-j CONNMARK --restore-mark --nfmask 0xffffffff --ctmask 0xffffffff") } &&
+                    body.any { it.endsWith("-m mark ! --mark 0x0 -j RETURN") || it.endsWith("-m mark ! --mark 0x0/0xffffffff -j RETURN") } &&
+                    body.any { it.endsWith("-j MARK --set-xmark $MARK_ID") } &&
+                    body.any { it.endsWith("-j CONNMARK --save-mark") || it.endsWith("-j CONNMARK --save-mark --nfmask 0xffffffff --ctmask 0xffffffff") }
+            }
 
     /**
      * Apply DNS hijack rules (independent call)
      */
-    suspend fun applyDnsHijack(): Pair<Boolean, String> {
-        if (!isRootAvailable()) return false to "Root session unavailable"
-        clearDnsHijack()
+    suspend fun applyDnsHijack(): Pair<Boolean, String> =
+        false to PREFLIGHT_REFUSED // Never clear potentially shared active DNS chains on enable.
 
-        val proxyUid = getAppUid()
-        val proxyUidStr = if (proxyUid > 0) proxyUid.toString() else ""
-
-        if (useNatTableForDns) {
-            if (!applyDnsHijackNatMode(proxyUidStr)) {
-                return Pair(false, "Create DNS hijack chain failed")
+    private fun clearDnsFamily(ipv6: Boolean): Boolean {
+        val tool = if (ipv6) "ip6tables" else "iptables"
+        val external = if (ipv6) CHAIN_DNS_EXTERNAL_V6 else CHAIN_DNS_EXTERNAL
+        val local = if (ipv6) CHAIN_DNS_LOCAL_V6 else CHAIN_DNS_LOCAL
+        val uid = getAppUid()
+        val hooks = listOf(
+            RootFirewallCleanup.Hook("PREROUTING", "", external),
+            RootFirewallCleanup.Hook("OUTPUT", "", local),
+        )
+        var verified = true
+        for (table in listOf("nat", "mangle")) {
+            val clean = RootFirewallCleanup.cleanup(tool, table, listOf(external, local), hooks, RootChecker::execute) {
+                LegacyDnsOwnership.matches(it, ipv6, table, uid)
             }
-        } else {
-            if (!applyDnsHijackMangleMode(proxyUidStr, DNS_HIJACK_PORT)) {
-                return Pair(false, "Create DNS hijack chain failed")
-            }
+            if (!clean) verified = false
         }
-
-        return Pair(true, "")
+        return verified
     }
 
-    /**
-     * Clear DNS hijack rules
-     */
-    private fun clearDnsHijack() {
-        val commands = mutableListOf<String>()
-        for (table in listOf("nat", "mangle")) {
-            commands.add("iptables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            commands.add("iptables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL 2>/dev/null")
-            commands.add("iptables -t $table -F $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            commands.add("iptables -t $table -X $CHAIN_DNS_EXTERNAL 2>/dev/null")
-            commands.add("iptables -t $table -F $CHAIN_DNS_LOCAL 2>/dev/null")
-            commands.add("iptables -t $table -X $CHAIN_DNS_LOCAL 2>/dev/null")
-
-            // IPv6 DNS chains
-            commands.add("ip6tables -t $table -D PREROUTING -j $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            commands.add("ip6tables -t $table -D OUTPUT -j $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            commands.add("ip6tables -t $table -F $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            commands.add("ip6tables -t $table -X $CHAIN_DNS_EXTERNAL_V6 2>/dev/null")
-            commands.add("ip6tables -t $table -F $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-            commands.add("ip6tables -t $table -X $CHAIN_DNS_LOCAL_V6 2>/dev/null")
-        }
-        RootChecker.executeScript(commands)
+    private fun clearDnsHijack(): Boolean {
+        val ipv4 = clearDnsFamily(false)
+        val ipv6 = clearDnsFamily(true)
+        return ipv4 && ipv6
     }
 
     /**
      * Clear transparent proxy rules individually
      */
-    suspend fun clearTransparentProxyRules() {
-        clearTransparentProxy()
-    }
+    suspend fun clearTransparentProxyRules(): Boolean = synchronized(mutationLock) { clearTransparentProxy() }
 
     /**
      * Clear lock background rules individually
      */
-    suspend fun clearLockBackgroundRules() {
-        clearLockBackground()
-    }
+    suspend fun clearLockBackgroundRules(): Boolean = synchronized(mutationLock) { clearLockBackground() }
 
     /**
      * Clear DNS hijack rules individually
      */
-    suspend fun clearDnsHijackRules() {
-        clearDnsHijack()
-    }
+    suspend fun clearDnsHijackRules(): Boolean = synchronized(mutationLock) { clearDnsHijack() }
 
     /**
      * Clear all rules
      */
-    suspend fun clearAllRules() {
-        clearTransparentProxy()
-        clearLockBackground()
-        clearDnsHijack()
+    suspend fun clearAllRules(): Boolean = synchronized(mutationLock) {
+        val transparent = clearTransparentProxy()
+        val lock = clearLockBackground()
+        transparent && lock
     }
 
-    /**
-     * Check and cleanup any leftover rules from previous installations
-     * This is called on app startup to ensure no stale rules remain
-     * 
-     * This method is lightweight and only executes on startup,
-     * so it doesn't affect runtime performance.
-     */
-    fun cleanupLeftoverRules() {
-        try {
-            // Check if root is available
-            if (!isRootAvailable()) {
-                return
-            }
-            
-            // Cleanup DNS hijack chains if they exist
-            for (table in listOf("nat", "mangle")) {
-                // IPv4 cleanup
-                cleanupChainIfExists(table, CHAIN_DNS_EXTERNAL)
-                cleanupChainIfExists(table, CHAIN_DNS_LOCAL)
-                
-                // IPv6 cleanup
-                cleanupChainIfExists(table, CHAIN_DNS_EXTERNAL_V6, true)
-                cleanupChainIfExists(table, CHAIN_DNS_LOCAL_V6, true)
-            }
-            
-            // Also cleanup transparent proxy chains
-            for (table in listOf("nat", "mangle")) {
-                cleanupChainIfExists(table, CHAIN_EXTERNAL)
-                cleanupChainIfExists(table, CHAIN_LOCAL)
-                cleanupChainIfExists(table, CHAIN_EXTERNAL_V6, true)
-                cleanupChainIfExists(table, CHAIN_LOCAL_V6, true)
-            }
-        } catch (e: Exception) {
-            // Ignore any errors - this is a best-effort cleanup
-        }
-    }
-
-    private fun cleanupChainIfExists(table: String, chain: String, ipv6: Boolean = false) {
-        val cmd = if (ipv6) "ip6tables" else "iptables"
-        
-        // Remove chain from PREROUTING and OUTPUT
-        RootChecker.execute("$cmd -t $table -D PREROUTING -j $chain 2>/dev/null")
-        RootChecker.execute("$cmd -t $table -D OUTPUT -j $chain 2>/dev/null")
-        RootChecker.execute("$cmd -t $table -D FORWARD -j $chain 2>/dev/null")
-        
-        // Flush and remove the chain
-        RootChecker.execute("$cmd -t $table -F $chain 2>/dev/null")
-        RootChecker.execute("$cmd -t $table -X $chain 2>/dev/null")
+    /** Passive cleanup of exact app-owned rules; never authorize root here. */
+    fun cleanupLeftoverRules(): Boolean = synchronized(mutationLock) {
+        if (!isRootAvailable()) return@synchronized false
+        val transparent = clearTransparentProxy()
+        val lock = clearLockBackground()
+        transparent && lock
     }
 }

@@ -72,7 +72,7 @@
                         android:contentDescription="@string/more"
                         android:padding="12dp"
                         android:src="@drawable/ic_baseline_more_vert"
-                        android:visibility="@{streaming ? View.GONE : View.VISIBLE}" />
+                        android:visibility="visible" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -88,7 +88,7 @@
                         android:textColor="?attr/colorOnSurface"
                         android:textStyle="bold"
                         android:onClick="@{() -> self.requests.offer(Request.Close)}"
-                        android:visibility="@{streaming ? View.VISIBLE : View.GONE}" />
+                        android:visibility="gone" />
                 </FrameLayout>
 
             </RelativeLayout>

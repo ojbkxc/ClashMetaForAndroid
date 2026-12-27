@@ -6,8 +6,17 @@
     <string name="root_session_granted">Root 会话可用。</string>
     <string name="root_session_not_granted">未获得 Root 权限，没有开启任何功能。可到 Root 管理器检查，或继续使用普通 VPN。</string>
     <string name="root_session_lost">Root 会话已不可用，未更改保存的设置。</string>
-    <string name="root_hotspot_scope">普通 TUN 不会自动代理热点设备。支持的设备可通过 Root 透明代理接管识别到的热点接口，默认关闭。开启后请实际验证热点设备是否走代理。</string>
+    <string name="root_hotspot_scope">本版本暂不开放未经验证的 Root 转发、劫持或后台锁定。可清理旧规则；TUN 不会自动代理热点设备。</string>
     <string name="root_clear_confirm">请求清理 Clash 管理的 Root 规则，并关闭对应的已保存选项？</string>
     <string name="root_cleanup_requested">已请求清理并更新已保存选项，系统规则尚未单独验证。</string>
     <string name="root_feature_unavailable">系统未能应用本次更改，原开关设置已保留。</string>
+    <string name="root_cleanup_verified">已验证 Clash 管理的 Root 规则不存在，已更新设置。</string>
+    <string name="root_cleanup_unverified">无法确认系统规则的状态，原设置已保留；可能仍需清理。</string>
+    <string name="root_cleanup_retry">可能仍有 Root 规则残留。请先重试清理，再开启相关功能。</string>
+    <string name="root_cleanup_reauthorize">可能仍有 Root 规则残留。请重新授权后重试清理。</string>
+    <string name="root_cleanup_retry_feature">清理未确认。点击重试清理，不会开启功能。</string>
+    <string name="root_disconnect_cleanup_hint">代理已停止。已开启的 Root 选项可能仍有系统规则残留；不再需要时，请在此清理。</string>
+    <string name="root_transparent_cleanup_dns_confirm">透明代理与 DNS 劫持共享部分规则。清理透明代理时也会清理 DNS 劫持，确认关闭这两个功能？</string>
+    <string name="root_enable_refused">未启用：本机监听器、系统能力或权限未就绪，原设置不变。</string>
+    <string name="root_new_enable_unavailable">本版本暂不支持开启；仍可清理旧规则。</string>
 </resources>

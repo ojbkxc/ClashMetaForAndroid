@@ -1,6 +1,7 @@
 package com.github.kr328.clash.v2board
 
 import android.content.Context
+import com.github.kr328.clash.common.log.LogPrivacy
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -38,7 +39,7 @@ object SyncLog {
         val masked = urlPattern.replace(message) {
             if (maskedHost.matches(it.value)) it.value else maskUrl(it.value)
         }
-        return tokenPattern.replace(emailPattern.replace(masked, "***@***")) { "${it.groupValues[1]}=***" }
+        return LogPrivacy.redactSecrets(tokenPattern.replace(emailPattern.replace(masked, "***@***")) { "${it.groupValues[1]}=***" })
     }
 
     fun add(message: String) {

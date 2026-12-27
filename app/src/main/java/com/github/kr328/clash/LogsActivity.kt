@@ -3,6 +3,8 @@ package com.github.kr328.clash
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.setFileName
 import com.github.kr328.clash.design.LogsDesign
+import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.LogFile
 import com.github.kr328.clash.util.logsDir
 import kotlinx.coroutines.Dispatchers
@@ -35,14 +37,16 @@ class LogsActivity : BaseActivity<LogsDesign>() {
                     when (it) {
                         LogsDesign.Request.StartLogcat -> {
                             startActivity(LogcatActivity::class.intent)
-                            finish()
+
                         }
                         LogsDesign.Request.DeleteAll -> {
+                            if (LogcatService.running) {
+                                design.showToast(R.string.log_stop_before_delete, ToastDuration.Long)
+                                return@onReceive
+                            }
                             if (design.requestDeleteAll()) {
-                                withContext(Dispatchers.IO) {
-                                    deleteAllLogs()
-                                }
-
+                                val deleted = withContext(Dispatchers.IO) { deleteAllLogs() }
+                                if (!deleted) design.showToast(R.string.log_delete_failed, ToastDuration.Long)
                                 events.trySend(Event.ActivityStart)
                             }
                         }
@@ -56,12 +60,10 @@ class LogsActivity : BaseActivity<LogsDesign>() {
     }
 
     private fun loadFiles(): List<LogFile> {
-        val list = cacheDir.resolve("logs").listFiles()?.toList() ?: emptyList()
+        val list = cacheDir.resolve("logs").listFiles()?.filter { it.isFile } ?: emptyList()
 
-        return list.mapNotNull { LogFile.parseFromFileName(it.name) }
+        return list.mapNotNull { LogFile.parseFromFileName(it.name) }.sortedByDescending { it.date.time }
     }
 
-    private fun deleteAllLogs() {
-        logsDir.deleteRecursively()
-    }
+    private fun deleteAllLogs(): Boolean = logsDir.deleteRecursively()
 }

@@ -20,6 +20,9 @@ import com.github.kr328.clash.service.util.sendBroadcastSelf
 import kotlinx.coroutines.channels.Channel
 
 class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel.CONFLATED) {
+    companion object {
+        private val ownership = NetworkObserverOwnership()
+    }
     private val connectivity = service.getSystemService<ConnectivityManager>()!!
     private val updates = Channel<Unit>(Channel.CONFLATED)
     private val selection = NetworkSelection<Network>()
@@ -100,7 +103,7 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
             val legacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.O
             val caps = if (legacy) connectivity.getNetworkCapabilities(network) else null
             val links = if (legacy) connectivity.getLinkProperties(network) else null
-            selection.available(network, priority(caps), validated(caps), dns(links))
+            selection.available(network, priority(caps), validated(caps), dns(links), linksKnown = legacy)
             updates.trySend(Unit)
         }
 
@@ -132,33 +135,34 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
             Log.w("Network observation unavailable", e)
             return // leave Android's default network intact
         }
-        Clash.claimNodeProbeNetwork(this)
-        observing = true
+        ownership.claim(this) {
+            Clash.claimNodeProbeNetwork(this)
+            observing = true
+        }
         val publication = NetworkPublication<Network>()
         try {
             for (unused in updates) {
                 val next = selection.best()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) publishProbe(next)
                 val change = publication.accept(next)
-                if (change.dnsChanged) Clash.notifyDnsChanged(next.dns)
-                if (change.pathChanged) {
-                    // This is the currently selected physical network (or none), never the
-                    // callback's lost network. Invalidate old RTTs and reset stale connections
-                    // also on loss/recovery. First publication during startup needs no reset.
+                val accepted = ownership.publish(this) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) publishProbe(next)
+                    if (change.dnsChanged) Clash.notifyDnsChanged(next.dns)
                     if (change.resetConnections) {
                         Clash.notifyNetworkChanged()
                         service.sendBroadcastSelf(Intent(Intents.ACTION_PHYSICAL_NETWORK_CHANGED))
                     }
-                    enqueueEvent(next.network)
                 }
+                if (accepted && change.pathChanged) enqueueEvent(next.network)
             }
         } finally {
             observing = false
             probePath = null
-            Clash.releaseNodeProbeNetwork(this)
+            ownership.release(this) {
+                Clash.releaseNodeProbeNetwork(this)
+                Clash.notifyDnsChanged(emptyList())
+            }
             runCatching { connectivity.unregisterNetworkCallback(callback) }
             updates.close()
-            Clash.notifyDnsChanged(emptyList())
         }
     }
 }

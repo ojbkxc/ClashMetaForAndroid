@@ -3,5 +3,5 @@
     <string name="root_settings">Root và proxy điểm phát sóng</string>
     <string name="root_transparent_proxy">Proxy trong suốt (Root)</string>
     <string name="root_transparent_proxy_summary">Chuyển tiếp lưu lượng bằng quy tắc tường lửa Root. Proxy điểm phát sóng phụ thuộc thiết bị và chế độ hỗ trợ.</string>
-    <string name="root_hotspot_scope">TUN thông thường không tự động chuyển lưu lượng của thiết bị kết nối điểm phát sóng qua proxy. Root có thể xử lý giao diện điểm phát sóng được phát hiện trên thiết bị hỗ trợ. Mặc định tắt; hãy kiểm tra kết nối thực tế từ thiết bị khách.</string>
+    <string name="root_hotspot_scope">Phiên bản này không cho phép bật chuyển tiếp, chuyển hướng hoặc khóa nền Root chưa được xác minh. Có thể dọn quy tắc cũ. TUN không tự động proxy thiết bị dùng điểm phát sóng.</string>
 </resources>

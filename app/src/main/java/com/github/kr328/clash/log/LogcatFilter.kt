@@ -2,6 +2,7 @@ package com.github.kr328.clash.log
 
 import android.content.Context
 import com.github.kr328.clash.core.model.LogMessage
+import com.github.kr328.clash.common.log.LogPrivacy
 import com.github.kr328.clash.design.util.format
 import java.io.BufferedWriter
 import java.io.Writer
@@ -16,7 +17,7 @@ class LogcatFilter(output: Writer, private val context: Context) : BufferedWrite
         val time = message.time.format(context, includeDate = false)
         val level = message.level.name
 
-        appendLine(FORMAT.format(time, level, message.message))
+        appendLine(FORMAT.format(time, level, LogPrivacy.redact(message.message)))
     }
 
     companion object {
