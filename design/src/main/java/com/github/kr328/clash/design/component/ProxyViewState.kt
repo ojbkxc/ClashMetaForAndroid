@@ -8,6 +8,7 @@ import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.design.model.RouteDisplayLatency
+import com.github.kr328.clash.design.model.RouteNodePresentation
 import kotlin.math.roundToInt
 
 class ProxyViewState(
@@ -33,6 +34,16 @@ class ProxyViewState(
     val isSelected: Boolean
         get() = proxy.name == parent.now
 
+    val subscriptionHint = RouteNodePresentation.isSubscriptionHint(proxy.name, proxy.isGroup)
+    private val presentationSubtitle = if (subscriptionHint)
+        config.context.getString(R.string.route_subscription_hint) + " · " + proxy.subtitle else proxy.subtitle
+    private val groupLabel = if (proxy.isGroup) when (proxy.type.lowercase(java.util.Locale.ROOT)) {
+        "urltest" -> config.context.getString(R.string.route_group_auto)
+        "fallback" -> config.context.getString(R.string.route_group_fallback)
+        "loadbalance", "load-balance" -> config.context.getString(R.string.route_group_balance)
+        "selector" -> config.context.getString(R.string.route_group_manual)
+        else -> proxy.type
+    } else ""
     private var delayInitialized = false
     val latency = RouteLatencyLabel.from(proxy.isGroup, proxy.nodeDelay, proxy.nodeDelayKind, proxy.nodeTestState, proxy.type)
     val displayLatency = RouteDisplayLatency.from(latency, proxy.nodeDelay, proxy.nodeFreshForMs, proxy.delay, proxy.routeFreshForMs)
@@ -67,14 +78,14 @@ class ProxyViewState(
             title = proxy.name
 
             if (link == null) {
-                subtitle = proxy.type
+                subtitle = groupLabel
             } else if (linkNow != link.now) {
                 linkNow = link.now
-                subtitle = "${proxy.type} · ${link.now.ifEmpty { "—" }}"
+                subtitle = if (link.now.isBlank()) groupLabel else "$groupLabel · ${link.now}"
             }
         } else {
-            title = proxy.title
-            subtitle = proxy.subtitle
+            title = proxy.title.ifBlank { proxy.name }
+            subtitle = presentationSubtitle
         }
 
         if (parentNow != parent.now) {

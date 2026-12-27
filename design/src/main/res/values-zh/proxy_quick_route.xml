@@ -18,8 +18,8 @@
     <string name="route_restore_default_note">清除手动选择，使用配置的默认模式，可能为直连。</string>
     <string name="route_default_mode_active">已使用配置的默认模式</string>
     <string name="route_script">脚本</string>
-    <string name="route_mode_rule_note">推荐 · 不同服务按配置规则分流。</string>
-    <string name="route_mode_global_note">代理流量统一走全局组，不按用途分流。</string>
+    <string name="route_mode_rule_note">按规则分流（推荐）</string>
+    <string name="route_mode_global_note">代理流量走同一全局组。</string>
     <string name="route_mode_direct_note">流量直连，不使用代理节点。</string>
     <string name="route_mode_script_note">当前配置使用脚本模式。</string>
     <string name="route_global_unavailable">未找到全局组，不会用其他分组代替。</string>
@@ -35,11 +35,21 @@
     <string name="route_rtt_pending">待测</string>
     <string name="route_rtt_failed">测量失败</string>
     <string name="route_rtt_unsupported">不支持直测</string>
-    <string name="route_region_all">全部地区</string>
+    <string name="route_region_all">全部</string>
     <string name="route_region_filter_option">筛选地区：%1$s</string>
     <string name="route_region_no_matches">本组没有名称匹配 %1$s 的节点。清除筛选或切换分组。</string>
     <string name="route_purpose_missing_featured">订阅未单列：%1$s</string>
     <string name="route_purpose_no_groups">当前订阅暂无可用分组。</string>
-    <string name="route_group_selection">本组已选：%1$s</string>
+    <string name="route_group_selection">已选：%1$s</string>
     <string name="route_group_selection_locate">定位本组选中的成员：%1$s</string>
+    <string name="route_choose_group">选择分组</string>
+    <string name="route_nodes_heading">本组节点</string>
+    <string name="route_testing_short">本组测速中…</string>
+    <string name="route_show_subscription_hints">显示订阅提示（%1$d）</string>
+    <string name="route_hide_subscription_hints">收起订阅提示（%1$d）</string>
+    <string name="route_subscription_hint">订阅提示</string>
+    <string name="route_group_auto">自动测速</string>
+    <string name="route_group_fallback">故障转移</string>
+    <string name="route_group_balance">负载均衡</string>
+    <string name="route_group_manual">手动选择</string>
 </resources>

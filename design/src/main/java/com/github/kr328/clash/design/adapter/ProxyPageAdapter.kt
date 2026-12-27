@@ -9,6 +9,7 @@ import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.component.ProxyViewState
 import com.github.kr328.clash.design.model.ProxyPageState
 import com.github.kr328.clash.design.model.RouteRegionFilter
+import com.github.kr328.clash.design.model.RouteNodePresentation
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.NodeShareInteraction
 import com.github.kr328.clash.design.model.RouteLatencyLabel
@@ -31,6 +32,7 @@ class ProxyPageAdapter(
     private val confirmedParents = arrayOfNulls<ProxyState>(adapters.size)
     private val generations = IntArray(adapters.size)
     private val filterVersions = IntArray(adapters.size)
+    private val committedVersions = IntArray(adapters.size) { -1 }
     private val counts = IntArray(adapters.size) { -1 }
 
     val states = List(adapters.size) { ProxyPageState() }
@@ -54,18 +56,23 @@ class ProxyPageAdapter(
         }
 
         if (generation != generations[position] || !canPublish()) return false
+        committedVersions[position] = -1
         confirmedParents[position] = parent
         snapshots[position] = states
         adapters[position].selectable = selectable
         return true
     }
 
-    suspend fun filter(position: Int, pattern: String, query: String): Int? {
+    data class FilterResult(val hintCount: Int, val collapsible: Boolean)
+
+    suspend fun filter(position: Int, pattern: String, query: String, showHints: Boolean,
+        onCommitted: () -> Unit): FilterResult? {
         val source = snapshots[position] ?: return null
         val version = ++filterVersions[position]
         val regions = RouteRegionFilter(pattern)
-        val result = if (pattern.isEmpty() && query.isEmpty()) source else withContext(Dispatchers.Default) {
-            source.filterIndexed { index, state ->
+        val selectedName = confirmedParents[position]?.now
+        val result = withContext(Dispatchers.Default) {
+            val matches = if (pattern.isEmpty() && query.isEmpty()) source else source.filterIndexed { index, state ->
                 if (index % 64 == 0) ensureActive()
                 val proxy = state.proxy
                 regions.matches(proxy.name) &&
@@ -73,10 +80,18 @@ class ProxyPageAdapter(
                         proxy.title.contains(query, ignoreCase = true) ||
                         proxy.subtitle.contains(query, ignoreCase = true))
             }
+            RouteNodePresentation.arrange(matches, showHints, query.isNotEmpty(),
+                { it.subscriptionHint },
+                { it.proxy.name == selectedName })
         }
-        if (version != filterVersions[position] || source !== snapshots[position]) return null
-        counts[position] = result.size
-        adapters[position].updateStates(result)
+        if (version != filterVersions[position] || source !== snapshots[position] || confirmedParents[position]?.now != selectedName) return null
+        counts[position] = result.visible.size
+        adapters[position].updateStates(result.visible) {
+            if (version == filterVersions[position] && source === snapshots[position] && confirmedParents[position]?.now == selectedName) {
+                committedVersions[position] = version
+                onCommitted()
+            }
+        }
         // A group can be linked by visible nodes on other pages. Coalesce redraws per frame.
         val pager = parent
         if (pager != null && !redrawQueued) {
@@ -86,7 +101,7 @@ class ProxyPageAdapter(
                 requestRedrawVisible()
             }
         }
-        return result.size
+        return FilterResult(result.hintCount, result.collapsible)
     }
 
     fun invalidateGroup(position: Int) {
@@ -103,12 +118,12 @@ class ProxyPageAdapter(
     fun sourceCountAt(position: Int): Int = snapshots.getOrNull(position)?.size ?: -1
 
     fun selectedNameAt(position: Int): String? = confirmedParents.getOrNull(position)?.now
-        ?.takeIf { selected -> selected.isNotBlank() && snapshots[position]?.any { it.proxy.name == selected } == true }
+        ?.takeIf { selected -> selected.isNotBlank() && snapshots[position]?.singleOrNull { it.proxy.name == selected } != null }
 
     fun canSelectAt(position: Int) = snapshots.getOrNull(position) != null && adapters.getOrNull(position)?.selectable == true
 
     fun canSelectMember(position: Int, name: String): Boolean =
-        canSelectAt(position) && snapshots[position]?.any { it.proxy.name == name } == true
+        canSelectAt(position) && snapshots[position]?.singleOrNull { it.proxy.name == name } != null
 
     fun canActOnNode(target: NodeShareInteraction.Target): Boolean {
         val state = snapshots.getOrNull(target.index)?.singleOrNull { it.proxy.name == target.name } ?: return false
@@ -117,14 +132,17 @@ class ProxyPageAdapter(
             (target.testId.isEmpty() || target.testId == state.proxy.nodeTestId)
     }
 
+    fun hasSubscriptionHintsAt(position: Int): Boolean =
+        snapshots.getOrNull(position)?.any { it.subscriptionHint } == true
+
     fun hasSelectionAt(position: Int): Boolean =
-        snapshots.getOrNull(position)?.any { it.isSelected } == true
+        selectedNameAt(position) != null
 
     fun scrollToSelected(position: Int): Boolean {
-        val targetIndex = adapters.getOrNull(position)
-            ?.currentList
-            ?.indexOfFirst { it.isSelected }
-            ?: -1
+        val name = selectedNameAt(position) ?: return false
+        if (committedVersions[position] != filterVersions[position]) return false
+        val target = snapshots[position]?.singleOrNull { it.proxy.name == name } ?: return false
+        val targetIndex = adapters[position].currentList.indexOfFirst { it === target }
         if (targetIndex < 0) return false
         val recycler = (parent?.findViewHolderForAdapterPosition(position) as? ProxyPageFactory.Holder)?.recyclerView
             ?: return false

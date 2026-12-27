@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="local_purpose_entry">Purpose rules</string>
+    <string name="local_purpose_entry">Routing rules</string>
     <string name="local_purpose_title">Local purpose rules</string>
     <string name="local_purpose_explanation">Rule mode only. Supplements a limited set of known official service domains immediately before the subscription default MATCH. Existing subscription rules win; unlisted domains and shared CDNs still follow the subscription. Only verified manual groups are offered; not all service or UDP traffic is covered.</string>
     <string name="local_purpose_follow">Follow subscription</string>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="local_purpose_entry">用途设置</string>
+    <string name="local_purpose_entry">分流设置</string>
     <string name="local_purpose_title">本地用途分流</string>
     <string name="local_purpose_explanation">仅在规则模式下使用。在订阅默认 MATCH 前补充有限的已知官方服务域名，已有订阅规则优先；未列域名、共享 CDN 仍跟随订阅。仅可选择已验证的手选分组，不覆盖全部服务或 UDP 流量。</string>
     <string name="local_purpose_follow">跟随订阅</string>

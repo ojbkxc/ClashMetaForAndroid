@@ -16,10 +16,18 @@ import com.github.kr328.clash.design.model.RouteSelectionGate
 import com.github.kr328.clash.design.model.RouteDisplayLatency
 import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.util.withClash
+import com.github.kr328.clash.remote.Remote
+import com.github.kr328.clash.service.remote.IClashManager
 import com.github.kr328.clash.util.parseLocalPurposeRoutes
 import com.github.kr328.clash.design.util.showExceptionToast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.Job
 import com.github.kr328.clash.design.R as DesignR
 import com.github.kr328.clash.design.ui.ToastDuration
@@ -29,6 +37,22 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.channels.Channel
 
 class ProxyActivity : BaseActivity<ProxyDesign>() {
+    private companion object {
+        // UI cancellation cannot interrupt a health check already dispatched to native code.
+        val manualProbeGate = Mutex()
+    }
+
+    private suspend fun <T> awaitDispatchedProbe(block: suspend IClashManager.() -> T): T {
+        // Resolve while cancellable. An already dispatched probe is awaited once;
+        // never retry it against a replacement service after the screen has changed.
+        val remote = Remote.service.remote.get()
+        return withContext(Dispatchers.IO) {
+            val manager = remote.clash()
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) { manager.block() }
+        }
+    }
+
     private val physicalNetworkChanged = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intents.ACTION_PHYSICAL_NETWORK_CHANGED && intent.`package` == packageName) {
@@ -98,7 +122,18 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
             design.showSelectionPending(null)
         }
 
+        var runningTest: ProxyDesign.Request.ManualTest? = null
+        var runningTestJob: Job? = null
+        fun cancelManualTest() {
+            val old = runningTest ?: return
+            runningTest = null
+            runningTestJob?.cancel()
+            runningTestJob = null
+            design.finishUrlTest(old.index)
+        }
+
         fun invalidateLoads(clearRows: Boolean = true) {
+            cancelManualTest()
             design.dismissNodeShare()
             design.invalidateManualTestContext()
             invalidateSelections()
@@ -368,7 +403,11 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             invalidateLoads()
                             scheduleVisible()
                         }
-                        is ProxyDesign.Request.Visit -> scheduleVisible(it.index)
+                        is ProxyDesign.Request.Visit -> {
+                            if (runningTest?.let { test -> !design.isTestContextCurrent(test) } == true)
+                                cancelManualTest()
+                            scheduleVisible(it.index)
+                        }
                         is ProxyDesign.Request.Reload -> scheduleVisible(it.index, refresh = true)
                         is ProxyDesign.Request.Select -> {
                             val index = it.index
@@ -391,7 +430,17 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             val generation = loadGeneration
                             fun stillCurrent() = generation == loadGeneration &&
                                 activityStarted && design.isTestContextCurrent(test)
-                            launch {
+                            runningTest = test
+                            runningTestJob = launch {
+                                if (!manualProbeGate.tryLock()) {
+                                    if (runningTest === test) {
+                                        runningTest = null
+                                        runningTestJob = null
+                                        design.finishUrlTest(index)
+                                        if (stillCurrent()) design.showToast(DesignR.string.node_test_busy, ToastDuration.Short)
+                                    }
+                                    return@launch
+                                }
                                 val progress = launch {
                                     while (!routeHealth && isActive) {
                                         delay(1500)
@@ -414,13 +463,13 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                     if (!stillCurrent()) return@launch
                                     when (test) {
                                         is ProxyDesign.Request.ManualTest.RouteHealth ->
-                                            withClash { healthCheck(names[index]) }
+                                            awaitDispatchedProbe { healthCheck(names[index]) }
                                         is ProxyDesign.Request.ManualTest.Direct ->
-                                            withClash { retestNode(names[index], test.nodeId.orEmpty()) }
+                                            awaitDispatchedProbe { retestNode(names[index], test.nodeId.orEmpty()) }
                                         is ProxyDesign.Request.ManualTest.Combined -> {
                                             if (test.direct) {
                                                 try {
-                                                    withClash { retestNode(names[index], "") }
+                                                    awaitDispatchedProbe { retestNode(names[index], "") }
                                                 } catch (cancelled: CancellationException) {
                                                     throw cancelled
                                                 } catch (error: Exception) {
@@ -440,7 +489,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                                     display.needsFallback
                                                 }
                                             }
-                                            if (needsFallback && stillCurrent()) withClash { healthCheck(names[index]) }
+                                            if (needsFallback && stillCurrent()) awaitDispatchedProbe { healthCheck(names[index]) }
                                         }
                                     }
                                 } catch (cancelled: CancellationException) {
@@ -448,15 +497,19 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 } catch (error: Exception) {
                                     reportTestError(error)
                                 } finally {
+                                    manualProbeGate.unlock()
                                     progress.cancel()
-                                    if (isActive) {
+                                    if (runningTest === test) {
+                                        runningTest = null
+                                        runningTestJob = null
                                         design.finishUrlTest(index)
-                                        if (stillCurrent()) design.requests.trySend(ProxyDesign.Request.Reload(index))
+                                        if (isActive && stillCurrent()) design.requests.trySend(ProxyDesign.Request.Reload(index))
                                     }
                                 }
                             }
                         }
                         is ProxyDesign.Request.PatchMode -> {
+                            cancelManualTest()
                             invalidateSelections()
                             design.invalidateManualTestContext()
                             try {

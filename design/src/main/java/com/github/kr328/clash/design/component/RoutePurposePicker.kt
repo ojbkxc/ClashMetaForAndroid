@@ -13,7 +13,6 @@ import androidx.core.widget.TextViewCompat
 import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
 import androidx.core.view.ViewCompat
 import com.github.kr328.clash.design.R
-import com.github.kr328.clash.design.model.RoutePurpose
 import com.github.kr328.clash.design.util.resolveThemedColor
 import kotlin.math.roundToInt
 
@@ -21,30 +20,13 @@ import kotlin.math.roundToInt
 internal fun showRoutePurposePicker(
     context: Context, groups: List<String>, selectable: Set<String>, currentGroup: Int, openGroup: (Int) -> Unit,
 ) {
-    data class Row(val label: String, val groupIndex: Int? = null, val heading: Boolean = false)
-    val directory = RoutePurpose.directory(groups, selectable)
-    val titles = mapOf(
-        RoutePurpose.Google to R.string.route_google,
-        RoutePurpose.AI to R.string.route_ai,
-        RoutePurpose.Streaming to R.string.route_streaming,
-        RoutePurpose.Social to R.string.route_social,
-        RoutePurpose.Domestic to R.string.route_domestic,
-        RoutePurpose.Other to R.string.route_other,
-    )
+    data class Row(val label: String, val groupIndex: Int? = null)
+    // The profile defines both group order and identity. Purpose policy is edited separately.
     val rows = buildList {
-        add(Row(context.getString(R.string.route_purpose_explanation)))
-        if (directory.missingFeatured.isNotEmpty()) {
-            val missing = directory.missingFeatured.joinToString(" · ") { context.getString(titles.getValue(it)) }
-            add(Row(context.getString(R.string.route_purpose_missing_featured, missing)))
+        groups.forEachIndexed { index, name ->
+            add(Row(if (name in selectable) name else context.getString(R.string.route_group_view_only, name), index))
         }
-        if (directory.sections.isEmpty()) add(Row(context.getString(R.string.route_purpose_no_groups)))
-        for ((purpose, indices) in directory.sections) {
-            add(Row(context.getString(titles.getValue(purpose)), heading = true))
-            for (index in indices) {
-                val name = groups[index]
-                add(Row(if (name in selectable) name else context.getString(R.string.route_group_view_only, name), index))
-            }
-        }
+        if (isEmpty()) add(Row(context.getString(R.string.route_purpose_no_groups)))
     }
     val density = context.resources.displayMetrics.density
     val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
@@ -72,8 +54,7 @@ internal fun showRoutePurposePicker(
                 compoundDrawablePadding = dp(10)
                 setTextColor(if (row.groupIndex != null) primary else secondary)
                 textSize = if (row.groupIndex != null) 16f else 14f
-                setTypeface(Typeface.DEFAULT, if (row.heading || active) Typeface.BOLD else Typeface.NORMAL)
-                ViewCompat.setAccessibilityHeading(this, row.heading)
+                setTypeface(Typeface.DEFAULT, if (active) Typeface.BOLD else Typeface.NORMAL)
             }
         }
     }
@@ -82,7 +63,7 @@ internal fun showRoutePurposePicker(
         orientation = LinearLayout.VERTICAL
         setPaddingRelative(dp(16), dp(4), dp(16), dp(12))
         addView(TextView(context).apply {
-            setText(R.string.route_choose_by_purpose)
+            setText(R.string.route_choose_group)
             textSize = 22f
             setTextColor(primary)
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)

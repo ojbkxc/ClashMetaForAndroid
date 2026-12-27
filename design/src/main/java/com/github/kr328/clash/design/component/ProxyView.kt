@@ -86,7 +86,7 @@ class ProxyView(
     }
 
     private fun checkSlot(state: ProxyViewState): Float =
-        if (state.selectable) state.config.checkSize + state.config.checkGap else 0f
+        state.config.checkSize + state.config.checkGap
 
     private fun titleFor(state: ProxyViewState, inner: Float): StaticLayout {
         val cfg = state.config
@@ -140,7 +140,7 @@ class ProxyView(
         val footerHeight = footerHeight(state, inner)
         val gap = if (footerHeight > 0f) cfg.textMargin * .5f else 0f
         val expectedHeight = ceil(2 * (cfg.layoutPadding + cfg.contentPadding) +
-            titleHeight + gap + footerHeight).toInt()
+            titleHeight + gap + footerHeight).toInt().coerceAtLeast(cfg.minTouchHeight)
 
         val height = when (MeasureSpec.getMode(heightMeasureSpec)) {
             MeasureSpec.UNSPECIFIED -> expectedHeight
@@ -179,6 +179,14 @@ class ProxyView(
         paint.style = Paint.Style.FILL
         paint.color = state.background
         canvas.drawPath(path, paint)
+        // Differentiate selection even when the two neutral surface colors look alike.
+        if (state.isSelected) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = resources.displayMetrics.density
+            paint.color = state.controls
+            paint.alpha = 95
+            canvas.drawPath(path, paint)
+        }
 
         canvas.save()
         canvas.clipPath(path)
@@ -270,11 +278,10 @@ class ProxyView(
             if (!stack) reservedRight = badgeW + cfg.textMargin
         }
 
-        val checkSlot = checkSlot(state)
         // StaticLayout wraps long node names (up to two lines) without splitting emoji or
         // losing their country/identifier merely because a latency status is long.
         canvas.save()
-        canvas.translate(innerLeft + checkSlot, blockTop)
+        canvas.translate(innerLeft, blockTop)
         title.draw(canvas)
         canvas.restore()
 
@@ -287,10 +294,11 @@ class ProxyView(
             paint.color = state.controls
             paint.strokeWidth = cfg.checkStroke
             paint.strokeCap = Paint.Cap.ROUND
-            canvas.drawLine(innerLeft + size * .14f, top + size * .5f,
-                innerLeft + size * .40f, top + size * .77f, paint)
-            canvas.drawLine(innerLeft + size * .40f, top + size * .77f,
-                innerLeft + size * .90f, top + size * .23f, paint)
+            val checkLeft = innerRight - size
+            canvas.drawLine(checkLeft + size * .14f, top + size * .5f,
+                checkLeft + size * .40f, top + size * .77f, paint)
+            canvas.drawLine(checkLeft + size * .40f, top + size * .77f,
+                checkLeft + size * .90f, top + size * .23f, paint)
         }
 
         // Footer alone may be truncated when a long protocol description shares the row with a badge.

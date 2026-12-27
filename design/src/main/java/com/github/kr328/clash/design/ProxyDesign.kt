@@ -87,6 +87,8 @@ class ProxyDesign(
     private val refreshSearch = Runnable { requests.trySend(Request.Filter) }
     private val regionChipViews = mutableListOf<Pair<String, TextView>>()
     private var lastDisplayedRegion: String? = null
+    private var showSubscriptionHints = false
+    private var pendingLocate: Pair<Int, Long>? = null
     private var localPurposeSheet: LocalPurposeRouteSheet? = null
     private val nodeShare = NodeShareInteraction()
     private var nodeActions: NodeActionsDialog? = null
@@ -126,16 +128,10 @@ class ProxyDesign(
                 RouteGrid.columns(config.proxyLine, binding.pagesView.width / res.displayMetrics.density - 16f,
                     res.configuration.fontScale)
             },
-            testNodes = { requestQuickTest() },
             canTest = { canActOnGroup(visibleGroup) && adapter.states.none { it.urlTesting } },
             checkRouteHealth = { startManualTest(Request.ManualTest.RouteHealth(visibleGroup, testOrigin())) },
             restoreDefaultMode = { requestMode(null) },
             canRestoreDefaultMode = { overrideMode != null },
-            onRegionFilterChanged = {
-                updateRegionChipStyles()
-                binding.searchInput.removeCallbacks(refreshSearch)
-                refreshSearch.run()
-            },
         )
     }
 
@@ -152,6 +148,7 @@ class ProxyDesign(
 
     fun invalidateManualTestContext() {
         testScopeEpoch++
+        pendingLocate = null
     }
 
     fun isTestContextCurrent(test: Request.ManualTest): Boolean =
@@ -168,27 +165,22 @@ class ProxyDesign(
 
     private fun renderCoverage() {
         val stats = coverage.getOrNull(visibleGroup)
-        // A search otherwise leaves little list space above a large on-screen keyboard.
-        binding.nodeTestCoverage.visibility = if (!scope.allows(groupNames.getOrNull(visibleGroup)) || stats == null || stats.total == 0 ||
-            binding.searchBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        val hasResult = stats != null && (stats.measured + stats.failed > 0 || fallbackCounts[visibleGroup] > 0)
+        binding.nodeTestCoverage.visibility = if (stats != null && scope.allows(groupNames.getOrNull(visibleGroup)) &&
+            (hasResult || urlTesting) && binding.searchBar.visibility != View.VISIBLE) View.VISIBLE else View.GONE
         if (stats != null) {
-            val visible = listOf(
+            val direct = listOf(
                 stats.measured to R.string.node_coverage_measured,
-                stats.pending to R.string.node_coverage_pending,
-                stats.failed to R.string.node_coverage_failed,
-                stats.unsupported to R.string.node_coverage_unsupported,
-                stats.unavailable to R.string.node_coverage_unavailable,
-                stats.unknown to R.string.node_coverage_unknown
+                stats.failed to R.string.node_coverage_failed
             ).filter { it.first > 0 }.joinToString(" · ") { (count, label) -> context.getString(label, count) }
             val fallback = fallbackCounts[visibleGroup].takeIf { it > 0 }
                 ?.let { context.getString(R.string.node_coverage_http, it) }.orEmpty()
-            val direct = context.getString(R.string.node_coverage_compact, visible)
-            binding.nodeTestCoverage.text = listOf(direct, fallback).filter { it.isNotEmpty() }.joinToString(" · ")
-            val directDescription = context.getString(
-                R.string.node_test_coverage, stats.measured, stats.pending, stats.failed, stats.unsupported, stats.unavailable, stats.unknown
-            )
-            binding.nodeTestCoverage.contentDescription =
-                listOf(directDescription, fallback).filter { it.isNotEmpty() }.joinToString(" · ")
+            binding.nodeTestCoverage.text = if (urlTesting) context.getString(R.string.route_testing_short)
+                else listOf(direct.takeIf { it.isNotBlank() }?.let { context.getString(R.string.node_coverage_compact, it) }.orEmpty(),
+                    fallback).filter { it.isNotEmpty() }.joinToString(" · ")
+            val detail = context.getString(R.string.node_test_coverage, stats.measured, stats.pending, stats.failed,
+                stats.unsupported, stats.unavailable, stats.unknown)
+            binding.nodeTestCoverage.contentDescription = listOf(detail, fallback).filter { it.isNotBlank() }.joinToString(" · ")
         }
     }
 
@@ -234,6 +226,10 @@ class ProxyDesign(
         if (position !in groupNames.indices) return
         if (nodeShare.current?.target?.index == position) dismissNodeShare()
         adapter.invalidateGroup(position)
+        if (position == visibleGroup) {
+            pendingLocate = null
+            binding.subscriptionHintsToggle.visibility = View.GONE
+        }
         retryingLoads[position] = false
         failedLoads[position] = false
         coverage[position] = null
@@ -265,14 +261,34 @@ class ProxyDesign(
     private suspend fun filterGroup(position: Int) {
         val query = searchQuery
         val pattern = uiStore.proxyRegionFilter
-        adapter.filter(position, pattern, query) ?: return
-        if (position == binding.pagesView.currentItem) updateListHint(position)
+        val epoch = visibleEpoch
+        val result = adapter.filter(position, pattern, query, showSubscriptionHints) {
+            if (pendingLocate == (position to epoch) && visibleGroup == position && visibleEpoch == epoch && canBrowseGroup(position)) {
+                pendingLocate = null
+                if (!adapter.scrollToSelected(position)) {
+                    Toast.makeText(context, R.string.route_locate_unavailable, Toast.LENGTH_SHORT).show()
+                }
+            }
+        } ?: return
+        if (position == visibleGroup && epoch == visibleEpoch) {
+            binding.subscriptionHintsToggle.visibility = if (result.collapsible) View.VISIBLE else View.GONE
+            binding.subscriptionHintsToggle.text = context.getString(
+                if (showSubscriptionHints) R.string.route_hide_subscription_hints else R.string.route_show_subscription_hints,
+                result.hintCount
+            )
+            binding.subscriptionHintsToggle.isSelected = showSubscriptionHints
+            androidx.core.view.ViewCompat.setStateDescription(binding.subscriptionHintsToggle, context.getString(
+                if (showSubscriptionHints) R.string.home_mode_selected else R.string.home_mode_not_selected
+            ))
+            updateListHint(position)
+        }
     }
 
     suspend fun requestRedrawVisible() {
         withContext(Dispatchers.Main) {
             adapter.requestRedrawVisible()
             renderCurrentRoute()
+            if (groupNames.isNotEmpty() && adapter.hasSubscriptionHintsAt(visibleGroup)) requests.trySend(Request.Filter)
         }
     }
 
@@ -293,6 +309,10 @@ class ProxyDesign(
         binding.routeModeRule.setOnClickListener { requestMode(TunnelState.Mode.Rule) }
         binding.routeModeGlobal.setOnClickListener { requestMode(TunnelState.Mode.Global) }
         binding.localPurposeSettings.setOnClickListener { openLocalPurposeRoutes() }
+        binding.subscriptionHintsToggle.setOnClickListener {
+            showSubscriptionHints = !showSubscriptionHints
+            requests.trySend(Request.Filter)
+        }
 
         binding.chooseRoutePurpose.setOnClickListener {
             if (effectiveMode == TunnelState.Mode.Rule) requests.trySend(Request.ChoosePurpose)
@@ -403,6 +423,9 @@ class ProxyDesign(
                     if (position != visibleGroup) return
                     if (position != previousPage) {
                         visibleEpoch++
+                        pendingLocate = null
+                        showSubscriptionHints = false
+                        binding.subscriptionHintsToggle.visibility = View.GONE
                         dismissNodeShare()
                         val old = previousPage
                         previousPage = position
@@ -438,9 +461,9 @@ class ProxyDesign(
         regionChipViews.clear()
 
         val density = context.resources.displayMetrics.density
-        val padH = (14f * density).toInt()
-        val padV = (9f * density).toInt()
-        val marginEnd = (8f * density).toInt()
+        val padH = (12f * density).toInt()
+        val padV = (5f * density).toInt()
+        val marginEnd = (6f * density).toInt()
 
         for (preset in ProxyMenu.REGION_PRESETS) {
             val chip = TextView(context).apply {
@@ -498,6 +521,9 @@ class ProxyDesign(
             chip.isSelected = selected
             chip.background = routeChipBackground(selected, neutralFill = true)
             chip.setTextColor(if (selected) chipSelectedTextColor else chipUnselectedTextColor)
+            androidx.core.view.ViewCompat.setStateDescription(chip, context.getString(
+                if (selected) R.string.home_mode_selected else R.string.home_mode_not_selected
+            ))
             chip.paint.isFakeBoldText = selected
             chip.invalidate()
         }
@@ -554,7 +580,7 @@ class ProxyDesign(
             index == visibleGroup && epoch == visibleEpoch
         }?.third
         val showingPending = requested != null
-        binding.currentRoute.visibility = if ((name == null && !showingPending) || binding.searchBar.visibility == View.VISIBLE)
+        binding.currentRoute.visibility = if (name == null && !showingPending)
             View.GONE else View.VISIBLE
         binding.currentRoute.isClickable = !showingPending
         binding.currentRoute.isFocusable = !showingPending
@@ -708,8 +734,12 @@ class ProxyDesign(
         // Rule mode uses one descriptive chooser, not a horizontal strip of half-visible groups.
         binding.tabLayoutView.visibility = if (effectiveMode == TunnelState.Mode.Script && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
         renderGroupButton()
-        binding.pagesView.isUserInputEnabled = !global
+        // Group navigation is explicit in Rule mode, avoiding accidental group switches during list gestures.
+        binding.pagesView.isUserInputEnabled = effectiveMode == TunnelState.Mode.Script
         val canBrowse = scope.initialPage(groupNames, uiStore.proxyLastGroup) >= 0
+        binding.routeSelectionPanel.visibility = if (canBrowse) View.VISIBLE else View.GONE
+        binding.routeListHeader.visibility = if (canBrowse) View.VISIBLE else View.GONE
+        if (!canBrowse) binding.subscriptionHintsToggle.visibility = View.GONE
         binding.pagesView.visibility = if (canBrowse) View.VISIBLE else View.GONE
         binding.searchView.visibility = if (canBrowse) View.VISIBLE else View.GONE
         binding.urlTestLayout.visibility = if (canBrowse) View.VISIBLE else View.GONE
@@ -880,16 +910,18 @@ class ProxyDesign(
     }
 
     fun requestLocateCurrent() {
-        val position = binding.pagesView.currentItem
-        if (!adapter.scrollToSelected(position)) {
-            val hasFilter = searchQuery.isNotEmpty() || uiStore.proxyRegionFilter.isNotEmpty()
-            val message = if (hasFilter && adapter.hasSelectionAt(position))
-                R.string.route_locate_filtered else R.string.route_locate_unavailable
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        val position = visibleGroup
+        if (adapter.scrollToSelected(position)) return
+        if (adapter.hasSelectionAt(position) && (searchQuery.isNotEmpty() || uiStore.proxyRegionFilter.isNotEmpty())) {
+            pendingLocate = position to visibleEpoch
+            clearRouteFilters()
+            return
         }
+        Toast.makeText(context, R.string.route_locate_unavailable, Toast.LENGTH_SHORT).show()
     }
 
     private fun updateUrlTestButtonStatus() {
+        renderCoverage()
         if (urlTesting) {
             binding.urlTestView.visibility = View.GONE
             binding.urlTestProgressView.visibility = View.VISIBLE

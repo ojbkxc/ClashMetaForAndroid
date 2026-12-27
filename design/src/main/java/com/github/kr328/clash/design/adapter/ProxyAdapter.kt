@@ -61,8 +61,8 @@ class ProxyAdapter(
         return getItem(position).proxy.name.hashCode().toLong()
     }
 
-    fun updateStates(newStates: List<ProxyViewState>) {
-        submitList(newStates)
+    fun updateStates(newStates: List<ProxyViewState>, onCommitted: () -> Unit = {}) {
+        submitList(newStates) { onCommitted() }
     }
 
     private class ProxyDiffCallback : DiffUtil.ItemCallback<ProxyViewState>() {

@@ -18,8 +18,8 @@
     <string name="route_restore_default_note">Clear the manual mode and use the profile default, which may be direct.</string>
     <string name="route_default_mode_active">Already following the profile default.</string>
     <string name="route_script">Script</string>
-    <string name="route_mode_rule_note">Recommended · Rules decide which route each service uses.</string>
-    <string name="route_mode_global_note">One global route for proxied traffic. Purpose-based routing is off.</string>
+    <string name="route_mode_rule_note">Recommended · Route by rules</string>
+    <string name="route_mode_global_note">Use one global group for proxied traffic.</string>
     <string name="route_mode_direct_note">Traffic goes directly. No proxy route is used.</string>
     <string name="route_mode_script_note">The active profile uses script mode.</string>
     <string name="route_global_unavailable">The global selector is unavailable. No substitute group was selected.</string>
@@ -35,11 +35,21 @@
     <string name="route_rtt_pending">Not tested</string>
     <string name="route_rtt_failed">Test failed</string>
     <string name="route_rtt_unsupported">Unsupported</string>
-    <string name="route_region_all">All regions</string>
+    <string name="route_region_all">All</string>
     <string name="route_region_filter_option">Filter by region: %1$s</string>
     <string name="route_region_no_matches">No names in this group match %1$s. Clear the filter or switch group.</string>
     <string name="route_purpose_missing_featured">Not separately listed: %1$s</string>
     <string name="route_purpose_no_groups">No groups are available in this profile.</string>
-    <string name="route_group_selection">Group choice: %1$s</string>
+    <string name="route_group_selection">Selected: %1$s</string>
     <string name="route_group_selection_locate">Locate the chosen member of this group: %1$s</string>
+    <string name="route_choose_group">Choose group</string>
+    <string name="route_nodes_heading">Group nodes</string>
+    <string name="route_testing_short">Testing group…</string>
+    <string name="route_show_subscription_hints">Show subscription hints (%1$d)</string>
+    <string name="route_hide_subscription_hints">Hide subscription hints (%1$d)</string>
+    <string name="route_subscription_hint">Subscription hint</string>
+    <string name="route_group_auto">Auto</string>
+    <string name="route_group_fallback">Fallback</string>
+    <string name="route_group_balance">Load balance</string>
+    <string name="route_group_manual">Manual</string>
 </resources>

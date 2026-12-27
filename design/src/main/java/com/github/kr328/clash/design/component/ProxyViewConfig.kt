@@ -20,6 +20,7 @@ class ProxyViewConfig(val context: Context, var proxyLine: Int) {
     val unselectedSubtitleControl = context.resolveThemedColor(R.attr.colorTextSecondary)
     val unselectedBackground = colorCardBg
 
+    val minTouchHeight = kotlin.math.ceil(48f * density).toInt()
     val checkSize = 14f * density
     val checkGap = 4f * density
     val checkStroke = 1.8f * density

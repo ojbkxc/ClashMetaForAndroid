@@ -259,12 +259,9 @@ internal class LocalPurposeRouteSheet(
     private fun choose(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind) {
         if (!isShowing || busy || current !== snapshot || !canChoose(snapshot, purpose)) return
         val choices = listOf("") + if (!restoreOnly && snapshot.canEdit) snapshot.selectableGroups else emptyList()
-        val labels = choices.map { it.ifEmpty { context.getString(R.string.local_purpose_follow) } }
-        showProxyChoiceSheet(context, purposeLabelRes(purpose), labels, choices.indexOf(snapshot.group(purpose))) { index ->
-            val group = choices.getOrNull(index) ?: return@showProxyChoiceSheet
+        fun confirm(group: String) {
             if (!isShowing || busy || current !== snapshot || (restoreOnly && group.isNotEmpty()) ||
-                !snapshot.canChange(purpose, group))
-                return@showProxyChoiceSheet
+                !snapshot.canChange(purpose, group)) return
             val target = group.ifEmpty { context.getString(R.string.local_purpose_follow) }
             AlertDialog.Builder(context)
                 .setTitle(R.string.local_purpose_confirm_title)
@@ -279,6 +276,16 @@ internal class LocalPurposeRouteSheet(
                     render()
                     save(snapshot, purpose, group)
                 }.show()
+        }
+        // When restoring there is only one possible action; keep the explicit confirmation
+        // but don't make people choose the same action a second time.
+        if (choices.size == 1) {
+            confirm("")
+            return
+        }
+        val labels = choices.map { it.ifEmpty { context.getString(R.string.local_purpose_follow) } }
+        showProxyChoiceSheet(context, purposeLabelRes(purpose), labels, choices.indexOf(snapshot.group(purpose))) { index ->
+            choices.getOrNull(index)?.let(::confirm)
         }
     }
 }
