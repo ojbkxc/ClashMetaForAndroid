@@ -8,7 +8,11 @@ on:
         required: true
         type: string
       replace-v203:
-        description: 'Replace the current v2.0.3 (build 200006) only after verification'
+        description: 'Replace the current v2.0.3 (build 200007) only after verification'
+        type: boolean
+        default: false
+      cleanup-old-releases:
+        description: 'After verified v2.0.3 publication remove the four superseded releases (keep source tags)'
         type: boolean
         default: false
 
@@ -85,8 +89,8 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200007 ]]
-            [[ "$(git rev-parse "refs/tags/$TAG")" == e72682e178b7b188615621eaabe9529b369c2ddf ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200008 ]]
+            [[ "$(git rev-parse "refs/tags/$TAG")" == 63cfe7cc138bcb836eaad1494cd2e31ad9ab5bd0 ]]
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
             [[ "$(printf '%s\n' "$name" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]
@@ -226,20 +230,20 @@ jobs:
           fi
 
           # This opt-in replacement is tied to the verified currently published release, tag and commit.
-          old=e72682e178b7b188615621eaabe9529b369c2ddf
+          old=63cfe7cc138bcb836eaad1494cd2e31ad9ab5bd0
           assert_original() {
             [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && "$TAG" == v2.0.3 ]]
-            [[ "$(gh api "$repo/releases/tags/$TAG" --jq .id)" == 498808514 ]]
-            [[ "$(gh api "$repo/releases/latest" --jq .id)" == 498808514 ]]
+            [[ "$(gh api "$repo/releases/tags/$TAG" --jq .id)" == 499173810 ]]
+            [[ "$(gh api "$repo/releases/latest" --jq .id)" == 499173810 ]]
             [[ "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" == "$old" ]]
             [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]
           }
           assert_original
-          gh api "$repo/releases/498808514" > original.json
+          gh api "$repo/releases/499173810" > original.json
           jq -e '(.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-            (.body | contains("<!-- android-version-code: 200006 -->")) and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:05ba466c3ee5540df7714b961f159b277baf94b38e0f6cebf569b0b2cf92d3c4") and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:7d8f3e584acde8548548fa795ef78b621cc743df165783adb58038be7f053414")' original.json
+            (.body | contains("<!-- android-version-code: 200007 -->")) and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:a39557b6129d8014989c574a100eb98b6670e37e2ac8e0896d7bb39cccdaa0eb") and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:652f98a0c947d428a008343dce304439ff089d18b6ffd6f1c4576f93dd8702a7")' original.json
           gh release download "$TAG" --dir original
           jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  original/" + .name' original.json | sha256sum -c -
           (cd original && sha256sum -c *.sha256)
@@ -247,14 +251,15 @@ jobs:
           cat >> notes.md <<'NOTES'
 
           ## 蓝星网络 v2.0.3
-          仅提供一个 ARM64 安装包，包名为 `com.lxseek.alpha`，内部版本号 200007。
+          仅提供一个 ARM64 安装包，包名为 `com.lxseek.alpha`，内部版本号 200008。
 
-          - GPT 风格首页、代理与高级设置；规则/全局模式一级切换、按用途选现有策略组，默认双列并支持三列。
+          - 全局 GPT 风格设计重构：黑白主题、开放式首页、模式与用途选择器、订阅与设置、原生表单及底部弹层。统一排版、触控与深浅色语义对比。
+          - 规则/全局模式一级切换、按用途选现有策略组，默认双列并支持三列；节点真实选中有勾号，待测、失败、不支持直测分别显示。
           - 手机到标准节点入口的独立 RTT；支持安全的内联节点与可确认的动态节点，不用网站耗时冒充真实延迟。
           - 修复切网、规则库首启与订阅更新；拒绝 HTML 冒充面板 API，登录凭据绑定原站，保护已有可用配置。
           - Root 授权仅在主动申请时触发；加强更新验证、HTTPS 与凭据存储，减少后台无意义刷新。
 
-          安装包与原正式版签名一致，可覆盖升级。200006 支持同标签较高内部版本号检测；更早的同标签版本可能需手动下载覆盖。部分旧 WebView 可通过浏览器登录后手动导入 HTTPS 订阅。
+          安装包与原正式版签名一致，可覆盖升级。200006 与 200007 支持同标签较高内部版本号检测；更早的同标签版本可能需手动下载覆盖。部分旧 WebView 可通过浏览器登录后手动导入 HTTPS 订阅。
           NOTES
           # Upload a private draft first. The old release stays live until both hashes match.
           draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -271,7 +276,7 @@ jobs:
             local current ref
             current=$(gh api "$repo/releases/tags/$TAG" --jq .id 2>/dev/null)
             ref=$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)
-            if [[ "$current" == 498808514 ]]; then return; fi
+            if [[ "$current" == 499173810 ]]; then return; fi
             if [[ -n "$current" ]]; then
               # Never touch a concurrently published release that this workflow did not create.
               [[ "$current" == "$id" && "$ref" == "$target" ]] || return
@@ -286,7 +291,7 @@ jobs:
           }
           assert_original
           trap restore_if_needed ERR
-          gh api --method DELETE "$repo/releases/498808514"
+          gh api --method DELETE "$repo/releases/499173810"
           gh api --method DELETE "$repo/git/refs/tags/$TAG"
           gh api --method POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$target" --silent
           gh api --method PATCH "$repo/releases/$id" -f tag_name="$TAG" -f target_commitish="$target" \
@@ -297,3 +302,58 @@ jobs:
           (cd published && sha256sum -c *.sha256)
           cmp published/*.apk dist/*.apk
           trap - ERR
+
+      - name: Plan authorized cleanup of superseded GitHub Releases
+        if: ${{ inputs.replace-v203 && inputs.cleanup-old-releases }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          latest=$(gh api "$repo/releases/latest")
+          jq -e '.tag_name == "v2.0.3" and .draft == false and .prerelease == false and (.body | contains("<!-- android-version-code: 200008 -->"))' <<< "$latest"
+          [[ "$(gh api "$repo/git/ref/tags/v2.0.3" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          new_id=$(jq -r .id <<< "$latest")
+          gh api --paginate --slurp "$repo/releases?per_page=100" | jq 'add' > release-inventory.json
+          # The owner requested one release. Delete only the exact four superseded records
+          # identified before this run; an unexpected draft/new release is not ours to remove.
+          jq --argjson new "$new_id" '[.[] | select(.id != $new)]' release-inventory.json > superseded-releases.json
+          jq -e 'length == 4 and ([.[] | {id,tag_name,draft}] | sort_by(.id)) == [
+            {id:339624792,tag_name:"v2.0.1",draft:false},
+            {id:340629211,tag_name:"Prerelease-alpha-v2.0.1",draft:false},
+            {id:342726195,tag_name:"v2.0.2",draft:false},
+            {id:342731878,tag_name:"Prerelease-alpha-v2.0.2",draft:false}
+          ]' superseded-releases.json
+
+      - name: Archive metadata for retired releases
+        if: ${{ inputs.replace-v203 && inputs.cleanup-old-releases }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: retired-release-metadata
+          path: superseded-releases.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Keep only the verified stable release (do not delete source tags)
+        if: ${{ inputs.replace-v203 && inputs.cleanup-old-releases }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          assert_latest() {
+            local latest
+            latest=$(gh api "$repo/releases/latest")
+            jq -e '.tag_name == "v2.0.3" and .draft == false and .prerelease == false and (.body | contains("<!-- android-version-code: 200008 -->"))' <<< "$latest" >/dev/null
+            [[ "$(gh api "$repo/git/ref/tags/v2.0.3" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          }
+          while IFS=$'\t' read -r id tag; do
+            assert_latest
+            gh api "$repo/releases/$id" | jq -e --arg tag "$tag" --argjson id "$id" '.id == $id and .tag_name == $tag and .tag_name != "v2.0.3" and .draft == false' >/dev/null
+            gh api --method DELETE "$repo/releases/$id" --silent
+            printf 'Retired Release %s (source tag preserved)\n' "$tag"
+          done < <(jq -r '.[] | [.id,.tag_name] | @tsv' superseded-releases.json)
+          assert_latest
+          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e 'add | length == 1 and .[0].tag_name == "v2.0.3"'
