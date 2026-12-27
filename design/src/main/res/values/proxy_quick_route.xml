@@ -24,7 +24,7 @@
     <string name="route_global_unavailable">The global selector is unavailable. No substitute group was selected.</string>
     <string name="route_direct_empty_here">To select a route, choose Rule or Global above.</string>
     <string name="route_columns_title">Node columns</string>
-    <string name="route_columns_hint">Showing %1$d columns. Tap for %2$d; spread for three or pinch for two.</string>
+    <string name="route_columns_hint">Showing %1$d columns. Tap for %2$d; pinch inward for three or spread for two.</string>
     <string name="route_columns_compact">Showing two columns to fit the screen and font size. Tap to keep two.</string>
     <string name="route_mode_readback">Active: %1$s · Session setting: %2$s</string>
     <string name="route_social">Social services</string>

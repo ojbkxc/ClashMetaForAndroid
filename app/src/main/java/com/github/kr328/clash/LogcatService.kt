@@ -1,5 +1,7 @@
 package com.github.kr328.clash
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import android.app.PendingIntent
 import android.app.Service
 import android.content.ComponentName
@@ -121,6 +123,7 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
                     }
 
                     service.setLogObserver(observer)
+                    D.record(D.Source.CORE, D.Event.CAPTURE_STARTED)
 
                     val flushWindow = LogFlushWindow()
                     suspend fun append(msg: LogMessage) {
@@ -179,9 +182,11 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                D.record(D.Source.CORE, D.Event.CAPTURE_FAILED, D.Level.WARNING)
                 Log.e("Log capture failed")
             } finally {
                 captureEnded = true
+                D.record(D.Source.CORE, D.Event.CAPTURE_STOPPED)
                 withContext(NonCancellable) {
                     if (binder.isBinderAlive) {
                         runCatching { service.setLogObserver(null) }

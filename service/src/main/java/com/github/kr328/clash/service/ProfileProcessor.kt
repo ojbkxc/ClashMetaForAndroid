@@ -1,5 +1,7 @@
 package com.github.kr328.clash.service
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
@@ -49,7 +51,7 @@ object ProfileProcessor {
     // processLock owns the shared native staging directory. JNI has no cancellation method:
     // drain an in-flight native writer before reusing its directory, but never commit a
     // cancelled validation. Queued callers remain cancellable, as does lock acquisition.
-    private suspend fun validate(context: Context, draft: Pending, callback: IFetchObserver?): SubscriptionMeta? {
+    private suspend fun validate(context: Context, draft: Pending, callback: IFetchObserver?): SubscriptionMeta? = try {
         context.ensureBundledGeo()
         var cb = callback
         withContext(NonCancellable) {
@@ -62,7 +64,12 @@ object ProfileProcessor {
             }.await()
         }
         currentCoroutineContext().ensureActive()
-        return if (draft.type == Profile.Type.Url) fetchSubscriptionMeta(context, draft.source) else null
+        if (draft.type == Profile.Type.Url) fetchSubscriptionMeta(context, draft.source) else null
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        D.record(D.Source.PROFILE, D.Event.PROFILE_FAILED, D.Level.WARNING)
+        throw error
     }
 
     private fun stage(context: Context, source: File?) {
@@ -87,6 +94,7 @@ object ProfileProcessor {
             }
             if (removeDraft) context.pendingDir.resolve(draft.uuid.toString()).deleteRecursively()
             context.sendProfileChanged(draft.uuid)
+            D.record(D.Source.PROFILE, if (old == null) D.Event.PROFILE_IMPORT else D.Event.PROFILE_UPDATE)
         }
     }
 
@@ -230,6 +238,7 @@ object ProfileProcessor {
                 imported.deleteRecursively()
 
                 context.sendProfileChanged(uuid)
+                D.record(D.Source.PROFILE, D.Event.PROFILE_DELETE)
             }
         }
     }
@@ -251,6 +260,7 @@ object ProfileProcessor {
         if (expected != uuid) {
             store.activeProfile = uuid
             context.sendProfileChanged(uuid)
+            D.record(D.Source.PROFILE, D.Event.PROFILE_ACTIVATED)
         }
         true
     }
@@ -264,6 +274,7 @@ object ProfileProcessor {
                     store.activeProfile = uuid
 
                     context.sendProfileChanged(uuid)
+                    D.record(D.Source.PROFILE, D.Event.PROFILE_ACTIVATED)
                 }
             }
         }

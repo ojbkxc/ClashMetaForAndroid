@@ -1,5 +1,7 @@
 package com.github.kr328.clash.service.clash.module
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import android.app.Service
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -164,13 +166,19 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
                 val change = publication.accept(next)
                 val accepted = ownership.publish(this) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) publishProbe(next)
-                    if (change.dnsChanged) Clash.notifyDnsChanged(next.dns)
+                    if (change.dnsChanged) {
+                        Clash.notifyDnsChanged(next.dns)
+                        D.record(D.Source.NETWORK, D.Event.DNS_CHANGED, detail = next.dns.size.coerceAtMost(999))
+                    }
                     if (change.resetConnections) {
                         Clash.notifyNetworkChanged()
                         service.sendBroadcastSelf(Intent(Intents.ACTION_PHYSICAL_NETWORK_CHANGED))
                     }
                 }
-                if (accepted && change.pathChanged) enqueueEvent(next.network)
+                if (accepted && change.pathChanged) {
+                    D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_CHANGED, detail = if (next.network == null) 0 else 1)
+                    enqueueEvent(next.network)
+                }
             }
         } finally {
             observing = false

@@ -1,5 +1,7 @@
 package com.github.kr328.clash.util
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
@@ -13,11 +15,14 @@ import com.github.kr328.clash.service.util.sendBroadcastSelf
 
 fun Context.startClashService(): Intent? {
     val startTun = UiStore(this).enableVpn
+    D.record(if (startTun) D.Source.TUN else D.Source.PROXY, D.Event.START_REQUEST)
 
     if (startTun) {
         val vpnRequest = VpnService.prepare(this)
-        if (vpnRequest != null)
+        if (vpnRequest != null) {
+            D.record(D.Source.TUN, D.Event.VPN_PERMISSION_REQUIRED)
             return vpnRequest
+        }
 
         startForegroundServiceCompat(TunService::class.intent)
     } else {
@@ -28,5 +33,6 @@ fun Context.startClashService(): Intent? {
 }
 
 fun Context.stopClashService() {
+    D.record(D.Source.PROXY, D.Event.STOP_REQUEST)
     sendBroadcastSelf(Intent(Intents.ACTION_CLASH_REQUEST_STOP))
 }

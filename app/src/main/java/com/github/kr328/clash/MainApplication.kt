@@ -5,6 +5,7 @@ import android.content.Context
 import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.common.compat.currentProcessName
 import com.github.kr328.clash.common.log.Log
+import com.github.kr328.clash.common.log.DiagnosticJournal
 import com.github.kr328.clash.remote.Remote
 import com.github.kr328.clash.service.util.sendServiceRecreated
 import com.github.kr328.clash.v2board.ConfigManager
@@ -35,6 +36,19 @@ class MainApplication : Application() {
         SyncLog.init(this)
 
         val processName = currentProcessName
+        DiagnosticJournal.init(filesDir, processName != packageName)
+        DiagnosticJournal.record(DiagnosticJournal.Source.APP, DiagnosticJournal.Event.PROCESS_STARTED,
+            detail = if (processName == packageName) 0 else 1)
+
+        Thread.getDefaultUncaughtExceptionHandler()?.let { previous ->
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                try {
+                    DiagnosticJournal.recordCrash(error)
+                } finally {
+                    previous.uncaughtException(thread, error)
+                }
+            }
+        }
 
         Log.d("Process $processName started")
 

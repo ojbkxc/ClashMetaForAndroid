@@ -8,13 +8,13 @@ import java.io.BufferedWriter
 import java.io.Writer
 import java.util.*
 
-class LogcatFilter(output: Writer, private val context: Context) : BufferedWriter(output) {
+class LogcatFilter(output: Writer, private val context: Context, private val includeDate: Boolean = false) : BufferedWriter(output) {
     fun writeHeader(time: Date) {
         appendLine("# Capture on ${time.format(context)}")
     }
 
     fun writeMessage(message: LogMessage) {
-        val time = message.time.format(context, includeDate = false)
+        val time = message.time.format(context, includeDate = includeDate)
         val level = message.level.name
 
         appendLine(FORMAT.format(time, level, LogPrivacy.redact(message.message)))

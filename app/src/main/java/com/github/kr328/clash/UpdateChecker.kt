@@ -1,5 +1,7 @@
 package com.github.kr328.clash
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import android.content.Context
 import android.content.Intent
 import android.content.DialogInterface
@@ -62,8 +64,10 @@ internal object UpdateChecker {
                     (!manual && snapshot.fresh(android.os.SystemClock.elapsedRealtime()))) {
                     return@withLock snapshot.release
                 }
+                D.record(D.Source.UPDATE, D.Event.UPDATE_CHECK)
                 val release = checkForUpdateInternal(GITHUB_API_DIRECT) ?: checkForUpdateInternal(GITHUB_API_CDN)
                 gate = snapshot.checked(android.os.SystemClock.elapsedRealtime(), release)
+                D.record(D.Source.UPDATE, D.Event.UPDATE_AVAILABLE, detail = if (release == null) 0 else 1)
                 release
             }
         }
@@ -162,6 +166,7 @@ internal object UpdateChecker {
             }
             latest
         } catch (e: Exception) {
+            D.record(D.Source.UPDATE, D.Event.UPDATE_FAILED, D.Level.WARNING)
             Log.w("UpdateChecker error ($apiUrl): ${e.message}")
             null
         }
@@ -295,12 +300,14 @@ internal object UpdateChecker {
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     activity.startActivity(installIntent)
+                    D.record(D.Source.UPDATE, D.Event.UPDATE_INSTALL)
                 } catch (e: Exception) {
                     Log.w("UpdateChecker install error: ${e.message}")
                     showRecovery(activity, release, DesignR.string.update_installer_unavailable, dismissGate)
                 }
             } else {
                 val err = verifyResult.exceptionOrNull()
+                D.record(D.Source.UPDATE, D.Event.UPDATE_FAILED, D.Level.WARNING)
                 Log.w("Update package unavailable: ${err?.javaClass?.simpleName}")
                 showRecovery(
                     activity, release,

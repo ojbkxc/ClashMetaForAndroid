@@ -1,5 +1,7 @@
 package com.github.kr328.clash.service.root
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.common.RootChecker
 
@@ -203,7 +205,7 @@ object RootHelper {
     // No verified listener contract exists between the app core and shell.
     // Never redirect traffic or change Android marks to guessed inbound ports.
     suspend fun applyTransparentProxy(): Pair<Boolean, String> =
-        false to PREFLIGHT_REFUSED
+        (false to PREFLIGHT_REFUSED).also { D.record(D.Source.ROOT, D.Event.ROOT_APPLY, D.Level.WARNING, 0) }
 
     // No current core contract establishes an app-owned DNS inbound at a
     // known port for both transports and address families. A wildcard socket
@@ -296,7 +298,7 @@ object RootHelper {
 
     // Global conntrack marks overlap Android network-selection marks.
     suspend fun applyLockBackground(): Pair<Boolean, String> =
-        false to PREFLIGHT_REFUSED
+        (false to PREFLIGHT_REFUSED).also { D.record(D.Source.ROOT, D.Event.ROOT_APPLY, D.Level.WARNING, 0) }
 
     /**
      * Clear lock background rules
@@ -316,7 +318,7 @@ object RootHelper {
      * Apply DNS hijack rules (independent call)
      */
     suspend fun applyDnsHijack(): Pair<Boolean, String> =
-        false to PREFLIGHT_REFUSED // Never clear potentially shared active DNS chains on enable.
+        (false to PREFLIGHT_REFUSED).also { D.record(D.Source.ROOT, D.Event.ROOT_APPLY, D.Level.WARNING, 0) } // Never clear potentially shared active DNS chains on enable.
 
     private fun clearDnsFamily(ipv6: Boolean): Boolean {
         val tool = if (ipv6) "ip6tables" else "iptables"
@@ -346,17 +348,17 @@ object RootHelper {
     /**
      * Clear transparent proxy rules individually
      */
-    suspend fun clearTransparentProxyRules(): Boolean = synchronized(mutationLock) { clearTransparentProxy() }
+    suspend fun clearTransparentProxyRules(): Boolean = synchronized(mutationLock) { clearTransparentProxy() }.also { D.record(D.Source.ROOT, D.Event.ROOT_CLEANUP, if (it) D.Level.INFO else D.Level.WARNING, if (it) 1 else 0) }
 
     /**
      * Clear lock background rules individually
      */
-    suspend fun clearLockBackgroundRules(): Boolean = synchronized(mutationLock) { clearLockBackground() }
+    suspend fun clearLockBackgroundRules(): Boolean = synchronized(mutationLock) { clearLockBackground() }.also { D.record(D.Source.ROOT, D.Event.ROOT_CLEANUP, if (it) D.Level.INFO else D.Level.WARNING, if (it) 1 else 0) }
 
     /**
      * Clear DNS hijack rules individually
      */
-    suspend fun clearDnsHijackRules(): Boolean = synchronized(mutationLock) { clearDnsHijack() }
+    suspend fun clearDnsHijackRules(): Boolean = synchronized(mutationLock) { clearDnsHijack() }.also { D.record(D.Source.ROOT, D.Event.ROOT_CLEANUP, if (it) D.Level.INFO else D.Level.WARNING, if (it) 1 else 0) }
 
     /**
      * Clear all rules
@@ -364,7 +366,7 @@ object RootHelper {
     suspend fun clearAllRules(): Boolean = synchronized(mutationLock) {
         val transparent = clearTransparentProxy()
         val lock = clearLockBackground()
-        transparent && lock
+        (transparent && lock).also { D.record(D.Source.ROOT, D.Event.ROOT_CLEANUP, if (it) D.Level.INFO else D.Level.WARNING, if (it) 1 else 0) }
     }
 
     /** Passive cleanup of exact app-owned rules; never authorize root here. */
@@ -372,6 +374,6 @@ object RootHelper {
         if (!isRootAvailable()) return@synchronized false
         val transparent = clearTransparentProxy()
         val lock = clearLockBackground()
-        transparent && lock
+        (transparent && lock).also { D.record(D.Source.ROOT, D.Event.ROOT_CLEANUP, if (it) D.Level.INFO else D.Level.WARNING, if (it) 1 else 0) }
     }
 }

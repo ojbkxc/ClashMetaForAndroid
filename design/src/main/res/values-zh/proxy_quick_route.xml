@@ -24,7 +24,7 @@
     <string name="route_global_unavailable">未找到全局组，不会用其他分组代替。</string>
     <string name="route_direct_empty_here">如需选择节点，请点上方的「规则」或「全局」。</string>
     <string name="route_columns_title">节点列数</string>
-    <string name="route_columns_hint">当前 %1$d 列。点此切换为 %2$d 列，也可双指放大到三列、缩小回双列。</string>
+    <string name="route_columns_hint">当前 %1$d 列。点此切换为 %2$d 列，双指缩小卡片到三列，放大回双列。</string>
     <string name="route_columns_compact">当前宽度或字号下显示双列。点此保留双列。</string>
     <string name="route_mode_readback">当前生效：%1$s · 本次会话设置：%2$s</string>
     <string name="route_social">社交服务</string>

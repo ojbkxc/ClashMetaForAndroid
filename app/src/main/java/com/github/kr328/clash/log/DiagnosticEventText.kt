@@ -1,0 +1,50 @@
+package com.github.kr328.clash.log
+
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+import java.util.Locale
+
+/** Stable diagnostic code plus a short explanation. Filtering/export retains the code. */
+object DiagnosticEventText {
+    fun describe(entry: D.Entry, locale: Locale = Locale.getDefault()): String {
+        val code = "[${entry.source.name}] ${entry.event.name}"
+        val numeric = entry.detail?.let { " ($it)" }.orEmpty()
+        if (locale.language != "zh") return code + numeric
+        val label = when (entry.event) {
+            D.Event.PROCESS_STARTED -> if (entry.detail == 1) "后台进程启动" else "应用进程启动"
+            D.Event.SIGN_IN_STARTED -> "验证登录"
+            D.Event.SIGN_IN_SUCCEEDED -> "登录验证成功"
+            D.Event.SIGN_IN_FAILED -> "登录验证失败"
+            D.Event.SIGN_OUT -> "退出登录"
+            D.Event.PANEL_EVENT -> "面板响应 HTTP"
+            D.Event.SUBSCRIPTION_REQUEST -> "请求订阅信息"
+            D.Event.SUBSCRIPTION_UPDATED -> "订阅信息验证成功"
+            D.Event.SUBSCRIPTION_FAILED -> "订阅请求失败"
+            D.Event.PROFILE_IMPORT -> "配置导入完成"
+            D.Event.PROFILE_UPDATE -> "配置更新完成"
+            D.Event.PROFILE_DELETE -> "删除配置"
+            D.Event.PROFILE_ACTIVATED -> "切换配置"
+            D.Event.PROFILE_FAILED -> "配置加载或验证失败"
+            D.Event.START_REQUEST -> "请求启动代理"
+            D.Event.STOP_REQUEST -> "请求停止代理"
+            D.Event.SERVICE_READY -> "代理配置已加载"
+            D.Event.SERVICE_STOPPED -> "服务已停止"
+            D.Event.SERVICE_FAILED -> "服务运行失败"
+            D.Event.VPN_PERMISSION_REQUIRED -> "等待系统 VPN 授权"
+            D.Event.NETWORK_PATH_CHANGED -> if (entry.detail == 1) "物理网络已切换或恢复" else "物理网络不可用"
+            D.Event.DNS_CHANGED -> "DNS 地址数量变化"
+            D.Event.ROOT_REQUEST -> if (entry.detail == 1) "Root 已授权" else "Root 未授权"
+            D.Event.ROOT_APPLY -> "Root 转发预检未通过"
+            D.Event.ROOT_CLEANUP -> if (entry.detail == 1) "Root 规则清理已验证" else "Root 规则清理未确认"
+            D.Event.UPDATE_CHECK -> "检查更新"
+            D.Event.UPDATE_AVAILABLE -> if (entry.detail == 1) "获取有效版本信息" else "未取得有效版本信息"
+            D.Event.UPDATE_FAILED -> "更新检查或安装失败"
+            D.Event.UPDATE_INSTALL -> "已打开系统安装器"
+            D.Event.CRASH_DETECTED -> "应用异常（分类代码）"
+            D.Event.CAPTURE_STARTED -> "核心实时记录开始"
+            D.Event.CAPTURE_STOPPED -> "核心实时记录停止"
+            D.Event.CAPTURE_FAILED -> "核心日志记录失败"
+            D.Event.QUEUE_OVERFLOW -> "日志队列溢出，部分事件未保存"
+        }
+        return "$code · $label$numeric"
+    }
+}

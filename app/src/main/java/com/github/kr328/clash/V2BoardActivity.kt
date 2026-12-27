@@ -1,5 +1,7 @@
 package com.github.kr328.clash
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -74,6 +76,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 return
             }
             sync.session.clear()
+            D.record(D.Source.ACCOUNT, D.Event.SIGN_OUT)
             loginDetected = false
             finish()
         }
@@ -100,10 +103,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                     if (destroyed || isFinishing || loginDetected || !loginGate.isLatest(ticket) ||
                         !browser.isCurrent() || !allowedPage(currentPage) || !allowedPage(design.webView.url) ||
                         sync.session.identity() != before) continue
+                    D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_STARTED)
                     val checked = sync.verifyLogin(origin, apiOrigin, auth)
                     if (destroyed || isFinishing || !loginGate.isLatest(candidate.ticket) || !browser.isCurrent() || !allowedPage(currentPage) ||
                         !allowedPage(design.webView.url) || sync.session.identity() != before) continue
                     if (checked.isFailure) {
+                        D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_FAILED, D.Level.WARNING)
                         design.showToast(SubscriptionFailure.from(checked.exceptionOrNull()).messageId, ToastDuration.Long)
                         continue
                     }
@@ -112,6 +117,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                     if (identity.auth != auth || identity.origin != origin || identity.apiOrigin != apiOrigin) continue
                     displayedIdentity = identity
                     loginDetected = true
+                    D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_SUCCEEDED)
                     setResult(Activity.RESULT_OK)
                     design.setSignOutVisible(true)
                     design.showToast(DesignR.string.v2board_login_success_syncing, ToastDuration.Short)

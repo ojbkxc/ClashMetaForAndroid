@@ -1,5 +1,7 @@
 package com.github.kr328.clash.service.clash.module
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import android.app.Service
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.log.Log
@@ -70,7 +72,10 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
                 SelectionDao().removeSelections(active.uuid, remove)
 
                 StatusProvider.profileLoaded(service, active.name) { first ->
-                    if (first) service.sendClashStarted()
+                    if (first) {
+                        service.sendClashStarted()
+                        D.record(D.Source.PROXY, D.Event.SERVICE_READY)
+                    }
                     service.sendProfileLoaded(current)
                 }
 
@@ -78,6 +83,7 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
+                D.record(D.Source.PROFILE, D.Event.PROFILE_FAILED, D.Level.ERROR)
                 return enqueueEvent(LoadException(e.message ?: "Unknown"))
             }
         }

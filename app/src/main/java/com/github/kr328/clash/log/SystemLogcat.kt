@@ -1,32 +1,8 @@
 package com.github.kr328.clash.log
 
+import com.github.kr328.clash.common.log.DiagnosticJournal
+
+/** Compatibility helper: never reads system-wide logcat or another app's records. */
 object SystemLogcat {
-    private val command = arrayOf(
-        "logcat",
-        "-d",
-        "-s",
-        "Go",
-        "DEBUG",
-        "AndroidRuntime",
-        "ClashMetaForAndroid",
-        "LwIP",
-    )
-
-    fun dumpCrash(): String {
-        return try {
-            val process = Runtime.getRuntime().exec(command)
-
-            val result = process.inputStream.use { stream ->
-                stream.reader().readLines()
-                    .filterNot { it.startsWith("------") }
-                    .joinToString("\n")
-            }
-
-            process.waitFor()
-
-            result.trim()
-        } catch (e: Exception) {
-            ""
-        }
-    }
+    fun dumpCrash(): String = DiagnosticJournal.snapshot().takeLast(100).joinToString("\n") { it.line() }
 }

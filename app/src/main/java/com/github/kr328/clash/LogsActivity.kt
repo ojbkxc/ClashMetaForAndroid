@@ -35,6 +35,9 @@ class LogsActivity : BaseActivity<LogsDesign>() {
                 }
                 design.requests.onReceive {
                     when (it) {
+                        LogsDesign.Request.OpenDiagnostics -> startActivity(
+                            LogcatActivity::class.intent.putExtra(LogcatActivity.EXTRA_DIAGNOSTICS, true)
+                        )
                         LogsDesign.Request.StartLogcat -> {
                             startActivity(LogcatActivity::class.intent)
 

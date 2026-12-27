@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diag_open">應用診斷日誌</string>
+    <string name="diag_note">應用事件自動記錄；核心日誌需先啟動即時擷取。近期記錄自動輪替（舊版歷史不刪除），可篩選來源並在本機匯出。</string>
+    <string name="diag_search_hint">來源或事件（如 ROOT、TUN、PROFILE）</string>
+    <string name="diag_source_filter">篩選來源</string>
+    <string name="diag_source_all">全部來源</string>
+</resources>

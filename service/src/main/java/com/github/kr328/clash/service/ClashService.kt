@@ -1,5 +1,7 @@
 package com.github.kr328.clash.service
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
@@ -55,6 +57,7 @@ class ClashService : BaseService() {
                 if (quit) break
             }
         } catch (e: Exception) {
+            D.record(D.Source.PROXY, D.Event.SERVICE_FAILED, D.Level.ERROR)
             Log.e("Create clash runtime: ${e.message}", e)
 
             reason = e.message
@@ -86,6 +89,7 @@ class ClashService : BaseService() {
     }
 
     override fun onDestroy() {
+        D.record(D.Source.PROXY, D.Event.SERVICE_STOPPED, if (reason == null) D.Level.INFO else D.Level.WARNING)
         StatusProvider.release(this) { sendClashStopped(reason) }
 
         Log.i("ClashService destroyed: ${reason ?: "successfully"}")

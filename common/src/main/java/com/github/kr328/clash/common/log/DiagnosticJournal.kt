@@ -1,0 +1,131 @@
+package com.github.kr328.clash.common.log
+
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+/** Private, bounded app-event journal. Never accepts arbitrary strings or request payloads. */
+object DiagnosticJournal {
+    enum class Source { APP, ACCOUNT, SUBSCRIPTION, PROFILE, PROXY, TUN, NETWORK, ROOT, UPDATE, CRASH, CORE }
+    enum class Level { INFO, WARNING, ERROR }
+    enum class Event {
+        PROCESS_STARTED, SIGN_IN_STARTED, SIGN_IN_SUCCEEDED, SIGN_IN_FAILED, SIGN_OUT,
+        PANEL_EVENT, SUBSCRIPTION_REQUEST, SUBSCRIPTION_UPDATED, SUBSCRIPTION_FAILED,
+        PROFILE_IMPORT, PROFILE_UPDATE, PROFILE_DELETE, PROFILE_ACTIVATED, PROFILE_FAILED,
+        START_REQUEST, STOP_REQUEST, SERVICE_READY, SERVICE_STOPPED, SERVICE_FAILED,
+        VPN_PERMISSION_REQUIRED, NETWORK_PATH_CHANGED, DNS_CHANGED,
+        ROOT_REQUEST, ROOT_APPLY, ROOT_CLEANUP,
+        UPDATE_CHECK, UPDATE_AVAILABLE, UPDATE_FAILED, UPDATE_INSTALL,
+        CRASH_DETECTED, CAPTURE_STARTED, CAPTURE_STOPPED, CAPTURE_FAILED, QUEUE_OVERFLOW
+    }
+    data class Entry(val time: Long, val source: Source, val level: Level, val event: Event, val detail: Int? = null) {
+        fun line(): String = "$time|${source.name}|${level.name}|${event.name}|${detail ?: ""}"
+        companion object {
+            fun parse(line: String): Entry? {
+                val parts = line.split('|', limit = 5)
+                if (parts.size != 5) return null
+                return runCatching {
+                    val detail = if (parts[4].isEmpty()) null else
+                        (parts[4].toInt().takeIf { it in 0..999 } ?: return null)
+                    Entry(parts[0].toLong().takeIf { it >= 0 } ?: return null, Source.valueOf(parts[1]),
+                        Level.valueOf(parts[2]), Event.valueOf(parts[3]), detail)
+                }.getOrNull()
+            }
+        }
+    }
+    private const val MAX_BYTES = 128 * 1024L
+    private val ioLock = Any()
+    private val drops = java.util.concurrent.atomic.AtomicInteger()
+    private val executor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(256), { r -> Thread(r, "diagnostics-io").apply { isDaemon = true } },
+        { _, _ -> drops.incrementAndGet() })
+    @Volatile private var directory: File? = null
+    @Volatile private var process = "app"
+    fun init(filesDir: File, background: Boolean) {
+        directory = filesDir.resolve("app-diagnostics")
+        process = if (background) "service" else "app"
+    }
+    /** Crash reporting is best effort and never intercepts Android's normal crash path.
+     * Each process owns one fixed tiny crash marker; no stack, throwable message or user data. */
+    fun recordCrash(error: Throwable) {
+        runCatching {
+            val dir = directory ?: return
+            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return
+            val code = when (error) {
+                is OutOfMemoryError -> 1
+                is SecurityException -> 2
+                is java.io.IOException -> 3
+                is IllegalStateException -> 4
+                is NullPointerException -> 5
+                else -> 0
+            }
+            val entry = Entry(System.currentTimeMillis(), Source.CRASH, Level.ERROR, Event.CRASH_DETECTED, code)
+            dir.resolve("$process.crash").writeText(entry.line() + "\n", StandardCharsets.UTF_8)
+        }
+    }
+
+    fun record(source: Source, event: Event, level: Level = Level.INFO, detail: Int? = null) {
+        if (directory == null) return
+        val entry = Entry(System.currentTimeMillis(), source, level, event, detail?.takeIf { it in 0..999 })
+        executor.execute {
+            runCatching {
+                locked { dir ->
+                    val count = drops.getAndSet(0)
+                    if (count > 0) append(dir, Entry(entry.time, Source.APP, Level.WARNING, Event.QUEUE_OVERFLOW, count.coerceAtMost(999)))
+                    append(dir, entry)
+                }
+            }
+        }
+    }
+    private fun <T> locked(block: (File) -> T): T? = synchronized(ioLock) {
+        val dir = directory ?: return@synchronized null
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return@synchronized null
+        RandomAccessFile(dir.resolve("journal.lock"), "rw").use { lock ->
+            lock.channel.lock().use { block(dir) }
+        }
+    }
+    private fun files(dir: File): List<File> = listOf("app", "service").flatMap {
+        listOf(dir.resolve("$it.old"), dir.resolve("$it.current"), dir.resolve("$it.crash"))
+    }
+    private fun append(dir: File, entry: Entry) {
+        val file = dir.resolve("$process.current")
+        val bytes = (entry.line() + "\n").toByteArray(StandardCharsets.UTF_8)
+        if (file.length() + bytes.size > MAX_BYTES) {
+            val old = dir.resolve("$process.old")
+            if (old.exists() && !old.delete()) return
+            if (file.exists() && !file.renameTo(old)) return
+        }
+        file.appendBytes(bytes)
+    }
+    /** Cheap metadata only; read/parse records on a change. */
+    fun stamp(): List<Pair<Long, Long>> = directory?.let { files(it).map { f -> f.lastModified() to f.length() } }.orEmpty()
+    fun snapshot(): List<Entry> = runCatching {
+        locked { dir ->
+            files(dir).filter(File::isFile).flatMap { file ->
+                RandomAccessFile(file, "r").use { reader ->
+                    val start = (reader.length() - MAX_BYTES).coerceAtLeast(0L)
+                    reader.seek(start)
+                    if (start > 0) reader.readLine()
+                    val result = mutableListOf<Entry>()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        // Crash marker/abrupt shutdown can leave a partial final line.
+                        // Only complete newline-terminated records enter the timeline.
+                        val end = reader.filePointer
+                        if (end > 0L) {
+                            reader.seek(end - 1)
+                            val complete = reader.read() == '\n'.code
+                            reader.seek(end)
+                            if (!complete) break
+                        }
+                        Entry.parse(line)?.let(result::add)
+                    }
+                    result
+                }
+            }.sortedBy { it.time }.takeLast(4096)
+        }.orEmpty()
+    }.getOrDefault(emptyList())
+}

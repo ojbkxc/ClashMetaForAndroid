@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diag_open">Диагностика приложения</string>
+    <string name="diag_note">События сохраняются автоматически. Журнал ядра появляется после запуска записи. Новые записи ротируются; старые файлы не удаляются.</string>
+    <string name="diag_search_hint">Источник или событие (ROOT, TUN, PROFILE)</string>
+    <string name="diag_source_filter">Фильтр источника</string>
+    <string name="diag_source_all">Все источники</string>
+</resources>

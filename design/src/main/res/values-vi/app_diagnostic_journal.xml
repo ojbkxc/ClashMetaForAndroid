@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diag_open">Nhật ký chẩn đoán ứng dụng</string>
+    <string name="diag_note">Sự kiện ứng dụng tự lưu. Nhật ký lõi chỉ hiển thị sau khi bắt đầu ghi. Bản ghi mới tự xoay vòng; không xóa tệp cũ.</string>
+    <string name="diag_search_hint">Nguồn hoặc sự kiện (ROOT, TUN, PROFILE)</string>
+    <string name="diag_source_filter">Lọc theo nguồn</string>
+    <string name="diag_source_all">Mọi nguồn</string>
+</resources>

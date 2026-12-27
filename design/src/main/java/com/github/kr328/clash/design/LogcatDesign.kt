@@ -8,6 +8,7 @@ import androidx.core.content.getSystemService
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.github.kr328.clash.core.model.LogMessage
 import com.github.kr328.clash.common.log.LogPrivacy
+import com.github.kr328.clash.common.log.DiagnosticJournal
 import com.github.kr328.clash.design.adapter.LogMessageAdapter
 import com.github.kr328.clash.design.databinding.DesignLogcatBinding
 import com.github.kr328.clash.design.ui.ToastDuration
@@ -19,6 +20,7 @@ import kotlinx.coroutines.withContext
 class LogcatDesign(
     context: Context,
     private val streaming: Boolean,
+    private val diagnostic: Boolean = false,
 ) : Design<LogcatDesign.Request>(context) {
     enum class Request {
         Close, Delete, Export
@@ -41,11 +43,13 @@ class LogcatDesign(
     private var frozen = emptyList<LogMessage>()
     private var search = ""
     private var errorsOnly = false
+    private var sourceFilter: DiagnosticJournal.Source? = null
 
     private fun renderMessages() {
         val rows = (if (paused) frozen else latest).filter {
             (!errorsOnly || it.level == LogMessage.Level.Warning || it.level == LogMessage.Level.Error) &&
-                (search.isBlank() || it.message.contains(search, ignoreCase = true))
+                (search.isBlank() || it.message.contains(search, ignoreCase = true)) &&
+                (sourceFilter == null || it.message.startsWith("[${sourceFilter?.name}]"))
         }
         if (adapter.messages == rows) return
         val wasAtEnd = !binding.recyclerList.canScrollVertically(1)
@@ -79,6 +83,7 @@ class LogcatDesign(
                 menu.add(R.string.log_search).setOnMenuItemClickListener {
                     val field = android.widget.EditText(context).apply {
                         setSingleLine(true)
+                        if (diagnostic) setHint(R.string.diag_search_hint)
                         setText(search)
                     }
                     com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
@@ -105,7 +110,29 @@ class LogcatDesign(
                     launch { showToast(R.string.copied, ToastDuration.Short) }
                     true
                 }
-                if (streaming) menu.add(R.string.pg_stop_live).setOnMenuItemClickListener {
+                if (diagnostic) {
+                    menu.add(R.string.diag_source_filter).setOnMenuItemClickListener {
+                        val sources = DiagnosticJournal.Source.entries
+                        val choices = listOf(context.getString(R.string.diag_source_all)) + sources.map { it.name }
+                        val selected = sourceFilter?.let { sources.indexOf(it) + 1 } ?: 0
+                        com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                            .setTitle(R.string.diag_source_filter)
+                            .setSingleChoiceItems(choices.toTypedArray(), selected) { dialog, position ->
+                                sourceFilter = sources.getOrNull(position - 1)
+                                renderMessages()
+                                dialog.dismiss()
+                            }.setNegativeButton(R.string.cancel, null).show()
+                        true
+                    }
+                    menu.add(R.string.export).setOnMenuItemClickListener {
+                        requests.trySend(Request.Export)
+                        true
+                    }
+                    menu.add(android.R.string.cancel).setOnMenuItemClickListener {
+                        requests.trySend(Request.Close)
+                        true
+                    }
+                } else if (streaming) menu.add(R.string.pg_stop_live).setOnMenuItemClickListener {
                     requests.trySend(Request.Close)
                     true
                 } else {

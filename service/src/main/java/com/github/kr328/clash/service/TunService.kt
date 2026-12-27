@@ -1,5 +1,7 @@
 package com.github.kr328.clash.service
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import android.annotation.TargetApi
 import android.app.PendingIntent
 import android.content.Intent
@@ -69,6 +71,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
                 if (quit) break
             }
         } catch (e: Exception) {
+            D.record(D.Source.TUN, D.Event.SERVICE_FAILED, D.Level.ERROR)
             Log.e("Create clash runtime: ${e.message}", e)
 
             reason = e.message
@@ -98,6 +101,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     }
 
     override fun onDestroy() {
+        D.record(D.Source.TUN, D.Event.SERVICE_STOPPED, if (reason == null) D.Level.INFO else D.Level.WARNING)
         StatusProvider.release(this) { sendClashStopped(reason) }
 
         // The runtime owns native teardown under its global lock. An old

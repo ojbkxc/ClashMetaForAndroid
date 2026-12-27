@@ -1,5 +1,7 @@
 package com.github.kr328.clash.v2board
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import android.content.Context
 import com.github.kr328.clash.common.log.Log
 import kotlinx.coroutines.CancellationException
@@ -173,6 +175,7 @@ class V2BoardSync(private val context: Context) {
     }
 
     suspend fun fetchSubscribeUrl(identity: SessionIdentity = session.identity()): Result<String> {
+        D.record(D.Source.SUBSCRIPTION, D.Event.SUBSCRIPTION_REQUEST)
         return withContext(Dispatchers.IO) {
             try {
                 val auth = identity.auth
@@ -194,6 +197,7 @@ class V2BoardSync(private val context: Context) {
                 val (code, data) = result
 
                 SyncLog.add("服务器响应: HTTP $code")
+                D.record(D.Source.SUBSCRIPTION, D.Event.PANEL_EVENT, if (code in 200..299) D.Level.INFO else D.Level.WARNING, code)
 
                 if (code in 200..299) {
                     if (data != null) {
@@ -214,7 +218,7 @@ class V2BoardSync(private val context: Context) {
                                 if (!session.updateSubscription(identity, data)) {
                                     return@withContext Result.failure(IllegalStateException("Account changed"))
                                 }
-                                Result.success(finalUrl)
+                                Result.success(finalUrl).also { D.record(D.Source.SUBSCRIPTION, D.Event.SUBSCRIPTION_UPDATED) }
                             } else {
                                 SyncLog.add("错误: 订阅URL格式无效")
                                 Result.failure(Exception("subscription:https"))
@@ -234,6 +238,7 @@ class V2BoardSync(private val context: Context) {
                 throw cancelled
             } catch (e: Exception) {
                 val reason = safeFailure(e)
+                D.record(D.Source.SUBSCRIPTION, D.Event.SUBSCRIPTION_FAILED, D.Level.WARNING)
                 Log.w("V2BoardSync: Subscription request failed ($reason)")
                 SyncLog.add(if (reason == "panel:html") "面板 API 返回网页而非 JSON，已拒绝；需要检查面板地址或重新登录"
                     else if (reason == "panel:invalid") "面板 API 响应格式无效，已拒绝"

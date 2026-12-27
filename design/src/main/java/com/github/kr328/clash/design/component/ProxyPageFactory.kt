@@ -54,26 +54,25 @@ class ProxyPageFactory(private val config: ProxyViewConfig, private val changeCo
 
             // Do not steal one-finger taps, scrolling, long-press retests or pager swipes.
             addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
-                private var startSpan = 0f
-                private var applied = false
+                private val gesture = RouteGrid.PinchGesture()
                 private fun span(e: MotionEvent) = kotlin.math.hypot(
                     e.getX(1) - e.getX(0), e.getY(1) - e.getY(0)
                 )
                 override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
                     if (e.actionMasked != MotionEvent.ACTION_POINTER_DOWN || e.pointerCount != 2) return false
-                    startSpan = span(e)
-                    applied = false
+                    gesture.begin(span(e))
                     rv.parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
                 override fun onTouchEvent(rv: RecyclerView, e: MotionEvent) {
-                    if (!applied && e.actionMasked == MotionEvent.ACTION_MOVE && e.pointerCount == 2) {
-                        RouteGrid.pinch(startSpan, span(e))?.let {
-                            applied = true
-                            changeColumns(it)
-                        }
+                    if (e.actionMasked == MotionEvent.ACTION_MOVE && e.pointerCount == 2) {
+                        gesture.move(span(e))?.let(changeColumns)
                     }
-                    if (e.actionMasked == MotionEvent.ACTION_POINTER_UP || e.pointerCount > 2) applied = true
+                    if (e.actionMasked == MotionEvent.ACTION_POINTER_UP || e.pointerCount > 2) gesture.end()
+                    if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+                        gesture.end()
+                        rv.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
                 }
             })
             setRecycledViewPool(childrenPool)

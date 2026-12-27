@@ -24,7 +24,7 @@
     <string name="route_global_unavailable">未找到全域群組，不會用其他群組代替。</string>
     <string name="route_direct_empty_here">如需選擇節點，請點上方的「規則」或「全域」。</string>
     <string name="route_columns_title">節點欄數</string>
-    <string name="route_columns_hint">目前 %1$d 欄。點此切換為 %2$d 欄，亦可雙指放大至三欄、縮小回雙欄。</string>
+    <string name="route_columns_hint">目前 %1$d 欄。點此切換為 %2$d 欄，雙指縮小卡片至三欄，放大回雙欄。</string>
     <string name="route_columns_compact">目前寬度或字級下顯示雙欄。點此保留雙欄。</string>
     <string name="route_mode_readback">目前生效：%1$s · 此連線階段設定：%2$s</string>
     <string name="route_social">社交服務</string>

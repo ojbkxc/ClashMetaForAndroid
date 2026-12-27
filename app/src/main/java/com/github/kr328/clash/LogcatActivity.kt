@@ -9,6 +9,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import com.github.kr328.clash.common.compat.startForegroundServiceCompat
 import com.github.kr328.clash.common.log.Log
+import com.github.kr328.clash.common.log.DiagnosticJournal
+import java.util.Date
 import com.github.kr328.clash.common.util.fileName
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
@@ -19,6 +21,7 @@ import com.github.kr328.clash.design.model.LogFile
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.showExceptionToast
 import com.github.kr328.clash.log.LogcatFilter
+import com.github.kr328.clash.log.DiagnosticEventText
 import com.github.kr328.clash.log.LogcatReader
 import com.github.kr328.clash.util.logsDir
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +39,7 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
     private var conn: ServiceConnection? = null
 
     override suspend fun main() {
+        if (intent.getBooleanExtra(EXTRA_DIAGNOSTICS, false)) return mainDiagnostic()
         val fileName = intent?.fileName
 
         if (fileName != null) {
@@ -45,6 +49,74 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
         }
 
         return mainStreaming()
+    }
+
+    private suspend fun mainDiagnostic() {
+        val design = LogcatDesign(this, streaming = true, diagnostic = true)
+        setContentDesign(design)
+        val ticker = ticker(1000)
+        var stamp: List<Any>? = null
+        var latest = emptyList<LogMessage>()
+
+        suspend fun refresh() {
+            val updated = withContext(Dispatchers.IO) {
+                val core = logsDir.listFiles().orEmpty().filter { it.isFile }
+                    .mapNotNull { file -> LogFile.parseFromFileName(file.name)?.let { it to file } }
+                    .sortedByDescending { it.first.date.time }.take(2)
+                val nextStamp: List<Any> = DiagnosticJournal.stamp() + core.map { (parsed, file) ->
+                    Triple(parsed.fileName, file.lastModified(), file.length())
+                }
+                if (stamp == nextStamp) return@withContext null
+                stamp = nextStamp
+                val appEvents = DiagnosticJournal.snapshot().map { entry ->
+                    val level = when (entry.level) {
+                        DiagnosticJournal.Level.INFO -> LogMessage.Level.Info
+                        DiagnosticJournal.Level.WARNING -> LogMessage.Level.Warning
+                        DiagnosticJournal.Level.ERROR -> LogMessage.Level.Error
+                    }
+                    LogMessage(level, DiagnosticEventText.describe(entry), Date(entry.time))
+                }
+                val coreEvents = core.flatMap { (parsed, _) ->
+                    runCatching { LogcatReader(this@LogcatActivity, parsed).use { it.readTail() } }.getOrDefault(emptyList())
+                        .map { it.copy(message = "[CORE] ${it.message}") }
+                }
+                (appEvents + coreEvents).sortedBy { it.time.time }.takeLast(4096)
+            }
+            if (updated != null) {
+                latest = updated
+                design.patchMessages(latest, -1, -1)
+            }
+        }
+
+        refresh()
+        while (isActive) {
+            select<Unit> {
+                events.onReceive { if (it == Event.ActivityStart) refresh() }
+                if (activityStarted) ticker.onReceive { refresh() }
+                design.requests.onReceive {
+                    when (it) {
+                        LogcatDesign.Request.Close -> finish()
+                        LogcatDesign.Request.Export -> {
+                            val snapshot = latest
+                            val output = startActivityForResult(ActivityResultContracts.CreateDocument("text/plain"), "clash-diagnostics.txt")
+                            if (output != null) {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        writeLogTo(snapshot, LogFile.generate(), output, includeDate = true)
+                                    }
+                                    design.showToast(R.string.file_exported, ToastDuration.Short)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    design.showExceptionToast(error)
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun mainLocalFile(file: LogFile) {
@@ -182,8 +254,8 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
         }
 
     @Suppress("BlockingMethodInNonBlockingContext")
-    private suspend fun writeLogTo(messages: List<LogMessage>, file: LogFile, uri: Uri) {
-        LogcatFilter(OutputStreamWriter(contentResolver.openOutputStream(uri) ?: error("Cannot open export output")), this).use {
+    private suspend fun writeLogTo(messages: List<LogMessage>, file: LogFile, uri: Uri, includeDate: Boolean = false) {
+        LogcatFilter(OutputStreamWriter(contentResolver.openOutputStream(uri) ?: error("Cannot open export output")), this, includeDate).use {
             withContext(Dispatchers.Main) {
                 withModelProgressBar {
                     configure {
@@ -211,5 +283,8 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
     private fun showInvalid() {
         Toast.makeText(this, R.string.invalid_log_file, Toast.LENGTH_LONG).show()
         finish()
+    }
+    companion object {
+        const val EXTRA_DIAGNOSTICS = "com.github.kr328.clash.EXTRA_DIAGNOSTICS"
     }
 }

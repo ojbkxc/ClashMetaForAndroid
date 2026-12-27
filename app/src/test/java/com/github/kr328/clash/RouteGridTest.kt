@@ -24,7 +24,32 @@ class RouteGridTest {
         assertNull(RouteGrid.pinch(0f, 10f))
         assertNull(RouteGrid.pinch(100f, 110f))
         assertNull(RouteGrid.pinch(100f, 97f))
-        assertEquals(3, RouteGrid.pinch(100f, 125f))
-        assertEquals(2, RouteGrid.pinch(100f, 78f))
+        assertEquals(2, RouteGrid.pinch(100f, 125f))
+        assertEquals(3, RouteGrid.pinch(100f, 78f))
+    }
+
+    @Test fun repeatedShrinkAndEnlargeGesturesApplyOnceAndPreserveChoice() {
+        val gesture = RouteGrid.PinchGesture()
+        var preferred = RouteGrid.preferred(2)
+        gesture.begin(100f)
+        assertNull(gesture.move(95f))
+        preferred = checkNotNull(gesture.move(78f))
+        assertEquals(3, preferred)
+        assertNull(gesture.move(130f)) // reversal within same gesture cannot change twice
+        assertEquals(2, RouteGrid.columns(preferred, 260f, 1f))
+        assertEquals(3, RouteGrid.columns(preferred, 400f, 1f)) // responsive fallback doesn't overwrite preference
+
+        gesture.end()
+        gesture.begin(75f)
+        preferred = checkNotNull(gesture.move(100f))
+        assertEquals(2, preferred)
+        assertNull(gesture.move(50f))
+
+        gesture.begin(100f)
+        gesture.end()
+        assertNull(gesture.move(70f)) // cancelled/extra-finger gesture
+        gesture.begin(Float.NaN)
+        assertNull(gesture.move(70f))
+        assertNull(RouteGrid.pinch(100f, Float.POSITIVE_INFINITY))
     }
 }

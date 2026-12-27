@@ -1,5 +1,7 @@
 package com.github.kr328.clash
 
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+
 import com.github.kr328.clash.design.RootSettingsDesign
 import com.github.kr328.clash.design.RootSettingsDesign.Feature
 import com.github.kr328.clash.design.RootSettingsDesign.Request
@@ -44,6 +46,7 @@ class RootSettingsActivity : BaseActivity<RootSettingsDesign>() {
                             val state = readState(srvStore)
                             design.updateState(state)
                             val granted = state.authorized
+                            D.record(D.Source.ROOT, D.Event.ROOT_REQUEST, if (granted) D.Level.INFO else D.Level.WARNING, if (granted) 1 else 0)
                             design.showToast(
                                 if (granted) DesignR.string.root_session_granted else DesignR.string.root_session_not_granted,
                                 if (granted) ToastDuration.Short else ToastDuration.Long,
