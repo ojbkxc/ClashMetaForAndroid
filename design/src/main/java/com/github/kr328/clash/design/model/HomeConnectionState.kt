@@ -19,6 +19,16 @@ enum class HomeConnectionState {
         Loading, Syncing, Connecting, Disconnecting -> false
     }
 
+    /** Exactly one action surface: power circle for a real connection, setup pill otherwise. */
+    val usesPowerControl: Boolean get() = primaryAction == PrimaryAction.Connect ||
+        primaryAction == PrimaryAction.Disconnect
+
+    val showsSetupAction: Boolean get() = primaryAction == PrimaryAction.SignIn ||
+        primaryAction == PrimaryAction.Sync
+
+    fun powerActionEnabled(awaitingDispatch: Boolean = false): Boolean =
+        usesPowerControl && primaryActionEnabled(awaitingDispatch)
+
     // The header always owns account access; the route-setup hero owns sync.
     fun showSyncShortcut(loggedIn: Boolean): Boolean = loggedIn && when (this) {
         Loading, SignIn, GetRoutes, Syncing -> false

@@ -133,7 +133,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         // The enabled state must also update on a same-state gate rejection:
         // the presentation cache below is deliberately independent of tap suppression.
         val actionEnabled = state.primaryActionEnabled(toggleRequested)
-        binding.statusActionPill.isEnabled = actionEnabled
+        val powerEnabled = state.powerActionEnabled(toggleRequested)
+        binding.statusIcon.isEnabled = powerEnabled
+        binding.statusIcon.isClickable = powerEnabled
+        binding.statusIcon.isFocusable = powerEnabled
+        binding.statusIcon.importantForAccessibility = if (state.usesPowerControl)
+            View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        binding.statusIcon.alpha = if (state.usesPowerControl && !powerEnabled) 0.65f else 1f
+        binding.statusActionPill.isEnabled = actionEnabled && state.showsSetupAction
         binding.statusActionPill.alpha = if (actionEnabled) 1f else 0.55f
         val presentation = state to proxyScope
         if (presentation == lastHero) return
@@ -173,14 +180,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             else -> ""
         }
 
-        // A disabled, still visible pill preserves the main action position during
-        // connecting/disconnecting/syncing instead of shifting the navigation upward.
+        // Login/sync use text buttons; power actions use the circle exclusively.
+        // The setup pill stays visible while syncing, but never accepts duplicate taps.
         val cta = when (state.primaryAction) {
             HomeConnectionState.PrimaryAction.SignIn -> R.string.home_onboarding_cta
             HomeConnectionState.PrimaryAction.Sync -> R.string.home_routes_cta
-            HomeConnectionState.PrimaryAction.Connect -> R.string.home_connect_cta
-            HomeConnectionState.PrimaryAction.Disconnect -> R.string.home_disconnect_cta
-            null -> null
+            HomeConnectionState.PrimaryAction.Connect, HomeConnectionState.PrimaryAction.Disconnect, null -> null
         }
         val icon = when (state) {
             HomeConnectionState.SignIn -> R.drawable.ic_baseline_person
@@ -192,13 +197,31 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
         with(binding) {
             statusIcon.setImageResource(icon)
-            val active = state == HomeConnectionState.Connected
+            val active = state == HomeConnectionState.Connected ||
+                (state == HomeConnectionState.Disconnecting && running)
             // A high-contrast white power glyph on green indicates the local service,
             // not a verified VPN tunnel or external connectivity.
             statusIcon.backgroundTintList = if (active) ColorStateList.valueOf(0xff0d9270.toInt()) else null
             statusIcon.imageTintList = ColorStateList.valueOf(
                 if (active) android.graphics.Color.WHITE else colorTextPrimary
             )
+            statusIcon.contentDescription = if (state.usesPowerControl) context.getString(when (state) {
+                HomeConnectionState.Ready -> R.string.home_tap_connect
+                HomeConnectionState.Connected -> R.string.home_tap_disconnect
+                HomeConnectionState.Connecting -> R.string.home_connecting
+                else -> R.string.home_disconnecting
+            }) else null
+            val hint = when (state) {
+                HomeConnectionState.Ready -> R.string.home_tap_connect
+                HomeConnectionState.Connected -> R.string.home_tap_disconnect
+                else -> null
+            }
+            statusPowerHint.visibility = when {
+                hint != null -> View.VISIBLE
+                state.usesPowerControl -> View.INVISIBLE
+                else -> View.GONE
+            }
+            if (hint != null) statusPowerHint.setText(hint)
             statusTitle.setText(title)
             statusSubtitle.text = subtitle
             statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
@@ -332,7 +355,17 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
     }
 
-    fun onHeroClicked() {
+    fun onPowerClicked() {
+        val state = HomeConnectionState.resolve(loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning)
+        if (state.powerActionEnabled(toggleRequested)) onHeroClicked()
+    }
+
+    fun onSetupClicked() {
+        val state = HomeConnectionState.resolve(loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning)
+        if (state.showsSetupAction && state.primaryActionEnabled()) onHeroClicked()
+    }
+
+    private fun onHeroClicked() {
         val action = heroAction ?: return
         // Suppress a second tap before the activity's first request is handled.
         if (action == Request.ToggleStatus) {

@@ -4,6 +4,7 @@ import com.github.kr328.clash.design.model.HomeConnectionState
 import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.model.HomeConnectionState.*
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class HomeConnectionStateTest {
@@ -102,5 +103,19 @@ class HomeConnectionStateTest {
         assertEquals(Disconnecting, state(running = true, targetRunning = false))
         assertEquals(Disconnecting, state(hasProfile = true, targetRunning = false))
         assertEquals(Ready, state(hasProfile = true))
+    }
+    @Test fun connectionPowerAndSetupPillNeverCoexist() {
+        for (state in HomeConnectionState.values()) {
+            assertEquals(state in setOf(Ready, Connecting, Connected, Disconnecting), state.usesPowerControl)
+            assertEquals(state in setOf(SignIn, GetRoutes, Syncing), state.showsSetupAction)
+            assertFalse(state.usesPowerControl && state.showsSetupAction)
+        }
+    }
+
+    @Test fun powerClickOnlyWhenReadyOrConnectedAndNotAlreadyDispatched() {
+        for (state in HomeConnectionState.values()) {
+            assertEquals(state == Ready || state == Connected, state.powerActionEnabled())
+            assertFalse(state.powerActionEnabled(awaitingDispatch = true))
+        }
     }
 }

@@ -15,4 +15,6 @@
     <string name="home_mode_selected">現在のモード</string>
     <string name="home_mode_not_selected">未選択</string>
     <string name="home_profile_config_label">プロファイル：%1$s</string>
+    <string name="home_tap_connect">タップして接続</string>
+    <string name="home_tap_disconnect">タップして切断</string>
 </resources>

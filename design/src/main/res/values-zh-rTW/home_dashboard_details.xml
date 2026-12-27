@@ -15,4 +15,6 @@
     <string name="home_mode_selected">目前模式</string>
     <string name="home_mode_not_selected">未選取</string>
     <string name="home_profile_config_label">設定：%1$s</string>
+    <string name="home_tap_connect">點擊連線</string>
+    <string name="home_tap_disconnect">點擊中斷</string>
 </resources>

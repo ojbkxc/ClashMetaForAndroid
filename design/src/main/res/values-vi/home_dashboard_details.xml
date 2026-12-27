@@ -15,4 +15,6 @@
     <string name="home_mode_selected">Chế độ hiện tại</string>
     <string name="home_mode_not_selected">Chưa chọn</string>
     <string name="home_profile_config_label">Cấu hình: %1$s</string>
+    <string name="home_tap_connect">Chạm để kết nối</string>
+    <string name="home_tap_disconnect">Chạm để ngắt kết nối</string>
 </resources>

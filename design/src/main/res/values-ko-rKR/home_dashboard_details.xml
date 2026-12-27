@@ -15,4 +15,6 @@
     <string name="home_mode_selected">현재 모드</string>
     <string name="home_mode_not_selected">선택되지 않음</string>
     <string name="home_profile_config_label">프로필: %1$s</string>
+    <string name="home_tap_connect">탭하여 연결</string>
+    <string name="home_tap_disconnect">탭하여 연결 해제</string>
 </resources>

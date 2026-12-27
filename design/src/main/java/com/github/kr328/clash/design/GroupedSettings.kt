@@ -16,8 +16,9 @@ import kotlinx.coroutines.CoroutineScope
 
 /** A presentation-only container. Existing row bindings still own every value and listener. */
 internal class SettingsGroups(private val page: PreferenceScreen) : PreferenceScreen by page {
-    private lateinit var rows: LinearLayout
-    override val root: ViewGroup get() = rows
+    // Introductory tips may be shown before the first grouped row.
+    private var rows: LinearLayout? = null
+    override val root: ViewGroup get() = rows ?: page.root
 
     /** Hide rarely used controls without changing the bound values or their lifecycle. */
     fun advanced(configure: SettingsGroups.() -> Unit) {

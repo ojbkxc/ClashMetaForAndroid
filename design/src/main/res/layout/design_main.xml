@@ -116,23 +116,29 @@
                         android:layout_height="wrap_content"
                         android:gravity="center_horizontal"
                         android:orientation="vertical"
-                        android:paddingTop="12dp"
-                        android:paddingBottom="16dp">
+                        android:paddingTop="8dp"
+                        android:paddingBottom="12dp">
 
-                        <ImageView
+                        <ImageButton
                             android:id="@+id/status_icon"
-                            android:layout_width="52dp"
-                            android:layout_height="52dp"
+                            android:layout_width="88dp"
+                            android:layout_height="88dp"
                             android:background="@drawable/bg_home_hero_symbol"
-                            android:padding="12dp"
+                            android:foreground="?attr/selectableItemBackgroundBorderless"
+                            android:padding="23dp"
+                            android:scaleType="fitCenter"
+                            android:clickable="false"
+                            android:focusable="false"
+                            android:enabled="false"
                             android:importantForAccessibility="no"
-                            android:src="@drawable/ic_home_power" />
+                            android:src="@drawable/ic_home_power"
+                            android:onClick="@{() -> self.onPowerClicked()}" />
 
                         <TextView
                             android:id="@+id/status_title"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
+                            android:layout_marginTop="8dp"
                             android:gravity="center"
                             android:accessibilityHeading="true"
                             android:accessibilityLiveRegion="polite"
@@ -150,6 +156,17 @@
                             android:lineSpacingExtra="2dp"
                             android:textColor="?attr/colorTextSecondary"
                             android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/status_power_hint"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center"
+                            android:importantForAccessibility="no"
+                            android:textColor="?attr/colorTextSecondary"
+                            android:textSize="13sp"
+                            android:visibility="gone" />
 
                         <TextView
                             android:id="@+id/network_settings_shortcut"
@@ -172,7 +189,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="16dp"
-                            android:onClick="@{() -> self.onHeroClicked()}"
+                            android:onClick="@{() -> self.onSetupClicked()}"
                             android:textAllCaps="false"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
@@ -355,22 +372,15 @@
                                 android:orientation="vertical">
 
                                 <TextView
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:textColor="?attr/colorOnSurface"
-                                    android:textSize="16sp"
-                                    android:textStyle="bold"
-                                    android:text="@string/home_subscription_title" />
-
-                                <TextView
                                     android:id="@+id/profile_title"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:textColor="?attr/colorOnSurface"
                                     android:fontFamily="sans-serif-medium"
-                                    android:textSize="15sp"
-                                    android:text="@string/home_no_active_subscription"
-                                    android:layout_marginTop="4dp" />
+                                    android:textStyle="bold"
+                                    android:accessibilityHeading="true"
+                                    android:textSize="16sp"
+                                    android:text="@string/home_no_active_subscription" />
 
                                 <TextView
                                     android:id="@+id/profile_subtitle"

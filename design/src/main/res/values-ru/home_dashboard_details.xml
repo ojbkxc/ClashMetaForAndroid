@@ -15,4 +15,6 @@
     <string name="home_mode_selected">Текущий режим</string>
     <string name="home_mode_not_selected">Не выбран</string>
     <string name="home_profile_config_label">Профиль: %1$s</string>
+    <string name="home_tap_connect">Нажмите для подключения</string>
+    <string name="home_tap_disconnect">Нажмите для отключения</string>
 </resources>

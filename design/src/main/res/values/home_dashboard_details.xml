@@ -15,4 +15,6 @@
     <string name="home_mode_selected">Current mode</string>
     <string name="home_mode_not_selected">Not selected</string>
     <string name="home_profile_config_label">Profile: %1$s</string>
+    <string name="home_tap_connect">Tap to connect</string>
+    <string name="home_tap_disconnect">Tap to disconnect</string>
 </resources>

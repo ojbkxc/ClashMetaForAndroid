@@ -44,6 +44,7 @@ class NetworkSettingsDesign(
                 )
                 vpnDependencies.forEach { it.enabled = availability.tunOptionsEditable }
                 accessList?.apply {
+                    view.visibility = if (availability.filtersApps) View.VISIBLE else View.GONE
                     enabled = availability.appListEditable
                     summary = context.getText(when {
                         !availability.filtersApps -> R.string.nested_apps_all

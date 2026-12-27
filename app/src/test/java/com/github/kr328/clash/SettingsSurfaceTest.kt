@@ -31,6 +31,15 @@ class SettingsSurfaceTest {
         assertTrue(main.contains("UpdateChecker.allowForegroundStart"))
     }
 
+    @Test fun networkPageAllowsTopLevelRunningTipsWithoutAnInitializedSection() {
+        val grouped = repo.resolve("design/src/main/java/com/github/kr328/clash/design/GroupedSettings.kt").readText()
+        assertFalse(grouped.contains("lateinit var rows"))
+        assertTrue(grouped.contains("get() = rows ?: page.root"))
+        val network = repo.resolve("design/src/main/java/com/github/kr328/clash/design/NetworkSettingsDesign.kt").readText()
+        assertTrue(network.contains("if (running) tips(R.string.settings_simple_network_locked)"))
+        assertTrue(network.contains("view.visibility = if (availability.filtersApps) View.VISIBLE else View.GONE"))
+    }
+
     @Test fun legalDocumentsAreBundledVerbatimForOfflineAccess() {
         for ((source, resource) in listOf(
             "LICENSE" to "about_license.txt",
