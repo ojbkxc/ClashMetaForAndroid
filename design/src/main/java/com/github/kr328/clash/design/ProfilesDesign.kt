@@ -1,5 +1,6 @@
 package com.github.kr328.clash.design
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.app.Dialog
 import android.content.Context
 import android.view.View
@@ -52,6 +53,7 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
 
         withContext(Dispatchers.Main) {
             binding.emptyProfiles.visibility = if (profiles.isEmpty()) View.VISIBLE else View.GONE
+            binding.addView.visibility = if (profiles.isEmpty()) View.GONE else View.VISIBLE
             binding.updateView.visibility = if (updatable) View.VISIBLE else View.GONE
         }
     }
@@ -132,9 +134,13 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
     }
 
     fun requestDelete(dialog: Dialog, profile: Profile) {
-        requests.trySend(Request.Delete(profile))
-
         dialog.dismiss()
+        MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.profile_ui_remove_title)
+            .setMessage(context.getString(R.string.profile_ui_remove_message, profile.name))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ -> requests.trySend(Request.Delete(profile)) }
+            .show()
     }
 
     private fun changeUpdateAllButtonStatus() {

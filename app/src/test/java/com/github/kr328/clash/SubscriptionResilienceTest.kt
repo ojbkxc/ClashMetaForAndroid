@@ -24,6 +24,8 @@ class SubscriptionResilienceTest {
         assertEquals(SubscriptionFailure.Certificate, SubscriptionFailure.from(Exception("subscription:cert")))
         assertEquals(SubscriptionFailure.Gone, SubscriptionFailure.from(Exception("subscription:http:410")))
         assertEquals(SubscriptionFailure.Busy, SubscriptionFailure.from(Exception("subscription:http:429")))
+        assertEquals(SubscriptionFailure.PanelResponse, SubscriptionFailure.from(Exception("panel:html")))
+        assertEquals(SubscriptionFailure.PanelResponse, SubscriptionFailure.from(Exception("panel:invalid")))
         assertEquals(SubscriptionFailure.Unknown, SubscriptionFailure.from(Exception("https://x.test/?token=example")))
     }
     @Test fun retryBudgetRespectsConfiguredIntervalAndIntent() {
@@ -33,6 +35,7 @@ class SubscriptionResilienceTest {
         assertEquals(mins.toMillis(30), SubscriptionFailure.Busy.retryDelay(mins.toMillis(60),2))
         assertEquals(mins.toMillis(60), SubscriptionFailure.Busy.retryDelay(mins.toMillis(60),99))
         assertEquals(mins.toMillis(60), SubscriptionFailure.Authorization.retryDelay(mins.toMillis(60),1))
+        assertEquals(mins.toMillis(60), SubscriptionFailure.PanelResponse.retryDelay(mins.toMillis(60),1))
     }
     @Test fun cancelledPersistenceRestoresPreviouslyInstalledDirectory() = runBlocking {
         val root = Files.createTempDirectory("subscription-cancel").toFile()

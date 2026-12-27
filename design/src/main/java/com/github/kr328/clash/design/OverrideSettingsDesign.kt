@@ -69,8 +69,8 @@ class OverrideSettingsDesign(
             R.string.disabled
         )
 
-        val screen = preferenceScreen(context) {
-            category(R.string.general)
+        val screen = groupedSettingsPage(context, R.string.nested_override_intro) {
+            section(R.string.nested_ports)
 
             editableText(
                 value = configuration::httpPort,
@@ -141,6 +141,7 @@ class OverrideSettingsDesign(
                 empty = R.string.default_
             )
 
+            section(R.string.nested_controller)
             editableText(
                 value = configuration::externalController,
                 adapter = NullableTextAdapter.String,
@@ -179,6 +180,7 @@ class OverrideSettingsDesign(
                 empty = R.string.default_
             )
 
+            section(R.string.nested_core_routing)
             selectableList(
                 value = configuration::mode,
                 values = arrayOf(
@@ -232,7 +234,7 @@ class OverrideSettingsDesign(
                 placeholder = R.string.dont_modify,
             )
 
-            category(R.string.dns)
+            section(R.string.dns)
 
             val dnsDependencies: MutableList<Preference> = mutableListOf()
 
@@ -248,7 +250,7 @@ class OverrideSettingsDesign(
                     R.string.force_enable,
                     R.string.use_built_in,
                 ),
-                title = R.string.strategy
+                title = R.string.nested_dns_strategy
             ) {
                 listener = OnChangedListener {
                     if (configuration.dns.enable == false) {
@@ -322,6 +324,7 @@ class OverrideSettingsDesign(
                 configure = dnsDependencies::add,
             )
 
+            section(R.string.nested_resolvers)
             editableTextList(
                 value = configuration.dns::nameServer,
                 adapter = TextAdapter.String,

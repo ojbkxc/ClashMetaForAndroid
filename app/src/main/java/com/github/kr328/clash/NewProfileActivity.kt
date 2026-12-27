@@ -148,8 +148,8 @@ class NewProfileActivity : BaseActivity<NewProfileDesign>() {
             }
 
             listOf(
-                ProfileProvider.Url(self),
                 ProfileProvider.File(self),
+                ProfileProvider.Url(self),
             ) + providers
         }
     }

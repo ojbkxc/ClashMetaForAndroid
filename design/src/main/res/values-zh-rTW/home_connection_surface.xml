@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_connection_heading">連線</string>
+    <string name="home_first_subscription">設定首次連線</string>
+    <string name="home_first_subscription_hint">登入取得線路，也可以在下方匯入自己的訂閱連結。</string>
+    <string name="home_local_ready">準備連線</string>
+    <string name="home_service_on">本機代理服務已啟動</string>
+    <string name="home_open_subscriptions_hint">查看並選擇已儲存的訂閱。</string>
+    <string name="home_no_active_subscription">尚未選擇訂閱</string>
+    <string name="home_mode_switch_heading">切換模式或節點</string>
+    <string name="home_mode_rule_explanation">規則模式（推薦） · 按訂閱規則自動選擇代理、直連或阻擋。</string>
+    <string name="home_mode_global_explanation">全域模式 · 本機代理服務接管的流量統一經由所選代理。</string>
+    <string name="home_mode_direct_explanation">直連模式 · 流量不經代理轉送。</string>
+    <string name="home_mode_script_explanation">指令碼模式 · 按設定的指令碼處理流量。</string>
+    <string name="home_mode_unavailable">暫未取得目前模式，點擊查看模式和節點。</string>
+</resources>

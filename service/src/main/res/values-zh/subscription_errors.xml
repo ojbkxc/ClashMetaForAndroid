@@ -10,4 +10,5 @@
     <string name="subscription_issue_draft">有未保存的修改，请保存或放弃草稿后再同步。</string>
     <string name="subscription_issue_unknown">订阅更新失败，请确认订阅链接后重试。</string>
     <string name="subscription_issue_cert">无法验证服务器证书。请确认设备时间或联系服务商，不要关闭证书验证。</string>
+    <string name="subscription_issue_panel_response">面板 API 返回网页或无效数据，而不是账户信息。已保留原订阅，请重新登录或联系服务商检查 API。</string>
 </resources>

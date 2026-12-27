@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_ui_options">More options</string>
+    <string name="profile_ui_hide_options">Hide options</string>
+    <string name="profile_ui_import_hint">Subscription link (HTTPS)</string>
+    <string name="profile_ui_invalid_link">Enter a valid HTTPS subscription link.</string>
+    <string name="profile_ui_clipboard_empty">No HTTPS subscription link found. Paste or enter the link from your provider.</string>
+    <string name="profile_ui_remove_title">Delete subscription?</string>
+    <string name="profile_ui_remove_message">Remove “%1$s” and its local configuration from this device?</string>
+    <string name="profile_ui_update_interval">Auto-update: %1$s</string>
+    <string name="profile_ui_updated">Updated %1$s</string>
+    <string name="profile_ui_never_updated">Not updated yet</string>
+    <string name="profile_ui_named_more">More actions for %1$s</string>
+    <string name="profile_ui_advanced_show">Show advanced settings</string>
+    <string name="profile_ui_advanced_hide">Hide advanced settings</string>
+    <string name="profile_ui_provider_open">App details for %1$s</string>
+    <string name="profile_ui_add_short">Add</string>
+</resources>

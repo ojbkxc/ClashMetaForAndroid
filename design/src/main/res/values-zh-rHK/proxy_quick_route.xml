@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_find_filter">搜尋及篩選節點</string>
+    <string name="route_active_label">目前節點：%1$s</string>
+    <string name="route_active_locate">定位目前節點：%1$s</string>
+    <string name="route_choose_by_purpose">按用途選線</string>
+    <string name="route_purpose_explanation">用途按現有手選群組名稱整理。先開啟群組，再點選節點；哪些服務會走這條線，取決於目前的模式和分流規則。</string>
+    <string name="route_google">Google</string>
+    <string name="route_ai">AI 服務</string>
+    <string name="route_streaming">串流媒體</string>
+    <string name="route_other">其他群組</string>
+    <string name="route_purpose_missing">未找到符合此用途名稱的手選群組。</string>
+    <string name="route_no_other">沒有其他群組。</string>
+    <string name="route_group_view_only">%1$s（自動群組，僅供查看）</string>
+    <string name="route_mode_rule_label">規則</string>
+    <string name="route_mode_global_label">全域</string>
+    <string name="route_mode_other_label">其他</string>
+    <string name="route_follow_profile">跟隨設定</string>
+    <string name="route_script">腳本</string>
+    <string name="route_mode_rule_note">推薦 · 不同服務依設定規則分流。</string>
+    <string name="route_mode_global_note">代理流量統一使用全域群組，不按用途分流。</string>
+    <string name="route_mode_direct_note">流量直連，不使用代理節點。</string>
+    <string name="route_mode_script_note">目前設定使用腳本模式。</string>
+    <string name="route_global_unavailable">未找到全域群組，不會用其他群組代替。</string>
+    <string name="route_direct_empty_here">如需選擇節點，請點上方的「規則」或「全域」。</string>
+    <string name="route_columns_title">節點欄數</string>
+    <string name="route_columns_hint">目前 %1$d 欄。點此切換為 %2$d 欄，亦可雙指放大至三欄、縮小回雙欄。</string>
+    <string name="route_columns_compact">目前寬度或字級下顯示雙欄。點此保留雙欄。</string>
+    <string name="route_mode_readback">目前生效：%1$s · 此連線階段設定：%2$s</string>
+    <string name="route_social">社交服務</string>
+    <string name="route_domestic">國內服務</string>
+</resources>

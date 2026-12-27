@@ -1,0 +1,92 @@
+package com.github.kr328.clash.service
+
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class GeoDatabaseFilesTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val dir get() = File(folder.root, "clash")
+    private fun prepare() = GeoDatabaseFiles.prepare(dir) { it.byteInputStream() }
+
+    @Test fun coldServiceAndRepeatedStartsAreOfflineAndIdempotent() {
+        prepare()
+        assertEquals("geoip.metadb", dir.resolve("geoip.metadb").readText())
+        assertEquals("geosite.dat", dir.resolve("geosite.dat").readText())
+        GeoDatabaseFiles.prepare(dir) { error("existing data must not reopen APK assets") }
+    }
+
+    @Test fun manualDatabasesAndMihomoCaseAliasesSurviveAnUpgrade() {
+        dir.mkdirs()
+        dir.resolve("Country.mmdb").writeText("custom ip")
+        dir.resolve("GeoSite.dat").writeText("custom site")
+        GeoDatabaseFiles.prepare(dir) { error("must preserve imported databases") }
+        assertFalse(dir.resolve("geoip.metadb").exists())
+        assertFalse(dir.resolve("geosite.dat").exists())
+        assertEquals("custom ip", dir.resolve("Country.mmdb").readText())
+        assertEquals("custom site", dir.resolve("GeoSite.dat").readText())
+    }
+
+    @Test fun importingUsesTheActiveAliasInsteadOfAnIgnoredDuplicate() {
+        dir.mkdirs()
+        dir.resolve("GeoSite.dat").writeText("before")
+        dir.resolve("Country.mmdb").writeText("before")
+        GeoDatabaseFiles.importFile(dir, "geosite.dat", "site".byteInputStream())
+        GeoDatabaseFiles.importFile(dir, "geoip.mmdb", "ip".byteInputStream())
+        assertEquals("site", dir.resolve("GeoSite.dat").readText())
+        assertEquals("ip", dir.resolve("Country.mmdb").readText())
+        assertFalse(dir.resolve("geosite.dat").exists())
+        assertFalse(dir.resolve("geoip.mmdb").exists())
+        assertThrows(IOException::class.java) { GeoDatabaseFiles.importFile(dir, "geosite.db", "unused".byteInputStream()) }
+        assertFalse(dir.resolve("geosite.db").exists())
+    }
+
+    @Test fun failedOrEmptyImportPreservesOldFileAndRetryRepairsMissingSeed() {
+        dir.mkdirs()
+        dir.resolve("geoip.metadb").writeText("custom")
+        val interrupted = object : InputStream() {
+            var first = true
+            override fun read(): Int { if (first) { first = false; return 4 }; throw IOException("interrupted") }
+        }
+        for (source in listOf(interrupted, byteArrayOf().inputStream())) {
+            assertThrows(IOException::class.java) { GeoDatabaseFiles.importFile(dir, "geoip.metadb", source) }
+            assertEquals("custom", dir.resolve("geoip.metadb").readText())
+            assertFalse(dir.resolve(".geo-install.pending").exists())
+        }
+        dir.resolve("geosite.dat").createNewFile()
+        assertThrows(IOException::class.java) { GeoDatabaseFiles.prepare(dir) { throw IOException("asset read failed") } }
+        prepare()
+        assertEquals("geosite.dat", dir.resolve("geosite.dat").readText())
+    }
+
+    @Test fun simultaneousPreparationAndManualImportNeverDuplicateOrClobberUserData() {
+        val pool = Executors.newFixedThreadPool(5)
+        val start = CountDownLatch(1)
+        val seeds = AtomicInteger()
+        try {
+            val prepares = (1..4).map {
+                pool.submit {
+                    start.await()
+                    GeoDatabaseFiles.prepare(dir) { name ->
+                        seeds.incrementAndGet()
+                        name.byteInputStream()
+                    }
+                }
+            }
+            val imported = pool.submit { start.await(); GeoDatabaseFiles.importFile(dir, "geoip.metadb", "custom".byteInputStream()) }
+            start.countDown()
+            (prepares + imported).forEach { it.get(5, TimeUnit.SECONDS) }
+            assertTrue(seeds.get() in 1..2)
+            assertEquals("custom", dir.resolve("geoip.metadb").readText())
+            assertEquals("geosite.dat", dir.resolve("geosite.dat").readText())
+        } finally { pool.shutdownNow() }
+    }
+}

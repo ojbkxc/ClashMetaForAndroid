@@ -9,6 +9,7 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     Busy(R.string.subscription_issue_busy, true),
     Offline(R.string.subscription_issue_network, true),
     Format(R.string.subscription_issue_format),
+    PanelResponse(R.string.subscription_issue_panel_response),
     Storage(R.string.subscription_issue_storage),
     Changed(R.string.subscription_issue_changed),
     Draft(R.string.subscription_issue_draft),
@@ -29,6 +30,7 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
                 "subscription:cert" -> Certificate
                 "subscription:network" -> Offline
                 "subscription:invalid", "Invalid subscription URL", "Unsupported subscription URL scheme" -> Format
+                "panel:html", "panel:invalid" -> PanelResponse
                 "subscription:storage" -> Storage
                 "subscription:changed", "Account changed" -> Changed
                 "subscription:draft" -> Draft

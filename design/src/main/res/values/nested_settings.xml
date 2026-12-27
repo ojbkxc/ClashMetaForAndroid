@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nested_app_intro">Change how the app looks and behaves. For connection settings, go back and choose Network.</string>
+    <string name="nested_network_intro">Choose which traffic enters the Android VPN. Your active profile and proxy mode decide how that traffic is routed.</string>
+    <string name="nested_device_traffic">Device traffic</string>
+    <string name="nested_vpn_hint">Use the Android VPN to handle traffic from apps on this device. This does not by itself share the proxy with hotspot devices.</string>
+    <string name="nested_app_routing">Which apps use the VPN</string>
+    <string name="nested_apps_all">All apps mode: this list does not filter traffic. To use your selection, change the mode in Network settings.</string>
+    <string name="nested_apps_include">Only selected apps use the VPN. Unselected apps use their normal connection.</string>
+    <string name="nested_apps_exclude">Selected apps bypass the VPN. Other apps use the VPN.</string>
+    <string name="nested_override_intro">These settings override profile options. Leave a setting unchanged to use the profile value.</string>
+    <string name="nested_ports">Listening ports and local access</string>
+    <string name="nested_controller">External controller access</string>
+    <string name="nested_core_routing">Routing and logs</string>
+    <string name="nested_resolvers">DNS servers and filters</string>
+    <string name="nested_dns_strategy">DNS configuration source</string>
+    <string name="nested_meta_intro">These are advanced core options. Leave them unchanged unless your profile needs a specific behavior.</string>
+    <string name="nested_engine">Core behavior</string>
+    <string name="nested_root_intro">Looking to connect? Use the regular VPN instead. This page is for changes that need system privileges.</string>
+    <string name="nested_root_session">Root permission</string>
+    <string name="nested_root_features">Privileged features</string>
+    <string name="nested_cleanup">Remove rules</string>
+</resources>

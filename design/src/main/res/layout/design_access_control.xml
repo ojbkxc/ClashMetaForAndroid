@@ -39,30 +39,30 @@
 
                 <ImageView
                     android:id="@+id/search_view"
-                    android:layout_width="@dimen/item_tailing_component_size"
-                    android:layout_height="@dimen/item_tailing_component_size"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:layout_centerVertical="true"
-                    android:layout_marginStart="@dimen/item_tailing_margin"
+                    android:layout_marginStart="2dp"
                     android:layout_toStartOf="@id/menu_view"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:clickable="true"
                     android:contentDescription="@string/search"
                     android:focusable="true"
-                    android:padding="@dimen/toolbar_image_action_padding"
+                    android:padding="12dp"
                     android:src="@drawable/ic_baseline_search" />
 
                 <ImageView
                     android:id="@+id/menu_view"
-                    android:layout_width="@dimen/item_tailing_component_size"
-                    android:layout_height="@dimen/item_tailing_component_size"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
-                    android:layout_marginStart="@dimen/item_tailing_margin"
+                    android:layout_marginStart="2dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:clickable="true"
                     android:contentDescription="@string/more"
                     android:focusable="true"
-                    android:padding="@dimen/toolbar_image_action_padding"
+                    android:padding="12dp"
                     android:src="@drawable/ic_baseline_more_vert" />
             </RelativeLayout>
         </com.github.kr328.clash.design.view.ActivityBarLayout>

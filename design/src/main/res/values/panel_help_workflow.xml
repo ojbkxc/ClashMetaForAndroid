@@ -1,0 +1,26 @@
+<resources>
+    <string name="ph_quick_help">Start here</string>
+    <string name="ph_profiles">Check your subscription</string>
+    <string name="ph_profiles_hint">Open profiles and check that the subscription you want is selected.</string>
+    <string name="ph_sync">Check subscription updates</string>
+    <string name="ph_sync_hint">See recent sync messages without running another update.</string>
+    <string name="ph_logs">Connection logs</string>
+    <string name="ph_logs_hint">View saved logs or start live logging yourself.</string>
+    <string name="ph_link_unavailable">No app could open that link.</string>
+    <string name="ph_empty_logs">No saved logs yet. Open live logs above when you need to investigate a connection.</string>
+    <string name="ph_empty_providers">This profile has no providers. Profiles with built-in rules or nodes can still work normally.</string>
+    <string name="ph_empty_files">This folder is empty. Use + to import a file, or go back.</string>
+    <string name="ph_empty_root">No files to show for this profile. Return to the profiles list to check it.</string>
+    <string name="ph_panel_return">Go back</string>
+    <string name="ph_panel_update_title">Update WebView to continue</string>
+    <string name="ph_sync_note">Details stay on this device. Copy gives you a summary without log text or account details.</string>
+    <string name="ph_sync_copy">Copy diagnostic summary</string>
+    <string name="ph_sync_summary">App: %1$s\nAndroid API: %2$d\nNonblank sync log lines: %3$d</string>
+    <string name="ph_sync_ready">Diagnostic summary copied</string>
+    <string name="ph_sync_loading">Loading sync history…</string>
+    <string name="ph_sign_out_confirm">Sign out of this app on this device?</string>
+    <string name="ph_help_intro">Choose what you want to check. Nothing is changed until you take an action.</string>
+    <string name="ph_file_delete">Delete %1$s? This file cannot be recovered from the app.</string>
+    <string name="panel_checking_servers">Checking available account servers…</string>
+    <string name="panel_sign_in_again">Sign in again</string>
+</resources>

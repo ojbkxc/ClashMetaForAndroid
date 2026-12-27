@@ -23,8 +23,8 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
     override suspend fun main() {
         val service = ServiceStore(this)
 
-        val selected = withContext(Dispatchers.IO) {
-            service.accessControlPackages.toMutableSet()
+        val (selected, mode) = withContext(Dispatchers.IO) {
+            service.accessControlPackages.toMutableSet() to service.accessControlMode
         }
 
         defer {
@@ -41,7 +41,7 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
             }
         }
 
-        val design = AccessControlDesign(this, uiStore, selected)
+        val design = AccessControlDesign(this, uiStore, selected, mode)
 
         setContentDesign(design)
 

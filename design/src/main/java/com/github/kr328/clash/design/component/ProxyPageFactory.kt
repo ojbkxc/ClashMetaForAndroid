@@ -1,12 +1,14 @@
 package com.github.kr328.clash.design.component
 
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.github.kr328.clash.design.model.RouteGrid
 import com.github.kr328.clash.design.view.VerticalScrollableHost
 
-class ProxyPageFactory(private val config: ProxyViewConfig) {
+class ProxyPageFactory(private val config: ProxyViewConfig, private val changeColumns: (Int) -> Unit) {
     class Holder(
         val recyclerView: RecyclerView,
         val root: View,
@@ -35,11 +37,39 @@ class ProxyPageFactory(private val config: ProxyViewConfig) {
             layoutManager = GridLayoutManager(config.context, 6).apply {
                 spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                     override fun getSpanSize(position: Int): Int {
-                        return 6 / config.proxyLine.coerceIn(1, 3)
+                        val metrics = recyclerView.resources.displayMetrics
+                        val width = (recyclerView.width - recyclerView.paddingLeft - recyclerView.paddingRight)
+                            .coerceAtLeast(0) / metrics.density
+                        return 6 / RouteGrid.columns(config.proxyLine, width,
+                            recyclerView.resources.configuration.fontScale)
                     }
                 }
             }
 
+            // Do not steal one-finger taps, scrolling, long-press retests or pager swipes.
+            addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+                private var startSpan = 0f
+                private var applied = false
+                private fun span(e: MotionEvent) = kotlin.math.hypot(
+                    e.getX(1) - e.getX(0), e.getY(1) - e.getY(0)
+                )
+                override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+                    if (e.actionMasked != MotionEvent.ACTION_POINTER_DOWN || e.pointerCount != 2) return false
+                    startSpan = span(e)
+                    applied = false
+                    rv.parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                override fun onTouchEvent(rv: RecyclerView, e: MotionEvent) {
+                    if (!applied && e.actionMasked == MotionEvent.ACTION_MOVE && e.pointerCount == 2) {
+                        RouteGrid.pinch(startSpan, span(e))?.let {
+                            applied = true
+                            changeColumns(it)
+                        }
+                    }
+                    if (e.actionMasked == MotionEvent.ACTION_POINTER_UP || e.pointerCount > 2) applied = true
+                }
+            })
             setRecycledViewPool(childrenPool)
 
             clipToPadding = false

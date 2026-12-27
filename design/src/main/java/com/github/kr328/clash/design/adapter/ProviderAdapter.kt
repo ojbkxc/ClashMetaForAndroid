@@ -62,7 +62,9 @@ class ProviderAdapter(
         } else {
             holder.binding.endView.visibility = View.VISIBLE
             holder.binding.elapsedView.visibility = View.VISIBLE
+            holder.binding.divider.visibility = View.VISIBLE
             holder.binding.update = View.OnClickListener {
+                if (state.updating) return@OnClickListener
                 state.updating = true
                 requestUpdate(position, state.provider)
             }

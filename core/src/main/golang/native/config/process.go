@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dlclark/regexp2"
@@ -78,7 +79,8 @@ func patchDns(cfg *config.RawConfig, _ string) error {
 		cfg.ClashForAndroid.AppendSystemDNS = true
 	}
 
-	if cfg.ClashForAndroid.AppendSystemDNS {
+	// Add only our implicit entry; never sort, normalize, or deduplicate user resolvers.
+	if cfg.ClashForAndroid.AppendSystemDNS && !slices.Contains(cfg.DNS.NameServer, "system://") {
 		cfg.DNS.NameServer = append(cfg.DNS.NameServer, "system://")
 	}
 

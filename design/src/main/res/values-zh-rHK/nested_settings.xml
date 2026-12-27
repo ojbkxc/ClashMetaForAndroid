@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nested_app_intro">這裡可調整外觀和應用程式行為。要變更連線方式，請返回並選擇「網路」。</string>
+    <string name="nested_network_intro">先決定哪些流量進入 Android VPN。進入後，如何分流取決於目前的設定檔和代理模式。</string>
+    <string name="nested_device_traffic">本機流量</string>
+    <string name="nested_vpn_hint">透過 Android VPN 接管本機應用程式的流量。只開啟此項不會讓熱點裝置自動使用代理。</string>
+    <string name="nested_app_routing">哪些應用程式使用 VPN</string>
+    <string name="nested_apps_all">目前是「所有應用程式」：勾選不會篩選流量。要讓清單生效，請到網路設定變更應用程式模式。</string>
+    <string name="nested_apps_include">只有勾選的應用程式使用 VPN，未勾選的應用程式使用原本的網路。</string>
+    <string name="nested_apps_exclude">勾選的應用程式略過 VPN，其他應用程式使用 VPN。</string>
+    <string name="nested_override_intro">這裡的設定會覆寫設定檔中的對應項目。不需要覆寫時，保留「不修改」即可。</string>
+    <string name="nested_ports">監聽連接埠與本機存取</string>
+    <string name="nested_controller">外部控制器存取</string>
+    <string name="nested_core_routing">分流與日誌</string>
+    <string name="nested_resolvers">DNS 伺服器與篩選規則</string>
+    <string name="nested_dns_strategy">DNS 設定來源</string>
+    <string name="nested_meta_intro">這些是核心的進階設定。除非設定檔有特別要求，否則不必修改。</string>
+    <string name="nested_engine">核心行為</string>
+    <string name="nested_root_intro">只想連線到代理？使用一般 VPN 即可。本頁僅用於需要系統權限的操作。</string>
+    <string name="nested_root_session">Root 授權</string>
+    <string name="nested_root_features">需要 Root 的功能</string>
+    <string name="nested_cleanup">移除規則</string>
+</resources>

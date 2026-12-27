@@ -22,20 +22,14 @@ class SyncLogDesign(context: Context) : Design<SyncLogDesign.Request>(context) {
     override val root: View
         get() = binding.root
 
-    suspend fun setLogContent(path: String, content: String) {
+    suspend fun setLogContent(content: String) {
         withContext(Dispatchers.Main) {
-            binding.pathText.text = path
             val display = content.ifBlank { context.getString(R.string.sync_log_empty) }
             if (!android.text.TextUtils.equals(binding.logContent.text, display)) binding.logContent.text = display
-            binding.btnCopy.isEnabled = content.isNotBlank()
-            binding.btnClear.isEnabled = binding.btnCopy.isEnabled
-            binding.btnCopy.alpha = if (binding.btnCopy.isEnabled) 1f else 0.35f
-            binding.btnClear.alpha = binding.btnCopy.alpha
+            binding.btnCopy.isEnabled = true
+            binding.btnClear.isEnabled = content.isNotBlank()
+            binding.btnClear.alpha = if (binding.btnClear.isEnabled) 1f else 0.35f
         }
-    }
-
-    fun currentLogText(): String {
-        return binding.logContent.text?.toString() ?: ""
     }
 
     fun request(request: Request) {

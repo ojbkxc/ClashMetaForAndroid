@@ -12,6 +12,8 @@
             name="processing"
             type="boolean" />
 
+        <variable name="advanced" type="boolean" />
+
         <import type="com.github.kr328.clash.service.model.Profile.Type" />
         <import type="android.view.View" />
     </data>
@@ -56,46 +58,67 @@
                         android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
                 </LinearLayout>
 
-                <com.github.kr328.clash.design.view.ActionTextField
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginVertical="@dimen/properties_element_margin_vertical"
-                    android:onClick="@{() -> self.inputName()}"
-                    app:icon="@drawable/ic_outline_label"
-                    app:placeholder="@string/profile_name"
-                    app:text="@{profile.name}"
-                    app:title="@string/name" />
+                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginBottom="16dp"
+                    android:background="@drawable/profile_ui_card"
+                    android:orientation="vertical">
+                    <com.github.kr328.clash.design.view.ActionTextField
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginVertical="@dimen/properties_element_margin_vertical"
+                        android:onClick="@{() -> self.inputName()}"
+                        app:icon="@drawable/ic_outline_label"
+                        app:placeholder="@string/profile_name"
+                        app:text="@{profile.name}"
+                        app:title="@string/name" />
 
-                <com.github.kr328.clash.design.view.ActionTextField
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginVertical="@dimen/properties_element_margin_vertical"
-                    android:onClick="@{() -> self.inputUrl()}"
-                    app:enabled="@{profile.type != Type.File}"
-                    app:icon="@drawable/ic_outline_inbox"
-                    app:placeholder="@string/accept_http_content"
-                    app:text="@{profile.source}"
-                    app:title="@string/url" />
+                    <com.github.kr328.clash.design.view.ActionTextField
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginVertical="@dimen/properties_element_margin_vertical"
+                        android:visibility="@{profile.type == Type.File ? View.GONE : View.VISIBLE}"
+                        android:onClick="@{() -> self.inputUrl()}"
+                        app:enabled="@{profile.type != Type.File}"
+                        app:icon="@drawable/ic_outline_inbox"
+                        app:placeholder="@string/profile_ui_import_hint"
+                        app:text="@{profile.source}"
+                        app:title="@string/url" />
 
-                <com.github.kr328.clash.design.view.ActionTextField
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginVertical="@dimen/properties_element_margin_vertical"
-                    android:onClick="@{() -> self.inputInterval()}"
-                    app:enabled="@{profile.type != Type.File}"
-                    app:icon="@drawable/ic_outline_update"
-                    app:placeholder="@string/at_least_15_minutes"
-                    app:text="@{profile.interval == 0 ? @string/disabled : @string/format_minutes(profile.interval / 1000 / 60)}"
-                    app:title="@string/auto_update" />
+                    <com.google.android.material.button.MaterialButton
+                        style="@style/Widget.MaterialComponents.Button.TextButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:textAllCaps="false"
+                        android:text="@{advanced ? @string/profile_ui_advanced_hide : @string/profile_ui_advanced_show}"
+                        android:onClick="@{() -> self.toggleAdvanced()}"
+                        android:visibility="@{profile.type == Type.File ? View.GONE : View.VISIBLE}" />
 
-                <com.github.kr328.clash.design.view.ActionLabel
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginVertical="@dimen/properties_element_margin_vertical"
-                    android:onClick="@{() -> self.requestBrowseFiles()}"
-                    app:icon="@drawable/ic_outline_folder"
-                    app:subtext="@string/browse_configuration_providers"
-                    app:text="@string/browse_files" />
+                    <com.github.kr328.clash.design.view.ActionTextField
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginVertical="@dimen/properties_element_margin_vertical"
+                        android:visibility="@{advanced &amp;&amp; profile.type != Type.File ? View.VISIBLE : View.GONE}"
+                        android:onClick="@{() -> self.inputInterval()}"
+                        app:enabled="@{profile.type != Type.File}"
+                        app:icon="@drawable/ic_outline_update"
+                        app:placeholder="@string/at_least_15_minutes"
+                        app:text="@{profile.interval == 0 ? @string/disabled : @string/format_minutes(profile.interval / 1000 / 60)}"
+                        app:title="@string/auto_update" />
+
+                    <com.github.kr328.clash.design.view.ActionLabel
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginVertical="@dimen/properties_element_margin_vertical"
+                        android:visibility="@{advanced || profile.type == Type.File ? View.VISIBLE : View.GONE}"
+                        android:onClick="@{() -> self.requestBrowseFiles()}"
+                        app:icon="@drawable/ic_outline_folder"
+                        app:subtext="@string/browse_configuration_providers"
+                        app:text="@string/browse_files" />
+                </LinearLayout>
             </LinearLayout>
         </com.github.kr328.clash.design.view.ObservableScrollView>
 
@@ -132,18 +155,16 @@
                         android:indeterminate="true"
                         android:visibility="@{processing ? View.VISIBLE : View.GONE}" />
 
-                    <ImageView
-                        android:layout_width="@dimen/item_tailing_component_size"
-                        android:layout_height="@dimen/item_tailing_component_size"
+                    <com.google.android.material.button.MaterialButton
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
                         android:layout_gravity="end|center_vertical"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:clickable="true"
-                        android:contentDescription="@string/save"
-                        android:focusable="true"
+                        android:minHeight="48dp"
                         android:onClick="@{() -> self.requestCommit()}"
-                        android:padding="@dimen/toolbar_image_action_padding"
-                        android:src="@drawable/ic_baseline_save"
-                        android:visibility="@{processing ? View.GONE : View.VISIBLE}" />
+                        android:text="@string/save"
+                        android:textAllCaps="false"
+                        android:visibility="@{processing ? View.GONE : View.VISIBLE}"
+                        app:cornerRadius="20dp" />
                 </FrameLayout>
             </RelativeLayout>
         </com.github.kr328.clash.design.view.ActivityBarLayout>

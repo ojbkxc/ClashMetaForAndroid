@@ -31,6 +31,10 @@ class LogsDesign(context: Context) : Design<LogsDesign.Request>(context) {
 
     suspend fun patchLogs(logs: List<LogFile>) {
         adapter.patchDataSet(adapter::logs, logs, false, LogFile::fileName)
+        withContext(Dispatchers.Main) {
+            binding.emptyMessage.visibility = if (logs.isEmpty()) View.VISIBLE else View.GONE
+            binding.deleteView.visibility = if (logs.isEmpty()) View.GONE else View.VISIBLE
+        }
     }
 
     suspend fun requestDeleteAll(): Boolean {

@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-v203:
-        description: 'Replace the original v2.0.3 (build 200003) after verification'
+        description: 'Replace the current v2.0.3 (build 200006) only after verification'
         type: boolean
         default: false
 
@@ -85,8 +85,8 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200006 ]]
-            [[ "$(git rev-parse "refs/tags/$TAG")" == a4dbde26421a0a1bd53c77f6b922579a8d58da22 ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200007 ]]
+            [[ "$(git rev-parse "refs/tags/$TAG")" == e72682e178b7b188615621eaabe9529b369c2ddf ]]
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
             [[ "$(printf '%s\n' "$name" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]
@@ -225,30 +225,36 @@ jobs:
             exit 0
           fi
 
-          # This opt-in replacement is tied to the original release, tag and commit.
-          old=a4dbde26421a0a1bd53c77f6b922579a8d58da22
+          # This opt-in replacement is tied to the verified currently published release, tag and commit.
+          old=e72682e178b7b188615621eaabe9529b369c2ddf
           assert_original() {
             [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && "$TAG" == v2.0.3 ]]
-            [[ "$(gh api "$repo/releases/tags/$TAG" --jq .id)" == 498604654 ]]
-            [[ "$(gh api "$repo/releases/latest" --jq .id)" == 498604654 ]]
+            [[ "$(gh api "$repo/releases/tags/$TAG" --jq .id)" == 498808514 ]]
+            [[ "$(gh api "$repo/releases/latest" --jq .id)" == 498808514 ]]
             [[ "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" == "$old" ]]
             [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]
           }
           assert_original
-          gh api "$repo/releases/498604654" > original.json
+          gh api "$repo/releases/498808514" > original.json
+          jq -e '(.draft == false) and (.prerelease == false) and (.assets | length == 2) and
+            (.body | contains("<!-- android-version-code: 200006 -->")) and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:05ba466c3ee5540df7714b961f159b277baf94b38e0f6cebf569b0b2cf92d3c4") and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:7d8f3e584acde8548548fa795ef78b621cc743df165783adb58038be7f053414")' original.json
           gh release download "$TAG" --dir original
           jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  original/" + .name' original.json | sha256sum -c -
+          (cd original && sha256sum -c *.sha256)
           jq -r .body original.json > original.md
           cat >> notes.md <<'NOTES'
 
           ## 蓝星网络 v2.0.3
-          仅提供一个 ARM64 安装包，包名为 `com.lxseek.alpha`，内部版本号 200006。
+          仅提供一个 ARM64 安装包，包名为 `com.lxseek.alpha`，内部版本号 200007。
 
-          - 优化首页登录、订阅同步与连接引导，减少后台轮询。
-          - 加快线路筛选与定位，改善深色模式、设置和日志页面。
-          - 修复账号切换和订阅更新问题，检查安装包签名、版本与 SHA-256。
+          - GPT 风格首页、代理与高级设置；规则/全局模式一级切换、按用途选现有策略组，默认双列并支持三列。
+          - 手机到标准节点入口的独立 RTT；支持安全的内联节点与可确认的动态节点，不用网站耗时冒充真实延迟。
+          - 修复切网、规则库首启与订阅更新；拒绝 HTML 冒充面板 API，登录凭据绑定原站，保护已有可用配置。
+          - Root 授权仅在主动申请时触发；加强更新验证、HTTPS 与凭据存储，减少后台无意义刷新。
 
-          已安装旧 v2.0.3 的用户请手动下载 APK 覆盖安装。早期使用不同包名的用户需单独安装，确认订阅可用后再处理旧应用。
+          安装包与原正式版签名一致，可覆盖升级。200006 支持同标签较高内部版本号检测；更早的同标签版本可能需手动下载覆盖。部分旧 WebView 可通过浏览器登录后手动导入 HTTPS 订阅。
           NOTES
           # Upload a private draft first. The old release stays live until both hashes match.
           draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -260,9 +266,17 @@ jobs:
           jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  dist/" + .name' staged.json | sha256sum -c -
 
           restore_if_needed() {
+            trap - ERR
             set +e
-            if gh api "$repo/releases/tags/$TAG" >/dev/null 2>&1; then return; fi
+            local current ref
+            current=$(gh api "$repo/releases/tags/$TAG" --jq .id 2>/dev/null)
             ref=$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)
+            if [[ "$current" == 498808514 ]]; then return; fi
+            if [[ -n "$current" ]]; then
+              # Never touch a concurrently published release that this workflow did not create.
+              [[ "$current" == "$id" && "$ref" == "$target" ]] || return
+              gh api --method DELETE "$repo/releases/$id" || return
+            fi
             if [[ "$ref" == "$target" ]]; then
               gh api --method DELETE "$repo/git/refs/tags/$TAG" || return
             elif [[ -n "$ref" && "$ref" != "$old" ]]; then
@@ -272,15 +286,14 @@ jobs:
           }
           assert_original
           trap restore_if_needed ERR
-          gh api --method DELETE "$repo/releases/498604654"
+          gh api --method DELETE "$repo/releases/498808514"
           gh api --method DELETE "$repo/git/refs/tags/$TAG"
           gh api --method POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$target" --silent
           gh api --method PATCH "$repo/releases/$id" -f tag_name="$TAG" -f target_commitish="$target" \
             -F draft=false -F prerelease=false -f make_latest=true --jq .html_url
-          trap - ERR
           [[ "$(gh api "$repo/releases/latest" --jq .id)" == "$id" ]]
           [[ "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" == "$target" ]]
           gh release download "$TAG" --dir published
-          cd published
-          sha256sum -c *.sha256
-          cmp *.apk ../dist/*.apk
+          (cd published && sha256sum -c *.sha256)
+          cmp published/*.apk dist/*.apk
+          trap - ERR

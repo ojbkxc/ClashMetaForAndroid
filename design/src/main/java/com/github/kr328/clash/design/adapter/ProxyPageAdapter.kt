@@ -18,13 +18,14 @@ import kotlinx.coroutines.withContext
 class ProxyPageAdapter(
     private val surface: Surface,
     private val config: ProxyViewConfig,
+    changeColumns: (Int) -> Unit,
     private val adapters: List<ProxyAdapter>,
-    private val stateChanged: (Int) -> Unit,
 ) : RecyclerView.Adapter<ProxyPageFactory.Holder>() {
-    private val factory = ProxyPageFactory(config)
+    private val factory = ProxyPageFactory(config, changeColumns)
     private var parent: RecyclerView? = null
     // Keep one snapshot per group for the lifetime of this screen.
     private val snapshots = arrayOfNulls<List<ProxyViewState>>(adapters.size)
+    private val confirmedParents = arrayOfNulls<ProxyState>(adapters.size)
     private val generations = IntArray(adapters.size)
     private val filterVersions = IntArray(adapters.size)
     private val counts = IntArray(adapters.size) { -1 }
@@ -44,11 +45,12 @@ class ProxyPageAdapter(
                 if (index % 64 == 0) ensureActive()
                 val link = if (proxy.isGroup) links[proxy.name] else null
 
-                ProxyViewState(config, proxy, parent, link)
+                ProxyViewState(config, proxy, parent, link, selectable)
             }
         }
 
         if (generation != generations[position]) return
+        confirmedParents[position] = parent
         snapshots[position] = states
         adapters[position].selectable = selectable
     }
@@ -85,6 +87,7 @@ class ProxyPageAdapter(
     fun invalidateGroup(position: Int) {
         ++generations[position]
         ++filterVersions[position]
+        confirmedParents[position] = null
         snapshots[position] = null
         counts[position] = -1
         adapters[position].updateStates(emptyList())
@@ -93,6 +96,11 @@ class ProxyPageAdapter(
     fun itemCountAt(position: Int): Int = counts.getOrNull(position) ?: 0
 
     fun sourceCountAt(position: Int): Int = snapshots.getOrNull(position)?.size ?: -1
+
+    fun selectedNameAt(position: Int): String? = confirmedParents.getOrNull(position)?.now
+        ?.takeIf { it.isNotBlank() && sourceCountAt(position) > 0 }
+
+    fun canSelectAt(position: Int) = snapshots.getOrNull(position) != null && adapters.getOrNull(position)?.selectable == true
 
     fun hasSelectionAt(position: Int): Boolean =
         snapshots.getOrNull(position)?.any { it.isSelected } == true
@@ -137,7 +145,7 @@ class ProxyPageAdapter(
         val density = config.context.resources.displayMetrics.density
         val padH = (8f * density).toInt()
         val padTop = (8f * density).toInt()
-        val padBottom = (72f * density).toInt()
+        val padBottom = (8f * density).toInt()
 
         holder.recyclerView.apply {
             setPaddingRelative(padH, padTop, padH, padBottom + surface.insets.bottom)
@@ -148,15 +156,6 @@ class ProxyPageAdapter(
                     }
                 }
             })
-            addScrolledToBottomObserver { view, bottom ->
-                val position = view.position
-                val state = states.getOrNull(position) ?: return@addScrolledToBottomObserver
-
-                if (state.bottom != bottom) {
-                    state.bottom = bottom
-                    stateChanged(position)
-                }
-            }
         }
 
         return holder
@@ -165,10 +164,7 @@ class ProxyPageAdapter(
     override fun onBindViewHolder(holder: ProxyPageFactory.Holder, position: Int) {
         val adapter = adapters[position]
 
-        states[position].bottom = false
-
         holder.recyclerView.apply {
-            this.position = position
             this.swapAdapter(adapter, false)
         }
     }
@@ -186,10 +182,4 @@ class ProxyPageAdapter(
         redrawQueued = false
         this.parent = null
     }
-
-    private var RecyclerView.position: Int
-        get() = tag as? Int ?: -1
-        set(value) {
-            tag = value
-        }
 }

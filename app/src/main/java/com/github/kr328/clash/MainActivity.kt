@@ -37,6 +37,7 @@ import com.github.kr328.clash.design.R as DesignR
 class MainActivity : BaseActivity<MainDesign>() {
     companion object {
         private const val ACCOUNT_REFRESH_COOLDOWN_MS = 60_000L
+        private const val ACCOUNT_REFRESH_FAILURE_COOLDOWN_MS = 300_000L
         private const val CONNECTION_STATUS_TIMEOUT_MS = 30_000L
         fun startFromQuickControl(context: android.content.Context): Intent =
             Intent(context, MainActivity::class.java)
@@ -51,6 +52,8 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     private var isRefreshingAccountInfo = false
     private var lastAccountRefreshTime = 0L
+    private var accountRefreshCooldown = ACCOUNT_REFRESH_COOLDOWN_MS
+    private var refreshedIdentity: com.github.kr328.clash.v2board.SessionIdentity? = null
     private var syncJob: Job? = null
     private val quickStart = Channel<Unit>(Channel.CONFLATED)
     private var connectionTimeout: Job? = null
@@ -101,7 +104,11 @@ class MainActivity : BaseActivity<MainDesign>() {
                         MainDesign.Request.ToggleStatus -> {
                             if (connectionTimeout?.isActive == true) return@onReceive
                             val targetRunning = !clashRunning
-                            if (targetRunning && !UpdateChecker.allowForegroundStart(this@MainActivity)) return@onReceive
+                            if (targetRunning && !UpdateChecker.allowForegroundStart(this@MainActivity)) {
+                                // The primary action was consumed, but no transition started.
+                                design.setConnectionTarget(null)
+                                return@onReceive
+                            }
                             if (isFinishing || isDestroyed) return@onReceive
                             design.setConnectionTarget(targetRunning)
                             val dispatched = try {
@@ -185,6 +192,9 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     private suspend fun MainDesign.fetch(connectionSettled: Boolean = false) {
         val running = clashRunning
+        // Do not retain an old mode when returning from the proxy screen or
+        // when the service is restarted. We read it only from the live core.
+        setMode(null)
         val active = withProfile { queryActive() }
         if (warningProfile != active?.uuid) {
             warningProfile = active?.uuid
@@ -196,8 +206,14 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         val nowMs = System.currentTimeMillis()
         val elapsed = android.os.SystemClock.elapsedRealtime()
+        val liveIdentity = session.identity()
+        if (refreshedIdentity != liveIdentity) {
+            refreshedIdentity = liveIdentity
+            lastAccountRefreshTime = 0L
+            accountRefreshCooldown = ACCOUNT_REFRESH_COOLDOWN_MS
+        }
         if (session.isLoggedIn && !isRefreshingAccountInfo && syncJob?.isActive != true &&
-            (lastAccountRefreshTime == 0L || elapsed - lastAccountRefreshTime >= ACCOUNT_REFRESH_COOLDOWN_MS)) {
+            (lastAccountRefreshTime == 0L || elapsed - lastAccountRefreshTime >= accountRefreshCooldown)) {
             isRefreshingAccountInfo = true
             lastAccountRefreshTime = elapsed
             val identity = session.identity()
@@ -209,10 +225,16 @@ class MainActivity : BaseActivity<MainDesign>() {
             this@MainActivity.launch {
                 try {
                     if (needSubscribeMeta) {
-                        sync.fetchSubscribeUrl(identity)
+                        val result = sync.fetchSubscribeUrl(identity)
+                        if (result.isFailure) {
+                            if (session.isCurrent(identity)) accountRefreshCooldown = ACCOUNT_REFRESH_FAILURE_COOLDOWN_MS
+                            return@launch // Don't immediately send a second account request to the same broken API.
+                        }
                     }
                     if (!session.isCurrent(identity)) return@launch
-                    sync.fetchUserInfo(identity)
+                    val info = sync.fetchUserInfo(identity)
+                    if (session.isCurrent(identity)) accountRefreshCooldown = if (info.isSuccess)
+                        ACCOUNT_REFRESH_COOLDOWN_MS else ACCOUNT_REFRESH_FAILURE_COOLDOWN_MS
                     if (activityStarted && (session.email != oldEmail || session.balance != oldBalance ||
                             session.planName != oldPlan || session.expiredAt != oldExpire)) {
                         events.trySend(Event.V2BoardLoginChanged)
@@ -262,15 +284,22 @@ class MainActivity : BaseActivity<MainDesign>() {
             connectionSettled = connectionSettled,
         )
         if (running) {
-            setMode(withClash { queryTunnelState() }.mode)
+            val mode = try {
+                withClash { queryTunnelState() }.mode
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            setMode(mode.takeIf { clashRunning })
         }
 
         val profileSubtitle = when {
-            active == null -> getString(DesignR.string.home_no_subscription_hint)
+            active == null -> null
             !expiryText.isNullOrBlank() && !planName.isNullOrBlank() -> "$planName · $expiryText"
             !expiryText.isNullOrBlank() -> expiryText
             !planName.isNullOrBlank() -> planName
-            else -> getString(DesignR.string.home_subscription_title)
+            else -> null
         }
 
         setProfileCard(
@@ -370,17 +399,22 @@ class MainActivity : BaseActivity<MainDesign>() {
                 sync.fetchUserInfo(identity)
                 if (activityStarted && session.isCurrent(identity)) events.trySend(Event.V2BoardLoginChanged)
             } else {
-                design.showSubscriptionRetry()
+                design.showSubscriptionRetry(syncResult.exceptionOrNull())
             }
         } else {
             SyncLog.add("API获取订阅失败 (${result.exceptionOrNull()?.javaClass?.simpleName})")
-            design.showSubscriptionRetry()
+            design.showSubscriptionRetry(result.exceptionOrNull())
         }
     }
 
-    private suspend fun MainDesign.showSubscriptionRetry() {
-        showToast(DesignR.string.home_sync_failed, ToastDuration.Long) {
-            setAction(DesignR.string.retry) { request(MainDesign.Request.SyncSubscription) }
+    private suspend fun MainDesign.showSubscriptionRetry(error: Throwable?) {
+        val failure = com.github.kr328.clash.service.SubscriptionFailure.from(error)
+        val requiresLogin = failure == com.github.kr328.clash.service.SubscriptionFailure.PanelResponse ||
+            failure == com.github.kr328.clash.service.SubscriptionFailure.Authorization
+        showToast(failure.messageId, ToastDuration.Long) {
+            if (requiresLogin) setAction(DesignR.string.panel_sign_in_again) {
+                startActivity(V2BoardActivity.openFreshLogin(this@MainActivity))
+            } else setAction(DesignR.string.retry) { request(MainDesign.Request.SyncSubscription) }
         }
     }
 

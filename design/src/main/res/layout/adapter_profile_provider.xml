@@ -9,7 +9,11 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="?attr/selectableItemBackground"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginVertical="5dp"
+        android:minHeight="60dp"
+        android:background="@drawable/profile_ui_card"
+        android:foreground="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
@@ -23,8 +27,10 @@
             android:background="@{provider.icon}" />
 
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_weight="1"
             android:layout_height="wrap_content"
+            android:paddingEnd="12dp"
             android:orientation="vertical">
 
             <TextView
@@ -37,8 +43,18 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/item_text_margin"
+                android:textColor="?attr/colorTextSecondary"
                 android:text="@{provider.summary}"
                 android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
         </LinearLayout>
+        <ImageButton
+            android:id="@+id/details"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginEnd="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@{@string/profile_ui_provider_open(provider.name)}"
+            android:src="@drawable/ic_outline_info"
+            android:visibility="gone" />
     </LinearLayout>
 </layout>

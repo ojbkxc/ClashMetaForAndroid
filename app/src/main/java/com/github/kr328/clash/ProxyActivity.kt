@@ -45,7 +45,9 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
     }
 
     override suspend fun main() {
-        val mode = withClash { queryOverride(Clash.OverrideSlot.Session).mode }
+        val (mode, effectiveMode) = withClash {
+            queryOverride(Clash.OverrideSlot.Session).mode to queryTunnelState().mode
+        }
         val names = withClash { queryProxyGroupNames(uiStore.proxyExcludeNotSelectable) }
         val states = List(names.size) { ProxyState("?") }
         val unorderedStates = names.indices.map { names[it] to states[it] }.toMap()
@@ -58,6 +60,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
         val design = ProxyDesign(
             this,
             mode,
+            effectiveMode,
             names,
             uiStore
         )
@@ -73,8 +76,9 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         Event.ActivityStart -> design.requests.trySend(ProxyDesign.Request.RefreshNetwork)
                         Event.ActivityStop -> expiryJob?.cancel()
                         Event.ProfileLoaded -> {
-                            val newNames = withClash {
-                                queryProxyGroupNames(uiStore.proxyExcludeNotSelectable)
+                            val (newNames, confirmed, actual) = withClash {
+                                Triple(queryProxyGroupNames(uiStore.proxyExcludeNotSelectable),
+                                    queryOverride(Clash.OverrideSlot.Session).mode, queryTunnelState().mode)
                             }
 
                             if (newNames != names) {
@@ -82,6 +86,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
 
                                 finish()
                             } else {
+                                design.modeApplied(confirmed, actual)
                                 design.requests.trySend(ProxyDesign.Request.ReloadAll)
                             }
                         }
@@ -94,6 +99,21 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             startActivity(ProxyActivity::class.intent)
 
                             finish()
+                        }
+                        ProxyDesign.Request.ChoosePurpose -> {
+                            try {
+                                // Read engine-visible names and selector membership, never infer either from labels.
+                                val (visible, selectable) = withClash {
+                                    val manual = queryProxyGroupNames(true)
+                                    (if (uiStore.proxyExcludeNotSelectable) manual else queryProxyGroupNames(false)) to manual
+                                }
+                                if (visible == names) design.showPurposes(selectable.toSet())
+                                else design.requests.trySend(ProxyDesign.Request.ReLaunch)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                design.showExceptionToast(error)
+                            }
                         }
                         ProxyDesign.Request.Filter -> {
                             filterJob?.cancel()
@@ -213,16 +233,23 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             }
                         }
                         is ProxyDesign.Request.PatchMode -> {
-                            design.showModeSwitchTips()
-
-                            withClash {
-                                val o = queryOverride(Clash.OverrideSlot.Session)
-
-                                o.mode = it.mode
-
-                                patchOverride(Clash.OverrideSlot.Session, o)
+                            try {
+                                val (confirmed, actual) = withClash {
+                                    val slot = Clash.OverrideSlot.Session
+                                    val configuration = queryOverride(slot)
+                                    configuration.mode = it.mode
+                                    patchOverride(slot, configuration)
+                                    queryOverride(slot).mode to queryTunnelState().mode
+                                }
+                                // Applying the session override may finish on a subsequent ProfileLoaded.
+                                // Until that readback, don't paint the requested mode as effective.
+                                design.modeApplied(confirmed, actual)
+                                design.showModeSwitchTips()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                design.showExceptionToast(error)
                             }
-                            design.modeApplied(it.mode)
                         }
                     }
                 }

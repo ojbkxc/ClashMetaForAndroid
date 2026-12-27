@@ -1,0 +1,71 @@
+package com.github.kr328.clash.service
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.RandomAccessFile
+
+/** The bundled data is an offline seed, not an update policy for user-imported databases. */
+object GeoDatabaseFiles {
+    // Match the names and first-in-lexical-order selection accepted by Mihomo's constant/path.go.
+    private val bundled = mapOf(
+        "geoip.metadb" to listOf("country.mmdb", "geoip.db", "geoip.metadb"),
+        "geosite.dat" to listOf("geosite.dat"),
+    )
+
+    internal fun prepare(dir: File, openAsset: (String) -> InputStream) = locked(dir) {
+        val files = dataFiles(dir)
+        for ((asset, aliases) in bundled) {
+            val target = files.firstOrNull { file -> aliases.any { file.name.equals(it, true) } }
+                ?: dir.resolve(asset)
+            if (target.isFile && target.length() > 0) continue
+            openAsset(asset).use { replaceLocked(target, it) }
+        }
+    }
+
+    /** The caller owns the source. A failed import never truncates the active database. */
+    fun importFile(dir: File, name: String, source: InputStream) = locked(dir) {
+        val (defaultName, aliases) = when (name) {
+            "geoip.metadb", "geoip.db", "geoip.mmdb", "country.mmdb" ->
+                "geoip.metadb" to bundled.getValue("geoip.metadb")
+            "geosite.dat" -> "geosite.dat" to bundled.getValue("geosite.dat")
+            "geoip.dat" -> name to listOf(name)
+            "ASN.mmdb" -> name to listOf(name)
+            else -> throw IOException("Unsupported geo database type")
+        }
+        // Replace the path the core will actually read, even if an older import used another case/name.
+        val target = dataFiles(dir).firstOrNull { file -> aliases.any { file.name.equals(it, true) } }
+            ?: dir.resolve(if (name == "geoip.mmdb") defaultName else name)
+        replaceLocked(target, source)
+    }
+
+    private fun dataFiles(dir: File): List<File> =
+        dir.listFiles()?.filterNot { it.isDirectory }?.sortedBy { it.name }
+            ?: throw IOException("Could not read geo database directory")
+
+    // A JVM lock handles competing coroutines; the file lock handles UI/service processes.
+    @Synchronized
+    private fun locked(dir: File, action: () -> Unit) {
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory)
+            throw IOException("Could not create geo database directory")
+        RandomAccessFile(dir.resolve(".geo-install.lock"), "rw").use { handle ->
+            val lock = handle.channel.lock()
+            try { action() } finally { lock.release() }
+        }
+    }
+
+    private fun replaceLocked(target: File, input: InputStream) {
+        // Fixed, hidden, same-directory staging is reclaimed even after a process dies.
+        val tmp = File(target.parentFile, ".geo-install.pending")
+        try {
+            FileOutputStream(tmp).use { output ->
+                if (input.copyTo(output) == 0L) throw IOException("Empty geo database")
+                output.fd.sync()
+            }
+            if (!tmp.renameTo(target)) throw IOException("Could not install geo database")
+        } finally {
+            tmp.delete()
+        }
+    }
+}

@@ -33,7 +33,7 @@ class ProxyAdapter(
                 clicked(current.proxy.name)
             }
 
-            val isSelector = selectable
+            val isSelector = current.selectable
 
             val testId = current.proxy.nodeTestId
             if (!current.proxy.isGroup && testId.isNotEmpty()) {
@@ -76,7 +76,8 @@ class ProxyAdapter(
         }
 
         override fun areContentsTheSame(oldItem: ProxyViewState, newItem: ProxyViewState): Boolean {
-            return oldItem.proxy.type == newItem.proxy.type &&
+            return oldItem.selectable == newItem.selectable &&
+                   oldItem.proxy.type == newItem.proxy.type &&
                    oldItem.proxy.isGroup == newItem.proxy.isGroup &&
                    oldItem.proxy.delay == newItem.proxy.delay &&
                    oldItem.proxy.nodeDelay == newItem.proxy.nodeDelay &&

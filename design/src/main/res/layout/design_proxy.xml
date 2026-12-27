@@ -54,7 +54,7 @@
                             android:layout_toStartOf="@id/url_test_layout"
                             android:background="?attr/selectableItemBackgroundBorderless"
                             android:clickable="true"
-                            android:contentDescription="@string/search"
+                            android:contentDescription="@string/route_find_filter"
                             android:focusable="true"
                             android:padding="12dp"
                             android:src="@drawable/ic_baseline_search" />
@@ -104,11 +104,67 @@
                     </RelativeLayout>
                 </com.github.kr328.clash.design.view.ActivityBarLayout>
 
+                <LinearLayout
+                    android:id="@+id/route_modes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="12dp"
+                    android:background="@drawable/bg_search_box"
+                    android:orientation="horizontal"
+                    android:padding="3dp">
+                    <Button
+                        android:id="@+id/route_mode_rule"
+                        style="?attr/borderlessButtonStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:minHeight="48dp"
+                        android:paddingHorizontal="4dp"
+                        android:text="@string/route_mode_rule_label"
+                        android:textAllCaps="false"
+                        android:textSize="14sp" />
+                    <Button
+                        android:id="@+id/route_mode_global"
+                        style="?attr/borderlessButtonStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:minHeight="48dp"
+                        android:paddingHorizontal="4dp"
+                        android:text="@string/route_mode_global_label"
+                        android:textAllCaps="false"
+                        android:textSize="14sp" />
+                    <Button
+                        android:id="@+id/route_mode_other"
+                        style="?attr/borderlessButtonStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:minHeight="48dp"
+                        android:paddingHorizontal="4dp"
+                        android:text="@string/route_mode_other_label"
+                        android:textAllCaps="false"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/route_mode_summary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="4dp"
+                    android:textColor="?attr/colorTextSecondary"
+                    android:textSize="13sp" />
+
                 <!-- Collapsible search bar -->
                 <LinearLayout
                     android:id="@+id/search_bar"
                     android:layout_width="match_parent"
-                    android:layout_height="48dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
                     android:layout_marginHorizontal="16dp"
                     android:layout_marginTop="4dp"
                     android:layout_marginBottom="4dp"
@@ -128,7 +184,8 @@
                     <EditText
                         android:id="@+id/search_input"
                         android:layout_width="0dp"
-                        android:layout_height="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
                         android:layout_marginHorizontal="8dp"
                         android:layout_weight="1"
                         android:background="@null"
@@ -153,16 +210,65 @@
                         android:src="@drawable/ic_baseline_close" />
                 </LinearLayout>
 
-                <com.google.android.material.tabs.TabLayout
-                    android:id="@+id/tab_layout_view"
+                <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="@dimen/tab_layout_height"
-                    android:background="?android:windowBackground"
-                    app:tabBackground="@android:color/transparent"
-                    app:tabIndicatorColor="?attr/colorPrimary"
-                    app:tabMode="scrollable"
-                    app:tabSelectedTextColor="?attr/colorOnSurface"
-                    app:tabTextColor="?attr/colorTextSecondary" />
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/choose_route_purpose"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:maxWidth="136dp"
+                        android:paddingHorizontal="12dp"
+                        android:gravity="center"
+                        android:background="?attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:text="@string/route_choose_by_purpose"
+                        android:textColor="?attr/colorOnSurface"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.tabs.TabLayout
+                        android:id="@+id/tab_layout_view"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:layout_height="@dimen/tab_layout_height"
+                        android:background="?android:windowBackground"
+                        app:tabBackground="@android:color/transparent"
+                        app:tabIndicatorColor="?attr/colorPrimary"
+                        app:tabMode="scrollable"
+                        app:tabSelectedTextColor="?attr/colorOnSurface"
+                        app:tabTextColor="?attr/colorTextSecondary" />
+                </LinearLayout>
+
+                <!-- Confirmed selection doubles as the locate action; it never changes routes. -->
+                <TextView
+                    android:id="@+id/current_route"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="12dp"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_search_box"
+                    android:foreground="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:drawableEnd="@drawable/ic_proxy_disclosure"
+                    android:drawablePadding="8dp"
+                    android:drawableTint="?attr/colorTextSecondary"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:maxLines="2"
+                    android:minHeight="48dp"
+                    android:onClick="@{() -> self.requestLocateCurrent()}"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="6dp"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
 
                 <TextView
                     android:id="@+id/node_test_coverage"
@@ -182,7 +288,8 @@
                     android:clipToPadding="false"
                     android:paddingHorizontal="12dp"
                     android:paddingVertical="8dp"
-                    android:scrollbars="none">
+                    android:scrollbars="none"
+                    android:visibility="gone">
 
                     <LinearLayout
                         android:id="@+id/region_filter_container"
@@ -250,23 +357,5 @@
             </FrameLayout>
         </LinearLayout>
 
-        <FrameLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="end|bottom"
-            android:paddingBottom="@{self.surface.insets.bottom}">
-
-            <com.google.android.material.floatingactionbutton.FloatingActionButton
-                android:id="@+id/locate_float_view"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_margin="@dimen/item_tailing_margin"
-                android:contentDescription="@string/proxy_locate_current"
-                android:onClick="@{() -> self.requestLocateCurrent()}"
-                android:src="@drawable/ic_outline_check_circle"
-                app:backgroundTint="?attr/colorPrimaryButtonBg"
-                app:elevation="2dp"
-                app:fabSize="mini" />
-        </FrameLayout>
     </androidx.coordinatorlayout.widget.CoordinatorLayout>
 </layout>

@@ -69,6 +69,23 @@ class ProxyView(
         }
     }
 
+    private fun badgeWidth(state: ProxyViewState): Float {
+        if (state.delayText.isEmpty()) return 0f
+        val cfg = state.config
+        if (measuredDelay != state.delayText || measuredDelaySize != cfg.delayTextSize) {
+            measuredDelay = state.delayText
+            measuredDelaySize = cfg.delayTextSize
+            textPaint.textSize = cfg.delayTextSize
+            textPaint.isFakeBoldText = true
+            delayWidth = textPaint.measureText(measuredDelay)
+            textPaint.isFakeBoldText = false
+        }
+        return delayWidth + cfg.badgePaddingH * 2
+    }
+
+    private fun stackBadge(inner: Float, badge: Float, cfg: ProxyViewConfig) =
+        badge > 0 && inner - badge - cfg.textMargin < cfg.textSize * 4.5f
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val state = state ?: return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         ensureMetrics(state.config)
@@ -83,16 +100,20 @@ class ProxyView(
         val titleHeight = ceil(cachedTitleHeight)
         val subHeight = ceil(cachedSubHeight)
 
+        val cfg = state.config
+        val inner = width - 2 * (cfg.layoutPadding + cfg.contentPadding)
+        val extra = if (stackBadge(inner, badgeWidth(state), cfg))
+            ceil(cachedDelayHeight + cfg.badgePaddingV * 2 + cfg.textMargin * .5f) else 0f
         val expectedHeight = (state.config.layoutPadding * 2 +
             state.config.contentPadding * 2 +
             titleHeight +
-            subHeight +
+            subHeight + extra +
             state.config.textMargin * 0.5f).toInt()
 
         val height = when (MeasureSpec.getMode(heightMeasureSpec)) {
             MeasureSpec.UNSPECIFIED -> expectedHeight
-            MeasureSpec.AT_MOST, MeasureSpec.EXACTLY ->
-                expectedHeight.coerceAtMost(MeasureSpec.getSize(heightMeasureSpec))
+            MeasureSpec.AT_MOST -> expectedHeight.coerceAtMost(MeasureSpec.getSize(heightMeasureSpec))
+            MeasureSpec.EXACTLY -> MeasureSpec.getSize(heightMeasureSpec)
             else -> throw IllegalArgumentException("invalid measure spec")
         }
 
@@ -162,21 +183,21 @@ class ProxyView(
         val innerLeft = pad + cPad
         val innerRight = width - pad - cPad
 
-        // Draw delay pill badge on the right when delay > 0
+        val innerWidth = (innerRight - innerLeft).coerceAtLeast(0f)
+        val badgeWidth = badgeWidth(state)
+        val stack = stackBadge(innerWidth, badgeWidth, cfg)
+        val stackedHeight = if (stack) cachedDelayHeight + cfg.badgePaddingV * 2 + cfg.textMargin * .5f else 0f
+
+        // On a narrow card, put the full measurement below the label rather than hiding either.
         var reservedRight = 0f
         if (state.delayText.isNotEmpty()) {
             textPaint.textSize = cfg.delayTextSize
             textPaint.isFakeBoldText = true
-            if (measuredDelay != state.delayText || measuredDelaySize != cfg.delayTextSize) {
-                measuredDelay = state.delayText
-                measuredDelaySize = cfg.delayTextSize
-                delayWidth = textPaint.measureText(measuredDelay)
-            }
-            val badgeW = delayWidth + cfg.badgePaddingH * 2
+            val badgeW = badgeWidth.coerceAtMost(innerWidth)
             val badgeH = cachedDelayHeight + cfg.badgePaddingV * 2
-            val badgeRight = innerRight
-            val badgeLeft = badgeRight - badgeW
-            val badgeTop = (height - badgeH) / 2f
+            val badgeLeft = if (stack) innerLeft else innerRight - badgeW
+            val badgeRight = badgeLeft + badgeW
+            val badgeTop = if (stack) height - pad - cPad - badgeH else (height - badgeH) / 2f
             val badgeBottom = badgeTop + badgeH
 
             if (state.delayBadgeBg != 0) {
@@ -190,10 +211,13 @@ class ProxyView(
 
             textPaint.color = if (state.delayTextColor != 0) state.delayTextColor else state.controls
             val baseline = badgeTop + cfg.badgePaddingV - cachedDelayAscent
+            // Extreme font/display scales can exceed even a separate line. Keep every digit visible.
+            textPaint.textScaleX = ((badgeW - cfg.badgePaddingH * 2) / delayWidth.coerceAtLeast(1f)).coerceIn(.01f, 1f)
             canvas.drawText(state.delayText, badgeLeft + cfg.badgePaddingH, baseline, textPaint)
+            textPaint.textScaleX = 1f
             textPaint.isFakeBoldText = false
 
-            reservedRight = badgeW + cfg.textMargin
+            if (!stack) reservedRight = badgeW + cfg.textMargin
         }
 
         val maxTextWidth = (innerRight - innerLeft - reservedRight).coerceAtLeast(0f)
@@ -207,7 +231,7 @@ class ProxyView(
         )
 
         val gap = cfg.textMargin * 0.35f
-        val blockTop = (height - (cachedTitleHeight + gap + cachedSubHeight)) / 2f
+        val blockTop = (height - stackedHeight - (cachedTitleHeight + gap + cachedSubHeight)) / 2f
 
         // Title using cached ellipsized text
         val ellipsizedTitle = state.cachedEllipsizedTitle

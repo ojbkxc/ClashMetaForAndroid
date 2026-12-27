@@ -51,6 +51,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="6dp"
+                android:importantForAccessibility="no"
                 android:checked="@{profile.active}"
                 android:clickable="false"
                 android:focusable="false" />
@@ -78,7 +79,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:text="@{profile.name}"
                     android:textColor="?attr/colorOnSurface"
                     android:textSize="15sp"
@@ -121,18 +122,17 @@
                     android:textColor="?attr/colorTextSecondary"
                     android:textSize="12sp"
                     android:visibility="@{profile.expire == 0 ? View.GONE : View.VISIBLE}" />
+                <TextView
+                    android:id="@+id/elapsed_view"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@{profile.updatedAt > 0 ? @string/profile_ui_updated(IntervalKt.elapsedIntervalString(currentTime.value - profile.updatedAt, context)) : @string/profile_ui_never_updated}"
+                    android:textColor="?attr/colorTextSecondary"
+                    android:textSize="12sp" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/elapsed_view"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:gravity="center"
-                android:maxWidth="84dp"
-                android:text="@{IntervalKt.elapsedIntervalString(currentTime.value - profile.updatedAt, context)}"
-                android:textColor="?attr/colorTextSecondary"
-                android:textSize="12sp" />
+
 
             <FrameLayout
                 android:id="@+id/menu_view"
@@ -140,7 +140,7 @@
                 android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
-                android:contentDescription="@string/more"
+                android:contentDescription="@{@string/profile_ui_named_more(profile.name)}"
                 android:focusable="true"
                 android:nextFocusLeft="@id/root_view"
                 android:onClick="@{menu}">

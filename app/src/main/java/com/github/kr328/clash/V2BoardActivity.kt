@@ -31,14 +31,28 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
 
     override suspend fun main() {
         val origins = sync.configuredOrigins()
-        val origin = sync.getActiveUrl()
+        // Only new/fresh login may select another origin, before any credentials exist
+        // in its WebView. A saved session still uses its verified issuing origin.
+        val requestedUrl = intent.getStringExtra(EXTRA_URL)
+        val probe = if (isLoginMode && requestedUrl == null && origins.isNotEmpty()) {
+            val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setMessage(DesignR.string.panel_checking_servers).setCancelable(false).show()
+            // If the user explicitly re-signs in after an API error, prefer a different
+            // configured healthy origin rather than opening the failing one again.
+            val exclude = intent.getStringExtra(EXTRA_RELOGIN_ORIGIN)
+            try { sync.findWorkingDomain(exclude) } finally { dialog.dismiss() }
+        } else null
+        val origin = if (isLoginMode) {
+            probe ?: PanelOrigin.of(requestedUrl)?.takeIf { it in origins } ?: origins.firstOrNull().orEmpty()
+        } else sync.getActiveUrl()
+        if (isFinishing || isDestroyed) return
         val browser = PanelBrowserSession(this, origin)
         panelBrowser = browser
         var isolated = false
         WebView.setWebContentsDebuggingEnabled(false)
         val design = V2BoardDesign(this) { isolated = browser.attach(it) }
         setContentDesign(design)
-        val target = intent.getStringExtra(EXTRA_URL) ?: "$origin/#/login"
+        val target = requestedUrl ?: "$origin/#/login"
         var currentPage: String? = null
         var lastPage = target
         var navigationFailed = false
@@ -171,6 +185,9 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             design.showWebViewUpdateRequired()
         } else {
             design.loadUrl(target)
+            if (isLoginMode && requestedUrl == null && probe == null) {
+                design.showToast(com.github.kr328.clash.service.R.string.subscription_issue_panel_response, ToastDuration.Long)
+            }
         }
         while (isActive) {
             select<Unit> {
@@ -208,6 +225,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
     companion object {
         const val EXTRA_URL = "v2board_url"
         const val EXTRA_IS_LOGIN = "v2board_is_login"
+        private const val EXTRA_RELOGIN_ORIGIN = "v2board_relogin_origin"
 
         fun createIntent(context: Context, url: String? = null, isLogin: Boolean = false): Intent {
             return Intent(context, V2BoardActivity::class.java).apply {
@@ -233,7 +251,15 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             return if (identity.auth.isNotBlank() && identity.origin == url) {
                 createIntent(context, "$url/#/stage", isLogin = false)
             } else {
-                createIntent(context, "$url/#/login", isLogin = true)
+                openFreshLogin(context)
+            }
+        }
+
+        fun openFreshLogin(context: Context): Intent {
+            val sync = V2BoardSync.getInstance(context)
+            return createIntent(context, isLogin = true).apply {
+                val identity = sync.session.identity()
+                if (sync.session.isCurrent(identity)) putExtra(EXTRA_RELOGIN_ORIGIN, identity.origin)
             }
         }
 

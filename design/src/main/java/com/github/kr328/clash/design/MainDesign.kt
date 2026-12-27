@@ -36,6 +36,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     )
 
     private var heroAction: Request? = null
+    private var toggleRequested = false
     private var lastHero: Pair<HomeConnectionState, ProfileSummary?>? = null
     private var loaded = false
     private var running = false
@@ -58,7 +59,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     suspend fun setAccountInfo(loggedIn: Boolean, displayName: String?, balanceFen: Int) {
         withContext(Dispatchers.Main) {
-            binding.isLoggedIn = loggedIn
             binding.accountLabel.text = if (loggedIn && !displayName.isNullOrBlank()) {
                 displayName
             } else {
@@ -91,7 +91,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             this@MainDesign.running = running
             this@MainDesign.loggedIn = loggedIn
             this@MainDesign.hasActiveProfile = hasActiveProfile
-            if (connectionSettled) targetRunning = null
+            if (connectionSettled) {
+                toggleRequested = false
+                targetRunning = null
+            }
             summary = ProfileSummary(profileName, planName, expiryText, expiryColor)
             binding.clashRunning = running
             binding.homeLoaded = true
@@ -114,6 +117,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     suspend fun setConnectionTarget(targetRunning: Boolean?) {
         withContext(Dispatchers.Main) {
+            toggleRequested = false
             this@MainDesign.targetRunning = targetRunning
             renderHero()
         }
@@ -123,6 +127,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val state = HomeConnectionState.resolve(
             loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning
         )
+        // Login can change while the service stays connected; update these independently
+        // of the hero text/profile cache. Loading does not expose stale account actions.
+        binding.showAccountEntry = state.showAccountShortcut
+        binding.showQuickSync = state.showSyncShortcut(loggedIn)
         val profile = summary
         val presentation = state to profile
         if (presentation == lastHero) return
@@ -137,25 +145,25 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
         val title = when (state) {
             HomeConnectionState.Loading -> R.string.home_loading
-            HomeConnectionState.SignIn -> R.string.home_onboarding_title
+            HomeConnectionState.SignIn -> R.string.home_first_subscription
             HomeConnectionState.GetRoutes -> R.string.home_routes_title
             HomeConnectionState.Syncing -> R.string.home_syncing_routes
-            HomeConnectionState.Ready -> R.string.home_tap_to_connect
+            HomeConnectionState.Ready -> R.string.home_local_ready
             HomeConnectionState.Connecting -> R.string.home_connecting
-            HomeConnectionState.Connected -> R.string.home_connected
+            HomeConnectionState.Connected -> R.string.home_service_on
             HomeConnectionState.Disconnecting -> R.string.home_disconnecting
         }
 
         val profileLabel = profile?.plan?.takeIf(String::isNotBlank)
             ?: profile?.name?.takeIf(String::isNotBlank)
         val subtitle = when (state) {
-            HomeConnectionState.SignIn -> context.getString(R.string.home_onboarding_subtitle)
+            HomeConnectionState.SignIn -> context.getString(R.string.home_first_subscription_hint)
             HomeConnectionState.GetRoutes, HomeConnectionState.Syncing -> context.getString(R.string.home_routes_hint)
             HomeConnectionState.Ready -> listOfNotNull(
-                profileLabel ?: context.getString(R.string.home_disconnected),
+                profileLabel,
                 profile?.expiry?.takeIf(String::isNotBlank),
             ).joinToString(" · ")
-            HomeConnectionState.Connected -> profileLabel ?: context.getString(R.string.home_tap_to_disconnect)
+            HomeConnectionState.Connected -> profileLabel.orEmpty()
             else -> profileLabel.orEmpty()
         }
 
@@ -177,8 +185,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val expiry = profile?.expiry?.takeIf { running && it.isNotBlank() }
 
         with(binding) {
-            cardStatus.isClickable = heroAction != null
-            cardStatus.isFocusable = heroAction != null
             statusIcon.setImageResource(icon)
             statusIcon.imageTintList = ColorStateList.valueOf(if (running) colorSuccess else colorTextPrimary)
             statusTitle.setText(title)
@@ -206,15 +212,17 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
     }
 
-    suspend fun setMode(mode: TunnelState.Mode) {
+    // Only display the mode returned by the service. A missing/undecodable
+    // result must never be presented as Rule mode.
+    suspend fun setMode(mode: TunnelState.Mode?) {
         withContext(Dispatchers.Main) {
-            val modeText = when (mode) {
-                TunnelState.Mode.Direct -> context.getString(R.string.direct_mode)
-                TunnelState.Mode.Global -> context.getString(R.string.global_mode)
-                TunnelState.Mode.Rule -> context.getString(R.string.rule_mode)
-                else -> context.getString(R.string.rule_mode)
-            }
-            binding.proxySubtitle.text = context.getString(R.string.home_select_node_hint, modeText)
+            binding.proxySubtitle.setText(when (mode) {
+                TunnelState.Mode.Rule -> R.string.home_mode_rule_explanation
+                TunnelState.Mode.Global -> R.string.home_mode_global_explanation
+                TunnelState.Mode.Direct -> R.string.home_mode_direct_explanation
+                TunnelState.Mode.Script -> R.string.home_mode_script_explanation
+                null -> R.string.home_mode_unavailable
+            })
         }
     }
 
@@ -227,9 +235,13 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     ) {
         withContext(Dispatchers.Main) {
             binding.profileTitle.text = profileName?.takeIf { it.isNotBlank() }
-                ?: context.getString(R.string.home_no_subscription)
-            binding.profileSubtitle.text = subtitle?.takeIf { it.isNotBlank() }
-                ?: context.getString(R.string.home_no_subscription_hint)
+                ?: context.getString(if (hasActiveProfile) R.string.profile else R.string.home_no_active_subscription)
+            val detail = subtitle?.takeIf(String::isNotBlank)
+                ?: if (!hasActiveProfile && profileName.isNullOrBlank()) {
+                    context.getString(R.string.home_open_subscriptions_hint)
+                } else null
+            binding.profileSubtitle.text = detail
+            binding.profileSubtitle.visibility = if (detail == null) View.GONE else View.VISIBLE
 
             val showFlow = !flowInfo.isNullOrBlank()
             binding.hasFlowInfo = showFlow
@@ -250,7 +262,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     fun onHeroClicked() {
         val action = heroAction ?: return
         // Suppress a second tap before the activity's first request is handled.
-        if (action == Request.ToggleStatus) heroAction = null
+        if (action == Request.ToggleStatus) {
+            if (toggleRequested) return
+            toggleRequested = true
+        }
         request(action)
     }
 

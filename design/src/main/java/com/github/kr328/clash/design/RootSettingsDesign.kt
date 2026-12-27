@@ -9,9 +9,7 @@ import com.github.kr328.clash.design.databinding.PreferenceSwitchBinding
 import com.github.kr328.clash.design.preference.ClickablePreference
 import com.github.kr328.clash.design.preference.PreferenceScreen
 import com.github.kr328.clash.design.preference.TipsPreference
-import com.github.kr328.clash.design.preference.category
 import com.github.kr328.clash.design.preference.clickable
-import com.github.kr328.clash.design.preference.preferenceScreen
 import com.github.kr328.clash.design.preference.tips
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.bindAppBarElevation
@@ -52,8 +50,8 @@ class RootSettingsDesign(
         binding.activityBarLayout.applyFrom(context)
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
 
-        val screen = preferenceScreen(context) {
-            category(R.string.root_settings)
+        val screen = groupedSettingsPage(context, R.string.nested_root_intro) {
+            section(R.string.nested_root_session)
             sessionNote = tips(R.string.root_session_external)
             permission = clickable(
                 icon = R.drawable.ic_baseline_sync,
@@ -63,6 +61,7 @@ class RootSettingsDesign(
                 clicked { submit(Request.RequestRoot) }
             }
 
+            section(R.string.nested_root_features)
             addFeature(Feature.TransparentProxy, R.drawable.ic_baseline_vpn_lock,
                 R.string.root_transparent_proxy, R.string.root_transparent_proxy_summary)
             tips(R.string.root_hotspot_scope)
@@ -71,6 +70,7 @@ class RootSettingsDesign(
             addFeature(Feature.DnsHijack, R.drawable.ic_baseline_dns,
                 R.string.root_dns_hijack, R.string.root_dns_hijack_summary)
 
+            section(R.string.nested_cleanup)
             clearAll = clickable(
                 icon = R.drawable.ic_baseline_clear_all,
                 title = R.string.clear_all_root_rules,

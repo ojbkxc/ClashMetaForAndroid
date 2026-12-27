@@ -45,6 +45,8 @@ class ProvidersDesign(
 
     init {
         binding.self = this
+        binding.emptyMessage.visibility = if (providers.isEmpty()) View.VISIBLE else View.GONE
+        binding.updateView.visibility = if (providers.any { it.vehicleType != Provider.VehicleType.Inline }) View.VISIBLE else View.GONE
 
         binding.activityBarLayout.applyFrom(context)
 
@@ -53,10 +55,10 @@ class ProvidersDesign(
     }
 
     fun requestUpdateAll() {
-        adapter.states.filter { !it.updating }.forEachIndexed { index, state ->
-            state.updating = true
-            if (state.provider.vehicleType != Provider.VehicleType.Inline) {
-                requests.trySend(Request.Update(index, state.provider))
+        adapter.states.forEachIndexed { index, state ->
+            if (!state.updating && state.provider.vehicleType != Provider.VehicleType.Inline) {
+                state.updating = true
+                if (!requests.trySend(Request.Update(index, state.provider)).isSuccess) state.updating = false
             }
         }
     }

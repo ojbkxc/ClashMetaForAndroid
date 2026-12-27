@@ -50,6 +50,7 @@ object ProfileProcessor {
     // drain an in-flight native writer before reusing its directory, but never commit a
     // cancelled validation. Queued callers remain cancellable, as does lock acquisition.
     private suspend fun validate(context: Context, draft: Pending, callback: IFetchObserver?): SubscriptionMeta? {
+        context.ensureBundledGeo()
         var cb = callback
         withContext(NonCancellable) {
             Clash.fetchAndValid(context.processingDir, draft.source, draft.type != Profile.Type.File) {

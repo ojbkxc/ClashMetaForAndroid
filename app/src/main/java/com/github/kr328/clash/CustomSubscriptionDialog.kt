@@ -3,14 +3,13 @@ package com.github.kr328.clash
 import android.content.ClipboardManager
 import android.content.Context
 import android.text.InputType
-import android.view.Gravity
 import android.widget.LinearLayout
-import android.widget.TextView
+import android.view.View
+import com.google.android.material.button.MaterialButton
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.github.kr328.clash.common.util.isHttpsSubscriptionLink
 import com.github.kr328.clash.common.util.intent
-import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.withProfile
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -33,12 +32,7 @@ object CustomSubscriptionDialog {
         DesignR.string.custom_subscription_interval_24h to TimeUnit.HOURS.toMillis(24),
     )
 
-    internal fun isValidSubscriptionUrl(url: String): Boolean {
-        val trimmed = url.trim()
-        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
-        return uri.scheme.equals("https", true) && uri.rawUserInfo == null &&
-            !uri.host.isNullOrBlank() && (uri.port == -1 || uri.port in 1..65535)
-    }
+    internal fun isValidSubscriptionUrl(url: String) = isHttpsSubscriptionLink(url)
 
     internal fun deriveHostFromUrl(url: String): String? {
         return try {
@@ -60,19 +54,9 @@ object CustomSubscriptionDialog {
         val padH = (20 * density).toInt()
         val padTop = (12 * density).toInt()
         val gap = (10 * density).toInt()
-        val chipPadH = (12 * density).toInt()
-        val chipHeight = (44 * density).toInt()
-        val chipGap = (8 * density).toInt()
-
-        val clipboardUrl = readClipboardUrl(activity)
-
         val urlInput = TextInputEditText(activity).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             maxLines = 3
-            if (!clipboardUrl.isNullOrBlank()) {
-                setText(clipboardUrl)
-                setSelection(clipboardUrl.length)
-            }
         }
         val urlLayout = TextInputLayout(
             activity,
@@ -81,7 +65,7 @@ object CustomSubscriptionDialog {
         ).apply {
             val radius = 16f * density
             setBoxCornerRadii(radius, radius, radius, radius)
-            hint = activity.getString(DesignR.string.custom_subscription_url_hint)
+            hint = activity.getString(DesignR.string.profile_ui_import_hint)
             isErrorEnabled = true
             addView(urlInput)
         }
@@ -107,81 +91,62 @@ object CustomSubscriptionDialog {
             addView(nameInput)
         }
 
-        val selectedTextColor = activity.resolveThemedColor(DesignR.attr.colorPrimaryButtonText)
-        val unselectedTextColor = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
-        val secondaryTextColor = activity.resolveThemedColor(DesignR.attr.colorTextSecondary)
-
-        val intervalLabel = TextView(activity).apply {
-            text = activity.getString(DesignR.string.custom_subscription_interval_label)
-            textSize = 13f
-            setTextColor(secondaryTextColor)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = (14 * density).toInt()
-                bottomMargin = (6 * density).toInt()
-            }
-        }
-
-        var selectedIntervalIndex = INTERVAL_OPTIONS.lastIndex // Default: 24h
-        val chipViews = mutableListOf<TextView>()
-
-        fun updateChipSelection() {
-            chipViews.forEachIndexed { idx, chip ->
-                val isSelected = idx == selectedIntervalIndex
-                chip.isSelected = isSelected
-                chip.background = ContextCompat.getDrawable(
-                    activity,
-                    if (isSelected) DesignR.drawable.bg_chip_selected else DesignR.drawable.bg_chip_unselected
-                )
-                chip.setTextColor(if (isSelected) selectedTextColor else unselectedTextColor)
-            }
-        }
-
-        val intervalRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            INTERVAL_OPTIONS.forEachIndexed { index, (labelRes, _) ->
-                val chip = TextView(activity).apply {
-                    text = activity.getString(labelRes)
-                    textSize = 12.5f
-                    gravity = Gravity.CENTER
-                    minHeight = chipHeight
-                    setPadding(chipPadH, chipGap, chipPadH, chipGap)
-                    isClickable = true
-                    isFocusable = true
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        if (index > 0) marginStart = chipGap
-                    }
-                    setOnClickListener {
-                        selectedIntervalIndex = index
-                        updateChipSelection()
-                    }
+        fun textButton() =
+            activity.layoutInflater.inflate(DesignR.layout.profile_ui_text_button, null) as MaterialButton
+        val paste = textButton().apply {
+            setText(DesignR.string.custom_subscription_paste)
+            setOnClickListener {
+                val link = readClipboardUrl(activity)
+                if (link == null) {
+                    urlLayout.error = activity.getString(DesignR.string.profile_ui_clipboard_empty)
+                } else {
+                    urlLayout.error = null
+                    urlInput.setText(link)
+                    urlInput.setSelection(link.length)
                 }
-                chipViews.add(chip)
-                addView(chip)
             }
         }
-        updateChipSelection()
-
+        var selectedIntervalIndex = INTERVAL_OPTIONS.lastIndex // Existing 24 hour default.
+        val interval = textButton().apply {
+            fun refresh() {
+                text = activity.getString(DesignR.string.profile_ui_update_interval,
+                    activity.getString(INTERVAL_OPTIONS[selectedIntervalIndex].first))
+            }
+            refresh()
+            setOnClickListener {
+                MaterialAlertDialogBuilder(activity)
+                    .setTitle(DesignR.string.custom_subscription_interval_label)
+                    .setSingleChoiceItems(INTERVAL_OPTIONS.map { activity.getString(it.first) }.toTypedArray(),
+                        selectedIntervalIndex) { picker, index ->
+                        selectedIntervalIndex = index
+                        refresh()
+                        picker.dismiss()
+                    }
+                    .setNegativeButton(DesignR.string.btn_cancel, null)
+                    .show()
+            }
+        }
+        val extra = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(nameLayout)
+            addView(interval)
+        }
+        val more = textButton().apply {
+            setText(DesignR.string.profile_ui_options)
+            setOnClickListener {
+                val open = extra.visibility == View.GONE
+                extra.visibility = if (open) View.VISIBLE else View.GONE
+                setText(if (open) DesignR.string.profile_ui_hide_options else DesignR.string.profile_ui_options)
+            }
+        }
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padH, padTop, padH, 0)
             addView(urlLayout)
-            addView(nameLayout)
-            addView(intervalLabel)
-            addView(android.widget.HorizontalScrollView(activity).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(intervalRow)
-                post { scrollTo(intervalRow.width, 0) }
-            })
+            addView(paste)
+            addView(more)
+            addView(extra)
         }
 
         val dialog = MaterialAlertDialogBuilder(activity)
@@ -200,7 +165,7 @@ object CustomSubscriptionDialog {
                 if (!isValidSubscriptionUrl(rawUrl)) {
                     urlInput.requestFocus()
                     urlLayout.error = activity.getString(if (rawUrl.startsWith("http://", true))
-                        com.github.kr328.clash.service.R.string.subscription_issue_https else DesignR.string.custom_subscription_invalid_url)
+                        com.github.kr328.clash.service.R.string.subscription_issue_https else DesignR.string.profile_ui_invalid_link)
                     return@setOnClickListener
                 }
                 urlLayout.error = null

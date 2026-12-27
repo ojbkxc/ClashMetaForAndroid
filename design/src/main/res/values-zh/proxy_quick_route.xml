@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_find_filter">搜索和筛选节点</string>
+    <string name="route_active_label">当前节点：%1$s</string>
+    <string name="route_active_locate">定位当前节点：%1$s</string>
+    <string name="route_choose_by_purpose">按用途选线</string>
+    <string name="route_purpose_explanation">用途按已有手选组的名称整理。先打开分组，再点选节点；哪些服务走这条线，取决于当前模式和分流规则。</string>
+    <string name="route_google">Google</string>
+    <string name="route_ai">AI 服务</string>
+    <string name="route_streaming">流媒体</string>
+    <string name="route_other">其他分组</string>
+    <string name="route_purpose_missing">当前配置没有名称匹配的手选组。</string>
+    <string name="route_no_other">没有其他分组。</string>
+    <string name="route_group_view_only">%1$s（自动组，仅查看）</string>
+    <string name="route_mode_rule_label">规则</string>
+    <string name="route_mode_global_label">全局</string>
+    <string name="route_mode_other_label">其他</string>
+    <string name="route_follow_profile">跟随配置</string>
+    <string name="route_script">脚本</string>
+    <string name="route_mode_rule_note">推荐 · 不同服务按配置规则分流。</string>
+    <string name="route_mode_global_note">代理流量统一走全局组，不按用途分流。</string>
+    <string name="route_mode_direct_note">流量直连，不使用代理节点。</string>
+    <string name="route_mode_script_note">当前配置使用脚本模式。</string>
+    <string name="route_global_unavailable">未找到全局组，不会用其他分组代替。</string>
+    <string name="route_direct_empty_here">如需选择节点，请点上方的「规则」或「全局」。</string>
+    <string name="route_columns_title">节点列数</string>
+    <string name="route_columns_hint">当前 %1$d 列。点此切换为 %2$d 列，也可双指放大到三列、缩小回双列。</string>
+    <string name="route_columns_compact">当前宽度或字号下显示双列。点此保留双列。</string>
+    <string name="route_mode_readback">当前生效：%1$s · 本次会话设置：%2$s</string>
+    <string name="route_social">社交服务</string>
+    <string name="route_domestic">国内服务</string>
+</resources>

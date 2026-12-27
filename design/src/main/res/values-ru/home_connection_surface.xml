@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_connection_heading">Подключение</string>
+    <string name="home_first_subscription">Настройте первое подключение</string>
+    <string name="home_first_subscription_hint">Войдите, чтобы получить маршруты, или импортируйте ссылку на подписку ниже.</string>
+    <string name="home_local_ready">Всё готово к подключению</string>
+    <string name="home_service_on">Служба прокси запущена</string>
+    <string name="home_open_subscriptions_hint">Выберите сохранённую подписку.</string>
+    <string name="home_no_active_subscription">Подписка не выбрана</string>
+    <string name="home_mode_switch_heading">Сменить режим или узел</string>
+    <string name="home_mode_rule_explanation">Режим правил (рекомендуется) · Правила подписки выбирают прокси, прямое подключение или блокировку.</string>
+    <string name="home_mode_global_explanation">Глобальный режим · Трафик этой службы направляется через выбранный прокси.</string>
+    <string name="home_mode_direct_explanation">Прямой режим · Трафик передаётся без прокси.</string>
+    <string name="home_mode_script_explanation">Режим скрипта · Трафик обрабатывается по настроенному скрипту.</string>
+    <string name="home_mode_unavailable">Текущий режим недоступен. Откройте список режимов и узлов.</string>
+</resources>

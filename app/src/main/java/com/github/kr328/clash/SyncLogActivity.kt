@@ -10,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
-import java.io.File
 import com.github.kr328.clash.design.R as DesignR
 
 class SyncLogActivity : BaseActivity<SyncLogDesign>() {
@@ -18,13 +17,15 @@ class SyncLogActivity : BaseActivity<SyncLogDesign>() {
         val design = SyncLogDesign(this)
         setContentDesign(design)
 
-        val logFile = File(getExternalFilesDir(null), "sync_log.txt")
+        var visibleLineCount = 0
 
         suspend fun loadLogs() {
-            val content = withContext(Dispatchers.IO) {
-                runCatching { SyncLog.readAsync().get() }.getOrElse { SyncLog.getFormatted() }
+            val (content, lines) = withContext(Dispatchers.IO) {
+                val text = runCatching { SyncLog.readAsync().get() }.getOrElse { SyncLog.getFormatted() }
+                text to text.lineSequence().count { it.isNotBlank() }
             }
-            design.setLogContent(logFile.absolutePath, content)
+            visibleLineCount = lines
+            design.setLogContent(content)
         }
 
         loadLogs()
@@ -49,9 +50,12 @@ class SyncLogActivity : BaseActivity<SyncLogDesign>() {
                         SyncLogDesign.Request.Copy -> {
                             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(
-                                ClipData.newPlainText("sync_log", design.currentLogText())
+                                ClipData.newPlainText(getString(DesignR.string.ph_sync_copy), getString(
+                                    DesignR.string.ph_sync_summary, BuildConfig.VERSION_NAME,
+                                    android.os.Build.VERSION.SDK_INT, visibleLineCount,
+                                ))
                             )
-                            design.showToast(DesignR.string.sync_log_copied, ToastDuration.Short)
+                            design.showToast(DesignR.string.ph_sync_ready, ToastDuration.Short)
                         }
                     }
                 }

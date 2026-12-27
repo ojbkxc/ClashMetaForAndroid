@@ -78,6 +78,18 @@
                 android:text="@string/history"
                 android:textColor="?attr/colorControlActivated" />
 
+            <TextView
+                android:id="@+id/empty_message"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone"
+                android:gravity="center"
+                android:paddingHorizontal="24dp"
+                android:paddingVertical="16dp"
+                android:textSize="16sp"
+                android:textColor="?attr/colorTextSecondary"
+                android:text="@string/ph_empty_logs" />
+
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/recycler_list"
                 android:layout_width="match_parent"

@@ -38,14 +38,15 @@ class NetworkSettingsDesign(
 
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
 
-        val screen = preferenceScreen(context) {
+        val screen = groupedSettingsPage(context, R.string.nested_network_intro) {
             val vpnDependencies: MutableList<Preference> = mutableListOf()
 
+            section(R.string.nested_device_traffic)
             val vpn = switch(
                 value = uiStore::enableVpn,
                 icon = R.drawable.ic_baseline_vpn_lock,
                 title = R.string.route_system_traffic,
-                summary = R.string.routing_via_vpn_service
+                summary = R.string.nested_vpn_hint
             ) {
                 listener = OnChangedListener {
                     vpnDependencies.forEach {
@@ -54,7 +55,7 @@ class NetworkSettingsDesign(
                 }
             }
 
-            category(R.string.vpn_service_options)
+            section(R.string.vpn_service_options)
 
             switch(
                 value = srvStore::bypassPrivateNetwork,
@@ -109,6 +110,7 @@ class NetworkSettingsDesign(
                 configure = vpnDependencies::add,
             )
 
+            section(R.string.nested_app_routing)
             selectableList(
                 value = srvStore::accessControlMode,
                 values = AccessControlMode.values(),

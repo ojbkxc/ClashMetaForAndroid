@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nested_app_intro">アプリの見た目と動作を変更します。接続方法を変更するには、前の画面でネットワークを選んでください。</string>
+    <string name="nested_network_intro">Android VPN に入る通信を選びます。その先の経路は使用中のプロファイルとプロキシモードで決まります。</string>
+    <string name="nested_device_traffic">この端末の通信</string>
+    <string name="nested_vpn_hint">この端末のアプリの通信を Android VPN で処理します。これだけではテザリング先の端末はプロキシを使用しません。</string>
+    <string name="nested_app_routing">VPN を使うアプリ</string>
+    <string name="nested_apps_all">すべてのアプリが対象です。この一覧の選択を反映するには、ネットワーク設定でモードを変更してください。</string>
+    <string name="nested_apps_include">選択したアプリだけが VPN を使います。それ以外は通常の接続を使います。</string>
+    <string name="nested_apps_exclude">選択したアプリは VPN を経由しません。それ以外は VPN を使います。</string>
+    <string name="nested_override_intro">プロファイルの設定を上書きします。プロファイルの値を使う項目は変更しないでください。</string>
+    <string name="nested_ports">待受ポートとローカルアクセス</string>
+    <string name="nested_controller">外部コントローラーへのアクセス</string>
+    <string name="nested_core_routing">経路とログ</string>
+    <string name="nested_resolvers">DNS サーバーとフィルター</string>
+    <string name="nested_dns_strategy">DNS 設定の取得元</string>
+    <string name="nested_meta_intro">コアの詳細設定です。プロファイルで指定がなければ変更は不要です。</string>
+    <string name="nested_engine">コアの動作</string>
+    <string name="nested_root_intro">通常の接続には VPN をご利用ください。この画面はシステム権限が必要な操作専用です。</string>
+    <string name="nested_root_session">Root 権限</string>
+    <string name="nested_root_features">Root 権限が必要な機能</string>
+    <string name="nested_cleanup">ルールの削除</string>
+</resources>

@@ -10,4 +10,5 @@
     <string name="subscription_issue_draft">There are unsaved changes. Save or discard the draft before syncing.</string>
     <string name="subscription_issue_unknown">Could not update the subscription. Check the link before retrying.</string>
     <string name="subscription_issue_cert">The server certificate could not be verified. Check your device clock or contact your provider; keep certificate verification enabled.</string>
+    <string name="subscription_issue_panel_response">The panel API returned a webpage or invalid response instead of account data. Keep your existing subscription, then sign in again or contact your provider.</string>
 </resources>

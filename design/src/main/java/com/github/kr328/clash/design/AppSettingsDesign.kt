@@ -49,8 +49,8 @@ class AppSettingsDesign(
             ""
         }
 
-        val screen = preferenceScreen(context) {
-            category(R.string.behavior)
+        val screen = groupedSettingsPage(context, R.string.nested_app_intro) {
+            section(R.string.behavior)
 
             switch(
                 value = behavior::autoRestart,
@@ -59,7 +59,7 @@ class AppSettingsDesign(
                 summary = R.string.allow_clash_auto_restart,
             )
 
-            category(R.string.interface_)
+            section(R.string.interface_)
 
             selectableList(
                 value = uiStore::darkMode,
@@ -99,7 +99,7 @@ class AppSettingsDesign(
                 }
             }
 
-            category(R.string.service)
+            section(R.string.service)
 
             switch(
                 value = srvStore::dynamicNotification,
@@ -110,7 +110,7 @@ class AppSettingsDesign(
                 enabled = !running
             }
 
-            category(R.string.about)
+            section(R.string.about)
 
             clickable(
                 icon = R.drawable.ic_github,

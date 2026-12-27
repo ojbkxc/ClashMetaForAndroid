@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_connection_heading">Connection</string>
+    <string name="home_first_subscription">Set up your first connection</string>
+    <string name="home_first_subscription_hint">Sign in to get your routes, or import your own subscription link below.</string>
+    <string name="home_local_ready">Ready to connect</string>
+    <string name="home_service_on">Proxy service is on</string>
+    <string name="home_open_subscriptions_hint">Choose a saved subscription.</string>
+    <string name="home_no_active_subscription">No subscription selected</string>
+    <string name="home_mode_switch_heading">Change mode or node</string>
+    <string name="home_mode_rule_explanation">Rule mode · Recommended. Subscription rules decide whether to use a proxy, connect directly or block traffic.</string>
+    <string name="home_mode_global_explanation">Global mode · Sends traffic handled by this service through the selected proxy.</string>
+    <string name="home_mode_direct_explanation">Direct mode · Sends traffic without a proxy.</string>
+    <string name="home_mode_script_explanation">Script mode · Routes traffic according to the configured script.</string>
+    <string name="home_mode_unavailable">Current mode unavailable. Open to view modes and nodes.</string>
+</resources>

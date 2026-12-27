@@ -1,6 +1,5 @@
 package com.github.kr328.clash
 
-import android.database.Cursor
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -14,8 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
+import com.github.kr328.clash.service.GeoDatabaseFiles
+import java.io.IOException
 import com.github.kr328.clash.design.R
 
 
@@ -83,20 +82,20 @@ class MetaFeatureSettingsActivity : BaseActivity<MetaFeatureSettingsDesign>() {
         }
     }
 
-    private val validDatabaseExtensions = listOf(
-        ".metadb", ".db", ".dat", ".mmdb"
-    )
-
     private suspend fun importGeoFile(uri: Uri?, importType: MetaFeatureSettingsDesign.Request) {
-        val cursor: Cursor? = uri?.let {
-            contentResolver.query(it, null, null, null, null, null)
-        }
+        if (uri == null) return // picker cancelled
+        val cursor = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         cursor?.use {
             if (it.moveToFirst()) {
                 val columnIndex = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val displayName: String =
-                    if (columnIndex != -1) it.getString(columnIndex) else "";
-                val ext = "." + displayName.substringAfterLast(".")
+                val displayName = if (columnIndex != -1) it.getString(columnIndex).orEmpty() else ""
+                val ext = "." + displayName.substringAfterLast(".").lowercase()
+                val validDatabaseExtensions = when (importType) {
+                    MetaFeatureSettingsDesign.Request.ImportGeoIp -> listOf(".dat", ".mmdb", ".metadb", ".db")
+                    MetaFeatureSettingsDesign.Request.ImportGeoSite -> listOf(".dat")
+                    MetaFeatureSettingsDesign.Request.ImportCountry, MetaFeatureSettingsDesign.Request.ImportASN -> listOf(".mmdb")
+                    else -> return
+                }
 
                 if (!validDatabaseExtensions.contains(ext)) {
                     MaterialAlertDialogBuilder(this)
@@ -119,13 +118,17 @@ class MetaFeatureSettingsActivity : BaseActivity<MetaFeatureSettingsDesign>() {
                     else -> ""
                 }
 
-                withContext(Dispatchers.IO) {
-                    val outputFile = File(clashDir, outputFileName);
-                    contentResolver.openInputStream(uri).use { ins ->
-                        FileOutputStream(outputFile).use { outs ->
-                            ins?.copyTo(outs)
-                        }
+                try {
+                    withContext(Dispatchers.IO) {
+                        val source = contentResolver.openInputStream(uri) ?: throw IOException("No input")
+                        source.use { GeoDatabaseFiles.importFile(clashDir, outputFileName, it) }
                     }
+                } catch (_: IOException) {
+                    Toast.makeText(this, R.string.geofile_import_failed, Toast.LENGTH_LONG).show()
+                    return
+                } catch (_: SecurityException) {
+                    Toast.makeText(this, R.string.geofile_import_failed, Toast.LENGTH_LONG).show()
+                    return
                 }
                 Toast.makeText(this, getString(R.string.geofile_imported, displayName),
                     Toast.LENGTH_LONG).show()

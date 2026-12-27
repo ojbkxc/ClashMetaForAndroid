@@ -3,9 +3,7 @@ package com.github.kr328.clash.design
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.View
-import android.webkit.CookieManager
 import android.webkit.WebChromeClient
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.github.kr328.clash.design.databinding.DesignV2boardWebviewBinding
@@ -40,17 +38,37 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
             binding.webView.webViewClient = value ?: WebViewClient()
         }
 
+    private var signOutAvailable = false
+    private var refreshAvailable = true
+
+    private fun updateMenuVisibility() {
+        binding.btnPanelMore.visibility = if (signOutAvailable || refreshAvailable) View.VISIBLE else View.GONE
+    }
+
     init {
         configureProfile(binding.webView)
         binding.self = this
 
         binding.activityBarLayout.applyFrom(context)
 
-        binding.btnSignOut.setOnClickListener { requests.trySend(Request.SignOut) }
-
-        binding.btnRefresh.setOnClickListener {
-            requests.trySend(Request.Refresh)
+        binding.btnPanelMore.setOnClickListener { anchor ->
+            androidx.appcompat.widget.PopupMenu(context, anchor).apply {
+                if (refreshAvailable) menu.add(R.string.refresh).setOnMenuItemClickListener {
+                    requests.trySend(Request.Refresh)
+                    true
+                }
+                if (signOutAvailable) menu.add(R.string.panel_sign_out_this_app).setOnMenuItemClickListener {
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                        .setMessage(R.string.ph_sign_out_confirm)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.panel_sign_out_this_app) { _, _ ->
+                            requests.trySend(Request.SignOut)
+                        }.show()
+                    true
+                }
+            }.show()
         }
+        binding.btnPanelReturn.setOnClickListener { requests.trySend(Request.Close) }
 
         binding.btnOpenInBrowser.setOnClickListener {
             requests.trySend(Request.OpenInBrowser)
@@ -117,7 +135,10 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
         binding.webView.setDownloadListener { _, _, _, _, _ -> }
     }
 
-    fun setSignOutVisible(visible: Boolean) { binding.btnSignOut.visibility = if (visible) View.VISIBLE else View.GONE }
+    fun setSignOutVisible(visible: Boolean) {
+        signOutAvailable = visible
+        updateMenuVisibility()
+    }
 
     fun loadUrl(url: String) {
         binding.webView.loadUrl(url)
@@ -139,14 +160,19 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
 
     fun showNoServerUrl() {
         binding.webView.visibility = View.GONE
-        binding.btnRefresh.visibility = View.GONE
+        refreshAvailable = false
+        updateMenuVisibility()
+        binding.progressBar.visibility = View.GONE
         binding.btnOpenInBrowser.visibility = View.GONE
         binding.errorView.visibility = View.GONE
         binding.emptyView.visibility = View.VISIBLE
     }
 
     fun showWebViewUpdateRequired() {
+        refreshAvailable = false
+        updateMenuVisibility()
         showLoadError()
+        binding.errorTitle.setText(R.string.ph_panel_update_title)
         binding.errorMessage.setText(R.string.panel_webview_update_required)
         binding.btnRetry.visibility = View.GONE
     }

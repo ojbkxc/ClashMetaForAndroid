@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_ui_options">更多选项</string>
+    <string name="profile_ui_hide_options">收起选项</string>
+    <string name="profile_ui_import_hint">订阅链接（HTTPS）</string>
+    <string name="profile_ui_invalid_link">请输入有效的 HTTPS 订阅链接。</string>
+    <string name="profile_ui_clipboard_empty">剪贴板中没有 HTTPS 订阅链接，请粘贴或输入服务商提供的链接。</string>
+    <string name="profile_ui_remove_title">删除订阅？</string>
+    <string name="profile_ui_remove_message">确定从本设备删除“%1$s”及其本地配置吗？</string>
+    <string name="profile_ui_update_interval">自动更新：%1$s</string>
+    <string name="profile_ui_updated">更新于%1$s</string>
+    <string name="profile_ui_never_updated">尚未更新</string>
+    <string name="profile_ui_named_more">%1$s 的更多操作</string>
+    <string name="profile_ui_advanced_show">展开高级设置</string>
+    <string name="profile_ui_advanced_hide">收起高级设置</string>
+    <string name="profile_ui_provider_open">查看 %1$s 应用信息</string>
+    <string name="profile_ui_add_short">添加</string>
+</resources>

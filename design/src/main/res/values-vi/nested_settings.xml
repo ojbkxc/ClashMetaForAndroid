@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nested_app_intro">Thay đổi giao diện và hoạt động của ứng dụng. Để thay đổi kết nối, hãy quay lại và chọn Mạng.</string>
+    <string name="nested_network_intro">Chọn lưu lượng đi vào VPN của Android. Hồ sơ đang dùng và chế độ proxy quyết định đường đi tiếp theo.</string>
+    <string name="nested_device_traffic">Lưu lượng của thiết bị</string>
+    <string name="nested_vpn_hint">Dùng VPN của Android cho các ứng dụng trên thiết bị này. Chỉ bật tùy chọn này sẽ không chia sẻ proxy với các thiết bị kết nối qua điểm phát sóng.</string>
+    <string name="nested_app_routing">Ứng dụng sử dụng VPN</string>
+    <string name="nested_apps_all">Đang dùng chế độ tất cả ứng dụng. Muốn áp dụng danh sách đã chọn, hãy đổi chế độ trong cài đặt mạng.</string>
+    <string name="nested_apps_include">Chỉ ứng dụng được chọn mới dùng VPN. Các ứng dụng còn lại dùng kết nối thông thường.</string>
+    <string name="nested_apps_exclude">Ứng dụng được chọn sẽ bỏ qua VPN. Các ứng dụng còn lại dùng VPN.</string>
+    <string name="nested_override_intro">Các tùy chọn này ghi đè lên hồ sơ. Nếu muốn dùng giá trị của hồ sơ, hãy giữ nguyên tùy chọn tương ứng.</string>
+    <string name="nested_ports">Cổng lắng nghe và truy cập cục bộ</string>
+    <string name="nested_controller">Truy cập bộ điều khiển bên ngoài</string>
+    <string name="nested_core_routing">Định tuyến và nhật ký</string>
+    <string name="nested_resolvers">Máy chủ DNS và bộ lọc</string>
+    <string name="nested_dns_strategy">Nguồn cấu hình DNS</string>
+    <string name="nested_meta_intro">Đây là các tùy chọn nâng cao của lõi. Không cần thay đổi trừ khi hồ sơ có yêu cầu riêng.</string>
+    <string name="nested_engine">Hoạt động của lõi</string>
+    <string name="nested_root_intro">Để kết nối thông thường, hãy dùng VPN. Trang này dành cho thao tác cần đặc quyền hệ thống.</string>
+    <string name="nested_root_session">Quyền root</string>
+    <string name="nested_root_features">Tính năng cần quyền root</string>
+    <string name="nested_cleanup">Gỡ bỏ quy tắc</string>
+</resources>

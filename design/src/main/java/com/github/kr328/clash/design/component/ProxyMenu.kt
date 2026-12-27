@@ -12,10 +12,10 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
 import com.github.kr328.clash.core.model.ProxySort
-import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.ProxyDesign
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
+import com.github.kr328.clash.design.model.RouteGrid
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.design.util.resolveThemedColor
 import kotlinx.coroutines.channels.Channel
@@ -24,10 +24,10 @@ import kotlin.math.roundToInt
 /** Rebuild each time from the same UiStore as the inline region chips; no stale menu checks. */
 class ProxyMenu(
     private val context: Context,
-    private var mode: TunnelState.Mode?,
     private val uiStore: UiStore,
     private val requests: Channel<ProxyDesign.Request>,
-    private val updateConfig: () -> Unit,
+    private val changeColumns: (Int) -> Unit,
+    private val actualColumns: () -> Int,
     private val testNodes: () -> Unit,
     private val checkRouteHealth: () -> Unit,
     private val canTest: () -> Boolean,
@@ -122,20 +122,21 @@ class ProxyMenu(
             uiStore.proxyRegionFilter = REGION_PRESETS[it].pattern
             onRegionFilterChanged()
         }
-        choice(list, R.drawable.ic_baseline_view_list, R.string.layout, listOf(R.string.single, R.string.doubles, R.string.multiple),
-            uiStore.proxyLine - 1) { uiStore.proxyLine = it + 1; updateConfig() }
-        val advanced = group(R.string.proxy_more_advanced)
+        val preferred = RouteGrid.preferred(uiStore.proxyLine)
+        val next = if (preferred == 2) 3 else 2
+        val actual = actualColumns()
+        val columnHint = if (actual != preferred) context.getString(R.string.route_columns_compact)
+            else context.getString(R.string.route_columns_hint, actual, next)
+        row(list, R.drawable.ic_baseline_view_list, R.string.route_columns_title, columnHint) { changeColumns(next) }
         val sorts = listOf(ProxySort.Default, ProxySort.Title, ProxySort.Delay)
-        choice(advanced, R.drawable.ic_baseline_swap_vert, R.string.sort, listOf(R.string.default_, R.string.name, R.string.route_sort_node_latency),
+        choice(list, R.drawable.ic_baseline_swap_vert, R.string.sort, listOf(R.string.default_, R.string.name, R.string.route_sort_node_latency),
             sorts.indexOf(uiStore.proxySort)) { uiStore.proxySort = sorts[it]; requests.trySend(ProxyDesign.Request.ReloadAll) }
+        val advanced = group(R.string.proxy_more_advanced)
         choice(advanced, R.drawable.ic_baseline_hide, R.string.route_hide_auto_groups, listOf(R.string.disabled, R.string.enabled),
             if (uiStore.proxyExcludeNotSelectable) 1 else 0) {
             uiStore.proxyExcludeNotSelectable = it == 1
             requests.trySend(ProxyDesign.Request.ReLaunch)
         }
-        val modes = listOf(null, TunnelState.Mode.Direct, TunnelState.Mode.Global, TunnelState.Mode.Rule)
-        choice(advanced, R.drawable.ic_baseline_dns, R.string.mode, listOf(R.string.dont_modify, R.string.direct_mode, R.string.global_mode, R.string.rule_mode),
-            modes.indexOf(mode)) { requests.trySend(ProxyDesign.Request.PatchMode(modes[it])) }
         row(advanced, R.drawable.ic_baseline_sync, R.string.route_url_health_label,
             context.getString(R.string.proxy_more_health_note), canTest()) {
             AlertDialog.Builder(context).setTitle(R.string.route_url_health_label)
@@ -146,7 +147,6 @@ class ProxyMenu(
         dialog.show()
     }
 
-    fun setConfirmedMode(value: TunnelState.Mode?) { mode = value }
     private fun dp(n: Int) = (context.resources.displayMetrics.density * n).roundToInt()
 
     data class RegionPreset(

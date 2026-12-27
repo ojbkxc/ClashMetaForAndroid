@@ -1,0 +1,26 @@
+<resources>
+    <string name="ph_quick_help">先看这里</string>
+    <string name="ph_profiles">检查订阅</string>
+    <string name="ph_profiles_hint">打开配置列表，确认已选中要使用的订阅。</string>
+    <string name="ph_sync">查看订阅更新记录</string>
+    <string name="ph_sync_hint">只看最近的同步记录，不会重新更新订阅。</string>
+    <string name="ph_logs">连接日志</string>
+    <string name="ph_logs_hint">查看保存的日志，或手动开启实时日志。</string>
+    <string name="ph_link_unavailable">没有可打开此链接的应用。</string>
+    <string name="ph_empty_logs">还没有保存的日志。需要排查连接时，可打开上方的实时日志。</string>
+    <string name="ph_empty_providers">当前配置没有提供者。内置规则或节点的配置仍可正常使用。</string>
+    <string name="ph_empty_files">这个目录为空。可点 + 导入文件，或返回上一级。</string>
+    <string name="ph_empty_root">这个配置没有可显示的文件，可返回配置列表检查。</string>
+    <string name="ph_panel_return">返回</string>
+    <string name="ph_panel_update_title">请先更新 WebView</string>
+    <string name="ph_sync_note">详情保留在本机。复制按钮只复制摘要，不含日志正文或账号信息。</string>
+    <string name="ph_sync_copy">复制诊断摘要</string>
+    <string name="ph_sync_summary">应用版本：%1$s\nAndroid API：%2$d\n非空同步日志行数：%3$d</string>
+    <string name="ph_sync_ready">诊断摘要已复制</string>
+    <string name="ph_sync_loading">正在读取同步记录…</string>
+    <string name="ph_sign_out_confirm">要在这台设备上退出应用账号吗？</string>
+    <string name="ph_help_intro">先选你想检查的内容。打开这些页面不会修改配置。</string>
+    <string name="ph_file_delete">删除「%1$s」？删除后无法在应用内恢复。</string>
+    <string name="panel_checking_servers">正在检查可用的账户服务器…</string>
+    <string name="panel_sign_in_again">重新登录</string>
+</resources>

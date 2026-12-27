@@ -36,6 +36,21 @@ class HomeConnectionStateTest {
         assertEquals(Connected, state(running = true, loggedIn = true, syncing = true))
     }
 
+    @Test fun onboardingUsesOneSignInWithoutLockingOutImportedProfiles() {
+        assertEquals(false, Loading.showAccountShortcut)
+        assertEquals(false, SignIn.showAccountShortcut)
+        assertEquals(true, state(hasProfile = true, loggedIn = false).showAccountShortcut)
+        assertEquals(true, GetRoutes.showAccountShortcut)
+    }
+
+    @Test fun secondarySyncIsOnlyAvailableToAnAccountWhenTheHeroDoesNotHandleIt() {
+        HomeConnectionState.values().forEach { state ->
+            assertEquals(false, state.showSyncShortcut(loggedIn = false))
+            assertEquals(state in setOf(Ready, Connecting, Connected, Disconnecting),
+                state.showSyncShortcut(loggedIn = true))
+        }
+    }
+
     @Test fun pendingConnectionTransitionsNeverClaimSuccess() {
         assertEquals(Connecting, state(hasProfile = true, targetRunning = true))
         assertEquals(Connecting, state(running = true, targetRunning = true))

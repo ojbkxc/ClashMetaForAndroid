@@ -2,6 +2,10 @@ package com.github.kr328.clash.design
 
 import android.content.Context
 import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.recyclerview.widget.ConcatAdapter
+import androidx.recyclerview.widget.RecyclerView
 import androidx.core.widget.addTextChangedListener
 import com.github.kr328.clash.design.adapter.AppAdapter
 import com.github.kr328.clash.design.component.AccessControlMenu
@@ -11,6 +15,7 @@ import com.github.kr328.clash.design.dialog.FullScreenDialog
 import com.github.kr328.clash.design.model.AppInfo
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.design.util.*
+import com.github.kr328.clash.service.model.AccessControlMode
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
@@ -18,6 +23,7 @@ class AccessControlDesign(
     context: Context,
     uiStore: UiStore,
     private val selected: MutableSet<String>,
+    mode: AccessControlMode,
 ) : Design<AccessControlDesign.Request>(context) {
     enum class Request {
         ReloadApps,
@@ -58,9 +64,25 @@ class AccessControlDesign(
 
         binding.activityBarLayout.applyFrom(context)
 
+        val modeHint = when (mode) {
+            AccessControlMode.AcceptAll -> R.string.nested_apps_all
+            AccessControlMode.AcceptSelected -> R.string.nested_apps_include
+            AccessControlMode.DenySelected -> R.string.nested_apps_exclude
+        }
+        val header = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun getItemCount() = 1
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                val hint = context.layoutInflater.inflate(R.layout.component_nested_settings_intro, parent, false) as TextView
+                return object : RecyclerView.ViewHolder(hint) {}
+            }
+
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                (holder.itemView as TextView).setText(modeHint)
+            }
+        }
         binding.mainList.recyclerList.also {
             it.bindAppBarElevation(binding.activityBarLayout)
-            it.applyLinearAdapter(context, adapter)
+            it.applyLinearAdapter(context, ConcatAdapter(header, adapter))
         }
 
         binding.menuView.setOnClickListener {

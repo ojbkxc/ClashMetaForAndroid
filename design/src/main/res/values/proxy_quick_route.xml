@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_find_filter">Search and filter routes</string>
+    <string name="route_active_label">Current route: %1$s</string>
+    <string name="route_active_locate">Locate current route: %1$s</string>
+    <string name="route_choose_by_purpose">By purpose</string>
+    <string name="route_purpose_explanation">Open a group, then tap a route. Categories use existing manual group names; your mode and rules determine which services actually use them.</string>
+    <string name="route_google">Google</string>
+    <string name="route_ai">AI services</string>
+    <string name="route_streaming">Streaming</string>
+    <string name="route_other">Other groups</string>
+    <string name="route_purpose_missing">No matching manual group in this profile.</string>
+    <string name="route_no_other">No other groups.</string>
+    <string name="route_group_view_only">%1$s (automatic, view only)</string>
+    <string name="route_mode_rule_label">Rule</string>
+    <string name="route_mode_global_label">Global</string>
+    <string name="route_mode_other_label">Other</string>
+    <string name="route_follow_profile">Follow profile</string>
+    <string name="route_script">Script</string>
+    <string name="route_mode_rule_note">Recommended · Rules decide which route each service uses.</string>
+    <string name="route_mode_global_note">One global route for proxied traffic. Purpose-based routing is off.</string>
+    <string name="route_mode_direct_note">Traffic goes directly. No proxy route is used.</string>
+    <string name="route_mode_script_note">The active profile uses script mode.</string>
+    <string name="route_global_unavailable">The global selector is unavailable. No substitute group was selected.</string>
+    <string name="route_direct_empty_here">To select a route, choose Rule or Global above.</string>
+    <string name="route_columns_title">Node columns</string>
+    <string name="route_columns_hint">Showing %1$d columns. Tap for %2$d; spread for three or pinch for two.</string>
+    <string name="route_columns_compact">Showing two columns to fit the screen and font size. Tap to keep two.</string>
+    <string name="route_mode_readback">Active: %1$s · Session setting: %2$s</string>
+    <string name="route_social">Social services</string>
+    <string name="route_domestic">Domestic services</string>
+</resources>

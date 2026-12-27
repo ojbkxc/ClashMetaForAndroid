@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_connection_heading">接続</string>
+    <string name="home_first_subscription">最初の接続を設定</string>
+    <string name="home_first_subscription_hint">ログインして接続先を取得するか、下のボタンからサブスクリプションリンクをインポートしてください。</string>
+    <string name="home_local_ready">接続の準備ができました</string>
+    <string name="home_service_on">プロキシサービスが動作中</string>
+    <string name="home_open_subscriptions_hint">保存済みのサブスクリプションを選択できます。</string>
+    <string name="home_no_active_subscription">サブスクリプション未選択</string>
+    <string name="home_mode_switch_heading">モード・ノードの切り替え</string>
+    <string name="home_mode_rule_explanation">ルールモード（推奨） · サブスクリプションのルールでプロキシ、直接接続、ブロックを選択します。</string>
+    <string name="home_mode_global_explanation">グローバルモード · このサービスが扱う通信を選択したプロキシに送ります。</string>
+    <string name="home_mode_direct_explanation">ダイレクトモード · プロキシを経由せず通信します。</string>
+    <string name="home_mode_script_explanation">スクリプトモード · 設定されたスクリプトに従って通信を処理します。</string>
+    <string name="home_mode_unavailable">現在のモードを取得できません。タップしてモードとノードを確認。</string>
+</resources>

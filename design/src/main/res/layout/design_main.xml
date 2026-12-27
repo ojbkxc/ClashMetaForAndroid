@@ -9,7 +9,7 @@
             name="clashRunning"
             type="boolean" />
         <variable
-            name="isLoggedIn"
+            name="showAccountEntry"
             type="boolean" />
         <variable
             name="hasFlowInfo"
@@ -20,6 +20,8 @@
         <variable
             name="syncingSubscription"
             type="boolean" />
+
+        <variable name="showQuickSync" type="boolean" />
 
         <import type="android.view.View" />
         <import type="com.github.kr328.clash.design.MainDesign.Request" />
@@ -57,8 +59,21 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
+                    <!-- First launch: the hero owns sign-in. Keep settings available throughout. -->
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:accessibilityHeading="true"
+                        android:text="@string/home_connection_heading"
+                        android:textColor="?attr/colorOnSurface"
+                        android:textSize="22sp"
+                        android:textStyle="bold"
+                        android:visibility="@{showAccountEntry ? View.GONE : View.VISIBLE}" />
+
                     <LinearLayout
                         android:id="@+id/account_pill"
+                        android:visibility="@{showAccountEntry ? View.VISIBLE : View.GONE}"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
@@ -136,10 +151,6 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/main_card_margin_vertical"
                     android:layout_marginBottom="@dimen/main_card_margin_vertical"
-                    android:clickable="false"
-                    android:focusable="false"
-                    android:foreground="?attr/selectableItemBackground"
-                    android:onClick="@{() -> self.onHeroClicked()}"
                     app:cardBackgroundColor="?attr/colorCardBackground"
                     app:cardCornerRadius="@dimen/large_action_card_radius"
                     app:cardElevation="0dp"
@@ -188,20 +199,23 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="4dp"
-                                    android:ellipsize="end"
-                                    android:maxLines="3"
                                     android:textColor="?attr/colorTextSecondary"
                                     android:textSize="13sp" />
                             </LinearLayout>
 
                         </LinearLayout>
 
-                        <TextView
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/status_action_pill"
+                            android:onClick="@{() -> self.onHeroClicked()}"
+                            android:textAllCaps="false"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            app:backgroundTint="?attr/colorPrimaryButtonBg"
+                            app:cornerRadius="24dp"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
-                            android:background="@drawable/bg_home_action_pill"
                             android:gravity="center"
                             android:minHeight="48dp"
                             android:paddingStart="14dp"
@@ -298,7 +312,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="@string/home_select_node"
+                                android:text="@string/home_mode_switch_heading"
                                 android:textColor="?attr/colorOnSurface"
                                 android:textSize="16sp"
                                 android:textStyle="bold" />
@@ -308,9 +322,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="3dp"
-                                android:ellipsize="end"
-                                android:maxLines="2"
-                                android:text="@string/home_choose_route_hint"
+                                android:text="@string/home_mode_unavailable"
                                 android:textColor="?attr/colorTextSecondary"
                                 android:textSize="13sp" />
                         </LinearLayout>
@@ -327,14 +339,11 @@
                 <!-- Subscription & Data Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/card_profile"
+                    android:visibility="@{homeLoaded ? View.VISIBLE : View.GONE}"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/main_card_margin_vertical"
                     android:layout_marginBottom="@dimen/main_card_margin_vertical"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:foreground="?attr/selectableItemBackground"
-                    android:onClick="@{() -> self.request(Request.OpenProfiles)}"
                     app:cardBackgroundColor="?attr/colorCardBackground"
                     app:cardCornerRadius="@dimen/large_action_card_radius"
                     app:cardElevation="0dp"
@@ -353,6 +362,11 @@
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:minHeight="48dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:background="?attr/selectableItemBackground"
+                            android:onClick="@{() -> self.request(Request.OpenProfiles)}"
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
@@ -384,7 +398,7 @@
                                     android:layout_marginTop="3dp"
                                     android:ellipsize="end"
                                     android:maxLines="2"
-                                    android:text="@string/home_no_subscription"
+                                    android:text="@string/home_no_active_subscription"
                                     android:textColor="?attr/colorOnSurface"
                                     android:textSize="14sp" />
 
@@ -395,7 +409,7 @@
                                     android:layout_marginTop="3dp"
                                     android:ellipsize="end"
                                     android:maxLines="2"
-                                    android:text="@string/home_no_subscription_hint"
+                                    android:text="@string/home_open_subscriptions_hint"
                                     android:textColor="?attr/colorTextSecondary"
                                     android:textSize="13sp" />
                             </LinearLayout>
@@ -406,7 +420,7 @@
                                 android:layout_marginStart="8dp"
                                 android:alpha="0.5"
                                 android:importantForAccessibility="no"
-                                    android:src="@drawable/ic_home_chevron" />
+                                android:src="@drawable/ic_home_chevron" />
                         </LinearLayout>
 
                         <!-- Labeled actions, independent of the subscription card's open action. -->
@@ -414,20 +428,17 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
-                            android:baselineAligned="false"
-                            android:orientation="horizontal"
-                            android:visibility="@{homeLoaded ? View.VISIBLE : View.GONE}">
+                            android:orientation="vertical">
 
-                            <TextView
+                            <com.google.android.material.button.MaterialButton
+                                style="@style/Widget.MaterialComponents.Button.TextButton"
+                                android:textAllCaps="false"
                                 android:id="@+id/btn_import_subscription"
-                                android:layout_width="0dp"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_pill_subtle"
                                 android:clickable="true"
                                 android:focusable="true"
-                                android:foreground="?attr/selectableItemBackground"
-                                android:gravity="center"
+                                android:gravity="start|center_vertical"
                                 android:minHeight="48dp"
                                 android:onClick="@{() -> self.request(Request.AddSubscription)}"
                                 android:paddingStart="8dp"
@@ -439,19 +450,17 @@
                                 android:textSize="14sp"
                                 android:textStyle="bold" />
 
-                            <TextView
+                            <com.google.android.material.button.MaterialButton
+                                style="@style/Widget.MaterialComponents.Button.TextButton"
+                                android:textAllCaps="false"
                                 android:id="@+id/btn_quick_sync"
-                                android:layout_width="0dp"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="8dp"
-                                android:layout_weight="1"
                                 android:alpha="@{syncingSubscription ? 0.45f : 1f}"
-                                android:background="@drawable/bg_pill_subtle"
                                 android:clickable="true"
                                 android:enabled="@{!syncingSubscription}"
                                 android:focusable="true"
-                                android:foreground="?attr/selectableItemBackground"
-                                android:gravity="center"
+                                android:gravity="start|center_vertical"
                                 android:minHeight="48dp"
                                 android:onClick="@{() -> self.request(Request.SyncSubscription)}"
                                 android:paddingStart="8dp"
@@ -462,7 +471,7 @@
                                 android:textColor="?attr/colorOnSurface"
                                 android:textSize="14sp"
                                 android:textStyle="bold"
-                                android:visibility="@{isLoggedIn ? View.VISIBLE : View.GONE}" />
+                                android:visibility="@{showQuickSync ? View.VISIBLE : View.GONE}" />
                         </LinearLayout>
 
                         <LinearLayout

@@ -1,7 +1,6 @@
 package com.github.kr328.clash.design
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -12,15 +11,19 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.viewpager2.widget.ViewPager2
 import com.github.kr328.clash.core.model.Proxy
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.adapter.ProxyAdapter
 import com.github.kr328.clash.design.adapter.ProxyPageAdapter
 import com.github.kr328.clash.design.component.ProxyMenu
+import com.github.kr328.clash.design.component.showRoutePurposePicker
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.databinding.DesignProxyBinding
 import com.github.kr328.clash.design.model.ProxyState
+import com.github.kr328.clash.design.model.RouteScope
+import com.github.kr328.clash.design.model.RouteGrid
 import com.github.kr328.clash.design.model.RouteListHint
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.design.util.applyFrom
@@ -33,7 +36,8 @@ import kotlinx.coroutines.withContext
 
 class ProxyDesign(
     context: Context,
-    overrideMode: TunnelState.Mode?,
+    private var overrideMode: TunnelState.Mode?,
+    private var effectiveMode: TunnelState.Mode,
     private val groupNames: List<String>,
     private val uiStore: UiStore,
 ) : Design<ProxyDesign.Request>(context) {
@@ -41,6 +45,7 @@ class ProxyDesign(
         object ReloadAll : Request()
         object RefreshNetwork : Request()
         object Filter : Request()
+        object ChoosePurpose : Request()
         object ReLaunch : Request()
 
         data class PatchMode(val mode: TunnelState.Mode?) : Request()
@@ -55,7 +60,7 @@ class ProxyDesign(
     private val binding = DesignProxyBinding
         .inflate(context.layoutInflater, context.root, false)
 
-    private var config = ProxyViewConfig(context, uiStore.proxyLine)
+    private val config = ProxyViewConfig(context, RouteGrid.preferred(uiStore.proxyLine))
     @Volatile private var searchQuery: String = ""
     private val refreshSearch = Runnable { requests.trySend(Request.Filter) }
     private val regionChipViews = mutableListOf<Pair<String, TextView>>()
@@ -63,15 +68,16 @@ class ProxyDesign(
     private val menu: ProxyMenu by lazy {
         ProxyMenu(
             context = context,
-            mode = overrideMode,
             uiStore = uiStore,
             requests = requests,
-            updateConfig = {
-                config.proxyLine = uiStore.proxyLine
-                if (groupNames.isNotEmpty()) adapter.refreshColumns()
+            changeColumns = ::changeColumns,
+            actualColumns = {
+                val res = context.resources
+                RouteGrid.columns(config.proxyLine, binding.pagesView.width / res.displayMetrics.density - 16f,
+                    res.configuration.fontScale)
             },
             testNodes = { requestDirectTest() },
-            canTest = { groupNames.isNotEmpty() && adapter.states.none { it.urlTesting } },
+            canTest = { scope.allows(groupNames.getOrNull(visibleGroup)) && adapter.states.none { it.urlTesting } },
             checkRouteHealth = { startManualTest(Request.ManualTest.RouteHealth(visibleGroup)) },
             onRegionFilterChanged = {
                 updateRegionChipStyles()
@@ -86,11 +92,19 @@ class ProxyDesign(
             ?: throw IllegalStateException("ViewPager2 adapter not initialized")
 
     val visibleGroup: Int get() = binding.pagesView.currentItem
+    private val scope: RouteScope get() = when (effectiveMode) {
+        TunnelState.Mode.Rule -> RouteScope.Rule
+        TunnelState.Mode.Global -> RouteScope.Global
+        TunnelState.Mode.Direct -> RouteScope.Direct
+        TunnelState.Mode.Script -> RouteScope.Script
+    }
     private val coverage = arrayOfNulls<NodeTestCoverage>(groupNames.size)
 
     private fun renderCoverage() {
         val stats = coverage.getOrNull(visibleGroup)
-        binding.nodeTestCoverage.visibility = if (stats == null || stats.total == 0) View.GONE else View.VISIBLE
+        // A search otherwise leaves little list space above a large on-screen keyboard.
+        binding.nodeTestCoverage.visibility = if (!scope.allows(groupNames.getOrNull(visibleGroup)) || stats == null || stats.total == 0 ||
+            binding.searchBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         if (stats != null) binding.nodeTestCoverage.text = context.getString(
             R.string.node_test_coverage, stats.measured, stats.pending, stats.failed, stats.unsupported
         )
@@ -98,9 +112,6 @@ class ProxyDesign(
 
     private val retryingLoads = BooleanArray(groupNames.size)
     private val failedLoads = BooleanArray(groupNames.size)
-    private var horizontalScrolling = false
-    private val verticalBottomScrolled: Boolean
-        get() = adapter.states.getOrNull(binding.pagesView.currentItem)?.bottom ?: false
     private var urlTesting: Boolean
         get() = adapter.states.getOrNull(binding.pagesView.currentItem)?.urlTesting ?: false
         set(value) {
@@ -145,7 +156,7 @@ class ProxyDesign(
 
     fun finishUrlTest(position: Int) {
         adapter.states.getOrNull(position)?.urlTesting = false
-        if (position == binding.pagesView.currentItem) updateUrlTestButtonStatus()
+        updateUrlTestButtonStatus()
     }
 
     suspend fun filterRoutes() {
@@ -167,6 +178,7 @@ class ProxyDesign(
     suspend fun requestRedrawVisible() {
         withContext(Dispatchers.Main) {
             adapter.requestRedrawVisible()
+            renderCurrentRoute()
         }
     }
 
@@ -182,6 +194,22 @@ class ProxyDesign(
 
         binding.menuView.setOnClickListener {
             menu.show()
+        }
+
+        binding.routeModeRule.setOnClickListener { requestMode(TunnelState.Mode.Rule) }
+        binding.routeModeGlobal.setOnClickListener { requestMode(TunnelState.Mode.Global) }
+        binding.routeModeOther.setOnClickListener {
+            // Script is recognized on readback, not offered as a new unsupported override.
+            val modes = listOf(null, TunnelState.Mode.Direct)
+            val labels = arrayOf(context.getString(R.string.route_follow_profile), context.getString(R.string.direct_mode))
+            AlertDialog.Builder(context).setTitle(R.string.mode)
+                .setSingleChoiceItems(labels, modes.indexOf(overrideMode)) { dialog, index ->
+                    dialog.dismiss()
+                    requestMode(modes[index])
+                }.setNegativeButton(android.R.string.cancel, null).show()
+        }
+        binding.chooseRoutePurpose.setOnClickListener {
+            if (effectiveMode == TunnelState.Mode.Rule) requests.trySend(Request.ChoosePurpose)
         }
 
         binding.searchView.setOnClickListener {
@@ -220,7 +248,7 @@ class ProxyDesign(
 
         binding.filterResetButton.setOnClickListener {
             if (groupNames.isEmpty()) {
-                if (overrideMode != TunnelState.Mode.Direct && uiStore.proxyExcludeNotSelectable) {
+                if (effectiveMode != TunnelState.Mode.Direct && uiStore.proxyExcludeNotSelectable) {
                     uiStore.proxyExcludeNotSelectable = false
                     requests.trySend(Request.ReLaunch)
                 }
@@ -243,48 +271,39 @@ class ProxyDesign(
 
         if (groupNames.isEmpty()) {
             when {
-                overrideMode == TunnelState.Mode.Direct -> showListHint(R.string.route_direct_mode_empty)
+                effectiveMode == TunnelState.Mode.Direct -> showListHint(R.string.route_direct_empty_here)
                 uiStore.proxyExcludeNotSelectable ->
                     showListHint(R.string.route_groups_hidden, R.string.route_show_all_groups)
                 else -> showListHint(R.string.route_no_groups)
             }
+            binding.chooseRoutePurpose.visibility = View.GONE
             binding.searchView.visibility = View.GONE
             binding.urlTestView.visibility = View.GONE
             binding.tabLayoutView.visibility = View.GONE
             binding.regionFilterScroll.visibility = View.GONE
             binding.elevationView.visibility = View.GONE
             binding.pagesView.visibility = View.GONE
-            binding.locateFloatView.visibility = View.GONE
         } else {
-            binding.locateFloatView.supportImageTintList = ColorStateList.valueOf(
-                context.resolveThemedColor(R.attr.colorPrimaryButtonText)
-            )
-
-            val initialPosition = groupNames.indexOf(uiStore.proxyLastGroup)
+            val initialPosition = scope.initialPage(groupNames, uiStore.proxyLastGroup)
             binding.pagesView.apply {
                 adapter = ProxyPageAdapter(
                     surface,
                     config,
+                    ::changeColumns,
                     List(groupNames.size) { index ->
                         ProxyAdapter(config,
-                            clicked = { name -> requests.trySend(Request.Select(index, name)) },
+                            clicked = { name ->
+                                if (this@ProxyDesign.adapter.canSelectAt(index) && scope.allows(groupNames[index]))
+                                    requests.trySend(Request.Select(index, name))
+                            },
                             retest = { id -> if (index == visibleGroup) startManualTest(Request.ManualTest.Direct(index, id)) },
                         )
                     }
-                ) {
-                    if (it == currentItem) {
-                        updateUrlTestButtonStatus()
-                    }
-                }
+                )
 
                 registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
-                    override fun onPageScrollStateChanged(state: Int) {
-                        horizontalScrolling = state != ViewPager2.SCROLL_STATE_IDLE
-                        updateUrlTestButtonStatus()
-                    }
-
                     override fun onPageSelected(position: Int) {
-                        uiStore.proxyLastGroup = groupNames[position]
+                        if (effectiveMode != TunnelState.Mode.Global) uiStore.proxyLastGroup = groupNames[position]
                         renderCoverage()
                         requests.trySend(Request.Reload(position))
                         updateListHint(position)
@@ -299,11 +318,20 @@ class ProxyDesign(
             }.attach()
 
             binding.pagesView.post {
-                if (initialPosition > 0) {
+                if (initialPosition > 0 && initialPosition in groupNames.indices) {
                     binding.pagesView.setCurrentItem(initialPosition, false)
                 }
             }
         }
+        renderMode()
+    }
+
+    private fun changeColumns(columns: Int) {
+        val next = RouteGrid.preferred(columns)
+        if (next == config.proxyLine) return
+        config.proxyLine = next
+        uiStore.proxyLine = next
+        if (groupNames.isNotEmpty()) adapter.refreshColumns()
     }
 
     private fun buildRegionChips() {
@@ -347,6 +375,7 @@ class ProxyDesign(
     }
 
     private fun updateRegionChipStyles() {
+        updateRegionVisibility()
         val activePattern = uiStore.proxyRegionFilter
         for ((pattern, chip) in regionChipViews) {
             val selected = pattern == activePattern
@@ -360,11 +389,36 @@ class ProxyDesign(
         }
     }
 
+    private fun updateRegionVisibility() {
+        val show = groupNames.isNotEmpty() && (binding.searchBar.visibility == View.VISIBLE ||
+            uiStore.proxyRegionFilter.isNotEmpty())
+        binding.regionFilterScroll.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    // Read only the group's confirmed selection, never a search match or a guessed first row.
+    private fun renderCurrentRoute() {
+        if (!scope.allows(groupNames.getOrNull(visibleGroup))) {
+            binding.currentRoute.visibility = View.GONE
+            return
+        }
+        val name = adapter.selectedNameAt(visibleGroup)
+        binding.currentRoute.visibility = if (name == null || binding.searchBar.visibility == View.VISIBLE)
+            View.GONE else View.VISIBLE
+        if (name != null) {
+            binding.currentRoute.text = context.getString(R.string.route_active_label, name)
+            binding.currentRoute.contentDescription = context.getString(R.string.route_active_locate, name)
+        }
+    }
+
     private fun toggleSearchBar() {
         if (binding.searchBar.visibility == View.VISIBLE) {
             hideSearchBar()
         } else {
             binding.searchBar.visibility = View.VISIBLE
+            binding.routeModeSummary.visibility = View.GONE
+            updateRegionVisibility()
+            renderCoverage()
+            renderCurrentRoute()
             binding.searchInput.requestFocus()
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.showSoftInput(binding.searchInput, InputMethodManager.SHOW_IMPLICIT)
@@ -374,6 +428,10 @@ class ProxyDesign(
     private fun hideSearchBar() {
         if (binding.searchInput.text.isNotEmpty()) binding.searchInput.setText("")
         binding.searchBar.visibility = View.GONE
+        binding.routeModeSummary.visibility = View.VISIBLE
+        updateRegionVisibility()
+        renderCoverage()
+        renderCurrentRoute()
         binding.searchInput.clearFocus()
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.hideSoftInputFromWindow(binding.searchInput.windowToken, 0)
@@ -394,6 +452,8 @@ class ProxyDesign(
     )
 
     private fun updateListHint(position: Int) {
+        renderCurrentRoute()
+        if (!scope.allows(groupNames.getOrNull(position))) return
         when (hintFor(position)) {
             RouteListHint.Loading -> showListHint(R.string.loading)
             RouteListHint.Failed -> showListHint(R.string.route_load_failed, R.string.retry)
@@ -412,12 +472,86 @@ class ProxyDesign(
         if (action != null) binding.filterResetButton.setText(action)
     }
 
-    fun modeApplied(mode: TunnelState.Mode?) = menu.setConfirmedMode(mode)
+    fun showPurposes(selectable: Set<String>) {
+        if (effectiveMode != TunnelState.Mode.Rule) return
+        showRoutePurposePicker(context, groupNames, selectable) { index ->
+            if (effectiveMode == TunnelState.Mode.Rule) binding.pagesView.setCurrentItem(index, false)
+        }
+    }
+
+    private fun requestMode(mode: TunnelState.Mode?) {
+        if (mode == overrideMode || (overrideMode == null && mode == effectiveMode)) return
+        requests.trySend(Request.PatchMode(mode))
+    }
+
+    fun modeApplied(confirmedOverride: TunnelState.Mode?, confirmedEffective: TunnelState.Mode) {
+        val changed = effectiveMode != confirmedEffective
+        overrideMode = confirmedOverride
+        effectiveMode = confirmedEffective
+        renderMode()
+        if (changed && effectiveMode == TunnelState.Mode.Global) {
+            val global = groupNames.indexOf("GLOBAL")
+            if (global >= 0) binding.pagesView.setCurrentItem(global, false)
+        }
+    }
+
+    private fun renderMode() {
+        val rule = effectiveMode == TunnelState.Mode.Rule
+        val global = effectiveMode == TunnelState.Mode.Global
+        fun style(button: android.widget.Button, selected: Boolean) {
+            button.isSelected = selected
+            androidx.core.view.ViewCompat.setBackgroundTintList(button, null)
+            button.setBackgroundResource(if (selected) R.drawable.bg_chip_selected else android.R.color.transparent)
+            button.setTextColor(if (selected) chipSelectedTextColor else chipUnselectedTextColor)
+        }
+        style(binding.routeModeRule, rule)
+        style(binding.routeModeGlobal, global)
+        style(binding.routeModeOther, !rule && !global)
+        binding.routeModeOther.setText(when (effectiveMode) {
+            TunnelState.Mode.Direct -> R.string.direct_mode
+            TunnelState.Mode.Script -> R.string.route_script
+            else -> R.string.route_mode_other_label
+        })
+        val note = context.getString(when (effectiveMode) {
+            TunnelState.Mode.Rule -> R.string.route_mode_rule_note
+            TunnelState.Mode.Global -> if ("GLOBAL" in groupNames) R.string.route_mode_global_note
+                else R.string.route_global_unavailable
+            TunnelState.Mode.Direct -> R.string.route_mode_direct_note
+            TunnelState.Mode.Script -> R.string.route_mode_script_note
+        })
+        fun label(mode: TunnelState.Mode) = context.getString(when (mode) {
+            TunnelState.Mode.Global -> R.string.route_mode_global_label
+            TunnelState.Mode.Rule -> R.string.route_mode_rule_label
+            TunnelState.Mode.Direct -> R.string.direct_mode
+            TunnelState.Mode.Script -> R.string.route_script
+        })
+        val preferred = overrideMode
+        binding.routeModeSummary.text = if (preferred != null && preferred != effectiveMode)
+            context.getString(R.string.route_mode_readback, label(effectiveMode), label(preferred)) else note
+        binding.chooseRoutePurpose.visibility = if (rule && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
+        // GLOBAL is returned explicitly by the core. Never silently edit a lookalike/fallback group.
+        binding.tabLayoutView.visibility = if (!global && effectiveMode != TunnelState.Mode.Direct && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
+        binding.pagesView.isUserInputEnabled = !global
+        val canBrowse = scope.initialPage(groupNames, uiStore.proxyLastGroup) >= 0
+        binding.pagesView.visibility = if (canBrowse) View.VISIBLE else View.GONE
+        binding.searchView.visibility = if (canBrowse) View.VISIBLE else View.GONE
+        binding.urlTestLayout.visibility = if (canBrowse) View.VISIBLE else View.GONE
+        if (!canBrowse) {
+            binding.nodeTestCoverage.visibility = View.GONE
+            binding.currentRoute.visibility = View.GONE
+            binding.regionFilterScroll.visibility = View.GONE
+        }
+        if (effectiveMode == TunnelState.Mode.Direct) showListHint(R.string.route_direct_empty_here)
+        else if (global && !canBrowse) showListHint(R.string.route_global_unavailable)
+        else if (groupNames.isEmpty() && uiStore.proxyExcludeNotSelectable)
+            showListHint(R.string.route_groups_hidden, R.string.route_show_all_groups)
+        else if (groupNames.isEmpty()) showListHint(R.string.route_no_groups)
+    }
 
     fun requestDirectTest() = startManualTest(Request.ManualTest.Direct(visibleGroup, null))
 
     private fun startManualTest(test: Request.ManualTest) {
-        if (groupNames.isEmpty() || adapter.states.any { it.urlTesting }) return
+        if (!scope.allows(groupNames.getOrNull(visibleGroup)) || adapter.states.any { it.urlTesting }) return
         urlTesting = true
         requests.trySend(test)
         updateUrlTestButtonStatus()
@@ -434,16 +568,12 @@ class ProxyDesign(
     }
 
     private fun updateUrlTestButtonStatus() {
-        if (verticalBottomScrolled || horizontalScrolling || urlTesting || adapter.itemCountAt(binding.pagesView.currentItem) <= 0) {
-            binding.locateFloatView.hide()
-        } else {
-            binding.locateFloatView.show()
-        }
-
         if (urlTesting) {
             binding.urlTestView.visibility = View.GONE
             binding.urlTestProgressView.visibility = View.VISIBLE
         } else {
+            binding.urlTestView.isEnabled = adapter.sourceCountAt(visibleGroup) > 0 && adapter.states.none { it.urlTesting }
+            binding.urlTestView.alpha = if (binding.urlTestView.isEnabled) 1f else 0.38f
             binding.urlTestView.visibility = View.VISIBLE
             binding.urlTestProgressView.visibility = View.GONE
         }

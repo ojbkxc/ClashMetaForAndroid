@@ -42,6 +42,8 @@ class FilesDesign(context: Context) : Design<FilesDesign.Request>(context) {
         withContext(Dispatchers.Main) {
             adapter.swapDataSet(adapter::files, files)
             binding.currentInBaseDir = currentInBaseDir
+            binding.emptyMessage.setText(if (currentInBaseDir) R.string.ph_empty_root else R.string.ph_empty_files)
+            binding.emptyMessage.visibility = if (files.isEmpty()) View.VISIBLE else View.GONE
         }
     }
 
@@ -97,9 +99,12 @@ class FilesDesign(context: Context) : Design<FilesDesign.Request>(context) {
     }
 
     fun requestDelete(dialog: Dialog, file: File) {
-        requests.trySend(Request.DeleteFile(file))
-
         dialog.dismiss()
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+            .setMessage(context.getString(R.string.ph_file_delete, file.name))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ -> requests.trySend(Request.DeleteFile(file)) }
+            .show()
     }
 
     fun requestNew() {

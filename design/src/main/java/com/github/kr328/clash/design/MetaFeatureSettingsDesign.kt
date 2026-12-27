@@ -62,8 +62,8 @@ class MetaFeatureSettingsDesign(
             R.string.disabled
         )
 
-        val screen = preferenceScreen(context) {
-            category(R.string.settings)
+        val screen = groupedSettingsPage(context, R.string.nested_meta_intro) {
+            section(R.string.nested_engine)
 
             selectableList(
                 value = configuration::unifiedDelay,
@@ -105,7 +105,7 @@ class MetaFeatureSettingsDesign(
 
             }
 
-            category(R.string.sniffer_setting)
+            section(R.string.sniffer_setting)
 
             val snifferDependencies: MutableList<Preference> = mutableListOf()
 
@@ -275,7 +275,7 @@ class MetaFeatureSettingsDesign(
             )
             */
 
-            category(R.string.geox_files)
+            section(R.string.geox_files)
 
             clickable (
                 title = R.string.import_geoip_file,

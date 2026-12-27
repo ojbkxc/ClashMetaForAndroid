@@ -1,5 +1,6 @@
 package com.github.kr328.clash.design
 
+import com.github.kr328.clash.common.util.isHttpsSubscriptionLink
 import android.content.Context
 import android.view.View
 import com.github.kr328.clash.core.model.FetchStatus
@@ -86,6 +87,10 @@ class PropertiesDesign(context: Context) : Design<PropertiesDesign.Request>(cont
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
     }
 
+    fun toggleAdvanced() {
+        binding.advanced = !binding.advanced
+    }
+
     fun inputName() {
         launch {
             val name = context.requestModelTextInput(
@@ -111,12 +116,12 @@ class PropertiesDesign(context: Context) : Design<PropertiesDesign.Request>(cont
                 initial = profile.source,
                 title = context.getText(R.string.url),
                 hint = context.getText(R.string.profile_url),
-                error = context.getText(R.string.accept_http_content),
-                validator = ValidatorHttpUrl
+                error = context.getText(R.string.profile_ui_invalid_link),
+                validator = ::isHttpsSubscriptionLink
             )
 
             if (url != profile.source) {
-                profile = profile.copy(source = url)
+                profile = profile.copy(source = url.trim())
             }
         }
     }

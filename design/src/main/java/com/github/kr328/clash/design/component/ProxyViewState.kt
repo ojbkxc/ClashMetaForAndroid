@@ -11,7 +11,8 @@ class ProxyViewState(
     val config: ProxyViewConfig,
     val proxy: Proxy,
     private val parent: ProxyState,
-    private val link: ProxyState?
+    private val link: ProxyState?,
+    val selectable: Boolean,
 ) {
     var title: String = ""
     var subtitle: String = ""
