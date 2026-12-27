@@ -129,12 +129,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             binding.accountLabel.text = label
             binding.accountLabel.contentDescription = label.ifBlank { context.getString(R.string.home_header_account) }
             binding.balancePill.apply {
-                val amount = com.github.kr328.clash.design.model.HomeWalletBalance.amountText(balanceFen)
-                visibility = if (loggedIn) View.VISIBLE else View.GONE
-                text = if (loggedIn) amount ?: "—" else ""
-                contentDescription = if (!loggedIn) null
-                    else if (amount != null) context.getString(R.string.home_wallet_verified_description, amount)
-                    else context.getString(R.string.home_wallet_unknown_description)
+                val amount = com.github.kr328.clash.design.model.HomeWalletBalance.visibleBadgeText(loggedIn, balanceFen)
+                visibility = if (amount != null) View.VISIBLE else View.GONE
+                text = amount.orEmpty()
+                contentDescription = amount?.let { context.getString(R.string.home_wallet_verified_description, it) }
             }
         }
     }

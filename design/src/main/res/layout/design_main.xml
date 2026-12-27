@@ -135,7 +135,7 @@
                     android:layout_height="48dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/settings"
-                    android:src="@drawable/ic_home_settings_line"
+                    android:src="@drawable/ic_baseline_settings"
                     android:scaleType="center"
                     android:onClick="@{() -> self.request(Request.OpenSettings)}" />
             </LinearLayout>

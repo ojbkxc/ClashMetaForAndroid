@@ -6,6 +6,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HomeWalletBalanceTest {
+    @Test fun homeBadgeOnlyShowsVerifiedPositiveAmountForSignedInAccount() {
+        assertNull(HomeWalletBalance.visibleBadgeText(false, 100))
+        assertNull(HomeWalletBalance.visibleBadgeText(true, null))
+        assertNull(HomeWalletBalance.visibleBadgeText(true, -1))
+        assertNull(HomeWalletBalance.visibleBadgeText(true, 0))
+        assertEquals("¥0.01", HomeWalletBalance.visibleBadgeText(true, 1))
+    }
+
     @Test fun verifiedZeroAndUnknownAreNotTheSame() {
         assertNull(HomeWalletBalance.amountText(null))
         assertNull(HomeWalletBalance.amountText(-1))
