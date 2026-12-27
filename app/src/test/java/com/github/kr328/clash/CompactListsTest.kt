@@ -46,9 +46,19 @@ class CompactListsTest {
         assertEquals("ImageButton", plus.tagName)
         assertEquals("ImageButton", sync.tagName)
         assertEquals(plus.parentNode, sync.parentNode)
+        assertEquals("48dp", plus.getAttributeNS(android, "layout_width"))
+        assertEquals("48dp", sync.getAttributeNS(android, "layout_width"))
+        assertEquals("1", byId("home_node_title").getAttributeNS(android, "maxLines"))
+        assertEquals("14sp", byId("home_node_title").getAttributeNS(android, "textSize"))
+        assertEquals("12sp", byId("profile_flow_info").getAttributeNS(android, "textSize"))
+        assertEquals("48dp", byId("status_title").getAttributeNS(android, "minHeight"))
+        assertFalse((0 until nodes.length).map { nodes.item(it) as Element }
+            .any { it.getAttributeNS(android, "id") == "@+id/proxy_subtitle" })
         assertEquals("gone", (byId("home_mode_rule").parentNode as Element).getAttributeNS(android, "visibility"))
         val source = repo.resolve("design/src/main/java/com/github/kr328/clash/design/MainDesign.kt").readText()
         assertTrue(source.contains("heroMode == lastHeroMode"))
+        assertTrue(source.contains("binding.statusTitle.setOnClickListener { onStatusModeClicked() }"))
+        assertTrue(source.contains("binding.statusTitle.isClickable = next != null"))
         assertTrue(source.contains("effectiveMode.takeIf { state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun }"))
     }
 

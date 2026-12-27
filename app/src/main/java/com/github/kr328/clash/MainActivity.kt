@@ -512,14 +512,16 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         val used = SubscriptionPolicy.usedBytes(active?.upload ?: 0, active?.download ?: 0)
         val total = active?.total ?: 0
-        val flowInfo = if (total > 0L) getString(DesignR.string.home_allowance_left,
-            formatBytes((total - used).coerceAtLeast(0L)), formatBytes(total)) else null
+        val flowInfo = if (total > 0L) getString(DesignR.string.home_usage_compact,
+            formatBytes(used), formatBytes(total)) else null
+        val flowDescription = if (total > 0L) getString(DesignR.string.home_usage_description,
+            formatBytes(used), formatBytes(total)) else null
         val flowProgress = SubscriptionPolicy.progress(used, total)
-        val flowPercentText = when {
-            flowInfo == null -> null
-            used > 0L && flowProgress < 10 -> getString(DesignR.string.home_used_under_one)
-            else -> getString(DesignR.string.home_used_percent, flowProgress / 10)
-        }
+        val underOne = used > 0L && flowProgress < 10
+        val flowPercentText = if (flowInfo == null) null else if (underOne)
+            getString(DesignR.string.home_percent_under_one) else getString(DesignR.string.home_percent_compact, flowProgress / 10)
+        val flowPercentDescription = if (flowInfo == null) null else if (underOne)
+            getString(DesignR.string.home_used_under_one) else getString(DesignR.string.home_used_percent, flowProgress / 10)
 
         val expireMs = if (belongsToAccount && account.expiredAt > 0L) account.expiredAt else active?.expire ?: 0L
         val daysLeft = kotlin.math.ceil((expireMs - nowMs).toDouble() / TimeUnit.DAYS.toMillis(1)).toInt()
@@ -567,7 +569,9 @@ class MainActivity : BaseActivity<MainDesign>() {
             expiryText = expiryText,
             expiryColor = expiryColor,
             flowInfo = flowInfo,
+            flowDescription = flowDescription,
             flowPercentText = flowPercentText,
+            flowPercentDescription = flowPercentDescription,
             flowProgress = flowProgress,
         )
 
@@ -639,7 +643,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                 node.isGroup, it, node.nodeDelayKind, node.nodeTestState, node.type
             ) == RouteLatencyLabel.Numeric
         }
-        setHomeNode(mode, selection.first, node.name, delay, measuredAt + node.nodeFreshForMs.coerceIn(0L, 60_000L))
+        setHomeNode(mode, node.name, delay, measuredAt + node.nodeFreshForMs.coerceIn(0L, 60_000L))
     }
 
     private suspend fun MainDesign.fetchTraffic() {

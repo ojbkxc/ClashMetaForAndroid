@@ -19,4 +19,9 @@
     <string name="home_tap_disconnect">Tap to disconnect</string>
     <string name="home_purpose_recovery">Restore purpose routes</string>
     <string name="home_purpose_recovered">Local overrides cleared. You can reconnect manually.</string>
+    <string name="home_switch_mode_hint">Switch to %1$s</string>
+    <string name="home_usage_compact" translatable="false">%1$s / %2$s</string>
+    <string name="home_percent_under_one" translatable="false">&lt;1%</string>
+    <string name="home_percent_compact" translatable="false">%1$d%%</string>
+    <string name="home_usage_description">%1$s used of %2$s total</string>
 </resources>

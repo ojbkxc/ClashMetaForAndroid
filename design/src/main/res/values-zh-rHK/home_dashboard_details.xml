@@ -19,4 +19,6 @@
     <string name="home_tap_disconnect">點擊中斷</string>
     <string name="home_purpose_recovery">用途路線恢復</string>
     <string name="home_purpose_recovered">已恢復訂閱原規則，可手動重新連線。</string>
+    <string name="home_switch_mode_hint">切換至%1$s</string>
+    <string name="home_usage_description">已用 %1$s，共 %2$s</string>
 </resources>

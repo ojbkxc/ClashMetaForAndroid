@@ -19,4 +19,6 @@
     <string name="home_tap_disconnect">Chạm để ngắt kết nối</string>
     <string name="home_purpose_recovery">Khôi phục tuyến theo mục đích</string>
     <string name="home_purpose_recovered">Đã khôi phục quy tắc đăng ký gốc. Bạn có thể kết nối lại thủ công.</string>
+    <string name="home_switch_mode_hint">Chuyển sang %1$s</string>
+    <string name="home_usage_description">Đã dùng %1$s trong tổng %2$s</string>
 </resources>

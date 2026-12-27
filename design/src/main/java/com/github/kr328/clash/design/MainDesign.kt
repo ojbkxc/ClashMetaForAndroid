@@ -164,7 +164,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             if (!running) {
                 effectiveMode = null
                 resetHomeNode()
-                binding.proxySubtitle.setText(R.string.home_mode_unavailable)
                 modePending = false
                 updateModeButtons()
                 binding.hasTrafficReading = false
@@ -223,6 +222,13 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         binding.statusIcon.alpha = if (state.usesPowerControl && !powerEnabled) 0.65f else 1f
         binding.statusActionPill.isEnabled = actionEnabled && state.showsSetupAction
         binding.statusActionPill.alpha = if (actionEnabled) 1f else 0.55f
+        val next = nextStatusMode()
+        binding.statusTitle.isClickable = next != null
+        binding.statusTitle.isFocusable = next != null
+        ViewCompat.setStateDescription(binding.statusTitle, next?.let {
+            context.getString(R.string.home_switch_mode_hint, context.getString(
+                if (it == TunnelState.Mode.Global) R.string.route_mode_global_label else R.string.route_mode_rule_label))
+        })
         val presentation = Triple(state, proxyScope, connectionIssue)
         val heroMode = effectiveMode.takeIf { state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun }
         if (presentation == lastHero && heroMode == lastHeroMode) return
@@ -364,6 +370,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         if (modePending != pending) {
             modePending = pending
             updateModeButtons()
+            renderHero()
         }
     }
 
@@ -375,13 +382,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             resetHomeNode()
             effectiveMode = mode
             updateModeButtons()
-            binding.proxySubtitle.setText(when (mode) {
-                TunnelState.Mode.Rule -> R.string.home_mode_rule_explanation
-                TunnelState.Mode.Global -> R.string.home_mode_global_explanation
-                TunnelState.Mode.Direct -> R.string.home_mode_direct_explanation
-                TunnelState.Mode.Script -> R.string.home_mode_script_explanation
-                null -> R.string.home_mode_unavailable
-            })
             renderHero()
         }
     }
@@ -395,24 +395,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     suspend fun clearHomeNode() = withContext(Dispatchers.Main) {
         resetHomeNode()
-        when (effectiveMode) {
-            TunnelState.Mode.Rule -> binding.proxySubtitle.setText(R.string.home_mode_rule_explanation)
-            TunnelState.Mode.Global -> binding.proxySubtitle.setText(R.string.home_mode_global_explanation)
-            else -> Unit
-        }
     }
 
-    suspend fun setHomeNode(mode: TunnelState.Mode, group: String, name: String, ms: Int?, deadline: Long) {
+    suspend fun setHomeNode(mode: TunnelState.Mode, name: String, ms: Int?, deadline: Long) {
         withContext(Dispatchers.Main) {
             if (!binding.clashRunning || effectiveMode != mode) return@withContext
             val label = name
-            if (mode == TunnelState.Mode.Rule) {
-                val subtitle = if (group.isBlank()) context.getString(R.string.home_mode_rule_explanation)
-                    else group
-                if (!android.text.TextUtils.equals(binding.proxySubtitle.text, subtitle)) {
-                    binding.proxySubtitle.text = subtitle
-                }
-            }
             homeNode = label
             val fresh = ms != null && android.os.SystemClock.elapsedRealtime() < deadline
             nodeDeadline = if (fresh) deadline else 0L
@@ -427,7 +415,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         expiryText: String?,
         expiryColor: Int?,
         flowInfo: String?,
+        flowDescription: String?,
         flowPercentText: String?,
+        flowPercentDescription: String?,
         flowProgress: Int,
     ) {
         withContext(Dispatchers.Main) {
@@ -445,7 +435,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             binding.hasFlowInfo = showFlow
             if (showFlow) {
                 binding.profileFlowInfo.text = flowInfo
+                binding.profileFlowInfo.contentDescription = flowDescription
                 binding.profileFlowPercent.text = flowPercentText ?: ""
+                binding.profileFlowPercent.contentDescription = flowPercentDescription
                 binding.profileFlowProgressBar.progress = flowProgress.coerceIn(0, 1000)
                 val indicatorColor = when {
                     flowProgress >= 850 -> colorError
@@ -454,6 +446,20 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 }
                 binding.profileFlowProgressBar.setIndicatorColor(indicatorColor)
             }
+        }
+    }
+
+    private fun nextStatusMode(): TunnelState.Mode? = HomeModeControl.nextMode(
+        current = effectiveMode,
+        ready = loaded && running && proxyScope == HomeProxyScope.Tun && targetRunning == null && !toggleRequested,
+        pending = modePending,
+    )
+
+    private fun onStatusModeClicked() {
+        when (nextStatusMode()) {
+            TunnelState.Mode.Rule -> request(Request.ModeRule)
+            TunnelState.Mode.Global -> request(Request.ModeGlobal)
+            else -> Unit
         }
     }
 
@@ -492,12 +498,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         if (requests.trySend(request).isSuccess && modeRequest) {
             modePending = true
             updateModeButtons()
+            renderHero()
         }
     }
 
     init {
         binding.self = this
         binding.executePendingBindings()
+        binding.statusTitle.setOnClickListener { onStatusModeClicked() }
         binding.homeHeader.limitReadableWidth()
         binding.homeReadableBody.limitReadableWidth()
         renderHero()

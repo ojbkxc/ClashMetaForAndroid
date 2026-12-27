@@ -19,4 +19,6 @@
     <string name="home_tap_disconnect">Нажмите для отключения</string>
     <string name="home_purpose_recovery">Восстановить маршруты по назначению</string>
     <string name="home_purpose_recovered">Исходные правила подписки восстановлены. Подключитесь вручную.</string>
+    <string name="home_switch_mode_hint">Переключить на %1$s</string>
+    <string name="home_usage_description">Использовано %1$s из %2$s</string>
 </resources>
