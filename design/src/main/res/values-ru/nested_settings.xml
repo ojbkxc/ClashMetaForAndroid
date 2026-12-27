@@ -4,10 +4,10 @@
     <string name="nested_network_intro">Выберите, какой трафик направлять в Android VPN. Дальнейший маршрут определяют активный профиль и режим прокси.</string>
     <string name="nested_device_traffic">Трафик устройства</string>
 
-    <string name="nested_app_routing">Приложения в VPN</string>
-    <string name="nested_apps_all">Сейчас VPN доступен всем приложениям. Чтобы выбор в этом списке влиял на трафик, смените режим в настройках сети.</string>
-    <string name="nested_apps_include">Только отмеченные приложения используют VPN. Остальные работают через обычное подключение.</string>
-    <string name="nested_apps_exclude">Отмеченные приложения обходят VPN. Остальные используют VPN.</string>
+    <string name="nested_app_routing">Маршрутизация приложений</string>
+    <string name="nested_apps_all">В режиме всех приложений список не действует.</string>
+    <string name="nested_apps_include">Только выбранные приложения используют VPN.</string>
+    <string name="nested_apps_exclude">Выбранные приложения обходят VPN.</string>
     <string name="nested_override_intro">Здесь можно переопределить параметры профиля. Чтобы использовать значение из профиля, оставьте параметр без изменения.</string>
     <string name="nested_ports">Порты прослушивания и локальный доступ</string>
     <string name="nested_controller">Доступ к внешнему контроллеру</string>

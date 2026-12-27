@@ -23,15 +23,11 @@
     <string name="proxy_more_nodes">节点测速</string>
     <string name="proxy_more_list">列表显示</string>
     <string name="proxy_more_advanced">高级选项</string>
-    <string name="proxy_more_direct_note">优先直测节点，确认后使用代理测速备用。</string>
     <string name="proxy_more_health_note">通过代理访问配置的测试网站。</string>
     <string name="proxy_selection_stale">该节点已不可选，原来的选择没有改变。</string>
     <string name="route_proxy_latency_badge">代理 %1$dms</string>
     <string name="route_proxy_latency_description">经代理访问测试网站耗时 %1$d 毫秒（不是节点直连延迟）</string>
     <string name="node_coverage_http">%1$d 代理备用</string>
     <string name="route_selection_pending">正在切换至 %1$s…</string>
-    <string name="route_combined_test_title">节点测速</string>
-    <string name="route_combined_test_note">优先测试节点直连延迟；无法直测时，使用经代理访问配置测试网站的耗时。共享提供者的健康测试可能覆盖其他分组。</string>
-    <string name="route_combined_test_action">开始测速</string>
-    <string name="route_direct_test_only">仅直测</string>
+    <string name="route_combined_test_note">节点测速：直测优先，缺失时代理测速（共享组）。</string>
 </resources>

@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="home_scope_local_running">ローカルプロキシ稼働中</string>
-    <string name="home_scope_tun_running">VPN アダプター確立済み</string>
+    <string name="home_scope_tun_running">接続済み</string>
     <string name="home_scope_unknown_running">プロキシサービス稼働中</string>
 
     <string name="home_scope_tun_ready">TUN モード · Android VPN の許可が必要な場合があります。</string>
-    <string name="home_scope_local_active">以前のローカルプロキシが動作中で、TUN は確立されていません。切断してから再接続してください。</string>
+    <string name="home_scope_local_active">VPN 未確立。切断して再接続してください。</string>
     <string name="home_scope_tun_active">Android VPN アダプターは確立済みです。通信は現在のルーティングとアプリ設定に従います。</string>
-    <string name="home_scope_unknown">現在の VPN アダプター状態を確認できません。</string>
+    <string name="home_scope_unknown">VPN 状態を未確認。</string>
     <string name="home_scope_network_settings">ネットワーク設定 ›</string>
+    <string name="home_scope_ready_failed">接続に失敗しました。ネットワーク設定を確認。</string>
 </resources>

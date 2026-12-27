@@ -2,20 +2,20 @@
 <resources>
     <string name="settings_simple_appearance">外觀與語言</string>
     <string name="settings_simple_appearance_summary">主題和系統語言</string>
-    <string name="settings_simple_network_summary">TUN 虛擬網卡與按應用程式分流</string>
-    <string name="settings_simple_advanced_note">進階選項，預設無需調整。有明確需要時再修改。</string>
+    <string name="settings_simple_network_summary">VPN 與應用程式分流</string>
+    <string name="settings_simple_advanced_note">按需調整。</string>
     <string name="settings_simple_expand">進階設定</string>
     <string name="settings_simple_collapse">收起進階設定</string>
     <string name="settings_simple_app_intro">主題預設跟隨系統，也可選擇喜歡的外觀。語言由 Android 設定管理。</string>
-    <string name="settings_simple_network_intro">連線固定使用 Android VPN 虛擬網卡，需要系統授權，可隨時斷開，無需 Root。熱點裝置不會自動使用 TUN。</string>
+    <string name="settings_simple_network_intro">系統 VPN，需授權，無需 Root。</string>
     <string name="settings_simple_language">語言</string>
     <string name="settings_simple_language_app">在 Android 設定中選擇此應用程式的語言。</string>
     <string name="settings_simple_language_device">目前 Android 版本跟隨裝置語言。開啟裝置語言設定。</string>
     <string name="settings_simple_language_unavailable">無法開啟語言設定。請到 Android 設定中調整語言。</string>
 
-    <string name="settings_simple_tun_stack">TUN 協定堆疊</string>
-    <string name="settings_simple_network_locked">連線正在運行。請返回首頁中斷連線，再調整鎖定的網絡設定。</string>
+    <string name="settings_simple_tun_stack">協定堆疊</string>
+    <string name="settings_simple_network_locked">斷開後可修改鎖定設定。</string>
 
-    <string name="settings_simple_apps_restart">連線中仍可編輯清單；儲存變更後將重新啟動連線。</string>
+    <string name="settings_simple_apps_restart">修改名單後需重新連線。</string>
     <string name="settings_simple_root_busy">正在處理剛剛請求的系統操作，請等待結果。</string>
 </resources>

@@ -4,10 +4,10 @@
     <string name="nested_network_intro">Chọn lưu lượng đi vào VPN của Android. Hồ sơ đang dùng và chế độ proxy quyết định đường đi tiếp theo.</string>
     <string name="nested_device_traffic">Lưu lượng của thiết bị</string>
 
-    <string name="nested_app_routing">Ứng dụng sử dụng VPN</string>
-    <string name="nested_apps_all">Đang dùng chế độ tất cả ứng dụng. Muốn áp dụng danh sách đã chọn, hãy đổi chế độ trong cài đặt mạng.</string>
-    <string name="nested_apps_include">Chỉ ứng dụng được chọn mới dùng VPN. Các ứng dụng còn lại dùng kết nối thông thường.</string>
-    <string name="nested_apps_exclude">Ứng dụng được chọn sẽ bỏ qua VPN. Các ứng dụng còn lại dùng VPN.</string>
+    <string name="nested_app_routing">Định tuyến ứng dụng</string>
+    <string name="nested_apps_all">Danh sách không áp dụng ở chế độ tất cả ứng dụng.</string>
+    <string name="nested_apps_include">Chỉ ứng dụng đã chọn dùng VPN.</string>
+    <string name="nested_apps_exclude">Ứng dụng đã chọn bỏ qua VPN.</string>
     <string name="nested_override_intro">Các tùy chọn này ghi đè lên hồ sơ. Nếu muốn dùng giá trị của hồ sơ, hãy giữ nguyên tùy chọn tương ứng.</string>
     <string name="nested_ports">Cổng lắng nghe và truy cập cục bộ</string>
     <string name="nested_controller">Truy cập bộ điều khiển bên ngoài</string>

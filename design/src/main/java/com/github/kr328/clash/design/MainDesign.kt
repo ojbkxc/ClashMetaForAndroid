@@ -12,6 +12,7 @@ import com.github.kr328.clash.core.util.trafficUpload
 import com.github.kr328.clash.design.databinding.DesignMainBinding
 import com.github.kr328.clash.design.model.HomeConnectionState
 import com.github.kr328.clash.design.model.HomeProxyScope
+import com.github.kr328.clash.design.model.HomeHeroChrome
 import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
 import com.github.kr328.clash.design.model.LocalPurposeKind
@@ -94,7 +95,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     private var heroAction: Request? = null
     private var toggleRequested = false
-    private var lastHero: Pair<HomeConnectionState, HomeProxyScope>? = null
+    private var lastHero: Triple<HomeConnectionState, HomeProxyScope, Boolean>? = null
+    private var connectionIssue = false
     private var proxyScope = HomeProxyScope.Unknown
     private var loaded = false
     private var running = false
@@ -149,7 +151,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             this@MainDesign.proxyScope = HomeProxyScope.resolve(running, activeTun)
             this@MainDesign.loggedIn = loggedIn
             this@MainDesign.hasActiveProfile = hasActiveProfile
+            if (running || !hasActiveProfile) connectionIssue = false
             if (connectionSettled) {
+                if (targetRunning == true && !running && hasActiveProfile) connectionIssue = true
                 toggleRequested = false
                 targetRunning = null
             }
@@ -182,7 +186,15 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     suspend fun setConnectionTarget(targetRunning: Boolean?) {
         withContext(Dispatchers.Main) {
             toggleRequested = false
+            if (targetRunning != null) connectionIssue = false
             this@MainDesign.targetRunning = targetRunning
+            renderHero()
+        }
+    }
+
+    suspend fun showConnectionIssue() = withContext(Dispatchers.Main) {
+        if (!running) {
+            connectionIssue = true
             renderHero()
         }
     }
@@ -208,7 +220,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         binding.statusIcon.alpha = if (state.usesPowerControl && !powerEnabled) 0.65f else 1f
         binding.statusActionPill.isEnabled = actionEnabled && state.showsSetupAction
         binding.statusActionPill.alpha = if (actionEnabled) 1f else 0.55f
-        val presentation = state to proxyScope
+        val presentation = Triple(state, proxyScope, connectionIssue)
         if (presentation == lastHero) return
         lastHero = presentation
 
@@ -237,12 +249,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val subtitle = when (state) {
             HomeConnectionState.SignIn -> context.getString(R.string.home_first_subscription_hint)
             HomeConnectionState.GetRoutes -> context.getString(R.string.home_routes_hint)
-            HomeConnectionState.Ready -> context.getString(R.string.home_scope_tun_ready)
-            HomeConnectionState.Connected -> context.getString(when (proxyScope) {
-                HomeProxyScope.Local -> R.string.home_scope_local_active
-                HomeProxyScope.Tun -> R.string.home_scope_tun_active
-                HomeProxyScope.Unknown -> R.string.home_scope_unknown
-            })
+            HomeConnectionState.Ready ->
+                if (HomeHeroChrome.showIssueDetails(state, proxyScope, connectionIssue))
+                    context.getString(R.string.home_scope_ready_failed) else ""
+            HomeConnectionState.Connected -> when (proxyScope) {
+                HomeProxyScope.Local -> context.getString(R.string.home_scope_local_active)
+                HomeProxyScope.Tun -> ""
+                HomeProxyScope.Unknown -> context.getString(R.string.home_scope_unknown)
+            }
             else -> ""
         }
 
@@ -290,7 +304,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             statusSubtitle.text = subtitle
             statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
             statusSubtitle.setTextColor(colorTextSecondary)
-            networkSettingsShortcut.visibility = if (state == HomeConnectionState.Ready || state == HomeConnectionState.Connected)
+            networkSettingsShortcut.visibility = if (HomeHeroChrome.showNetworkSettings(state, proxyScope, connectionIssue))
                 View.VISIBLE else View.GONE
             statusActionPill.visibility = if (cta == null) View.GONE else View.VISIBLE
             if (cta != null) statusActionPill.setText(cta)

@@ -111,20 +111,20 @@
     <string name="route_system_traffic">Маршрутизировать системный трафик</string>
     <string name="routing_via_vpn_service">Автоматически маршрутизировать весь системный трафик через VPN</string>
 
-    <string name="vpn_service_options">Настройки VPN</string>
-    <string name="bypass_private_network">Игнорировать частные сети</string>
-    <string name="bypass_private_network_summary">Игнорировать адреса частных сетей</string>
-    <string name="dns_hijacking">Перехват DNS</string>
-    <string name="dns_hijacking_summary">Обрабатывать все DNS запросы</string>
+    <string name="vpn_service_options">Параметры соединения</string>
+    <string name="bypass_private_network">Прямой доступ к локальной сети</string>
+    <string name="bypass_private_network_summary">Частные адреса обходят VPN.</string>
+    <string name="dns_hijacking">Обработка DNS</string>
+    <string name="dns_hijacking_summary">Обработка обычных DNS-запросов в VPN.</string>
     <string name="block_loopback">Заблокировать loopback</string>
     <string name="block_loopback_summary">Заблокировать loopback-соединения</string>
-    <string name="allow_bypass">Разрешить обход</string>
-    <string name="allow_bypass_summary">Разрешить приложениям обходить VPN соединение</string>
+    <string name="allow_bypass">Разрешить обход VPN</string>
+    <string name="allow_bypass_summary">Приложения могут обходить VPN.</string>
     <string name="system_proxy">Системный прокси</string>
-    <string name="system_proxy_summary">Дополнительно запустить HTTP прокси, помимо VPN</string>
-    <string name="access_control_mode">Режим контроля доступа</string>
-    <string name="access_control_packages">Приложения с контролируемым доступом</string>
-    <string name="access_control_packages_summary">Настройте доступ для приложения</string>
+    <string name="system_proxy_summary">HTTP-прокси для приложений в VPN.</string>
+    <string name="access_control_mode">Режим приложений</string>
+    <string name="access_control_packages">Список приложений</string>
+    <string name="access_control_packages_summary">Выберите приложения для фильтра.</string>
 
     <string name="options_unavailable">Настройки недоступны, пока Clash не будет остановлен</string>
 
@@ -224,9 +224,9 @@
     <string name="always_dark">Всегда тёмная</string>
     <string name="always_light">Всегда светлая</string>
 
-    <string name="allow_all_apps">Разрешить все приложения</string>
-    <string name="allow_selected_apps">Разрешить выбранные приложения</string>
-    <string name="deny_selected_apps">Запретить выбранные приложения</string>
+    <string name="allow_all_apps">Все приложения</string>
+    <string name="allow_selected_apps">Только выбранные</string>
+    <string name="deny_selected_apps">Исключить выбранные</string>
 
     <string name="no_profile_selected">Профиль не выбран</string>
 
@@ -345,4 +345,9 @@
     <string name="custom_subscription_interval_24h">24ч</string>
     <string name="custom_subscription_duplicate_switched">URL уже существует, переключено на: %s</string>
     <string name="home_first_launch_guide">Войдите или импортируйте подписку.</string>
+    <string name="allow_ipv6">IPv6</string>
+    <string name="allow_ipv6_summary">Направлять IPv6-трафик через VPN.</string>
+    <string name="tun_stack_system">Системный</string>
+    <string name="tun_stack_gvisor">gVisor</string>
+    <string name="tun_stack_mixed">Смешанный</string>
 </resources>

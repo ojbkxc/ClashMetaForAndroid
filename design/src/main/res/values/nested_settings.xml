@@ -4,10 +4,10 @@
     <string name="nested_network_intro">Choose which traffic enters the Android VPN. Your active profile and proxy mode decide how that traffic is routed.</string>
     <string name="nested_device_traffic">Device traffic</string>
 
-    <string name="nested_app_routing">Which apps use the VPN</string>
-    <string name="nested_apps_all">All apps mode: this list does not filter traffic. To use your selection, change the mode in Network settings.</string>
-    <string name="nested_apps_include">Only selected apps use the VPN. Unselected apps use their normal connection.</string>
-    <string name="nested_apps_exclude">Selected apps bypass the VPN. Other apps use the VPN.</string>
+    <string name="nested_app_routing">App routing</string>
+    <string name="nested_apps_all">The list is inactive in All apps mode.</string>
+    <string name="nested_apps_include">Only selected apps use VPN.</string>
+    <string name="nested_apps_exclude">Selected apps bypass VPN.</string>
     <string name="nested_override_intro">These settings override profile options. Leave a setting unchanged to use the profile value.</string>
     <string name="nested_ports">Listening ports and local access</string>
     <string name="nested_controller">External controller access</string>

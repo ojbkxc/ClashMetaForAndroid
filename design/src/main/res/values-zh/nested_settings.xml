@@ -4,10 +4,10 @@
     <string name="nested_network_intro">先决定哪些流量进入 Android VPN。进入后，如何分流取决于当前配置和代理模式。</string>
     <string name="nested_device_traffic">本机流量</string>
 
-    <string name="nested_app_routing">哪些应用走 VPN</string>
-    <string name="nested_apps_all">当前为「所有应用」：勾选不会筛选流量。要让列表生效，请到网络设置更改应用模式。</string>
-    <string name="nested_apps_include">仅勾选的应用使用 VPN，未勾选的应用使用原网络。</string>
-    <string name="nested_apps_exclude">勾选的应用绕过 VPN，其他应用使用 VPN。</string>
+    <string name="nested_app_routing">应用分流</string>
+    <string name="nested_apps_all">所有应用模式下，名单不生效。</string>
+    <string name="nested_apps_include">仅勾选应用使用 VPN。</string>
+    <string name="nested_apps_exclude">勾选应用绕过 VPN。</string>
     <string name="nested_override_intro">这里的设置会覆盖配置文件中的对应项。不需要覆盖时，保留「不修改」即可。</string>
     <string name="nested_ports">监听端口与本地访问</string>
     <string name="nested_controller">外部控制器访问</string>

@@ -147,6 +147,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
+                                if (targetRunning) design.showConnectionIssue()
                                 design.showToast(DesignR.string.home_connection_failed, ToastDuration.Long)
                                 false
                             }
@@ -158,6 +159,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                                     connectionTimeout = null
                                     design.setConnectionTarget(null)
                                     if (activityStarted && clashRunning != targetRunning) {
+                                        if (targetRunning) design.showConnectionIssue()
                                         design.showToast(DesignR.string.home_connection_failed, ToastDuration.Long)
                                     }
                                 }

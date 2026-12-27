@@ -4,10 +4,10 @@
     <string name="nested_network_intro">Android VPN으로 보낼 트래픽을 선택하세요. 이후 경로는 현재 프로필과 프록시 모드에 따라 결정됩니다.</string>
     <string name="nested_device_traffic">이 기기의 트래픽</string>
 
-    <string name="nested_app_routing">VPN을 사용할 앱</string>
-    <string name="nested_apps_all">모든 앱 모드입니다. 아래 선택을 적용하려면 네트워크 설정에서 앱 모드를 변경하세요.</string>
-    <string name="nested_apps_include">선택한 앱만 VPN을 사용합니다. 다른 앱은 원래 연결을 사용합니다.</string>
-    <string name="nested_apps_exclude">선택한 앱은 VPN을 사용하지 않습니다. 다른 앱은 VPN을 사용합니다.</string>
+    <string name="nested_app_routing">앱별 라우팅</string>
+    <string name="nested_apps_all">모든 앱 모드에서는 목록이 적용되지 않습니다.</string>
+    <string name="nested_apps_include">선택한 앱만 VPN 사용.</string>
+    <string name="nested_apps_exclude">선택한 앱은 VPN 우회.</string>
     <string name="nested_override_intro">여기서 바꾼 항목은 프로필 설정보다 우선합니다. 프로필의 값을 사용하려면 해당 항목을 변경하지 마세요.</string>
     <string name="nested_ports">수신 포트 및 로컬 접근</string>
     <string name="nested_controller">외부 컨트롤러 접근</string>

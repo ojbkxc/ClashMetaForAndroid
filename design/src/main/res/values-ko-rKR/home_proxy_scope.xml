@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="home_scope_local_running">로컬 프록시 실행 중</string>
-    <string name="home_scope_tun_running">VPN 어댑터 연결됨</string>
+    <string name="home_scope_tun_running">연결됨</string>
     <string name="home_scope_unknown_running">프록시 서비스 실행 중</string>
 
     <string name="home_scope_tun_ready">TUN 모드 · Android VPN 권한이 필요할 수 있습니다.</string>
-    <string name="home_scope_local_active">이전 로컬 프록시가 TUN 없이 실행 중입니다. 연결을 끊은 후 다시 연결해 VPN 어댑터를 설정하세요.</string>
+    <string name="home_scope_local_active">VPN 미설정. 연결을 끊고 다시 연결하세요.</string>
     <string name="home_scope_tun_active">Android VPN 어댑터가 설정되었습니다. 트래픽은 현재 라우팅 및 앱 설정을 따릅니다.</string>
-    <string name="home_scope_unknown">현재 VPN 어댑터 상태를 확인할 수 없습니다.</string>
+    <string name="home_scope_unknown">VPN 상태 미확인.</string>
     <string name="home_scope_network_settings">네트워크 설정 ›</string>
+    <string name="home_scope_ready_failed">연결 실패. 네트워크 설정을 확인하세요.</string>
 </resources>

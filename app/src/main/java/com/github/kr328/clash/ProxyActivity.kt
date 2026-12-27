@@ -100,6 +100,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
 
         fun invalidateLoads(clearRows: Boolean = true) {
             design.dismissNodeShare()
+            design.invalidateManualTestContext()
             invalidateSelections()
             loadGeneration++
             loadGate.invalidate()
@@ -382,15 +383,14 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         is ProxyDesign.Request.ManualTest -> {
                             val test = it
                             val index = test.index
-                            if (!design.canActOnGroup(index)) {
+                            if (!activityStarted || !design.isTestContextCurrent(test) || !design.canActOnGroup(index)) {
                                 design.finishUrlTest(index)
                                 return@onReceive
                             }
                             val routeHealth = test is ProxyDesign.Request.ManualTest.RouteHealth
                             val generation = loadGeneration
-                            val pageEpoch = design.visibleEpoch
-                            fun stillCurrent() = generation == loadGeneration && pageEpoch == design.visibleEpoch &&
-                                activityStarted && design.canBrowseGroup(index)
+                            fun stillCurrent() = generation == loadGeneration &&
+                                activityStarted && design.isTestContextCurrent(test)
                             launch {
                                 val progress = launch {
                                     while (!routeHealth && isActive) {
@@ -428,7 +428,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                                 }
                                             }
                                             if (!stillCurrent()) return@launch
-                                            // The user just explicitly confirmed the provider test scope.
+                                            // One explicit quick-test tap includes the disclosed shared-provider fallback.
                                             // Read fresh direct outcomes, not the old screen snapshot.
                                             val needsFallback = withClash {
                                                 queryProxyGroup(names[index], uiStore.proxySort).proxies.any { node ->
@@ -458,6 +458,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         }
                         is ProxyDesign.Request.PatchMode -> {
                             invalidateSelections()
+                            design.invalidateManualTestContext()
                             try {
                                 val (confirmed, actual) = withClash {
                                     val slot = Clash.OverrideSlot.Session

@@ -74,9 +74,9 @@
                                 android:layout_gravity="center"
                                 android:background="?attr/selectableItemBackgroundBorderless"
                                 android:clickable="true"
-                                android:contentDescription="@string/route_test_node_latency"
+                                android:contentDescription="@string/route_combined_test_note"
                                 android:focusable="true"
-                                android:onClick="@{() -> self.requestDirectTest()}"
+                                android:onClick="@{() -> self.requestQuickTest()}"
                                 android:padding="12dp"
                                 android:src="@drawable/ic_baseline_flash_on" />
 

@@ -107,7 +107,7 @@ class ProxyMenu(
         heading(R.string.proxy_more_title, main = true)
         val nodes = group(R.string.proxy_more_nodes)
         row(nodes, R.drawable.ic_outline_flash, R.string.route_test_node_latency,
-            context.getString(R.string.proxy_more_direct_note), canTest(), testNodes)
+            context.getString(R.string.route_combined_test_note), canTest(), testNodes)
         row(nodes, R.drawable.ic_outline_info, R.string.route_latency_help_title) {
             AlertDialog.Builder(context).setTitle(R.string.route_latency_help_title)
                 .setMessage(R.string.route_latency_help_body).setPositiveButton(android.R.string.ok, null).show()

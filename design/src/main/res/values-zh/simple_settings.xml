@@ -2,20 +2,20 @@
 <resources>
     <string name="settings_simple_appearance">外观与语言</string>
     <string name="settings_simple_appearance_summary">主题和系统语言</string>
-    <string name="settings_simple_network_summary">TUN 虚拟网卡与按应用分流</string>
-    <string name="settings_simple_advanced_note">专业选项，默认无需调整。有明确需求时再修改。</string>
+    <string name="settings_simple_network_summary">VPN 与应用分流</string>
+    <string name="settings_simple_advanced_note">按需调整。</string>
     <string name="settings_simple_expand">高级设置</string>
     <string name="settings_simple_collapse">收起高级设置</string>
     <string name="settings_simple_app_intro">主题默认跟随系统，也可选择喜欢的外观。语言由 Android 设置管理。</string>
-    <string name="settings_simple_network_intro">连接固定使用 Android VPN 虚拟网卡，需要系统授权，可随时断开，无需 Root。热点设备不会自动使用 TUN。</string>
+    <string name="settings_simple_network_intro">系统 VPN，需授权，无需 Root。</string>
     <string name="settings_simple_language">语言</string>
     <string name="settings_simple_language_app">在 Android 设置中选择本应用的语言。</string>
     <string name="settings_simple_language_device">当前 Android 版本跟随设备语言。打开设备语言设置。</string>
     <string name="settings_simple_language_unavailable">无法打开语言设置。请到 Android 设置中调整语言。</string>
 
-    <string name="settings_simple_tun_stack">TUN 协议栈</string>
-    <string name="settings_simple_network_locked">连接正在运行。请返回首页断开连接，再调整锁定的网络设置。</string>
+    <string name="settings_simple_tun_stack">协议栈</string>
+    <string name="settings_simple_network_locked">断开后可修改锁定设置。</string>
 
-    <string name="settings_simple_apps_restart">连接中仍可编辑名单；保存变更后将重启连接。</string>
+    <string name="settings_simple_apps_restart">修改名单后需重连。</string>
     <string name="settings_simple_root_busy">正在处理刚刚请求的系统操作，请等待结果。</string>
 </resources>

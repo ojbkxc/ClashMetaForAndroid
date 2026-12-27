@@ -37,6 +37,7 @@ import com.github.kr328.clash.design.model.RouteScope
 import com.github.kr328.clash.design.model.RouteGrid
 import com.github.kr328.clash.design.model.RouteListHint
 import com.github.kr328.clash.design.model.RouteRegionPreset
+import com.github.kr328.clash.design.model.RouteTestContext
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
 import com.github.kr328.clash.design.model.LocalPurposeKind
 import com.github.kr328.clash.design.model.NodeShareInteraction
@@ -72,10 +73,10 @@ class ProxyDesign(
         data class Visit(val index: Int) : Request()
         data class Reload(val index: Int) : Request()
         data class Select(val index: Int, val name: String, val pageEpoch: Long) : Request()
-        sealed class ManualTest(val index: Int) : Request() {
-            class Direct(index: Int, val nodeId: String?) : ManualTest(index)
-            class Combined(index: Int, val direct: Boolean) : ManualTest(index)
-            class RouteHealth(index: Int) : ManualTest(index)
+        sealed class ManualTest(val index: Int, val origin: RouteTestContext) : Request() {
+            class Direct(index: Int, val nodeId: String?, origin: RouteTestContext) : ManualTest(index, origin)
+            class Combined(index: Int, val direct: Boolean, origin: RouteTestContext) : ManualTest(index, origin)
+            class RouteHealth(index: Int, origin: RouteTestContext) : ManualTest(index, origin)
         }
     }
 
@@ -126,9 +127,9 @@ class ProxyDesign(
                 RouteGrid.columns(config.proxyLine, binding.pagesView.width / res.displayMetrics.density - 16f,
                     res.configuration.fontScale)
             },
-            testNodes = { requestDirectTest() },
+            testNodes = { requestQuickTest() },
             canTest = { canActOnGroup(visibleGroup) && adapter.states.none { it.urlTesting } },
-            checkRouteHealth = { startManualTest(Request.ManualTest.RouteHealth(visibleGroup)) },
+            checkRouteHealth = { startManualTest(Request.ManualTest.RouteHealth(visibleGroup, testOrigin())) },
             onRegionFilterChanged = {
                 updateRegionChipStyles()
                 binding.searchInput.removeCallbacks(refreshSearch)
@@ -144,6 +145,16 @@ class ProxyDesign(
     val visibleGroup: Int get() = binding.pagesView.currentItem
     var visibleEpoch: Long = 0L
         private set
+    private var testScopeEpoch = 0L
+
+    private fun testOrigin() = RouteTestContext(visibleEpoch, testScopeEpoch)
+
+    fun invalidateManualTestContext() {
+        testScopeEpoch++
+    }
+
+    fun isTestContextCurrent(test: Request.ManualTest): Boolean =
+        test.origin.matches(visibleEpoch, testScopeEpoch) && canBrowseGroup(test.index)
     private val scope: RouteScope get() = when (effectiveMode) {
         TunnelState.Mode.Rule -> RouteScope.Rule
         TunnelState.Mode.Global -> RouteScope.Global
@@ -771,7 +782,7 @@ class ProxyDesign(
             speedTest = {
                 if (isNodeActionCurrent(session)) {
                     dismissNodeShare()
-                    if (target.testId.isNotEmpty()) startManualTest(Request.ManualTest.Direct(index, target.testId))
+                    if (target.testId.isNotEmpty()) startManualTest(Request.ManualTest.Direct(index, target.testId, testOrigin()))
                     else requestFallbackGroupTest(index)
                 }
             },
@@ -838,42 +849,32 @@ class ProxyDesign(
 
     private fun requestFallbackGroupTest(index: Int) {
         if (!canActOnGroup(index) || adapter.states.any { it.urlTesting }) return
-        val epoch = visibleEpoch
+        val origin = testOrigin()
         androidx.appcompat.app.AlertDialog.Builder(context)
             .setTitle(R.string.route_url_health_label)
             .setMessage(R.string.route_url_health_confirm)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                if (epoch == visibleEpoch) startManualTest(Request.ManualTest.RouteHealth(index))
+                startManualTest(Request.ManualTest.RouteHealth(index, origin))
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    fun requestDirectTest() {
+    // The lightning action is one explicit test. Measure endpoints first and
+    // supplement uncovered nodes with the disclosed shared-provider proxy check.
+    fun requestQuickTest() {
         val index = visibleGroup
-        val epoch = visibleEpoch
         if (!canActOnGroup(index) || adapter.states.any { it.urlTesting }) return
         val stats = coverage.getOrNull(index) ?: return
         if (stats.total == 0) {
             Toast.makeText(context, R.string.node_test_no_targets_hint, Toast.LENGTH_LONG).show()
             return
         }
-        val dialog = androidx.appcompat.app.AlertDialog.Builder(context)
-            .setTitle(R.string.route_combined_test_title)
-            .setMessage(R.string.route_combined_test_note)
-            .setPositiveButton(R.string.route_combined_test_action) { _, _ ->
-                if (epoch == visibleEpoch) startManualTest(Request.ManualTest.Combined(index,
-                    coverage.getOrNull(index)?.canProbe == true))
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-        if (stats.canProbe) dialog.setNeutralButton(R.string.route_direct_test_only) { _, _ ->
-            if (epoch == visibleEpoch) startManualTest(Request.ManualTest.Direct(index, null))
-        }
-        dialog.show()
+        startManualTest(Request.ManualTest.Combined(index, stats.canProbe, testOrigin()))
     }
 
     private fun startManualTest(test: Request.ManualTest) {
-        if (!canActOnGroup(test.index) || adapter.states.any { it.urlTesting }) return
+        if (!isTestContextCurrent(test) || !canActOnGroup(test.index) || adapter.states.any { it.urlTesting }) return
         if (test is Request.ManualTest.Direct) {
             val stats = coverage.getOrNull(test.index)
             if (stats?.canProbe != true) {
@@ -884,7 +885,7 @@ class ProxyDesign(
             }
         }
         urlTesting = true
-        requests.trySend(test)
+        if (requests.trySend(test).isFailure) urlTesting = false
         updateUrlTestButtonStatus()
     }
 

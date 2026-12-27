@@ -4,10 +4,10 @@
     <string name="nested_network_intro">Android VPN に入る通信を選びます。その先の経路は使用中のプロファイルとプロキシモードで決まります。</string>
     <string name="nested_device_traffic">この端末の通信</string>
 
-    <string name="nested_app_routing">VPN を使うアプリ</string>
-    <string name="nested_apps_all">すべてのアプリが対象です。この一覧の選択を反映するには、ネットワーク設定でモードを変更してください。</string>
-    <string name="nested_apps_include">選択したアプリだけが VPN を使います。それ以外は通常の接続を使います。</string>
-    <string name="nested_apps_exclude">選択したアプリは VPN を経由しません。それ以外は VPN を使います。</string>
+    <string name="nested_app_routing">アプリ別ルーティング</string>
+    <string name="nested_apps_all">全アプリモードではリストは無効です。</string>
+    <string name="nested_apps_include">選択したアプリだけ VPN を使用。</string>
+    <string name="nested_apps_exclude">選択したアプリは VPN を迂回。</string>
     <string name="nested_override_intro">プロファイルの設定を上書きします。プロファイルの値を使う項目は変更しないでください。</string>
     <string name="nested_ports">待受ポートとローカルアクセス</string>
     <string name="nested_controller">外部コントローラーへのアクセス</string>

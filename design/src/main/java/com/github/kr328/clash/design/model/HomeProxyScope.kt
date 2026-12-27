@@ -13,3 +13,14 @@ enum class HomeProxyScope {
             }
     }
 }
+
+
+/** Normal ready/confirmed TUN states need no troubleshooting chrome. */
+object HomeHeroChrome {
+    fun showIssueDetails(state: HomeConnectionState, scope: HomeProxyScope, connectionIssue: Boolean): Boolean =
+        (state == HomeConnectionState.Ready && connectionIssue) ||
+            (state == HomeConnectionState.Connected && scope != HomeProxyScope.Tun)
+
+    fun showNetworkSettings(state: HomeConnectionState, scope: HomeProxyScope, connectionIssue: Boolean): Boolean =
+        showIssueDetails(state, scope, connectionIssue)
+}

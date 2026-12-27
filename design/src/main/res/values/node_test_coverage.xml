@@ -23,15 +23,11 @@
     <string name="proxy_more_nodes">Node tests</string>
     <string name="proxy_more_list">List appearance</string>
     <string name="proxy_more_advanced">Advanced</string>
-    <string name="proxy_more_direct_note">Direct endpoint first; website-through-proxy fallback with confirmation.</string>
     <string name="proxy_more_health_note">Checks the configured website through the proxy.</string>
     <string name="proxy_selection_stale">That choice is no longer available. Your previous choice was kept.</string>
     <string name="route_proxy_latency_badge">Proxy %1$dms</string>
     <string name="route_proxy_latency_description">Proxy website test: %1$d milliseconds (not direct node RTT)</string>
     <string name="node_coverage_http">%1$d proxy fallback</string>
     <string name="route_selection_pending">Switching to %1$s…</string>
-    <string name="route_combined_test_title">Test node latency</string>
-    <string name="route_combined_test_note">Measure direct RTT first. When a node cannot be measured directly, use the configured website test through the proxy. Shared provider health tests may include other groups.</string>
-    <string name="route_combined_test_action">Test both</string>
-    <string name="route_direct_test_only">Direct only</string>
+    <string name="route_combined_test_note">Node test: direct first, proxy test for missing results (shared groups).</string>
 </resources>

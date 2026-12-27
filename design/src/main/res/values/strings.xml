@@ -128,22 +128,22 @@
     <string name="route_system_traffic">Route System Traffic</string>
     <string name="routing_via_vpn_service">Auto routing all system traffic via VpnService</string>
 
-    <string name="vpn_service_options">VpnService Options</string>
-    <string name="bypass_private_network">Bypass Private Network</string>
-    <string name="bypass_private_network_summary">Bypass private network addresses</string>
-    <string name="dns_hijacking">DNS Hijacking</string>
-    <string name="dns_hijacking_summary">Handle all dns packet</string>
+    <string name="vpn_service_options">Connection options</string>
+    <string name="bypass_private_network">Private network direct</string>
+    <string name="bypass_private_network_summary">Private addresses bypass VPN.</string>
+    <string name="dns_hijacking">DNS handling</string>
+    <string name="dns_hijacking_summary">Handle regular DNS queries in the VPN.</string>
     <string name="block_loopback">Block Loopback</string>
     <string name="block_loopback_summary">Block loopback connections</string>
-    <string name="allow_bypass">Allow Bypass</string>
-    <string name="allow_bypass_summary">Allows all apps to bypass this VPN connection</string>
-    <string name="allow_ipv6">Allow Ipv6</string>
-    <string name="allow_ipv6_summary">Allows ipv6 traffic via VpnService</string>
-    <string name="system_proxy">System Proxy</string>
-    <string name="system_proxy_summary">Attach http proxy to VpnService</string>
-    <string name="access_control_mode">Access Control Mode</string>
-    <string name="access_control_packages">Access Control Packages</string>
-    <string name="access_control_packages_summary">Configure access permission for apps</string>
+    <string name="allow_bypass">Allow app bypass</string>
+    <string name="allow_bypass_summary">Apps may opt out of VPN.</string>
+    <string name="allow_ipv6">IPv6</string>
+    <string name="allow_ipv6_summary">Route IPv6 through VPN.</string>
+    <string name="system_proxy">System proxy</string>
+    <string name="system_proxy_summary">Provide an HTTP proxy to VPN apps.</string>
+    <string name="access_control_mode">App mode</string>
+    <string name="access_control_packages">App list</string>
+    <string name="access_control_packages_summary">Choose apps to filter.</string>
 
     <string name="options_unavailable">Options Unavailable until Clash Stopped</string>
 
@@ -254,13 +254,13 @@
     <string name="always_light">Always Light</string>
 
     <string name="tun_stack_mode">Stack Mode</string>
-    <string name="tun_stack_system">System Stack</string>
-    <string name="tun_stack_gvisor">Gvisor Stack</string>
-    <string name="tun_stack_mixed">Mixed Stack</string>
+    <string name="tun_stack_system">System</string>
+    <string name="tun_stack_gvisor">gVisor</string>
+    <string name="tun_stack_mixed">Mixed</string>
 
-    <string name="allow_all_apps">Allow all apps</string>
-    <string name="allow_selected_apps">Allow selected apps</string>
-    <string name="deny_selected_apps">Deny selected apps</string>
+    <string name="allow_all_apps">All apps</string>
+    <string name="allow_selected_apps">Selected apps only</string>
+    <string name="deny_selected_apps">Exclude selected apps</string>
 
     <string name="no_profile_selected">No profile selected</string>
 

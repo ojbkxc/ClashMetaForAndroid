@@ -2,20 +2,20 @@
 <resources>
     <string name="settings_simple_appearance">Appearance &amp; language</string>
     <string name="settings_simple_appearance_summary">Theme and system language</string>
-    <string name="settings_simple_network_summary">TUN and app routing</string>
-    <string name="settings_simple_advanced_note">Optional controls for experienced users. Keep current settings unless you need a change.</string>
+    <string name="settings_simple_network_summary">VPN and app routing</string>
+    <string name="settings_simple_advanced_note">Adjust only if needed.</string>
     <string name="settings_simple_expand">Advanced</string>
     <string name="settings_simple_collapse">Hide advanced</string>
     <string name="settings_simple_app_intro">Use the system theme or choose your preferred appearance. Language is managed in Android settings.</string>
-    <string name="settings_simple_network_intro">Connections always use the Android VPN adapter. Android permission is required; you can disconnect at any time. No Root needed. Hotspot clients do not automatically use TUN.</string>
+    <string name="settings_simple_network_intro">System VPN, no Root. Android permission required.</string>
     <string name="settings_simple_language">Language</string>
     <string name="settings_simple_language_app">Choose the language for this app in Android settings.</string>
     <string name="settings_simple_language_device">On this Android version, language follows the device. Open device language settings.</string>
     <string name="settings_simple_language_unavailable">Language settings are unavailable. Open Android Settings to change the language.</string>
 
-    <string name="settings_simple_tun_stack">TUN network stack</string>
-    <string name="settings_simple_network_locked">Connection is running. Disconnect from the home screen to change locked network settings.</string>
+    <string name="settings_simple_tun_stack">Network stack</string>
+    <string name="settings_simple_network_locked">Disconnect to change locked settings.</string>
 
-    <string name="settings_simple_apps_restart">You can edit this list while connected. Saving a changed list restarts the connection.</string>
+    <string name="settings_simple_apps_restart">List changes require reconnecting.</string>
     <string name="settings_simple_root_busy">Working on the requested system operation. Wait for the result.</string>
 </resources>
