@@ -10,4 +10,5 @@
     <string name="diag_core_live">코어 및 앱 로그 · 실시간</string>
     <string name="diag_core_unavailable">코어 기록 불가 · 앱 및 기록 로그</string>
     <string name="diag_sync_details">구독 동기화 세부정보</string>
+    <string name="diag_export_all">모든 로그 내보내기</string>
 </resources>

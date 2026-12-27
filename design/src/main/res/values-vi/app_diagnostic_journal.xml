@@ -10,4 +10,5 @@
     <string name="diag_core_live">Nhật ký lõi và ứng dụng · trực tiếp</string>
     <string name="diag_core_unavailable">Không thể ghi nhật ký lõi · hiển thị ứng dụng và lịch sử</string>
     <string name="diag_sync_details">Chi tiết đồng bộ đăng ký</string>
+    <string name="diag_export_all">Xuất toàn bộ nhật ký</string>
 </resources>

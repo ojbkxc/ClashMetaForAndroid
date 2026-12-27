@@ -10,4 +10,5 @@
     <string name="diag_core_live">Live core and app logs</string>
     <string name="diag_core_unavailable">Core capture unavailable · app events and history</string>
     <string name="diag_sync_details">Subscription sync details</string>
+    <string name="diag_export_all">Export all logs</string>
 </resources>

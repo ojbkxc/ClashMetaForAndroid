@@ -10,4 +10,5 @@
     <string name="diag_core_live">コア・アプリログ · ライブ</string>
     <string name="diag_core_unavailable">コアログ利用不可 · アプリと履歴ログ</string>
     <string name="diag_sync_details">サブスクリプション同期の詳細</string>
+    <string name="diag_export_all">すべてのログをエクスポート</string>
 </resources>

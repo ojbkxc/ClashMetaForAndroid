@@ -10,4 +10,5 @@
     <string name="diag_core_live">Журналы ядра и приложения · онлайн</string>
     <string name="diag_core_unavailable">Журнал ядра недоступен · события и история</string>
     <string name="diag_sync_details">Сведения о синхронизации подписки</string>
+    <string name="diag_export_all">Экспорт всех журналов</string>
 </resources>

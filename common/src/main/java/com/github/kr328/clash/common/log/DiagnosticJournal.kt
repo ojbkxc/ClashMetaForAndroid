@@ -106,7 +106,10 @@ object DiagnosticJournal {
     fun stamp(): List<Pair<Long, Long>> = directory?.let { files(it).map { f -> f.lastModified() to f.length() } }.orEmpty()
     fun snapshot(): List<Entry> = snapshotOrNull().orEmpty()
 
-    fun snapshotOrNull(): List<Entry>? = runCatching {
+    fun snapshotOrNull(): List<Entry>? = readRetainedOrNull()?.takeLast(4096)
+
+    /** Export is independent of the timeline window; the on-disk rotation remains bounded. */
+    fun readRetainedOrNull(): List<Entry>? = runCatching {
         locked { dir ->
             files(dir).filter(File::isFile).flatMap { file ->
                 RandomAccessFile(file, "r").use { reader ->
@@ -129,7 +132,7 @@ object DiagnosticJournal {
                     }
                     result
                 }
-            }.sortedBy { it.time }.takeLast(4096)
+            }.sortedBy { it.time }
         }
     }.getOrNull()
 }

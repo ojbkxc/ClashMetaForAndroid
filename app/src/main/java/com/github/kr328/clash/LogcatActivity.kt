@@ -29,6 +29,10 @@ import kotlinx.coroutines.launch
 import com.github.kr328.clash.util.logsDir
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import com.github.kr328.clash.v2board.SyncLog
+import com.github.kr328.clash.common.log.LogPrivacy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -132,13 +136,10 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                         LogcatDesign.Request.Close -> finish()
                         LogcatDesign.Request.SyncDetails -> startActivity(SyncLogActivity::class.intent)
                         LogcatDesign.Request.Export -> {
-                            val snapshot = latest
                             val output = startActivityForResult(ActivityResultContracts.CreateDocument("text/plain"), "clash-diagnostics.txt")
                             if (output != null) {
                                 try {
-                                    withContext(Dispatchers.IO) {
-                                        writeLogTo(snapshot, LogFile.generate(), output, includeDate = true)
-                                    }
+                                    writeAllRetainedDiagnostics(output)
                                     design.showToast(R.string.file_exported, ToastDuration.Short)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
@@ -276,6 +277,54 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
             if (!bound) ctx.resume(null) else conn = connection
             // onDestroy runs on the UI thread and releases the registered connection.
         }
+
+    /** Export is intentionally independent of the paused/filtered/recent UI timeline. */
+    private suspend fun writeAllRetainedDiagnostics(uri: Uri) = withModelProgressBar {
+        configure { isIndeterminate = true }
+        withContext(Dispatchers.IO) {
+            val journal = DiagnosticJournal.readRetainedOrNull()
+                ?: throw java.io.IOException("Cannot read retained app diagnostics")
+            val core = if (!logsDir.exists()) emptyList() else
+                (logsDir.listFiles() ?: throw java.io.IOException("Cannot read retained core logs"))
+                    .filter { it.isFile }
+                    .mapNotNull { file -> LogFile.parseFromFileName(file.name)?.let { it to file } }
+                    .sortedWith(compareBy<Pair<LogFile, java.io.File>> { it.first.date.time }.thenBy { it.first.fileName })
+            // SyncLog reads behind its queued writes. The UI's 100-entry memory window is not used.
+            val sync = SyncLog.readAsync().get()
+            val coroutine = currentCoroutineContext()
+            LogcatFilter(OutputStreamWriter(contentResolver.openOutputStream(uri, "wt")
+                ?: error("Cannot open export output"), Charsets.UTF_8), this@LogcatActivity, includeDate = true).use { out ->
+                out.writeHeader(Date())
+                out.appendLine("# All retained application diagnostics (rotated/cleared records cannot be recovered)")
+                out.appendLine("# Application events: ${journal.size}")
+                for (entry in journal) {
+                    coroutine.ensureActive()
+                    val level = when (entry.level) {
+                        DiagnosticJournal.Level.INFO -> LogMessage.Level.Info
+                        DiagnosticJournal.Level.WARNING -> LogMessage.Level.Warning
+                        DiagnosticJournal.Level.ERROR -> LogMessage.Level.Error
+                    }
+                    out.writeMessage(LogMessage(level, DiagnosticEventText.describe(entry), Date(entry.time)))
+                }
+                out.appendLine("# Core capture files: ${core.size}")
+                for ((parsed, file) in core) {
+                    coroutine.ensureActive()
+                    out.appendLine("# [CORE] ${parsed.fileName}")
+                    LogcatReader(file).use { reader ->
+                        reader.forEachRetainedMessage { message ->
+                            coroutine.ensureActive()
+                            out.writeMessage(message.copy(message = "[CORE] ${message.message}"))
+                        }
+                    }
+                }
+                out.appendLine("# Subscription sync details")
+                sync.lineSequence().forEach { line ->
+                    coroutine.ensureActive()
+                    if (line.isNotBlank()) out.appendLine(LogPrivacy.redact(line))
+                }
+            }
+        }
+    }
 
     @Suppress("BlockingMethodInNonBlockingContext")
     private suspend fun writeLogTo(messages: List<LogMessage>, file: LogFile, uri: Uri, includeDate: Boolean = false) {

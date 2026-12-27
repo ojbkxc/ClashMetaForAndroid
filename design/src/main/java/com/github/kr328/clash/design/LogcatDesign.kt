@@ -145,7 +145,7 @@ class LogcatDesign(
                             }.setNegativeButton(R.string.cancel, null).show()
                         true
                     }
-                    menu.add(R.string.export).setOnMenuItemClickListener {
+                    menu.add(R.string.diag_export_all).setOnMenuItemClickListener {
                         requests.trySend(Request.Export)
                         true
                     }

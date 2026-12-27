@@ -7,18 +7,19 @@ import com.github.kr328.clash.common.log.LogPrivacy
 import com.github.kr328.clash.util.logsDir
 import java.io.BufferedReader
 import java.io.FileReader
+import java.io.File
 import java.io.RandomAccessFile
 import java.util.*
 
-class LogcatReader(context: Context, file: LogFile) : AutoCloseable {
-    private val path = context.logsDir.resolve(file.fileName)
+class LogcatReader(private val path: File) : AutoCloseable {
+    constructor(context: Context, file: LogFile) : this(context.logsDir.resolve(file.fileName))
     private val reader = BufferedReader(FileReader(path))
 
     override fun close() {
         reader.close()
     }
 
-    fun readAll(): List<LogMessage> = parse(reader.lineSequence())
+    fun readAll(): List<LogMessage> = parse(reader.lineSequence()).toList()
 
     /** Unified timeline reads a bounded recent core window, not an entire history file. */
     fun readTail(maxBytes: Int = 128 * 1024): List<LogMessage> = RandomAccessFile(path, "r").use { file ->
@@ -28,10 +29,28 @@ class LogcatReader(context: Context, file: LogFile) : AutoCloseable {
         file.readFully(bytes)
         val text = bytes.toString(Charsets.UTF_8)
         val complete = if (text.endsWith('\n')) text else text.substringBeforeLast('\n', "")
-        parse((if (start > 0) complete.substringAfter('\n', "") else complete).lineSequence()).takeLast(1024)
+        parse((if (start > 0) complete.substringAfter('\n', "") else complete).lineSequence()).toList().takeLast(1024)
     }
 
-    private fun parse(lines: Sequence<String>): List<LogMessage> {
+    /** Stream every complete, persisted record in this file, up to its size at open. */
+    fun forEachRetainedMessage(consume: (LogMessage) -> Unit) = RandomAccessFile(path, "r").use { file ->
+        val end = file.length()
+        val lines = sequence {
+            while (file.filePointer < end) {
+                val raw = file.readLine() ?: break
+                val next = file.filePointer
+                if (next > end) break
+                file.seek(next - 1)
+                val complete = file.read() == '\n'.code
+                file.seek(next)
+                if (!complete) break
+                yield(raw.toByteArray(Charsets.ISO_8859_1).toString(Charsets.UTF_8))
+            }
+        }
+        parse(lines).forEach(consume)
+    }
+
+    private fun parse(lines: Sequence<String>): Sequence<LogMessage> {
         var lastTime = Date(0)
         return lines
             .map { it.trim() }
@@ -55,6 +74,5 @@ class LogcatReader(context: Context, file: LogFile) : AutoCloseable {
                 lastTime = time
                 logMessage
             }
-            .toList()
     }
 }

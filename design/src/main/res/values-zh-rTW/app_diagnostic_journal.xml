@@ -10,4 +10,5 @@
     <string name="diag_core_live">核心與應用日誌 · 即時</string>
     <string name="diag_core_unavailable">核心日誌暫不可用 · 顯示應用與歷史日誌</string>
     <string name="diag_sync_details">訂閱同步詳情</string>
+    <string name="diag_export_all">匯出全部日誌</string>
 </resources>
