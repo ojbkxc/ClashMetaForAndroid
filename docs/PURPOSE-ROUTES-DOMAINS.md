@@ -100,3 +100,15 @@ Existing 16 packs retain their original identifiers and match exactly as before.
 | xunlei | Xunlei | xunlei.com | https://xunlei.com/ |
 | huawei | Huawei | huawei.com | https://huawei.com/ |
 | xiaomi | Xiaomi | mi.com, xiaomi.com | https://mi.com/ |
+
+## Service picker
+
+The 86 existing wire IDs are grouped into AI, media, social, games, work,
+shopping and daily services; the common tab is a fixed starter list (not a usage
+tracker) and the configured tab lists saved supplements. Search spans the entire
+catalog independently of the current tab. Offline recovery continues to expose
+only previously configured entries. Each service shows its receipt state:
+loaded supplement, pending verification, inactive, reselect, or unverified.
+Loaded means the local supplement was verified by the core, **not** evidence
+that any particular connection matched it; existing subscription rules still
+take priority. Filtering/searching does not change routing or policy.

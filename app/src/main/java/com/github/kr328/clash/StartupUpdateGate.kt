@@ -27,3 +27,14 @@ internal data class StartupUpdateGate(
     fun deferAfterInstallerFailure(candidate: ReleasePolicy.Release): StartupUpdateGate =
         if (candidate == release) copy(deferredRelease = candidate) else this
 }
+
+
+/** One process may bootstrap a VPN for updates once, and never after an explicit stop. */
+internal class StartupConnectionClaim {
+    private enum class State { AVAILABLE, CLAIMED, SUPPRESSED }
+    private val state = java.util.concurrent.atomic.AtomicReference(State.AVAILABLE)
+
+    fun claim(): Boolean = state.compareAndSet(State.AVAILABLE, State.CLAIMED)
+    fun canDispatch(): Boolean = state.get() == State.CLAIMED
+    fun suppress() { state.set(State.SUPPRESSED) }
+}

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_filter_common">Основные</string>
+    <string name="local_purpose_filter_configured">Настроенные</string>
+    <string name="local_purpose_filter_all">Все</string>
+    <string name="local_purpose_filter_ai">ИИ</string>
+    <string name="local_purpose_filter_media">Медиа</string>
+    <string name="local_purpose_filter_social">Соцсети</string>
+    <string name="local_purpose_filter_gaming">Игры</string>
+    <string name="local_purpose_filter_work">Работа</string>
+    <string name="local_purpose_filter_shopping">Покупки</string>
+    <string name="local_purpose_filter_daily">Повседневные</string>
+    <string name="local_purpose_search_all">Поиск по всем сервисам</string>
+    <string name="local_purpose_configured_empty">Нет пользовательских маршрутов.</string>
+    <string name="local_purpose_row_loaded">%1$s · доп. правило загружено</string>
+    <string name="local_purpose_row_pending">%1$s · ожидает проверки</string>
+    <string name="local_purpose_row_inactive">%1$s · неактивно</string>
+    <string name="local_purpose_row_reselect">%1$s · нужен повторный выбор</string>
+    <string name="local_purpose_row_unverified">%1$s · не проверено</string>
+</resources>

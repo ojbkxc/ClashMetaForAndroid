@@ -17,7 +17,14 @@ internal class NetworkSelection<K : Any> {
         var linkPath: LinkPath? = null,
         var blocked: Boolean = false,
         var probeEpoch: Long = generation,
-    )
+    ) {
+        // A handle can remain VALIDATED while DHCP/radio handoff has already
+        // removed its default router. Prefer a usable physical network rather
+        // than publishing that handle's stale DNS. Unknown route information
+        // (older callbacks) is not treated as proof of route loss.
+        val hasRoutableLinks: Boolean
+            get() = linksKnown && (linkPath?.defaultRoutes?.isNotEmpty() != false)
+    }
 
     private val candidates = LinkedHashMap<K, Candidate>()
     private var generation = 0L
@@ -114,13 +121,13 @@ internal class NetworkSelection<K : Any> {
         val key = choice.network ?: return false
         val candidate = candidates[key] ?: return false
         return candidate.generation == choice.generation && candidate.probeEpoch == choice.probeEpoch &&
-            !candidate.losing && !candidate.blocked && candidate.linksKnown &&
+            !candidate.losing && !candidate.blocked && candidate.hasRoutableLinks &&
             candidate.priority != null && candidate.priority!! < 20 &&
             best().let { it.network == key && it.generation == choice.generation && it.probeEpoch == choice.probeEpoch }
     }
 
     @Synchronized fun best(): Choice<K> {
-        val best = candidates.entries.asSequence().filter { !it.value.blocked && it.value.priority != null && it.value.linksKnown }.minWithOrNull(
+        val best = candidates.entries.asSequence().filter { !it.value.blocked && it.value.priority != null && it.value.hasRoutableLinks }.minWithOrNull(
             compareBy<Map.Entry<K, Candidate>>(
                 { it.value.losing }, { !it.value.validated }, { it.value.priority!! },
                 { it.key != preferred }, { it.value.generation }
@@ -136,6 +143,24 @@ internal class NetworkSelection<K : Any> {
         return Choice(best?.key, best?.value?.generation ?: 0L, best?.value?.dns.orEmpty(),
             best?.value?.probeEpoch ?: 0L)
     }
+}
+
+/**
+ * Android 22–28 can reject an explicitly selected underlying network if that
+ * handle disappears between the callback and the VpnService update. The setter
+ * is advisory: fall back once to Android's default network, never tear down or
+ * restart the VPN on a stale-handle rejection. Modern Android tracks underlying
+ * networks itself.
+ */
+internal fun <K : Any> updateLegacyUnderlyingNetwork(network: K?, setter: (K?) -> Boolean): Boolean {
+    fun apply(candidate: K?): Boolean = try {
+        setter(candidate)
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    if (apply(network)) return true
+    return network != null && apply(null)
 }
 
 /** Only transitions of the selected physical path affect existing connections and RTT samples. */

@@ -40,9 +40,10 @@ type Proxy struct {
 }
 
 type ProxyGroup struct {
-	Type    string   `json:"type"`
-	Now     string   `json:"now"`
-	Proxies []*Proxy `json:"proxies"`
+	Type                 string   `json:"type"`
+	Now                  string   `json:"now"`
+	Proxies              []*Proxy `json:"proxies"`
+	RouteHealthAvailable bool     `json:"routeHealthAvailable"`
 }
 
 type sortableProxyList struct {
@@ -118,7 +119,8 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 		return nil
 	}
 
-	proxies := convertProxies(g.Proxies(), uiSubtitlePattern, groupDelayURL(g), time.Now(), nodes.scope(g.Providers()))
+	testURL := groupDelayURL(g)
+	proxies := convertProxies(g.Proxies(), uiSubtitlePattern, testURL, time.Now(), nodes.scope(g.Providers()))
 
 	switch sortMode {
 	case Title:
@@ -134,7 +136,7 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 		wrapper := &sortableProxyList{
 			list: proxies,
 			less: func(a, b *Proxy) bool {
-				return a.NodeDelay < b.NodeDelay
+				return lessDisplayLatency(a, b)
 			},
 		}
 
@@ -144,10 +146,38 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 	}
 
 	return &ProxyGroup{
-		Type:    g.Type().String(),
-		Now:     g.Now(),
-		Proxies: proxies,
+		Type:                 g.Type().String(),
+		Now:                  g.Now(),
+		Proxies:              proxies,
+		RouteHealthAvailable: testURL != "" && len(g.Providers()) > 0,
 	}
+}
+
+// Sort the same measurements shown by the badge, without comparing direct
+// RTT and HTTP website latency as if they were interchangeable measurements.
+// Stable sorting retains subscription order for equal and unknown rows.
+func displayLatencyRank(p *Proxy) (rank, ms int) {
+	if p == nil || p.IsGroup {
+		return 2, unknownDisplayDelay
+	}
+	switch p.Type {
+	case "Direct", "Reject", "RejectDrop", "Compatible", "Pass", "PassRule", "Rematch", "Dns":
+		return 2, unknownDisplayDelay
+	}
+	if p.NodeTestState == "measured" && (p.NodeDelayKind == "tcp" || p.NodeDelayKind == "quic") &&
+		p.NodeDelay > 0 && p.NodeDelay < unknownDisplayDelay && p.NodeFreshForMs > 0 {
+		return 0, p.NodeDelay
+	}
+	if p.Delay > 0 && p.Delay < unknownDisplayDelay && p.RouteFreshForMs > 0 {
+		return 1, p.Delay
+	}
+	return 2, unknownDisplayDelay
+}
+
+func lessDisplayLatency(a, b *Proxy) bool {
+	ar, am := displayLatencyRank(a)
+	br, bm := displayLatencyRank(b)
+	return ar < br || ar == br && am < bm
 }
 
 // QueryProxyGroupSelections returns lightweight, aligned current-selection names
@@ -461,6 +491,7 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 	// One verified physical path read per group, not per node or under the
 	// batch mutex. Sockets and results are checked separately at probe time.
 	ready := nodeProtectionReady()
+	showRouteHistory := testURL != "" && nodes.routeHistoryCurrent(scope)
 
 	for _, p := range proxies {
 		name := p.Name()
@@ -478,7 +509,7 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 			}
 		}
 		delay, routeTTL := unknownDisplayDelay, int64(0)
-		if testURL != "" {
+		if showRouteHistory {
 			delay, routeTTL = routeDelayReading(p.ExtraDelayHistories(), testURL, now, scope.pathSince)
 		}
 
@@ -508,6 +539,13 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 			NodeDelayKind: kind, NodeTestID: id, NodeTestState: state, NodeFreshForMs: remaining,
 			IsGroup: isGroup,
 		})
+	}
+	// Expiry cutoff may have advanced while a large group was converted.
+	if showRouteHistory && !nodes.routeHistoryCurrent(scope) {
+		for _, p := range result {
+			p.Delay = unknownDisplayDelay
+			p.RouteFreshForMs = 0
+		}
 	}
 	return result
 }

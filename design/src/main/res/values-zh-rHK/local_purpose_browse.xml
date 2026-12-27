@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_filter_common">常用</string>
+    <string name="local_purpose_filter_configured">已設定</string>
+    <string name="local_purpose_filter_all">全部</string>
+    <string name="local_purpose_filter_ai">AI</string>
+    <string name="local_purpose_filter_media">影音</string>
+    <string name="local_purpose_filter_social">社交</string>
+    <string name="local_purpose_filter_gaming">遊戲</string>
+    <string name="local_purpose_filter_work">辦公</string>
+    <string name="local_purpose_filter_shopping">購物</string>
+    <string name="local_purpose_filter_daily">日常</string>
+    <string name="local_purpose_search_all">搜尋全部服務</string>
+    <string name="local_purpose_configured_empty">暫無自訂分流</string>
+    <string name="local_purpose_row_loaded">%1$s · 補充規則已載入</string>
+    <string name="local_purpose_row_pending">%1$s · 待驗證</string>
+    <string name="local_purpose_row_inactive">%1$s · 未生效</string>
+    <string name="local_purpose_row_reselect">%1$s · 需重選</string>
+    <string name="local_purpose_row_unverified">%1$s · 未驗證</string>
+</resources>

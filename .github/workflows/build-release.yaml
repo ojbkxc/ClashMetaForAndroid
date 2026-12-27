@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-v203:
-        description: 'Replace the current v2.0.3 (build 200028) only after verification'
+        description: 'Legacy v2.0.3 replacement (not for new stable releases)'
         type: boolean
         default: false
 
@@ -227,7 +227,48 @@ jobs:
           target=$(git rev-parse HEAD)
           echo "<!-- android-version-code: $CODE -->" > notes.md
           if [[ "$REPLACE" != true ]]; then
-            gh release create "$TAG" dist/* --target "$target" --latest --generate-notes --notes-file notes.md
+            # A new stable version must not displace the previous latest before the
+            # new package is uploaded and both checksums are verified.
+            [[ -z "$(git ls-remote origin "refs/tags/$TAG")" ]]
+            gh api --paginate --slurp "$repo/releases?per_page=100" |
+              jq -e --arg tag "$TAG" 'add | all(.[]; .tag_name != $tag)'
+            if [[ "$TAG" == v2.0.4 ]]; then
+              cat >> notes.md <<'NOTES'
+
+          ## 蓝星网络 v2.0.4
+          Android ARM64 · `com.lxseek.alpha` · 200030
+
+          - 网络切换：无默认路由的 Wi-Fi 不阻塞可用蜂窝网络，旧路径测速结果及时失效。
+          - 测速：直测与代理补测使用同一服务，按有效直测、代理延迟及未知分层排序。
+          - 分流：常用、已配置、全部与用途分类，支持全局搜索；保留订阅规则优先级。
+          - 首页：模式与节点按已加载配置一并确认，减少重复刷新及闪动。
+          - 更新：请求可取消、窗口生命周期保护，下载仍验证签名及 SHA-256。
+          - 订阅：减少旧配置文件的重复复制与更新时间递归扫描。
+          - 签名保持不变，可覆盖同包名的 v2.0.3。
+
+          NOTES
+            fi
+            gh release create "$TAG" dist/* --draft --target "$target" --title "蓝星网络 $TAG" --notes-file notes.md
+            id=$(gh api --paginate --slurp "$repo/releases?per_page=100" |
+              jq -er --arg tag "$TAG" 'add | map(select(.draft and .tag_name == $tag)) | if length == 1 then .[0].id else error("unexpected draft") end')
+            [[ "$id" =~ ^[0-9]+$ ]]
+            gh api "$repo/releases/$id" > new-draft.json
+            jq -e --arg tag "$TAG" --arg target "$target" --arg marker "<!-- android-version-code: $CODE -->" \
+              '.draft and (.tag_name == $tag) and (.target_commitish == $target) and (.body | contains($marker)) and
+              (.assets | length == 2) and all(.assets[]; .state == "uploaded")' new-draft.json
+            jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  dist/" + .name' new-draft.json | sha256sum -c -
+            [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]
+            # GitHub may defer creating the tag until publishing the draft.
+            new_ref=$(git ls-remote origin "refs/tags/$TAG" | awk '{print $1}')
+            [[ -z "$new_ref" || "$new_ref" == "$target" ]]
+            gh api --method PATCH "$repo/releases/$id" -f target_commitish="$target" \
+              -F draft=false -F prerelease=false -f make_latest=true --jq .html_url
+            [[ "$(gh api "$repo/releases/latest" --jq .id)" == "$id" ]]
+            [[ "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" == "$target" ]]
+            gh release download "$TAG" --dir published
+            (cd published && sha256sum -c *.sha256)
+            cmp published/*.apk dist/*.apk
+            cmp published/*.sha256 dist/*.sha256
             exit 0
           fi
 

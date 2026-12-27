@@ -45,6 +45,7 @@ class TileService : TileService() {
                 }
             }
             Tile.STATE_ACTIVE -> {
+                UpdateChecker.suppressStartupConnection()
                 stopClashService()
             }
         }

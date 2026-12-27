@@ -209,15 +209,18 @@ class ProfileManager(private val context: Context) : IProfileManager,
             download,
             total,
             expire,
-            resolveUpdatedAt(uuid, pending != null),
+            resolveUpdatedAt(uuid, pending != null, type),
             imported != null,
             pending != null
         )
     }
 
-    private fun resolveUpdatedAt(uuid: UUID, pending: Boolean): Long {
+    private fun resolveUpdatedAt(uuid: UUID, pending: Boolean, type: Profile.Type): Long {
         val root = if (pending) context.pendingDir else context.importedDir
-        return root.resolve(uuid.toString()).directoryLastModified ?: -1L
+        val profileDir = root.resolve(uuid.toString())
+        if (!pending && type != Profile.Type.File) return ProfileStorage.subscriptionUpdatedAt(profileDir)
+        // Preserve the edit time semantics for local files and drafts.
+        return profileDir.directoryLastModified ?: -1L
     }
 
     private fun cloneImportedFiles(source: UUID, target: UUID = source) {

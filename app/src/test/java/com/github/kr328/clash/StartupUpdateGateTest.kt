@@ -5,6 +5,24 @@ import org.junit.Test
 
 class StartupUpdateGateTest {
     private val candidate = ReleasePolicy.Release("v2.0.3", 200006, "apk", "https://example.invalid")
+    @Test fun explicitStopRevokesEvenAnAlreadyClaimedBootstrap() {
+        val startup = StartupConnectionClaim()
+        assertFalse(startup.canDispatch())
+        assertTrue(startup.claim())
+        assertTrue(startup.canDispatch())
+        assertFalse(startup.claim())
+        startup.suppress()
+        assertFalse(startup.canDispatch())
+        assertFalse(startup.claim())
+    }
+
+    @Test fun explicitStopBeforeClaimPreventsBootstrap() {
+        val startup = StartupConnectionClaim()
+        startup.suppress()
+        assertFalse(startup.claim())
+        assertFalse(startup.canDispatch())
+    }
+
     @Test fun initialOrExpiredCheckRoutesToVisibleActivity() {
         assertFalse(StartupUpdateGate().allowBackgroundStart(0, "2.0.2", 200002))
         val latest = StartupUpdateGate().checked(1_000, candidate)

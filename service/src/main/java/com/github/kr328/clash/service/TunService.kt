@@ -61,7 +61,14 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
                     }
                     network.onEvent { n ->
                         if (Build.VERSION.SDK_INT in 22..28) @TargetApi(22) {
-                            setUnderlyingNetworks(n?.let { arrayOf(it) })
+                            val accepted = updateLegacyUnderlyingNetwork(n) { candidate ->
+                                setUnderlyingNetworks(candidate?.let { arrayOf(it) })
+                            }
+                            if (!accepted) {
+                                // A late callback or a revoked VPN may reject the update.
+                                // Do not disconnect or retry service startup here.
+                                Log.w("VPN underlying network update rejected")
+                            }
                         }
 
                         false

@@ -116,6 +116,22 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private var nodeDeadline = 0L
     private var effectiveMode: TunnelState.Mode? = null
     private var modePending = false
+    private var routeReadable = false
+
+    private data class ProfileCardPresentation(
+        val title: String, val detail: String?, val expiry: String?, val expiryColor: Int,
+        val flowInfo: String?, val flowDescription: String?, val percent: String?,
+        val percentDescription: String?, val progress: Int,
+    )
+    private var lastProfileCard: ProfileCardPresentation? = null
+
+    private fun android.widget.TextView.setTextIfChanged(value: CharSequence?) {
+        if (!android.text.TextUtils.equals(text, value ?: "")) text = value ?: ""
+    }
+
+    private fun View.setDescriptionIfChanged(value: CharSequence?) {
+        if (!android.text.TextUtils.equals(contentDescription, value)) contentDescription = value
+    }
 
     private val colorTextPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val colorTextSecondary = context.resolveThemedColor(R.attr.colorTextSecondary)
@@ -133,13 +149,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         withContext(Dispatchers.Main) {
             val label = if (loggedIn) email.orEmpty().trim()
                 else context.getString(R.string.home_header_sign_in)
-            binding.accountLabel.text = label
-            binding.accountLabel.contentDescription = label.ifBlank { context.getString(R.string.home_header_account) }
+            binding.accountLabel.setTextIfChanged(label)
+            binding.accountLabel.setDescriptionIfChanged(label.ifBlank { context.getString(R.string.home_header_account) })
             binding.balancePill.apply {
                 val amount = com.github.kr328.clash.design.model.HomeWalletBalance.visibleBadgeText(loggedIn, balanceFen)
-                visibility = if (amount != null) View.VISIBLE else View.GONE
-                text = amount.orEmpty()
-                contentDescription = amount?.let { context.getString(R.string.home_wallet_verified_description, it) }
+                val visible = if (amount != null) View.VISIBLE else View.GONE
+                if (visibility != visible) visibility = visible
+                setTextIfChanged(amount)
+                setDescriptionIfChanged(amount?.let { context.getString(R.string.home_wallet_verified_description, it) })
             }
         }
     }
@@ -150,9 +167,11 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         loggedIn: Boolean,
         hasActiveProfile: Boolean,
         connectionSettled: Boolean,
+        resetRoute: Boolean = false,
     ) {
         withContext(Dispatchers.Main) {
             loaded = true
+            val wasRunning = this@MainDesign.running
             this@MainDesign.running = running
             this@MainDesign.proxyScope = HomeProxyScope.resolve(running, activeTun)
             this@MainDesign.loggedIn = loggedIn
@@ -165,17 +184,19 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             }
             binding.clashRunning = running
             binding.homeLoaded = true
-            updateModeButtons()
-            if (!running) {
+            if (resetRoute || !running) {
                 effectiveMode = null
+                routeReadable = false
                 resetHomeNode()
                 modePending = false
-                updateModeButtons()
                 binding.hasTrafficReading = false
                 lastTraffic = null
-                binding.trafficUpload.text = ""
-                binding.trafficDownload.text = ""
+                binding.trafficUpload.setTextIfChanged("")
+                binding.trafficDownload.setTextIfChanged("")
+                binding.trafficUpload.setDescriptionIfChanged(null)
+                binding.trafficDownload.setDescriptionIfChanged(null)
             }
+            if (wasRunning != running || resetRoute) updateModeButtons()
             renderHero()
         }
     }
@@ -351,7 +372,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         withContext(Dispatchers.Main) {
             if (nodeDeadline != 0L && android.os.SystemClock.elapsedRealtime() >= nodeDeadline) {
                 nodeDeadline = 0L
-                binding.homeNodeTitle.text = homeNode ?: context.getString(R.string.home_choose_node)
+                binding.homeNodeTitle.setTextIfChanged(homeNode ?: context.getString(R.string.home_choose_node))
             }
             if (value == null) {
                 lastTraffic = null
@@ -361,10 +382,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 binding.hasTrafficReading = true
                 val uploaded = value.trafficUpload()
                 val downloaded = value.trafficDownload()
-                binding.trafficUpload.text = "↑ $uploaded"
-                binding.trafficDownload.text = "↓ $downloaded"
-                binding.trafficUpload.contentDescription = context.getString(R.string.home_total_sent, uploaded)
-                binding.trafficDownload.contentDescription = context.getString(R.string.home_total_received, downloaded)
+                binding.trafficUpload.setTextIfChanged("↑ $uploaded")
+                binding.trafficDownload.setTextIfChanged("↓ $downloaded")
+                binding.trafficUpload.setDescriptionIfChanged(context.getString(R.string.home_total_sent, uploaded))
+                binding.trafficDownload.setDescriptionIfChanged(context.getString(R.string.home_total_received, downloaded))
             }
         }
     }
@@ -399,7 +420,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     private fun updateModeButtons() {
         fun button(view: MaterialButton, mode: TunnelState.Mode) {
-            val control = HomeModeControl(running, modePending, effectiveMode == mode)
+            val control = HomeModeControl(running && routeReadable, modePending, effectiveMode == mode)
             // Explicit tint wins over Material's disabled tint: the selected
             // control stays visually strongest even though a second tap is a no-op.
             view.isEnabled = control.canSwitch
@@ -424,39 +445,48 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
     }
 
-    // Only display the mode returned by the service. A missing/undecodable
-    // result must never be presented as Rule mode.
-    suspend fun setMode(mode: TunnelState.Mode?) {
-        withContext(Dispatchers.Main) {
-            if (effectiveMode == mode) return@withContext
+    // A changed core mode and selected leaf are painted together. No
+    // transient “Choose node” frame while only the mode is being refreshed.
+    suspend fun applyHomeRoute(mode: TunnelState.Mode?, name: String?, ms: Int?, deadline: Long,
+                               pending: Boolean) = withContext(Dispatchers.Main) {
+        val confirmedMode = mode.takeIf { running }
+        val readable = confirmedMode != null
+        val rerender = effectiveMode != confirmedMode || routeReadable != readable || modePending != pending
+        effectiveMode = confirmedMode
+        routeReadable = readable
+        modePending = pending
+        if ((confirmedMode != TunnelState.Mode.Rule && confirmedMode != TunnelState.Mode.Global) || name.isNullOrBlank()) {
             resetHomeNode()
-            effectiveMode = mode
+        } else {
+            homeNode = name
+            val fresh = ms != null && android.os.SystemClock.elapsedRealtime() < deadline
+            nodeDeadline = if (fresh) deadline else 0L
+            binding.homeNodeTitle.setTextIfChanged(if (fresh) "$name · $ms ms" else name)
+        }
+        if (rerender) {
             updateModeButtons()
             renderHero()
         }
     }
 
+    // A busy profile lock or activity resume does not establish a new mode.
+    // Keep the last confirmed display for the same UUID, but lock mode taps.
+    suspend fun markHomeRouteUnconfirmed(pending: Boolean = modePending) = withContext(Dispatchers.Main) {
+        if (routeReadable || modePending != pending) {
+            routeReadable = false
+            modePending = pending
+            updateModeButtons()
+            renderHero()
+        }
+    }
+
+    suspend fun setMode(mode: TunnelState.Mode?) =
+        applyHomeRoute(mode, null, null, 0L, pending = false)
+
     private fun resetHomeNode() {
         homeNode = null
         nodeDeadline = 0L
-        val label = context.getString(R.string.home_choose_node)
-        if (!android.text.TextUtils.equals(binding.homeNodeTitle.text, label)) binding.homeNodeTitle.text = label
-    }
-
-    suspend fun clearHomeNode() = withContext(Dispatchers.Main) {
-        resetHomeNode()
-    }
-
-    suspend fun setHomeNode(mode: TunnelState.Mode, name: String, ms: Int?, deadline: Long) {
-        withContext(Dispatchers.Main) {
-            if (!binding.clashRunning || effectiveMode != mode) return@withContext
-            val label = name
-            homeNode = label
-            val fresh = ms != null && android.os.SystemClock.elapsedRealtime() < deadline
-            nodeDeadline = if (fresh) deadline else 0L
-            val title = if (fresh) "$label · $ms ms" else label
-            if (!android.text.TextUtils.equals(binding.homeNodeTitle.text, title)) binding.homeNodeTitle.text = title
-        }
+        binding.homeNodeTitle.setTextIfChanged(context.getString(R.string.home_choose_node))
     }
 
     suspend fun setProfileCard(
@@ -471,37 +501,47 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         flowProgress: Int,
     ) {
         withContext(Dispatchers.Main) {
-            binding.profileTitle.text = profileName?.takeIf { it.isNotBlank() }
-                ?: context.getString(if (hasActiveProfile) R.string.profile else R.string.home_no_active_subscription)
-            val detail = subtitle?.takeIf(String::isNotBlank)
-            binding.profileSubtitle.text = detail
-            binding.profileSubtitle.visibility = if (detail == null) View.GONE else View.VISIBLE
-            val expiry = expiryText?.takeIf { it.isNotBlank() }
-            binding.profileExpiry.text = expiry.orEmpty()
-            binding.profileExpiry.setTextColor(expiryColor ?: colorTextSecondary)
-            binding.profileExpiry.visibility = if (expiry == null) View.GONE else View.VISIBLE
+            val card = ProfileCardPresentation(
+                profileName?.takeIf { it.isNotBlank() }
+                    ?: context.getString(if (hasActiveProfile) R.string.profile else R.string.home_no_active_subscription),
+                subtitle?.takeIf(String::isNotBlank), expiryText?.takeIf(String::isNotBlank),
+                expiryColor ?: colorTextSecondary, flowInfo, flowDescription, flowPercentText,
+                flowPercentDescription, flowProgress.coerceIn(0, 1000),
+            )
+            val previous = lastProfileCard
+            if (previous == card) return@withContext
+            lastProfileCard = card
+            binding.profileTitle.setTextIfChanged(card.title)
+            binding.profileSubtitle.setTextIfChanged(card.detail)
+            binding.profileSubtitle.visibility = if (card.detail == null) View.GONE else View.VISIBLE
+            binding.profileExpiry.setTextIfChanged(card.expiry)
+            if (previous?.expiryColor != card.expiryColor)
+                binding.profileExpiry.setTextColor(card.expiryColor)
+            binding.profileExpiry.visibility = if (card.expiry == null) View.GONE else View.VISIBLE
 
-            val showFlow = !flowInfo.isNullOrBlank()
+            val showFlow = !card.flowInfo.isNullOrBlank()
             binding.hasFlowInfo = showFlow
             if (showFlow) {
-                binding.profileFlowInfo.text = flowInfo
-                binding.profileFlowInfo.contentDescription = flowDescription
-                binding.profileFlowPercent.text = flowPercentText ?: ""
-                binding.profileFlowPercent.contentDescription = flowPercentDescription
-                binding.profileFlowProgressBar.progress = flowProgress.coerceIn(0, 1000)
-                val indicatorColor = when {
-                    flowProgress >= 850 -> colorError
-                    flowProgress >= 600 -> colorWarning
-                    else -> colorSuccess
+                binding.profileFlowInfo.setTextIfChanged(card.flowInfo)
+                binding.profileFlowInfo.setDescriptionIfChanged(card.flowDescription)
+                binding.profileFlowPercent.setTextIfChanged(card.percent)
+                binding.profileFlowPercent.setDescriptionIfChanged(card.percentDescription)
+                if (previous == null || previous.progress != card.progress || previous.flowInfo.isNullOrBlank()) {
+                    binding.profileFlowProgressBar.progress = card.progress
+                    val indicatorColor = when {
+                        card.progress >= 850 -> colorError
+                        card.progress >= 600 -> colorWarning
+                        else -> colorSuccess
+                    }
+                    binding.profileFlowProgressBar.setIndicatorColor(indicatorColor)
                 }
-                binding.profileFlowProgressBar.setIndicatorColor(indicatorColor)
             }
         }
     }
 
     private fun nextStatusMode(): TunnelState.Mode? = HomeModeControl.nextMode(
         current = effectiveMode,
-        ready = loaded && running && proxyScope == HomeProxyScope.Tun && targetRunning == null && !toggleRequested,
+        ready = loaded && running && routeReadable && proxyScope == HomeProxyScope.Tun && targetRunning == null && !toggleRequested,
         pending = modePending,
     )
 
@@ -543,7 +583,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val modeRequest = request == Request.ModeRule || request == Request.ModeGlobal
         if (modeRequest) {
             val desired = if (request == Request.ModeRule) TunnelState.Mode.Rule else TunnelState.Mode.Global
-            if (!HomeModeControl(running, modePending, effectiveMode == desired).canSwitch) return
+            if (!HomeModeControl(running && routeReadable, modePending, effectiveMode == desired).canSwitch) return
         }
         if (requests.trySend(request).isSuccess && modeRequest) {
             modePending = true

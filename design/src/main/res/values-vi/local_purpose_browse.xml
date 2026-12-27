@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_filter_common">Phổ biến</string>
+    <string name="local_purpose_filter_configured">Đã thiết lập</string>
+    <string name="local_purpose_filter_all">Tất cả</string>
+    <string name="local_purpose_filter_ai">AI</string>
+    <string name="local_purpose_filter_media">Giải trí</string>
+    <string name="local_purpose_filter_social">Mạng xã hội</string>
+    <string name="local_purpose_filter_gaming">Trò chơi</string>
+    <string name="local_purpose_filter_work">Công việc</string>
+    <string name="local_purpose_filter_shopping">Mua sắm</string>
+    <string name="local_purpose_filter_daily">Hằng ngày</string>
+    <string name="local_purpose_search_all">Tìm mọi dịch vụ</string>
+    <string name="local_purpose_configured_empty">Chưa có tuyến tùy chỉnh.</string>
+    <string name="local_purpose_row_loaded">%1$s · đã nạp quy tắc bổ sung</string>
+    <string name="local_purpose_row_pending">%1$s · chờ xác minh</string>
+    <string name="local_purpose_row_inactive">%1$s · chưa có hiệu lực</string>
+    <string name="local_purpose_row_reselect">%1$s · cần chọn lại</string>
+    <string name="local_purpose_row_unverified">%1$s · chưa xác minh</string>
+</resources>

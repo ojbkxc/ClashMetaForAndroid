@@ -49,6 +49,9 @@ type nodeBatch struct {
 	cancel     context.CancelFunc
 	generation uint64
 	pathSince  time.Time
+	// Counts manually dispatched health checks by generation. Upstream URLTest
+	// assigns timestamps when a request finishes, not when it starts.
+	routeHealthRuns map[uint64]int
 	// Only exact instances from the active parsed profile, not names or addresses.
 	providers map[string]P.ProxyProvider
 	eligible  map[C.Proxy]nodeTarget
@@ -152,6 +155,53 @@ func recordInlineTargets(out map[C.Proxy]nodeTarget, source map[string]any, pd *
 			out[p] = t
 		}
 	}
+}
+
+// A manual provider check may already be dispatched when Android changes
+// network or profile. Its old-path results can arrive with a new timestamp.
+// Suppress only display of that history until all old-generation checks finish,
+// then move the view cutoff beyond their completions. Never mutate upstream
+// health or automatic routing state. Upstream autonomous health checks do not
+// expose start-generation metadata and remain subject to history freshness.
+func (b *nodeBatch) beginRouteHealth() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.routeHealthRuns == nil {
+		b.routeHealthRuns = make(map[uint64]int)
+	}
+	b.routeHealthRuns[b.generation]++
+	return b.generation
+}
+
+func (b *nodeBatch) finishRouteHealth(gen uint64, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := b.routeHealthRuns[gen]
+	if n == 0 {
+		return
+	}
+	if n == 1 {
+		delete(b.routeHealthRuns, gen)
+	} else {
+		b.routeHealthRuns[gen]--
+	}
+	if cutoff := now.Add(time.Nanosecond); gen != b.generation && cutoff.After(b.pathSince) {
+		b.pathSince = cutoff
+	}
+}
+
+func (b *nodeBatch) routeHistoryCurrent(sc nodeScope) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if sc.gen != b.generation || !sc.pathSince.Equal(b.pathSince) {
+		return false
+	}
+	for gen, count := range b.routeHealthRuns {
+		if gen != b.generation && count > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Active dialers may be rebound by Android when the underlying network changes.

@@ -21,9 +21,9 @@ import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.model.HomeAllowanceFormat
 import com.github.kr328.clash.design.model.RouteLatencyLabel
-import com.github.kr328.clash.design.model.RouteScope
 import com.github.kr328.clash.design.model.LocalPurposeRecovery
 import com.github.kr328.clash.util.parseLocalPurposeRoutes
+import com.github.kr328.clash.service.model.HomeRouteReadback
 import kotlinx.coroutines.withTimeoutOrNull
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.resolveThemedColor
@@ -84,6 +84,10 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var pendingMode: TunnelState.Mode? = null
     private var pendingModeUntil = 0L
     private var nextModeRead = 0L
+    private val homeReadback = HomeReadbackGate()
+    private var homeFetchSequence = 0L
+    private var homeServiceBoundary = false
+    private var homeConnectionSettled = false
     private var warningProfile: java.util.UUID? = null
     private var expiryWarned = false
     private var trafficWarned = false
@@ -107,19 +111,23 @@ class MainActivity : BaseActivity<MainDesign>() {
             select<Unit> {
                 quickStart.onReceive {
                     userConnectionAction = true
+                    UpdateChecker.suppressStartupConnection()
+                    autoStartedForUpdate = false
                     if (!clashRunning && connectionTimeout?.isActive != true) design.requestConnection(true)
                 }
                 updateConnect.onReceive { reply ->
                     // Explicit target, never toggle an already-running VPN off.
                     // If a user tapped the power control first, let their choice win.
-                    val accepted = if (!activityStarted || userConnectionAction) false
+                    val accepted = if (!activityStarted || userConnectionAction ||
+                        !UpdateChecker.canDispatchStartupConnection()) false
                         else if (clashRunning || connectionTimeout?.isActive == true) true
-                        else design.requestConnection(true).also { autoStartedForUpdate = it }
+                        else design.requestConnection(true, automaticForUpdate = true).also { autoStartedForUpdate = it }
                     reply.complete(accepted)
                 }
                 events.onReceive {
                     when (it) {
                         Event.ActivityStart -> {
+                            design.markHomeRouteUnconfirmed()
                             design.fetch()
                             design.scheduleUpdateCheck(allowAutoConnect = true)
                         }
@@ -298,7 +306,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
-    private suspend fun MainDesign.requestConnection(targetRunning: Boolean): Boolean {
+    private suspend fun MainDesign.requestConnection(targetRunning: Boolean, automaticForUpdate: Boolean = false): Boolean {
         if (isFinishing || isDestroyed || !activityStarted) return false
         if (connectionTimeout?.isActive == true) return false
         if (clashRunning == targetRunning) {
@@ -307,7 +315,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
         setConnectionTarget(targetRunning)
         val dispatched = try {
-            if (targetRunning) startClash() else {
+            if (targetRunning) startClash(automaticForUpdate) else {
                 stopClashService()
                 true
             }
@@ -445,14 +453,17 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private suspend fun MainDesign.fetch(connectionSettled: Boolean = false) {
+        if (connectionSettled) homeConnectionSettled = true
+        val fetchSequence = ++homeFetchSequence
+        val fetchEpoch = homeReadback.epoch
         val running = clashRunning
         val sync = V2BoardSync.getInstance(this@MainActivity)
         val session = sync.session
-        accountSnapshot(session).let { setAccountInfo(it.loggedIn, it.email, it.balanceFen) }
-        // Do not retain an old mode when returning from the proxy screen or
-        // when the service is restarted. We read it only from the live core.
-        setMode(null)
         val active = withProfile { queryActive() }
+        // No frame from an older fetch may overwrite a newer profile or a
+        // service transition that arrived while the database read suspended.
+        if (!activityStarted || fetchSequence != homeFetchSequence ||
+            fetchEpoch != homeReadback.epoch || running != clashRunning) return
         if (warningProfile != active?.uuid) {
             warningProfile = active?.uuid
             expiryWarned = false
@@ -508,8 +519,6 @@ class MainActivity : BaseActivity<MainDesign>() {
         val account = accountSnapshot(session)
         val belongsToAccount = account.loggedIn && active != null &&
             active.uuid.toString() == account.profileUuid
-        setAccountInfo(account.loggedIn, account.email, account.balanceFen)
-
         val used = SubscriptionPolicy.usedBytes(active?.upload ?: 0, active?.download ?: 0)
         val total = active?.total ?: 0
         val flowInfo = if (total > 0L) getString(DesignR.string.home_usage_compact,
@@ -551,15 +560,24 @@ class MainActivity : BaseActivity<MainDesign>() {
         val activeTun = if (running) withContext(Dispatchers.IO) {
             StatusClient(this@MainActivity).currentStatus()?.tun
         } else null
+        if (!activityStarted || fetchSequence != homeFetchSequence ||
+            fetchEpoch != homeReadback.epoch || running != clashRunning ||
+            session.identity() != liveIdentity) return
+        val settled = homeConnectionSettled
+        val routeReset = homeReadback.attach(active?.uuid?.toString().takeIf { running },
+            homeServiceBoundary || settled)
+        homeServiceBoundary = false
+        homeConnectionSettled = false
+        if (routeReset) pendingMode = null
+        setAccountInfo(account.loggedIn, account.email, account.balanceFen)
         setHeroState(
             activeTun = activeTun,
             running = running,
             loggedIn = account.loggedIn,
             hasActiveProfile = active?.imported == true,
-            connectionSettled = connectionSettled,
+            connectionSettled = settled,
+            resetRoute = routeReset,
         )
-        if (running) refreshHomeMode()
-
 
         val profileSubtitle = distinctConfigName?.let { getString(DesignR.string.home_profile_config_label, it) }
 
@@ -590,63 +608,59 @@ class MainActivity : BaseActivity<MainDesign>() {
             trafficWarned = true
             showToast(DesignR.string.subscription_traffic_warning, ToastDuration.Long)
         }
+
+        if (running && activityStarted && fetchSequence == homeFetchSequence) refreshHomeMode()
     }
 
     private suspend fun MainDesign.refreshHomeMode() {
-        val mode = if (!clashRunning) null else try {
-            withClash { queryTunnelState().mode }
+        val ticket = homeReadback.begin()
+        val snapshot = if (!clashRunning || ticket == null) null else try {
+            // One profile-bound Binder read for mode + selected leaf. Core
+            // readback is serialized with profile loading/selection.
+            withClash { queryHomeRoute(ticket.profileId, uiStore.proxyExcludeNotSelectable, uiStore.proxyLastGroup) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
         }
+        if (!activityStarted) return
+        if (ticket != null && !homeReadback.accepts(ticket, snapshot?.profileId ?: ticket.profileId)) return
+        val running = clashRunning
+        val confirmed = running && snapshot?.status == HomeRouteReadback.Status.Confirmed
+        val busy = running && snapshot?.status == HomeRouteReadback.Status.Busy
+        val mode = snapshot?.mode.takeIf { confirmed }
         val now = android.os.SystemClock.elapsedRealtime()
         val pending = pendingMode
-        if (pending != null && (!clashRunning || mode == pending || now >= pendingModeUntil)) {
-            pendingMode = null
-            if (clashRunning && mode != pending) {
-                showToast(DesignR.string.home_mode_change_failed, ToastDuration.Short)
+        val finishPending = pending != null && (!running || mode == pending || now >= pendingModeUntil)
+        if (finishPending) pendingMode = null
+        // A busy lock does not prove a new value. Keep confirmed text for
+        // this UUID only, but don't allow another mode tap until a fresh read.
+        if (busy) {
+            markHomeRouteUnconfirmed(pending = pendingMode != null)
+        } else {
+            val node = snapshot?.node?.takeIf {
+                confirmed && (mode == TunnelState.Mode.Rule || mode == TunnelState.Mode.Global) &&
+                    !it.isGroup && it.name.isNotBlank()
             }
-        }
-        setModePending(pendingMode != null)
-        showHomeMode(mode.takeIf { clashRunning })
-        // While waiting, read again on the next ticker. Normal refresh reads only
-        // the selected leaf summary, never serializes an entire proxy group.
-        nextModeRead = now + if (pendingMode != null) 1_000L else 5_000L
-    }
-
-    private suspend fun MainDesign.showHomeMode(mode: TunnelState.Mode?) {
-        setMode(mode)
-        if (mode == null || (mode != TunnelState.Mode.Global && mode != TunnelState.Mode.Rule) || !clashRunning) return
-        val measuredAt = android.os.SystemClock.elapsedRealtime()
-        val selection = try {
-            withClash {
-                val group = if (mode == TunnelState.Mode.Global) "GLOBAL" else {
-                    val groups = queryProxyGroupNames(uiStore.proxyExcludeNotSelectable)
-                    groups.getOrNull(RouteScope.Rule.initialPage(groups, uiStore.proxyLastGroup))
+            val delay = node?.let { selected ->
+                selected.nodeDelay.takeIf {
+                    selected.nodeFreshForMs > 0 && RouteLatencyLabel.from(
+                        selected.isGroup, it, selected.nodeDelayKind, selected.nodeTestState, selected.type
+                    ) == RouteLatencyLabel.Numeric
                 }
-                group?.let { it to querySelectedHomeProxy(it) }
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
+            applyHomeRoute(mode, node?.name, delay,
+                (snapshot?.sampledAtMs ?: 0L) + (node?.nodeFreshForMs ?: 0L).coerceIn(0L, 60_000L),
+                pending = pendingMode != null)
         }
-        if (!activityStarted || !clashRunning) return
-        val node = selection?.second
-        if (selection == null || node == null || node.isGroup || node.name.isBlank()) {
-            clearHomeNode()
-            return
-        }
-        val delay = node.nodeDelay.takeIf {
-            node.nodeFreshForMs > 0 && RouteLatencyLabel.from(
-                node.isGroup, it, node.nodeDelayKind, node.nodeTestState, node.type
-            ) == RouteLatencyLabel.Numeric
-        }
-        setHomeNode(mode, node.name, delay, measuredAt + node.nodeFreshForMs.coerceIn(0L, 60_000L))
+        // Only pending/busy refresh needs the fast cadence.
+        nextModeRead = now + if (pendingMode != null || busy || !confirmed) 1_000L else 5_000L
+        if (finishPending && running && mode != pending)
+            showToast(DesignR.string.home_mode_change_failed, ToastDuration.Short)
     }
 
     private suspend fun MainDesign.fetchTraffic() {
+        val epoch = homeReadback.epoch
         val value = try {
             withClash { queryTrafficTotal() }
         } catch (cancelled: CancellationException) {
@@ -656,17 +670,46 @@ class MainActivity : BaseActivity<MainDesign>() {
             // Hide stale totals, but keep the home event loop and controls alive.
             null
         }
-        setForwarded(value.takeIf { activityStarted && clashRunning })
+        if (epoch == homeReadback.epoch) setForwarded(value.takeIf { activityStarted && clashRunning })
     }
 
     private fun formatBytes(bytes: Long): String = HomeAllowanceFormat.bytes(bytes)
 
+    override fun onProfileChanged() {
+        homeReadback.invalidate()
+        super.onProfileChanged()
+    }
+
+    override fun onProfileLoaded() {
+        homeReadback.invalidate()
+        super.onProfileLoaded()
+    }
+
+    override fun onServiceRecreated() {
+        homeServiceBoundary = true
+        homeReadback.invalidate()
+        super.onServiceRecreated()
+    }
+
+    override fun onStarted() {
+        homeServiceBoundary = true
+        homeReadback.invalidate()
+        super.onStarted()
+    }
+
+    override fun onStopped(cause: String?) {
+        homeServiceBoundary = true
+        homeReadback.invalidate()
+        super.onStopped(cause)
+    }
+
     override fun onStop() {
+        homeReadback.invalidate()
         design?.dismissPurposeRecovery()
         super.onStop()
     }
 
-    private suspend fun MainDesign.startClash(): Boolean {
+    private suspend fun MainDesign.startClash(automaticForUpdate: Boolean): Boolean {
         if (!withProfile { hasActiveImportedProfile() }) {
             showToast(DesignR.string.no_profile_selected, ToastDuration.Long) {
                 setAction(DesignR.string.profiles) {
@@ -678,12 +721,14 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         // The permission result must be rechecked through VpnService.prepare.
         // No local-core fallback exists when permission is denied or revoked.
+        if (automaticForUpdate && !UpdateChecker.canDispatchStartupConnection()) return false
         val vpnRequest = startClashService() ?: return true
         val result = startActivityForResult(
             ActivityResultContracts.StartActivityForResult(),
             vpnRequest
         )
-        if (isFinishing || isDestroyed) return false
+        if (isFinishing || isDestroyed ||
+            (automaticForUpdate && !UpdateChecker.canDispatchStartupConnection())) return false
         if (result.resultCode == RESULT_OK && startClashService() == null) return true
 
         showToast(DesignR.string.home_vpn_retry, ToastDuration.Long) {

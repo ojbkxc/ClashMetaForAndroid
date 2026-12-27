@@ -1,0 +1,58 @@
+package com.github.kr328.clash
+
+import com.github.kr328.clash.core.model.Proxy
+import com.github.kr328.clash.core.model.ProxyGroup
+import org.junit.Assert.*
+import org.junit.Test
+
+class QuickRouteTestPlanTest {
+    private fun row(
+        state: String,
+        directMs: Int = 65535,
+        directKind: String = "",
+        directFresh: Long = 0,
+        proxyMs: Int = 65535,
+        routeFresh: Long = 0,
+        testId: String = "",
+        type: String = "Hysteria2",
+        isGroup: Boolean = false,
+    ) = Proxy(name = "test", title = "test", subtitle = "", type = type, delay = proxyMs,
+        isGroup = isGroup, nodeDelay = directMs, nodeDelayKind = directKind, nodeTestId = testId,
+        nodeTestState = state, nodeFreshForMs = directFresh, routeFreshForMs = routeFresh)
+
+    private fun plan(vararg rows: Proxy, available: Boolean = true) =
+        QuickRouteTestPlan.from(ProxyGroup("Selector", rows.toList(), "", available))
+
+    @Test fun currentNodeIdentityDrivesDirectPhaseForSupportedProtocols() {
+        for (type in listOf("Hysteria2", "Vless", "AnyTLS")) {
+            for (state in listOf("pending", "failed", "measured")) {
+                val node = row(state, directMs = 73,
+                    directKind = if (type == "Hysteria2") "quic" else "tcp", directFresh = 1000,
+                    testId = "current", type = type)
+                assertTrue(plan(node).direct)
+                assertFalse(plan(node.copy(nodeTestId = "")).direct)
+            }
+        }
+        assertFalse(plan(row("unavailable", testId = "old")).direct)
+        assertFalse(plan(row("unsupported", testId = "old")).direct)
+    }
+
+    @Test fun fallbackNeedsRealGroupUrlAndMissingNonPendingMeasurement() {
+        val missing = row("unsupported")
+        val pending = row("pending", testId = "current")
+        val measured = row("measured", 90, "quic", 1000, testId = "current")
+        val failed = row("failed", proxyMs = 77, routeFresh = 1000, testId = "current")
+        assertTrue(plan(missing).fallback)
+        assertFalse(plan(missing, available = false).fallback)
+        assertFalse(plan(pending).fallback)
+        assertFalse(plan(measured, failed).fallback)
+        assertTrue(plan(failed.copy(routeFreshForMs = 0L)).fallback)
+        assertFalse(plan(row("unsupported", type = "Direct"), row("unsupported", isGroup = true)).fallback)
+    }
+
+    @Test fun onlyRecentThrottleCanContinueAfterDirectError() {
+        assertTrue(QuickRouteTestPlan.canContinueAfterDirectError("node_test_recent"))
+        for (message in listOf(null, "", "node_changed", "node_batch_busy", "remote_error"))
+            assertFalse(QuickRouteTestPlan.canContinueAfterDirectError(message))
+    }
+}

@@ -90,10 +90,7 @@ class ProfileReceiver : BroadcastReceiver() {
                 return
 
             val current = System.currentTimeMillis()
-            val last = context.importedDir
-                .resolve(imported.uuid.toString())
-                .resolve("config.yaml")
-                .lastModified()
+            val last = ProfileStorage.subscriptionUpdatedAt(context.importedDir.resolve(imported.uuid.toString()))
 
             // file not existed
             if (last <= 0)

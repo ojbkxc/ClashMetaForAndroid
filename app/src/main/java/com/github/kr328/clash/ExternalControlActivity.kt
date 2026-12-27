@@ -70,11 +70,15 @@ class ExternalControlActivity : Activity(), CoroutineScope by MainScope() {
                 Toast.makeText(this, R.string.external_control_started, Toast.LENGTH_LONG).show()
             }
 
-            Intents.ACTION_STOP_CLASH -> if((StatusClient(this).currentProfile() != null)) {
-                stopClash()
-            }
-            else {
-                Toast.makeText(this, R.string.external_control_stopped, Toast.LENGTH_LONG).show()
+            Intents.ACTION_STOP_CLASH -> {
+                // An explicit stop also wins when a startup consent/dispatch is pending.
+                UpdateChecker.suppressStartupConnection()
+                if (StatusClient(this).currentProfile() != null) {
+                    stopClash()
+                } else {
+                    stopClashService()
+                    Toast.makeText(this, R.string.external_control_stopped, Toast.LENGTH_LONG).show()
+                }
             }
         }
         return finish()
@@ -89,6 +93,7 @@ class ExternalControlActivity : Activity(), CoroutineScope by MainScope() {
     }
 
     private fun stopClash() {
+        UpdateChecker.suppressStartupConnection()
         stopClashService()
         Toast.makeText(this, R.string.external_control_stopped, Toast.LENGTH_LONG).show()
     }

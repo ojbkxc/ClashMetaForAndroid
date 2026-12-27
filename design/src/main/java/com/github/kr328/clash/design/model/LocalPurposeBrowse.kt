@@ -1,0 +1,72 @@
+package com.github.kr328.clash.design.model
+
+import com.github.kr328.clash.design.model.LocalPurposeKind.*
+
+/** Presentation only: IDs and native routing precedence are unchanged. */
+enum class LocalPurposeFilter {
+    Common, Configured, All, AI, Media, Social, Gaming, Work, Shopping, Daily;
+
+    private fun category(purpose: LocalPurposeKind): LocalPurposeFilter =
+        when (purpose) {
+            LocalPurposeKind.AI, DeepSeek, HuggingFace, Perplexity, Grok, Mistral, Poe, Cursor,
+            Qwen, Kimi, Doubao, Yuanbao, Zhipu -> LocalPurposeFilter.AI
+            Streaming, Bilibili, Douyin, TencentVideo, Hongguo, Iqiyi, Youku, Migu,
+            Netease, TikTok, Spotify, Twitch, PrimeVideo, HboMax, Hulu, Kuaishou,
+            MangoTV, QQMusic, Kugou, Kuwo -> LocalPurposeFilter.Media
+            TencentSocial, Xiaohongshu, Telegram, WhatsApp, Facebook, Instagram, X,
+            Reddit, Discord, Signal, LinkedIn, Weibo, Zhihu, Douban -> LocalPurposeFilter.Social
+            Steam, Epic, Xbox, PlayStation, Nintendo -> LocalPurposeFilter.Gaming
+            Microsoft, GitHub, GitLab, Zoom, Slack, Notion, Dropbox, Wps, Feishu,
+            Dingtalk, TencentMeeting, AliDrive -> LocalPurposeFilter.Work
+            Alibaba, Amazon, Ebay, PayPal, Jd, Pinduoduo, Meituan, Eleme, Alipay -> LocalPurposeFilter.Shopping
+            Google, Baidu, Apple, Wikipedia, Amap, Didi, Ctrip, Fliggy, Railway,
+            Quark, Xunlei, Huawei, Xiaomi -> LocalPurposeFilter.Daily
+        }
+
+    fun includes(purpose: LocalPurposeKind, configured: Boolean): Boolean = when (this) {
+        Common -> purpose in common
+        Configured -> configured
+        All -> true
+        else -> category(purpose) == this
+    }
+
+    companion object {
+        // Fixed starter selection, not observed usage, ranking or automatic route.
+        private val common = setOf(Google, LocalPurposeKind.AI, Streaming, DeepSeek, TencentSocial,
+            Bilibili, Douyin, Telegram, TikTok, Xiaohongshu, GitHub, Steam)
+    }
+}
+
+/** Read-only projection of the native receipt, never a claim that specific traffic matched. */
+enum class LocalPurposeRouteState { Follow, Loaded, Pending, Inactive, Reselect, Unverified }
+
+object LocalPurposeBrowse {
+    /** Search spans the entire catalog except offline recovery, which only shows saved rows. */
+    fun visible(snapshot: LocalPurposeRoutes, filter: LocalPurposeFilter, query: String,
+                restoreOnly: Boolean, label: (LocalPurposeKind) -> String): List<LocalPurposeKind> {
+        val needle = query.trim()
+        return LocalPurposeKind.values().filter {
+            val configured = snapshot.group(it).isNotEmpty()
+            when {
+                restoreOnly && !configured -> false
+                needle.isNotEmpty() -> it.matches(needle, label(it))
+                restoreOnly -> true
+                else -> filter.includes(it, configured)
+            }
+        }.sortedWith(compareBy<LocalPurposeKind> { it.section.ordinal }
+            .thenBy { snapshot.group(it).isEmpty() }.thenBy { it.ordinal })
+    }
+
+    fun state(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind): LocalPurposeRouteState {
+        val group = snapshot.group(purpose)
+        if (group.isEmpty()) return LocalPurposeRouteState.Follow
+        return when (snapshot.status) {
+            LocalPurposeStatus.Applied -> if (group in snapshot.selectableGroups)
+                LocalPurposeRouteState.Loaded else LocalPurposeRouteState.Reselect
+            LocalPurposeStatus.Pending -> LocalPurposeRouteState.Pending
+            LocalPurposeStatus.Inactive -> LocalPurposeRouteState.Inactive
+            LocalPurposeStatus.Invalid -> LocalPurposeRouteState.Reselect
+            else -> LocalPurposeRouteState.Unverified
+        }
+    }
+}

@@ -23,6 +23,20 @@ class MainApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
+        val processName = currentProcessName
+        DiagnosticJournal.init(filesDir, processName != packageName, BuildConfig.VERSION_CODE)
+        Thread.getDefaultUncaughtExceptionHandler()?.let { previous ->
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                try {
+                    DiagnosticJournal.recordCrash(error)
+                } finally {
+                    previous.uncaughtException(thread, error)
+                }
+            }
+        }
+
+        DiagnosticJournal.record(DiagnosticJournal.Source.APP, DiagnosticJournal.Event.PROCESS_STARTED,
+            detail = if (processName == packageName) 0 else 1)
         ConfigManager.init(
             this,
             BuildConfig.V2BOARD_URL,
@@ -34,21 +48,6 @@ class MainApplication : Application() {
 
         // Initialize sync log file
         SyncLog.init(this)
-
-        val processName = currentProcessName
-        DiagnosticJournal.init(filesDir, processName != packageName, BuildConfig.VERSION_CODE)
-        DiagnosticJournal.record(DiagnosticJournal.Source.APP, DiagnosticJournal.Event.PROCESS_STARTED,
-            detail = if (processName == packageName) 0 else 1)
-
-        Thread.getDefaultUncaughtExceptionHandler()?.let { previous ->
-            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-                try {
-                    DiagnosticJournal.recordCrash(error)
-                } finally {
-                    previous.uncaughtException(thread, error)
-                }
-            }
-        }
 
         Log.d("Process $processName started")
 

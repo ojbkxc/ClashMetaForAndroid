@@ -10,15 +10,15 @@ import com.github.kr328.clash.common.constants.Permissions
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.TunnelState
+import com.github.kr328.clash.core.model.ProxySort
 import com.github.kr328.clash.design.ProxyDesign
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.VisibleRouteLoad
 import com.github.kr328.clash.design.model.RouteSelectionGate
-import com.github.kr328.clash.design.model.RouteDisplayLatency
-import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.remote.Remote
 import com.github.kr328.clash.service.remote.IClashManager
+import com.github.kr328.clash.service.remote.IRemoteService
 import com.github.kr328.clash.util.parseLocalPurposeRoutes
 import com.github.kr328.clash.design.util.showExceptionToast
 import kotlinx.coroutines.CancellationException
@@ -43,15 +43,16 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
         val manualProbeGate = Mutex()
     }
 
-    private suspend fun <T> awaitDispatchedProbe(block: suspend IClashManager.() -> T): T {
-        // Resolve while cancellable. An already dispatched probe is awaited once;
-        // never retry it against a replacement service after the screen has changed.
-        val remote = Remote.service.remote.get()
-        return withContext(Dispatchers.IO) {
-            val manager = remote.clash()
-            currentCoroutineContext().ensureActive()
-            withContext(NonCancellable) { manager.block() }
-        }
+    private suspend fun <T> awaitDispatchedProbe(
+        remote: IRemoteService,
+        manager: IClashManager,
+        block: suspend IClashManager.() -> T,
+    ): T = withContext(Dispatchers.IO) {
+        // Resolve and pin a service once per explicit gesture. An already
+        // dispatched probe is drained; never retry against a replacement service.
+        currentCoroutineContext().ensureActive()
+        check(Remote.service.remote.isCurrent(remote)) { "node_changed" }
+        withContext(NonCancellable) { manager.block() }
     }
 
     private val physicalNetworkChanged = object : BroadcastReceiver() {
@@ -466,35 +467,44 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 }
                                 try {
                                     if (!stillCurrent()) return@launch
+                                    val remote = Remote.service.remote.get()
+                                    val manager = withContext(Dispatchers.IO) { remote.clash() }
+                                    fun testIsCurrent() = stillCurrent() && Remote.service.remote.isCurrent(remote)
+                                    if (!testIsCurrent()) return@launch
+                                    // Ordinary browsing may retry dead bindings; a measurement
+                                    // must not continue against a replacement service.
+                                    suspend fun readTestGroup() = withContext(Dispatchers.IO) {
+                                        currentCoroutineContext().ensureActive()
+                                        check(Remote.service.remote.isCurrent(remote)) { "node_changed" }
+                                        // Planning needs coverage, not an expensive sorted list.
+                                        manager.queryProxyGroup(names[index], ProxySort.Default)
+                                    }
                                     when (test) {
                                         is ProxyDesign.Request.ManualTest.RouteHealth ->
-                                            awaitDispatchedProbe { healthCheck(names[index]) }
+                                            awaitDispatchedProbe(remote, manager) { healthCheck(names[index]) }
                                         is ProxyDesign.Request.ManualTest.Direct ->
-                                            awaitDispatchedProbe { retestNode(names[index], test.nodeId.orEmpty()) }
+                                            awaitDispatchedProbe(remote, manager) { retestNode(names[index], test.nodeId.orEmpty()) }
                                         is ProxyDesign.Request.ManualTest.Combined -> {
-                                            if (test.direct) {
+                                            val initial = QuickRouteTestPlan.from(readTestGroup())
+                                            if (!testIsCurrent()) return@launch
+                                            if (initial.direct) {
                                                 try {
-                                                    awaitDispatchedProbe { retestNode(names[index], "") }
+                                                    awaitDispatchedProbe(remote, manager) { retestNode(names[index], "") }
                                                 } catch (cancelled: CancellationException) {
                                                     throw cancelled
                                                 } catch (error: Exception) {
+                                                    if (!QuickRouteTestPlan.canContinueAfterDirectError(error.message))
+                                                        throw error
                                                     reportTestError(error)
                                                 }
                                             }
-                                            if (!stillCurrent()) return@launch
-                                            // One explicit quick-test tap includes the disclosed shared-provider fallback.
-                                            // Read fresh direct outcomes, not the old screen snapshot.
-                                            val needsFallback = withClash {
-                                                queryProxyGroup(names[index], uiStore.proxySort).proxies.any { node ->
-                                                    val display = RouteDisplayLatency.from(
-                                                        RouteLatencyLabel.from(node.isGroup, node.nodeDelay, node.nodeDelayKind,
-                                                            node.nodeTestState, node.type),
-                                                        node.nodeDelay, node.nodeFreshForMs, node.delay, node.routeFreshForMs
-                                                    )
-                                                    display.needsFallback
-                                                }
-                                            }
-                                            if (needsFallback && stillCurrent()) awaitDispatchedProbe { healthCheck(names[index]) }
+                                            if (!testIsCurrent()) return@launch
+                                            val plan = if (initial.direct)
+                                                QuickRouteTestPlan.from(readTestGroup()) else initial
+                                            // Supplement only uncovered outcomes and only if
+                                            // the group has an exact test URL (not synthetic GLOBAL).
+                                            if (plan.fallback && testIsCurrent())
+                                                awaitDispatchedProbe(remote, manager) { healthCheck(names[index]) }
                                         }
                                     }
                                 } catch (cancelled: CancellationException) {

@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"sync"
+	"time"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/constant/provider"
@@ -10,6 +11,8 @@ import (
 )
 
 func HealthCheck(name string) {
+	gen := nodes.beginRouteHealth()
+	defer func() { nodes.finishRouteHealth(gen, time.Now()) }()
 	p := tunnel.Proxies()[name]
 
 	if p == nil {
@@ -27,7 +30,12 @@ func HealthCheck(name string) {
 
 	wg := &sync.WaitGroup{}
 
+	seen := make(map[provider.ProxyProvider]bool)
 	for _, pr := range g.Providers() {
+		if pr == nil || seen[pr] {
+			continue
+		}
+		seen[pr] = true
 		wg.Add(1)
 
 		go func(provider provider.ProxyProvider) {

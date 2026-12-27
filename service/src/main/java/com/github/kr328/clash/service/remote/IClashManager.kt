@@ -2,6 +2,7 @@ package com.github.kr328.clash.service.remote
 
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.*
+import com.github.kr328.clash.service.model.HomeRouteReadback
 import com.github.kr328.kaidl.BinderInterface
 
 @BinderInterface
@@ -30,4 +31,5 @@ interface IClashManager {
     fun querySelectedHomeProxy(group: String): Proxy?
     suspend fun queryNodeShare(group: String, id: String): String
     suspend fun exportNodeShare(group: String, id: String, ticket: String): String?
+    fun queryHomeRoute(expectedProfileId: String, excludeNotSelectable: Boolean, savedRuleGroup: String): HomeRouteReadback
 }

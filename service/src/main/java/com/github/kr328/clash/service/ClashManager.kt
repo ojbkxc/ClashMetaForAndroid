@@ -5,6 +5,7 @@ import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.*
 import com.github.kr328.clash.service.data.Selection
+import com.github.kr328.clash.service.model.HomeRouteReadback
 import com.github.kr328.clash.service.data.SelectionDao
 import com.github.kr328.clash.service.remote.IClashManager
 import com.github.kr328.clash.service.remote.ILogObserver
@@ -48,6 +49,38 @@ class ClashManager(private val context: Context) : IClashManager,
     }
 
     override fun querySelectedHomeProxy(group: String): Proxy? = Clash.querySelectedHomeProxy(group)
+
+    override fun queryHomeRoute(expectedProfileId: String, excludeNotSelectable: Boolean,
+                                savedRuleGroup: String): HomeRouteReadback {
+        val unavailable = HomeRouteReadback(expectedProfileId)
+        // The actual loaded UUID (not a display name or active preference
+        // alone) must agree. Read mode and node together under the profile lock.
+        if (expectedProfileId.isEmpty() || store.activeProfile?.toString() != expectedProfileId)
+            return unavailable
+        val result = ProfileProcessor.tryRead {
+            val active = store.activeProfile
+                ?.takeIf { it.toString() == expectedProfileId } ?: return@tryRead unavailable
+            if (!LocalPurposeRoutes.isLoadedProfile(active)) return@tryRead unavailable
+            val mode = Clash.queryTunnelState().mode
+            val group = when (mode) {
+                TunnelState.Mode.Global -> "GLOBAL"
+                TunnelState.Mode.Rule -> HomeRouteReadback.ruleGroup(
+                    Clash.queryGroupNames(excludeNotSelectable), savedRuleGroup)
+                else -> null
+            }
+            // Native freshness is relative to this read, not arrival in UI.
+            val sampledAt = android.os.SystemClock.elapsedRealtime()
+            val node = group?.let(Clash::querySelectedHomeProxy)
+            if (store.activeProfile != active || !LocalPurposeRoutes.isLoadedProfile(active))
+                return@tryRead unavailable
+            HomeRouteReadback(expectedProfileId, HomeRouteReadback.Status.Confirmed, mode, node, sampledAt)
+        }
+        if (result != null) return result
+        // Busy only permits the UI to retain its previously confirmed display,
+        // not accept a new mode or node, and never for a different active UUID.
+        return if (store.activeProfile?.toString() == expectedProfileId && StatusProvider.currentProfile != null)
+            HomeRouteReadback(expectedProfileId, HomeRouteReadback.Status.Busy) else unavailable
+    }
     override suspend fun queryNodeShare(group: String, id: String): String = nodeShare.query(group, id)
     override suspend fun exportNodeShare(group: String, id: String, ticket: String): String? =
         nodeShare.export(group, id, ticket)

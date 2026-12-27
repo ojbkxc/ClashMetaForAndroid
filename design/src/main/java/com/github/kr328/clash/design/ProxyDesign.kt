@@ -77,7 +77,7 @@ class ProxyDesign(
         data class Select(val index: Int, val name: String, val pageEpoch: Long) : Request()
         sealed class ManualTest(val index: Int, val origin: RouteTestContext) : Request() {
             class Direct(index: Int, val nodeId: String?, origin: RouteTestContext) : ManualTest(index, origin)
-            class Combined(index: Int, val direct: Boolean, origin: RouteTestContext) : ManualTest(index, origin)
+            class Combined(index: Int, origin: RouteTestContext) : ManualTest(index, origin)
             class RouteHealth(index: Int, origin: RouteTestContext) : ManualTest(index, origin)
         }
     }
@@ -899,7 +899,7 @@ class ProxyDesign(
             Toast.makeText(context, R.string.node_test_no_targets_hint, Toast.LENGTH_LONG).show()
             return
         }
-        startManualTest(Request.ManualTest.Combined(index, stats.canProbe, testOrigin()))
+        startManualTest(Request.ManualTest.Combined(index, testOrigin()))
     }
 
     private fun startManualTest(test: Request.ManualTest) {

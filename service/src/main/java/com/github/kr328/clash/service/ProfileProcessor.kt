@@ -33,7 +33,6 @@ import okhttp3.Callback
 import okhttp3.Response
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -53,6 +52,12 @@ object ProfileProcessor {
     }
 
     internal suspend fun <T> edit(block: suspend () -> T): T = profileLock.withLock { block() }
+
+    // Do not queue a small UI read behind a configuration load/disk update.
+    internal fun <T : Any> tryRead(block: () -> T): T? {
+        if (!profileLock.tryLock()) return null
+        return try { block() } finally { profileLock.unlock() }
+    }
 
     // processLock owns the shared native staging directory. JNI has no cancellation method:
     // drain an in-flight native writer before reusing its directory, but never commit a
@@ -91,15 +96,6 @@ object ProfileProcessor {
         throw error
     }
 
-    private fun stage(context: Context, source: File?) {
-        val dir = context.processingDir
-        if (dir.exists() && !dir.deleteRecursively()) throw IOException("subscription:storage")
-        if (!dir.mkdirs()) throw IOException("subscription:storage")
-        if (source != null && (!source.isDirectory || !source.copyRecursively(dir, overwrite = true))) {
-            throw IOException("subscription:storage")
-        }
-    }
-
     private suspend fun install(context: Context, draft: Pending, old: Imported?, meta: SubscriptionMeta?, removeDraft: Boolean) {
         currentCoroutineContext().ensureActive()
         // Once the first rename happens, finish the paired database/filesystem transaction.
@@ -124,7 +120,11 @@ object ProfileProcessor {
                 pending.enforceFieldValid()
                 val previous = ImportedDao().queryByUUID(uuid)
                 val newUrl = pending.type == Profile.Type.Url && previous != null && previous.source != pending.source
-                stage(context, if (newUrl) null else context.pendingDir.resolve(uuid.toString()))
+                ProfileStorage.stage(
+                    context.processingDir,
+                    if (newUrl) null else context.pendingDir.resolve(uuid.toString()),
+                    replacePrimary = pending.type != Profile.Type.File,
+                )
                 pending to previous
             }
             val meta = validate(context, draft, callback)
@@ -160,7 +160,11 @@ object ProfileProcessor {
                     previous?.interval ?: interval, 0, 0, 0, 0)
                 pending.enforceFieldValid()
                 // A different subscription source must not inherit another source's provider files.
-                stage(context, previous?.takeIf { it.source == source }?.let { context.importedDir.resolve(uuid.toString()) })
+                ProfileStorage.stage(
+                    context.processingDir,
+                    previous?.takeIf { it.source == source }?.let { context.importedDir.resolve(uuid.toString()) },
+                    replacePrimary = true,
+                )
                 pending to previous
             }
             val meta = validate(context, draft, callback)
@@ -179,7 +183,7 @@ object ProfileProcessor {
             val old = edit {
                 val current = ImportedDao().queryByUUID(uuid) ?: error("subscription:changed")
                 check(current.type != Profile.Type.File) { "subscription:invalid" }
-                stage(context, context.importedDir.resolve(uuid.toString()))
+                ProfileStorage.stage(context.processingDir, context.importedDir.resolve(uuid.toString()), replacePrimary = true)
                 current
             }
             val draft = Pending(uuid, old.name, old.type, old.source, old.interval, 0, 0, 0, 0)

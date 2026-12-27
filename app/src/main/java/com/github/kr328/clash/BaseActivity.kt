@@ -27,7 +27,6 @@ import com.github.kr328.clash.util.ApplicationObserver
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import java.util.*
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import com.github.kr328.clash.design.R
@@ -53,7 +52,6 @@ abstract class BaseActivity<D : Design<*>> : AppCompatActivity(),
 
     private var defer: suspend () -> Unit = {}
     private var deferRunning = false
-    private val nextRequestKey = AtomicInteger(0)
     private var dayNight: DayNight = DayNight.Day
 
     protected abstract suspend fun main()
@@ -66,13 +64,21 @@ abstract class BaseActivity<D : Design<*>> : AppCompatActivity(),
         contracts: ActivityResultContract<I, O>,
         input: I,
     ): O = withContext(Dispatchers.Main) {
-        val requestKey = nextRequestKey.getAndIncrement().toString()
+        // This suspended operation is intentionally not restored. A new activity
+        // must not consume an old permission/document result under a recycled key.
+        val requestKey = UUID.randomUUID().toString()
 
         ActivityResultLifecycle().use { lifecycle, start ->
-            suspendCoroutine { c ->
-                activityResultRegistry.register(requestKey, lifecycle, contracts) {
-                    c.resume(it)
-                }.apply { start() }.launch(input)
+            suspendCancellableCoroutine { c ->
+                val launcher = activityResultRegistry.register(requestKey, lifecycle, contracts) {
+                    if (c.isActive) c.resume(it)
+                }
+                // A result racing cancellation cannot resume a destroyed activity.
+                // The synthetic lifecycle unregisters in use's noncancellable finally.
+                if (c.isActive) {
+                    start()
+                    if (c.isActive) launcher.launch(input)
+                }
             }
         }
     }

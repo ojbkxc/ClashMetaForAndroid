@@ -229,3 +229,48 @@ func TestFastNodeIDMatchesAdapterSerialization(t *testing.T) {
 		t.Fatalf("identity mismatch")
 	}
 }
+
+// URL health checks publish completion time, so a request begun on a stale
+// path may appear newer than the handoff. Quarantine only the UI history.
+func TestLateManualRouteHealthIsNotFreshAfterHandoff(t *testing.T) {
+	b := &nodeBatch{}
+	one := b.beginRouteHealth()
+	two := b.beginRouteHealth()
+	before := b.scope(nil)
+	if !b.routeHistoryCurrent(before) {
+		t.Fatal("current-generation checks must not hide current history")
+	}
+
+	switchAt := time.Now()
+	b.mu.Lock()
+	b.pathSince = switchAt
+	b.invalidate()
+	b.mu.Unlock()
+	during := b.scope(nil)
+	if b.routeHistoryCurrent(before) || b.routeHistoryCurrent(during) {
+		t.Fatal("old in-flight route checks must not publish across handoff")
+	}
+
+	finishedOne := switchAt.Add(time.Second)
+	b.finishRouteHealth(one, finishedOne)
+	if b.routeHistoryCurrent(b.scope(nil)) {
+		t.Fatal("first completion must not clear the other stale check")
+	}
+
+	finishedTwo := switchAt.Add(2 * time.Second)
+	b.finishRouteHealth(two, finishedTwo)
+	after := b.scope(nil)
+	if !b.routeHistoryCurrent(after) || b.routeHistoryCurrent(during) {
+		t.Fatal("late history cutoff must advance for entirely drained checks")
+	}
+	history := map[string]C.ProxyState{"url": {Alive: true, History: []C.DelayHistory{
+		{Time: finishedTwo, Delay: 32},
+	}}}
+	if ms, ttl := routeDelayReading(history, "url", finishedTwo, after.pathSince); ms != unknownDisplayDelay || ttl != 0 {
+		t.Fatal("accepted late stale-path sample", ms, ttl)
+	}
+	history["url"].History[0].Time = finishedTwo.Add(time.Millisecond)
+	if ms, ttl := routeDelayReading(history, "url", finishedTwo.Add(time.Second), after.pathSince); ms != 32 || ttl <= 0 {
+		t.Fatal("discarded post-drain sample", ms, ttl)
+	}
+}

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_filter_common">자주 사용하는 서비스</string>
+    <string name="local_purpose_filter_configured">설정됨</string>
+    <string name="local_purpose_filter_all">전체</string>
+    <string name="local_purpose_filter_ai">AI</string>
+    <string name="local_purpose_filter_media">미디어</string>
+    <string name="local_purpose_filter_social">소셜</string>
+    <string name="local_purpose_filter_gaming">게임</string>
+    <string name="local_purpose_filter_work">업무</string>
+    <string name="local_purpose_filter_shopping">쇼핑</string>
+    <string name="local_purpose_filter_daily">일상</string>
+    <string name="local_purpose_search_all">모든 서비스 검색</string>
+    <string name="local_purpose_configured_empty">맞춤 경로가 없습니다.</string>
+    <string name="local_purpose_row_loaded">%1$s · 보조 규칙 로드됨</string>
+    <string name="local_purpose_row_pending">%1$s · 확인 대기</string>
+    <string name="local_purpose_row_inactive">%1$s · 비활성</string>
+    <string name="local_purpose_row_reselect">%1$s · 재선택 필요</string>
+    <string name="local_purpose_row_unverified">%1$s · 미확인</string>
+</resources>

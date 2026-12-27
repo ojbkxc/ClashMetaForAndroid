@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_filter_common">定番</string>
+    <string name="local_purpose_filter_configured">設定済み</string>
+    <string name="local_purpose_filter_all">すべて</string>
+    <string name="local_purpose_filter_ai">AI</string>
+    <string name="local_purpose_filter_media">動画・音楽</string>
+    <string name="local_purpose_filter_social">SNS</string>
+    <string name="local_purpose_filter_gaming">ゲーム</string>
+    <string name="local_purpose_filter_work">仕事</string>
+    <string name="local_purpose_filter_shopping">買い物</string>
+    <string name="local_purpose_filter_daily">日常</string>
+    <string name="local_purpose_search_all">すべてのサービスを検索</string>
+    <string name="local_purpose_configured_empty">カスタムルートは未設定です。</string>
+    <string name="local_purpose_row_loaded">%1$s · 補足ルール読み込み済み</string>
+    <string name="local_purpose_row_pending">%1$s · 確認待ち</string>
+    <string name="local_purpose_row_inactive">%1$s · 無効</string>
+    <string name="local_purpose_row_reselect">%1$s · 再選択が必要</string>
+    <string name="local_purpose_row_unverified">%1$s · 未確認</string>
+</resources>

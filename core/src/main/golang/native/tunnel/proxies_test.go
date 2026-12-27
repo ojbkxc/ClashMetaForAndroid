@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"sort"
 	"testing"
 	"time"
 
@@ -222,5 +223,28 @@ func TestURLHistoryIsBoundToTheCurrentNetwork(t *testing.T) {
 	history[0] = C.DelayHistory{Time: path.Add(time.Millisecond), Delay: 87}
 	if ms, ttl := routeDelayReading(rows, "same", path.Add(time.Second), path); ms != 87 || ttl <= 0 {
 		t.Fatalf("fresh result discarded: %d/%d", ms, ttl)
+	}
+}
+
+// Direct RTT and website latency are not interchangeable. Sort each class
+// numerically without treating invalid/stale samples or local actions as RTTs.
+func TestLatencySortMatchesDisplayedMeasurement(t *testing.T) {
+	rows := []*Proxy{
+		{Name: "unknown-first", NodeDelay: 1, NodeTestState: "measured", NodeDelayKind: "invalid", NodeFreshForMs: 1000, Delay: unknownDisplayDelay},
+		{Name: "proxy-slow", Delay: 600, RouteFreshForMs: 1000},
+		{Name: "direct-slow", NodeDelay: 250, NodeTestState: "measured", NodeDelayKind: "tcp", NodeFreshForMs: 1000, Delay: 1, RouteFreshForMs: 1000},
+		{Name: "expired", NodeDelay: 1, NodeTestState: "measured", NodeDelayKind: "tcp", NodeFreshForMs: 0, Delay: 4, RouteFreshForMs: 0},
+		{Name: "direct-fast", NodeDelay: 73, NodeTestState: "measured", NodeDelayKind: "quic", NodeFreshForMs: 1000},
+		{Name: "proxy-fast", NodeDelay: 1, NodeTestState: "failed", NodeDelayKind: "tcp", NodeFreshForMs: 1000, Delay: 20, RouteFreshForMs: 1000},
+		{Name: "builtin", Type: "Direct", Delay: 1, RouteFreshForMs: 1000},
+		{Name: "group", IsGroup: true, Delay: 1, RouteFreshForMs: 1000},
+		{Name: "proxy-equal", Delay: 20, RouteFreshForMs: 1000},
+	}
+	sort.Stable(&sortableProxyList{list: rows, less: lessDisplayLatency})
+	want := []string{"direct-fast", "direct-slow", "proxy-fast", "proxy-equal", "proxy-slow", "unknown-first", "expired", "builtin", "group"}
+	for i, name := range want {
+		if rows[i].Name != name {
+			t.Fatalf("row %d = %s, want %s", i, rows[i].Name, name)
+		}
 	}
 }

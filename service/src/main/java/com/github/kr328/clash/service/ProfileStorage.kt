@@ -5,6 +5,35 @@ import java.io.IOException
 
 /** Install a validated directory on the same filesystem without copying it a second time. */
 object ProfileStorage {
+    /**
+     * Prepare the private validation directory. For a forced remote refresh the
+     * primary configuration is always downloaded before native validation.
+     * Avoid reading and writing that old file only to immediately replace it.
+     * All other files (including cached provider data) are still independent
+     * copies, never hard links into the currently running, rollback-safe tree.
+     */
+    fun stage(staged: File, source: File?, replacePrimary: Boolean) {
+        if (staged.exists() && !staged.deleteRecursively()) throw IOException("subscription:storage")
+        if (!staged.mkdirs()) throw IOException("subscription:storage")
+        if (source == null) return
+        if (!source.isDirectory) throw IOException("subscription:storage")
+        val children = source.listFiles() ?: throw IOException("subscription:storage")
+        for (child in children) {
+            if (replacePrimary && child.name == "config.yaml" && child.isFile) continue
+            if (!child.copyRecursively(staged.resolve(child.name), overwrite = true)) {
+                throw IOException("subscription:storage")
+            }
+        }
+    }
+
+    /**
+     * A subscription was last refreshed when its primary config was installed,
+     * not when a cached rule/proxy provider happened to update. This matches the
+     * scheduler's clock and requires one stat regardless of the provider count.
+     */
+    fun subscriptionUpdatedAt(profileDir: File): Long =
+        profileDir.resolve("config.yaml").lastModified().takeIf { it > 0 } ?: -1L
+
     suspend fun replace(staged: File, destination: File, persist: suspend () -> Unit) {
         require(staged.isDirectory)
         val dir = requireNotNull(destination.parentFile)
