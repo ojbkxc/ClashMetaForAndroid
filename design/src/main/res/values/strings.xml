@@ -386,10 +386,10 @@
 
     <!-- Root Settings -->
     <string name="root_not_available">Root access is not available</string>
-    <string name="root_settings">Root Settings</string>
+    <string name="root_settings">Root &amp; hotspot proxy</string>
     <string name="root_background">Root Background</string>
-    <string name="root_transparent_proxy">Transparent Proxy</string>
-    <string name="root_transparent_proxy_summary">Redirect all traffic through VPN (requires root)</string>
+    <string name="root_transparent_proxy">Transparent proxy (Root)</string>
+    <string name="root_transparent_proxy_summary">Redirect traffic using Root firewall rules. Hotspot sharing depends on the device and supported proxy mode.</string>
     <string name="root_transparent_proxy_dns_hint">Enabling DNS Hijack together is recommended to prevent DNS leaks</string>
     <string name="root_lock_background">Lock Background</string>
     <string name="root_lock_background_summary">Prevent system from killing Clash in background</string>

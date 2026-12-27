@@ -6,7 +6,7 @@
     <string name="root_session_granted">Root session is available.</string>
     <string name="root_session_not_granted">Root was not granted. Nothing was enabled. Check your Root manager or continue with the regular VPN.</string>
     <string name="root_session_lost">Root session is no longer available. Saved settings were not changed.</string>
-    <string name="root_hotspot_scope">Hotspot sharing is a Root-only part of transparent proxying and is off by default. Enable it only if you intend to route devices connected to this hotspot.</string>
+    <string name="root_hotspot_scope">Ordinary TUN does not automatically proxy hotspot clients. Root transparent proxy can include detected hotspot interfaces on supported devices. It is off by default; verify actual client connectivity before relying on it.</string>
     <string name="root_clear_confirm">Request cleanup of the Root rules managed by Clash and switch off these saved options?</string>
     <string name="root_cleanup_requested">Cleanup requested. Saved options updated; device rules have not been independently verified.</string>
     <string name="root_feature_unavailable">The system did not apply this change. The saved switch is unchanged.</string>

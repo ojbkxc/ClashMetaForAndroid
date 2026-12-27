@@ -295,10 +295,10 @@
 
     <!-- Root Settings -->
     <string name="root_not_available">Root 权限不可用</string>
-    <string name="root_settings">Root 设置</string>
+    <string name="root_settings">Root 与热点代理</string>
     <string name="root_background">Root 后台</string>
-    <string name="root_transparent_proxy">透明代理</string>
-    <string name="root_transparent_proxy_summary">通过 VPN 重定向所有流量（需要 root）</string>
+    <string name="root_transparent_proxy">Root 透明代理</string>
+    <string name="root_transparent_proxy_summary">通过 Root 防火墙规则转发流量，热点代理取决于设备和支持的转发模式。</string>
     <string name="root_transparent_proxy_dns_hint">建议同时启用DNS劫持以防止DNS泄漏</string>
     <string name="root_lock_background">锁定后台</string>
     <string name="root_lock_background_summary">防止系统在后台杀死 Clash</string>

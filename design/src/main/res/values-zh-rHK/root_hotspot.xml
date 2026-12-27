@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="root_settings">Root 與熱點代理</string>
+    <string name="root_transparent_proxy">Root 透明代理</string>
+    <string name="root_transparent_proxy_summary">透過 Root 防火牆規則轉送流量，熱點代理取決於裝置與支援的轉送模式。</string>
+    <string name="root_hotspot_scope">一般 TUN 不會自動代理熱點裝置。支援的裝置可透過 Root 透明代理接管識別到的熱點介面，預設關閉。開啟後請實際確認熱點裝置是否走代理。</string>
+</resources>

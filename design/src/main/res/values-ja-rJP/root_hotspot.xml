@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="root_settings">Root とテザリングプロキシ</string>
+    <string name="root_transparent_proxy">透過プロキシ（Root）</string>
+    <string name="root_transparent_proxy_summary">Root のファイアウォール規則で転送します。テザリングのプロキシは端末と対応モードに依存します。</string>
+    <string name="root_hotspot_scope">通常の TUN はテザリング端末を自動的にプロキシしません。対応端末では Root の透過プロキシが検出したテザリング接続を処理できます。既定ではオフです。接続先端末で実際の通信を確認してください。</string>
+</resources>
