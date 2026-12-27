@@ -4,7 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import com.github.kr328.clash.design.SyncLogDesign
-import com.github.kr328.clash.common.util.ticker
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.v2board.SyncLog
 import kotlinx.coroutines.Dispatchers
@@ -22,48 +24,70 @@ class SyncLogActivity : BaseActivity<SyncLogDesign>() {
 
         suspend fun loadLogs() {
             val (content, lines) = withContext(Dispatchers.IO) {
-                val text = runCatching { SyncLog.readAsync().get() }.getOrElse { SyncLog.getFormatted() }
+                val text = try {
+                    SyncLog.readAsync().get()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    SyncLog.getFormatted()
+                }
                 text to text.lineSequence().count { it.isNotBlank() }
             }
             visibleLineCount = lines
             design.setLogContent(content)
         }
 
-        loadLogs()
-        val refreshTicker = ticker(1500)
-
-        while (isActive) {
-            select<Unit> {
-                events.onReceive {
-                    if (it == Event.ActivityStart) loadLogs()
-                }
-                if (activityStarted) refreshTicker.onReceive { loadLogs() }
-                design.requests.onReceive {
-                    when (it) {
-                        SyncLogDesign.Request.Refresh -> loadLogs()
-                        SyncLogDesign.Request.Clear -> {
-                            val cleared = withContext(Dispatchers.IO) {
-                                runCatching { SyncLog.clearAsync().get() }.isSuccess
-                            }
+        val changes = Channel<Unit>(Channel.CONFLATED)
+        val listener: () -> Unit = { changes.trySend(Unit); Unit }
+        // Register before the first read to avoid a missed write between snapshot and registration.
+        SyncLog.addListener(listener)
+        try {
+            loadLogs()
+            while (isActive) {
+                select<Unit> {
+                    events.onReceive {
+                        if (it == Event.ActivityStart) {
+                            changes.tryReceive()
                             loadLogs()
-                            design.showToast(
-                                if (cleared) DesignR.string.sync_log_cleared else DesignR.string.log_clear_failed,
-                                ToastDuration.Short
-                            )
                         }
-                        SyncLogDesign.Request.Copy -> {
-                            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(
-                                ClipData.newPlainText(getString(DesignR.string.ph_sync_copy), getString(
-                                    DesignR.string.ph_sync_summary, BuildConfig.VERSION_NAME,
-                                    android.os.Build.VERSION.SDK_INT, visibleLineCount,
-                                ))
-                            )
-                            design.showToast(DesignR.string.ph_sync_ready, ToastDuration.Short)
+                    }
+                    if (activityStarted) changes.onReceive {
+                        // Coalesce a login/sync burst; a write during the queued read
+                        // signals another pass, rather than silently losing updates.
+                        delay(150L)
+                        changes.tryReceive()
+                        if (activityStarted) loadLogs()
+                    }
+                    design.requests.onReceive {
+                        when (it) {
+                            SyncLogDesign.Request.Refresh -> loadLogs()
+                            SyncLogDesign.Request.Clear -> {
+                                val cleared = withContext(Dispatchers.IO) {
+                                    runCatching { SyncLog.clearAsync().get() }.isSuccess
+                                }
+                                loadLogs()
+                                design.showToast(
+                                    if (cleared) DesignR.string.sync_log_cleared else DesignR.string.log_clear_failed,
+                                    ToastDuration.Short
+                                )
+                            }
+                            SyncLogDesign.Request.Copy -> {
+                                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(
+                                    ClipData.newPlainText(getString(DesignR.string.ph_sync_copy), getString(
+                                        DesignR.string.ph_sync_summary, BuildConfig.VERSION_NAME,
+                                        android.os.Build.VERSION.SDK_INT, visibleLineCount,
+                                    ))
+                                )
+                                design.showToast(DesignR.string.ph_sync_ready, ToastDuration.Short)
+                            }
                         }
                     }
                 }
             }
+        } finally {
+            SyncLog.removeListener(listener)
+            changes.close()
         }
     }
 }

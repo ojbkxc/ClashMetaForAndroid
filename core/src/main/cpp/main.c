@@ -207,6 +207,23 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryGroup(JNIEnv *env, job
     return new_string(response);
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryProxyGroupSelections(JNIEnv *env, jobject thiz,
+                                                                              jstring parent, jstring names_json) {
+    TRACE_METHOD();
+    scoped_string _parent = get_string(parent);
+    scoped_string _names_json = get_string(names_json);
+    scoped_string response = queryProxyGroupSelections(_parent, _names_json);
+    return new_string(response);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeQuerySelectedGlobalProxy(JNIEnv *env, jobject thiz) {
+    TRACE_METHOD();
+    scoped_string response = querySelectedGlobalProxy();
+    return response == NULL ? NULL : new_string(response);
+}
+
 JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeHealthCheck(JNIEnv *env, jobject thiz,
                                                                  jobject completable,

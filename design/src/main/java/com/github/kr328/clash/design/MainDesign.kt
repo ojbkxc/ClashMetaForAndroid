@@ -90,8 +90,11 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             summary = ProfileSummary(expiryText, expiryColor)
             binding.clashRunning = running
             binding.homeLoaded = true
+            updateModeButtons()
             if (!running) {
                 effectiveMode = null
+                resetGlobalNode()
+                binding.proxySubtitle.setText(R.string.home_mode_unavailable)
                 modePending = false
                 updateModeButtons()
                 binding.hasTrafficReading = false
@@ -232,17 +235,18 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     }
 
     suspend fun setModePending(pending: Boolean) = withContext(Dispatchers.Main) {
-        modePending = pending
-        updateModeButtons()
+        if (modePending != pending) {
+            modePending = pending
+            updateModeButtons()
+        }
     }
 
     // Only display the mode returned by the service. A missing/undecodable
     // result must never be presented as Rule mode.
     suspend fun setMode(mode: TunnelState.Mode?) {
         withContext(Dispatchers.Main) {
-            globalNode = null
-            nodeDeadline = 0L
-            binding.homeNodeTitle.setText(R.string.home_choose_node)
+            if (effectiveMode == mode) return@withContext
+            resetGlobalNode()
             effectiveMode = mode
             updateModeButtons()
             binding.proxySubtitle.setText(when (mode) {
@@ -255,14 +259,24 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
     }
 
+    private fun resetGlobalNode() {
+        globalNode = null
+        nodeDeadline = 0L
+        val label = context.getString(R.string.home_choose_node)
+        if (!android.text.TextUtils.equals(binding.homeNodeTitle.text, label)) binding.homeNodeTitle.text = label
+    }
+
+    suspend fun clearGlobalNode() = withContext(Dispatchers.Main) { resetGlobalNode() }
+
     suspend fun setGlobalNode(name: String, ms: Int?, deadline: Long) {
         withContext(Dispatchers.Main) {
-            if (!binding.clashRunning) return@withContext
+            if (!binding.clashRunning || effectiveMode != TunnelState.Mode.Global) return@withContext
             val label = context.getString(R.string.route_active_label, name)
             globalNode = label
             val fresh = ms != null && android.os.SystemClock.elapsedRealtime() < deadline
             nodeDeadline = if (fresh) deadline else 0L
-            binding.homeNodeTitle.text = if (fresh) "$label · $ms ms" else label
+            val title = if (fresh) "$label · $ms ms" else label
+            if (!android.text.TextUtils.equals(binding.homeNodeTitle.text, title)) binding.homeNodeTitle.text = title
         }
     }
 

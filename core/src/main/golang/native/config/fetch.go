@@ -9,7 +9,6 @@ import (
 	U "net/url"
 	"os"
 	P "path"
-	"runtime"
 	"time"
 
 	"cfa/native/app"
@@ -107,8 +106,6 @@ func FetchAndValid(
 			return err
 		}
 	}
-
-	defer runtime.GC()
 
 	rawCfg, err := UnmarshalAndPatch(path)
 	if err != nil {

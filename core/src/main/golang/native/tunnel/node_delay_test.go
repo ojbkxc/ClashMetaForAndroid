@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"encoding/json"
 	"context"
 	"fmt"
 	"io"
@@ -206,5 +207,25 @@ func TestNodeLoopbackTCPNoApplicationPayload(t *testing.T) {
 	dialer.DefaultSocketHook = nil
 	if got := measureNode(ctx, p, nodeTarget{kind: "tcp"}); got != unknownDisplayDelay {
 		t.Fatal("missing protection hook")
+	}
+}
+
+
+// Node UUID is exact instance identity, not the display name or endpoint.
+func TestFastNodeIDMatchesAdapterSerialization(t *testing.T) {
+	a := sampleProxy("127.0.0.1:443", C.AnyTLS)
+	b := sampleProxy("127.0.0.1:443", C.AnyTLS)
+	raw, err := a.Adapter().MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	if id := nodeID(a); len(id) != 36 || id != v.ID || id == nodeID(b) {
+		t.Fatalf("identity mismatch")
 	}
 }

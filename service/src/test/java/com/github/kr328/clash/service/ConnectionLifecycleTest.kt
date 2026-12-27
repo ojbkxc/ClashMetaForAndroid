@@ -132,4 +132,76 @@ class ConnectionLifecycleTest {
         assertEquals("other", selected.network)
         assertTrue(p.accept(selected).resetConnections)
     }
+
+    @Test fun defaultRouterOrInterfaceReplacementOnSameHandleInvalidatesExactlyOnce() {
+        val routes = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        val initial = NetworkSelection.LinkPath("wlan0", setOf("ipv4|gateway1", "ipv6|gateway2"))
+        routes.available("wifi", 0, true, listOf("d1"), path = initial)
+        val old = routes.best()
+        publication.accept(old)
+        routes.dns("wifi", listOf("d2"), initial.copy(defaultRoutes = setOf("ipv6|gateway2", "ipv4|gateway1")))
+        assertEquals(NetworkPublication.Change(false, false, true), publication.accept(routes.best()))
+        assertTrue(routes.isProbePath(old))
+
+        val moved = initial.copy(defaultRoutes = setOf("ipv4|gateway3", "ipv6|gateway2"))
+        routes.dns("wifi", listOf("d2"), moved)
+        assertEquals(NetworkPublication.Change(true, true, false), publication.accept(routes.best()))
+        assertFalse(routes.isProbePath(old))
+        repeat(10) {
+            routes.dns("wifi", listOf("d2"), moved)
+            assertEquals(NetworkPublication.Change(false, false, false), publication.accept(routes.best()))
+        }
+        routes.dns("wifi", listOf("d2"), moved.copy(interfaceName = "wlan1"))
+        assertTrue(publication.accept(routes.best()).resetConnections)
+    }
+
+    @Test fun unrelatedRouterReplacementAndLinkInitializationAreNotSwitches() {
+        val routes = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        routes.available("wifi", 0, true, listOf("w"))
+        publication.accept(routes.best())
+        val known = NetworkSelection.LinkPath("wlan0", setOf("default"))
+        routes.dns("wifi", listOf("w"), known)
+        assertFalse(publication.accept(routes.best()).resetConnections)
+        routes.available("cell", 4, true, listOf("c"), path = NetworkSelection.LinkPath("cell0", setOf("one")))
+        routes.dns("cell", listOf("c"), NetworkSelection.LinkPath("cell0", setOf("two")))
+        assertEquals(NetworkPublication.Change(false, false, false), publication.accept(routes.best()))
+    }
+
+    @Test fun blockedWifiCannotSupplyDnsOrProbeUntilUnblocked() {
+        val routes = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        routes.available("wifi", 0, true, listOf("w"))
+        routes.available("cell", 4, true, listOf("c"))
+        val wifi = routes.best()
+        publication.accept(wifi)
+
+        routes.blocked("wifi", true)
+        assertFalse(routes.isProbePath(wifi))
+        assertEquals("cell", routes.best().network)
+        assertEquals(listOf("c"), routes.best().dns)
+        assertTrue(publication.accept(routes.best()).resetConnections)
+        routes.available("wifi", null, false, emptyList())
+        routes.blocked("wifi", true)
+        assertFalse(publication.accept(routes.best()).resetConnections)
+        routes.blocked("cell", true)
+        assertNull(routes.best().network)
+        assertTrue(routes.best().dns.isEmpty())
+        assertTrue(publication.accept(routes.best()).resetConnections)
+        routes.blocked("wifi", false)
+        assertEquals("wifi", routes.best().network)
+        assertTrue(publication.accept(routes.best()).resetConnections)
+    }
+
+    @Test fun addingAnIpv6DefaultRouterDoesNotCloseExistingIpv4Traffic() {
+        val routes = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        routes.available("wifi", 0, true, listOf("d"), path = NetworkSelection.LinkPath("wlan0", setOf("ipv4|a")))
+        publication.accept(routes.best())
+        routes.dns("wifi", listOf("d"), NetworkSelection.LinkPath("wlan0", setOf("ipv4|a", "ipv6|b")))
+        assertEquals(NetworkPublication.Change(false, false, false), publication.accept(routes.best()))
+        routes.dns("wifi", listOf("d"), NetworkSelection.LinkPath("wlan0", setOf("ipv6|b")))
+        assertTrue(publication.accept(routes.best()).resetConnections)
+    }
 }

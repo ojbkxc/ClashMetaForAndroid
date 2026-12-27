@@ -6,10 +6,13 @@ import (
 	"github.com/metacubex/mihomo/component/dialer"
 )
 
-// SetupSocketHook chains socket-level optimizations into the dialer's
-// DefaultSocketHook while preserving the existing hook (CMFA socket protection).
-// Must be called before any connections are dialed.
+// SetupSocketHook chains optional socket tuning after the existing network
+// protection hook. Probe capabilities once with local unconnected UDP sockets.
+// Must be called before active network traffic; failed protection still fails
+// closed and no probe-specific network hook is modified.
 func SetupSocketHook() {
+	ipv4 := calibrateUDPBuffers(syscall.AF_INET)
+	ipv6 := calibrateUDPBuffers(syscall.AF_INET6)
 	original := dialer.DefaultSocketHook
 	dialer.DefaultSocketHook = func(network, address string, c syscall.RawConn) error {
 		if original != nil {
@@ -17,6 +20,15 @@ func SetupSocketHook() {
 				return err
 			}
 		}
-		return applySocketOpts(network, c)
+		switch network {
+		case "udp4":
+			return applySocketOpts(network, c, ipv4)
+		case "udp6":
+			return applySocketOpts(network, c, ipv6)
+		default:
+			// Control normally reports udp4/udp6. An unknown address family
+			// cannot be assigned a calibrated size; keep kernel defaults.
+			return nil
+		}
 	}
 }

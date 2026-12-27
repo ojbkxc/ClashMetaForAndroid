@@ -137,6 +137,147 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 	}
 }
 
+// QueryProxyGroupSelections returns lightweight, aligned current-selection names
+// only for real child groups of the exact requesting parent. Missing/ambiguous,
+// empty, or superseded identities return an empty string, not a guessed node.
+func QueryProxyGroupSelections(parent string, names []string) []string {
+	mode := tunnel.Mode()
+	result := queryProxyGroupSelections(tunnel.Proxies, parent, names)
+	if tunnel.Mode() != mode {
+		return make([]string, len(names))
+	}
+	return result
+}
+
+func queryProxyGroupSelections(read func() map[string]C.Proxy, parent string, names []string) []string {
+	result := make([]string, len(names))
+	current := read()
+	parentProxy := current[parent]
+	if parentProxy == nil {
+		return result
+	}
+	parentGroup, ok := parentProxy.Adapter().(outboundgroup.ProxyGroup)
+	if !ok {
+		return result
+	}
+	// Build one membership inventory. Repeated child groups or aliases are not
+	// authoritative; only a matching current group instance may supply readback.
+	members := make(map[string]C.Proxy)
+	for _, member := range parentGroup.Proxies() {
+		if member == nil {
+			continue
+		}
+		if _, exists := members[member.Name()]; exists {
+			members[member.Name()] = nil
+		} else {
+			members[member.Name()] = member
+		}
+	}
+	for index, name := range names {
+		member := members[name]
+		if member == nil || member != current[name] {
+			continue
+		}
+		group, ok := member.Adapter().(outboundgroup.ProxyGroup)
+		if !ok {
+			continue
+		}
+		selection := confirmedGroupSelection(group)
+		latest := read()
+		if selection != "" && latest[parent] == parentProxy && latest[name] == member {
+			result[index] = selection
+		}
+	}
+	// A profile replacement invalidates the entire relationship.
+	if read()[parent] != parentProxy {
+		return make([]string, len(names))
+	}
+	return result
+}
+
+func confirmedGroupSelection(group outboundgroup.ProxyGroup) string {
+	members := group.Proxies()
+	if len(members) == 0 {
+		return ""
+	}
+	now := group.Now()
+	if now == "" {
+		return ""
+	}
+	var matched C.Proxy
+	for _, member := range members {
+		if member == nil || member.Name() != now {
+			continue
+		}
+		if matched != nil {
+			return ""
+		}
+		matched = member
+	}
+	if matched == nil || group.Now() != now {
+		return ""
+	}
+	return now
+}
+
+// QuerySelectedGlobalProxy returns only the exact current remote leaf for the
+// homepage. Unlike QueryProxyGroup it does not format every GLOBAL member or
+// marshal the group's health history. Unknown, ambiguous or switched routes
+// have no authoritative homepage node.
+func QuerySelectedGlobalProxy() *Proxy {
+	if tunnel.Mode() != tunnel.Global {
+		return nil
+	}
+	p := tunnel.Proxies()["GLOBAL"]
+	if p == nil {
+		return nil
+	}
+	g, ok := p.Adapter().(outboundgroup.ProxyGroup)
+	if !ok {
+		return nil
+	}
+	members := g.Proxies()
+	if len(members) == 0 {
+		return nil
+	}
+	name := g.Now()
+	selected := exactSelectedLeaf(members, name)
+	if selected == nil {
+		return nil
+	}
+	// Homepage only consumes direct node RTT, never website health history.
+	rows := convertProxies([]C.Proxy{selected}, nil, "", time.Now(), nodes.scope(g.Providers()))
+	if len(rows) != 1 || tunnel.Mode() != tunnel.Global || tunnel.Proxies()["GLOBAL"] != p ||
+		g.Now() != name || exactSelectedLeaf(g.Proxies(), name) != selected {
+		return nil
+	}
+	return rows[0]
+}
+
+func exactSelectedLeaf(members []C.Proxy, name string) C.Proxy {
+	if name == "" {
+		return nil
+	}
+	var matched C.Proxy
+	for _, p := range members {
+		if p == nil || p.Name() != name {
+			continue
+		}
+		if matched != nil {
+			return nil
+		}
+		if _, isGroup := p.Adapter().(outboundgroup.ProxyGroup); isGroup {
+			return nil
+		}
+		switch p.Type() {
+		case C.Direct, C.Reject, C.RejectDrop, C.Compatible, C.Pass, C.PassRule, C.Rematch, C.Dns:
+			return nil
+		}
+		matched = p
+	}
+	return matched
+}
+
 func PatchSelector(selector, name string) bool {
 	p := tunnel.Proxies()[selector]
 
@@ -224,7 +365,7 @@ func displayDelay(histories map[string]C.ProxyState, url string, now time.Time) 
 }
 
 func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testURL string, now time.Time, scope nodeScope) []*Proxy {
-	result := make([]*Proxy, 0, 128)
+	result := make([]*Proxy, 0, len(proxies))
 	// One verified physical path read per group, not per node or under the
 	// batch mutex. Sockets and results are checked separately at probe time.
 	ready := nodeProtectionReady()

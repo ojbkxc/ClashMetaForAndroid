@@ -34,6 +34,11 @@ class ClashManager(private val context: Context) : IClashManager,
         return Clash.queryGroup(name, proxySort)
     }
 
+    override fun queryProxyGroupSelections(parent: String, names: List<String>): List<String> =
+        Clash.queryProxyGroupSelections(parent, names)
+
+    override fun querySelectedGlobalProxy(): Proxy? = Clash.querySelectedGlobalProxy()
+
     override fun queryConfiguration(): UiConfiguration {
         return Clash.queryConfiguration()
     }
@@ -75,11 +80,8 @@ class ClashManager(private val context: Context) : IClashManager,
 
     override fun setLogObserver(observer: ILogObserver?) {
         synchronized(this) {
-            logReceiver?.apply {
-                cancel()
-
-                Clash.forceGc()
-            }
+            logReceiver?.cancel()
+            logReceiver = null
 
             if (observer != null) {
                 logReceiver = Clash.subscribeLogcat().also { c ->
@@ -96,8 +98,9 @@ class ClashManager(private val context: Context) : IClashManager,
                         } finally {
                             withContext(NonCancellable) {
                                 c.cancel()
-
-                                Clash.forceGc()
+                                synchronized(this@ClashManager) {
+                                    if (logReceiver === c) logReceiver = null
+                                }
                             }
                         }
                     }

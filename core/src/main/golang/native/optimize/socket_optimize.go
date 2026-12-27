@@ -1,52 +1,89 @@
 package optimize
 
-import (
-	"syscall"
-)
+import "syscall"
 
-// UDP socket buffer sizes tuned for QUIC-based protocols (Hysteria2, TUIC).
-// Read buffer is larger because QUIC receive windows can be much larger than send windows.
+// Keep the existing generic requests bounded. Dedicated QUIC transports may
+// set their own larger UDP buffers; the generic hook cannot distinguish DNS,
+// UDP relay, Hysteria2 and TUIC and must not force a universal pacing/window.
 const (
-	udpRcvBufSize = 8388608 // 8MB — covers 5G/WiFi6 + Hysteria2 high throughput
-	udpSndBufSize = 1048576 // 1MB — sufficient for most QUIC send paths
+	udpRcvBufSize = 8 * 1024 * 1024
+	udpSndBufSize = 1 * 1024 * 1024
 )
 
-// applySocketOpts configures per-connection socket options.
-//
-// UDP (QUIC / Hysteria2 / TUIC):
-//   - Large RCVBUF (8MB) and SNDBUF (1MB) for flow control throughput
-//   - Do NOT force IP_PMTUDISC_DO: mihomo's quic-go/Hysteria2 performs its own
-//     path MTU discovery, and forcing DF on all UDP sockets breaks/stalls on
-//     mobile NAT, PPPoE, and ICMP-blackhole paths.
-//   - Do NOT force IP_TOS/IPV6_TCLASS: non-zero DSCP adds a traffic fingerprint
-//     and can trigger ISP throttling.
-//
-// TCP (VLESS / AnyTLS / Trojan / VMess / Shadowsocks):
-//   - TCP_NODELAY to disable Nagle's algorithm
-//   - SO_KEEPALIVE to detect dead connections early
-//   - Do NOT set fixed SO_RCVBUF/SO_SNDBUF: manual sizes disable Linux TCP
-//     window autotuning and severely cap high-RTT throughput.
-//   - Do NOT force IP_TOS/IPV6_TCLASS: preserves normal traffic fingerprint.
-func applySocketOpts(network string, c syscall.RawConn) error {
-	return c.Control(func(fd uintptr) {
-		fdInt := int(fd)
+type socketBuffer struct {
+	option int
+	request int
+	effective int
+}
 
-		switch {
-		case isUDP(network):
-			_ = syscall.SetsockoptInt(fdInt, syscall.SOL_SOCKET, syscall.SO_RCVBUF, udpRcvBufSize)
-			_ = syscall.SetsockoptInt(fdInt, syscall.SOL_SOCKET, syscall.SO_SNDBUF, udpSndBufSize)
+type socketOps struct {
+	get func(int, int, int) (int, error)
+	set func(int, int, int, int) error
+}
 
-		case isTCP(network):
-			_ = syscall.SetsockoptInt(fdInt, syscall.IPPROTO_TCP, syscall.TCP_NODELAY, 1)
-			_ = syscall.SetsockoptInt(fdInt, syscall.SOL_SOCKET, syscall.SO_KEEPALIVE, 1)
+var kernelSocketOps = socketOps{get: syscall.GetsockoptInt, set: syscall.SetsockoptInt}
+
+// Calibrate the actual kernel-clamped SO_*BUF sizes using a disposable,
+// unconnected UDP socket. No packet is sent and no sysctl is written. Linux
+// reports doubled effective sizes; do not compare these with requested bytes.
+func calibrateUDPBuffers(family int) []socketBuffer {
+	fd, err := syscall.Socket(family, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil
+	}
+	defer syscall.Close(fd)
+	requests := []socketBuffer{
+		{option: syscall.SO_RCVBUF, request: udpRcvBufSize},
+		{option: syscall.SO_SNDBUF, request: udpSndBufSize},
+	}
+	var supported []socketBuffer
+	for _, b := range requests {
+		if kernelSocketOps.set(fd, syscall.SOL_SOCKET, b.option, b.request) != nil {
+			continue
 		}
-	})
+		effective, err := kernelSocketOps.get(fd, syscall.SOL_SOCKET, b.option)
+		if err != nil || effective <= 0 {
+			continue
+		}
+		b.effective = effective
+		supported = append(supported, b)
+	}
+	return supported
+}
+
+// Only try a raise when a freshly created socket's actual capacity is below
+// the probed ceiling. Unsupported options are optional optimizations, never a
+// reason to reject a usable connection. Leave larger buffers alone.
+func increaseUDPBuffers(fd int, buffers []socketBuffer, ops socketOps) {
+	for _, b := range buffers {
+		current, err := ops.get(fd, syscall.SOL_SOCKET, b.option)
+		if err != nil || current <= 0 || current >= b.effective {
+			continue
+		}
+		if ops.set(fd, syscall.SOL_SOCKET, b.option, b.request) != nil {
+			continue
+		}
+		// A concurrent external kernel-limit change can clamp a request below
+		// the previous socket value. Attempt to restore the previous effective
+		// size (Linux doubles requested buffer bytes); never force privileges.
+		if actual, err := ops.get(fd, syscall.SOL_SOCKET, b.option); err == nil && actual < current {
+			_ = ops.set(fd, syscall.SOL_SOCKET, b.option, (current+1)/2)
+		}
+	}
 }
 
 func isUDP(network string) bool {
 	return network == "udp" || network == "udp4" || network == "udp6"
 }
 
-func isTCP(network string) bool {
-	return network == "tcp" || network == "tcp4" || network == "tcp6"
+func applySocketOpts(network string, c syscall.RawConn, buffers []socketBuffer) error {
+	if !isUDP(network) || len(buffers) == 0 {
+		// Go already enables TCP_NODELAY on TCPConn. Mihomo configures
+		// TCP keepalive, including Android's explicit disable policy. Never
+		// override either in a pre-connect hook or set TCP buffer sizes.
+		return nil
+	}
+	return c.Control(func(fd uintptr) {
+		increaseUDPBuffers(int(fd), buffers, kernelSocketOps)
+	})
 }

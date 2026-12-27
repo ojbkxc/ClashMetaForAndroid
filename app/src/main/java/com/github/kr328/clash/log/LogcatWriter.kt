@@ -17,8 +17,10 @@ class LogcatWriter(context: Context) : AutoCloseable {
 
     fun appendMessage(message: LogMessage) {
         writer.appendLine(FORMAT.format(message.time.time, message.level.name, message.message))
-        writer.flush()
+
     }
+
+    fun flush() = writer.flush()
 
     companion object {
         private const val FORMAT = "%d:%s:%s"

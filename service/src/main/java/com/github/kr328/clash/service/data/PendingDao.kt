@@ -2,6 +2,7 @@ package com.github.kr328.clash.service.data
 
 import androidx.room.*
 import java.util.*
+import com.github.kr328.clash.service.model.Profile
 
 @Dao
 @TypeConverters(Converters::class)
@@ -14,6 +15,9 @@ interface PendingDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM pending WHERE uuid = :uuid)")
     suspend fun exists(uuid: UUID): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM pending WHERE type = :type AND source = :source)")
+    suspend fun existsSource(type: Profile.Type, source: String): Boolean
 
     @Query("SELECT * FROM pending ORDER BY createdAt")
     suspend fun queryAll(): List<Pending>

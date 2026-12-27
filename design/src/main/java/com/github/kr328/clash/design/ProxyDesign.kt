@@ -55,6 +55,7 @@ class ProxyDesign(
         object ReLaunch : Request()
 
         data class PatchMode(val mode: TunnelState.Mode?) : Request()
+        data class Visit(val index: Int) : Request()
         data class Reload(val index: Int) : Request()
         data class Select(val index: Int, val name: String) : Request()
         sealed class ManualTest(val index: Int) : Request() {
@@ -98,6 +99,8 @@ class ProxyDesign(
             ?: throw IllegalStateException("ViewPager2 adapter not initialized")
 
     val visibleGroup: Int get() = binding.pagesView.currentItem
+    var visibleEpoch: Long = 0L
+        private set
     private val scope: RouteScope get() = when (effectiveMode) {
         TunnelState.Mode.Rule -> RouteScope.Rule
         TunnelState.Mode.Global -> RouteScope.Global
@@ -145,21 +148,24 @@ class ProxyDesign(
         proxies: List<Proxy>,
         selectable: Boolean,
         parent: ProxyState,
-        links: Map<String, ProxyState>
+        links: Map<String, ProxyState>,
+        canPublish: () -> Boolean,
     ) {
+        if (!adapter.updateAdapter(position, proxies, selectable, parent, links, canPublish)) return
         retryingLoads[position] = false
         failedLoads[position] = false
         coverage[position] = NodeTestCoverage.from(proxies.asSequence().map {
             RouteLatencyLabel.from(it.isGroup, it.nodeDelay, it.nodeDelayKind, it.nodeTestState, it.type)
         })
         if (position == visibleGroup) renderCoverage()
-        adapter.updateAdapter(position, proxies, selectable, parent, links)
         filterGroup(position)
     }
 
     fun invalidateGroup(position: Int) {
         if (position !in groupNames.indices) return
         adapter.invalidateGroup(position)
+        retryingLoads[position] = false
+        failedLoads[position] = false
         coverage[position] = null
         if (position == visibleGroup) {
             renderCoverage()
@@ -180,11 +186,9 @@ class ProxyDesign(
 
     suspend fun filterRoutes() {
         if (groupNames.isEmpty()) return
-        val current = binding.pagesView.currentItem
-        filterGroup(current)
-        for (index in groupNames.indices) {
-            if (index != current) filterGroup(index)
-        }
+        // Only the visible group has a loaded snapshot; newly visited groups
+        // apply the current search/region predicate before showing their rows.
+        filterGroup(visibleGroup)
     }
 
     private suspend fun filterGroup(position: Int) {
@@ -317,29 +321,35 @@ class ProxyDesign(
                         )
                     }
                 )
-
-                registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
-                    override fun onPageSelected(position: Int) {
-                        if (effectiveMode == TunnelState.Mode.Rule) uiStore.proxyLastGroup = groupNames[position]
-                        renderGroupButton()
-                        renderCoverage()
-                        requests.trySend(Request.Reload(position))
-                        updateListHint(position)
-                    }
-                })
             }
-
-            updateListHint(binding.pagesView.currentItem)
 
             TabLayoutMediator(binding.tabLayoutView, binding.pagesView) { tab, index ->
                 tab.text = groupNames[index]
             }.attach()
 
-            binding.pagesView.post {
-                if (initialPosition > 0 && initialPosition in groupNames.indices) {
-                    binding.pagesView.setCurrentItem(initialPosition, false)
-                }
+            // Set real saved group before registering reload callbacks, rather than
+            // first querying the default page and then jumping to the target.
+            if (initialPosition > 0 && initialPosition in groupNames.indices) {
+                binding.pagesView.setCurrentItem(initialPosition, false)
             }
+            var previousPage = binding.pagesView.currentItem
+            binding.pagesView.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+                override fun onPageSelected(position: Int) {
+                    if (position != visibleGroup) return
+                    if (position != previousPage) {
+                        visibleEpoch++
+                        val old = previousPage
+                        previousPage = position
+                        invalidateGroup(old)
+                    }
+                    if (effectiveMode == TunnelState.Mode.Rule) uiStore.proxyLastGroup = groupNames[position]
+                    renderGroupButton()
+                    renderCoverage()
+                    requests.trySend(Request.Visit(position))
+                    updateListHint(position)
+                }
+            })
+            updateListHint(visibleGroup)
         }
         renderMode()
     }
@@ -597,8 +607,10 @@ class ProxyDesign(
 
     // Recheck queued taps against the latest scope and data when the activity consumes them.
     // A profile/mode event can be processed after the tap but before the Binder call.
-    fun canActOnGroup(index: Int): Boolean = index == visibleGroup && scope.allows(groupNames.getOrNull(index)) &&
-        adapter.sourceCountAt(index) > 0
+    fun canBrowseGroup(index: Int): Boolean =
+        index == visibleGroup && scope.allows(groupNames.getOrNull(index))
+
+    fun canActOnGroup(index: Int): Boolean = canBrowseGroup(index) && adapter.sourceCountAt(index) > 0
 
     fun canSelect(index: Int, name: String): Boolean =
         canActOnGroup(index) && adapter.canSelectMember(index, name)

@@ -3,23 +3,29 @@ package com.github.kr328.clash.service.clash.module
 /** Selection is driven by callback lifetimes, never wall time. No sensitive link details are logged. */
 internal class NetworkSelection<K : Any> {
     data class Choice<K>(val network: K?, val generation: Long, val dns: List<String>)
+    /** Only interface/default-router changes invalidate a path; DHCP DNS updates and
+     * address-list churn (such as temporary IPv6 addresses) do not close live traffic. */
+    data class LinkPath(val interfaceName: String?, val defaultRoutes: Set<String>)
+
     private data class Candidate(
-        val generation: Long,
+        var generation: Long,
         var priority: Int?,
         var validated: Boolean,
         var losing: Boolean = false,
         var dns: List<String> = emptyList(),
-        var linksKnown: Boolean = true
+        var linksKnown: Boolean = true,
+        var linkPath: LinkPath? = null,
+        var blocked: Boolean = false,
     )
 
     private val candidates = LinkedHashMap<K, Candidate>()
     private var generation = 0L
     private var preferred: K? = null
 
-    @Synchronized fun available(key: K, priority: Int?, validated: Boolean, dns: List<String>, linksKnown: Boolean = true) {
+    @Synchronized fun available(key: K, priority: Int?, validated: Boolean, dns: List<String>, linksKnown: Boolean = true, path: LinkPath? = null) {
         val existing = candidates[key]
         if (existing == null) {
-            candidates[key] = Candidate(++generation, priority, validated, dns = dns.toList(), linksKnown = linksKnown)
+            candidates[key] = Candidate(++generation, priority, validated, dns = dns.toList(), linksKnown = linksKnown, linkPath = path)
         } else {
             // Duplicate availability from a callback is not a different physical path.
             existing.losing = false
@@ -27,8 +33,7 @@ internal class NetworkSelection<K : Any> {
                 existing.priority = priority
                 existing.validated = validated
                 if (linksKnown) {
-                    existing.dns = dns.toList()
-                    existing.linksKnown = true
+                    updateLinks(existing, dns, path)
                 }
             }
         }
@@ -41,11 +46,26 @@ internal class NetworkSelection<K : Any> {
         }
     }
 
-    @Synchronized fun dns(key: K, values: List<String>) {
-        candidates[key]?.apply {
-            dns = values.toList()
-            linksKnown = true
+    @Synchronized fun dns(key: K, values: List<String>, path: LinkPath? = null) {
+        candidates[key]?.let { updateLinks(it, values, path) }
+    }
+
+    private fun updateLinks(candidate: Candidate, values: List<String>, path: LinkPath?) {
+        val previous = candidate.linkPath
+        // Adding a second address-family default route does not break traffic already
+        // using an existing path. Replacement/removal or interface changes do.
+        if (path != null && previous != null &&
+            ((previous.interfaceName != null && previous.interfaceName != path.interfaceName) ||
+                !path.defaultRoutes.containsAll(previous.defaultRoutes))) {
+            candidate.generation = ++generation
         }
+        if (path != null) candidate.linkPath = path
+        candidate.dns = values.toList()
+        candidate.linksKnown = true
+    }
+
+    @Synchronized fun blocked(key: K, blocked: Boolean) {
+        candidates[key]?.blocked = blocked
     }
 
     @Synchronized fun losing(key: K) {
@@ -60,13 +80,13 @@ internal class NetworkSelection<K : Any> {
     @Synchronized fun isProbePath(choice: Choice<K>): Boolean {
         val key = choice.network ?: return false
         val candidate = candidates[key] ?: return false
-        return candidate.generation == choice.generation && !candidate.losing &&
+        return candidate.generation == choice.generation && !candidate.losing && !candidate.blocked &&
             candidate.priority != null && candidate.priority!! < 20 &&
             best().let { it.network == key && it.generation == choice.generation }
     }
 
     @Synchronized fun best(): Choice<K> {
-        val best = candidates.entries.filter { it.value.priority != null && it.value.linksKnown }.minWithOrNull(
+        val best = candidates.entries.asSequence().filter { !it.value.blocked && it.value.priority != null && it.value.linksKnown }.minWithOrNull(
             compareBy<Map.Entry<K, Candidate>>(
                 { it.value.losing }, { !it.value.validated }, { it.value.priority!! },
                 { it.key != preferred }, { it.value.generation }

@@ -301,8 +301,16 @@ func (b *nodeBatch) target(p C.Proxy, sc nodeScope) nodeTarget {
 }
 
 func nodeID(p C.Proxy) string {
-	// The pinned base adapter produces its own UUID; serialize the adapter,
-	// not the proxy (which would also include its health histories).
+	// Pinned concrete outbound adapters expose Base.Id(), the same UUID
+	// written in Base.MarshalJSON. Avoid repeated JSON allocation for rows.
+	if adapter, ok := p.Adapter().(interface{ Id() string }); ok {
+		id := adapter.Id()
+		if len(id) == 36 {
+			return id
+		}
+		return ""
+	}
+	// Keep the prior serialization contract for adapters without Id().
 	raw, err := p.Adapter().MarshalJSON()
 	var v struct {
 		ID string `json:"id"`

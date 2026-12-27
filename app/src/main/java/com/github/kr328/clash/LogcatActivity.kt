@@ -103,10 +103,17 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
 
         setContentDesign(design)
 
-        startForegroundServiceCompat(LogcatService::class.intent)
+        val existingCapture = LogcatService.running
+        val started = runCatching { startForegroundServiceCompat(LogcatService::class.intent) }.isSuccess
+        if (!started) {
+            design.showToast(R.string.log_capture_unavailable, ToastDuration.Long)
+            finish()
+            return
+        }
 
         val logcat = withTimeoutOrNull(5000L) { bindLogcatService() }
         if (logcat == null) {
+            if (!existingCapture) stopService(LogcatService::class.intent)
             design.showToast(R.string.log_capture_unavailable, ToastDuration.Long)
             finish()
             return

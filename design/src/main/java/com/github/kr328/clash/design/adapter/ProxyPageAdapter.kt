@@ -1,5 +1,6 @@
 package com.github.kr328.clash.design.adapter
 
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.github.kr328.clash.core.model.Proxy
@@ -23,7 +24,7 @@ class ProxyPageAdapter(
 ) : RecyclerView.Adapter<ProxyPageFactory.Holder>() {
     private val factory = ProxyPageFactory(config, changeColumns)
     private var parent: RecyclerView? = null
-    // Keep one snapshot per group for the lifetime of this screen.
+    // The screen retains only its current group; other slots have no row snapshot.
     private val snapshots = arrayOfNulls<List<ProxyViewState>>(adapters.size)
     private val confirmedParents = arrayOfNulls<ProxyState>(adapters.size)
     private val generations = IntArray(adapters.size)
@@ -37,8 +38,9 @@ class ProxyPageAdapter(
         proxies: List<Proxy>,
         selectable: Boolean,
         parent: ProxyState,
-        links: Map<String, ProxyState>
-    ) {
+        links: Map<String, ProxyState>,
+        canPublish: () -> Boolean,
+    ): Boolean {
         val generation = ++generations[position]
         val states = withContext(Dispatchers.Default) {
             proxies.mapIndexed { index, proxy ->
@@ -49,10 +51,11 @@ class ProxyPageAdapter(
             }
         }
 
-        if (generation != generations[position]) return
+        if (generation != generations[position] || !canPublish()) return false
         confirmedParents[position] = parent
         snapshots[position] = states
         adapters[position].selectable = selectable
+        return true
     }
 
     suspend fun filter(position: Int, pattern: String, query: String): Int? {
@@ -152,11 +155,22 @@ class ProxyPageAdapter(
 
         holder.recyclerView.apply {
             setPaddingRelative(padH, padTop, padH, padBottom + surface.insets.bottom)
-            surface.addOnPropertyChangedCallback(object : androidx.databinding.Observable.OnPropertyChangedCallback() {
+            val callback = object : androidx.databinding.Observable.OnPropertyChangedCallback() {
                 override fun onPropertyChanged(sender: androidx.databinding.Observable?, propertyId: Int) {
                     if (propertyId == com.github.kr328.clash.design.BR.insets) {
                         setPaddingRelative(padH, padTop, padH, padBottom + surface.insets.bottom)
                     }
+                }
+            }
+            // A Surface lives for the activity; don't retain detached/recycled page holders.
+            addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    setPaddingRelative(padH, padTop, padH, padBottom + surface.insets.bottom)
+                    surface.addOnPropertyChangedCallback(callback)
+                }
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    surface.removeOnPropertyChangedCallback(callback)
                 }
             })
         }

@@ -6,6 +6,7 @@ package main
 import "C"
 
 import (
+	"encoding/json"
 	"unsafe"
 
 	"cfa/native/app"
@@ -64,6 +65,24 @@ func queryGroup(name C.c_string, sortMode C.c_string) *C.char {
 		return nil
 	}
 
+	return marshalJson(response)
+}
+
+//export queryProxyGroupSelections
+func queryProxyGroupSelections(parent, namesJSON C.c_string) *C.char {
+	var names []string
+	if err := json.Unmarshal([]byte(C.GoString(namesJSON)), &names); err != nil {
+		return marshalJson([]string{})
+	}
+	return marshalJson(tunnel.QueryProxyGroupSelections(C.GoString(parent), names))
+}
+
+//export querySelectedGlobalProxy
+func querySelectedGlobalProxy() *C.char {
+	response := tunnel.QuerySelectedGlobalProxy()
+	if response == nil {
+		return nil
+	}
 	return marshalJson(response)
 }
 

@@ -16,6 +16,7 @@ import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.cancelAndJoinBlocking
 import com.github.kr328.clash.service.util.parseCIDR
 import com.github.kr328.clash.service.util.sendClashStopped
+import com.github.kr328.clash.service.util.shouldReclaimForMemoryPressure
 import kotlinx.coroutines.*
 import kotlinx.coroutines.selects.select
 
@@ -112,7 +113,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
 
-        runtime.requestGc()
+        if (shouldReclaimForMemoryPressure(level)) runtime.requestGc()
     }
 
     private fun TunModule.open() {

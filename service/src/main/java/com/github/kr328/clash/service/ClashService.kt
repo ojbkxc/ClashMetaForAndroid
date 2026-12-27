@@ -8,6 +8,7 @@ import com.github.kr328.clash.service.clash.clashRuntime
 import com.github.kr328.clash.service.clash.module.*
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.sendClashStopped
+import com.github.kr328.clash.service.util.shouldReclaimForMemoryPressure
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
@@ -95,6 +96,6 @@ class ClashService : BaseService() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
 
-        runtime.requestGc()
+        if (shouldReclaimForMemoryPressure(level)) runtime.requestGc()
     }
 }

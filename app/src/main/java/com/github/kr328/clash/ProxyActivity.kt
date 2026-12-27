@@ -11,6 +11,7 @@ import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.design.ProxyDesign
 import com.github.kr328.clash.design.model.ProxyState
+import com.github.kr328.clash.design.model.VisibleRouteLoad
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.design.util.showExceptionToast
 import kotlinx.coroutines.CancellationException
@@ -21,8 +22,7 @@ import com.github.kr328.clash.design.ui.ToastDuration
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.channels.Channel
 
 class ProxyActivity : BaseActivity<ProxyDesign>() {
     private val physicalNetworkChanged = object : BroadcastReceiver() {
@@ -63,12 +63,15 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
             closeUnreadablePage()
             return
         }
-        val states = List(names.size) { ProxyState("?") }
+        val states = List(names.size) { ProxyState("") }
+        val groupIndices = names.withIndex().associate { it.value to it.index }
         val unorderedStates = names.indices.map { names[it] to states[it] }.toMap()
-        val reloadLock = Semaphore(10)
+        val loadGate = VisibleRouteLoad()
+        // At most one expensive Binder read in flight and one latest queued
+        // request; cancellation cannot interrupt a transaction already dispatched.
+        val loadQueue = Channel<VisibleRouteLoad.Ticket>(Channel.CONFLATED)
         var filterJob: Job? = null
         var expiryJob: Job? = null
-        val loads = arrayOfNulls<Job>(names.size)
         val selections = IntArray(names.size)
 
         val design = ProxyDesign(
@@ -81,14 +84,109 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
 
         setContentDesign(design)
 
+        fun invalidateLoads(clearRows: Boolean = true) {
+            loadGate.invalidate()
+            expiryJob?.cancel()
+            expiryJob = null
+            filterJob?.cancel()
+            if (clearRows) {
+                for (index in names.indices) {
+                    states[index].now = ""
+                    design.invalidateGroup(index)
+                }
+            }
+        }
+
+        fun scheduleVisible(index: Int = design.visibleGroup, refresh: Boolean = false) {
+            if (!activityStarted || !design.canBrowseGroup(index)) return
+            val ticket = loadGate.request(index, design.visibleEpoch, refresh) ?: return
+            expiryJob?.cancel()
+            expiryJob = null
+            loadQueue.trySend(ticket)
+        }
+
+        fun canPublish(ticket: VisibleRouteLoad.Ticket): Boolean =
+            activityStarted && loadGate.isCurrent(ticket) && ticket.pageEpoch == design.visibleEpoch &&
+                design.canBrowseGroup(ticket.index)
+
+        launch {
+            for (ticket in loadQueue) {
+                if (!canPublish(ticket)) {
+                    loadGate.complete(ticket)
+                    continue
+                }
+                val index = ticket.index
+                val selectionVersions = selections.copyOf()
+                val queryStartedAt = android.os.SystemClock.elapsedRealtime()
+                try {
+                    val (group, readbacks) = withClash {
+                        val group = queryProxyGroup(names[index], uiStore.proxySort)
+                        val children = group.proxies.asSequence()
+                            .filter { it.isGroup && it.name.isNotBlank() && it.name != names[index] }
+                            .map { it.name }.distinct().toList()
+                        val selected = try {
+                            if (children.isEmpty()) emptyList() else queryProxyGroupSelections(names[index], children)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // The main node list remains useful; do not invent a child selection.
+                            emptyList()
+                        }
+                        group to children.mapIndexed { i, name -> name to selected.getOrNull(i).orEmpty() }
+                    }
+                    if (!canPublish(ticket)) continue
+                    val state = states[index]
+                    if (selectionVersions[index] == selections[index]) state.now = group.now
+                    val linkedStates = readbacks.associate { (name, selected) ->
+                        val knownIndex = groupIndices[name]
+                        val linked = unorderedStates[name] ?: ProxyState("")
+                        if (knownIndex == null || selectionVersions[knownIndex] == selections[knownIndex]) {
+                            linked.now = selected
+                        }
+                        name to linked
+                    }
+                    design.updateGroup(
+                        index,
+                        group.proxies,
+                        group.type == "Selector",
+                        state,
+                        linkedStates,
+                        canPublish = { canPublish(ticket) },
+                    )
+                    if (canPublish(ticket)) {
+                        val ttl = group.proxies.asSequence().map { it.nodeFreshForMs }
+                            .filter { it > 0 }.minOrNull()
+                        if (ttl != null) expiryJob = this@ProxyActivity.launch {
+                            val elapsed = android.os.SystemClock.elapsedRealtime() - queryStartedAt
+                            delay((ttl - elapsed).coerceIn(1L, 900001L))
+                            if (canPublish(ticket)) {
+                                design.invalidateGroup(index)
+                                scheduleVisible(index, refresh = true)
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (canPublish(ticket)) {
+                        design.groupLoadFailed(index)
+                        design.showExceptionToast(error)
+                    }
+                } finally {
+                    loadGate.complete(ticket)
+                }
+            }
+        }
+
         while (isActive) {
             select<Unit> {
                 events.onReceive {
                     when (it) {
-                        Event.ActivityStop -> expiryJob?.cancel()
+                        Event.ActivityStop -> invalidateLoads(clearRows = false)
                         Event.ActivityStart, Event.ProfileLoaded, Event.ServiceRecreated, Event.ClashStart, Event.ClashStop -> {
                             // Broadcast observers detach in onStop; the profile/mode may have changed
                             // while this page was in the background, even if group names are identical.
+                            invalidateLoads()
                             val (newNames, confirmed, actual) = try {
                                 readScope()
                             } catch (cancelled: CancellationException) {
@@ -103,13 +201,8 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
 
                                 finish()
                             } else {
-                                expiryJob?.cancel()
-                                for (index in names.indices) {
-                                    loads[index]?.cancel()
-                                    design.invalidateGroup(index)
-                                }
                                 design.modeApplied(confirmed, actual)
-                                design.requests.trySend(ProxyDesign.Request.ReloadAll)
+                                scheduleVisible()
                             }
                         }
                         else -> Unit
@@ -118,6 +211,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                 design.requests.onReceive {
                     when (it) {
                         ProxyDesign.Request.ReLaunch -> {
+                            invalidateLoads()
                             startActivity(ProxyActivity::class.intent)
 
                             finish()
@@ -141,59 +235,12 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             filterJob?.cancel()
                             filterJob = launch { design.filterRoutes() }
                         }
-                        ProxyDesign.Request.RefreshNetwork -> {
-                            expiryJob?.cancel()
-                            for (index in names.indices) {
-                                loads[index]?.cancel()
-                                design.invalidateGroup(index)
-                            }
-                            if (names.isNotEmpty()) design.requests.trySend(ProxyDesign.Request.Reload(design.visibleGroup))
+                        ProxyDesign.Request.RefreshNetwork, ProxyDesign.Request.ReloadAll -> {
+                            invalidateLoads()
+                            scheduleVisible()
                         }
-                        ProxyDesign.Request.ReloadAll -> {
-                            val current = names.indexOf(uiStore.proxyLastGroup)
-                            if (current >= 0) design.requests.trySend(ProxyDesign.Request.Reload(current))
-                            names.indices.forEach { idx ->
-                                if (idx != current) design.requests.trySend(ProxyDesign.Request.Reload(idx))
-                            }
-                        }
-                        is ProxyDesign.Request.Reload -> {
-                            val index = it.index
-                            loads[index]?.cancel()
-                            loads[index] = launch {
-                                val selection = selections[index]
-                                try {
-                                    val group = reloadLock.withPermit {
-                                        withClash { queryProxyGroup(names[index], uiStore.proxySort) }
-                                    }
-                                    if (index == design.visibleGroup && activityStarted) {
-                                        expiryJob?.cancel()
-                                        val ttl = group.proxies.asSequence().map { it.nodeFreshForMs }
-                                            .filter { it > 0 }.minOrNull()
-                                        if (ttl != null) expiryJob = this@ProxyActivity.launch {
-                                            delay(ttl.coerceIn(1000L, 900001L))
-                                            if (activityStarted && design.visibleGroup == index) {
-                                                design.invalidateGroup(index)
-                                                design.requests.trySend(ProxyDesign.Request.Reload(index))
-                                            }
-                                        }
-                                    }
-                                    val state = states[index]
-                                    if (selection == selections[index]) state.now = group.now
-                                    design.updateGroup(
-                                        index,
-                                        group.proxies,
-                                        group.type == "Selector",
-                                        state,
-                                        unorderedStates
-                                    )
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    design.groupLoadFailed(index)
-                                    design.showExceptionToast(error)
-                                }
-                            }
-                        }
+                        is ProxyDesign.Request.Visit -> scheduleVisible(it.index)
+                        is ProxyDesign.Request.Reload -> scheduleVisible(it.index, refresh = true)
                         is ProxyDesign.Request.Select -> {
                             val index = it.index
                             val name = it.name
@@ -228,7 +275,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 val progress = launch {
                                     while (!routeHealth && isActive) {
                                         delay(1500)
-                                        if (activityStarted && design.visibleGroup == index && loads[index]?.isActive != true) {
+                                        if (activityStarted && design.visibleGroup == index && !loadGate.isPending(index)) {
                                             design.requests.trySend(ProxyDesign.Request.Reload(index))
                                         }
                                     }
@@ -270,7 +317,9 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 }
                                 // Applying the session override may finish on a subsequent ProfileLoaded.
                                 // Until that readback, don't paint the requested mode as effective.
+                                invalidateLoads()
                                 design.modeApplied(confirmed, actual)
+                                scheduleVisible()
                                 design.showModeSwitchTips()
                             } catch (cancelled: CancellationException) {
                                 throw cancelled

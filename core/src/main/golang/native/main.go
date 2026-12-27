@@ -10,15 +10,12 @@ package main
 import "C"
 
 import (
-	"runtime"
 	"runtime/debug"
 
 	"cfa/native/config"
 	"cfa/native/delegate"
 	"cfa/native/optimize"
 	"cfa/native/tunnel"
-
-	"github.com/metacubex/mihomo/log"
 )
 
 func main() {
@@ -52,16 +49,15 @@ func reset() {
 	tunnel.ResetStatistic()
 	tunnel.CloseAllConnections()
 
-	runtime.GC()
-	debug.FreeOSMemory()
+	// hub.ApplyConfig already runs one GC; another synchronous collection
+	// on every service start/stop competes with active proxy traffic.
 }
+
+var memoryReclaimer optimize.Reclaimer
 
 //export forceGc
 func forceGc() {
-	go func() {
-		log.Infoln("[APP] request force GC")
-
-		runtime.GC()
-		debug.FreeOSMemory()
-	}()
+	// FreeOSMemory performs a GC itself; coalesce concurrent pressure
+	// requests without blocking service Binder/UI threads.
+	memoryReclaimer.Request(debug.FreeOSMemory)
 }

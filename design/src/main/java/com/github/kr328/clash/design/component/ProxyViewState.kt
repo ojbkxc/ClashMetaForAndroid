@@ -27,6 +27,8 @@ class ProxyViewState(
 
     private var cachedEllipsizedSubtitle: CharSequence = ""
 
+    fun sharesLinkState(other: ProxyViewState): Boolean = link === other.link
+
     val isSelected: Boolean
         get() = proxy.name == parent.now
 
@@ -66,7 +68,7 @@ class ProxyViewState(
                 subtitle = proxy.type
             } else if (linkNow != link.now) {
                 linkNow = link.now
-                subtitle = "${proxy.type} · ${link.now.ifEmpty { "*" }}"
+                subtitle = "${proxy.type} · ${link.now.ifEmpty { "—" }}"
             }
         } else {
             title = proxy.title

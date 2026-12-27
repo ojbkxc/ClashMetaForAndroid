@@ -2,12 +2,16 @@ package com.github.kr328.clash.service.data
 
 import androidx.room.*
 import java.util.*
+import com.github.kr328.clash.service.model.Profile
 
 @Dao
 @TypeConverters(Converters::class)
 interface ImportedDao {
     @Query("SELECT * FROM imported WHERE uuid = :uuid")
     suspend fun queryByUUID(uuid: UUID): Imported?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM imported WHERE type = :type AND source = :source)")
+    suspend fun existsSource(type: Profile.Type, source: String): Boolean
 
     @Query("SELECT * FROM imported ORDER BY createdAt")
     suspend fun queryAll(): List<Imported>

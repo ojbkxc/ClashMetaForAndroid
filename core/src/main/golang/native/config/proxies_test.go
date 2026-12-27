@@ -218,3 +218,71 @@ func TestParseProxy_TuicSS2022TrojanGRPC(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchProxies_ProtocolTypesParseAndExplicitOptionsSurvive(t *testing.T) {
+	hy := map[string]any{
+		"name": "hy2-provider", "type": "HY2", "server": "hy.example.test", "port": 443,
+		"password": "fixture", "up": "25 Mbps", "down": "100 Mbps", "obfs": " SALAMANDER ",
+		"obfs-password": "unchanged", "bbr-profile": "conservative", "udp-mtu": 1200,
+		"skip-cert-verify": false, "ip-version": "ipv4",
+	}
+	va := map[string]any{
+		"name": "vless-provider", "type": " VLESS ", "server": "v.example.test", "port": 443,
+		"uuid": "11111111-1111-1111-1111-111111111111", "tls": true, "udp": false,
+		"network": "ws", "ws-opts": map[string]any{"path": "/fixture"},
+		"client-fingerprint": "chrome", "skip-cert-verify": false, "ip-version": "ipv4",
+	}
+	at := map[string]any{
+		"name": "anytls-provider", "type": "ANYTLS", "server": "a.example.test", "port": 443,
+		"password": "fixture", "idle-session-check-interval": 15, "idle-session-timeout": 30,
+		"min-idle-session": 0, "disable-reuse": true, "udp": false,
+		"skip-cert-verify": false, "client-fingerprint": "chrome",
+	}
+	cfg := &config.RawConfig{
+		Proxy: []map[string]any{hy, va},
+		ProxyProvider: map[string]map[string]any{
+			"inline": {"type":"inline", "payload": []map[string]any{at}},
+		},
+	}
+	if err := patchProxies(cfg, ""); err != nil {
+		t.Fatal(err)
+	}
+	if hy["type"] != "hysteria2" || hy["obfs"] != "salamander" ||
+		hy["up"] != "25 Mbps" || hy["down"] != "100 Mbps" || hy["obfs-password"] != "unchanged" ||
+		hy["bbr-profile"] != "conservative" || hy["udp-mtu"] != 1200 || hy["skip-cert-verify"] != false ||
+		hy["ip-version"] != "ipv4" {
+		t.Fatal("Hysteria2 options changed unexpectedly")
+	}
+	if va["type"] != "vless" || va["udp"] != false || va["network"] != "ws" ||
+		va["ws-opts"].(map[string]any)["path"] != "/fixture" || va["skip-cert-verify"] != false ||
+		va["ip-version"] != "ipv4" || va["client-fingerprint"] != "chrome" {
+		t.Fatal("VLESS options changed unexpectedly")
+	}
+	if at["type"] != "anytls" || at["idle-session-check-interval"] != 15 ||
+		at["idle-session-timeout"] != 30 || at["min-idle-session"] != 0 ||
+		at["disable-reuse"] != true || at["udp"] != false || at["skip-cert-verify"] != false ||
+		at["client-fingerprint"] != "chrome" {
+		t.Fatal("AnyTLS options changed unexpectedly")
+	}
+	for _, raw := range []map[string]any{hy, va, at} {
+		proxy, err := adapter.ParseProxy(raw)
+		if err != nil || proxy == nil {
+			t.Fatalf("normalized type %v failed to parse: %v", raw["type"], err)
+		}
+	}
+}
+
+func TestPatchProxies_ExplicitMalformedOrContradictoryFieldsAreNotHidden(t *testing.T) {
+	proxy := map[string]any{
+		"type": "vless", "tls": false,
+		"reality-opts": map[string]any{"public-key": "fixture"},
+		"client-fingerprint": 123,
+		"servername": true, "sni": "alias.example.test",
+		"smux": map[string]any{"enabled": false},
+	}
+	patchProxyMap(proxy, "chrome")
+	if proxy["tls"] != false || proxy["client-fingerprint"] != 123 || proxy["servername"] != true ||
+		proxy["smux"].(map[string]any)["enabled"] != false {
+		t.Fatal("explicit provider field was silently replaced")
+	}
+}

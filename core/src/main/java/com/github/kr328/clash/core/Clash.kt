@@ -8,6 +8,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.net.InetSocketAddress
@@ -143,6 +144,23 @@ object Clash {
             ?.let { Json.Default.decodeFromString(ProxyGroup.serializer(), it) }
             ?: ProxyGroup("Unknown", emptyList(), "")
     }
+
+    fun queryProxyGroupSelections(parent: String, names: List<String>): List<String> {
+        if (names.isEmpty()) return emptyList()
+        val response = Json.Default.decodeFromString(
+            JsonArray.serializer(),
+            Bridge.nativeQueryProxyGroupSelections(parent, JsonArray(names.map { JsonPrimitive(it) }).toString())
+        )
+        require(response.size == names.size)
+        return response.map {
+            require(it.jsonPrimitive.isString)
+            it.jsonPrimitive.content
+        }
+    }
+
+    fun querySelectedGlobalProxy(): Proxy? =
+        Bridge.nativeQuerySelectedGlobalProxy()
+            ?.let { Json.Default.decodeFromString(Proxy.serializer(), it) }
 
     fun healthCheck(name: String): CompletableDeferred<Unit> {
         return CompletableDeferred<Unit>().apply {

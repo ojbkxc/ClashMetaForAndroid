@@ -28,6 +28,8 @@ object Bridge {
     external fun nativeStopHttp()
     external fun nativeQueryGroupNames(excludeNotSelectable: Boolean): String
     external fun nativeQueryGroup(name: String, sort: String): String?
+    external fun nativeQueryProxyGroupSelections(parent: String, namesJson: String): String
+    external fun nativeQuerySelectedGlobalProxy(): String?
     external fun nativeHealthCheck(completable: CompletableDeferred<Unit>, name: String)
     external fun nativeRetestNode(completable: CompletableDeferred<Unit>, name: String, id: String)
     external fun nativeHealthCheckAll()

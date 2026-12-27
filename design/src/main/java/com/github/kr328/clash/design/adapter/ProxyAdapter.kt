@@ -36,9 +36,11 @@ class ProxyAdapter(
             val isSelector = current.selectable
 
             val testId = current.proxy.nodeTestId
-            if (testId.isNotEmpty() && current.latency in setOf(
-                    RouteLatencyLabel.Numeric, RouteLatencyLabel.Pending, RouteLatencyLabel.Failed
-                )) {
+            val canRetest = when (current.latency) {
+                RouteLatencyLabel.Numeric, RouteLatencyLabel.Pending, RouteLatencyLabel.Failed -> true
+                else -> false
+            }
+            if (testId.isNotEmpty() && canRetest) {
                 setOnLongClickListener { retest(testId); true }
             } else {
                 setOnLongClickListener(null)
@@ -69,9 +71,9 @@ class ProxyAdapter(
 
         override fun areContentsTheSame(oldItem: ProxyViewState, newItem: ProxyViewState): Boolean {
             return oldItem.selectable == newItem.selectable &&
+                   oldItem.sharesLinkState(newItem) &&
                    oldItem.proxy.type == newItem.proxy.type &&
                    oldItem.proxy.isGroup == newItem.proxy.isGroup &&
-                   oldItem.proxy.delay == newItem.proxy.delay &&
                    oldItem.proxy.nodeDelay == newItem.proxy.nodeDelay &&
                    oldItem.proxy.nodeDelayKind == newItem.proxy.nodeDelayKind &&
                    oldItem.proxy.nodeTestState == newItem.proxy.nodeTestState &&

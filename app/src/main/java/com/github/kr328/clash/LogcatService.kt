@@ -21,6 +21,7 @@ import com.github.kr328.clash.core.model.LogMessage
 import com.github.kr328.clash.log.LogcatCache
 import com.github.kr328.clash.common.log.LogPrivacy
 import com.github.kr328.clash.log.LogcatWriter
+import com.github.kr328.clash.log.LogFlushWindow
 import com.github.kr328.clash.service.RemoteService
 import com.github.kr328.clash.service.remote.ILogObserver
 import com.github.kr328.clash.service.remote.IRemoteService
@@ -28,6 +29,8 @@ import com.github.kr328.clash.service.remote.unwrap
 import com.github.kr328.clash.util.logsDir
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.selects.onTimeout
 import java.util.*
 
 class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.Default), IInterface {
@@ -89,6 +92,7 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
         return cache.snapshot(since)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun startObserver(binder: IBinder) {
         if (!binder.isBinderAlive) {
             captureEnded = true
@@ -118,17 +122,58 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
 
                     service.setLogObserver(observer)
 
-                    while (isActive) {
-                        val raw = channel.receive()
-                        val lost = dropped.getAndSet(0)
-                        if (lost > 0) {
-                            val note = LogMessage(level = LogMessage.Level.Warning, message = "Log buffer overflow: $lost messages dropped", time = raw.time)
-                            it.appendMessage(note)
-                            cache.append(note)
-                        }
-                        val msg = raw.copy(message = LogPrivacy.redact(raw.message))
+                    val flushWindow = LogFlushWindow()
+                    suspend fun append(msg: LogMessage) {
                         it.appendMessage(msg)
                         cache.append(msg)
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        flushWindow.appended(now)
+                        if (flushWindow.due(now)) {
+                            it.flush()
+                            flushWindow.flushed()
+                        }
+                    }
+                    suspend fun record(raw: LogMessage) {
+                        val lost = dropped.getAndSet(0)
+                        if (lost > 0) append(LogMessage(level = LogMessage.Level.Warning,
+                            message = "Log buffer overflow: $lost messages dropped", time = raw.time))
+                        // Bound CPU work on pathological lines without outputting a partial credential.
+                        val safe = if (raw.message.length > 16_384) "[Oversized log message omitted]"
+                            else LogPrivacy.redact(raw.message)
+                        append(raw.copy(message = safe))
+                    }
+                    try {
+                        while (isActive) {
+                            val raw = if (!flushWindow.pending) channel.receive()
+                            else select<LogMessage?> {
+                                channel.onReceive { it }
+                                onTimeout(flushWindow.remaining(android.os.SystemClock.elapsedRealtime())) { null }
+                            }
+                            if (raw == null) {
+                                it.flush()
+                                flushWindow.flushed()
+                                continue
+                            }
+                            record(raw)
+                            if (flushWindow.due(android.os.SystemClock.elapsedRealtime())) {
+                                it.flush()
+                                flushWindow.flushed()
+                            }
+                        }
+                    } finally {
+                        // Close the input before draining: callbacks after stop
+                        // cannot grow the queue. The final .use close flushes file bytes.
+                        channel.close()
+                        withContext(NonCancellable) {
+                            while (true) {
+                                val pending = channel.tryReceive().getOrNull() ?: break
+                                record(pending)
+                            }
+                            val lost = dropped.getAndSet(0)
+                            if (lost > 0) append(LogMessage(level = LogMessage.Level.Warning,
+                                message = "Log buffer overflow: $lost messages dropped", time = Date()))
+                            it.flush()
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {

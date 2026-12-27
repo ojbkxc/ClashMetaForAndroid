@@ -14,7 +14,6 @@ import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.core.Clash
-import com.github.kr328.clash.core.model.ProxySort
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
@@ -452,8 +451,8 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
         setModePending(pendingMode != null)
         showHomeMode(mode.takeIf { clashRunning })
-        // While waiting, read again on the next ticker; otherwise refresh actual
-        // selection periodically so an automatic/global selector change isn't stale.
+        // While waiting, read again on the next ticker. Normal refresh reads only
+        // the selected leaf summary, never serializes an entire proxy group.
         nextModeRead = now + if (pendingMode != null) 1_000L else 5_000L
     }
 
@@ -464,17 +463,17 @@ class MainActivity : BaseActivity<MainDesign>() {
         if (mode != TunnelState.Mode.Global || !clashRunning) return
         val measuredAt = android.os.SystemClock.elapsedRealtime()
         val node = try {
-            withClash {
-                if ("GLOBAL" !in queryProxyGroupNames(false)) return@withClash null
-                val group = queryProxyGroup("GLOBAL", ProxySort.Default)
-                group.proxies.singleOrNull { !it.isGroup && it.name == group.now && it.name.isNotBlank() }
-            }
+            withClash { querySelectedGlobalProxy() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
-        } ?: return
+        }
         if (!activityStarted || !clashRunning) return
+        if (node == null || node.isGroup || node.name.isBlank()) {
+            clearGlobalNode()
+            return
+        }
         val delay = node.nodeDelay.takeIf {
             node.nodeFreshForMs > 0 && RouteLatencyLabel.from(
                 node.isGroup, it, node.nodeDelayKind, node.nodeTestState, node.type

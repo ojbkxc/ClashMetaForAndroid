@@ -118,8 +118,8 @@ object ProfileProcessor {
             val uuid = id ?: UUID.randomUUID()
             suspend fun requireUniqueSource() {
                 if (id != null) return
-                check(ImportedDao().queryAll().none { it.type == Profile.Type.Url && it.source == source }) { "subscription:changed" }
-                check(PendingDao().queryAll().none { it.type == Profile.Type.Url && it.source == source }) { "subscription:draft" }
+                check(!ImportedDao().existsSource(Profile.Type.Url, source)) { "subscription:changed" }
+                check(!PendingDao().existsSource(Profile.Type.Url, source)) { "subscription:draft" }
             }
             val (draft, old) = edit {
                 requireUniqueSource()

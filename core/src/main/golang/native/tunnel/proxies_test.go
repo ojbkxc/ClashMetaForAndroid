@@ -69,3 +69,63 @@ func TestGroupDelayURL(t *testing.T) {
 		}
 	}
 }
+
+
+func TestExactSelectedLeafDoesNotGuess(t *testing.T) {
+	a := sampleProxy("127.0.0.1:443", C.AnyTLS)
+	b := sampleProxy("127.0.0.1:444", C.Vless)
+	if exactSelectedLeaf([]C.Proxy{a}, "test") != a ||
+		exactSelectedLeaf([]C.Proxy{a, b}, "test") != nil ||
+		exactSelectedLeaf([]C.Proxy{a}, "missing") != nil ||
+		exactSelectedLeaf([]C.Proxy{sampleProxy("127.0.0.1:443", C.Direct)}, "test") != nil {
+		t.Fatal("selected leaf must match exactly one nonlocal node")
+	}
+}
+
+type readbackGroup struct {
+	outboundgroup.ProxyGroup
+	name    string
+	now     string
+	members []C.Proxy
+}
+
+func (g *readbackGroup) Name() string       { return g.name }
+func (g *readbackGroup) Now() string        { return g.now }
+func (g *readbackGroup) Proxies() []C.Proxy { return g.members }
+
+type readbackGroupProxy struct {
+	C.Proxy
+	group *readbackGroup
+}
+
+func (p *readbackGroupProxy) Name() string            { return p.group.name }
+func (p *readbackGroupProxy) Adapter() C.ProxyAdapter { return p.group }
+
+func TestLinkedGroupReadbackIsExactAndAligned(t *testing.T) {
+	a := sampleProxy("127.0.0.1:443", C.AnyTLS)
+	b := sampleProxy("127.0.0.1:444", C.Trojan)
+	linked := &readbackGroupProxy{group: &readbackGroup{name: "linked", now: a.Name(), members: []C.Proxy{a}}}
+	absent := &readbackGroupProxy{group: &readbackGroup{name: "absent", now: a.Name(), members: []C.Proxy{a}}}
+	root := &readbackGroupProxy{group: &readbackGroup{name: "parent", members: []C.Proxy{linked, a}}}
+	proxies := map[string]C.Proxy{"parent": root, "linked": linked, "absent": absent, a.Name(): a}
+	read := func() map[string]C.Proxy { return proxies }
+	names := []string{"absent", "linked", a.Name(), "missing"}
+	got := queryProxyGroupSelections(read, "parent", names)
+	if len(got) != len(names) || got[0] != "" || got[1] != a.Name() || got[2] != "" || got[3] != "" {
+		t.Fatalf("wrong exact readback: %v", got)
+	}
+	linked.group.now = "no-longer-present"
+	if got := queryProxyGroupSelections(read, "parent", []string{"linked"}); got[0] != "" {
+		t.Fatal("guessed missing selected member")
+	}
+	linked.group.now = a.Name()
+	linked.group.members = []C.Proxy{a, b}
+	if got := queryProxyGroupSelections(read, "parent", []string{"linked"}); got[0] != "" {
+		t.Fatal("accepted ambiguous selected member")
+	}
+	// A replacement group using the same name is not the original child.
+	proxies["linked"] = &readbackGroupProxy{group: &readbackGroup{name: "linked", now: a.Name(), members: []C.Proxy{a}}}
+	if got := queryProxyGroupSelections(read, "parent", []string{"linked"}); got[0] != "" {
+		t.Fatal("accepted replacement group outside exact membership")
+	}
+}

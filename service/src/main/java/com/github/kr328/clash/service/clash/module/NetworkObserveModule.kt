@@ -80,7 +80,10 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
     }.build()
 
     private fun priority(caps: NetworkCapabilities?): Int? = when {
-        caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> null
+        caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) -> null
         caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
         caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 1
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && caps.hasTransport(NetworkCapabilities.TRANSPORT_USB) -> 2
@@ -96,6 +99,14 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
     private fun dns(properties: LinkProperties?) =
         properties?.dnsServers.orEmpty().map { it.asSocketAddressText(53) }.distinct()
 
+    private fun linkPath(properties: LinkProperties?) = properties?.let {
+        // LinkProperties can update signal/temporary addresses without changing the
+        // underlying egress path. Reset only when the interface or default router changes.
+        val routes = it.routes.asSequence().filter { route -> route.isDefaultRoute }
+            .map { route -> "${route.destination}|${route.gateway?.hostAddress.orEmpty()}" }.toSet()
+        NetworkSelection.LinkPath(it.interfaceName, routes)
+    }
+
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             // From API 26, Android guarantees ordered caps/link callbacks after available.
@@ -103,7 +114,8 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
             val legacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.O
             val caps = if (legacy) connectivity.getNetworkCapabilities(network) else null
             val links = if (legacy) connectivity.getLinkProperties(network) else null
-            selection.available(network, priority(caps), validated(caps), dns(links), linksKnown = legacy)
+            selection.available(network, priority(caps), validated(caps), dns(links),
+                linksKnown = legacy && links != null, path = linkPath(links))
             updates.trySend(Unit)
         }
 
@@ -113,7 +125,13 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
         }
 
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-            selection.dns(network, dns(properties))
+            selection.dns(network, dns(properties), linkPath(properties))
+            updates.trySend(Unit)
+        }
+
+        override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+            // A blocked path must stop supporting new probes or supplying DNS before onLost.
+            selection.blocked(network, blocked)
             updates.trySend(Unit)
         }
 
