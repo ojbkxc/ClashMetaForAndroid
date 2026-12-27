@@ -398,7 +398,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             val label = name
             if (mode == TunnelState.Mode.Rule) {
                 val subtitle = if (group.isBlank()) context.getString(R.string.home_mode_rule_explanation)
-                    else context.getString(R.string.route_group_button, group)
+                    else group
                 if (!android.text.TextUtils.equals(binding.proxySubtitle.text, subtitle)) {
                     binding.proxySubtitle.text = subtitle
                 }
