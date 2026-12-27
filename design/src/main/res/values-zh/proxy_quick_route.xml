@@ -52,4 +52,5 @@
     <string name="route_group_fallback">故障转移</string>
     <string name="route_group_balance">负载均衡</string>
     <string name="route_group_manual">手动选择</string>
+    <string name="route_locate_current">定位当前节点</string>
 </resources>

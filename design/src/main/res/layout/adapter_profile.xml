@@ -15,6 +15,7 @@
             name="menu"
             type="android.view.View.OnClickListener" />
         <import type="android.view.View" />
+        <import type="com.github.kr328.clash.service.model.Profile.Type" />
         <import type="com.github.kr328.clash.design.util.I18nKt" />
         <import type="com.github.kr328.clash.design.util.IntervalKt" />
     </data>
@@ -75,7 +76,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="@{profile.pending ? @string/format_type_unsaved(I18nKt.toString(profile.type, context)) : I18nKt.toString(profile.type, context)}"
+                    android:text="@{profile.type == Type.Url ? @string/profile_ui_unsaved : (profile.pending ? @string/format_type_unsaved(I18nKt.toString(profile.type, context)) : I18nKt.toString(profile.type, context))}"
+                    android:visibility="@{profile.pending || profile.type != Type.Url ? View.VISIBLE : View.GONE}"
                     android:textColor="?attr/colorTextSecondary"
                     android:textSize="13sp" />
 

@@ -231,24 +231,17 @@
                                     app:tabTextColor="?attr/colorTextSecondary" />
                             </LinearLayout>
 
-                            <!-- Confirmed selection doubles as the locate action; it never changes routes. -->
+                            <!-- Transient selection feedback only; the card check shows the confirmed choice. -->
                             <TextView
                                 android:id="@+id/current_route"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginHorizontal="4dp"
                                 android:layout_marginTop="0dp"
-                                android:foreground="?attr/selectableItemBackground"
-                                android:clickable="true"
-                                android:drawableEnd="@drawable/ic_proxy_disclosure"
-                                android:drawablePadding="8dp"
-                                android:drawableTint="?attr/colorTextSecondary"
                                 android:ellipsize="end"
-                                android:focusable="true"
                                 android:gravity="center_vertical"
                                 android:maxLines="2"
-                                android:minHeight="48dp"
-                                android:onClick="@{() -> self.requestLocateCurrent()}"
+                                android:accessibilityLiveRegion="polite"
                                 android:paddingHorizontal="16dp"
                                 android:paddingVertical="6dp"
                                 android:textColor="?attr/colorOnSurface"
@@ -362,15 +355,7 @@
                                 android:focusable="true"
                                 android:visibility="gone" />
                         </LinearLayout>
-                        <TextView
-                            android:id="@+id/node_test_coverage"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:paddingHorizontal="16dp"
-                            android:gravity="start"
-                            android:textColor="?attr/colorTextSecondary"
-                            android:textSize="12sp"
-                            android:visibility="gone" />
+
 
                     </LinearLayout>
                 </com.github.kr328.clash.design.view.ProxyControlsScrollView>

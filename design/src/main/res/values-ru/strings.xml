@@ -40,6 +40,7 @@
     <string name="external">Внешний</string>
     <string name="import_from_qr">Импорт из QR-кода</string>
     <string name="format_type_unsaved">%s (не сохранён)</string>
+    <string name="profile_ui_unsaved">Не сохранён</string>
 
     <string name="application_broken">Приложение сломано</string>
     <string name="application_crashed">Приложение упало</string>

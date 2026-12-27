@@ -52,4 +52,5 @@
     <string name="route_group_fallback">Fallback</string>
     <string name="route_group_balance">Load balance</string>
     <string name="route_group_manual">Manual</string>
+    <string name="route_locate_current">Locate current node</string>
 </resources>

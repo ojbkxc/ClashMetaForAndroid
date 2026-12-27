@@ -48,6 +48,7 @@
     <string name="import_from_qr">Import from QR Code</string>
     <string name="external">External</string>
     <string name="format_type_unsaved">%s (Unsaved)</string>
+    <string name="profile_ui_unsaved">Unsaved</string>
 
     <string name="application_broken">Application Broken</string>
     <string name="application_crashed">Application Crashed</string>

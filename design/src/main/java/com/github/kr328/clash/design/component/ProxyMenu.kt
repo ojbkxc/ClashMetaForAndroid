@@ -31,6 +31,9 @@ class ProxyMenu(
     private val actualColumns: () -> Int,
     private val checkRouteHealth: () -> Unit,
     private val canTest: () -> Boolean,
+    private val locateCurrent: () -> Unit,
+    private val selectedNode: () -> String?,
+    private val testCoverage: () -> String?,
     private val restoreDefaultMode: () -> Unit,
     private val canRestoreDefaultMode: () -> Boolean,
 ) {
@@ -107,10 +110,13 @@ class ProxyMenu(
         heading(R.string.proxy_more_title, main = true)
         val nodes = group(R.string.proxy_more_nodes)
         row(nodes, R.drawable.ic_outline_info, R.string.route_latency_help_title) {
+            val detail = listOfNotNull(context.getString(R.string.route_latency_help_body), testCoverage()).joinToString("\n\n")
             AlertDialog.Builder(context).setTitle(R.string.route_latency_help_title)
-                .setMessage(R.string.route_latency_help_body).setPositiveButton(android.R.string.ok, null).show()
+                .setMessage(detail).setPositiveButton(android.R.string.ok, null).show()
         }
         val list = group(R.string.proxy_more_list)
+        val selected = selectedNode()
+        row(list, R.drawable.ic_baseline_search, R.string.route_locate_current, selected, selected != null, locateCurrent)
         val preferred = RouteGrid.preferred(uiStore.proxyLine)
         val next = if (preferred == 2) 3 else 2
         val actual = actualColumns()

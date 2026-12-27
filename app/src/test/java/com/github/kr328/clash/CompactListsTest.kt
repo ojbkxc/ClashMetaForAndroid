@@ -1,0 +1,35 @@
+package com.github.kr328.clash
+
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.*
+import org.junit.Test
+import org.w3c.dom.Element
+
+class CompactListsTest {
+    private val repo = generateSequence(File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
+        .first { it.resolve("settings.gradle.kts").isFile && it.resolve("design/src/main/res").isDirectory }
+    private val res = repo.resolve("design/src/main/res")
+    private val android = "http://schemas.android.com/apk/res/android"
+    private fun layout(name: String) = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        .newDocumentBuilder().parse(res.resolve("layout/$name"))
+
+    @Test fun savedUrlTypeRowIsGoneButUnsavedStillHasAStatus() {
+        val nodes = layout("adapter_profile.xml").getElementsByTagName("TextView")
+        val row = (0 until nodes.length).map { nodes.item(it) as Element }.single {
+            it.getAttributeNS(android, "text").contains("profile_ui_unsaved")
+        }
+        assertTrue(row.getAttributeNS(android, "visibility").contains("profile.pending || profile.type != Type.Url"))
+        assertTrue(row.getAttributeNS(android, "text").contains("profile.type == Type.Url ? @string/profile_ui_unsaved"))
+    }
+
+    @Test fun proxyPageNoLongerHasThePermanentLatencySummary() {
+        val doc = layout("design_proxy.xml")
+        val nodes = doc.getElementsByTagName("*")
+        assertFalse((0 until nodes.length).map { nodes.item(it) as Element }
+            .any { it.getAttributeNS(android, "id") == "@+id/node_test_coverage" })
+        val source = repo.resolve("design/src/main/java/com/github/kr328/clash/design/ProxyDesign.kt").readText()
+        assertTrue(source.contains("binding.currentRoute.visibility = if (requested != null) View.VISIBLE else View.GONE"))
+        assertTrue(source.contains("locateCurrent = { requestLocateCurrent() }"))
+    }
+}

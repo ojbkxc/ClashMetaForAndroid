@@ -33,6 +33,7 @@
     <string name="external">외부</string>
     <string name="import_from_qr">QR코드에서 가져오기</string>
     <string name="format_type_unsaved">%s (저장되지 않음)</string>
+    <string name="profile_ui_unsaved">저장되지 않음</string>
     <string name="application_broken">앱 오류</string>
     <string name="application_crashed">앱 중지</string>
     <string name="application_broken_tips">불완전한 APK 다운로드로 인해 앱을 실행하는데 필요한 구성 요소가 누락되었습니다.</string>
