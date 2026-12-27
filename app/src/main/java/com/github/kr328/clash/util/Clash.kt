@@ -13,8 +13,7 @@ import com.github.kr328.clash.service.ClashService
 import com.github.kr328.clash.service.TunService
 import com.github.kr328.clash.service.util.sendBroadcastSelf
 
-fun Context.startClashService(): Intent? {
-    val startTun = UiStore(this).enableVpn
+fun Context.startClashService(startTun: Boolean = UiStore(this).enableVpn): Intent? {
     D.record(if (startTun) D.Source.TUN else D.Source.PROXY, D.Event.START_REQUEST)
 
     if (startTun) {

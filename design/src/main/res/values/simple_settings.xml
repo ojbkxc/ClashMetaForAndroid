@@ -7,7 +7,7 @@
     <string name="settings_simple_expand">Advanced</string>
     <string name="settings_simple_collapse">Hide advanced</string>
     <string name="settings_simple_app_intro">Use the system theme or choose your preferred appearance. Language is managed in Android settings.</string>
-    <string name="settings_simple_network_intro">TUN is off by default. Enable it to route eligible apps through the Android VPN. Without TUN, apps must use the local proxy explicitly unless Root transparent proxy is active.</string>
+    <string name="settings_simple_network_intro">TUN is on by default and routes eligible apps through Android VPN. Turn it off for local proxy only; no system VPN icon will appear for this connection.</string>
     <string name="settings_simple_language">Language</string>
     <string name="settings_simple_language_app">Choose the language for this app in Android settings.</string>
     <string name="settings_simple_language_device">On this Android version, language follows the device. Open device language settings.</string>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_scope_local_running">Proxy cục bộ đang chạy</string>
+    <string name="home_scope_tun_running">Đã thiết lập bộ điều hợp VPN</string>
+    <string name="home_scope_unknown_running">Dịch vụ proxy đang chạy</string>
+    <string name="home_scope_local_ready">Chế độ proxy cục bộ · không có biểu tượng VPN hệ thống.</string>
+    <string name="home_scope_tun_ready">Chế độ TUN · có thể cần quyền Android VPN.</string>
+    <string name="home_scope_local_active">Kết nối này không có TUN. Ứng dụng khác cần dùng proxy cục bộ trực tiếp; không có biểu tượng VPN hệ thống.</string>
+    <string name="home_scope_tun_active">Đã thiết lập bộ điều hợp Android VPN. Lưu lượng tuân theo cấu hình định tuyến và ứng dụng hiện tại.</string>
+    <string name="home_scope_unknown">Chưa xác minh được trạng thái bộ điều hợp VPN hiện tại.</string>
+    <string name="home_scope_network_settings">Cài đặt mạng ›</string>
+</resources>

@@ -7,7 +7,7 @@
     <string name="settings_simple_expand">Cài đặt nâng cao</string>
     <string name="settings_simple_collapse">Ẩn cài đặt nâng cao</string>
     <string name="settings_simple_app_intro">Dùng chủ đề hệ thống hoặc chọn giao diện bạn thích. Ngôn ngữ được quản lý trong cài đặt Android.</string>
-    <string name="settings_simple_network_intro">TUN mặc định tắt. Bật để định tuyến ứng dụng phù hợp qua Android VPN. Khi tắt, ứng dụng phải dùng proxy cục bộ trực tiếp, trừ khi proxy trong suốt Root đang hoạt động.</string>
+    <string name="settings_simple_network_intro">TUN mặc định bật để định tuyến ứng dụng phù hợp qua Android VPN. Khi tắt, chỉ chạy proxy cục bộ và kết nối này không có biểu tượng VPN hệ thống.</string>
     <string name="settings_simple_language">Ngôn ngữ</string>
     <string name="settings_simple_language_app">Chọn ngôn ngữ ứng dụng này trong cài đặt Android.</string>
     <string name="settings_simple_language_device">Phiên bản Android này dùng ngôn ngữ thiết bị. Mở cài đặt ngôn ngữ thiết bị.</string>

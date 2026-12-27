@@ -11,7 +11,18 @@ class StatusProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         return when (method) {
             METHOD_CURRENT_PROFILE -> {
-                currentProfile?.let { name -> Bundle().apply { putString("name", name) } }
+                readiness.readySession()?.let { (owner, name) ->
+                    Bundle().apply {
+                        putString("name", name)
+                        // Profile readiness for TunService follows successful VPN establish
+                        // and native attachment; an ordinary ClashService never owns a TUN.
+                        when (owner) {
+                            is TunService -> putBoolean(KEY_TUN, true)
+                            is ClashService -> putBoolean(KEY_TUN, false)
+                            else -> Unit
+                        }
+                    }
+                }
             }
             else -> super.call(method, arg, extras)
         }
@@ -54,6 +65,7 @@ class StatusProvider : ContentProvider() {
 
     companion object {
         const val METHOD_CURRENT_PROFILE = "currentProfile"
+        const val KEY_TUN = "tun"
 
         private const val CLASH_SERVICE_RUNNING_FILE = "service_running.lock"
 

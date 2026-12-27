@@ -7,7 +7,7 @@
     <string name="settings_simple_expand">詳細設定</string>
     <string name="settings_simple_collapse">詳細設定を閉じる</string>
     <string name="settings_simple_app_intro">システムテーマを使うか、好みの外観を選びます。言語は Android の設定で管理します。</string>
-    <string name="settings_simple_network_intro">TUN は初期設定でオフです。有効にすると Android VPN が対象アプリを処理します。オフの場合、Root 透過プロキシが有効でなければ、アプリでローカルプロキシを指定してください。</string>
+    <string name="settings_simple_network_intro">TUN は初期設定でオンです。Android VPN で対象アプリの通信を処理します。オフにするとローカルプロキシ専用となり、この接続では VPN アイコンは表示されません。</string>
     <string name="settings_simple_language">言語</string>
     <string name="settings_simple_language_app">Android の設定でこのアプリの言語を選びます。</string>
     <string name="settings_simple_language_device">この Android バージョンでは端末の言語に従います。端末の言語設定を開きます。</string>

@@ -13,6 +13,6 @@ data class NetworkSettingsAvailability(
 
     companion object {
         /** Only used when the existing preference key has never been saved. */
-        const val TUN_DEFAULT = false
+        const val TUN_DEFAULT = true
     }
 }

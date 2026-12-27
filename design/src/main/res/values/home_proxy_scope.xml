@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_scope_local_running">Local proxy running</string>
+    <string name="home_scope_tun_running">VPN adapter established</string>
+    <string name="home_scope_unknown_running">Proxy service running</string>
+    <string name="home_scope_local_ready">Local proxy mode · no system VPN icon.</string>
+    <string name="home_scope_tun_ready">TUN mode · Android VPN permission may be required.</string>
+    <string name="home_scope_local_active">TUN is off for this connection. Other apps must use the local proxy explicitly. No system VPN icon.</string>
+    <string name="home_scope_tun_active">Android VPN adapter established. Traffic follows current routing and app settings.</string>
+    <string name="home_scope_unknown">Unable to confirm the current VPN adapter state.</string>
+    <string name="home_scope_network_settings">Network settings ›</string>
+</resources>

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import com.github.kr328.clash.remote.StatusClient
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.core.content.ContextCompat
@@ -35,6 +36,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.selects.select
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -194,6 +197,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                             startActivity(ProfilesActivity::class.intent)
                         MainDesign.Request.OpenSettings ->
                             startActivity(SettingsActivity::class.intent)
+                        MainDesign.Request.OpenNetworkSettings ->
+                            startActivity(NetworkSettingsActivity::class.intent)
                         MainDesign.Request.OpenV2BoardLogin -> openAccount()
                         MainDesign.Request.SyncSubscription -> {
                             if (syncJob?.isActive != true) {
@@ -390,7 +395,14 @@ class MainActivity : BaseActivity<MainDesign>() {
             planName != null && !repeatsEmail && !it.trim().equals(planName, ignoreCase = true)
         }
 
+        // The configured switch describes the *next* start. The current
+        // service's actual ready owner is the only source for its current type.
+        val activeTun = if (running) withContext(Dispatchers.IO) {
+            StatusClient(this@MainActivity).currentStatus()?.tun
+        } else null
         setHeroState(
+            configuredTun = uiStore.enableVpn,
+            activeTun = activeTun,
             running = running,
             loggedIn = account.loggedIn,
             hasActiveProfile = active?.imported == true,
@@ -504,13 +516,18 @@ class MainActivity : BaseActivity<MainDesign>() {
             return false
         }
 
-        val vpnRequest = startClashService() ?: return true
+        // Pin the explicitly selected start type across the Android permission prompt.
+        // If it changes meanwhile, ask the user to retry rather than silently starting
+        // the other service after a VPN approval.
+        val requestedTun = uiStore.enableVpn
+        val vpnRequest = startClashService(requestedTun) ?: return true
         val result = startActivityForResult(
             ActivityResultContracts.StartActivityForResult(),
             vpnRequest
         )
         if (isFinishing || isDestroyed) return false
-        if (result.resultCode == RESULT_OK && startClashService() == null) return true
+        if (result.resultCode == RESULT_OK && uiStore.enableVpn == requestedTun &&
+            startClashService(requestedTun) == null) return true
 
         showToast(DesignR.string.home_vpn_retry, ToastDuration.Long) {
             setAction(DesignR.string.retry) {

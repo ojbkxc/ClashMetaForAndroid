@@ -15,7 +15,11 @@ class StatusClient(private val context: Context) {
                 .build()
         }
 
-    fun currentProfile(): String? {
+    data class ReadyStatus(val name: String, val tun: Boolean?)
+
+    fun currentProfile(): String? = currentStatus()?.name
+
+    fun currentStatus(): ReadyStatus? {
         return try {
             val result = context.contentResolver.call(
                 uri,
@@ -24,7 +28,10 @@ class StatusClient(private val context: Context) {
                 null
             )
 
-            result?.getString("name")
+            result?.getString("name")?.let { name ->
+                ReadyStatus(name, result?.takeIf { it.containsKey(StatusProvider.KEY_TUN) }
+                    ?.getBoolean(StatusProvider.KEY_TUN))
+            }
         } catch (e: Exception) {
             Log.w("Query current profile: $e", e)
 

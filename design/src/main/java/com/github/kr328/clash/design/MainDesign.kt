@@ -11,6 +11,7 @@ import com.github.kr328.clash.core.util.trafficDownload
 import com.github.kr328.clash.core.util.trafficUpload
 import com.github.kr328.clash.design.databinding.DesignMainBinding
 import com.github.kr328.clash.design.model.HomeConnectionState
+import com.github.kr328.clash.design.model.HomeProxyScope
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.limitReadableWidth
 import com.github.kr328.clash.design.util.resolveThemedColor
@@ -26,6 +27,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         ModeGlobal,
         OpenProfiles,
         OpenSettings,
+        OpenNetworkSettings,
         OpenV2BoardLogin,
         SyncSubscription,
         AddSubscription,
@@ -36,7 +38,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     private var heroAction: Request? = null
     private var toggleRequested = false
-    private var lastHero: HomeConnectionState? = null
+    private var lastHero: Pair<HomeConnectionState, HomeProxyScope>? = null
+    private var proxyScope = HomeProxyScope.Unknown
     private var loaded = false
     private var running = false
     private var loggedIn = false
@@ -70,6 +73,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     }
 
     suspend fun setHeroState(
+        configuredTun: Boolean,
+        activeTun: Boolean?,
         running: Boolean,
         loggedIn: Boolean,
         hasActiveProfile: Boolean,
@@ -78,6 +83,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         withContext(Dispatchers.Main) {
             loaded = true
             this@MainDesign.running = running
+            this@MainDesign.proxyScope = HomeProxyScope.resolve(running, configuredTun, activeTun)
             this@MainDesign.loggedIn = loggedIn
             this@MainDesign.hasActiveProfile = hasActiveProfile
             if (connectionSettled) {
@@ -130,8 +136,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val actionEnabled = state.primaryActionEnabled(toggleRequested)
         binding.statusActionPill.isEnabled = actionEnabled
         binding.statusActionPill.alpha = if (actionEnabled) 1f else 0.55f
-        if (state == lastHero) return
-        lastHero = state
+        val presentation = state to proxyScope
+        if (presentation == lastHero) return
+        lastHero = presentation
 
         heroAction = when (state) {
             HomeConnectionState.SignIn -> Request.OpenV2BoardLogin
@@ -147,14 +154,27 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             HomeConnectionState.Syncing -> R.string.home_syncing_routes
             HomeConnectionState.Ready -> R.string.home_local_ready
             HomeConnectionState.Connecting -> R.string.home_connecting
-            HomeConnectionState.Connected -> R.string.home_proxy_on
+            HomeConnectionState.Connected -> when (proxyScope) {
+                HomeProxyScope.Local -> R.string.home_scope_local_running
+                HomeProxyScope.Tun -> R.string.home_scope_tun_running
+                HomeProxyScope.Unknown -> R.string.home_scope_unknown_running
+            }
             HomeConnectionState.Disconnecting -> R.string.home_disconnecting
         }
 
         val subtitle = when (state) {
             HomeConnectionState.SignIn -> context.getString(R.string.home_first_subscription_hint)
             HomeConnectionState.GetRoutes -> context.getString(R.string.home_routes_hint)
-            HomeConnectionState.Connected -> context.getString(R.string.home_connected_scope)
+            HomeConnectionState.Ready -> context.getString(when (proxyScope) {
+                HomeProxyScope.Local -> R.string.home_scope_local_ready
+                HomeProxyScope.Tun -> R.string.home_scope_tun_ready
+                HomeProxyScope.Unknown -> R.string.home_scope_unknown
+            })
+            HomeConnectionState.Connected -> context.getString(when (proxyScope) {
+                HomeProxyScope.Local -> R.string.home_scope_local_active
+                HomeProxyScope.Tun -> R.string.home_scope_tun_active
+                HomeProxyScope.Unknown -> R.string.home_scope_unknown
+            })
             else -> ""
         }
 
@@ -188,6 +208,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             statusSubtitle.text = subtitle
             statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
             statusSubtitle.setTextColor(colorTextSecondary)
+            networkSettingsShortcut.visibility = if (state == HomeConnectionState.Ready || state == HomeConnectionState.Connected)
+                View.VISIBLE else View.GONE
             statusActionPill.visibility = if (cta == null) View.GONE else View.VISIBLE
             if (cta != null) statusActionPill.setText(cta)
         }

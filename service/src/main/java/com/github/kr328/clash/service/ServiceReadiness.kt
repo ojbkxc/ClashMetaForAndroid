@@ -42,5 +42,12 @@ internal class ServiceReadiness {
         return true
     }
 
+    // Snapshot the actual ready owner and profile together, not a saved start preference.
+    @Synchronized fun readySession(): Pair<Any, String>? {
+        val session = owner ?: return null
+        val name = profile ?: return null
+        return session to name
+    }
+
     @Synchronized fun currentProfile(): String? = profile
 }

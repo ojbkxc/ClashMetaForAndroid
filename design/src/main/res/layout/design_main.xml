@@ -151,6 +151,22 @@
                             android:textColor="?attr/colorTextSecondary"
                             android:textSize="13sp" />
 
+                        <TextView
+                            android:id="@+id/network_settings_shortcut"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:minHeight="48dp"
+                            android:paddingHorizontal="16dp"
+                            android:gravity="center"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:background="?attr/selectableItemBackground"
+                            android:text="@string/home_scope_network_settings"
+                            android:textSize="13sp"
+                            android:textColor="?attr/colorOnSurface"
+                            android:visibility="gone"
+                            android:onClick="@{() -> self.request(Request.OpenNetworkSettings)}" />
+
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/status_action_pill"
                             android:layout_width="match_parent"

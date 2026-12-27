@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_scope_local_running">Локальный прокси запущен</string>
+    <string name="home_scope_tun_running">VPN-адаптер создан</string>
+    <string name="home_scope_unknown_running">Служба прокси работает</string>
+    <string name="home_scope_local_ready">Локальный режим · без системного значка VPN.</string>
+    <string name="home_scope_tun_ready">Режим TUN · может потребоваться разрешение Android VPN.</string>
+    <string name="home_scope_local_active">TUN в этом соединении отключён. Другим приложениям потребуется явно настроенный локальный прокси. Значка VPN не будет.</string>
+    <string name="home_scope_tun_active">Адаптер Android VPN создан. Трафик следует текущим правилам маршрутизации и настройкам приложений.</string>
+    <string name="home_scope_unknown">Не удалось подтвердить состояние VPN-адаптера.</string>
+    <string name="home_scope_network_settings">Настройки сети ›</string>
+</resources>

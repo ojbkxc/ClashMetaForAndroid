@@ -7,7 +7,7 @@
     <string name="settings_simple_expand">進階設定</string>
     <string name="settings_simple_collapse">收起進階設定</string>
     <string name="settings_simple_app_intro">主題預設跟隨系統，也可選擇喜歡的外觀。語言由 Android 設定管理。</string>
-    <string name="settings_simple_network_intro">TUN 預設關閉。開啟後可透過 Android VPN 代理符合規則的應用程式；關閉時，應用程式需主動使用本機代理，除非已啟用 Root 透明代理。</string>
+    <string name="settings_simple_network_intro">預設開啟 TUN，透過 Android VPN 代理符合規則的應用程式。關閉後僅啟動本機代理，本次連線不顯示系統 VPN 圖示。</string>
     <string name="settings_simple_language">語言</string>
     <string name="settings_simple_language_app">在 Android 設定中選擇此應用程式的語言。</string>
     <string name="settings_simple_language_device">目前 Android 版本跟隨裝置語言。開啟裝置語言設定。</string>

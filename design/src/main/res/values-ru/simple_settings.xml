@@ -7,7 +7,7 @@
     <string name="settings_simple_expand">Расширенные настройки</string>
     <string name="settings_simple_collapse">Скрыть расширенные настройки</string>
     <string name="settings_simple_app_intro">Используйте системную тему или выберите оформление. Язык задаётся в настройках Android.</string>
-    <string name="settings_simple_network_intro">TUN по умолчанию отключён. Включите его для маршрутизации приложений через Android VPN. Без TUN приложения должны явно использовать локальный прокси, если не включён прозрачный прокси Root.</string>
+    <string name="settings_simple_network_intro">TUN по умолчанию включён и направляет выбранные приложения через Android VPN. Если отключить TUN, останется только локальный прокси без значка VPN для этого соединения.</string>
     <string name="settings_simple_language">Язык</string>
     <string name="settings_simple_language_app">Выберите язык этого приложения в настройках Android.</string>
     <string name="settings_simple_language_device">В этой версии Android используется язык устройства. Открыть настройки языка устройства.</string>

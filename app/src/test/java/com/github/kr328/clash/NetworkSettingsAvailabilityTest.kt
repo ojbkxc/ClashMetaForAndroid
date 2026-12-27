@@ -5,8 +5,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NetworkSettingsAvailabilityTest {
-    @Test fun newInstallDefaultsToLocalCoreOnly() {
-        assertFalse(NetworkSettingsAvailability.TUN_DEFAULT)
+    @Test fun newInstallDefaultsToAndroidVpn() {
+        assertTrue(NetworkSettingsAvailability.TUN_DEFAULT)
     }
 
     @Test fun disablingTunLocksItsOptionsEvenIfAppRulesAreSaved() {

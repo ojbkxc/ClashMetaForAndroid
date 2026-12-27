@@ -204,4 +204,24 @@ class ConnectionLifecycleTest {
         routes.dns("wifi", listOf("d"), NetworkSelection.LinkPath("wlan0", setOf("ipv6|b")))
         assertTrue(publication.accept(routes.best()).resetConnections)
     }
+
+    @Test fun readySnapshotHasTheActualWinningOwnerAndNeverAnUnreadyOwner() {
+        val gate = ServiceReadiness()
+        val vpn = Any()
+        val proxy = Any()
+        gate.begin(vpn) {}
+        assertNull(gate.readySession())
+        assertFalse(gate.begin(proxy) {})
+        gate.loaded(proxy, "wrong") {}
+        assertNull(gate.readySession())
+        gate.loaded(vpn, "first") {}
+        assertSame(vpn, gate.readySession()?.first)
+        assertEquals("first", gate.readySession()?.second)
+        gate.quiesce(vpn)
+        assertNull(gate.readySession())
+        gate.end(vpn) {}
+        gate.begin(proxy) {}
+        gate.loaded(proxy, "second") {}
+        assertSame(proxy, gate.readySession()?.first)
+    }
 }
