@@ -23,7 +23,7 @@ object DiagnosticJournal {
         UPDATE_PRIMARY_HTTP, UPDATE_LIST_HTTP, UPDATE_BACKUP_HTTP,
         UPDATE_CHECK_FAILED, UPDATE_DIALOG_FAILED, UPDATE_DIALOG_SHOWN,
         UPDATE_DOWNLOAD_FAILED, UPDATE_VERIFY_FAILED, UPDATE_INSTALL_FAILED,
-        UPDATE_INSTALLED_BUILD, UPDATE_TARGET_BUILD, UPDATE_DECISION
+        UPDATE_INSTALLED_BUILD, UPDATE_TARGET_BUILD, UPDATE_DECISION, UPDATE_PATH_RETRY, UPDATE_TRANSPORT_FAILURE
     }
     private fun validDetail(event: Event, value: Int): Boolean = when (event) {
         Event.UPDATE_INSTALLED_BUILD, Event.UPDATE_TARGET_BUILD -> value in 1..2_100_000_000
@@ -117,6 +117,23 @@ object DiagnosticJournal {
         }
     }
 
+    /** Capture only class/frame information for genuine service or profile failures. */
+    fun recordServiceException(source: Source, error: Throwable) {
+        val kind = when (source) {
+            Source.TUN -> "tun"
+            Source.PROXY -> "proxy"
+            Source.PROFILE -> "profile"
+            else -> return
+        }
+        record(source, if (source == Source.PROFILE) Event.PROFILE_FAILED else Event.SERVICE_FAILED, Level.ERROR)
+        runCatching {
+            val time = System.currentTimeMillis()
+            locked { dir ->
+                if (time > clearedAt(dir)) writeExceptionDetail(dir, kind, time, error)
+            }
+        }
+    }
+
     fun record(source: Source, event: Event, level: Level = Level.INFO, detail: Int? = null) {
         enqueue(Entry(System.currentTimeMillis(), source, level, event, detail?.takeIf { validDetail(event, it) }))
     }
@@ -150,8 +167,11 @@ object DiagnosticJournal {
     private fun files(dir: File): List<File> = listOf("app", "service").flatMap {
         listOf(dir.resolve("$it.old"), dir.resolve("$it.current"), dir.resolve("$it.crash"))
     }
+    private val detailSources = listOf("crash" to Source.CRASH, "update" to Source.UPDATE,
+        "tun" to Source.TUN, "proxy" to Source.PROXY, "profile" to Source.PROFILE)
+
     private fun detailFiles(dir: File): List<File> = listOf("app", "service").flatMap { owner ->
-        listOf("crash", "update").map { dir.resolve("$owner.$it-detail") }
+        detailSources.map { (kind, _) -> dir.resolve("$owner.$kind-detail") }
     }
 
     private fun clearedAt(dir: File): Long =
@@ -191,7 +211,7 @@ object DiagnosticJournal {
     fun crashDetails(): List<CrashDetail> = exceptionDetails().filter { it.source == Source.CRASH }
 
     fun exceptionDetails(): List<CrashDetail> = directory?.let { dir ->
-        listOf("app", "service").flatMap { owner -> listOf("crash" to Source.CRASH, "update" to Source.UPDATE).map { (kind, source) -> Triple(owner, kind, source) } }
+        listOf("app", "service").flatMap { owner -> detailSources.map { (kind, source) -> Triple(owner, kind, source) } }
             .mapNotNull { (owner, kind, source) ->
             runCatching {
                 val file = dir.resolve("$owner.$kind-detail")

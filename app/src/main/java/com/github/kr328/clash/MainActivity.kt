@@ -1,6 +1,9 @@
 package com.github.kr328.clash
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +16,8 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.github.kr328.clash.common.log.DiagnosticJournal
 import com.github.kr328.clash.common.constants.Intents
+import com.github.kr328.clash.common.constants.Permissions
+import com.github.kr328.clash.common.compat.registerReceiverCompat
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.core.Clash
@@ -81,6 +86,25 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var updateCheckJob: Job? = null
     private var checkedWithVpn = false
     private var nextForegroundUpdateAttempt = 0L
+    private val updatePath = UpdatePathGeneration()
+    private var updateMetadataInFlight = false
+    private val updateNetworkChanged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intents.ACTION_PHYSICAL_NETWORK_CHANGED && intent.`package` == packageName) {
+                invalidateUpdatePath(reason = 3, serviceBoundary = false)
+            }
+        }
+    }
+
+    private fun invalidateUpdatePath(reason: Int, serviceBoundary: Boolean = false) {
+        if (serviceBoundary) updatePath.boundary() else updatePath.invalidate()
+        checkedWithVpn = false
+        // Coalesce route reconnect/network events before the next actual HTTPS request.
+        nextForegroundUpdateAttempt = android.os.SystemClock.elapsedRealtime() + 2_000L
+        if (updateMetadataInFlight) updateCheckJob?.cancel()
+        DiagnosticJournal.record(DiagnosticJournal.Source.UPDATE, DiagnosticJournal.Event.UPDATE_PATH_RETRY,
+            detail = reason)
+    }
     private var userConnectionAction = false
     private var autoStartedForUpdate = false
     private var pendingMode: TunnelState.Mode? = null
@@ -133,19 +157,20 @@ class MainActivity : BaseActivity<MainDesign>() {
                             design.fetch()
                             design.scheduleUpdateCheck(allowAutoConnect = true)
                         }
-                        Event.ServiceRecreated,
-                        Event.ProfileLoaded,
-                        Event.ProfileChanged,
-                        Event.V2BoardLoginChanged -> design.fetch()
+                        Event.ServiceRecreated, Event.ProfileLoaded -> {
+                            invalidateUpdatePath(reason = 4, serviceBoundary = true)
+                            design.fetch()
+                        }
+                        Event.ProfileChanged, Event.V2BoardLoginChanged -> design.fetch()
                         Event.ClashStop, Event.ClashStart -> {
-                            checkedWithVpn = false
-                            nextForegroundUpdateAttempt = 0L
+                            invalidateUpdatePath(reason = 1, serviceBoundary = true)
                             pendingMode = null
                             design.setModePending(false)
                             connectionTimeout?.cancel()
                             connectionTimeout = null
                             design.fetch(connectionSettled = true)
-                            if (it == Event.ClashStart) design.scheduleUpdateCheck(allowAutoConnect = false)
+                            // An existing bootstrap waits for TUN. Otherwise the foreground
+                            // ticker starts a new request after the short network-settle window.
                         }
                         else -> Unit
                     }
@@ -392,16 +417,26 @@ class MainActivity : BaseActivity<MainDesign>() {
                 if (!activityStarted || isFinishing || isDestroyed) return@launch
                 // A failed offline metadata lookup must not poison the subsequent
                 // lookup after the VPN actually comes up.
-                var release = UpdateChecker.checkForUpdate(this@MainActivity, manual = ready && !checkedWithVpn)
-                if (!ready && activityStarted && vpnReadyForUpdate()) {
-                    // Connection may finish during the first (offline) lookup.
-                    ready = true
-                    release = UpdateChecker.checkForUpdate(this@MainActivity, manual = true)
+                var generation = updatePath.generation
+                val release = try {
+                    updateMetadataInFlight = true
+                    var candidate = UpdateChecker.checkForUpdate(this@MainActivity, manual = ready && !checkedWithVpn)
+                    if (!ready && activityStarted && vpnReadyForUpdate()) {
+                        // Connection may finish during the first (offline) lookup.
+                        ready = true
+                        generation = updatePath.generation
+                        candidate = UpdateChecker.checkForUpdate(this@MainActivity, manual = true)
+                    }
+                    candidate
+                } finally {
+                    updateMetadataInFlight = false
                 }
-                checkedWithVpn = ready && vpnReadyForUpdate()
+                val stillReady = ready && vpnReadyForUpdate()
+                if (!updatePath.accepts(generation)) return@launch
+                checkedWithVpn = stillReady
                 if (release != null && activityStarted && !isFinishing && !isDestroyed && UpdateChecker.requiresUpdate(release)) {
                     UpdateChecker.showUpdateDialog(this@MainActivity, BuildConfig.VERSION_NAME, release,
-                        connectionReady = ready && vpnReadyForUpdate(),
+                        connectionReady = stillReady,
                         onExit = {
                             if (autoStartedForUpdate && clashRunning) stopClashService()
                             finishAffinity()
@@ -642,6 +677,10 @@ class MainActivity : BaseActivity<MainDesign>() {
         val confirmed = running && snapshot?.status == HomeRouteReadback.Status.Confirmed
         val busy = running && snapshot?.status == HomeRouteReadback.Status.Busy
         val mode = snapshot?.mode.takeIf { confirmed }
+        if (confirmed && snapshot != null && mode != null &&
+            updatePath.observeRoute(snapshot.profileId, mode.name, snapshot.node?.name)) {
+            invalidateUpdatePath(reason = 2)
+        }
         val now = android.os.SystemClock.elapsedRealtime()
         val pending = pendingMode
         val finishPending = pending != null && (!running || mode == pending || now >= pendingModeUntil)
@@ -717,7 +756,18 @@ class MainActivity : BaseActivity<MainDesign>() {
         super.onStopped(cause)
     }
 
+    override fun onStart() {
+        super.onStart()
+        registerReceiverCompat(updateNetworkChanged, IntentFilter(Intents.ACTION_PHYSICAL_NETWORK_CHANGED),
+            Permissions.RECEIVE_SELF_BROADCASTS)
+    }
+
     override fun onStop() {
+        unregisterReceiver(updateNetworkChanged)
+        if (updateMetadataInFlight) {
+            checkedWithVpn = false
+            updateCheckJob?.cancel()
+        }
         homeReadback.invalidate()
         design?.dismissPurposeRecovery()
         super.onStop()

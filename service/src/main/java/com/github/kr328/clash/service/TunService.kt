@@ -77,8 +77,11 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
 
                 if (quit) break
             }
+        } catch (cancelled: CancellationException) {
+            // Normal stop/owner teardown is not a runtime failure.
+            throw cancelled
         } catch (e: Exception) {
-            D.record(D.Source.TUN, D.Event.SERVICE_FAILED, D.Level.ERROR)
+            D.recordServiceException(D.Source.TUN, e)
             Log.e("Create clash runtime: ${e.message}", e)
 
             reason = e.message

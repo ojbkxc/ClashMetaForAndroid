@@ -55,6 +55,19 @@ object DiagnosticEventText {
                 2 -> "更新已暂缓"
                 else -> "无法确定是否有更新"
             }
+            D.Event.UPDATE_PATH_RETRY -> when (entry.detail) {
+                1 -> "代理服务状态变化，重新检查"
+                2 -> "所选线路变化，重新检查"
+                3 -> "物理网络变化，重新检查"
+                else -> "配置或服务变化，重新检查"
+            }
+            D.Event.UPDATE_TRANSPORT_FAILURE -> when (entry.detail) {
+                1 -> "更新连接超时"
+                2 -> "更新域名解析失败"
+                3 -> "更新连接失败"
+                4 -> "更新 TLS 握手或校验失败"
+                else -> "更新网络读写失败"
+            }
             D.Event.UPDATE_CHECK_FAILED -> "更新接口请求或解析失败"
             D.Event.UPDATE_DIALOG_FAILED -> "更新弹窗创建或显示失败"
             D.Event.UPDATE_DIALOG_SHOWN -> "已显示更新弹窗"

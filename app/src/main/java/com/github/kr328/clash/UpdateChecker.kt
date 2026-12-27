@@ -93,9 +93,14 @@ internal object UpdateChecker {
                     return@withLock snapshot.release
                 }
                 D.record(D.Source.UPDATE, D.Event.UPDATE_CHECK)
-                val release = checkForUpdateInternal(GITHUB_API_LATEST, D.Event.UPDATE_PRIMARY_HTTP, single = true)
-                    ?: checkForUpdateInternal(GITHUB_API_DIRECT, D.Event.UPDATE_LIST_HTTP)
-                    ?: checkForUpdateInternal(GITHUB_API_CDN, D.Event.UPDATE_BACKUP_HTTP)
+                val primary = checkForUpdateInternal(GITHUB_API_LATEST, D.Event.UPDATE_PRIMARY_HTTP, single = true)
+                // A pre-response transport failure affects the same origin's list path
+                // too. Do not burn a second TLS timeout before a different-origin fallback.
+                val release = primary.release
+                    ?: (if (primary.transportFailure) null else checkForUpdateInternal(
+                        GITHUB_API_DIRECT, D.Event.UPDATE_LIST_HTTP).release)
+                    ?: checkForUpdateInternal(GITHUB_API_CDN, D.Event.UPDATE_BACKUP_HTTP).release
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 gate = snapshot.checked(android.os.SystemClock.elapsedRealtime(), release)
                 D.record(D.Source.UPDATE, D.Event.UPDATE_CHECK_RESULT, detail = if (release == null) 0 else 1)
                 D.record(D.Source.UPDATE, D.Event.UPDATE_INSTALLED_BUILD, detail = BuildConfig.VERSION_CODE)
@@ -167,7 +172,10 @@ internal object UpdateChecker {
         }
     }
 
-    private suspend fun checkForUpdateInternal(apiUrl: String, event: D.Event, single: Boolean = false): ReleasePolicy.Release? {
+    private data class MetadataAttempt(val release: ReleasePolicy.Release?, val transportFailure: Boolean = false)
+
+    private suspend fun checkForUpdateInternal(apiUrl: String, event: D.Event, single: Boolean = false): MetadataAttempt {
+        var responseSeen = false
         return try {
             val request = Request.Builder()
                 .url(apiUrl)
@@ -175,13 +183,14 @@ internal object UpdateChecker {
                 .header("Cache-Control", "no-cache")
                 .build()
             val releasesArray = executeUpdateHttp(client, request) { response ->
+                responseSeen = true
                 D.record(D.Source.UPDATE, event,
                     if (response.isSuccessful) D.Level.INFO else D.Level.WARNING, response.code)
                 if (!response.isSuccessful) return@executeUpdateHttp null
                 val body = response.peekBody(2L * 1024 * 1024 + 1)
                 if (body.contentLength() > 2L * 1024 * 1024) return@executeUpdateHttp null
                 if (single) JSONArray().put(org.json.JSONObject(body.string())) else JSONArray(body.string())
-            } ?: return null
+            } ?: return MetadataAttempt(null)
 
             var latest: ReleasePolicy.Release? = null
             for (i in 0 until releasesArray.length()) {
@@ -195,15 +204,18 @@ internal object UpdateChecker {
                 val candidate = ReleasePolicy.parse(tag, json.optString("body"), urls) ?: continue
                 if (latest == null || ReleasePolicy.compare(candidate.tag, latest.tag) > 0) latest = candidate
             }
-            latest
+            MetadataAttempt(latest)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             // No private URL, payload, or exception message in diagnostics.
             D.record(D.Source.UPDATE, event, D.Level.WARNING, 0)
             D.recordUpdateException(e, D.Event.UPDATE_CHECK_FAILED)
+            val transport = MetadataTransportFailure.code(e)
+            if (transport != null) D.record(D.Source.UPDATE, D.Event.UPDATE_TRANSPORT_FAILURE,
+                D.Level.WARNING, transport)
             Log.w("UpdateChecker error: ${e.javaClass.simpleName}")
-            null
+            MetadataAttempt(null, MetadataTransportFailure.skipSameOrigin(responseSeen, e))
         }
     }
 

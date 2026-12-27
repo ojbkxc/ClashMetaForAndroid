@@ -44,3 +44,25 @@ internal class StartupConnectionClaim {
     fun canDispatch(): Boolean = state.get() == State.CLAIMED
     fun suppress() { state.set(State.SUPPRESSED) }
 }
+
+/** Main-thread ticket for the verified service/route path used by an update request.
+ * The first confirmed route after a service boundary is not itself a path change. */
+internal class UpdatePathGeneration {
+    private data class Route(val profile: String, val mode: String, val node: String?)
+    private var route: Route? = null
+    var generation: Long = 0
+        private set
+
+    fun invalidate() { generation++ }
+    fun boundary() {
+        route = null
+        invalidate()
+    }
+    fun observeRoute(profile: String, mode: String, node: String?): Boolean {
+        val next = Route(profile, mode, node)
+        val previous = route
+        route = next
+        return previous != null && previous != next
+    }
+    fun accepts(ticket: Long): Boolean = ticket == generation
+}

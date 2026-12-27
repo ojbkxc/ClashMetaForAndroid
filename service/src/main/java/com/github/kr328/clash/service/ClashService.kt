@@ -11,6 +11,7 @@ import com.github.kr328.clash.service.clash.module.*
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.sendClashStopped
 import com.github.kr328.clash.service.util.shouldReclaimForMemoryPressure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
@@ -56,8 +57,11 @@ class ClashService : BaseService() {
 
                 if (quit) break
             }
+        } catch (cancelled: CancellationException) {
+            // Normal stop/owner teardown is not a runtime failure.
+            throw cancelled
         } catch (e: Exception) {
-            D.record(D.Source.PROXY, D.Event.SERVICE_FAILED, D.Level.ERROR)
+            D.recordServiceException(D.Source.PROXY, e)
             Log.e("Create clash runtime: ${e.message}", e)
 
             reason = e.message

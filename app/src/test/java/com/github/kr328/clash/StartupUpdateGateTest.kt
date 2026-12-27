@@ -5,6 +5,30 @@ import org.junit.Test
 
 class StartupUpdateGateTest {
     private val candidate = ReleasePolicy.Release("v2.0.3", 200006, "apk", "https://example.invalid")
+    @Test fun pathGenerationRejectsChecksAfterNodeOrPhysicalNetworkChanges() {
+        val path = UpdatePathGeneration()
+        assertFalse(path.observeRoute("profile", "Rule", "Japan"))
+        val initial = path.generation
+        assertFalse(path.observeRoute("profile", "Rule", "Japan"))
+        assertTrue(path.accepts(initial))
+        assertTrue(path.observeRoute("profile", "Rule", "US"))
+        path.invalidate()
+        assertFalse(path.accepts(initial))
+        val changed = path.generation
+        path.boundary()
+        assertFalse(path.accepts(changed))
+        assertFalse(path.observeRoute("other", "Global", "Japan"))
+    }
+
+    @Test fun preResponseTransportFailureSkipsOnlySameOriginList() {
+        val timeout = java.net.SocketTimeoutException()
+        assertEquals(1, MetadataTransportFailure.code(timeout))
+        assertTrue(MetadataTransportFailure.skipSameOrigin(false, timeout))
+        assertFalse(MetadataTransportFailure.skipSameOrigin(true, timeout))
+        assertFalse(MetadataTransportFailure.skipSameOrigin(false, IllegalArgumentException()))
+        assertEquals(4, MetadataTransportFailure.code(javax.net.ssl.SSLHandshakeException("fixture")))
+    }
+
     @Test fun foregroundChecksRetryWithoutStartingOrHammeringVpn() {
         val failed = StartupUpdateGate().checked(1000, null)
         assertFalse(failed.foregroundCheckDue(61_000, false, true, 0))

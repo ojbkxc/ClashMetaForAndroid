@@ -97,7 +97,7 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
                 throw cancelled
             } catch (e: Exception) {
                 LocalPurposeRoutes.invalidate()
-                D.record(D.Source.PROFILE, D.Event.PROFILE_FAILED, D.Level.ERROR)
+                D.recordServiceException(D.Source.PROFILE, e)
                 return enqueueEvent(LoadException(e.message ?: "Unknown"))
             }
         }

@@ -31,6 +31,10 @@ class DiagnosticJournalTest {
         try {
             D.init(temp, background = true, versionCode = 200031)
             D.recordCrash(IllegalStateException())
+            D.recordServiceException(D.Source.TUN, IllegalStateException())
+            D.recordServiceException(D.Source.PROFILE, IllegalArgumentException())
+            assertTrue(D.exceptionDetails().any { it.source == D.Source.TUN })
+            assertTrue(D.exceptionDetails().any { it.source == D.Source.PROFILE })
             D.init(temp, background = false, versionCode = 200031)
             D.recordUpdateException(IllegalArgumentException(), D.Event.UPDATE_DIALOG_FAILED)
             D.recordCrash(RuntimeException())
