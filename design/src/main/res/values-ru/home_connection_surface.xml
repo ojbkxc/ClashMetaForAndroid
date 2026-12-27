@@ -8,11 +8,11 @@
     <string name="home_open_subscriptions_hint">Выберите сохранённую подписку.</string>
     <string name="home_no_active_subscription">Подписка не выбрана</string>
     <string name="home_mode_switch_heading">Сменить режим или узел</string>
-    <string name="home_mode_rule_explanation">Режим правил (рекомендуется) · Прокси, прямое подключение или блокировка по правилам.</string>
-    <string name="home_mode_global_explanation">Глобальный режим · Трафик службы идёт через выбранный прокси.</string>
-    <string name="home_mode_direct_explanation">Прямой режим · Без прокси.</string>
-    <string name="home_mode_script_explanation">Режим скрипта · По настроенному скрипту.</string>
-    <string name="home_mode_unavailable">Режим недоступен. Нажмите для просмотра.</string>
+    <string name="home_mode_rule_explanation">По правилам (рекомендуется)</string>
+    <string name="home_mode_global_explanation">Трафик прокси по выбранному маршруту</string>
+    <string name="home_mode_direct_explanation">Напрямую · без прокси</string>
+    <string name="home_mode_script_explanation">По скрипту</string>
+    <string name="home_mode_unavailable">Режим не подтверждён</string>
     <string name="home_header_sign_in">Войти</string>
     <string name="home_current_subscription">Текущая подписка</string>
     <string name="home_header_account">Аккаунт</string>

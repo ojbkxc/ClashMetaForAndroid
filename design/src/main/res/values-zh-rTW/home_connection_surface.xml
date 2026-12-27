@@ -8,11 +8,11 @@
     <string name="home_open_subscriptions_hint">選擇已儲存的訂閱。</string>
     <string name="home_no_active_subscription">未選擇訂閱</string>
     <string name="home_mode_switch_heading">切換模式或節點</string>
-    <string name="home_mode_rule_explanation">規則模式（推薦） · 按規則代理、直連或阻擋。</string>
-    <string name="home_mode_global_explanation">全域模式 · 已接管流量經由所選代理。</string>
-    <string name="home_mode_direct_explanation">直連模式 · 不經代理。</string>
-    <string name="home_mode_script_explanation">指令碼模式 · 按設定的指令碼轉送。</string>
-    <string name="home_mode_unavailable">未取得模式，點擊查看。</string>
+    <string name="home_mode_rule_explanation">依規則分流（推薦）</string>
+    <string name="home_mode_global_explanation">代理流量走所選節點</string>
+    <string name="home_mode_direct_explanation">直連 · 不經代理</string>
+    <string name="home_mode_script_explanation">依指令碼轉送</string>
+    <string name="home_mode_unavailable">暫未取得模式</string>
     <string name="home_header_sign_in">登入</string>
     <string name="home_current_subscription">目前訂閱</string>
     <string name="home_header_account">帳戶</string>

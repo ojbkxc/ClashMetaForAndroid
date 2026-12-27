@@ -8,11 +8,11 @@
     <string name="home_open_subscriptions_hint">Choose a subscription.</string>
     <string name="home_no_active_subscription">No subscription selected</string>
     <string name="home_mode_switch_heading">Change mode or node</string>
-    <string name="home_mode_rule_explanation">Rule (recommended) · Routes, connects directly or blocks by rule.</string>
-    <string name="home_mode_global_explanation">Global · Traffic handled here uses the selected proxy.</string>
-    <string name="home_mode_direct_explanation">Direct · No proxy.</string>
-    <string name="home_mode_script_explanation">Script · Follows the configured script.</string>
-    <string name="home_mode_unavailable">Mode unavailable. Tap to view.</string>
+    <string name="home_mode_rule_explanation">Route by rules (recommended)</string>
+    <string name="home_mode_global_explanation">Proxy traffic uses selected route</string>
+    <string name="home_mode_direct_explanation">Direct · No proxy</string>
+    <string name="home_mode_script_explanation">Follow script</string>
+    <string name="home_mode_unavailable">Mode not confirmed</string>
     <string name="home_header_sign_in">Sign in</string>
     <string name="home_current_subscription">Current subscription</string>
     <string name="home_header_account">Account</string>

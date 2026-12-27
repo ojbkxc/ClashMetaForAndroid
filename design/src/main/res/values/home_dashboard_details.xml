@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_proxy_on">Local proxy on</string>
-    <string name="home_total_sent">Total sent %1$s</string>
-    <string name="home_total_received">Total received %1$s</string>
+    <string name="home_proxy_on">Connected</string>
+    <string name="home_total_sent">Uploaded %1$s</string>
+    <string name="home_total_received">Downloaded %1$s</string>
     <string name="home_allowance_left">%1$s left of %2$s</string>
     <string name="home_used_under_one">&lt;1% used</string>
     <string name="home_used_percent">%1$d%% used</string>
@@ -11,4 +11,8 @@
     <string name="home_short_sync">Sync</string>
     <string name="home_mode_waiting">Updating mode…</string>
     <string name="home_mode_change_failed">Mode change not confirmed. Try again.</string>
+    <string name="home_connected_scope">Local proxy running · routing follows settings</string>
+    <string name="home_mode_selected">Current mode</string>
+    <string name="home_mode_not_selected">Not selected</string>
+    <string name="home_profile_config_label">Profile: %1$s</string>
 </resources>

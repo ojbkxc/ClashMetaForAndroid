@@ -3,6 +3,9 @@ package com.github.kr328.clash.design
 import android.content.Context
 import android.content.res.ColorStateList
 import android.view.View
+import androidx.core.view.ViewCompat
+import com.google.android.material.button.MaterialButton
+import com.github.kr328.clash.design.model.HomeModeControl
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.core.util.trafficDownload
 import com.github.kr328.clash.core.util.trafficUpload
@@ -31,21 +34,15 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private val binding = DesignMainBinding
         .inflate(context.layoutInflater, context.root, false)
 
-    private data class ProfileSummary(
-        val expiry: String?,
-        val expiryColor: Int?,
-    )
-
     private var heroAction: Request? = null
     private var toggleRequested = false
-    private var lastHero: Pair<HomeConnectionState, ProfileSummary?>? = null
+    private var lastHero: HomeConnectionState? = null
     private var loaded = false
     private var running = false
     private var loggedIn = false
     private var hasActiveProfile = false
     private var syncing = false
     private var targetRunning: Boolean? = null
-    private var summary: ProfileSummary? = null
     private var lastTraffic: Long? = null
     private var globalNode: String? = null
     private var nodeDeadline = 0L
@@ -54,7 +51,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     private val colorTextPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val colorTextSecondary = context.resolveThemedColor(R.attr.colorTextSecondary)
-    private val colorSuccess = context.resolveThemedColor(R.attr.colorStatusSuccess)
+    private val colorModeSelected = context.resolveThemedColor(R.attr.colorPrimaryButtonBg)
+    private val colorModeSelectedText = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
+    private val colorModeIdle = context.resolveThemedColor(R.attr.colorSubtlePill)
     private val colorWarning = context.resolveThemedColor(R.attr.colorStatusWarning)
     private val colorError = context.resolveThemedColor(R.attr.colorStatusError)
 
@@ -74,8 +73,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         running: Boolean,
         loggedIn: Boolean,
         hasActiveProfile: Boolean,
-        expiryText: String?,
-        expiryColor: Int?,
         connectionSettled: Boolean,
     ) {
         withContext(Dispatchers.Main) {
@@ -87,7 +84,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 toggleRequested = false
                 targetRunning = null
             }
-            summary = ProfileSummary(expiryText, expiryColor)
             binding.clashRunning = running
             binding.homeLoaded = true
             updateModeButtons()
@@ -134,10 +130,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val actionEnabled = state.primaryActionEnabled(toggleRequested)
         binding.statusActionPill.isEnabled = actionEnabled
         binding.statusActionPill.alpha = if (actionEnabled) 1f else 0.55f
-        val profile = summary
-        val presentation = state to profile
-        if (presentation == lastHero) return
-        lastHero = presentation
+        if (state == lastHero) return
+        lastHero = state
 
         heroAction = when (state) {
             HomeConnectionState.SignIn -> Request.OpenV2BoardLogin
@@ -160,6 +154,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val subtitle = when (state) {
             HomeConnectionState.SignIn -> context.getString(R.string.home_first_subscription_hint)
             HomeConnectionState.GetRoutes -> context.getString(R.string.home_routes_hint)
+            HomeConnectionState.Connected -> context.getString(R.string.home_connected_scope)
             else -> ""
         }
 
@@ -180,13 +175,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             HomeConnectionState.Connected, HomeConnectionState.Disconnecting -> R.drawable.ic_home_power
         }
 
-        // Routine expiry details are already in the subscription row. Keep
-        // actual warning/error dates prominent, without repeating the normal date.
-        val expiry = profile?.expiry?.takeIf {
-            profile?.expiryColor != null && it.isNotBlank() &&
-                (state == HomeConnectionState.Ready || state == HomeConnectionState.Connected)
-        }
-
         with(binding) {
             statusIcon.setImageResource(icon)
             val active = state == HomeConnectionState.Connected
@@ -202,9 +190,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             statusSubtitle.setTextColor(colorTextSecondary)
             statusActionPill.visibility = if (cta == null) View.GONE else View.VISIBLE
             if (cta != null) statusActionPill.setText(cta)
-            statusExpiry.text = expiry.orEmpty()
-            statusExpiry.setTextColor(profile?.expiryColor ?: colorTextSecondary)
-            statusExpiry.visibility = if (expiry == null) View.GONE else View.VISIBLE
         }
     }
 
@@ -227,11 +212,22 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     }
 
     private fun updateModeButtons() {
-        val mode = effectiveMode
-        binding.homeModeRule.isEnabled = running && !modePending && mode != TunnelState.Mode.Rule
-        binding.homeModeGlobal.isEnabled = running && !modePending && mode != TunnelState.Mode.Global
-        binding.homeModeRule.isSelected = mode == TunnelState.Mode.Rule
-        binding.homeModeGlobal.isSelected = mode == TunnelState.Mode.Global
+        fun button(view: MaterialButton, mode: TunnelState.Mode) {
+            val control = HomeModeControl(running, modePending, effectiveMode == mode)
+            // Explicit tint wins over Material's disabled tint: the selected
+            // control stays visually strongest even though a second tap is a no-op.
+            view.isEnabled = control.canSwitch
+            view.isSelected = control.selected
+            view.backgroundTintList = ColorStateList.valueOf(if (control.selected) colorModeSelected else colorModeIdle)
+            view.setTextColor(if (control.selected) colorModeSelectedText else colorTextSecondary)
+            view.strokeWidth = 0
+            view.alpha = if (control.canSwitch || control.selected) 1f else 0.55f
+            ViewCompat.setStateDescription(view, context.getString(
+                if (control.selected) R.string.home_mode_selected else R.string.home_mode_not_selected
+            ))
+        }
+        button(binding.homeModeRule, TunnelState.Mode.Rule)
+        button(binding.homeModeGlobal, TunnelState.Mode.Global)
     }
 
     suspend fun setModePending(pending: Boolean) = withContext(Dispatchers.Main) {
@@ -283,6 +279,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     suspend fun setProfileCard(
         profileName: String?,
         subtitle: String?,
+        expiryText: String?,
+        expiryColor: Int?,
         flowInfo: String?,
         flowPercentText: String?,
         flowProgress: Int,
@@ -296,6 +294,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 } else null
             binding.profileSubtitle.text = detail
             binding.profileSubtitle.visibility = if (detail == null) View.GONE else View.VISIBLE
+            val expiry = expiryText?.takeIf { it.isNotBlank() }
+            binding.profileExpiry.text = expiry.orEmpty()
+            binding.profileExpiry.setTextColor(expiryColor ?: colorTextSecondary)
+            binding.profileExpiry.visibility = if (expiry == null) View.GONE else View.VISIBLE
 
             val showFlow = !flowInfo.isNullOrBlank()
             binding.hasFlowInfo = showFlow
@@ -331,7 +333,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     fun request(request: Request) {
         val modeRequest = request == Request.ModeRule || request == Request.ModeGlobal
-        if (modeRequest && (modePending || !running)) return
+        if (modeRequest) {
+            val desired = if (request == Request.ModeRule) TunnelState.Mode.Rule else TunnelState.Mode.Global
+            if (!HomeModeControl(running, modePending, effectiveMode == desired).canSwitch) return
+        }
         if (requests.trySend(request).isSuccess && modeRequest) {
             modePending = true
             updateModeButtons()

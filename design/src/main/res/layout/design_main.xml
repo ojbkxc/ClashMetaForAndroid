@@ -116,8 +116,8 @@
                         android:layout_height="wrap_content"
                         android:gravity="center_horizontal"
                         android:orientation="vertical"
-                        android:paddingTop="16dp"
-                        android:paddingBottom="18dp">
+                        android:paddingTop="12dp"
+                        android:paddingBottom="16dp">
 
                         <ImageView
                             android:id="@+id/status_icon"
@@ -145,22 +145,11 @@
                             android:id="@+id/status_subtitle"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
+                            android:layout_marginTop="4dp"
                             android:gravity="center"
                             android:lineSpacingExtra="2dp"
                             android:textColor="?attr/colorTextSecondary"
-                            android:textSize="15sp" />
-
-                        <TextView
-                            android:id="@+id/status_expiry"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:gravity="center"
-                            android:textColor="?attr/colorTextSecondary"
-                            android:textSize="13sp"
-                            android:textStyle="bold"
-                            android:visibility="gone" />
+                            android:textSize="13sp" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/status_action_pill"
@@ -289,22 +278,23 @@
                         android:visibility="@{clashRunning ? View.VISIBLE : View.GONE}">
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/home_mode_rule"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            style="@style/Widget.MaterialComponents.Button.TextButton"
                             android:layout_width="0dp" android:layout_weight="1"
                             android:layout_height="wrap_content" android:minHeight="48dp"
                             android:enabled="false" android:textAllCaps="false"
                             android:text="@string/route_mode_rule_label"
                             android:onClick="@{() -> self.request(Request.ModeRule)}"
-                            app:cornerRadius="18dp" />
+                            app:cornerRadius="24dp" />
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/home_mode_global"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_marginStart="8dp"
+                            style="@style/Widget.MaterialComponents.Button.TextButton"
                             android:layout_width="0dp" android:layout_weight="1"
                             android:layout_height="wrap_content" android:minHeight="48dp"
                             android:enabled="false" android:textAllCaps="false"
                             android:text="@string/route_mode_global_label"
                             android:onClick="@{() -> self.request(Request.ModeGlobal)}"
-                            app:cornerRadius="18dp" />
+                            app:cornerRadius="24dp" />
                     </LinearLayout>
 
                     </LinearLayout>
@@ -374,6 +364,15 @@
                                     android:textSize="14sp"
                                     android:text="@string/home_open_subscriptions_hint"
                                     android:layout_marginTop="2dp" />
+                                <TextView
+                                    android:id="@+id/profile_expiry"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="4dp"
+                                    android:textColor="?attr/colorTextSecondary"
+                                    android:textSize="13sp"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:visibility="gone" />
 
                             </LinearLayout>
 
@@ -389,7 +388,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginBottom="6dp"
-                            android:layout_marginStart="38dp"
+                            android:layout_marginStart="0dp"
                             android:orientation="vertical"
                             android:visibility="@{hasFlowInfo ? View.VISIBLE : View.GONE}">
 

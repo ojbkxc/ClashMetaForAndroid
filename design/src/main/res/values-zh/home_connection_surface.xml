@@ -8,11 +8,11 @@
     <string name="home_open_subscriptions_hint">选择已保存的订阅。</string>
     <string name="home_no_active_subscription">未选择订阅</string>
     <string name="home_mode_switch_heading">切换模式或节点</string>
-    <string name="home_mode_rule_explanation">规则模式（推荐） · 按规则代理、直连或拦截。</string>
-    <string name="home_mode_global_explanation">全局模式 · 已接管流量走所选代理。</string>
-    <string name="home_mode_direct_explanation">直连模式 · 不走代理。</string>
-    <string name="home_mode_script_explanation">脚本模式 · 按配置脚本转发。</string>
-    <string name="home_mode_unavailable">模式未获取，点击查看。</string>
+    <string name="home_mode_rule_explanation">按规则分流（推荐）</string>
+    <string name="home_mode_global_explanation">代理流量走所选节点</string>
+    <string name="home_mode_direct_explanation">直连 · 不走代理</string>
+    <string name="home_mode_script_explanation">按脚本转发</string>
+    <string name="home_mode_unavailable">暂未获取模式</string>
     <string name="home_header_sign_in">登录</string>
     <string name="home_current_subscription">当前订阅</string>
     <string name="home_header_account">账户</string>

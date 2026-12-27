@@ -17,6 +17,7 @@ import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
+import com.github.kr328.clash.design.model.HomeAllowanceFormat
 import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.resolveThemedColor
@@ -393,24 +394,18 @@ class MainActivity : BaseActivity<MainDesign>() {
             running = running,
             loggedIn = account.loggedIn,
             hasActiveProfile = active?.imported == true,
-            expiryText = expiryText,
-            expiryColor = expiryColor,
             connectionSettled = connectionSettled,
         )
         if (running) refreshHomeMode()
 
 
-        val profileSubtitle = when {
-            active == null -> null
-            !expiryText.isNullOrBlank() && !distinctConfigName.isNullOrBlank() -> "$distinctConfigName · $expiryText"
-            !expiryText.isNullOrBlank() -> expiryText
-            !distinctConfigName.isNullOrBlank() -> distinctConfigName
-            else -> null
-        }
+        val profileSubtitle = distinctConfigName?.let { getString(DesignR.string.home_profile_config_label, it) }
 
         setProfileCard(
             profileName = profileName,
             subtitle = profileSubtitle,
+            expiryText = expiryText,
+            expiryColor = expiryColor,
             flowInfo = flowInfo,
             flowPercentText = flowPercentText,
             flowProgress = flowProgress,
@@ -495,14 +490,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         setForwarded(value.takeIf { activityStarted && clashRunning })
     }
 
-    private fun formatBytes(bytes: Long): String {
-        return when {
-            bytes < 1024 -> "$bytes B"
-            bytes < 1024 * 1024 -> "%.1f KiB".format(bytes / 1024.0)
-            bytes < 1024 * 1024 * 1024 -> "%.1f MiB".format(bytes / (1024.0 * 1024))
-            else -> "%.2f GiB".format(bytes / (1024.0 * 1024 * 1024))
-        }
-    }
+    private fun formatBytes(bytes: Long): String = HomeAllowanceFormat.bytes(bytes)
 
     private suspend fun MainDesign.startClash(): Boolean {
         val active = withProfile { queryActive() }

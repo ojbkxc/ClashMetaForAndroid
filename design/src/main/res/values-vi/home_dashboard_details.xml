@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_proxy_on">Proxy đang bật</string>
+    <string name="home_proxy_on">Đã kết nối</string>
     <string name="home_total_sent">Tổng gửi %1$s</string>
     <string name="home_total_received">Tổng nhận %1$s</string>
     <string name="home_allowance_left">Còn %1$s / %2$s</string>
@@ -11,4 +11,8 @@
     <string name="home_short_sync">Đồng bộ</string>
     <string name="home_mode_waiting">Đang cập nhật chế độ…</string>
     <string name="home_mode_change_failed">Không thể đổi chế độ. Mở danh sách nút để thử lại.</string>
+    <string name="home_connected_scope">Proxy cục bộ đang chạy · theo cài đặt định tuyến</string>
+    <string name="home_mode_selected">Chế độ hiện tại</string>
+    <string name="home_mode_not_selected">Chưa chọn</string>
+    <string name="home_profile_config_label">Cấu hình: %1$s</string>
 </resources>

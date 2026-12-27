@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_proxy_on">プロキシはオンです</string>
+    <string name="home_proxy_on">接続済み</string>
     <string name="home_total_sent">合計送信 %1$s</string>
     <string name="home_total_received">合計受信 %1$s</string>
     <string name="home_allowance_left">残り %1$s / %2$s</string>
@@ -11,4 +11,8 @@
     <string name="home_short_sync">同期</string>
     <string name="home_mode_waiting">モードを更新中…</string>
     <string name="home_mode_change_failed">モードを変更できません。ノード一覧で再試行してください。</string>
+    <string name="home_connected_scope">ローカルプロキシ稼働中 · 設定に従って転送</string>
+    <string name="home_mode_selected">現在のモード</string>
+    <string name="home_mode_not_selected">未選択</string>
+    <string name="home_profile_config_label">プロファイル：%1$s</string>
 </resources>

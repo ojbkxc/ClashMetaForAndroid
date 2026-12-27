@@ -8,11 +8,11 @@
     <string name="home_open_subscriptions_hint">Chọn gói đăng ký đã lưu.</string>
     <string name="home_no_active_subscription">Chưa chọn gói đăng ký</string>
     <string name="home_mode_switch_heading">Đổi chế độ hoặc nút</string>
-    <string name="home_mode_rule_explanation">Chế độ quy tắc (khuyên dùng) · Dùng proxy, kết nối trực tiếp hoặc chặn theo quy tắc.</string>
-    <string name="home_mode_global_explanation">Chế độ toàn cầu · Lưu lượng do dịch vụ xử lý đi qua proxy đã chọn.</string>
-    <string name="home_mode_direct_explanation">Chế độ trực tiếp · Không qua proxy.</string>
-    <string name="home_mode_script_explanation">Chế độ tập lệnh · Theo tập lệnh đã cấu hình.</string>
-    <string name="home_mode_unavailable">Chưa lấy được chế độ. Chạm để xem.</string>
+    <string name="home_mode_rule_explanation">Theo quy tắc (khuyến nghị)</string>
+    <string name="home_mode_global_explanation">Lưu lượng proxy đi theo tuyến đã chọn</string>
+    <string name="home_mode_direct_explanation">Trực tiếp · không proxy</string>
+    <string name="home_mode_script_explanation">Theo tập lệnh</string>
+    <string name="home_mode_unavailable">Chưa xác nhận chế độ</string>
     <string name="home_header_sign_in">Đăng nhập</string>
     <string name="home_current_subscription">Gói đăng ký hiện tại</string>
     <string name="home_header_account">Tài khoản</string>

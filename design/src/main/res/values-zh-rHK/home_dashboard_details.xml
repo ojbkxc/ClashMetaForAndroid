@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_proxy_on">本機代理已開啟</string>
+    <string name="home_proxy_on">已連線</string>
     <string name="home_total_sent">累計上傳 %1$s</string>
     <string name="home_total_received">累計下載 %1$s</string>
-    <string name="home_allowance_left">剩餘 %1$s / 共 %2$s</string>
+    <string name="home_allowance_left">剩餘 %1$s · 共 %2$s</string>
     <string name="home_used_under_one">已用 &lt;1%</string>
     <string name="home_used_percent">已用 %1$d%%</string>
     <string name="home_choose_node">選擇節點</string>
@@ -11,4 +11,8 @@
     <string name="home_short_sync">同步訂閱</string>
     <string name="home_mode_waiting">正在更新模式…</string>
     <string name="home_mode_change_failed">切換模式未確認，請重試。</string>
+    <string name="home_connected_scope">本機代理運行中 · 按目前設定轉發</string>
+    <string name="home_mode_selected">目前模式</string>
+    <string name="home_mode_not_selected">未選取</string>
+    <string name="home_profile_config_label">設定：%1$s</string>
 </resources>
