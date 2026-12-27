@@ -23,6 +23,18 @@ class CompactListsTest {
         assertTrue(row.getAttributeNS(android, "text").contains("profile.type == Type.Url ? @string/profile_ui_unsaved"))
     }
 
+    @Test fun purposeSettingsLiveOnlyInMoreAndEmptySelectionCardIsHidden() {
+        val doc = layout("design_proxy.xml")
+        val nodes = doc.getElementsByTagName("*")
+        assertFalse((0 until nodes.length).map { nodes.item(it) as Element }
+            .any { it.getAttributeNS(android, "id") == "@+id/local_purpose_settings" })
+        val source = repo.resolve("design/src/main/java/com/github/kr328/clash/design/ProxyDesign.kt").readText()
+        assertTrue(source.contains("binding.chooseRoutePurpose.visibility == View.VISIBLE"))
+        assertTrue(source.contains("configurePurposes = { openLocalPurposeRoutes() }"))
+        val menu = repo.resolve("design/src/main/java/com/github/kr328/clash/design/component/ProxyMenu.kt").readText()
+        assertTrue(menu.contains("if (canConfigurePurposes()) row(advanced"))
+    }
+
     @Test fun proxyPageNoLongerHasThePermanentLatencySummary() {
         val doc = layout("design_proxy.xml")
         val nodes = doc.getElementsByTagName("*")

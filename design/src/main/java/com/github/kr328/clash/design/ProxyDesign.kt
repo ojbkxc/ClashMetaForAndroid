@@ -139,6 +139,8 @@ class ProxyDesign(
             testCoverage = { coverageDetail() },
             restoreDefaultMode = { requestMode(null) },
             canRestoreDefaultMode = { overrideMode != null },
+            canConfigurePurposes = { effectiveMode == TunnelState.Mode.Rule },
+            configurePurposes = { openLocalPurposeRoutes() },
         )
     }
 
@@ -310,7 +312,6 @@ class ProxyDesign(
 
         binding.routeModeRule.setOnClickListener { requestMode(TunnelState.Mode.Rule) }
         binding.routeModeGlobal.setOnClickListener { requestMode(TunnelState.Mode.Global) }
-        binding.localPurposeSettings.setOnClickListener { openLocalPurposeRoutes() }
         binding.chooseRoutePurpose.setOnClickListener {
             if (effectiveMode == TunnelState.Mode.Rule) requests.trySend(Request.ChoosePurpose)
         }
@@ -581,7 +582,8 @@ class ProxyDesign(
         // Only show the short-lived pending feedback; global mode needs no empty card.
         binding.currentRoute.visibility = if (requested != null) View.VISIBLE else View.GONE
         binding.routeSelectionPanel.visibility = if (browse &&
-            (effectiveMode == TunnelState.Mode.Rule || effectiveMode == TunnelState.Mode.Script || requested != null))
+            (binding.chooseRoutePurpose.visibility == View.VISIBLE ||
+                binding.tabLayoutView.visibility == View.VISIBLE || requested != null))
             View.VISIBLE else View.GONE
         if (requested != null) binding.currentRoute.text = context.getString(R.string.route_selection_pending, requested)
     }
@@ -657,7 +659,11 @@ class ProxyDesign(
     }
 
     private fun renderGroupButton() {
-        val group = groupNames.getOrNull(visibleGroup) ?: return
+        val group = groupNames.getOrNull(visibleGroup)
+        if (group == null) {
+            binding.chooseRoutePurpose.visibility = View.GONE
+            return
+        }
         binding.chooseRoutePurpose.text = group
         binding.chooseRoutePurpose.visibility = if (effectiveMode == TunnelState.Mode.Rule &&
             RouteScope.Rule.ruleNavigationChoices(groupNames, manualGroups, visibleGroup).size > 1) View.VISIBLE else View.GONE
@@ -733,7 +739,6 @@ class ProxyDesign(
             context.getString(R.string.route_mode_readback, label(effectiveMode), label(preferred)) else note
         updateModeSummaryVisibility()
         binding.chooseRoutePurpose.visibility = if (rule && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
-        binding.localPurposeSettings.visibility = if (rule) View.VISIBLE else View.GONE
         if (!rule) {
             localPurposeSheet?.dismiss()
             localPurposeSheet = null
@@ -745,7 +750,7 @@ class ProxyDesign(
         // Group navigation is explicit in Rule mode, avoiding accidental group switches during list gestures.
         binding.pagesView.isUserInputEnabled = effectiveMode == TunnelState.Mode.Script
         val canBrowse = scope.initialPage(groupNames, uiStore.proxyLastGroup) >= 0
-        binding.routeSelectionPanel.visibility = if (canBrowse && !global) View.VISIBLE else View.GONE
+        renderCurrentRoute()
         binding.pagesView.visibility = if (canBrowse) View.VISIBLE else View.GONE
         binding.searchView.visibility = if (canBrowse) View.VISIBLE else View.GONE
         binding.urlTestLayout.visibility = if (canBrowse) View.VISIBLE else View.GONE

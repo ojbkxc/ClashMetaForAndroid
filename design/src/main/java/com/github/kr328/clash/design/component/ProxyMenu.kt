@@ -36,6 +36,8 @@ class ProxyMenu(
     private val testCoverage: () -> String?,
     private val restoreDefaultMode: () -> Unit,
     private val canRestoreDefaultMode: () -> Boolean,
+    private val canConfigurePurposes: () -> Boolean,
+    private val configurePurposes: () -> Unit,
 ) {
     fun show() {
         val dialog = AppBottomSheetDialog(context)
@@ -128,6 +130,7 @@ class ProxyMenu(
         }
         updateDisclosure()
         body.addView(advanced)
+        if (canConfigurePurposes()) row(advanced, R.drawable.ic_home_settings_line, R.string.local_purpose_entry, action = configurePurposes)
         row(advanced, R.drawable.ic_outline_info, R.string.proxy_more_delay) {
             val detail = listOfNotNull(context.getString(R.string.route_latency_help_body), testCoverage()).joinToString("\n\n")
             AlertDialog.Builder(context).setTitle(R.string.proxy_more_delay)
