@@ -85,19 +85,20 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                             }
                         }
                         is ProfilesDesign.Request.Update -> {
+                            val profile = it.profile
                             try {
-                                withProfile { update(it.profile.uuid) }
+                                withProfile { update(profile.uuid) }
                                 design.showToast(R.string.profile_ui_update_requested, ToastDuration.Short)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (failure: Exception) {
                                 design.showToast(
-                                    getString(R.string.toast_profile_updated_failed, it.profile.name,
+                                    getString(R.string.toast_profile_updated_failed, profile.name,
                                         getString(SubscriptionFailure.from(failure).messageId)),
                                     ToastDuration.Long
                                 ) {
                                     setAction(R.string.edit) {
-                                        startActivity(PropertiesActivity::class.intent.setUUID(it.profile.uuid))
+                                        startActivity(PropertiesActivity::class.intent.setUUID(profile.uuid))
                                     }
                                 }
                             }
