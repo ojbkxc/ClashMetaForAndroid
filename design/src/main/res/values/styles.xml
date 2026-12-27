@@ -38,7 +38,7 @@
     </style>
 
     <style name="AppAlertDialogOverlay" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
-        <item name="materialAlertDialogStyle">@style/AppAlertDialog</item>
+        <item name="alertDialogStyle">@style/AppAlertDialog</item>
         <item name="buttonBarPositiveButtonStyle">@style/AppButton.Text</item>
         <item name="buttonBarNegativeButtonStyle">@style/AppButton.Text</item>
         <item name="buttonBarNeutralButtonStyle">@style/AppButton.Text</item>
