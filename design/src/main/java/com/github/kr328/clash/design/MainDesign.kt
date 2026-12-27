@@ -322,8 +322,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             } else if (binding.clashRunning && lastTraffic != value) {
                 lastTraffic = value
                 binding.hasTrafficReading = true
-                binding.trafficUpload.text = context.getString(R.string.home_total_sent, value.trafficUpload())
-                binding.trafficDownload.text = context.getString(R.string.home_total_received, value.trafficDownload())
+                val uploaded = value.trafficUpload()
+                val downloaded = value.trafficDownload()
+                binding.trafficUpload.text = "↑ $uploaded"
+                binding.trafficDownload.text = "↓ $downloaded"
+                binding.trafficUpload.contentDescription = context.getString(R.string.home_total_sent, uploaded)
+                binding.trafficDownload.contentDescription = context.getString(R.string.home_total_received, downloaded)
             }
         }
     }
