@@ -1,7 +1,12 @@
 package com.github.kr328.clash.design
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.Build
+import android.provider.Settings
 import android.view.View
 import androidx.core.view.ViewCompat
 import com.google.android.material.button.MaterialButton
@@ -225,6 +230,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val next = nextStatusMode()
         binding.statusTitle.isClickable = next != null
         binding.statusTitle.isFocusable = next != null
+        if (next == null) {
+            binding.statusTitle.isPressed = false
+            resetModeTitleAnimation()
+        }
         ViewCompat.setStateDescription(binding.statusTitle, next?.let {
             context.getString(R.string.home_switch_mode_hint, context.getString(
                 if (it == TunnelState.Mode.Global) R.string.route_mode_global_label else R.string.route_mode_rule_label))
@@ -232,6 +241,11 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val presentation = Triple(state, proxyScope, connectionIssue)
         val heroMode = effectiveMode.takeIf { state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun }
         if (presentation == lastHero && heroMode == lastHeroMode) return
+        val modeChanged = presentation == lastHero && (
+            (lastHeroMode == TunnelState.Mode.Rule && heroMode == TunnelState.Mode.Global) ||
+            (lastHeroMode == TunnelState.Mode.Global && heroMode == TunnelState.Mode.Rule)
+        )
+        resetModeTitleAnimation()
         lastHero = presentation
         lastHeroMode = heroMode
 
@@ -315,6 +329,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 null -> null
             }
             statusTitle.setText(modeLabel ?: title)
+            if (modeChanged && statusTitle.isClickable && statusTitle.isShown &&
+                ViewCompat.isAttachedToWindow(statusTitle) && motionEnabled()) {
+                // The new label is already the service readback. Only its presentation animates.
+                statusTitle.alpha = 0.85f
+                statusTitle.scaleX = 0.97f
+                statusTitle.scaleY = 0.97f
+                statusTitle.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140L).start()
+            }
             statusSubtitle.text = subtitle
             statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
             statusSubtitle.setTextColor(colorTextSecondary)
@@ -344,6 +366,34 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 binding.trafficUpload.contentDescription = context.getString(R.string.home_total_sent, uploaded)
                 binding.trafficDownload.contentDescription = context.getString(R.string.home_total_received, downloaded)
             }
+        }
+    }
+
+    private fun resetModeTitleAnimation() {
+        binding.statusTitle.animate().cancel()
+        binding.statusTitle.alpha = 1f
+        binding.statusTitle.scaleX = 1f
+        binding.statusTitle.scaleY = 1f
+    }
+
+    private fun motionEnabled(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ValueAnimator.areAnimatorsEnabled()
+        else runCatching {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        }.getOrDefault(false)
+
+    private fun modeTitlePressBackground(): StateListDrawable {
+        fun shape() = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 24f * context.resources.displayMetrics.density
+            setColor(colorModeIdle)
+        }
+        // Static feedback also works with animations disabled. Non-clickable titles never
+        // acquire pressed state; the empty default leaves the normal title transparent.
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), shape())
+            addState(intArrayOf(android.R.attr.state_focused), shape())
+            addState(intArrayOf(), android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         }
     }
 
@@ -505,6 +555,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     init {
         binding.self = this
         binding.executePendingBindings()
+        binding.statusTitle.background = modeTitlePressBackground()
         binding.statusTitle.setOnClickListener { onStatusModeClicked() }
         binding.homeHeader.limitReadableWidth()
         binding.homeReadableBody.limitReadableWidth()

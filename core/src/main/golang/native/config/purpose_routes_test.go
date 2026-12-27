@@ -230,7 +230,7 @@ func TestPurposeFingerprintSurvivesIdenticalReloadAndRejectsChangedMember(t *tes
 }
 
 func TestPurposePackDomainsAreDisjoint(t *testing.T) {
-	if len(purposeOrder) != 16 || len(purposeDomains) != len(purposeOrder) {
+	if len(purposeOrder) != 86 || len(purposeDomains) != len(purposeOrder) {
 		t.Fatal("catalog ID coverage changed")
 	}
 	for _, name := range purposeOrder {
@@ -271,4 +271,82 @@ func TestIndependentServiceNode(t *testing.T) {
 		}
 	}
 	t.Fatal("missing service rule")
+}
+
+func TestExpandedPurposeCatalogCompilesAndMatchesActualRules(t *testing.T) {
+	_, cfg, fps := parsedPurposeFixture(t)
+	// Every purpose compiles with an independently confirmed node; known subscription
+	// security rules still win. This exercises every new category, not just its label.
+	all := PurposeRoutePolicy{Routes: make([]PurposeRoute, 0, len(purposeOrder))}
+	for _, name := range purposeOrder {
+		all.Routes = append(all.Routes, PurposeRoute{Purpose: name, Group: "b", Fingerprint: fps["b"]})
+	}
+	rules, err := buildPurposeOverlay(cfg, all, fps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := func(host string, rules []C.Rule) string {
+		for _, rule := range rules {
+			if ok, target := rule.Match(&C.Metadata{Host: host}, C.RuleMatchHelper{}); ok {
+				return target
+			}
+		}
+		return ""
+	}
+	for _, name := range purposeOrder {
+		domain := purposeDomains[name][0]
+		if name == "ai" { // The first AI domain has an explicit subscription REJECT rule.
+			domain = purposeDomains[name][1]
+		}
+		host := domain.host
+		if domain.suffix {
+			host = "probe." + host
+		}
+		if got := match(host, rules); got != "b" {
+			t.Errorf("purpose %s (%s) matched %s, want b", name, host, got)
+		}
+		if got := match(host + ".example.invalid", rules); got != "DIRECT" {
+			t.Errorf("lookalike %s matched %s", host, got)
+		}
+		if name == "google" {
+			continue
+		}
+		single, err := buildPurposeOverlay(cfg, PurposeRoutePolicy{Routes: []PurposeRoute{{Purpose: name, Group: "b", Fingerprint: fps["b"]}}}, fps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := match(host, single); got != "b" {
+			t.Errorf("isolated purpose %s did not route to selected node", name)
+		}
+		if got := match("www.google.com", single); got != "DIRECT" {
+			t.Errorf("isolated purpose %s changed Google routing", name)
+		}
+	}
+	if got := match("api.openai.com", rules); got != "REJECT" {
+		t.Fatal("expanded overlay overrode subscription security rule")
+	}
+	if got := match("www.netflix.com", rules); got != "DIRECT" {
+		t.Fatal("expanded overlay overrode subscription DIRECT rule")
+	}
+}
+
+func TestExpandedPurposePolicyAcceptsAllEscapedTargetsWithinBound(t *testing.T) {
+	id := "12345678-1234-1234-1234-123456789abc"
+	policy := PurposeRoutePolicy{ProfileID: id, Revision: "42"}
+	for _, name := range purposeOrder {
+		policy.Routes = append(policy.Routes, PurposeRoute{
+			Purpose: name, Group: strings.Repeat("\\", 256), Fingerprint: strings.Repeat("a", 64),
+		})
+	}
+	raw, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) <= 16*1024 {
+		t.Fatal("fixture must exceed historical policy bound")
+	}
+	got, err := decodePurposePolicy(filepath.Join(t.TempDir(), id), string(raw))
+	if err != nil || len(got.Routes) != len(purposeOrder) {
+		t.Fatalf("expanded policy rejected: %v", err)
+	}
 }

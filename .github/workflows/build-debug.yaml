@@ -62,6 +62,9 @@ jobs:
           cd $GITHUB_WORKSPACE/core/src/main/golang
           go mod tidy
 
+      - name: Verify purpose catalog consistency
+        run: python3 -m unittest discover -s tools -p test_purpose_catalog.py
+
       - name: Test Go native
         run: |
           cd $GITHUB_WORKSPACE/core/src/main/golang

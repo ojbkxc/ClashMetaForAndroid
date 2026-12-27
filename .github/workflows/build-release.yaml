@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-v203:
-        description: 'Replace the current v2.0.3 (build 200027) only after verification'
+        description: 'Replace the current v2.0.3 (build 200028) only after verification'
         type: boolean
         default: false
 
@@ -77,6 +77,9 @@ jobs:
       - name: Test network measurement and summaries
         run: python3 -m unittest discover -s tools -p test_network_acceptance.py
 
+      - name: Verify purpose catalog consistency
+        run: python3 -m unittest discover -s tools -p test_purpose_catalog.py
+
       - name: Validate release and calculate Android build number
         id: version
         env:
@@ -88,8 +91,8 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200028 ]]
-            [[ "$(git rev-parse "refs/tags/$TAG")" == 06b78227fc63eb2a1e34bff69a9b5d2aeb75b583 ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200029 ]]
+            [[ "$(git rev-parse "refs/tags/$TAG")" == 5ed92e737ec21a43496c9e6779fd609ddf988ecf ]]
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
             [[ "$(printf '%s\n' "$name" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]
@@ -229,7 +232,7 @@ jobs:
           fi
 
           # This opt-in replacement is tied to the verified currently published release, tag and commit.
-          old=06b78227fc63eb2a1e34bff69a9b5d2aeb75b583
+          old=5ed92e737ec21a43496c9e6779fd609ddf988ecf
           [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && "$TAG" == v2.0.3 ]]
           old_id=$(gh api "$repo/releases/tags/$TAG" --jq .id)
           [[ "$old_id" =~ ^[0-9]+$ ]]
@@ -246,9 +249,9 @@ jobs:
           gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --argjson id "$old_id" 'add | length == 1 and .[0].id == $id'
           gh api "$repo/releases/$old_id" > original.json
           jq -e '(.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-            (.body | contains("<!-- android-version-code: 200027 -->")) and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:6b6fb3679cb68fe1737cb9ce8475869c7cc1f5674698af24c8c5f9805d0c5310") and
-            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:0548516f4ec66218fb64ef47c84a0881052d0d967041c3770d9d666abfe50c8f")' original.json
+            (.body | contains("<!-- android-version-code: 200028 -->")) and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk" and .digest == "sha256:b21a071d536c6692d120af2a12ddc9cce2515a56d186690711e429769a7900e6") and
+            any(.assets[]; .name == "cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256" and .digest == "sha256:3907d5da0347e3fadf3ec320b0e9f61749d1184af0a03b59337b2445539f6cdf")' original.json
           gh release download "$TAG" --dir original
           jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  original/" + .name' original.json | sha256sum -c -
           (cd original && sha256sum -c *.sha256)
@@ -256,8 +259,10 @@ jobs:
           cat >> notes.md <<'NOTES'
 
           ## 蓝星网络 v2.0.3
-          Android ARM64 · `com.lxseek.alpha` · 200028
+          Android ARM64 · `com.lxseek.alpha` · 200029
 
+          - 服务分流扩展到 86 项（156 个产品域名匹配），默认跟随订阅，原规则优先。
+          - 首页规则与全局切换增加轻量按压反馈及确认后的淡入动效。
           - 代理页隐藏分流设置和无内容的分组卡片，分流功能移至更多高级选项。
           - 首页线路名称直接显示，不添加“分组”前缀。
           - 首页仅显示大于零的已确认余额，设置入口恢复齿轮图标。
@@ -274,7 +279,7 @@ jobs:
           - 分批测速时，排队中的节点不再单独触发整组补测。
           - 连接前减少订阅目录扫描。
 
-          签名与上版一致，可直接覆盖安装。200006–200027 支持应用内升级，更早版本可手动下载安装。
+          签名与上版一致，可直接覆盖安装。200006–200028 支持应用内升级，更早版本可手动下载安装。
           NOTES
           # Upload a private draft first. The old release stays live until both hashes match.
           draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

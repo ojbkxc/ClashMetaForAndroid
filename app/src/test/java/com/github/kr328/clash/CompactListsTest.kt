@@ -59,6 +59,10 @@ class CompactListsTest {
         assertTrue(source.contains("heroMode == lastHeroMode"))
         assertTrue(source.contains("binding.statusTitle.setOnClickListener { onStatusModeClicked() }"))
         assertTrue(source.contains("binding.statusTitle.isClickable = next != null"))
+        assertTrue(source.contains("modeChanged && statusTitle.isClickable"))
+        assertTrue(source.contains("ValueAnimator.areAnimatorsEnabled()"))
+        assertTrue(source.indexOf("statusTitle.setText(modeLabel ?: title)") <
+            source.indexOf("statusTitle.animate().alpha(1f)"))
         assertTrue(source.contains("effectiveMode.takeIf { state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun }"))
     }
 

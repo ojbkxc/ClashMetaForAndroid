@@ -40,15 +40,24 @@ class LocalPurposePolicyTest {
         assertNotEquals("0", reset.revision) // A reset cannot resurrect a stale CAS request.
     }
 
-    @Test fun allSixteenPurposeIdsCanBeSavedIndependently() {
+    @Test fun allPurposeIdsCanBeSavedIndependently() {
         var policy = LocalPurposePolicy(id.toString())
         for (purpose in LocalPurposePolicy.purposes)
             policy = policy.edit(purpose, "same static group", source, generation, fingerprint)
-        assertEquals(16, policy.validate(id).routes.size)
+        assertEquals(86, policy.validate(id).routes.size)
         assertTrue(policy.validFor(source))
         val cleared = policy.edit("deepseek", "", source, generation)
-        assertEquals(15, cleared.routes.size)
+        assertEquals(85, cleared.routes.size)
         assertTrue(cleared.routes.any { it.purpose == "ai" })
+    }
+
+    @Test fun maximumEscapedCatalogFitsBoundedPolicyFile() {
+        var policy = LocalPurposePolicy(id.toString())
+        for (purpose in LocalPurposePolicy.purposes)
+            policy = policy.edit(purpose, "\\".repeat(256), source, generation, fingerprint)
+        val encoded = kotlinx.serialization.json.Json.encodeToString(LocalPurposePolicy.serializer(), policy)
+        assertTrue(encoded.toByteArray(Charsets.UTF_8).size <= LocalPurposePolicy.MAX_POLICY_BYTES)
+        assertEquals(policy, kotlinx.serialization.json.Json.decodeFromString(LocalPurposePolicy.serializer(), encoded).validate(id))
     }
 
     @Test fun historicalUnverifiedRecordIsReadableButCannotActivate() {

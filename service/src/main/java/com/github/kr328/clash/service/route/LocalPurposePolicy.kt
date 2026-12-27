@@ -47,7 +47,22 @@ internal data class LocalPurposePolicy(
     companion object {
         val purposes = setOf("google", "ai", "streaming", "bilibili", "douyin", "baidu",
             "tencent_video", "tencent_social", "hongguo", "deepseek", "alibaba", "iqiyi",
-            "youku", "migu", "netease", "xiaohongshu")
+            "youku", "migu", "netease", "xiaohongshu",
+            "microsoft", "apple", "github", "gitlab", "huggingface",
+            "perplexity", "grok", "mistral", "poe", "cursor",
+            "telegram", "whatsapp", "facebook", "instagram", "x_twitter",
+            "reddit", "discord", "signal", "linkedin", "tiktok",
+            "spotify", "twitch", "prime_video", "hbo_max", "hulu",
+            "steam", "epic", "xbox", "playstation", "nintendo",
+            "zoom", "slack", "notion", "dropbox", "amazon",
+            "ebay", "paypal", "wikipedia", "qwen", "kimi",
+            "doubao", "yuanbao", "zhipu", "kuaishou", "weibo",
+            "zhihu", "douban", "mango_tv", "qq_music", "kugou",
+            "kuwo", "jd", "pinduoduo", "meituan", "eleme",
+            "alipay", "amap", "didi", "ctrip", "fliggy",
+            "railway_12306", "wps", "feishu", "dingtalk", "tencent_meeting",
+            "alicloud_drive", "quark", "xunlei", "huawei", "xiaomi")
+        const val MAX_POLICY_BYTES = 192 * 1024
         private val digest = Regex("[0-9a-f]{64}")
     }
 }

@@ -46,7 +46,7 @@ internal object LocalPurposeRoutes {
         val file = atomic(context, id)
         val text = try {
             file.openRead().use { input ->
-                val bytes = ByteArray(64 * 1024 + 1)
+                val bytes = ByteArray(LocalPurposePolicy.MAX_POLICY_BYTES + 1)
                 var count = 0
                 while (count < bytes.size) {
                     val n = input.read(bytes, count, bytes.size - count)
@@ -67,9 +67,11 @@ internal object LocalPurposeRoutes {
     private fun write(context: Context, id: UUID, policy: LocalPurposePolicy) {
         val file = atomic(context, id)
         check(file.baseFile.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
+        val bytes = json.encodeToString(policy.validate(id)).toByteArray(Charsets.UTF_8)
+        require(bytes.size <= LocalPurposePolicy.MAX_POLICY_BYTES)
         val stream = file.startWrite()
         try {
-            stream.write(json.encodeToString(policy.validate(id)).toByteArray(Charsets.UTF_8))
+            stream.write(bytes)
             file.finishWrite(stream)
         } catch (failure: Exception) {
             file.failWrite(stream)

@@ -45,18 +45,35 @@ class LocalPurposeRoutesTest {
 
     @Test fun expandedServiceCatalogMatchesExactStableBackendIds() {
         val domestic = setOf("bilibili", "douyin", "baidu", "tencent_video", "tencent_social", "hongguo",
-            "deepseek", "alibaba", "iqiyi", "youku", "migu", "netease", "xiaohongshu")
-        val overseas = setOf("google", "ai", "streaming")
+            "deepseek", "alibaba", "iqiyi", "youku", "migu", "netease", "xiaohongshu",
+            "qwen", "kimi", "doubao", "yuanbao", "zhipu",
+            "kuaishou", "weibo", "zhihu", "douban", "mango_tv",
+            "qq_music", "kugou", "kuwo", "jd", "pinduoduo",
+            "meituan", "eleme", "alipay", "amap", "didi",
+            "ctrip", "fliggy", "railway_12306", "wps", "feishu",
+            "dingtalk", "tencent_meeting", "alicloud_drive", "quark", "xunlei",
+            "huawei", "xiaomi")
+        val overseas = setOf("google", "ai", "streaming",
+            "microsoft", "apple", "github", "gitlab", "huggingface",
+            "perplexity", "grok", "mistral", "poe", "cursor",
+            "telegram", "whatsapp", "facebook", "instagram", "x_twitter",
+            "reddit", "discord", "signal", "linkedin", "tiktok",
+            "spotify", "twitch", "prime_video", "hbo_max", "hulu",
+            "steam", "epic", "xbox", "playstation", "nintendo",
+            "zoom", "slack", "notion", "dropbox", "amazon",
+            "ebay", "paypal", "wikipedia")
         val actual = LocalPurposeKind.values()
         assertEquals(domestic, actual.filter { it.section == LocalPurposeSection.Domestic }.map { it.wireName }.toSet())
         assertEquals(overseas, actual.filter { it.section == LocalPurposeSection.Overseas }.map { it.wireName }.toSet())
-        assertEquals(16, actual.size)
+        assertEquals(86, actual.size)
         assertTrue((domestic + overseas).all { LocalPurposeKind.fromWire(it)?.wireName == it })
         assertNull(LocalPurposeKind.fromWire("unknown-provider"))
         assertNull(LocalPurposeKind.fromWire("DeepSeek"))
     }
 
     @Test fun serviceSearchMatchesLocalizedLabelOrStableIdAndEachServiceInheritsIndependently() {
+        assertTrue(LocalPurposeKind.AI.matches("ChatGPT", "海外 AI"))
+        assertTrue(LocalPurposeKind.Streaming.matches("YouTube", "海外流媒体"))
         assertTrue(LocalPurposeKind.Bilibili.matches("B站", "B站 / Bilibili"))
         assertTrue(LocalPurposeKind.Bilibili.matches("bili", "哔哩哔哩"))
         assertTrue(LocalPurposeKind.TencentVideo.matches("tencent video", "腾讯视频"))

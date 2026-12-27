@@ -45,7 +45,7 @@ internal class LocalPurposeRouteSheet(
     }
 
     private val expanded = if (restoreOnly) LocalPurposeSection.values().toMutableSet()
-        else mutableSetOf(LocalPurposeSection.Overseas)
+        else mutableSetOf<LocalPurposeSection>()
     private val statusView = label("", 14f, primary).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
@@ -133,6 +133,76 @@ internal class LocalPurposeRouteSheet(
         LocalPurposeKind.Migu -> R.string.local_purpose_service_migu
         LocalPurposeKind.Netease -> R.string.local_purpose_service_netease
         LocalPurposeKind.Xiaohongshu -> R.string.local_purpose_service_xiaohongshu
+        LocalPurposeKind.Microsoft -> R.string.local_purpose_service_microsoft
+        LocalPurposeKind.Apple -> R.string.local_purpose_service_apple
+        LocalPurposeKind.GitHub -> R.string.local_purpose_service_github
+        LocalPurposeKind.GitLab -> R.string.local_purpose_service_gitlab
+        LocalPurposeKind.HuggingFace -> R.string.local_purpose_service_huggingface
+        LocalPurposeKind.Perplexity -> R.string.local_purpose_service_perplexity
+        LocalPurposeKind.Grok -> R.string.local_purpose_service_grok
+        LocalPurposeKind.Mistral -> R.string.local_purpose_service_mistral
+        LocalPurposeKind.Poe -> R.string.local_purpose_service_poe
+        LocalPurposeKind.Cursor -> R.string.local_purpose_service_cursor
+        LocalPurposeKind.Telegram -> R.string.local_purpose_service_telegram
+        LocalPurposeKind.WhatsApp -> R.string.local_purpose_service_whatsapp
+        LocalPurposeKind.Facebook -> R.string.local_purpose_service_facebook
+        LocalPurposeKind.Instagram -> R.string.local_purpose_service_instagram
+        LocalPurposeKind.X -> R.string.local_purpose_service_x_twitter
+        LocalPurposeKind.Reddit -> R.string.local_purpose_service_reddit
+        LocalPurposeKind.Discord -> R.string.local_purpose_service_discord
+        LocalPurposeKind.Signal -> R.string.local_purpose_service_signal
+        LocalPurposeKind.LinkedIn -> R.string.local_purpose_service_linkedin
+        LocalPurposeKind.TikTok -> R.string.local_purpose_service_tiktok
+        LocalPurposeKind.Spotify -> R.string.local_purpose_service_spotify
+        LocalPurposeKind.Twitch -> R.string.local_purpose_service_twitch
+        LocalPurposeKind.PrimeVideo -> R.string.local_purpose_service_prime_video
+        LocalPurposeKind.HboMax -> R.string.local_purpose_service_hbo_max
+        LocalPurposeKind.Hulu -> R.string.local_purpose_service_hulu
+        LocalPurposeKind.Steam -> R.string.local_purpose_service_steam
+        LocalPurposeKind.Epic -> R.string.local_purpose_service_epic
+        LocalPurposeKind.Xbox -> R.string.local_purpose_service_xbox
+        LocalPurposeKind.PlayStation -> R.string.local_purpose_service_playstation
+        LocalPurposeKind.Nintendo -> R.string.local_purpose_service_nintendo
+        LocalPurposeKind.Zoom -> R.string.local_purpose_service_zoom
+        LocalPurposeKind.Slack -> R.string.local_purpose_service_slack
+        LocalPurposeKind.Notion -> R.string.local_purpose_service_notion
+        LocalPurposeKind.Dropbox -> R.string.local_purpose_service_dropbox
+        LocalPurposeKind.Amazon -> R.string.local_purpose_service_amazon
+        LocalPurposeKind.Ebay -> R.string.local_purpose_service_ebay
+        LocalPurposeKind.PayPal -> R.string.local_purpose_service_paypal
+        LocalPurposeKind.Wikipedia -> R.string.local_purpose_service_wikipedia
+        LocalPurposeKind.Qwen -> R.string.local_purpose_service_qwen
+        LocalPurposeKind.Kimi -> R.string.local_purpose_service_kimi
+        LocalPurposeKind.Doubao -> R.string.local_purpose_service_doubao
+        LocalPurposeKind.Yuanbao -> R.string.local_purpose_service_yuanbao
+        LocalPurposeKind.Zhipu -> R.string.local_purpose_service_zhipu
+        LocalPurposeKind.Kuaishou -> R.string.local_purpose_service_kuaishou
+        LocalPurposeKind.Weibo -> R.string.local_purpose_service_weibo
+        LocalPurposeKind.Zhihu -> R.string.local_purpose_service_zhihu
+        LocalPurposeKind.Douban -> R.string.local_purpose_service_douban
+        LocalPurposeKind.MangoTV -> R.string.local_purpose_service_mango_tv
+        LocalPurposeKind.QQMusic -> R.string.local_purpose_service_qq_music
+        LocalPurposeKind.Kugou -> R.string.local_purpose_service_kugou
+        LocalPurposeKind.Kuwo -> R.string.local_purpose_service_kuwo
+        LocalPurposeKind.Jd -> R.string.local_purpose_service_jd
+        LocalPurposeKind.Pinduoduo -> R.string.local_purpose_service_pinduoduo
+        LocalPurposeKind.Meituan -> R.string.local_purpose_service_meituan
+        LocalPurposeKind.Eleme -> R.string.local_purpose_service_eleme
+        LocalPurposeKind.Alipay -> R.string.local_purpose_service_alipay
+        LocalPurposeKind.Amap -> R.string.local_purpose_service_amap
+        LocalPurposeKind.Didi -> R.string.local_purpose_service_didi
+        LocalPurposeKind.Ctrip -> R.string.local_purpose_service_ctrip
+        LocalPurposeKind.Fliggy -> R.string.local_purpose_service_fliggy
+        LocalPurposeKind.Railway -> R.string.local_purpose_service_railway_12306
+        LocalPurposeKind.Wps -> R.string.local_purpose_service_wps
+        LocalPurposeKind.Feishu -> R.string.local_purpose_service_feishu
+        LocalPurposeKind.Dingtalk -> R.string.local_purpose_service_dingtalk
+        LocalPurposeKind.TencentMeeting -> R.string.local_purpose_service_tencent_meeting
+        LocalPurposeKind.AliDrive -> R.string.local_purpose_service_alicloud_drive
+        LocalPurposeKind.Quark -> R.string.local_purpose_service_quark
+        LocalPurposeKind.Xunlei -> R.string.local_purpose_service_xunlei
+        LocalPurposeKind.Huawei -> R.string.local_purpose_service_huawei
+        LocalPurposeKind.Xiaomi -> R.string.local_purpose_service_xiaomi
     }
 
     private fun purposeLabel(purpose: LocalPurposeKind) = context.getString(purposeLabelRes(purpose))
