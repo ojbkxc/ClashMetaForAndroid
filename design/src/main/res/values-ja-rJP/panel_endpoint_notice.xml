@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panel_api_origin_mismatch">アカウント API のアドレスが変更されました。アプリ設定を更新してください。</string>
+    <string name="panel_server_unreachable">アカウントサービスに接続できません。ネットワークまたは設定を確認してください。</string>
+</resources>

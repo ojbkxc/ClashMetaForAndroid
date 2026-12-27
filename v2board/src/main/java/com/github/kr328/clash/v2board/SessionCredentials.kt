@@ -11,9 +11,9 @@ import java.security.KeyStore
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
-internal data class SessionCredentials(val auth: String = "", val token: String = "", val origin: String = "") {
+internal data class SessionCredentials(val auth: String = "", val token: String = "", val origin: String = "", val apiOrigin: String = origin) {
     val valid: Boolean get() = auth.isNotBlank() && auth.length <= 16384 && token.length <= 16384 &&
-        PanelOrigin.configuredBase(origin) == origin && origin.isNotBlank()
+        PanelEndpoints.isBound(origin, apiOrigin)
     override fun toString(): String = "SessionCredentials(redacted)"
 }
 
@@ -26,7 +26,10 @@ internal class SecureCredentialStore(private val prefs: SharedPreferences) {
             val key = Api23.key(create = false) ?: return@runCatching SessionCredentials()
             val plain = SessionCipher.open(key, Base64.decode(value, Base64.NO_WRAP))
             val data = JSONObject(plain.toString(Charsets.UTF_8))
-            SessionCredentials(data.getString("auth"), data.getString("token"), data.getString("origin"))
+            val origin = data.getString("origin")
+            // Old credentials were authorized only for their stored same-origin endpoint.
+            // A new split-origin binding must be established through fresh panel login.
+            SessionCredentials(data.getString("auth"), data.getString("token"), origin, data.optString("api_origin", origin))
         }.getOrDefault(SessionCredentials()) else SessionCredentials()
         // Old plaintext auth/token weren't bound to a verified origin. Clear them even if
         // Android Keystore is not usable. A new login will reconstruct the session.
@@ -39,7 +42,7 @@ internal class SecureCredentialStore(private val prefs: SharedPreferences) {
     fun save(value: SessionCredentials) {
         val sealed = if (value.valid && Build.VERSION.SDK_INT >= 23) runCatching {
             val key = requireNotNull(Api23.key(create = true))
-            val json = JSONObject().put("auth", value.auth).put("token", value.token).put("origin", value.origin)
+            val json = JSONObject().put("auth", value.auth).put("token", value.token).put("origin", value.origin).put("api_origin", value.apiOrigin)
             Base64.encodeToString(SessionCipher.seal(key, json.toString().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
         }.getOrNull() else null
         // On unsupported or unavailable Android Keystore, keep a working login only

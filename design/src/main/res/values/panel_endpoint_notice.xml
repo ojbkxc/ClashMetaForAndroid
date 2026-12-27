@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panel_api_origin_mismatch">The account API address has changed. Update the app configuration.</string>
+    <string name="panel_server_unreachable">Account service unavailable. Check your network or configuration.</string>
+</resources>

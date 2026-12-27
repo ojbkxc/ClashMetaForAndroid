@@ -1,19 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="home_connection_heading">接続</string>
-    <string name="home_first_subscription">最初の接続を設定</string>
-    <string name="home_first_subscription_hint">ログインして接続先を取得するか、下のボタンからサブスクリプションリンクをインポートしてください。</string>
-    <string name="home_local_ready">接続の準備ができました</string>
-    <string name="home_service_on">プロキシサービスが動作中</string>
-    <string name="home_open_subscriptions_hint">保存済みのサブスクリプションを選択できます。</string>
+    <string name="home_first_subscription">使い始める</string>
+    <string name="home_first_subscription_hint">ログインして接続先を取得するか、サブスクリプションをインポート。</string>
+    <string name="home_local_ready">接続の準備完了</string>
+    <string name="home_service_on">プロキシが動作中</string>
+    <string name="home_open_subscriptions_hint">保存済みのサブスクリプションを選択。</string>
     <string name="home_no_active_subscription">サブスクリプション未選択</string>
-    <string name="home_mode_switch_heading">モード・ノードの切り替え</string>
-    <string name="home_mode_rule_explanation">ルールモード（推奨） · サブスクリプションのルールでプロキシ、直接接続、ブロックを選択します。</string>
-    <string name="home_mode_global_explanation">グローバルモード · このサービスが扱う通信を選択したプロキシに送ります。</string>
-    <string name="home_mode_direct_explanation">ダイレクトモード · プロキシを経由せず通信します。</string>
-    <string name="home_mode_script_explanation">スクリプトモード · 設定されたスクリプトに従って通信を処理します。</string>
-    <string name="home_mode_unavailable">現在のモードを取得できません。タップしてモードとノードを確認。</string>
+    <string name="home_mode_switch_heading">モード・ノードを切り替え</string>
+    <string name="home_mode_rule_explanation">ルールモード（推奨） · ルールに従って転送、直接接続、ブロック。</string>
+    <string name="home_mode_global_explanation">グローバルモード · このサービスの通信は指定プロキシを経由します。</string>
+    <string name="home_mode_direct_explanation">ダイレクトモード · プロキシなし。</string>
+    <string name="home_mode_script_explanation">スクリプトモード · 設定のスクリプトに従います。</string>
+    <string name="home_mode_unavailable">モード不明。タップして確認。</string>
     <string name="home_header_sign_in">ログイン</string>
     <string name="home_current_subscription">現在のサブスクリプション</string>
     <string name="home_header_account">アカウント</string>
+    <string name="home_onboarding_cta">ログイン</string>
+    <string name="home_connect_cta">接続</string>
+    <string name="home_disconnect_cta">切断</string>
+    <string name="home_subscription_title">サブスクリプションと通信量</string>
+    <string name="home_sync_now">同期</string>
+    <string name="home_days_left">残り %d 日</string>
+    <string name="home_expired">期限切れ</string>
+    <string name="home_routes_title">接続先を取得</string>
+    <string name="home_routes_hint">サブスクリプションを同期して接続先を取得。</string>
+    <string name="home_routes_cta">同期</string>
+    <string name="home_syncing_routes">同期中…</string>
+    <string name="home_vpn_retry">再試行し、VPN の要求を許可してください。</string>
+    <string name="home_required_update">更新して続行。設定は保持されます。インストールを確認してください。</string>
+    <string name="home_exit_update">終了</string>
 </resources>

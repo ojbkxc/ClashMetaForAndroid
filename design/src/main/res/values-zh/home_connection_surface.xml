@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="home_connection_heading">连接</string>
-    <string name="home_first_subscription">设置首次连接</string>
-    <string name="home_first_subscription_hint">登录获取线路，也可以在下方导入自己的订阅链接。</string>
+    <string name="home_first_subscription">开始使用</string>
+    <string name="home_first_subscription_hint">登录获取线路，或导入订阅。</string>
     <string name="home_local_ready">准备连接</string>
-    <string name="home_service_on">本机代理服务已启动</string>
-    <string name="home_open_subscriptions_hint">查看并选择已保存的订阅。</string>
-    <string name="home_no_active_subscription">尚未选择订阅</string>
+    <string name="home_service_on">本机代理已启动</string>
+    <string name="home_open_subscriptions_hint">选择已保存的订阅。</string>
+    <string name="home_no_active_subscription">未选择订阅</string>
     <string name="home_mode_switch_heading">切换模式或节点</string>
-    <string name="home_mode_rule_explanation">规则模式（推荐） · 按订阅规则自动选择代理、直连或拦截。</string>
-    <string name="home_mode_global_explanation">全局模式 · 本机代理服务接管的流量统一走所选代理。</string>
-    <string name="home_mode_direct_explanation">直连模式 · 流量不经代理转发。</string>
-    <string name="home_mode_script_explanation">脚本模式 · 按配置的脚本处理流量。</string>
-    <string name="home_mode_unavailable">暂未获取当前模式，点击查看模式和节点。</string>
+    <string name="home_mode_rule_explanation">规则模式（推荐） · 按规则代理、直连或拦截。</string>
+    <string name="home_mode_global_explanation">全局模式 · 已接管流量走所选代理。</string>
+    <string name="home_mode_direct_explanation">直连模式 · 不走代理。</string>
+    <string name="home_mode_script_explanation">脚本模式 · 按配置脚本转发。</string>
+    <string name="home_mode_unavailable">模式未获取，点击查看。</string>
     <string name="home_header_sign_in">登录</string>
     <string name="home_current_subscription">当前订阅</string>
     <string name="home_header_account">账户</string>

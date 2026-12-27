@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_loading">Đang tải thiết lập…</string>
+    <string name="home_loading">Đang tải…</string>
     <string name="home_connecting">Đang kết nối…</string>
     <string name="home_disconnecting">Đang ngắt kết nối…</string>
     <string name="home_import_link">Nhập liên kết đăng ký</string>
-    <string name="home_sync_failed">Không thể đồng bộ tuyến. Hãy kiểm tra mạng và thử lại.</string>
-    <string name="home_connection_failed">Không thể thay đổi trạng thái kết nối. Vui lòng thử lại.</string>
+    <string name="home_sync_failed">Không đồng bộ được tuyến. Kiểm tra mạng rồi thử lại.</string>
+    <string name="home_connection_failed">Không đổi được trạng thái kết nối. Thử lại.</string>
 </resources>

@@ -1,19 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="home_connection_heading">연결</string>
-    <string name="home_first_subscription">첫 연결 설정</string>
-    <string name="home_first_subscription_hint">로그인하여 경로를 가져오거나 아래에서 구독 링크를 직접 추가하세요.</string>
+    <string name="home_first_subscription">시작하기</string>
+    <string name="home_first_subscription_hint">로그인해 경로를 받거나 구독을 가져오세요.</string>
     <string name="home_local_ready">연결 준비 완료</string>
     <string name="home_service_on">프록시 서비스 실행 중</string>
     <string name="home_open_subscriptions_hint">저장된 구독을 선택하세요.</string>
     <string name="home_no_active_subscription">선택한 구독 없음</string>
     <string name="home_mode_switch_heading">모드 또는 노드 변경</string>
-    <string name="home_mode_rule_explanation">규칙 모드(권장) · 구독 규칙에 따라 프록시, 직접 연결 또는 차단을 선택합니다.</string>
-    <string name="home_mode_global_explanation">글로벌 모드 · 이 서비스가 처리하는 트래픽을 선택한 프록시로 보냅니다.</string>
-    <string name="home_mode_direct_explanation">직접 연결 모드 · 프록시를 거치지 않고 연결합니다.</string>
-    <string name="home_mode_script_explanation">스크립트 모드 · 설정된 스크립트에 따라 트래픽을 처리합니다.</string>
-    <string name="home_mode_unavailable">현재 모드를 불러오지 못했습니다. 눌러 모드와 노드를 확인하세요.</string>
+    <string name="home_mode_rule_explanation">규칙 모드(권장) · 규칙에 따라 프록시, 직접 연결 또는 차단.</string>
+    <string name="home_mode_global_explanation">글로벌 모드 · 서비스가 처리하는 트래픽은 선택한 프록시를 사용합니다.</string>
+    <string name="home_mode_direct_explanation">직접 연결 모드 · 프록시를 사용하지 않습니다.</string>
+    <string name="home_mode_script_explanation">스크립트 모드 · 설정된 스크립트를 따릅니다.</string>
+    <string name="home_mode_unavailable">모드를 가져오지 못했습니다. 눌러 확인하세요.</string>
     <string name="home_header_sign_in">로그인</string>
     <string name="home_current_subscription">현재 구독</string>
     <string name="home_header_account">계정</string>
+    <string name="home_onboarding_cta">로그인</string>
+    <string name="home_connect_cta">연결</string>
+    <string name="home_disconnect_cta">연결 해제</string>
+    <string name="home_subscription_title">구독 및 데이터</string>
+    <string name="home_sync_now">구독 동기화</string>
+    <string name="home_days_left">%d일 남음</string>
+    <string name="home_expired">만료됨</string>
+    <string name="home_routes_title">경로 가져오기</string>
+    <string name="home_routes_hint">구독을 동기화해 경로를 받으세요.</string>
+    <string name="home_routes_cta">동기화</string>
+    <string name="home_syncing_routes">경로 동기화 중…</string>
+    <string name="home_vpn_retry">다시 시도하고 VPN 요청을 허용하세요.</string>
+    <string name="home_required_update">계속하려면 업데이트하세요. 설정은 유지됩니다. 설치를 확인하세요.</string>
+    <string name="home_exit_update">종료</string>
 </resources>

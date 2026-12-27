@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="home_connection_heading">Connection</string>
-    <string name="home_first_subscription">Set up your first connection</string>
-    <string name="home_first_subscription_hint">Sign in to get your routes, or import your own subscription link below.</string>
+    <string name="home_first_subscription">Get started</string>
+    <string name="home_first_subscription_hint">Sign in for routes, or import a subscription.</string>
     <string name="home_local_ready">Ready to connect</string>
-    <string name="home_service_on">Proxy service is on</string>
-    <string name="home_open_subscriptions_hint">Choose a saved subscription.</string>
+    <string name="home_service_on">Proxy service on</string>
+    <string name="home_open_subscriptions_hint">Choose a subscription.</string>
     <string name="home_no_active_subscription">No subscription selected</string>
     <string name="home_mode_switch_heading">Change mode or node</string>
-    <string name="home_mode_rule_explanation">Rule mode · Recommended. Subscription rules decide whether to use a proxy, connect directly or block traffic.</string>
-    <string name="home_mode_global_explanation">Global mode · Sends traffic handled by this service through the selected proxy.</string>
-    <string name="home_mode_direct_explanation">Direct mode · Sends traffic without a proxy.</string>
-    <string name="home_mode_script_explanation">Script mode · Routes traffic according to the configured script.</string>
-    <string name="home_mode_unavailable">Current mode unavailable. Open to view modes and nodes.</string>
+    <string name="home_mode_rule_explanation">Rule (recommended) · Routes, connects directly or blocks by rule.</string>
+    <string name="home_mode_global_explanation">Global · Traffic handled here uses the selected proxy.</string>
+    <string name="home_mode_direct_explanation">Direct · No proxy.</string>
+    <string name="home_mode_script_explanation">Script · Follows the configured script.</string>
+    <string name="home_mode_unavailable">Mode unavailable. Tap to view.</string>
     <string name="home_header_sign_in">Sign in</string>
     <string name="home_current_subscription">Current subscription</string>
     <string name="home_header_account">Account</string>

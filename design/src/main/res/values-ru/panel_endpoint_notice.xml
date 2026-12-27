@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panel_api_origin_mismatch">Адрес API аккаунта изменился. Обновите настройки приложения.</string>
+    <string name="panel_server_unreachable">Сервис аккаунта недоступен. Проверьте сеть или настройки.</string>
+</resources>

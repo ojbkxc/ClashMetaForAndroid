@@ -1,19 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="home_connection_heading">Kết nối</string>
-    <string name="home_first_subscription">Thiết lập kết nối đầu tiên</string>
-    <string name="home_first_subscription_hint">Đăng nhập để nhận các tuyến hoặc nhập liên kết đăng ký của bạn ở bên dưới.</string>
+    <string name="home_first_subscription">Bắt đầu</string>
+    <string name="home_first_subscription_hint">Đăng nhập để lấy tuyến hoặc nhập gói đăng ký.</string>
     <string name="home_local_ready">Sẵn sàng kết nối</string>
     <string name="home_service_on">Dịch vụ proxy đang chạy</string>
-    <string name="home_open_subscriptions_hint">Chọn một gói đăng ký đã lưu.</string>
+    <string name="home_open_subscriptions_hint">Chọn gói đăng ký đã lưu.</string>
     <string name="home_no_active_subscription">Chưa chọn gói đăng ký</string>
     <string name="home_mode_switch_heading">Đổi chế độ hoặc nút</string>
-    <string name="home_mode_rule_explanation">Chế độ quy tắc (khuyên dùng) · Quy tắc đăng ký chọn dùng proxy, kết nối trực tiếp hoặc chặn.</string>
-    <string name="home_mode_global_explanation">Chế độ toàn cầu · Chuyển lưu lượng do dịch vụ xử lý qua proxy đã chọn.</string>
-    <string name="home_mode_direct_explanation">Chế độ trực tiếp · Kết nối không qua proxy.</string>
-    <string name="home_mode_script_explanation">Chế độ tập lệnh · Xử lý lưu lượng theo tập lệnh đã cấu hình.</string>
-    <string name="home_mode_unavailable">Chưa lấy được chế độ hiện tại. Chạm để xem chế độ và nút.</string>
+    <string name="home_mode_rule_explanation">Chế độ quy tắc (khuyên dùng) · Dùng proxy, kết nối trực tiếp hoặc chặn theo quy tắc.</string>
+    <string name="home_mode_global_explanation">Chế độ toàn cầu · Lưu lượng do dịch vụ xử lý đi qua proxy đã chọn.</string>
+    <string name="home_mode_direct_explanation">Chế độ trực tiếp · Không qua proxy.</string>
+    <string name="home_mode_script_explanation">Chế độ tập lệnh · Theo tập lệnh đã cấu hình.</string>
+    <string name="home_mode_unavailable">Chưa lấy được chế độ. Chạm để xem.</string>
     <string name="home_header_sign_in">Đăng nhập</string>
     <string name="home_current_subscription">Gói đăng ký hiện tại</string>
     <string name="home_header_account">Tài khoản</string>
+    <string name="home_onboarding_cta">Đăng nhập</string>
+    <string name="home_connect_cta">Kết nối</string>
+    <string name="home_disconnect_cta">Ngắt kết nối</string>
+    <string name="home_subscription_title">Gói đăng ký và dữ liệu</string>
+    <string name="home_sync_now">Đồng bộ gói đăng ký</string>
+    <string name="home_days_left">Còn %d ngày</string>
+    <string name="home_expired">Đã hết hạn</string>
+    <string name="home_routes_title">Lấy tuyến</string>
+    <string name="home_routes_hint">Đồng bộ gói đăng ký để lấy tuyến.</string>
+    <string name="home_routes_cta">Đồng bộ</string>
+    <string name="home_syncing_routes">Đang đồng bộ tuyến…</string>
+    <string name="home_vpn_retry">Thử lại và cho phép yêu cầu VPN.</string>
+    <string name="home_required_update">Cập nhật để tiếp tục. Cài đặt sẽ được giữ nguyên. Xác nhận cài đặt.</string>
+    <string name="home_exit_update">Thoát</string>
 </resources>

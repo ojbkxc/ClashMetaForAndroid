@@ -28,6 +28,7 @@ class MainApplication : Application() {
             BuildConfig.V2BOARD_DOMAINS,
             BuildConfig.V2BOARD_SYNC_INTERVAL,
             BuildConfig.V2BOARD_APP_NAME,
+            BuildConfig.V2BOARD_API_MAP,
         )
 
         // Initialize sync log file

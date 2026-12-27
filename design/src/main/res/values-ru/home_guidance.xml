@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_loading">Загрузка настроек…</string>
+    <string name="home_loading">Загрузка…</string>
     <string name="home_connecting">Подключение…</string>
     <string name="home_disconnecting">Отключение…</string>
     <string name="home_import_link">Импортировать ссылку подписки</string>
-    <string name="home_sync_failed">Не удалось синхронизировать маршруты. Проверьте подключение и повторите попытку.</string>
-    <string name="home_connection_failed">Не удалось изменить состояние подключения. Повторите попытку.</string>
+    <string name="home_sync_failed">Не удалось синхронизировать маршруты. Проверьте сеть и повторите.</string>
+    <string name="home_connection_failed">Не удалось изменить подключение. Повторите попытку.</string>
 </resources>

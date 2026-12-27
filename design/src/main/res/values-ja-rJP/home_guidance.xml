@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_loading">設定を読み込み中…</string>
+    <string name="home_loading">読み込み中…</string>
     <string name="home_connecting">接続中…</string>
     <string name="home_disconnecting">切断中…</string>
-    <string name="home_import_link">サブスクリプションリンクを読み込む</string>
-    <string name="home_sync_failed">ルートを同期できませんでした。通信状態を確認して再試行してください。</string>
-    <string name="home_connection_failed">接続状態を切り替えられませんでした。再試行してください。</string>
+    <string name="home_import_link">サブスクリプションリンクをインポート</string>
+    <string name="home_sync_failed">同期できません。ネットワークを確認して再試行してください。</string>
+    <string name="home_connection_failed">接続状態の変更に失敗しました。再試行してください。</string>
 </resources>

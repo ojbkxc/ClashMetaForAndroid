@@ -139,11 +139,15 @@ sdk.dir=/path/to/android-sdk
 编辑项目根目录的 [`v2board.properties`](v2board.properties) 文件（与 `build.gradle.kts` 同级）：
 
 ```properties
-# 主服务端 URL（必填，用于 API 调用）
+# 主前端 HTTPS origin（用于打开登录/仪表盘）
 v2board.server.url=https://your-domain.com
 
 # 备用域名列表（可选，逗号分隔，主域名不可用时自动逐个探测）
 v2board.server.domains=https://domain1.com,https://domain2.com,https://domain3.com
+
+# 前端与真实 API 分域部署时配置 frontend=api，多个映射以英文逗号分隔
+# 未列出的前端默认使用同域 API
+v2board.server.api_map=https://your-domain.com=https://api.your-domain.com
 
 # 订阅同步间隔（可选，单位：分钟，默认 1440 = 24 小时）
 v2board.sync.interval=1440
@@ -161,18 +165,19 @@ v2board.app.name=蓝星网络
 ```properties
 # 主域名 + 2 个备用域名
 v2board.server.domains=https://jc.lxseek.com,https://go.lxkjzh.top,https://cdn.lxkjzh.top
+v2board.server.api_map=https://jc.lxseek.com=https://cdn.lxseek.link
 ```
 
 **域名回退逻辑**（运行时自动执行）：
 
 ```
-1. 优先使用用户登录后动态获取的后端地址（serverUrl）
-2. 若为空，使用 v2board.server.url 作为主域名
-3. 若主域名不通，依次尝试 v2board.server.domains 中的每个域名
-4. 全部失败 → 提示用户检查网络
+1. 登录前仅匿名探测已配置的前端/API 对（API 必须返回真实 JSON；分域时也核对前端网页）
+2. 登录后绑定已验证的前端及 API origin；认证请求不跟随重定向或跨域回退
+3. API 域名变更时更新 api_map 后重新登录，旧订阅仍保留
+4. 全部探测失败 → 提示用户检查网络或面板配置
 ```
 
-> **注意**：修改此文件后需重新编译 APK 才能生效。配置在构建时注入 `BuildConfig`，运行时由 `ConfigManager` 从 assets 中读取，两者保持一致。
+> **注意**：修改此文件后需重新编译 APK 才能生效。配置在构建时注入 `BuildConfig`。`ConfigManager` 也支持应用私有目录 `.env` 中的 `V2BOARD_API_MAP` 覆盖。变更接口域名时同步修改前端的公开 API 配置和 `v2board.server.api_map`，保证 HTTPS/CORS 正常。不会从网页脚本自动信任新域名或向新域名迁移旧凭据。
 
 ### 4. 配置签名（可选，发布时需要）
 
@@ -225,14 +230,15 @@ V2BOARD_SERVER_DOMAINS=jc.lxseek.com
 
 #### 本地开发
 
-在 `app/src/main/assets/v2board.properties` 中配置：
+在仓库根目录 `v2board.properties` 中配置：
 
 ```properties
-v2board.server.url=jc.lxseek.com
-v2board.server.domains=jc.lxseek.com,backup.lxseek.com
+v2board.server.url=https://jc.lxseek.com
+v2board.server.domains=https://jc.lxseek.com,https://backup.lxseek.com
+v2board.server.api_map=https://jc.lxseek.com=https://cdn.lxseek.link
 ```
 
-> **注意**：域名可以不带 `https://` 前缀，系统会自动添加。
+> **注意**：建议使用完整 HTTPS origin；API 映射必须明确包含 HTTPS，不能使用 URL 路径、查询参数或不受信任的转发地址。
 
 #### GitHub Actions
 
@@ -243,7 +249,7 @@ v2board.server.domains=jc.lxseek.com,backup.lxseek.com
 | `V2BOARD_SERVER_URL` | `jc.lxseek.com` |
 | `V2BOARD_SERVER_DOMAINS` | `jc.lxseek.com,backup.lxseek.com` |
 
-> **注意**：域名可以不带 `https://` 前缀，系统会自动添加。
+> **注意**：建议使用完整 HTTPS origin；API 映射必须明确包含 HTTPS，不能使用 URL 路径、查询参数或不受信任的转发地址。
 
 ### 6. 编译
 
@@ -296,10 +302,10 @@ WebView 加载时
 ### 域名回退机制
 
 ```
-1. 优先使用 config.serverUrl（已探测成功的域名或登录后动态获取的后端地址）
-2. 其次使用 ConfigManager 中的主域名（v2board.server.url，仅作为首次启动 fallback）
-3. 最后使用 v2board.properties 中的域名列表（v2board.server.domains）逐个探测
-4. 全部失败 → 提示用户检查网络或配置
+1. 未登录时根据 v2board.server.url、v2board.server.domains 与 v2board.server.api_map 匿名探测
+2. 登录后保持该前端/API 对；不自动向其他域名转发认证信息
+3. 映射变更后重新登录，已安装的订阅不清空
+4. 全部失败 → 提示检查网络或配置
 ```
 
 ### V2Board 模块说明
@@ -308,7 +314,7 @@ WebView 加载时
 |------|------|
 | `ConfigManager.kt` | 统一配置管理，从 `v2board.properties` 读取配置 |
 | `V2BoardConfig.kt` | 多域名配置、同步间隔管理 |
-| `V2BoardSession.kt` | 登录态持久化（SharedPreferences、localStorage 注入）、邮箱→订阅 UUID 映射 |
+| `V2BoardSession.kt` | 加密登录态（Android Keystore）、前端/API 双 origin 与邮箱→订阅 UUID 映射 |
 | `V2BoardSync.kt` | 域名回退、API 调用、单例管理、fetchSubscribeUrl / fetchUserInfo |
 | `V2BoardActivity.kt` | WebView 壳（登录/用户中心/套餐/关于/知识库）、JS Bridge 实现 |
 | `V2BoardAutoSync.kt` | 订阅自动同步到 Profile、多账号检测与配置创建/更新 |

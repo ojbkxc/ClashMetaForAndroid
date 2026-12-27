@@ -4,7 +4,7 @@ import android.content.Context
 import com.github.kr328.clash.common.store.Store
 import com.github.kr328.clash.common.store.asStoreProvider
 
-data class SessionIdentity(val auth: String, val origin: String) {
+data class SessionIdentity(val auth: String, val origin: String, val apiOrigin: String = origin) {
     override fun toString(): String = "SessionIdentity(redacted)"
 }
 
@@ -17,10 +17,10 @@ class V2BoardSession(context: Context) {
     val authData: String get() = credentials.auth
     val userToken: String get() = credentials.token
     val authOrigin: String get() = credentials.origin
-    fun identity(): SessionIdentity = credentials.let { SessionIdentity(it.auth, it.origin) }
+    fun identity(): SessionIdentity = credentials.let { SessionIdentity(it.auth, it.origin, it.apiOrigin) }
     private fun configured(origin: String): Boolean = origin.isNotBlank() &&
         (origin == ConfigManager.getServerUrl() || origin in ConfigManager.getDomains())
-    fun isCurrent(identity: SessionIdentity): Boolean = identity.auth.isNotBlank() && configured(identity.origin) && this.identity() == identity
+    fun isCurrent(identity: SessionIdentity): Boolean = identity.auth.isNotBlank() && configured(identity.origin) && PanelEndpoints.isBound(identity.origin, identity.apiOrigin) && this.identity() == identity
 
     var email: String by store.string(
         key = "email",
@@ -79,7 +79,12 @@ class V2BoardSession(context: Context) {
     }
 
     private fun accountKey(account: String): String? =
-        authOrigin.takeIf { it.isNotBlank() }?.let { "$it|${account.trim().lowercase(java.util.Locale.ROOT)}" }
+        credentials.let { value ->
+            if (!value.valid) null else {
+                val scope = if (value.origin == value.apiOrigin) value.origin else "${value.origin}|${value.apiOrigin}"
+                "$scope|${account.trim().lowercase(java.util.Locale.ROOT)}"
+            }
+        }
 
     val isLoggedIn: Boolean get() = credentials.let { it.valid && configured(it.origin) }
 
@@ -108,10 +113,10 @@ class V2BoardSession(context: Context) {
     }
 
     @Synchronized
-    fun save(authData: String, userToken: String, email: String = "", origin: String = "") {
-        val candidate = SessionCredentials(authData, userToken, PanelOrigin.configuredBase(origin).orEmpty())
+    fun save(authData: String, userToken: String, email: String, origin: String, apiOrigin: String) {
+        val candidate = SessionCredentials(authData, userToken, origin, apiOrigin)
         if (!candidate.valid || !configured(candidate.origin)) return
-        if (this.authData != authData || authOrigin != candidate.origin) resetAccount()
+        if (credentials != candidate) resetAccount()
         credentials = candidate
         credentialStore.save(candidate)
         if (email.isNotBlank()) selectAccount(email)

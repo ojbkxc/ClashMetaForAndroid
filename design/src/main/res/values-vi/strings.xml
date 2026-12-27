@@ -264,5 +264,5 @@
     <string name="custom_subscription_interval_12h">12 giờ</string>
     <string name="custom_subscription_interval_24h">24 giờ</string>
     <string name="custom_subscription_duplicate_switched">URL đã tồn tại, đã chuyển sang: %s</string>
-    <string name="home_first_launch_guide">Chạm vào biểu tượng góc trên trái để đăng nhập và tự động đồng bộ.</string>
+    <string name="home_first_launch_guide">Đăng nhập hoặc nhập gói đăng ký.</string>
 </resources>

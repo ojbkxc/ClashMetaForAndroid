@@ -280,5 +280,5 @@
     <string name="custom_subscription_interval_12h">12時間</string>
     <string name="custom_subscription_interval_24h">24時間</string>
     <string name="custom_subscription_duplicate_switched">同じURLが既に存在するため切り替えました：%s</string>
-    <string name="home_first_launch_guide">左上のアイコンをタップしてログインし、サブスクリプションを自動同期できます。</string>
+    <string name="home_first_launch_guide">ログインまたはサブスクリプションをインポート。</string>
 </resources>

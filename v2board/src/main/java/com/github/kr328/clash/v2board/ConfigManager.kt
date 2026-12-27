@@ -13,11 +13,12 @@ object ConfigManager {
     private const val DEFAULT_SYNC_INTERVAL = "1440"
     private const val DEFAULT_APP_NAME = "蓝星网络"
 
-    fun init(context: Context, server: String, domains: String, interval: Long, appName: String) {
+    fun init(context: Context, server: String, domains: String, interval: Long, appName: String, apiBindings: String = PanelEndpoints.DEFAULT_BINDINGS) {
         properties = Properties().apply {
             if (server.isNotBlank()) setProperty("v2board.server.url", server)
             if (domains.isNotBlank()) setProperty("v2board.server.domains", domains)
             setProperty("v2board.sync.interval", interval.toString())
+            setProperty("v2board.server.api_map", apiBindings)
             if (appName.isNotBlank()) setProperty("v2board.app.name", appName)
         }
 
@@ -49,6 +50,7 @@ object ConfigManager {
                                         }.joinToString(",")
                                         properties.setProperty("v2board.server.domains", value)
                                     }
+                                    "V2BOARD_API_MAP" -> properties.setProperty("v2board.server.api_map", value)
                                     "V2BOARD_SYNC_INTERVAL" -> properties.setProperty("v2board.sync.interval", value)
                                     "V2BOARD_APP_NAME" -> properties.setProperty("v2board.app.name", value)
                                 }
@@ -61,6 +63,7 @@ object ConfigManager {
             // .env file not found or error reading, ignore
         }
         
+        PanelEndpoints.configure(properties.getProperty("v2board.server.api_map", PanelEndpoints.DEFAULT_BINDINGS))
         initialized = true
     }
 

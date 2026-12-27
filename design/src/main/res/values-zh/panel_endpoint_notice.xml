@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panel_api_origin_mismatch">账户接口地址已变更，请更新客户端配置。</string>
+    <string name="panel_server_unreachable">账户服务暂不可用，请检查网络或配置。</string>
+</resources>

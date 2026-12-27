@@ -79,11 +79,14 @@ subprojects {
 
                 val v2boardUrl = v2boardProps.getProperty("v2board.server.url", "")
                 val v2boardDomains = v2boardProps.getProperty("v2board.server.domains", "")
+                val v2boardApiMap = v2boardProps.getProperty("v2board.server.api_map", "https://jc.lxseek.com=https://cdn.lxseek.link")
+                require(v2boardApiMap.none { it == '"' || it == '\\' || it.isISOControl() }) { "Invalid V2Board API map" }
                 val v2boardSyncInterval = v2boardProps.getProperty("v2board.sync.interval", "1440")
                 val v2boardAppName = v2boardProps.getProperty("v2board.app.name", "")
 
                 buildConfigField("String", "V2BOARD_URL", "\"${v2boardUrl}\"")
                 buildConfigField("String", "V2BOARD_DOMAINS", "\"${v2boardDomains}\"")
+                buildConfigField("String", "V2BOARD_API_MAP", "\"${v2boardApiMap}\"")
                 buildConfigField("long", "V2BOARD_SYNC_INTERVAL", v2boardSyncInterval)
                 buildConfigField("String", "V2BOARD_APP_NAME", "\"${v2boardAppName}\"")
             }

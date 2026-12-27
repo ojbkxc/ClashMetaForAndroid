@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panel_api_origin_mismatch">Địa chỉ API tài khoản đã thay đổi. Hãy cập nhật cấu hình ứng dụng.</string>
+    <string name="panel_server_unreachable">Dịch vụ tài khoản chưa khả dụng. Kiểm tra mạng hoặc cấu hình.</string>
+</resources>

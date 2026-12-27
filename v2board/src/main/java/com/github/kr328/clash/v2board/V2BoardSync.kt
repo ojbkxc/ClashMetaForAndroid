@@ -72,18 +72,27 @@ class V2BoardSync(private val context: Context) {
     /** Anonymous, bounded pre-login probe. Never persist an origin or send auth here. */
     suspend fun findWorkingDomain(excludeUrl: String? = null): String? = coroutineScope {
         val excluded = PanelOrigin.of(excludeUrl)
-        val candidates = configuredOrigins().filter { it != excluded }.take(4)
+        val candidates = configuredOrigins().sortedBy { it == excluded }.take(4)
         candidates.map { origin ->
             async(Dispatchers.IO) {
                 try {
                     currentCoroutineContext().ensureActive()
-                    val request = Request.Builder().url("$origin/api/v1/guest/comm/config")
+                    val api = PanelEndpoints.apiFor(origin) ?: return@async null
+                    val request = Request.Builder().url("$api/api/v1/guest/comm/config")
                         .header("Accept", "application/json").build()
                     val valid = healthClient.newCall(request).execute().use { response ->
                         response.isSuccessful && readDataObject(response) != null
                     }
                     currentCoroutineContext().ensureActive()
-                    origin.takeIf { valid }
+                    // A split-origin health check must also confirm that the login frontend is reachable.
+                    val pageAvailable = if (valid && api != origin) {
+                        val page = Request.Builder().url("$origin/").header("Accept", "text/html").build()
+                        healthClient.newCall(page).execute().use {
+                            it.isSuccessful && it.header("Content-Type").orEmpty().lowercase(java.util.Locale.ROOT).contains("text/html")
+                        }
+                    } else valid
+                    currentCoroutineContext().ensureActive()
+                    origin.takeIf { valid && pageAvailable }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) { null }
@@ -136,11 +145,11 @@ class V2BoardSync(private val context: Context) {
     }
 
     /** A stored value from the page is only a candidate until the issuing panel accepts it. */
-    suspend fun verifyLogin(origin: String, candidate: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun verifyLogin(origin: String, apiOrigin: String, candidate: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            check(origin in configuredOrigins() && candidate.isNotBlank()) { "subscription:http:401" }
+            check(origin in configuredOrigins() && PanelEndpoints.isBound(origin, apiOrigin) && candidate.isNotBlank()) { "subscription:http:401" }
             val clean = candidate.trim().removeSurrounding("\"").removeSurrounding("'")
-            val (code, response) = executeAuthedGet(origin, "/api/v1/user/info", clean)
+            val (code, response) = executeAuthedGet(apiOrigin, "/api/v1/user/info", clean)
             currentCoroutineContext().ensureActive()
             when {
                 code !in 200..299 -> Result.failure(IllegalStateException("subscription:http:$code"))
@@ -155,12 +164,12 @@ class V2BoardSync(private val context: Context) {
         }
     }
 
-    // An authenticated request belongs to its login origin, even when another configured
-    // panel is healthy. Do not follow a redirect or transparently copy the Authorization header.
+    // Authenticated requests go only to the persisted API paired with the login frontend.
+    // Do not follow a redirect or transparently copy the Authorization header to a fallback.
     private fun sessionGet(path: String, identity: SessionIdentity, cleanAuth: String): Pair<String, Pair<Int, JSONObject?>> {
         val origin = identity.origin
         check(origin in configuredOrigins() && session.isCurrent(identity)) { "subscription:http:401" }
-        return origin to executeAuthedGet(origin, path, cleanAuth)
+        return identity.apiOrigin to executeAuthedGet(identity.apiOrigin, path, cleanAuth)
     }
 
     suspend fun fetchSubscribeUrl(identity: SessionIdentity = session.identity()): Result<String> {
@@ -173,7 +182,7 @@ class V2BoardSync(private val context: Context) {
                 }
 
                 val cleanAuth = auth.trim().removeSurrounding("\"").removeSurrounding("'")
-                val initialUrl = getActiveUrl()
+                val initialUrl = identity.apiOrigin.takeIf { session.isCurrent(identity) }.orEmpty()
                 if (initialUrl.isNotBlank()) {
                     SyncLog.add("后端地址: ${SyncLog.maskUrl(initialUrl)}")
                     SyncLog.add("请求订阅信息: ${SyncLog.maskUrl(initialUrl)}/api/v1/user/getSubscribe")

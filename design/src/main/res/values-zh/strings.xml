@@ -322,7 +322,7 @@
     <string name="home_login_account">登录账户</string>
     <string name="home_onboarding_title">登录后开始</string>
     <string name="home_onboarding_subtitle">自动获取线路，无需设置。首次连接时请允许 VPN 请求。</string>
-    <string name="home_onboarding_cta">去登录</string>
+    <string name="home_onboarding_cta">登录</string>
     <string name="home_tap_to_connect">准备就绪</string>
     <string name="home_connect_cta">连接</string>
     <string name="home_disconnect_cta">断开</string>
@@ -335,7 +335,7 @@
     <string name="home_no_subscription">暂无可用订阅</string>
     <string name="home_no_subscription_hint">有订阅链接可直接导入，已有订阅可点此卡片选择。</string>
     <string name="home_sync_now">同步订阅</string>
-    <string name="home_days_left">还剩 %d 天</string>
+    <string name="home_days_left">剩余 %d 天</string>
     <string name="home_expired">已过期</string>
     <string name="profile_expire_format">到期 %s</string>
     <string name="proxy_search_hint">搜索地区、线路或协议…</string>
@@ -403,13 +403,13 @@
     <string name="custom_subscription_interval_12h">12小时</string>
     <string name="custom_subscription_interval_24h">24小时</string>
     <string name="custom_subscription_duplicate_switched">已存在相同链接，已切换至：%s</string>
-    <string name="home_first_launch_guide">点击左上角头像登录账户，自动同步订阅与节点。</string>
+    <string name="home_first_launch_guide">登录账号或导入订阅。</string>
     <string name="home_routes_title">获取线路</string>
-    <string name="home_routes_hint">先同步账号里的线路，再点连接。</string>
+    <string name="home_routes_hint">同步订阅以获取线路。</string>
     <string name="home_routes_cta">同步</string>
-    <string name="home_syncing_routes">正在同步线路…</string>
-    <string name="home_vpn_retry">尚未连接。请再次点“连接”，在系统 VPN 提示中选择允许。</string>
-    <string name="home_required_update">请更新后继续使用。更新会保留你的设置。下载完成后，请在系统提示中确认安装。</string>
+    <string name="home_syncing_routes">同步线路中…</string>
+    <string name="home_vpn_retry">请重试，并允许 VPN 请求。</string>
+    <string name="home_required_update">更新后继续。设置保留，请确认安装。</string>
     <string name="home_exit_update">退出</string>
     <string name="show_advanced">展开高级设置  ＋</string>
     <string name="hide_advanced">收起高级设置  −</string>

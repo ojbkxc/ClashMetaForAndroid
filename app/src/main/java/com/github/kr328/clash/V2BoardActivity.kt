@@ -12,12 +12,14 @@ import androidx.webkit.WebViewFeature
 import com.github.kr328.clash.design.V2BoardDesign
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.service.SubscriptionFailure
+import com.github.kr328.clash.v2board.PanelEndpoints
 import com.github.kr328.clash.v2board.PanelOrigin
 import com.github.kr328.clash.v2board.V2BoardSync
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import com.github.kr328.clash.design.R as DesignR
 
 class V2BoardActivity : BaseActivity<V2BoardDesign>() {
@@ -31,8 +33,8 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
 
     override suspend fun main() {
         val origins = sync.configuredOrigins()
-        // Only new/fresh login may select another origin, before any credentials exist
-        // in its WebView. A saved session still uses its verified issuing origin.
+        // Only new/fresh login may select another frontend, before any credentials exist
+        // in its private pair-bound WebView. Saved sessions use the verified frontend/API pair.
         val requestedUrl = intent.getStringExtra(EXTRA_URL)
         val probe = if (isLoginMode && requestedUrl == null && origins.isNotEmpty()) {
             val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
@@ -46,7 +48,8 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             probe ?: PanelOrigin.of(requestedUrl)?.takeIf { it in origins } ?: origins.firstOrNull().orEmpty()
         } else sync.getActiveUrl()
         if (isFinishing || isDestroyed) return
-        val browser = PanelBrowserSession(this, origin)
+        val apiOrigin = PanelEndpoints.apiFor(origin).orEmpty()
+        val browser = PanelBrowserSession(this, origin, apiOrigin)
         panelBrowser = browser
         var isolated = false
         WebView.setWebContentsDebuggingEnabled(false)
@@ -56,6 +59,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         var currentPage: String? = null
         var lastPage = target
         var navigationFailed = false
+        val apiMismatchNotified = AtomicBoolean(false)
         suspend fun signOut() {
             if (!browser.signOut(design.webView, isolated)) {
                 if (isolated && !browser.isCurrent()) { finish(); return }
@@ -67,7 +71,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             finish()
         }
         design.setSignOutVisible(sync.session.isLoggedIn)
-        val allowedPage: (String?) -> Boolean = { PanelOrigin.of(it) == origin && origin in origins }
+        val allowedPage: (String?) -> Boolean = { origin in origins && PanelEndpoints.allowsPage(origin, it) }
 
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -75,7 +79,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             }
         })
         val bridgeAvailable = isolated && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
-        if (origin in origins && bridgeAvailable) {
+        if (origin in origins && PanelEndpoints.isBound(origin, apiOrigin) && bridgeAvailable) {
             WebViewCompat.addWebMessageListener(design.webView, "ClashPanelSession", setOf(origin)) {
                 view, message, sourceOrigin, mainFrame, _ ->
                 // The WebView supplies both frame identity and origin. JS cannot assert either.
@@ -87,7 +91,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 loginPending = true
                 val before = sync.session.identity()
                 launch {
-                    val checked = sync.verifyLogin(origin, auth)
+                    val checked = sync.verifyLogin(origin, apiOrigin, auth)
                     loginPending = false
                     if (destroyed || !browser.isCurrent() || !allowedPage(currentPage) ||
                         !allowedPage(view.url) || sync.session.identity() != before) return@launch
@@ -95,9 +99,9 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         design.showToast(SubscriptionFailure.from(checked.exceptionOrNull()).messageId, ToastDuration.Long)
                         return@launch
                     }
-                    sync.session.save(auth, "", "", origin)
+                    sync.session.save(auth, "", "", origin, apiOrigin)
                     val identity = sync.session.identity()
-                    if (identity.auth != auth || identity.origin != origin) return@launch
+                    if (identity.auth != auth || identity.origin != origin || identity.apiOrigin != apiOrigin) return@launch
                     loginDetected = true
                     setResult(Activity.RESULT_OK)
                     design.setSignOutVisible(true)
@@ -123,11 +127,24 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = !allowedPage(url)
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
                 if (request?.isForMainFrame != false) !allowedPage(request?.url?.toString())
-                else PanelOrigin.of(request.url.toString()) !in origins
+                else !allowedPage(request.url.toString())
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                val url = request?.url ?: return null
+                request ?: return null
+                val url = request.url
                 if (url.scheme == "data" || url.scheme == "blob" || url.toString() == "about:blank") return null
-                return if (PanelOrigin.of(url.toString()) in origins) null
+                val allowed = if (request.isForMainFrame) allowedPage(url.toString())
+                    else origin in origins && PanelEndpoints.allowsResource(origin, url.toString())
+                if (!allowed && !request.isForMainFrame && url.path.orEmpty().startsWith("/api/v1/") &&
+                    apiMismatchNotified.compareAndSet(false, true)) {
+                    // Report an unconfigured API, but never trust a page-provided host or expose a token.
+                    view?.post {
+                        if (!destroyed && !isFinishing && browser.isCurrent()) {
+                            android.widget.Toast.makeText(this@V2BoardActivity, DesignR.string.panel_api_origin_mismatch,
+                                android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                return if (allowed) null
                     else WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(),
                         ByteArrayInputStream(byteArrayOf()))
             }
@@ -181,12 +198,12 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 }
             }
         }
-        if (!allowedPage(target)) design.showNoServerUrl() else if (!isolated || (isLoginMode && !bridgeAvailable)) {
+        if (!allowedPage(target) || !PanelEndpoints.isBound(origin, apiOrigin)) design.showNoServerUrl() else if (!isolated || (isLoginMode && !bridgeAvailable)) {
             design.showWebViewUpdateRequired()
         } else {
             design.loadUrl(target)
             if (isLoginMode && requestedUrl == null && probe == null) {
-                design.showToast(com.github.kr328.clash.service.R.string.subscription_issue_panel_response, ToastDuration.Long)
+                design.showToast(DesignR.string.panel_server_unreachable, ToastDuration.Long)
             }
         }
         while (isActive) {

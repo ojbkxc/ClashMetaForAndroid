@@ -422,7 +422,7 @@
     <string name="home_tap_to_disconnect">Tap to disconnect</string>
     <string name="home_select_node">Select Node</string>
     <string name="home_select_node_hint">%1$s · Tap to switch region or node</string>
-    <string name="home_subscription_title">Subscription &amp; Data</string>
+    <string name="home_subscription_title">Subscription &amp; data</string>
     <string name="home_no_subscription">No subscription yet</string>
     <string name="home_no_subscription_hint">Import a link below, or tap this card to choose an existing subscription.</string>
     <string name="home_sync_now">Sync subscription</string>
@@ -494,13 +494,13 @@
     <string name="custom_subscription_interval_12h">12h</string>
     <string name="custom_subscription_interval_24h">24h</string>
     <string name="custom_subscription_duplicate_switched">Already exists, switched to: %s</string>
-    <string name="home_first_launch_guide">Tap the top-left avatar to sign in and auto-sync your subscription.</string>
-    <string name="home_routes_title">Get your routes</string>
-    <string name="home_routes_hint">Sync your account, then tap Connect.</string>
+    <string name="home_first_launch_guide">Sign in or import a subscription.</string>
+    <string name="home_routes_title">Get routes</string>
+    <string name="home_routes_hint">Sync your subscription to get routes.</string>
     <string name="home_routes_cta">Sync</string>
     <string name="home_syncing_routes">Syncing routes…</string>
-    <string name="home_vpn_retry">VPN permission was declined. Tap Connect again and allow the VPN request.</string>
-    <string name="home_required_update">Update to continue. Your settings will be kept. Confirm the installation when Android asks.</string>
+    <string name="home_vpn_retry">Try again and allow the VPN request.</string>
+    <string name="home_required_update">Update to continue. Your settings stay. Confirm installation.</string>
     <string name="home_exit_update">Exit</string>
     <string name="show_advanced">Show advanced settings  ＋</string>
     <string name="hide_advanced">Hide advanced settings  −</string>

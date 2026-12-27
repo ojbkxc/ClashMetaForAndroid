@@ -146,13 +146,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             ?: profile?.name?.takeIf(String::isNotBlank)
         val subtitle = when (state) {
             HomeConnectionState.SignIn -> context.getString(R.string.home_first_subscription_hint)
-            HomeConnectionState.GetRoutes, HomeConnectionState.Syncing -> context.getString(R.string.home_routes_hint)
-            HomeConnectionState.Ready -> listOfNotNull(
-                profileLabel,
-                profile?.expiry?.takeIf(String::isNotBlank),
-            ).joinToString(" · ")
-            HomeConnectionState.Connected -> profileLabel.orEmpty()
-            else -> profileLabel.orEmpty()
+            HomeConnectionState.GetRoutes -> context.getString(R.string.home_routes_hint)
+            HomeConnectionState.Ready, HomeConnectionState.Connected -> profileLabel.orEmpty()
+            else -> ""
         }
 
         val cta = when (state) {
@@ -170,7 +166,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             HomeConnectionState.Connected, HomeConnectionState.Disconnecting -> R.drawable.ic_home_power
         }
 
-        val expiry = profile?.expiry?.takeIf { running && it.isNotBlank() }
+        // Routine expiry details are already in the subscription row. Keep
+        // actual warning/error dates prominent, without repeating the normal date.
+        val expiry = profile?.expiry?.takeIf {
+            profile?.expiryColor != null && it.isNotBlank() &&
+                (state == HomeConnectionState.Ready || state == HomeConnectionState.Connected)
+        }
 
         with(binding) {
             statusIcon.setImageResource(icon)
@@ -180,10 +181,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             statusTitle.setText(title)
             statusSubtitle.text = subtitle
             statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
-            statusSubtitle.setTextColor(
-                if (state == HomeConnectionState.Ready) profile?.expiryColor ?: colorTextSecondary
-                else colorTextSecondary
-            )
+            statusSubtitle.setTextColor(colorTextSecondary)
             statusActionPill.visibility = if (cta == null) View.GONE else View.VISIBLE
             if (cta != null) statusActionPill.setText(cta)
             statusExpiry.text = expiry.orEmpty()
