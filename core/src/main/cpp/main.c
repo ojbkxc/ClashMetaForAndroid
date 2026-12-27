@@ -218,9 +218,10 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryProxyGroupSelections(J
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_github_kr328_clash_core_bridge_Bridge_nativeQuerySelectedGlobalProxy(JNIEnv *env, jobject thiz) {
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeQuerySelectedHomeProxy(JNIEnv *env, jobject thiz, jstring group) {
     TRACE_METHOD();
-    scoped_string response = querySelectedGlobalProxy();
+    scoped_string _group = get_string(group);
+    scoped_string response = querySelectedHomeProxy(_group);
     return response == NULL ? NULL : new_string(response);
 }
 

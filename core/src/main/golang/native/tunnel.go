@@ -77,9 +77,9 @@ func queryProxyGroupSelections(parent, namesJSON C.c_string) *C.char {
 	return marshalJson(tunnel.QueryProxyGroupSelections(C.GoString(parent), names))
 }
 
-//export querySelectedGlobalProxy
-func querySelectedGlobalProxy() *C.char {
-	response := tunnel.QuerySelectedGlobalProxy()
+//export querySelectedHomeProxy
+func querySelectedHomeProxy(group C.c_string) *C.char {
+	response := tunnel.QuerySelectedHomeProxy(C.GoString(group))
 	if response == nil {
 		return nil
 	}

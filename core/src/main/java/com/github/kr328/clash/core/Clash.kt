@@ -158,8 +158,8 @@ object Clash {
         }
     }
 
-    fun querySelectedGlobalProxy(): Proxy? =
-        Bridge.nativeQuerySelectedGlobalProxy()
+    fun querySelectedHomeProxy(group: String): Proxy? =
+        Bridge.nativeQuerySelectedHomeProxy(group)
             ?.let { Json.Default.decodeFromString(Proxy.serializer(), it) }
 
     fun healthCheck(name: String): CompletableDeferred<Unit> {

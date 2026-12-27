@@ -69,8 +69,19 @@ func QueryProxyGroupNames(excludeNotSelectable bool) []string {
 		return []string{}
 	}
 
-	global := tunnel.Proxies()["GLOBAL"].Adapter().(outboundgroup.ProxyGroup)
-	proxies := global.Providers()[0].Proxies()
+	globalProxy := tunnel.Proxies()["GLOBAL"]
+	if globalProxy == nil {
+		return []string{}
+	}
+	global, ok := globalProxy.Adapter().(outboundgroup.ProxyGroup)
+	if !ok {
+		return []string{}
+	}
+	providers := global.Providers()
+	if len(providers) == 0 || providers[0] == nil {
+		return []string{}
+	}
+	proxies := providers[0].Proxies()
 	result := make([]string, 0, len(proxies)+1)
 
 	if mode == tunnel.Global {
@@ -222,38 +233,96 @@ func confirmedGroupSelection(group outboundgroup.ProxyGroup) string {
 	return now
 }
 
-// QuerySelectedGlobalProxy returns only the exact current remote leaf for the
-// homepage. Unlike QueryProxyGroup it does not format every GLOBAL member or
-// marshal the group's health history. Unknown, ambiguous or switched routes
-// have no authoritative homepage node.
-func QuerySelectedGlobalProxy() *Proxy {
-	if tunnel.Mode() != tunnel.Global {
+// QuerySelectedHomeProxy reads one exact selected leaf, never a universal route
+// in rule mode. The caller passes the same visible group as the proxy screen.
+func QuerySelectedHomeProxy(groupName string) *Proxy {
+	mode := tunnel.Mode()
+	if (mode != tunnel.Rule && mode != tunnel.Global) || (mode == tunnel.Global) != (groupName == "GLOBAL") {
 		return nil
 	}
-	p := tunnel.Proxies()["GLOBAL"]
-	if p == nil {
+	read := tunnel.Proxies
+	root := read()[groupName]
+	if root == nil {
 		return nil
 	}
-	g, ok := p.Adapter().(outboundgroup.ProxyGroup)
-	if !ok {
+	selected, group, valid := selectedHomeLeaf(root, read)
+	if selected == nil || !valid() {
 		return nil
 	}
-	members := g.Proxies()
-	if len(members) == 0 {
-		return nil
-	}
-	name := g.Now()
-	selected := exactSelectedLeaf(members, name)
-	if selected == nil {
-		return nil
-	}
-	// Homepage only consumes direct node RTT, never website health history.
-	rows := convertProxies([]C.Proxy{selected}, nil, "", time.Now(), nodes.scope(g.Providers()))
-	if len(rows) != 1 || tunnel.Mode() != tunnel.Global || tunnel.Proxies()["GLOBAL"] != p ||
-		g.Now() != name || exactSelectedLeaf(g.Proxies(), name) != selected {
+	rows := convertProxies([]C.Proxy{selected}, nil, "", time.Now(), nodes.scope(group.Providers()))
+	if len(rows) != 1 || tunnel.Mode() != mode || read()[groupName] != root || !valid() {
 		return nil
 	}
 	return rows[0]
+}
+
+// A selector, URLTest or fallback has a single current choice. Follow exact
+// group memberships to a leaf; never guess for load balancing, cycles, relay,
+// or concurrent profile replacement. Readback must still match after formatting.
+func selectedHomeLeaf(root C.Proxy, read func() map[string]C.Proxy) (C.Proxy, outboundgroup.ProxyGroup, func() bool) {
+	type edge struct {
+		group outboundgroup.ProxyGroup
+		child C.Proxy
+	}
+	var chain []edge
+	current := root
+	seen := make(map[string]bool)
+	for len(chain) < 32 && current != nil {
+		if seen[current.Name()] || read()[current.Name()] != current {
+			break
+		}
+		seen[current.Name()] = true
+		group, ok := current.Adapter().(outboundgroup.ProxyGroup)
+		if !ok {
+			break
+		}
+		switch group.Type() {
+		case C.Selector, C.URLTest, C.Fallback:
+		default:
+			return nil, nil, func() bool { return false }
+		}
+		next := exactHomeMember(group.Proxies(), group.Now())
+		if next == nil {
+			break
+		}
+		chain = append(chain, edge{group, next})
+		if _, isGroup := next.Adapter().(outboundgroup.ProxyGroup); !isGroup {
+			// Dynamic provider leaf nodes need not appear in the root map.
+			return next, group, func() bool {
+				if read()[root.Name()] != root {
+					return false
+				}
+				for _, e := range chain {
+					if e.group.Now() != e.child.Name() || exactHomeMember(e.group.Proxies(), e.child.Name()) != e.child {
+						return false
+					}
+					if _, isGroup := e.child.Adapter().(outboundgroup.ProxyGroup); isGroup && read()[e.child.Name()] != e.child {
+						return false
+					}
+				}
+				return true
+			}
+		}
+		current = next
+	}
+	return nil, nil, func() bool { return false }
+}
+
+func exactHomeMember(members []C.Proxy, name string) C.Proxy {
+	if name == "" {
+		return nil
+	}
+	var matched C.Proxy
+	for _, p := range members {
+		if p == nil || p.Name() != name {
+			continue
+		}
+		if matched != nil {
+			return nil
+		}
+		matched = p
+	}
+	return matched
 }
 
 func exactSelectedLeaf(members []C.Proxy, name string) C.Proxy {

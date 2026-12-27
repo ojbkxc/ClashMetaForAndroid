@@ -47,7 +47,7 @@ class ClashManager(private val context: Context) : IClashManager,
         LocalPurposeRoutes.patch(context, expectedProfileId, expectedRevision, expectedGeneration, purpose, group)
     }
 
-    override fun querySelectedGlobalProxy(): Proxy? = Clash.querySelectedGlobalProxy()
+    override fun querySelectedHomeProxy(group: String): Proxy? = Clash.querySelectedHomeProxy(group)
     override suspend fun queryNodeShare(group: String, id: String): String = nodeShare.query(group, id)
     override suspend fun exportNodeShare(group: String, id: String, ticket: String): String? =
         nodeShare.export(group, id, ticket)

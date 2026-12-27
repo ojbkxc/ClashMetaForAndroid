@@ -20,6 +20,7 @@ import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.model.HomeAllowanceFormat
 import com.github.kr328.clash.design.model.RouteLatencyLabel
+import com.github.kr328.clash.design.model.RouteScope
 import com.github.kr328.clash.design.model.LocalPurposeRecovery
 import com.github.kr328.clash.util.parseLocalPurposeRoutes
 import kotlinx.coroutines.withTimeoutOrNull
@@ -534,20 +535,25 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     private suspend fun MainDesign.showHomeMode(mode: TunnelState.Mode?) {
         setMode(mode)
-        // Rule/Script can select a different route per destination. There is no universal
-        // current node in those modes. Never substitute the first group or an upstream URL test.
-        if (mode != TunnelState.Mode.Global || !clashRunning) return
+        if (mode == null || (mode != TunnelState.Mode.Global && mode != TunnelState.Mode.Rule) || !clashRunning) return
         val measuredAt = android.os.SystemClock.elapsedRealtime()
-        val node = try {
-            withClash { querySelectedGlobalProxy() }
+        val selection = try {
+            withClash {
+                val group = if (mode == TunnelState.Mode.Global) "GLOBAL" else {
+                    val groups = queryProxyGroupNames(uiStore.proxyExcludeNotSelectable)
+                    groups.getOrNull(RouteScope.Rule.initialPage(groups, uiStore.proxyLastGroup))
+                }
+                group?.let { it to querySelectedHomeProxy(it) }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
         }
         if (!activityStarted || !clashRunning) return
-        if (node == null || node.isGroup || node.name.isBlank()) {
-            clearGlobalNode()
+        val node = selection?.second
+        if (selection == null || node == null || node.isGroup || node.name.isBlank()) {
+            clearHomeNode()
             return
         }
         val delay = node.nodeDelay.takeIf {
@@ -555,7 +561,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                 node.isGroup, it, node.nodeDelayKind, node.nodeTestState, node.type
             ) == RouteLatencyLabel.Numeric
         }
-        setGlobalNode(node.name, delay, measuredAt + node.nodeFreshForMs.coerceIn(0L, 60_000L))
+        setHomeNode(mode, selection.first, node.name, delay, measuredAt + node.nodeFreshForMs.coerceIn(0L, 60_000L))
     }
 
     private suspend fun MainDesign.fetchTraffic() {

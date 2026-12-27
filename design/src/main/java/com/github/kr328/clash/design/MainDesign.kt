@@ -105,7 +105,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private var syncing = false
     private var targetRunning: Boolean? = null
     private var lastTraffic: Long? = null
-    private var globalNode: String? = null
+    private var homeNode: String? = null
     private var nodeDeadline = 0L
     private var effectiveMode: TunnelState.Mode? = null
     private var modePending = false
@@ -162,7 +162,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             updateModeButtons()
             if (!running) {
                 effectiveMode = null
-                resetGlobalNode()
+                resetHomeNode()
                 binding.proxySubtitle.setText(R.string.home_mode_unavailable)
                 modePending = false
                 updateModeButtons()
@@ -310,7 +310,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         withContext(Dispatchers.Main) {
             if (nodeDeadline != 0L && android.os.SystemClock.elapsedRealtime() >= nodeDeadline) {
                 nodeDeadline = 0L
-                binding.homeNodeTitle.text = globalNode ?: context.getString(R.string.home_choose_node)
+                binding.homeNodeTitle.text = homeNode ?: context.getString(R.string.home_choose_node)
             }
             if (value == null) {
                 lastTraffic = null
@@ -355,7 +355,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     suspend fun setMode(mode: TunnelState.Mode?) {
         withContext(Dispatchers.Main) {
             if (effectiveMode == mode) return@withContext
-            resetGlobalNode()
+            resetHomeNode()
             effectiveMode = mode
             updateModeButtons()
             binding.proxySubtitle.setText(when (mode) {
@@ -368,20 +368,33 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
     }
 
-    private fun resetGlobalNode() {
-        globalNode = null
+    private fun resetHomeNode() {
+        homeNode = null
         nodeDeadline = 0L
         val label = context.getString(R.string.home_choose_node)
         if (!android.text.TextUtils.equals(binding.homeNodeTitle.text, label)) binding.homeNodeTitle.text = label
     }
 
-    suspend fun clearGlobalNode() = withContext(Dispatchers.Main) { resetGlobalNode() }
+    suspend fun clearHomeNode() = withContext(Dispatchers.Main) {
+        resetHomeNode()
+        when (effectiveMode) {
+            TunnelState.Mode.Rule -> binding.proxySubtitle.setText(R.string.home_mode_rule_explanation)
+            TunnelState.Mode.Global -> binding.proxySubtitle.setText(R.string.home_mode_global_explanation)
+            else -> Unit
+        }
+    }
 
-    suspend fun setGlobalNode(name: String, ms: Int?, deadline: Long) {
+    suspend fun setHomeNode(mode: TunnelState.Mode, group: String, name: String, ms: Int?, deadline: Long) {
         withContext(Dispatchers.Main) {
-            if (!binding.clashRunning || effectiveMode != TunnelState.Mode.Global) return@withContext
-            val label = context.getString(R.string.route_active_label, name)
-            globalNode = label
+            if (!binding.clashRunning || effectiveMode != mode) return@withContext
+            val label = name
+            if (mode == TunnelState.Mode.Rule) {
+                val subtitle = context.getString(R.string.home_mode_rule_explanation) + " · " + group
+                if (!android.text.TextUtils.equals(binding.proxySubtitle.text, subtitle)) {
+                    binding.proxySubtitle.text = subtitle
+                }
+            }
+            homeNode = label
             val fresh = ms != null && android.os.SystemClock.elapsedRealtime() < deadline
             nodeDeadline = if (fresh) deadline else 0L
             val title = if (fresh) "$label · $ms ms" else label

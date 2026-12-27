@@ -327,10 +327,14 @@
                                 android:textSize="16sp"
                                 android:textStyle="bold"
                                 android:id="@+id/home_node_title"
+                                android:maxLines="2"
+                                android:ellipsize="end"
                                 android:text="@string/home_choose_node" />
 
                             <TextView
                                 android:id="@+id/proxy_subtitle"
+                                android:maxLines="2"
+                                android:ellipsize="end"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:textColor="?attr/colorTextSecondary"

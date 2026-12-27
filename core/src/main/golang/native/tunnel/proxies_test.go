@@ -85,10 +85,12 @@ func TestExactSelectedLeafDoesNotGuess(t *testing.T) {
 type readbackGroup struct {
 	outboundgroup.ProxyGroup
 	name    string
+	kind    C.AdapterType
 	now     string
 	members []C.Proxy
 }
 
+func (g *readbackGroup) Type() C.AdapterType { return g.kind }
 func (g *readbackGroup) Name() string       { return g.name }
 func (g *readbackGroup) Now() string        { return g.now }
 func (g *readbackGroup) Proxies() []C.Proxy { return g.members }
@@ -161,5 +163,44 @@ func TestRouteDelayFreshnessIndependentFromNodeRTT(t *testing.T) {
 				t.Fatal("substituted another URL's history", ms, ttl)
 			}
 		})
+	}
+}
+
+
+func TestHomeSelectedLeafFollowsCurrentGroup(t *testing.T) {
+	node := sampleProxy("127.0.0.1:443", C.AnyTLS)
+	auto := &readbackGroupProxy{group: &readbackGroup{name: "auto", kind: C.URLTest, now: node.Name(), members: []C.Proxy{node}}}
+	root := &readbackGroupProxy{group: &readbackGroup{name: "rule", kind: C.Selector, now: "auto", members: []C.Proxy{auto}}}
+	proxies := map[string]C.Proxy{"rule": root, "auto": auto}
+	read := func() map[string]C.Proxy { return proxies }
+	got, group, valid := selectedHomeLeaf(root, read)
+	if got != node || group != auto.group || !valid() {
+		t.Fatal("automatic provider leaf not resolved")
+	}
+	auto.group.now = "missing"
+	if valid() {
+		t.Fatal("stale selection accepted")
+	}
+	auto.group.now = node.Name()
+	auto.group.members = []C.Proxy{node, sampleProxy("127.0.0.1:444", C.Vless)}
+	if leaf, _, _ := selectedHomeLeaf(root, read); leaf != nil {
+		t.Fatal("ambiguous member accepted")
+	}
+	auto.group.members = []C.Proxy{root}
+	auto.group.now = root.Name()
+	if leaf, _, _ := selectedHomeLeaf(root, read); leaf != nil {
+		t.Fatal("cycle accepted")
+	}
+	auto.group.members = []C.Proxy{node}
+	auto.group.now = node.Name()
+	auto.group.kind = C.LoadBalance
+	if leaf, _, _ := selectedHomeLeaf(root, read); leaf != nil {
+		t.Fatal("load balance has no unique selected leaf")
+	}
+	auto.group.kind = C.URLTest
+	_, _, verify := selectedHomeLeaf(root, read)
+	proxies["auto"] = &readbackGroupProxy{group: auto.group}
+	if verify() {
+		t.Fatal("same-name replacement group accepted")
 	}
 }
