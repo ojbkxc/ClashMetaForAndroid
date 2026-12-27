@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	impl "github.com/metacubex/mihomo/adapter/provider"
 	C "github.com/metacubex/mihomo/constant"
@@ -205,5 +206,68 @@ func TestGroupRetestReportsNoWorkAndInvalidation(t *testing.T) {
 		return 13
 	}); err != errNodeUnavailable || len(b.samples) != 0 {
 		t.Fatal("invalidated batch reported success:", err)
+	}
+}
+
+func TestParsedProviderTrojanAndAnyTLSGuardState(t *testing.T) {
+	pd, err := impl.ParseProxyProvider("fixture", map[string]any{
+		"type": "inline", "payload": []map[string]any{
+			{"type": "anytls", "name": "a", "server": "127.0.0.1", "port": 443, "password": "fixture"},
+			{"type": "trojan", "name": "b", "server": "127.0.0.1", "port": 444, "password": "fixture"},
+			{"type": "trojan", "name": "c", "server": "127.0.0.1", "port": 445, "password": "fixture", "dialer-proxy": "another-hop"},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pd.(*impl.InlineProvider).Close()
+	b := &nodeBatch{providers: map[string]P.ProxyProvider{"fixture": pd}, samples: map[C.Proxy]nodeReading{}}
+	sc := b.scope([]P.ProxyProvider{pd})
+	ps := pd.Proxies()
+	for _, p := range ps[:2] {
+		if _, _, state, _ := b.stateWithProtection(p, time.Now(), sc, false); state != "unavailable" {
+			t.Fatalf("unready transport %s: %s", p.Name(), state)
+		}
+		if _, _, state, _ := b.stateWithProtection(p, time.Now(), sc, true); state != "pending" {
+			t.Fatalf("ready transport %s: %s", p.Name(), state)
+		}
+	}
+	if _, _, state, _ := b.stateWithProtection(ps[2], time.Now(), sc, true); state != "unsupported" {
+		t.Fatal("chained Trojan accepted:", state)
+	}
+}
+
+func TestParsedStaticProfileDirectTransportGuardState(t *testing.T) {
+	rows := []map[string]any{
+		{"type": "anytls", "name": "anytls", "server": "127.0.0.1", "port": 443, "password": "fixture"},
+		{"type": "trojan", "name": "trojan", "server": "127.0.0.1", "port": 444, "password": "fixture"},
+		{"type": "vless", "name": "vless", "server": "127.0.0.1", "port": 445, "uuid": "11111111-1111-4111-8111-111111111111", "network": "tcp"},
+		{"type": "hysteria2", "name": "hysteria2", "server": "127.0.0.1", "port": 446, "password": "fixture", "sni": "localhost"},
+	}
+	parsed := make(map[string]C.Proxy)
+	for _, row := range rows {
+		p, err := adapter.ParseProxy(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed[p.Name()] = p
+		t.Cleanup(func() { _ = p.Close() })
+	}
+	ConfigureNodeMeasurements(rows, parsed, nil, nil)
+	defer ConfigureNodeMeasurements(nil, nil, nil, nil)
+	sc := nodes.scope(nil)
+	for _, p := range parsed {
+		if _, _, state, _ := nodes.stateWithProtection(p, time.Now(), sc, false); state != "unavailable" {
+			t.Fatalf("%s unready: %s", p.Name(), state)
+		}
+		if _, _, state, _ := nodes.stateWithProtection(p, time.Now(), sc, true); state != "pending" {
+			t.Fatalf("%s ready: %s", p.Name(), state)
+		}
+	}
+	InvalidateNodeDelays()
+	for _, p := range parsed {
+		if _, _, state, _ := nodes.stateWithProtection(p, time.Now(), sc, true); state != "unavailable" {
+			t.Fatalf("%s stale generation: %s", p.Name(), state)
+		}
 	}
 }

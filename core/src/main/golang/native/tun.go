@@ -13,8 +13,11 @@ import (
 
 	"golang.org/x/sync/semaphore"
 
+	"github.com/metacubex/mihomo/log"
+
 	"cfa/native/app"
 	"cfa/native/tun"
+	"cfa/native/tunnel"
 )
 
 var rTunLock sync.Mutex
@@ -61,6 +64,8 @@ func (t *remoteTun) close() {
 	}
 
 	app.ApplyTunContext(nil, nil)
+	tunnel.InvalidateNodeDelays()
+	log.Infoln("[APP] Direct node measurement protection unavailable (TUN stopped)")
 
 	C.release_object(t.callback)
 }
@@ -84,6 +89,7 @@ func startTun(fd C.int, stack, gateway, portal, dns C.c_string, callback unsafe.
 	remote := &remoteTun{callback: callback, closed: false, limit: semaphore.NewWeighted(4)}
 
 	app.ApplyTunContext(remote.markSocket, remote.querySocketUid)
+	tunnel.InvalidateNodeDelays()
 
 	closer, err := tun.Start(f, s, g, p, d)
 	if err != nil {
@@ -95,6 +101,7 @@ func startTun(fd C.int, stack, gateway, portal, dns C.c_string, callback unsafe.
 	remote.closer = closer
 
 	rTun = remote
+	log.Infoln("[APP] Direct node measurement protection ready (TUN started)")
 
 	return 0
 }

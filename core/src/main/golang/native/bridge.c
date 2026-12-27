@@ -1,6 +1,13 @@
 #include "bridge.h"
 #include "trace.h"
 
+int (*bind_node_probe_socket_func)(void *callback, int fd);
+
+int bind_node_probe_socket(void *callback, int fd) {
+    return callback != NULL && bind_node_probe_socket_func != NULL
+        && bind_node_probe_socket_func(callback, fd);
+}
+
 int (*mark_socket_func)(void *tun_interface, int fd);
 
 int (*query_socket_uid_func)(void *tun_interface, int protocol, const char *source, const char *target);

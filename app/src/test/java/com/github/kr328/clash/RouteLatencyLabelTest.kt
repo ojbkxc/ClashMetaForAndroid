@@ -20,4 +20,19 @@ class RouteLatencyLabelTest {
         assertEquals(RouteLatencyLabel.Unsupported, RouteLatencyLabel.from(false, 0xffff, "", "unsupported"))
         assertEquals(RouteLatencyLabel.Unknown, RouteLatencyLabel.from(false, 0xffff, "", "unknown"))
     }
+
+    @Test fun missingOrContradictoryMetadataDoesNotBecomeAValidMeasurement() {
+        assertEquals(RouteLatencyLabel.Unknown, RouteLatencyLabel.from(false, 24, "tcp", ""))
+        assertEquals(RouteLatencyLabel.Unknown, RouteLatencyLabel.from(false, 0xffff, "", ""))
+        assertEquals(RouteLatencyLabel.Unsupported, RouteLatencyLabel.from(false, 24, "tcp", "unsupported"))
+        assertEquals(RouteLatencyLabel.Pending, RouteLatencyLabel.from(false, 24, "tcp", "pending"))
+    }
+
+    @Test fun directActionsAreNotRemoteNodesAndTemporaryUnavailabilityIsNotUnsupported() {
+        for (type in listOf("Direct", "Reject", "RejectDrop", "Compatible", "Pass", "PassRule", "Rematch", "Dns")) {
+            assertEquals(RouteLatencyLabel.Hidden, RouteLatencyLabel.from(false, 0xffff, "", "unsupported", type))
+        }
+        assertEquals(RouteLatencyLabel.Unavailable, RouteLatencyLabel.from(false, 0xffff, "", "unavailable", "AnyTLS"))
+        assertEquals(RouteLatencyLabel.Unsupported, RouteLatencyLabel.from(false, 0xffff, "", "unsupported", "AnyTLS"))
+    }
 }

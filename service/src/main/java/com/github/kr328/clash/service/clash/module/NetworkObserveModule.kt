@@ -8,10 +8,13 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.ParcelFileDescriptor
+import androidx.annotation.RequiresApi
 import androidx.core.content.getSystemService
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.core.bridge.NodeProbeNetwork
 import com.github.kr328.clash.service.util.asSocketAddressText
 import com.github.kr328.clash.service.util.sendBroadcastSelf
 import kotlinx.coroutines.channels.Channel
@@ -20,6 +23,50 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
     private val connectivity = service.getSystemService<ConnectivityManager>()!!
     private val updates = Channel<Unit>(Channel.CONFLATED)
     private val selection = NetworkSelection<Network>()
+    @Volatile private var observing = false
+    @Volatile private var probePath: Pair<Network, Long>? = null
+
+    @RequiresApi(Build.VERSION_CODES.M)
+    private fun canProbe(choice: NetworkSelection.Choice<Network>): Boolean {
+        val network = choice.network ?: return false
+        if (!observing || !selection.isProbePath(choice)) return false
+        val caps = connectivity.getNetworkCapabilities(network) ?: return false
+        // Reject unknown/virtual or restricted paths. Android internet
+        // validation is a selection preference, not proof a socket is direct:
+        // a usable physical link can fail the OS validation endpoint.
+        return !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+            priority(caps)?.let { it < 20 } == true &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.M)
+    private fun publishProbe(choice: NetworkSelection.Choice<Network>) {
+        val network = choice.network
+        val next = if (network != null && runCatching { canProbe(choice) }.getOrDefault(false))
+            network to choice.generation else null
+        if (next == probePath) return
+        probePath = next
+        Clash.setNodeProbeNetwork(this, next?.let {
+            NodeProbeNetwork { fd ->
+                runCatching {
+                    if (probePath !== next || !canProbe(choice)) false
+                    else if (fd == -1) true
+                    else if (fd < 0) false
+                    else {
+                        // fromFd duplicates a borrowed Go descriptor; only the
+                        // duplicate is closed, and both refer to the same socket.
+                        ParcelFileDescriptor.fromFd(fd).use { duplicate ->
+                            network!!.bindSocket(duplicate.fileDescriptor)
+                        }
+                        probePath === next && canProbe(choice)
+                    }
+                }.getOrDefault(false)
+            }
+        })
+    }
+
     private val request = NetworkRequest.Builder().apply {
         addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
         addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -85,10 +132,13 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
             Log.w("Network observation unavailable", e)
             return // leave Android's default network intact
         }
+        Clash.claimNodeProbeNetwork(this)
+        observing = true
         val publication = NetworkPublication<Network>()
         try {
             for (unused in updates) {
                 val next = selection.best()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) publishProbe(next)
                 val change = publication.accept(next)
                 if (change.dnsChanged) Clash.notifyDnsChanged(next.dns)
                 if (change.pathChanged) {
@@ -103,6 +153,9 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
                 }
             }
         } finally {
+            observing = false
+            probePath = null
+            Clash.releaseNodeProbeNetwork(this)
             runCatching { connectivity.unregisterNetworkCallback(callback) }
             updates.close()
             Clash.notifyDnsChanged(emptyList())

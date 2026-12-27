@@ -4,11 +4,16 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.os.Build
+import android.text.Layout
+import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import android.view.View
 import com.github.kr328.clash.common.compat.getDrawableCompat
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.RouteCardLayout
+import com.github.kr328.clash.design.model.RouteLatencyLabel
 import kotlin.math.ceil
 
 class ProxyView(
@@ -35,9 +40,11 @@ class ProxyView(
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
     // Cached font metrics keyed by text size to avoid repeated lookups on every draw
-    private var cachedTitleMetricSize = -1f
-    private var cachedTitleAscent = 0f
-    private var cachedTitleHeight = 0f
+    private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private var titleLayout: StaticLayout? = null
+    private var lastTitle = ""
+    private var lastTitleWidth = -1
+    private var lastTitleSize = -1f
     private var cachedSubMetricSize = -1f
     private var cachedSubAscent = 0f
     private var cachedSubHeight = 0f
@@ -48,13 +55,6 @@ class ProxyView(
     constructor(context: Context) : this(context, ProxyViewConfig(context, 2))
 
     private fun ensureMetrics(cfg: ProxyViewConfig) {
-        if (cachedTitleMetricSize != cfg.textSize) {
-            textPaint.textSize = cfg.textSize
-            val fm = textPaint.fontMetrics
-            cachedTitleAscent = fm.ascent
-            cachedTitleHeight = fm.descent - fm.ascent
-            cachedTitleMetricSize = cfg.textSize
-        }
         if (cachedSubMetricSize != cfg.subtitleTextSize) {
             textPaint.textSize = cfg.subtitleTextSize
             val fm = textPaint.fontMetrics
@@ -85,8 +85,43 @@ class ProxyView(
         return delayWidth + cfg.badgePaddingH * 2
     }
 
-    private fun stackBadge(inner: Float, badge: Float, cfg: ProxyViewConfig) =
-        RouteCardLayout.stackLatency(inner, badge, cfg.textMargin + cfg.checkSize + cfg.checkGap, cfg.textSize)
+    private fun checkSlot(state: ProxyViewState): Float =
+        if (state.selectable) state.config.checkSize + state.config.checkGap else 0f
+
+    private fun titleFor(state: ProxyViewState, inner: Float): StaticLayout {
+        val cfg = state.config
+        val width = (inner - checkSlot(state)).toInt().coerceAtLeast(1)
+        if (titleLayout == null || lastTitle != state.title || lastTitleWidth != width || lastTitleSize != cfg.textSize) {
+            titlePaint.textSize = cfg.textSize
+            titlePaint.isFakeBoldText = true
+            titleLayout = if (Build.VERSION.SDK_INT >= 23) {
+                StaticLayout.Builder.obtain(state.title, 0, state.title.length, titlePaint, width)
+                    .setIncludePad(false).setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END).build()
+            } else {
+                // API 21–22 still get the full card width, with a safe one-line fallback.
+                val title = TextUtils.ellipsize(state.title.replace('\n', ' '), titlePaint, width.toFloat(), TextUtils.TruncateAt.END)
+                @Suppress("DEPRECATION")
+                StaticLayout(title, titlePaint, width, Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false)
+            }
+            lastTitle = state.title
+            lastTitleWidth = width
+            lastTitleSize = cfg.textSize
+        }
+        titlePaint.color = state.controls
+        return checkNotNull(titleLayout)
+    }
+
+    private fun stackBadge(inner: Float, badge: Float, state: ProxyViewState) =
+        state.subtitle.isNotBlank() && RouteCardLayout.stackFooterLatency(inner, badge,
+            state.config.textMargin, state.config.subtitleTextSize)
+
+    private fun footerHeight(state: ProxyViewState, inner: Float): Float {
+        val cfg = state.config
+        val subtitle = if (state.subtitle.isNotBlank()) ceil(cachedSubHeight) else 0f
+        val badge = if (state.delayText.isNotEmpty()) ceil(cachedDelayHeight + cfg.badgePaddingV * 2) else 0f
+        return if (stackBadge(inner, badgeWidth(state), state)) subtitle + badge + cfg.textMargin * .35f
+            else maxOf(subtitle, badge)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val state = state ?: return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -98,19 +133,14 @@ class ProxyView(
             else -> throw IllegalArgumentException("invalid measure spec")
         }
 
-        // Use FontMetrics so CJK glyphs and large system fonts are never clipped vertically
-        val titleHeight = ceil(cachedTitleHeight)
-        val subHeight = ceil(cachedSubHeight)
-
+        // Title always spans the card. Only the protocol/secondary footer shares space with latency.
         val cfg = state.config
-        val inner = width - 2 * (cfg.layoutPadding + cfg.contentPadding)
-        val extra = if (stackBadge(inner, badgeWidth(state), cfg))
-            ceil(cachedDelayHeight + cfg.badgePaddingV * 2 + cfg.textMargin * .5f) else 0f
-        val expectedHeight = (state.config.layoutPadding * 2 +
-            state.config.contentPadding * 2 +
-            titleHeight +
-            subHeight + extra +
-            state.config.textMargin * 0.5f).toInt()
+        val inner = (width - 2 * (cfg.layoutPadding + cfg.contentPadding)).coerceAtLeast(0f)
+        val titleHeight = titleFor(state, inner).height.toFloat()
+        val footerHeight = footerHeight(state, inner)
+        val gap = if (footerHeight > 0f) cfg.textMargin * .5f else 0f
+        val expectedHeight = ceil(2 * (cfg.layoutPadding + cfg.contentPadding) +
+            titleHeight + gap + footerHeight).toInt()
 
         val height = when (MeasureSpec.getMode(heightMeasureSpec)) {
             MeasureSpec.UNSPECIFIED -> expectedHeight
@@ -165,16 +195,17 @@ class ProxyView(
         val row = state ?: return
         row.update(false)
         val proxy = row.proxy
-        val direct = when {
-            proxy.isGroup -> ""
-            proxy.nodeDelay in 1 until 0xffff && proxy.nodeDelayKind == "tcp" ->
-                context.getString(R.string.node_tcp_latency_ms, proxy.nodeDelay)
-            proxy.nodeDelay in 1 until 0xffff && proxy.nodeDelayKind == "quic" ->
-                context.getString(R.string.node_quic_latency_ms, proxy.nodeDelay)
-            proxy.nodeTestState == "failed" -> context.getString(R.string.route_rtt_failed)
-            proxy.nodeTestState == "pending" -> context.getString(R.string.route_rtt_pending)
-            proxy.nodeTestState == "unsupported" -> context.getString(R.string.route_rtt_unsupported)
-            else -> context.getString(R.string.node_latency_unknown)
+        val direct = when (row.latency) {
+            RouteLatencyLabel.Hidden -> ""
+            RouteLatencyLabel.Numeric -> context.getString(
+                if (proxy.nodeDelayKind == "tcp") R.string.node_tcp_latency_ms else R.string.node_quic_latency_ms,
+                proxy.nodeDelay
+            )
+            RouteLatencyLabel.Failed -> context.getString(R.string.route_rtt_failed)
+            RouteLatencyLabel.Pending -> context.getString(R.string.route_rtt_pending)
+            RouteLatencyLabel.Unsupported -> context.getString(R.string.route_rtt_unsupported)
+            RouteLatencyLabel.Unavailable -> context.getString(R.string.route_rtt_unavailable)
+            RouteLatencyLabel.Unknown -> context.getString(R.string.node_latency_unknown)
         }
         val description = listOf(row.title, row.subtitle, direct).filter { it.isNotBlank() }.joinToString(", ")
         if (contentDescription != description) contentDescription = description
@@ -198,8 +229,12 @@ class ProxyView(
 
         val innerWidth = (innerRight - innerLeft).coerceAtLeast(0f)
         val badgeWidth = badgeWidth(state)
-        val stack = stackBadge(innerWidth, badgeWidth, cfg)
-        val stackedHeight = if (stack) cachedDelayHeight + cfg.badgePaddingV * 2 + cfg.textMargin * .5f else 0f
+        val stack = stackBadge(innerWidth, badgeWidth, state)
+        val title = titleFor(state, innerWidth)
+        val footerHeight = footerHeight(state, innerWidth)
+        val gap = if (footerHeight > 0f) cfg.textMargin * .5f else 0f
+        val blockTop = (height - title.height - gap - footerHeight) / 2f
+        val footerTop = blockTop + title.height + gap
 
         // On a narrow card, put the full measurement below the label rather than hiding either.
         var reservedRight = 0f
@@ -208,9 +243,9 @@ class ProxyView(
             textPaint.isFakeBoldText = true
             val badgeW = badgeWidth.coerceAtMost(innerWidth)
             val badgeH = cachedDelayHeight + cfg.badgePaddingV * 2
-            val badgeLeft = if (stack) innerLeft else innerRight - badgeW
+            val badgeLeft = innerRight - badgeW
             val badgeRight = badgeLeft + badgeW
-            val badgeTop = if (stack) height - pad - cPad - badgeH else (height - badgeH) / 2f
+            val badgeTop = if (stack) footerTop + footerHeight - badgeH else footerTop + (footerHeight - badgeH) / 2f
             val badgeBottom = badgeTop + badgeH
 
             if (state.delayBadgeBg != 0) {
@@ -234,39 +269,18 @@ class ProxyView(
             if (!stack) reservedRight = badgeW + cfg.textMargin
         }
 
-        val checkSlot = if (state.isSelected) cfg.checkSize + cfg.checkGap else 0f
-        val maxTextWidth = (innerRight - innerLeft - reservedRight - checkSlot).coerceAtLeast(0f)
-
-        state.ensureEllipsized(
-            maxWidth = maxTextWidth,
-            textPaint = textPaint,
-            titleSize = cfg.textSize,
-            titleBold = state.isSelected,
-            subtitleSize = cfg.subtitleTextSize,
-        )
-
-        val gap = cfg.textMargin * 0.35f
-        val blockTop = (height - stackedHeight - (cachedTitleHeight + gap + cachedSubHeight)) / 2f
-
-        // Title using cached ellipsized text
-        val ellipsizedTitle = state.cachedEllipsizedTitle
-        textPaint.textSize = cfg.textSize
-        textPaint.isFakeBoldText = state.isSelected
-        textPaint.color = state.controls
-        canvas.drawText(
-            ellipsizedTitle,
-            0,
-            ellipsizedTitle.length,
-            innerLeft + checkSlot,
-            blockTop - cachedTitleAscent,
-            textPaint
-        )
-        textPaint.isFakeBoldText = false
+        val checkSlot = checkSlot(state)
+        // StaticLayout wraps long node names (up to two lines) without splitting emoji or
+        // losing their country/identifier merely because a latency status is long.
+        canvas.save()
+        canvas.translate(innerLeft + checkSlot, blockTop)
+        title.draw(canvas)
+        canvas.restore()
 
         // Explicit check rather than asking users to infer selection from a color.
         if (state.isSelected) {
             val size = cfg.checkSize
-            val top = blockTop + (cachedTitleHeight - size) / 2f
+            val top = blockTop + (title.getLineBottom(0) - size) / 2f
             paint.reset()
             paint.isAntiAlias = true
             paint.color = state.controls
@@ -278,17 +292,13 @@ class ProxyView(
                 innerLeft + size * .90f, top + size * .23f, paint)
         }
 
-        // Subtitle using cached ellipsized text
-        val ellipsizedSubtitle = state.cachedEllipsizedSubtitle
+        // Footer alone may be truncated when a long protocol description shares the row with a badge.
+        val subtitleWidth = (innerWidth - reservedRight).coerceAtLeast(0f)
         textPaint.textSize = cfg.subtitleTextSize
         textPaint.color = state.subtitleColor
-        canvas.drawText(
-            ellipsizedSubtitle,
-            0,
-            ellipsizedSubtitle.length,
-            innerLeft + checkSlot,
-            blockTop + cachedTitleHeight + gap - cachedSubAscent,
-            textPaint
-        )
+        textPaint.isFakeBoldText = false
+        val subtitle = state.ellipsizedSubtitle(subtitleWidth, textPaint)
+        val subtitleTop = if (stack) footerTop else footerTop + (footerHeight - cachedSubHeight) / 2f
+        canvas.drawText(subtitle, 0, subtitle.length, innerLeft, subtitleTop - cachedSubAscent, textPaint)
     }
 }

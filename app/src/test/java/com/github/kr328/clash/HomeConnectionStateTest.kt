@@ -62,6 +62,13 @@ class HomeConnectionStateTest {
         }
     }
 
+    @Test fun onlyBoundConfirmedPackageIsDisplayedAndNeverRepeatsEmail() {
+        assertEquals("Annual Premium", HomeAccountPresentation.boundPlanName(true, " Annual Premium ", "u@example.org"))
+        assertEquals(null, HomeAccountPresentation.boundPlanName(false, "Annual Premium", "u@example.org"))
+        assertEquals(null, HomeAccountPresentation.boundPlanName(true, null, "u@example.org"))
+        assertEquals(null, HomeAccountPresentation.boundPlanName(true, "U@EXAMPLE.ORG", "u@example.org"))
+    }
+
     @Test fun secondarySyncIsOnlyAvailableToAnAccountWhenTheHeroDoesNotHandleIt() {
         HomeConnectionState.values().forEach { state ->
             assertEquals(false, state.showSyncShortcut(loggedIn = false))

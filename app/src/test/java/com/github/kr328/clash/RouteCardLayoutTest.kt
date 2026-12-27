@@ -23,4 +23,11 @@ class RouteCardLayoutTest {
         }
         assertEquals(1f, RouteCardLayout.latencyScale(220f, 6f, 160f), .001f)
     }
+
+    @Test fun onlyFooterSharesWidthWithBadge() {
+        assertFalse(RouteCardLayout.stackFooterLatency(148f, 60f, 6f, 12f))
+        assertTrue(RouteCardLayout.stackFooterLatency(88f, 60f, 6f, 12f))
+        assertTrue(RouteCardLayout.stackFooterLatency(148f, 100f, 6f, 18f))
+        assertFalse(RouteCardLayout.stackFooterLatency(20f, 0f, 6f, 18f))
+    }
 }

@@ -14,6 +14,7 @@ import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.model.AppInfo
 import com.github.kr328.clash.design.util.toAppInfo
 import com.github.kr328.clash.service.store.ServiceStore
+import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +42,7 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
                 service.accessControlPackages = merged
                 true
             }
-            if (changed && clashRunning) {
+            if (changed && clashRunning && uiStore.enableVpn && service.accessControlMode != AccessControlMode.AcceptAll) {
                 // Broadcast status is updated on the UI thread. A missing stop acknowledgement
                 // must not trap Back forever or start a second VPN over the first.
                 stopClashService()

@@ -7,12 +7,12 @@
     <string name="settings_simple_expand">高级设置</string>
     <string name="settings_simple_collapse">收起高级设置</string>
     <string name="settings_simple_app_intro">主题默认跟随系统，也可选择喜欢的外观。语言由 Android 设置管理。</string>
-    <string name="settings_simple_network_intro">日常连接建议开启 TUN。除非有明确的网络需求，建议保留现有 DNS、分流和协议栈配置。</string>
+    <string name="settings_simple_network_intro">默认关闭 TUN。开启后可通过 Android VPN 代理符合规则的应用；关闭时，应用需主动使用本机代理，除非已启用 Root 透明代理。</string>
     <string name="settings_simple_language">语言</string>
     <string name="settings_simple_language_app">在 Android 设置中选择本应用的语言。</string>
     <string name="settings_simple_language_device">当前 Android 版本跟随设备语言。打开设备语言设置。</string>
     <string name="settings_simple_language_unavailable">无法打开语言设置。请到 Android 设置中调整语言。</string>
-    <string name="settings_simple_tun_title">TUN 虚拟网卡（推荐）</string>
+    <string name="settings_simple_tun_title">TUN 虚拟网卡</string>
     <string name="settings_simple_tun_stack">TUN 协议栈</string>
     <string name="settings_simple_network_locked">连接正在运行。请返回首页断开连接，再调整锁定的网络设置。</string>
     <string name="settings_simple_tun_gate">这些选项仅在 TUN 开启时生效。</string>

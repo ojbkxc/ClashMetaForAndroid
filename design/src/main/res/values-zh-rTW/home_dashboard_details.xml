@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_proxy_on">代理已開啟</string>
+    <string name="home_proxy_on">本機代理已開啟</string>
     <string name="home_total_sent">累計上傳 %1$s</string>
     <string name="home_total_received">累計下載 %1$s</string>
     <string name="home_allowance_left">剩餘 %1$s / 共 %2$s</string>
@@ -10,5 +10,5 @@
     <string name="home_short_import">匯入連結</string>
     <string name="home_short_sync">同步訂閱</string>
     <string name="home_mode_waiting">正在更新模式…</string>
-    <string name="home_mode_change_failed">未能切換模式，請到節點清單重試。</string>
+    <string name="home_mode_change_failed">切換模式未確認，請重試。</string>
 </resources>

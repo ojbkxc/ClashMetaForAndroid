@@ -225,6 +225,9 @@ func displayDelay(histories map[string]C.ProxyState, url string, now time.Time) 
 
 func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testURL string, now time.Time, scope nodeScope) []*Proxy {
 	result := make([]*Proxy, 0, 128)
+	// One verified physical path read per group, not per node or under the
+	// batch mutex. Sockets and results are checked separately at probe time.
+	ready := nodeProtectionReady()
 
 	for _, p := range proxies {
 		name := p.Name()
@@ -248,9 +251,9 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 
 		_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)
 
-		nodeDelay, kind, state, remaining := nodes.state(p, now, scope)
+		nodeDelay, kind, state, remaining := nodes.stateWithProtection(p, now, scope, ready)
 		id := ""
-		if state != "unsupported" {
+		if state == "pending" || state == "measured" || state == "failed" {
 			id = nodeID(p)
 		}
 		result = append(result, &Proxy{

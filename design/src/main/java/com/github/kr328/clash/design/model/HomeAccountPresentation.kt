@@ -15,6 +15,12 @@ object HomeAccountPresentation {
     fun profileRepeatsAccount(boundToAccount: Boolean, profileName: String?, email: String?): Boolean =
         boundToAccount && email != null && profileName?.trim()?.equals(email, ignoreCase = true) == true
 
+    fun boundPlanName(boundToAccount: Boolean, confirmedPlan: String?, email: String?): String? =
+        confirmedPlan?.trim()?.takeIf {
+            boundToAccount && it.isNotEmpty() && it.none(Char::isISOControl) &&
+                !profileRepeatsAccount(true, it, email)
+        }
+
     // Only exact HTTP authorization errors from the account endpoints. Network/format
     // failures are not proof that credentials have expired.
     fun authorizationRejected(message: String?): Boolean =

@@ -189,7 +189,7 @@
                             android:id="@+id/status_traffic_row"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="16dp"
+                            android:layout_marginTop="10dp"
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
                             android:visibility="@{clashRunning &amp;&amp; hasTrafficReading ? View.VISIBLE : View.GONE}">
@@ -215,14 +215,16 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Flat navigation rows, not separate outlined cards. -->
-                    <View
+                    <!-- A single route card keeps the node and the direct mode controls together. -->
+                    <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:background="?attr/colorCardStroke"
-                        android:importantForAccessibility="no"
-                        android:visibility="@{homeLoaded ? View.VISIBLE : View.GONE}" />
-
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="12dp"
+                        android:orientation="vertical"
+                        android:background="@drawable/bg_home_dashboard_card"
+                        android:paddingStart="14dp" android:paddingEnd="14dp"
+                        android:paddingTop="4dp" android:paddingBottom="4dp"
+                        android:visibility="@{clashRunning ? View.VISIBLE : View.GONE}">
                     <LinearLayout
                         android:id="@+id/card_proxy"
                         android:visibility="@{clashRunning ? View.VISIBLE : View.GONE}"
@@ -234,8 +236,8 @@
                         android:background="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.request(Request.OpenProxy)}"
                         android:gravity="center_vertical"
-                        android:paddingTop="16dp"
-                        android:paddingBottom="16dp"
+                        android:paddingTop="10dp"
+                        android:paddingBottom="10dp"
                         android:orientation="horizontal">
 
                         <ImageView
@@ -305,18 +307,16 @@
                             app:cornerRadius="18dp" />
                     </LinearLayout>
 
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:background="?attr/colorCardStroke"
-                        android:importantForAccessibility="no"
-                        android:visibility="@{clashRunning ? View.VISIBLE : View.GONE}" />
+                    </LinearLayout>
 
                     <!-- Keep the profile summary, allowance and its independent actions together. -->
                     <LinearLayout
                         android:id="@+id/card_profile"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:background="@drawable/bg_home_dashboard_card"
+                        android:paddingStart="14dp" android:paddingEnd="14dp"
+                        android:paddingTop="4dp" android:paddingBottom="4dp"
                         android:orientation="vertical"
                         android:visibility="@{homeLoaded ? View.VISIBLE : View.GONE}">
                         <LinearLayout
@@ -329,8 +329,8 @@
                             android:background="?attr/selectableItemBackground"
                             android:onClick="@{() -> self.request(Request.OpenProfiles)}"
                             android:gravity="center_vertical"
-                            android:paddingTop="16dp"
-                            android:paddingBottom="16dp"
+                            android:paddingTop="12dp"
+                            android:paddingBottom="12dp"
                             android:orientation="horizontal">
 
                             <ImageView
@@ -360,8 +360,9 @@
                                     android:id="@+id/profile_title"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:textColor="?attr/colorTextSecondary"
-                                    android:textSize="14sp"
+                                    android:textColor="?attr/colorOnSurface"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:textSize="15sp"
                                     android:text="@string/home_no_active_subscription"
                                     android:layout_marginTop="4dp" />
 
@@ -387,7 +388,7 @@
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginBottom="14dp"
+                            android:layout_marginBottom="6dp"
                             android:layout_marginStart="38dp"
                             android:orientation="vertical"
                             android:visibility="@{hasFlowInfo ? View.VISIBLE : View.GONE}">

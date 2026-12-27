@@ -25,75 +25,34 @@ class ProxyViewState(
     var controls: Int = config.unselectedControl
     var subtitleColor: Int = config.unselectedSubtitleControl
 
-    var cachedEllipsizedTitle: CharSequence = ""
-        private set
-    var cachedEllipsizedSubtitle: CharSequence = ""
-        private set
+    private var cachedEllipsizedSubtitle: CharSequence = ""
 
     val isSelected: Boolean
         get() = proxy.name == parent.now
 
     private var delay: Int = Int.MIN_VALUE
-    private val latency = RouteLatencyLabel.from(proxy.isGroup, proxy.nodeDelay, proxy.nodeDelayKind, proxy.nodeTestState)
+    val latency = RouteLatencyLabel.from(proxy.isGroup, proxy.nodeDelay, proxy.nodeDelayKind, proxy.nodeTestState, proxy.type)
     private var selected: Boolean = false
     private var parentNow: String = ""
     private var linkNow: String? = null
 
-    private var cachedTitleSrc: String? = null
     private var cachedSubtitleSrc: String? = null
     private var cachedMaxWidth: Float = -1f
-    private var cachedTitleSize: Float = -1f
     private var cachedSubtitleSize: Float = -1f
-    private var cachedTitleBold: Boolean = false
 
     private var lastFrameTime = android.os.SystemClock.uptimeMillis()
     private var animStartBg = config.unselectedBackground
     private var animTargetBg = config.unselectedBackground
     private var animElapsedMs = ANIM_DURATION_MS
 
-    fun ensureEllipsized(
-        maxWidth: Float,
-        textPaint: TextPaint,
-        titleSize: Float,
-        titleBold: Boolean,
-        subtitleSize: Float,
-    ) {
-        if (cachedMaxWidth != maxWidth ||
-            cachedTitleSrc !== title ||
-            cachedTitleSize != titleSize ||
-            cachedTitleBold != titleBold
-        ) {
-            textPaint.textSize = titleSize
-            textPaint.isFakeBoldText = titleBold
-            cachedEllipsizedTitle = TextUtils.ellipsize(
-                title,
-                textPaint,
-                maxWidth,
-                TextUtils.TruncateAt.END
-            )
-            textPaint.isFakeBoldText = false
-            cachedTitleSrc = title
-            cachedTitleSize = titleSize
-            cachedTitleBold = titleBold
-        }
-
-        if (cachedMaxWidth != maxWidth ||
-            cachedSubtitleSrc !== subtitle ||
-            cachedSubtitleSize != subtitleSize
-        ) {
-            textPaint.textSize = subtitleSize
-            textPaint.isFakeBoldText = false
-            cachedEllipsizedSubtitle = TextUtils.ellipsize(
-                subtitle,
-                textPaint,
-                maxWidth,
-                TextUtils.TruncateAt.END
-            )
+    fun ellipsizedSubtitle(maxWidth: Float, textPaint: TextPaint): CharSequence {
+        if (cachedMaxWidth != maxWidth || cachedSubtitleSrc != subtitle || cachedSubtitleSize != textPaint.textSize) {
+            cachedEllipsizedSubtitle = TextUtils.ellipsize(subtitle, textPaint, maxWidth, TextUtils.TruncateAt.END)
             cachedSubtitleSrc = subtitle
-            cachedSubtitleSize = subtitleSize
+            cachedSubtitleSize = textPaint.textSize
+            cachedMaxWidth = maxWidth
         }
-
-        cachedMaxWidth = maxWidth
+        return cachedEllipsizedSubtitle
     }
 
     fun update(snap: Boolean): Boolean {
@@ -128,8 +87,9 @@ class ProxyViewState(
                 RouteLatencyLabel.Hidden -> ""
                 RouteLatencyLabel.Numeric -> "${proxy.nodeDelay}ms"
                 RouteLatencyLabel.Pending -> config.context.getString(R.string.route_rtt_pending)
-                RouteLatencyLabel.Failed -> config.context.getString(R.string.route_rtt_failed)
-                RouteLatencyLabel.Unsupported -> config.context.getString(R.string.route_rtt_unsupported)
+                RouteLatencyLabel.Failed -> config.context.getString(R.string.route_rtt_failed_short)
+                RouteLatencyLabel.Unsupported -> config.context.getString(R.string.route_rtt_unsupported_short)
+                RouteLatencyLabel.Unavailable -> config.context.getString(R.string.route_rtt_unavailable_short)
                 RouteLatencyLabel.Unknown -> "—"
             }
         }

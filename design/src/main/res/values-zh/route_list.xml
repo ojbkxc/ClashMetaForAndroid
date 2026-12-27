@@ -11,6 +11,6 @@
     <string name="route_test_node_latency">测量本机到节点的延迟</string>
     <string name="route_sort_node_latency">本机到节点的延迟</string>
     <string name="route_latency_help_title">节点旁的 ms 是什么？</string>
-    <string name="route_latency_help_body">点闪电按钮可在协议支持时测量本机到节点入口的往返延迟。数值越小，表示到该入口的往返时间越短，不等于上网速度越快。测的不是订阅服务器或测试网站。部分混淆、端口跳跃或前置中继等线路无法直测；仅代理模式下也无法确认直连路径；没有近期有效结果时不显示数字，不代表节点掉线。</string>
+    <string name="route_latency_help_body">点闪电按钮可在协议支持时测量本机到节点入口的往返延迟。数值越小，表示到该入口的往返时间越短，不等于上网速度越快。测的不是订阅服务器或测试网站。部分混淆、端口跳跃或前置中继等线路无法直测；物理网络路径无法确认时，可重连网络重试，或尝试 TUN 模式；没有近期有效结果时不显示数字，不代表节点掉线。</string>
     <string name="route_direct_mode_empty">直连模式不使用节点。如需选择节点，请在右上角菜单切换到规则或全局模式。</string>
 </resources>

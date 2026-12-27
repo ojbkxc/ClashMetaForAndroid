@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.view.View
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
+import com.github.kr328.clash.design.model.NetworkSettingsAvailability
 import com.github.kr328.clash.design.preference.*
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.design.util.applyFrom
@@ -38,6 +39,22 @@ class NetworkSettingsDesign(
 
         val screen = groupedSettingsPage(context, R.string.settings_simple_network_intro) {
             val vpnDependencies: MutableList<Preference> = mutableListOf()
+            var accessList: ClickablePreference? = null
+            fun applyAvailability() {
+                val availability = NetworkSettingsAvailability(
+                    uiStore.enableVpn, running, srvStore.accessControlMode != AccessControlMode.AcceptAll,
+                )
+                vpnDependencies.forEach { it.enabled = availability.tunOptionsEditable }
+                accessList?.apply {
+                    enabled = availability.appListEditable
+                    summary = context.getText(when {
+                        !availability.tunEnabled -> R.string.settings_simple_tun_gate
+                        !availability.filtersApps -> R.string.nested_apps_all
+                        availability.appListNeedsRestart -> R.string.settings_simple_apps_restart
+                        else -> R.string.access_control_packages_summary
+                    })
+                }
+            }
 
             section(R.string.nested_device_traffic)
             if (running) {
@@ -50,9 +67,7 @@ class NetworkSettingsDesign(
                 summary = R.string.nested_vpn_hint
             ) {
                 listener = OnChangedListener {
-                    vpnDependencies.forEach {
-                        it.enabled = uiStore.enableVpn
-                    }
+                    applyAvailability()
                 }
             }
 
@@ -123,29 +138,23 @@ class NetworkSettingsDesign(
                         R.string.deny_selected_apps
                     ),
                     title = R.string.access_control_mode,
-                    configure = vpnDependencies::add,
+                    configure = {
+                        vpnDependencies.add(this)
+                        listener = OnChangedListener { applyAvailability() }
+                    },
                 )
 
-                clickable(
-                    title = R.string.access_control_packages,
-                    summary = if (running) R.string.settings_simple_apps_restart
-                        else R.string.access_control_packages_summary,
-                ) {
+                accessList = clickable(title = R.string.access_control_packages) {
                     clicked {
-                        requests.trySend(Request.StartAccessControlList)
+                        if (uiStore.enableVpn && srvStore.accessControlMode != AccessControlMode.AcceptAll) {
+                            requests.trySend(Request.StartAccessControlList)
+                        }
                     }
                 }
             }
 
-            if (running) {
-                vpn.enabled = false
-
-                vpnDependencies.forEach {
-                    it.enabled = false
-                }
-            } else {
-                vpn.listener?.onChanged()
-            }
+            vpn.enabled = !running
+            applyAvailability()
         }
 
         binding.content.addView(screen.root)

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_proxy_on">Proxy on</string>
+    <string name="home_proxy_on">Local proxy on</string>
     <string name="home_total_sent">Total sent %1$s</string>
     <string name="home_total_received">Total received %1$s</string>
     <string name="home_allowance_left">%1$s left of %2$s</string>
@@ -10,5 +10,5 @@
     <string name="home_short_import">Import link</string>
     <string name="home_short_sync">Sync</string>
     <string name="home_mode_waiting">Updating mode…</string>
-    <string name="home_mode_change_failed">Could not change mode. Open the node list to retry.</string>
+    <string name="home_mode_change_failed">Mode change not confirmed. Try again.</string>
 </resources>

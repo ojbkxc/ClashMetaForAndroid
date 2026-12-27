@@ -1,22 +1,30 @@
 package com.github.kr328.clash.design
 
-// Only direct observations; neither route URL health nor a proxy group is a measured node.
-data class NodeTestCoverage(val measured: Int, val pending: Int, val failed: Int, val unsupported: Int) {
-    val total: Int get() = measured + pending + failed + unsupported
+import com.github.kr328.clash.design.model.RouteLatencyLabel
+
+// Count exactly the same status as the row badge; groups do not count as nodes.
+data class NodeTestCoverage(val measured: Int, val pending: Int, val failed: Int, val unsupported: Int, val unavailable: Int, val unknown: Int) {
+    val canProbe: Boolean get() = measured + pending + failed > 0
+    val total: Int get() = measured + pending + failed + unsupported + unavailable + unknown
 
     companion object {
-        fun from(states: Sequence<String>): NodeTestCoverage {
+        fun from(states: Sequence<RouteLatencyLabel>): NodeTestCoverage {
             var measured = 0
             var pending = 0
             var failed = 0
             var unsupported = 0
+            var unavailable = 0
+            var unknown = 0
             for (state in states) when (state) {
-                "measured" -> measured++
-                "pending" -> pending++
-                "failed" -> failed++
-                else -> unsupported++
+                RouteLatencyLabel.Numeric -> measured++
+                RouteLatencyLabel.Pending -> pending++
+                RouteLatencyLabel.Failed -> failed++
+                RouteLatencyLabel.Unsupported -> unsupported++
+                RouteLatencyLabel.Unavailable -> unavailable++
+                RouteLatencyLabel.Unknown -> unknown++
+                RouteLatencyLabel.Hidden -> Unit
             }
-            return NodeTestCoverage(measured, pending, failed, unsupported)
+            return NodeTestCoverage(measured, pending, failed, unsupported, unavailable, unknown)
         }
     }
 }

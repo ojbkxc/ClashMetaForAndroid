@@ -116,6 +116,23 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeNotifyInstalledAppChanged(J
     notifyInstalledAppsChanged(_uid_list);
 }
 
+JNIEXPORT void JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeSetNodeProbeNetwork(JNIEnv *env, jobject thiz, jobject callback) {
+    jobject global = (*env)->NewGlobalRef(env, callback);
+    if (global == NULL) {
+        clearNodeProbeNetwork();
+        return;
+    }
+    // The Go-owned callback lifetime releases this global reference, including
+    // when a network change retires it during a running probe.
+    setNodeProbeNetwork(global);
+}
+
+JNIEXPORT void JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeClearNodeProbeNetwork(JNIEnv *env, jobject thiz) {
+    clearNodeProbeNetwork();
+}
+
 JNIEXPORT jint JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeStartTun(JNIEnv *env, jobject thiz,
                                                               jint fd,
@@ -327,6 +344,7 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeSubscribeLogcat(JNIEnv *env
 }
 
 
+static jmethodID m_node_probe_bind_socket;
 static jmethodID m_tun_interface_mark_socket;
 static jmethodID m_tun_interface_query_socket_uid;
 static jmethodID m_completable_complete;
@@ -340,6 +358,18 @@ static jmethodID m_get_message;
 static jclass c_clash_exception;
 static jclass c_content;
 static jobject o_unit;
+
+static int call_node_probe_bind_socket_impl(void *callback, int fd) {
+    ATTACH_JNI();
+
+    jboolean bound = (*env)->CallBooleanMethod(env, (jobject) callback,
+                                               m_node_probe_bind_socket, (jint) fd);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        return 0;
+    }
+    return bound == JNI_TRUE;
+}
 
 static int call_tun_interface_mark_socket_impl(void *tun_interface, int fd) {
     TRACE_METHOD();
@@ -490,6 +520,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
 
     initialize_jni(vm, env);
 
+    jclass c_node_probe = find_class("com/github/kr328/clash/core/bridge/NodeProbeNetwork");
     jclass c_tun_interface = find_class("com/github/kr328/clash/core/bridge/TunInterface");
     jclass c_completable = find_class("kotlinx/coroutines/CompletableDeferred");
     jclass c_fetch_callback = find_class("com/github/kr328/clash/core/bridge/FetchCallback");
@@ -499,6 +530,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
     jclass c_throwable = find_class("java/lang/Throwable");
     jclass c_unit = find_class("kotlin/Unit");
 
+    m_node_probe_bind_socket = find_method(c_node_probe, "bindSocket", "(I)Z");
     m_tun_interface_mark_socket = find_method(c_tun_interface, "markSocket",
                                               "(I)Z");
     m_tun_interface_query_socket_uid = find_method(c_tun_interface, "querySocketUid",
@@ -528,6 +560,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
     c_content = (jclass) new_global(_c_content);
     o_unit = new_global(o_unit);
 
+    bind_node_probe_socket_func = &call_node_probe_bind_socket_impl;
     mark_socket_func = &call_tun_interface_mark_socket_impl;
     query_socket_uid_func = &call_tun_interface_query_socket_uid_impl;
     complete_func = &call_completable_complete_impl;

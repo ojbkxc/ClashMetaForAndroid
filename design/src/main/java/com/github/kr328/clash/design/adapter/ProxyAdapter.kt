@@ -7,6 +7,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.github.kr328.clash.design.component.ProxyView
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.component.ProxyViewState
+import com.github.kr328.clash.design.model.RouteLatencyLabel
 
 class ProxyAdapter(
     private val config: ProxyViewConfig,
@@ -35,7 +36,9 @@ class ProxyAdapter(
             val isSelector = current.selectable
 
             val testId = current.proxy.nodeTestId
-            if (!current.proxy.isGroup && testId.isNotEmpty()) {
+            if (testId.isNotEmpty() && current.latency in setOf(
+                    RouteLatencyLabel.Numeric, RouteLatencyLabel.Pending, RouteLatencyLabel.Failed
+                )) {
                 setOnLongClickListener { retest(testId); true }
             } else {
                 setOnLongClickListener(null)

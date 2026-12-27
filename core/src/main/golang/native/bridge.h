@@ -9,6 +9,9 @@
 
 typedef const char *c_string;
 
+extern int (*bind_node_probe_socket_func)(void *callback, int fd);
+extern int bind_node_probe_socket(void *callback, int fd);
+
 extern int (*mark_socket_func)(void *tun_interface, int fd);
 
 extern int (*query_socket_uid_func)(void *tun_interface, int protocol, const char *source, const char *target);

@@ -17,6 +17,7 @@
         <import type="com.github.kr328.clash.service.model.Profile.Type" />
         <import type="android.view.View" />
         <import type="android.text.TextUtils" />
+        <import type="com.github.kr328.clash.design.ProfileLinkPreview" />
     </data>
 
     <androidx.coordinatorlayout.widget.CoordinatorLayout
@@ -136,7 +137,7 @@
                                 android:layout_marginTop="4dp"
                                 android:maxLines="3"
                                 android:ellipsize="end"
-                                android:text="@{TextUtils.isEmpty(profile.source) ? @string/profile_ui_import_hint : profile.source}"
+                                android:text="@{TextUtils.isEmpty(profile.source) ? @string/profile_ui_import_hint : (ProfileLinkPreview.host(profile.source) == null ? @string/profile_link_saved : ProfileLinkPreview.host(profile.source))}"
                                 android:textColor="?attr/colorTextSecondary"
                                 android:textSize="14sp" />
                         </LinearLayout>

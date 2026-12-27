@@ -52,6 +52,29 @@ object Clash {
         Bridge.nativeNotifyDnsChanged(dns.toSet().joinToString(separator = ","))
     }
 
+    /** Bind only dedicated direct-node probe sockets. Null retires the physical path. */
+    private var nodeProbeOwner: Any? = null
+
+    @Synchronized
+    fun claimNodeProbeNetwork(owner: Any) {
+        nodeProbeOwner = owner
+        Bridge.nativeClearNodeProbeNetwork()
+    }
+
+    @Synchronized
+    fun setNodeProbeNetwork(owner: Any, callback: NodeProbeNetwork?) {
+        if (nodeProbeOwner !== owner) return
+        if (callback == null) Bridge.nativeClearNodeProbeNetwork()
+        else Bridge.nativeSetNodeProbeNetwork(callback)
+    }
+
+    @Synchronized
+    fun releaseNodeProbeNetwork(owner: Any) {
+        if (nodeProbeOwner !== owner) return
+        nodeProbeOwner = null
+        Bridge.nativeClearNodeProbeNetwork()
+    }
+
     fun notifyNetworkChanged() {
         Bridge.nativeNotifyNetworkChanged()
     }

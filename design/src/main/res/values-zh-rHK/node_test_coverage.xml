@@ -1,0 +1,16 @@
+<resources>
+    <string name="node_test_coverage">直測：%1$d 已測 · %2$d 待測 · %3$d 失敗 · %4$d 不支援 · %5$d 暫不可測 · %6$d 未知</string>
+    <string name="route_rtt_failed_short">失敗</string>
+    <string name="route_rtt_unsupported_short">無直測</string>
+    <string name="route_rtt_unavailable_short">暫不可測</string>
+    <string name="route_rtt_unavailable">暫時無法測量節點直連延遲</string>
+    <string name="node_test_unavailable_hint">暫時無法確認直連路徑。請重新連線網絡並開啟節點清單；仍無法測量時可嘗試 TUN 模式。</string>
+    <string name="node_test_no_targets_hint">此分組暫無已確認支援直測的節點。</string>
+    <string name="node_coverage_compact">直測：%1$s</string>
+    <string name="node_coverage_measured">%1$d 已測</string>
+    <string name="node_coverage_pending">%1$d 待測</string>
+    <string name="node_coverage_failed">%1$d 失敗</string>
+    <string name="node_coverage_unsupported">%1$d 不支援</string>
+    <string name="node_coverage_unavailable">%1$d 暫不可測</string>
+    <string name="node_coverage_unknown">%1$d 未知</string>
+</resources>

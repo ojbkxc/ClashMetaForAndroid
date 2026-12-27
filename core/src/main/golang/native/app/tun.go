@@ -57,6 +57,7 @@ func QuerySocketUid(source, target net.Addr) int {
 }
 
 func ApplyTunContext(markSocket func(fd int) bool, querySocketUid func(int, string, string) int) {
+	probePathGeneration.Add(1)
 	if markSocket == nil {
 		activeTun.Store(nil)
 		return

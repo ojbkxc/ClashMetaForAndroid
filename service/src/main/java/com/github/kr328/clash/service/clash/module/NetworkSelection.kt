@@ -50,6 +50,14 @@ internal class NetworkSelection<K : Any> {
         candidates.remove(key)
     }
 
+    @Synchronized fun isProbePath(choice: Choice<K>): Boolean {
+        val key = choice.network ?: return false
+        val candidate = candidates[key] ?: return false
+        return candidate.generation == choice.generation && !candidate.losing &&
+            candidate.priority != null && candidate.priority!! < 20 &&
+            best().let { it.network == key && it.generation == choice.generation }
+    }
+
     @Synchronized fun best(): Choice<K> {
         val best = candidates.entries.filter { it.value.priority != null }.minWithOrNull(
             compareBy<Map.Entry<K, Candidate>>(

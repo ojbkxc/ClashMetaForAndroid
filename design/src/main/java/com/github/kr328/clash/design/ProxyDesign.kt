@@ -26,6 +26,7 @@ import com.github.kr328.clash.design.component.showProxyChoiceSheet
 import com.github.kr328.clash.design.component.showRoutePurposePicker
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.databinding.DesignProxyBinding
+import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.RouteScope
 import com.github.kr328.clash.design.model.RouteGrid
@@ -110,9 +111,20 @@ class ProxyDesign(
         // A search otherwise leaves little list space above a large on-screen keyboard.
         binding.nodeTestCoverage.visibility = if (!scope.allows(groupNames.getOrNull(visibleGroup)) || stats == null || stats.total == 0 ||
             binding.searchBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        if (stats != null) binding.nodeTestCoverage.text = context.getString(
-            R.string.node_test_coverage, stats.measured, stats.pending, stats.failed, stats.unsupported
-        )
+        if (stats != null) {
+            val visible = listOf(
+                stats.measured to R.string.node_coverage_measured,
+                stats.pending to R.string.node_coverage_pending,
+                stats.failed to R.string.node_coverage_failed,
+                stats.unsupported to R.string.node_coverage_unsupported,
+                stats.unavailable to R.string.node_coverage_unavailable,
+                stats.unknown to R.string.node_coverage_unknown
+            ).filter { it.first > 0 }.joinToString(" · ") { (count, label) -> context.getString(label, count) }
+            binding.nodeTestCoverage.text = context.getString(R.string.node_coverage_compact, visible)
+            binding.nodeTestCoverage.contentDescription = context.getString(
+                R.string.node_test_coverage, stats.measured, stats.pending, stats.failed, stats.unsupported, stats.unavailable, stats.unknown
+            )
+        }
     }
 
     private val retryingLoads = BooleanArray(groupNames.size)
@@ -137,7 +149,9 @@ class ProxyDesign(
     ) {
         retryingLoads[position] = false
         failedLoads[position] = false
-        coverage[position] = NodeTestCoverage.from(proxies.asSequence().filterNot { it.isGroup }.map { it.nodeTestState })
+        coverage[position] = NodeTestCoverage.from(proxies.asSequence().map {
+            RouteLatencyLabel.from(it.isGroup, it.nodeDelay, it.nodeDelayKind, it.nodeTestState, it.type)
+        })
         if (position == visibleGroup) renderCoverage()
         adapter.updateAdapter(position, proxies, selectable, parent, links)
         filterGroup(position)
@@ -593,6 +607,15 @@ class ProxyDesign(
 
     private fun startManualTest(test: Request.ManualTest) {
         if (!canActOnGroup(test.index) || adapter.states.any { it.urlTesting }) return
+        if (test is Request.ManualTest.Direct) {
+            val stats = coverage.getOrNull(test.index)
+            if (stats?.canProbe != true) {
+                val hint = if (stats != null && stats.unavailable > 0) R.string.node_test_unavailable_hint
+                    else R.string.node_test_no_targets_hint
+                Toast.makeText(context, hint, Toast.LENGTH_LONG).show()
+                return
+            }
+        }
         urlTesting = true
         requests.trySend(test)
         updateUrlTestButtonStatus()

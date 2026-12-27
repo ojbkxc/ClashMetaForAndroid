@@ -26,6 +26,10 @@ import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.R as DesignR
 
 object CustomSubscriptionDialog {
+    // A queued second tap must not stack another dialog over the existing import.
+    // Keys are weak to avoid retaining an Activity after recreation.
+    private val openDialogs = java.util.WeakHashMap<AppCompatActivity, Unit>()
+
     private val INTERVAL_OPTIONS = listOf(
         DesignR.string.custom_subscription_interval_off to 0L,
         DesignR.string.custom_subscription_interval_6h to TimeUnit.HOURS.toMillis(6),
@@ -49,7 +53,7 @@ object CustomSubscriptionDialog {
         onDuplicateSwitched: (suspend (profileName: String) -> Unit)? = null,
         onError: (suspend (message: String) -> Unit)? = null,
     ) {
-        if (activity.isFinishing || activity.isDestroyed) return
+        if (activity.isFinishing || activity.isDestroyed || openDialogs.containsKey(activity)) return
 
         val density = activity.resources.displayMetrics.density
         val padH = (20 * density).toInt()
@@ -228,7 +232,14 @@ object CustomSubscriptionDialog {
             )
         }
 
-        dialog.show()
+        dialog.setOnDismissListener { openDialogs.remove(activity) }
+        openDialogs[activity] = Unit
+        try {
+            dialog.show()
+        } catch (failure: Exception) {
+            openDialogs.remove(activity)
+            throw failure
+        }
     }
 
     private fun importCustomSubscription(

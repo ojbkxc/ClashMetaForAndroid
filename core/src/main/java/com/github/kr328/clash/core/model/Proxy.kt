@@ -17,7 +17,7 @@ data class Proxy(
     val nodeDelay: Int = 0xffff,
     val nodeDelayKind: String = "",
     val nodeTestId: String = "",
-    val nodeTestState: String = "unsupported",
+    val nodeTestState: String = "",
     val nodeFreshForMs: Long = 0L,
 ) : Parcelable {
 

@@ -59,21 +59,29 @@ func standardH3(v any) bool {
 	}
 }
 
-func measureQUIC(ctx context.Context, addr string, opts []dialer.Option, name string) int {
+func measureQUIC(ctx context.Context, addr string, opts []dialer.Option, name string, path *probeSocketPath) int {
 	tlsConfig, err := ca.GetTLSConfig(ca.Option{TLSConfig: &tls.Config{
 		ServerName: name, MinVersion: tls.VersionTLS13, NextProtos: []string{"h3"},
 	}})
 	if err != nil || name == "" {
 		return unknownDisplayDelay
 	}
-	return handshakeRTT(ctx, addr, opts, tlsConfig)
+	return handshakeRTTOnPath(ctx, addr, opts, tlsConfig, path)
 }
 
 func handshakeRTT(ctx context.Context, addr string, opts []dialer.Option, tlsConfig *tls.Config) int {
+	return handshakeRTTOnPath(ctx, addr, opts, tlsConfig, nil)
+}
+
+func handshakeRTTOnPath(ctx context.Context, addr string, opts []dialer.Option, tlsConfig *tls.Config, path *probeSocketPath) int {
 	// Uses the same resolver, IP-family choice and protected ListenPacket as
 	// a normal direct Hysteria2 adapter. Complete TLS, but never open an h3
 	// stream, POST the Hysteria auth password, or request any onward target.
-	pc, conn, err := quicdial.DialQuic(ctx, addr, opts, dialer.NewDialer(opts...), tlsConfig,
+	packetDialer := quicdial.PacketDialer(dialer.NewDialer(opts...))
+	if path != nil {
+		packetDialer = path
+	}
+	pc, conn, err := quicdial.DialQuic(ctx, addr, opts, packetDialer, tlsConfig,
 		&quic.Config{HandshakeIdleTimeout: nodeConnectTimeout, EnableDatagrams: true}, quicdial.DialQuicOption{})
 	if err != nil {
 		return unknownDisplayDelay

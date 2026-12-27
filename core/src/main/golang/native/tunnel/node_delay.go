@@ -187,6 +187,10 @@ func directNodeTarget(row map[string]any, p C.Proxy) (nodeTarget, bool) {
 	case typ == "hysteria2" && p.Type() == C.Hysteria2:
 		return directQUICProfile(row, host)
 	case typ == "anytls" && p.Type() == C.AnyTLS:
+	case typ == "trojan" && p.Type() == C.Trojan:
+		// The pinned Trojan adapter dials TCP for every implemented
+		// transport (raw TLS, WebSocket, and gRPC). Probe only its TCP
+		// endpoint; do not send a TLS handshake or credentials.
 	case typ == "vless" && p.Type() == C.Vless:
 		network := ""
 		for k, v := range row {
@@ -223,8 +227,8 @@ type nodeScope struct {
 }
 
 // Only trust exact members of the current configured provider, after provider
-// overrides. In the pinned upstream only AnyTLS proves TCP from type alone;
-// VLESS transport and Hysteria2 TLS/obfuscation settings aren't exposed here.
+// overrides. In the pinned upstream AnyTLS and Trojan prove TCP from type
+// alone; VLESS transport and Hysteria2 TLS/obfuscation aren't exposed here.
 func (b *nodeBatch) scope(providers []P.ProxyProvider) nodeScope {
 	b.mu.Lock()
 	active, gen := b.providers, b.generation
@@ -241,10 +245,19 @@ func (b *nodeBatch) scope(providers []P.ProxyProvider) nodeScope {
 		}
 		ver := pd.Version()
 		for _, p := range pd.Proxies() {
-			if p.Type() != C.AnyTLS || p.ProxyInfo().ProviderName != pd.Name() {
+			if p.ProxyInfo().ProviderName != pd.Name() {
 				continue
 			}
-			t, ok := directNodeTarget(map[string]any{"type": "anytls"}, p)
+			var typ string
+			switch p.Type() {
+			case C.AnyTLS:
+				typ = "anytls"
+			case C.Trojan:
+				typ = "trojan"
+			default:
+				continue
+			}
+			t, ok := directNodeTarget(map[string]any{"type": typ}, p)
 			if ok {
 				t.provider = pd
 				t.version = ver
@@ -255,8 +268,8 @@ func (b *nodeBatch) scope(providers []P.ProxyProvider) nodeScope {
 	return scope
 }
 
-func (b *nodeBatch) target(p C.Proxy, sc nodeScope) nodeTarget {
-	if b.generation != sc.gen || (runtime.GOOS == "android" && app.ActiveTunGuard() == nil) {
+func (b *nodeBatch) eligibleTarget(p C.Proxy, sc nodeScope) nodeTarget {
+	if b.generation != sc.gen {
 		return nodeTarget{}
 	}
 	if t := b.eligible[p]; t.kind != "" && t.current() {
@@ -266,6 +279,25 @@ func (b *nodeBatch) target(p C.Proxy, sc nodeScope) nodeTarget {
 		return t
 	}
 	return nodeTarget{}
+}
+
+// A missing protected physical path is a runtime condition, not an unsupported protocol.
+func nodeProtectionReady() bool {
+	if runtime.GOOS != "android" {
+		return true
+	}
+	current, _ := app.ActiveNodeProbePath()
+	return current != nil && current()
+}
+
+func (b *nodeBatch) target(p C.Proxy, sc nodeScope) nodeTarget {
+	if runtime.GOOS == "android" {
+		current, _ := app.ActiveNodeProbePath()
+		if current == nil {
+			return nodeTarget{}
+		}
+	}
+	return b.eligibleTarget(p, sc)
 }
 
 func nodeID(p C.Proxy) string {
@@ -282,11 +314,21 @@ func nodeID(p C.Proxy) string {
 }
 
 func (b *nodeBatch) state(p C.Proxy, now time.Time, sc nodeScope) (int, string, string, int64) {
+	return b.stateWithProtection(p, now, sc, nodeProtectionReady())
+}
+
+func (b *nodeBatch) stateWithProtection(p C.Proxy, now time.Time, sc nodeScope, ready bool) (int, string, string, int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	target := b.target(p, sc)
+	if b.generation != sc.gen {
+		return unknownDisplayDelay, "", "unavailable", 0
+	}
+	target := b.eligibleTarget(p, sc)
 	if target.kind == "" {
 		return unknownDisplayDelay, "", "unsupported", 0
+	}
+	if !ready {
+		return unknownDisplayDelay, "", "unavailable", 0
 	}
 	r := b.samples[p]
 	age := now.Sub(r.at)
@@ -346,6 +388,10 @@ var errNodeBusy = errors.New("node_batch_busy")
 var errNodeRecent = errors.New("node_test_recent")
 
 func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(context.Context, C.Proxy, nodeTarget) int) error {
+	// Validate once outside the batch lock; actual probe sockets check again.
+	if !nodeProtectionReady() {
+		return errNodeUnavailable
+	}
 	select {
 	case nodeRun <- struct{}{}:
 	default:
@@ -406,8 +452,9 @@ func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(con
 				single, stop := context.WithTimeout(ctx, nodeConnectTimeout)
 				ms := probe(single, p, targets[p])
 				stop()
+				ready := nodeProtectionReady()
 				b.mu.Lock()
-				if gen == b.generation && ctx.Err() == nil && targets[p].current() {
+				if ready && gen == b.generation && ctx.Err() == nil && targets[p].current() {
 					b.samples[p] = nodeReading{at: time.Now(), ms: ms, target: targets[p]}
 				}
 				b.mu.Unlock()
@@ -449,23 +496,25 @@ send:
 
 func measureNode(ctx context.Context, p C.Proxy, target nodeTarget) int {
 	if runtime.GOOS == "android" {
-		guard := app.ActiveTunGuard()
-		if guard == nil {
+		current, bind := app.ActiveNodeProbePath()
+		if current == nil || !current() {
 			return unknownDisplayDelay
 		}
-		ms := measureNodeRTT(ctx, p, target)
-		if !guard() {
+		path := &probeSocketPath{current: current, bind: bind}
+		ms := measureNodeRTT(ctx, p, target, path)
+		if !current() {
 			return unknownDisplayDelay
 		}
 		return ms
 	}
-	return measureNodeRTT(ctx, p, target)
+	return measureNodeRTT(ctx, p, target, nil)
 }
 
-func measureNodeRTT(ctx context.Context, p C.Proxy, target nodeTarget) int {
-	// No net.Dial fallback. Respect Mihomo's Android VPN socket hook,
-	// proxy-host resolver and adapter IP-family preference. The Android hook
-	// overrides explicit interface/mark; those aren't eligible for direct test.
+func measureNodeRTT(ctx context.Context, p C.Proxy, target nodeTarget, path *probeSocketPath) int {
+	// Preserve Mihomo resolution and adapter IP-family preference. Explicit
+	// interface/mark routes aren't eligible. On Android, each actual probe
+	// socket must be excluded by the captured VPN or bound to the verified
+	// physical Network; there is no unprotected fallback.
 	if dialer.DefaultSocketHook == nil || dialer.DefaultInterface.Load() != "" || dialer.DefaultRoutingMark.Load() != 0 {
 		return unknownDisplayDelay
 	}
@@ -476,12 +525,18 @@ func measureNodeRTT(ctx context.Context, p C.Proxy, target nodeTarget) int {
 	opts := a.DialOptions()
 	switch target.kind {
 	case "quic":
-		return measureQUIC(ctx, p.Addr(), opts, target.serverName)
+		return measureQUIC(ctx, p.Addr(), opts, target.serverName, path)
 	case "tcp":
 	default:
 		return unknownDisplayDelay
 	}
-	c, err := dialer.DialContext(ctx, "tcp", p.Addr(), opts...)
+	var c net.Conn
+	var err error
+	if path != nil {
+		c, err = path.dialContext(ctx, "tcp", p.Addr(), opts)
+	} else {
+		c, err = dialer.DialContext(ctx, "tcp", p.Addr(), opts...)
+	}
 	if err != nil {
 		return unknownDisplayDelay
 	}

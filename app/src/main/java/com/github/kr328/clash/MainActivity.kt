@@ -18,6 +18,7 @@ import com.github.kr328.clash.core.model.ProxySort
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
+import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.util.startClashService
@@ -66,6 +67,9 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var syncJob: Job? = null
     private val quickStart = Channel<Unit>(Channel.CONFLATED)
     private var connectionTimeout: Job? = null
+    private var pendingMode: TunnelState.Mode? = null
+    private var pendingModeUntil = 0L
+    private var nextModeRead = 0L
     private var warningProfile: java.util.UUID? = null
     private var expiryWarned = false
     private var trafficWarned = false
@@ -106,6 +110,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                         Event.ProfileChanged,
                         Event.V2BoardLoginChanged -> design.fetch()
                         Event.ClashStop, Event.ClashStart -> {
+                            pendingMode = null
+                            design.setModePending(false)
                             connectionTimeout?.cancel()
                             connectionTimeout = null
                             design.fetch(connectionSettled = true)
@@ -157,25 +163,28 @@ class MainActivity : BaseActivity<MainDesign>() {
                                 design.setMode(null)
                                 return@onReceive
                             }
-                            // Same session override as the proxy page; only show the effective mode.
+                            if (pendingMode != null) return@onReceive
+                            pendingMode = desired
+                            pendingModeUntil = android.os.SystemClock.elapsedRealtime() + 6_000L
+                            design.setModePending(true)
+                            // A patch triggers a profile reload asynchronously. Keep the switch
+                            // locked while awaiting readback, not just until the binder returns.
                             try {
-                                val actual = withClash {
+                                withClash {
                                     val slot = Clash.OverrideSlot.Session
                                     val config = queryOverride(slot)
                                     if (config.mode != desired) {
                                         config.mode = desired
                                         patchOverride(slot, config)
                                     }
-                                    queryTunnelState().mode
                                 }
-                                design.showHomeMode(actual.takeIf { clashRunning })
-                                if (clashRunning && actual != desired) {
-                                    design.showToast(DesignR.string.home_mode_waiting, ToastDuration.Short)
-                                }
+                                design.refreshHomeMode()
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
-                                design.setMode(null)
+                                pendingMode = null
+                                design.setModePending(false)
+                                design.refreshHomeMode()
                                 design.showToast(DesignR.string.home_mode_change_failed, ToastDuration.Long)
                             }
                         }
@@ -225,6 +234,9 @@ class MainActivity : BaseActivity<MainDesign>() {
                 if (activityStarted && clashRunning) {
                     ticker.onReceive {
                         design.fetchTraffic()
+                        if (android.os.SystemClock.elapsedRealtime() >= nextModeRead) {
+                            design.refreshHomeMode()
+                        }
                     }
                 }
             }
@@ -247,7 +259,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         AccountSnapshot(
             loggedIn,
             HomeAccountPresentation.emailForDisplay(loggedIn && confirmedIdentity == identity, session.email),
-            if (loggedIn) session.planName else "",
+            if (loggedIn && confirmedIdentity == identity) session.planName else "",
             if (loggedIn) session.expiredAt else 0L,
             if (loggedIn) session.v2boardProfileUuid else "",
         )
@@ -368,13 +380,15 @@ class MainActivity : BaseActivity<MainDesign>() {
             null to null
         }
 
-        val planName = account.plan.takeIf { belongsToAccount && it.isNotBlank() }
+        val planName = HomeAccountPresentation.boundPlanName(belongsToAccount, account.plan, account.email)
         val repeatsEmail = HomeAccountPresentation.profileRepeatsAccount(belongsToAccount, active?.name, account.email)
-        val profileName = if (repeatsEmail) {
-            planName?.takeUnless { HomeAccountPresentation.profileRepeatsAccount(true, it, account.email) }
-                ?: getString(DesignR.string.home_current_subscription)
-        } else active?.name
-        val distinctPlanName = planName?.takeUnless { repeatsEmail }
+        // The exact confirmed plan is the primary subscription title, even when
+        // the associated config has a custom name. No duplicate account email.
+        val profileName = planName ?: if (repeatsEmail)
+            getString(DesignR.string.home_current_subscription) else active?.name
+        val distinctConfigName = active?.name?.takeIf {
+            planName != null && !repeatsEmail && !it.trim().equals(planName, ignoreCase = true)
+        }
 
         setHeroState(
             running = running,
@@ -384,22 +398,14 @@ class MainActivity : BaseActivity<MainDesign>() {
             expiryColor = expiryColor,
             connectionSettled = connectionSettled,
         )
-        if (running) {
-            val mode = try {
-                withClash { queryTunnelState() }.mode
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-            showHomeMode(mode.takeIf { clashRunning })
-        }
+        if (running) design.refreshHomeMode()
+
 
         val profileSubtitle = when {
             active == null -> null
-            !expiryText.isNullOrBlank() && !distinctPlanName.isNullOrBlank() -> "$distinctPlanName · $expiryText"
+            !expiryText.isNullOrBlank() && !distinctConfigName.isNullOrBlank() -> "$distinctConfigName · $expiryText"
             !expiryText.isNullOrBlank() -> expiryText
-            !distinctPlanName.isNullOrBlank() -> distinctPlanName
+            !distinctConfigName.isNullOrBlank() -> distinctConfigName
             else -> null
         }
 
@@ -428,6 +434,29 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
+    private suspend fun MainDesign.refreshHomeMode() {
+        val mode = if (!clashRunning) null else try {
+            withClash { queryTunnelState().mode }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val pending = pendingMode
+        if (pending != null && (!clashRunning || mode == pending || now >= pendingModeUntil)) {
+            pendingMode = null
+            if (clashRunning && mode != pending) {
+                showToast(DesignR.string.home_mode_change_failed, ToastDuration.Short)
+            }
+        }
+        setModePending(pendingMode != null)
+        showHomeMode(mode.takeIf { clashRunning })
+        // While waiting, read again on the next ticker; otherwise refresh actual
+        // selection periodically so an automatic/global selector change isn't stale.
+        nextModeRead = now + if (pendingMode != null) 1_000L else 5_000L
+    }
+
     private suspend fun MainDesign.showHomeMode(mode: TunnelState.Mode?) {
         setMode(mode)
         // Rule/Script can select a different route per destination. There is no universal
@@ -446,8 +475,11 @@ class MainActivity : BaseActivity<MainDesign>() {
             null
         } ?: return
         if (!activityStarted || !clashRunning) return
-        val delay = node.nodeDelay.takeIf { it in 1 until 0xffff &&
-            (node.nodeDelayKind == "tcp" || node.nodeDelayKind == "quic") && node.nodeFreshForMs > 0 }
+        val delay = node.nodeDelay.takeIf {
+            node.nodeFreshForMs > 0 && RouteLatencyLabel.from(
+                node.isGroup, it, node.nodeDelayKind, node.nodeTestState, node.type
+            ) == RouteLatencyLabel.Numeric
+        }
         setGlobalNode(node.name, delay, measuredAt + node.nodeFreshForMs.coerceIn(0L, 60_000L))
     }
 

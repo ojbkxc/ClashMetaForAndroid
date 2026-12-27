@@ -34,7 +34,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
             select<Unit> {
                 events.onReceive {
                     when (it) {
-                        Event.ActivityStart, Event.ProfileChanged -> {
+                        Event.ActivityStart, Event.ProfileChanged, Event.ProfileUpdateCompleted, Event.ProfileUpdateFailed -> {
                             design.fetch()
                         }
                         else -> Unit
@@ -50,11 +50,11 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                                         getString(R.string.custom_subscription_success, name),
                                         ToastDuration.Short
                                     )
-                                    design.fetch()
+                                    events.trySend(Event.ProfileChanged)
                                 },
                                 onDuplicateSwitched = { name ->
                                     design.showToast(getString(R.string.custom_subscription_duplicate_switched, name), ToastDuration.Short)
-                                    design.fetch()
+                                    events.trySend(Event.ProfileChanged)
                                 },
                                 onError = { msg ->
                                     design.showToast(msg, ToastDuration.Long)
@@ -64,10 +64,9 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                         ProfilesDesign.Request.UpdateAll -> {
                             try {
                                 withProfile {
-                                    queryAll().forEach { profile ->
-                                        if (profile.imported && profile.type != Profile.Type.File)
-                                            update(profile.uuid)
-                                    }
+                                    val targets = queryAll().filter { it.imported && it.type != Profile.Type.File }
+                                    check(targets.isNotEmpty()) { "subscription:changed" }
+                                    targets.forEach { profile -> update(profile.uuid) }
                                 }
                                 design.showToast(R.string.profile_ui_update_requested, ToastDuration.Short)
                             } catch (cancelled: CancellationException) {
@@ -87,7 +86,12 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                         is ProfilesDesign.Request.Update -> {
                             val profile = it.profile
                             try {
-                                withProfile { update(profile.uuid) }
+                                withProfile {
+                                    check(queryByUUID(profile.uuid)?.let { it.imported && it.type != Profile.Type.File } == true) {
+                                        "subscription:changed"
+                                    }
+                                    update(profile.uuid)
+                                }
                                 design.showToast(R.string.profile_ui_update_requested, ToastDuration.Short)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -103,22 +107,36 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                                 }
                             }
                         }
-                        is ProfilesDesign.Request.Delete ->
-                            withProfile { delete(it.profile.uuid) }
-                        is ProfilesDesign.Request.Edit ->
-                            startActivity(PropertiesActivity::class.intent.setUUID(it.profile.uuid))
+                        is ProfilesDesign.Request.Delete -> {
+                            design.safeAction {
+                                withProfile { delete(it.profile.uuid) }
+                                design.fetch()
+                            }
+                        }
+                        is ProfilesDesign.Request.Edit -> {
+                            design.safeAction {
+                                checkNotNull(withProfile { queryByUUID(it.profile.uuid) }) { "subscription:changed" }
+                                startActivity(PropertiesActivity::class.intent.setUUID(it.profile.uuid))
+                            }
+                        }
                         is ProfilesDesign.Request.Active -> {
-                            withProfile {
-                                if (it.profile.imported)
-                                    setActive(it.profile)
-                                else
-                                    design.requestSave(it.profile)
+                            design.safeAction {
+                                val current = withProfile { queryByUUID(it.profile.uuid) }
+                                    ?: error("subscription:changed")
+                                if (!current.imported) design.requestSave(current)
+                                else if (!current.active) {
+                                    withProfile {
+                                        check(setActiveIfCurrent(current.uuid, queryActive()?.uuid)) { "subscription:changed" }
+                                    }
+                                    design.fetch()
+                                }
                             }
                         }
                         is ProfilesDesign.Request.Duplicate -> {
-                            val uuid = withProfile { clone(it.profile.uuid) }
-
-                            startActivity(PropertiesActivity::class.intent.setUUID(uuid))
+                            design.safeAction {
+                                val uuid = withProfile { clone(it.profile.uuid) }
+                                startActivity(PropertiesActivity::class.intent.setUUID(uuid))
+                            }
                         }
                     }
                 }
@@ -132,14 +150,22 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
     }
 
     private suspend fun ProfilesDesign.fetch() {
-        withProfile {
-            patchProfiles(queryAll())
+        safeAction { patchProfiles(withProfile { queryAll() }) }
+    }
+
+    private suspend fun ProfilesDesign.safeAction(operation: suspend () -> Unit) {
+        try {
+            operation()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            showToast(SubscriptionFailure.from(failure).messageId, ToastDuration.Long)
         }
     }
 
     override fun onProfileUpdateCompleted(uuid: UUID?) {
-        if(uuid == null)
-            return;
+        super.onProfileUpdateCompleted(uuid)
+        if (uuid == null) return
         launch {
             // The subscription may have been removed after the worker sent its result.
             val name = withProfile { queryByUUID(uuid)?.name } ?: return@launch
@@ -150,8 +176,8 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
         }
     }
     override fun onProfileUpdateFailed(uuid: UUID?, reason: String?) {
-        if(uuid == null)
-            return;
+        super.onProfileUpdateFailed(uuid, reason)
+        if (uuid == null) return
         launch {
             // The subscription may have been removed after the worker sent its result.
             val name = withProfile { queryByUUID(uuid)?.name } ?: return@launch

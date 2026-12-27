@@ -49,6 +49,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private var lastTraffic: Long? = null
     private var globalNode: String? = null
     private var nodeDeadline = 0L
+    private var effectiveMode: TunnelState.Mode? = null
+    private var modePending = false
 
     private val colorTextPrimary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val colorTextSecondary = context.resolveThemedColor(R.attr.colorTextSecondary)
@@ -89,6 +91,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             binding.clashRunning = running
             binding.homeLoaded = true
             if (!running) {
+                effectiveMode = null
+                modePending = false
+                updateModeButtons()
                 binding.hasTrafficReading = false
                 lastTraffic = null
                 binding.trafficUpload.text = ""
@@ -181,8 +186,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
         with(binding) {
             statusIcon.setImageResource(icon)
+            val active = state == HomeConnectionState.Connected
+            // A high-contrast white power glyph on green indicates the local service,
+            // not a verified VPN tunnel or external connectivity.
+            statusIcon.backgroundTintList = if (active) ColorStateList.valueOf(0xff0d9270.toInt()) else null
             statusIcon.imageTintList = ColorStateList.valueOf(
-                if (state == HomeConnectionState.Connected) colorSuccess else colorTextPrimary
+                if (active) android.graphics.Color.WHITE else colorTextPrimary
             )
             statusTitle.setText(title)
             statusSubtitle.text = subtitle
@@ -214,6 +223,19 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
     }
 
+    private fun updateModeButtons() {
+        val mode = effectiveMode
+        binding.homeModeRule.isEnabled = running && !modePending && mode != TunnelState.Mode.Rule
+        binding.homeModeGlobal.isEnabled = running && !modePending && mode != TunnelState.Mode.Global
+        binding.homeModeRule.isSelected = mode == TunnelState.Mode.Rule
+        binding.homeModeGlobal.isSelected = mode == TunnelState.Mode.Global
+    }
+
+    suspend fun setModePending(pending: Boolean) = withContext(Dispatchers.Main) {
+        modePending = pending
+        updateModeButtons()
+    }
+
     // Only display the mode returned by the service. A missing/undecodable
     // result must never be presented as Rule mode.
     suspend fun setMode(mode: TunnelState.Mode?) {
@@ -221,10 +243,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             globalNode = null
             nodeDeadline = 0L
             binding.homeNodeTitle.setText(R.string.home_choose_node)
-            binding.homeModeRule.isEnabled = mode != null && mode != TunnelState.Mode.Rule
-            binding.homeModeGlobal.isEnabled = mode != null && mode != TunnelState.Mode.Global
-            binding.homeModeRule.isSelected = mode == TunnelState.Mode.Rule
-            binding.homeModeGlobal.isSelected = mode == TunnelState.Mode.Global
+            effectiveMode = mode
+            updateModeButtons()
             binding.proxySubtitle.setText(when (mode) {
                 TunnelState.Mode.Rule -> R.string.home_mode_rule_explanation
                 TunnelState.Mode.Global -> R.string.home_mode_global_explanation
@@ -296,9 +316,11 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     }
 
     fun request(request: Request) {
-        if (requests.trySend(request).isSuccess && (request == Request.ModeRule || request == Request.ModeGlobal)) {
-            binding.homeModeRule.isEnabled = false
-            binding.homeModeGlobal.isEnabled = false
+        val modeRequest = request == Request.ModeRule || request == Request.ModeGlobal
+        if (modeRequest && (modePending || !running)) return
+        if (requests.trySend(request).isSuccess && modeRequest) {
+            modePending = true
+            updateModeButtons()
         }
     }
 
