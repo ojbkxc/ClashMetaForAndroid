@@ -209,7 +209,7 @@ object CustomSubscriptionDialog {
                 val direction = if (stacked) VERTICAL else HORIZONTAL
                 if (orientation != direction) orientation = direction
                 (urlLayout.layoutParams as LinearLayout.LayoutParams).apply {
-                    width = if (stacked) LinearLayout.LayoutParams.MATCH_PARENT else 0
+                    this.width = if (stacked) LinearLayout.LayoutParams.MATCH_PARENT else 0
                     weight = if (stacked) 0f else 1f
                 }
                 (paste.layoutParams as LinearLayout.LayoutParams).apply {
