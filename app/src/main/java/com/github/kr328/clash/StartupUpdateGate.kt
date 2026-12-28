@@ -33,6 +33,9 @@ internal data class StartupUpdateGate(
     fun requiresUpdate(version: String, code: Int): Boolean =
         release?.isNewerThan(version, code) == true && release != deferredRelease
 
+    fun requiresUpdateFor(candidate: ReleasePolicy.Release, version: String, code: Int): Boolean =
+        release == candidate && requiresUpdate(version, code)
+
     // A cold update check must be able to acquire a proxy path first.
     fun needsStartupConnection(now: Long, version: String, code: Int): Boolean =
         !fresh(now) || requiresUpdate(version, code)
@@ -99,3 +102,11 @@ internal class UpdatePathGeneration {
     }
     fun accepts(ticket: Long): Boolean = ticket == generation
 }
+
+
+/** Deduplicate the same visible update, never a newly published build under the same tag.
+ * Do not dismiss an active install while the Android/package-flow still owns the prompt. */
+internal fun shouldKeepUpdatePrompt(
+    previous: ReleasePolicy.Release, next: ReleasePolicy.Release,
+    previousReady: Boolean, nextReady: Boolean, installing: Boolean,
+): Boolean = installing || (previous == next && (previousReady || !nextReady))

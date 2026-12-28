@@ -8,9 +8,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -72,34 +69,11 @@ class V2BoardSync(private val context: Context) {
     fun resetApi() {}
 
     /** Anonymous, bounded pre-login probe. Never persist an origin or send auth here. */
-    suspend fun findWorkingDomain(excludeUrl: String? = null): String? = coroutineScope {
+    suspend fun findWorkingDomain(excludeUrl: String? = null): String? {
         val excluded = PanelOrigin.of(excludeUrl)
         val candidates = configuredOrigins().sortedBy { it == excluded }.take(4)
-        candidates.map { origin ->
-            async(Dispatchers.IO) {
-                try {
-                    currentCoroutineContext().ensureActive()
-                    val api = PanelEndpoints.apiFor(origin) ?: return@async null
-                    val request = Request.Builder().url("$api/api/v1/guest/comm/config")
-                        .header("Accept", "application/json").build()
-                    val valid = healthClient.newCall(request).execute().use { response ->
-                        response.isSuccessful && readDataObject(response) != null
-                    }
-                    currentCoroutineContext().ensureActive()
-                    // A split-origin health check must also confirm that the login frontend is reachable.
-                    val pageAvailable = if (valid && api != origin) {
-                        val page = Request.Builder().url("$origin/").header("Accept", "text/html").build()
-                        healthClient.newCall(page).execute().use {
-                            it.isSuccessful && it.header("Content-Type").orEmpty().lowercase(java.util.Locale.ROOT).contains("text/html")
-                        }
-                    } else valid
-                    currentCoroutineContext().ensureActive()
-                    origin.takeIf { valid && pageAvailable }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) { null }
-            }
-        }.awaitAll().firstOrNull { it != null }
+            .mapNotNull { origin -> PanelEndpoints.apiFor(origin)?.let { origin to it } }
+        return findHealthyPanel(candidates, healthClient) { readDataObject(it) != null }
     }
 
     /** Read only a bounded, actual JSON object and its required data object. */

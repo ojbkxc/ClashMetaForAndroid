@@ -389,6 +389,7 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                 out.appendLine(coverage.line())
                 out.appendLine("# Core rotation: ${LogcatWriter.MAX_FILES} managed files, ${LogcatWriter.MAX_BYTES} bytes per file (older legacy files retained).")
                 out.appendLine("# Only complete records are exported; an incomplete final fragment is omitted, and a footer confirms report generation completed.")
+                out.appendLine("# Oversized legacy core records are replaced by a fixed omission marker, without exposing their contents.")
                 networkSummary.journalLines().forEach { out.appendLine(it) }
                 if (orderedCore != null) {
                     networkSummary.coreLines().forEach { out.appendLine(it) }
@@ -424,7 +425,7 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                         coroutine.ensureActive()
                         out.appendLine("# [CORE] ${parsed.fileName}")
                         LogcatReader(file).use { reader ->
-                            reader.forEachRetainedMessage { message ->
+                            reader.forEachRetainedMessage(checkActive = { coroutine.ensureActive() }) { message ->
                                 coroutine.ensureActive()
                                 networkSummary.observeCore(message.message, message.time.time, parsed.fileName)
                                 out.writeMessage(message.copy(message = "[CORE] ${message.message}"))

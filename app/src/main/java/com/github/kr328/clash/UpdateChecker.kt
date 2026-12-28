@@ -45,6 +45,7 @@ internal object UpdateChecker {
     private data class Prompt(
         val activity: java.lang.ref.WeakReference<AppCompatActivity>,
         val dialog: java.lang.ref.WeakReference<androidx.appcompat.app.AlertDialog>,
+        val release: ReleasePolicy.Release,
         val connectionReady: Boolean,
     )
     private var activePrompt: Prompt? = null
@@ -134,8 +135,7 @@ internal object UpdateChecker {
     )
 
     fun requiresUpdate(release: ReleasePolicy.Release): Boolean =
-        release.isNewerThan(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) &&
-            gate.deferredRelease != release
+        gate.requiresUpdateFor(release, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
 
     suspend fun checkAndPrompt(activity: AppCompatActivity) {
         val currentVersion = try {
@@ -267,7 +267,9 @@ internal object UpdateChecker {
         context: AppCompatActivity, currentVersion: String, release: ReleasePolicy.Release,
         connectionReady: Boolean, onExit: () -> Unit,
     ) {
-        if (!visible(context)) return
+        // A concurrent lookup can replace the metadata while the caller awaits
+        // service readiness or dispatches to the main thread.
+        if (!visible(context) || gate.release != release) return
         val needUpdate = release.isNewerThan(currentVersion, BuildConfig.VERSION_CODE)
         val message = if (needUpdate) {
             context.getString(
@@ -299,7 +301,8 @@ internal object UpdateChecker {
         val previousPrompt = activePrompt
         if (previousPrompt != null && previousPrompt.activity.get() === context &&
             previousPrompt.dialog.get()?.isShowing == true &&
-            (previousPrompt.connectionReady || !connectionReady || installLock.isLocked)) return
+            shouldKeepUpdatePrompt(previousPrompt.release, release,
+                previousPrompt.connectionReady, connectionReady, installLock.isLocked)) return
         // An offline prompt offered "continue current"; a newly ready VPN
         // must upgrade it to the mandatory prompt, without interrupting an
         // installation already in progress.
@@ -317,7 +320,7 @@ internal object UpdateChecker {
                     } else gate = gate.deferAfterInstallerFailure(release)
                 }
         } ?: return
-        val prompt = Prompt(java.lang.ref.WeakReference(context), java.lang.ref.WeakReference(dialog), connectionReady)
+        val prompt = Prompt(java.lang.ref.WeakReference(context), java.lang.ref.WeakReference(dialog), release, connectionReady)
         activePrompt = prompt
         D.record(D.Source.UPDATE, D.Event.UPDATE_DIALOG_SHOWN)
         val destroyObserver = object : DefaultLifecycleObserver {

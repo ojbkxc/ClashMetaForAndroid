@@ -125,7 +125,11 @@ func queryProxyGroup(read func() map[string]C.Proxy, name string, sortMode SortM
 	}
 
 	testURL := groupDelayURL(g)
-	proxies := convertProxies(g.Proxies(), uiSubtitlePattern, testURL, clock, nodes.scope(g.Providers()))
+	// Hold the exact membership used to convert each row. A live provider
+	// can replace same-name adapters without replacing the group object.
+	members := g.Proxies()
+	scope := nodes.scope(g.Providers())
+	proxies := convertProxies(members, uiSubtitlePattern, testURL, clock, scope)
 
 	switch sortMode {
 	case Title:
@@ -151,9 +155,10 @@ func queryProxyGroup(read func() map[string]C.Proxy, name string, sortMode SortM
 	}
 
 	now := confirmedGroupSelection(g)
-	// The profile can be replaced while expensive history formatting is in
-	// flight. Never publish rows from an old object as the new same-name group.
-	if read()[name] != p {
+	// Profile/physical path/membership can change while formatting or
+	// sorting. Compare instances in subscription order, not names or IDs;
+	// a stale row must not become a selectable new same-name node.
+	if !sameProxyMembers(members, g.Proxies()) || read()[name] != p || !nodes.nodeScopeCurrent(scope) {
 		return nil
 	}
 	return &ProxyGroup{
@@ -162,6 +167,18 @@ func queryProxyGroup(read func() map[string]C.Proxy, name string, sortMode SortM
 		Proxies:              proxies,
 		RouteHealthAvailable: testURL != "" && len(g.Providers()) > 0,
 	}
+}
+
+func sameProxyMembers(before, after []C.Proxy) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	for i := range before {
+		if before[i] != after[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // Sort the same measurements shown by the badge, without comparing direct
@@ -338,8 +355,9 @@ func QuerySelectedHomeProxy(groupName string) *Proxy {
 	if selected == nil || !valid() {
 		return nil
 	}
-	rows := convertProxies([]C.Proxy{selected}, nil, "", time.Now, nodes.scopeForMember(group.Providers(), selected))
-	if len(rows) != 1 || tunnel.Mode() != mode || read()[groupName] != root || !valid() {
+	scope := nodes.scopeForMember(group.Providers(), selected)
+	rows := convertProxies([]C.Proxy{selected}, nil, "", time.Now, scope)
+	if len(rows) != 1 || tunnel.Mode() != mode || read()[groupName] != root || !valid() || !nodes.nodeScopeCurrent(scope) {
 		return nil
 	}
 	return rows[0]
@@ -639,6 +657,18 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 			p.Delay = unknownDisplayDelay
 			p.RouteFreshForMs = 0
 			p.RouteTestFailed = false
+		}
+	}
+	// convertProxies also serves the single selected-home readback. Do not
+	// retain an earlier row's direct receipt or test ID if the generation
+	// was invalidated while a later row was formatted.
+	if !nodes.nodeScopeCurrent(scope) {
+		for _, p := range result {
+			p.NodeDelay = unknownDisplayDelay
+			p.NodeDelayKind = ""
+			p.NodeTestID = ""
+			p.NodeTestState = "unavailable"
+			p.NodeFreshForMs = 0
 		}
 	}
 	return result

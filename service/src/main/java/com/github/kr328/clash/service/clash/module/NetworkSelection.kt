@@ -85,6 +85,7 @@ internal class NetworkRecoveryDiagnostics {
 /** Selection is driven by callback lifetimes, never wall time. No sensitive link details are logged. */
 internal class NetworkSelection<K : Any> {
     data class Choice<K>(val network: K?, val generation: Long, val dns: List<String>, val probeEpoch: Long = generation)
+    data class Observation<K>(val choice: Choice<K>, val diagnostic: SelectedPathDiagnostic?)
     data class LinkPath(
         val interfaceName: String?,
         val defaultRoutes: Set<String>,
@@ -126,7 +127,7 @@ internal class NetworkSelection<K : Any> {
         { it.key != selected.network }, { it.value.generation }
     )
 
-    @Synchronized fun available(key: K, priority: Int?, validated: Boolean, dns: List<String>, linksKnown: Boolean = true, path: LinkPath? = null, validationKnown: Boolean = true) {
+    @Synchronized fun available(key: K, priority: Int?, validated: Boolean, dns: List<String>, linksKnown: Boolean = true, path: LinkPath? = null, validationKnown: Boolean = true, capabilitiesKnown: Boolean = priority != null) {
         val existing = candidates[key]
         if (existing == null) {
             candidates[key] = Candidate(++generation, priority, validated, validationKnown, dns = dns.toList(), linksKnown = linksKnown, linkPath = path)
@@ -136,7 +137,10 @@ internal class NetworkSelection<K : Any> {
             var changed = existing.losing
             if (existing.losing) existing.probeEpoch = ++generation
             existing.losing = false
-            if (priority != null) {
+            // Legacy snapshots distinguish a missing capabilities object
+            // from one that explicitly disallows this same network.
+            // A known-but-ineligible transport must retire stale DNS/probes.
+            if (capabilitiesKnown) {
                 existing.validationKnown = validationKnown
                 if (updateCapabilities(existing, priority, validated)) changed = true
             }
@@ -182,7 +186,15 @@ internal class NetworkSelection<K : Any> {
         // still exclude blocked candidates until an explicit unblock.
         if (priority != null &&
             ((!candidate.validated && validated) || candidate.priority == null)) {
+            val epoch = candidate.probeEpoch
             recoverLosing(candidate)
+            // A positive OS validation transition on an unchanged handle
+            // is a fresh observation. Retire measurements made before it
+            // (including cached failures) without closing live connections.
+            if (!candidate.validated && validated && candidate.probeEpoch == epoch &&
+                candidate.priority == priority) {
+                candidate.probeEpoch = ++generation
+            }
         }
         candidate.priority = priority
         candidate.validated = validated
@@ -286,13 +298,16 @@ internal class NetworkSelection<K : Any> {
 
     @Synchronized fun best(): Choice<K> = selected
 
+    /** Capture the chosen DNS, generation and its diagnostics together. */
+    @Synchronized fun observation(): Observation<K> = Observation(selected, diagnosticSnapshot(selected))
+
     @Synchronized fun pathType(choice: Choice<K>): Int {
-        if (selected.network != choice.network || selected.generation != choice.generation) return 0
+        if (selected != choice) return 0
         return networkTypeCode(candidates[choice.network]?.priority)
     }
 
     @Synchronized fun diagnosticSnapshot(choice: Choice<K>): SelectedPathDiagnostic? {
-        if (selected.network != choice.network || selected.generation != choice.generation) return null
+        if (selected != choice) return null
         val key = choice.network ?: return SelectedPathDiagnostic(false, 0)
         val candidate = candidates[key] ?: return null
         return SelectedPathDiagnostic(

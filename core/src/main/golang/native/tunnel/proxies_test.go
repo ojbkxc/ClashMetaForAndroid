@@ -473,3 +473,77 @@ func TestQueryProxyGroupReadsLatestRowWithoutBorrowingStaleHistory(t *testing.T)
 		t.Fatal("old group published after replacement")
 	}
 }
+
+func TestQueryProxyGroupRejectsSameNameMemberReplacement(t *testing.T) {
+	clock := time.Now().Add(time.Second)
+	const url = "https://target.invalid/204"
+	row := &historyRowProxy{Proxy: sampleProxy("127.0.0.1:443", C.Vless)}
+	replacement := &historyRowProxy{Proxy: sampleProxy("127.0.0.1:443", C.Vless)}
+	group := &historyGroupProxy{group: &historyReadbackGroup{readbackGroup{
+		name: "selected", kind: C.Selector, now: row.Name(), members: []C.Proxy{row},
+	}}}
+	active := map[string]C.Proxy{group.Name(): group}
+	read := func() map[string]C.Proxy { return active }
+	row.history = func() map[string]C.ProxyState {
+		// Provider refresh, without changing the group or display name.
+		group.group.members = []C.Proxy{replacement}
+		return map[string]C.ProxyState{
+			url: {Alive: true, History: []C.DelayHistory{{Time: clock, Delay: 11}}},
+		}
+	}
+	replacement.history = func() map[string]C.ProxyState {
+		return map[string]C.ProxyState{
+			url: {Alive: true, History: []C.DelayHistory{{Time: clock, Delay: 37}}},
+		}
+	}
+	if got := queryProxyGroup(read, group.Name(), Delay, nil, func() time.Time { return clock }); got != nil {
+		t.Fatal("published old membership despite current same-name replacement")
+	}
+	got := queryProxyGroup(read, group.Name(), Delay, nil, func() time.Time { return clock })
+	if got == nil || len(got.Proxies) != 1 || got.Proxies[0].Delay != 37 {
+		t.Fatal("new membership did not recover on next read")
+	}
+	// A change after conversion, while obtaining the displayed current
+	// selection, must also invalidate the group receipt.
+	group.group.onUnwrap = func() {
+		InvalidateNodeDelays()
+		group.group.onUnwrap = nil
+	}
+	if got := queryProxyGroup(read, group.Name(), Delay, nil, func() time.Time { return clock }); got != nil {
+		t.Fatal("published a group receipt from the retired network generation")
+	}
+}
+
+func TestConvertProxiesInvalidatesEarlierDirectReceiptDuringHandoff(t *testing.T) {
+	clock := time.Now()
+	a := sampleProxy("127.0.0.1:443", C.Vless)
+	b := sampleProxy("127.0.0.1:444", C.Vless)
+	ConfigureNodeMeasurements([]map[string]any{{"name": "test", "type": "vless"}},
+		map[string]C.Proxy{"test": a}, nil, nil)
+	defer ConfigureNodeMeasurements(nil, nil, nil, nil)
+	nodes.mu.Lock()
+	target := nodes.eligible[a]
+	nodes.samples[a] = nodeReading{at: clock, ms: 12, target: target}
+	nodes.mu.Unlock()
+	scope := nodes.scope(nil)
+	if ms, _, state, _ := nodes.state(a, clock, scope); ms != 12 || state != "measured" {
+		t.Fatal("fixture has no direct sample")
+	}
+	calls := 0
+	rows := convertProxies([]C.Proxy{a, b}, nil, "", func() time.Time {
+		calls++
+		if calls == 2 {
+			InvalidateNodeDelays()
+		}
+		return clock
+	}, scope)
+	if len(rows) != 2 {
+		t.Fatal("rows disappeared")
+	}
+	for _, p := range rows {
+		if p.NodeDelay != unknownDisplayDelay || p.NodeTestID != "" || p.NodeFreshForMs != 0 ||
+			p.NodeDelayKind != "" || p.NodeTestState != "unavailable" {
+			t.Fatalf("published retired direct receipt: %+v", p)
+		}
+	}
+}

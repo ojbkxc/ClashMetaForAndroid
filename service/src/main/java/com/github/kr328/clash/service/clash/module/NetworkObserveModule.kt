@@ -124,7 +124,8 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
             val links = if (legacy) connectivity.getLinkProperties(network) else null
             selection.available(network, priority(caps), validated(caps), dns(links),
                 linksKnown = legacy && links != null, path = linkPath(links),
-                validationKnown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && caps != null)
+                validationKnown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && caps != null,
+                capabilitiesKnown = caps != null)
             updates.trySend(Unit)
         }
 
@@ -185,11 +186,15 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
         val recovery = NetworkRecoveryDiagnostics()
         try {
             for (unused in updates) {
-                val next = selection.best()
-                val change = publication.accept(next)
-                val observedAt = if (change.pathChanged) SystemClock.elapsedRealtime() else 0L
-                val observedType = if (change.pathChanged) selection.pathType(next) else 0
-                val accepted = ownership.publish(this) {
+                var event: NetworkSelection.Choice<Network>? = null
+                ownership.publish(this) {
+                    // Acquire owner first, then take one coherent selection
+                    // snapshot. Never cache DNS or path status while waiting
+                    // behind a callback publication or retired owner.
+                    val observation = selection.observation()
+                    val next = observation.choice
+                    val change = publication.accept(next)
+                    val observedAt = if (change.pathChanged) SystemClock.elapsedRealtime() else 0L
                     change.notifyNative(
                         dns = { resetConnections ->
                             Clash.notifyDnsChanged(next.dns, resetConnections)
@@ -206,24 +211,27 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
                     // The OS may deliver capabilities and blocked callbacks before
                     // link properties make this candidate selectable. Record the
                     // first owned selected snapshot even if no transition fired.
-                    val diagnostic = diagnostics.observe(selection.diagnosticSnapshot(next))
+                    val diagnostic = diagnostics.observe(observation.diagnostic)
                     diagnostic.presence?.let { D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_OBSERVED, detail = it) }
                     diagnostic.validation?.let { D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_VALIDATION_STATE, detail = it) }
                     diagnostic.blocked?.let { D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_BLOCKED_STATE, detail = it) }
-                }
-                if (accepted && change.pathChanged) {
-                    val hasPath = next.network != null
-                    D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_CHANGED, detail = if (hasPath) 1 else 0)
-                    val recoveredAfter = recovery.observe(hasPath, observedAt)
-                    if (hasPath) {
-                        D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_TYPE, detail = observedType)
-                        if (recoveredAfter != null)
-                            D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_RESTORED, detail = recoveredAfter)
-                    } else {
-                        D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_LOST, D.Level.WARNING)
+                    if (change.pathChanged) {
+                        val hasPath = next.network != null
+                        D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_CHANGED, detail = if (hasPath) 1 else 0)
+                        val recoveredAfter = recovery.observe(hasPath, observedAt)
+                        if (hasPath) {
+                            D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_TYPE, detail = observation.diagnostic?.type ?: 0)
+                            if (recoveredAfter != null)
+                                D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_RESTORED, detail = recoveredAfter)
+                        } else {
+                            D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_LOST, D.Level.WARNING)
+                        }
+                        // The channel belongs only to this runtime; do not
+                        // suspend while holding the observer ownership lock.
+                        event = next
                     }
-                    enqueueEvent(next.network)
                 }
+                event?.let { enqueueEvent(it.network) }
             }
         } finally {
             observing = false

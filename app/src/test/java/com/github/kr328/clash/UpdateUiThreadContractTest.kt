@@ -45,7 +45,10 @@ class UpdateUiThreadContractTest {
         assertTrue(updater.contains("activity.lifecycleScope.launch(Dispatchers.Main.immediate)"))
         assertTrue(updater.contains("UPDATE_DIALOG_SHOWN"))
         assertTrue(updater.contains("UPDATE_INSTALL_FAILED"))
-        assertTrue(updater.contains("previousPrompt.connectionReady || !connectionReady || installLock.isLocked"))
+        assertTrue(updater.contains("shouldKeepUpdatePrompt(previousPrompt.release, release,"))
+        assertTrue(updater.contains("previousPrompt.connectionReady, connectionReady, installLock.isLocked"))
+        assertTrue(updater.contains("if (!visible(context) || gate.release != release) return"))
+        assertTrue(updater.contains("gate.requiresUpdateFor(release, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)"))
     }
 
     @Test fun reissuedBuildsKeepMonotonicUpgradeOrderAcrossTags() {

@@ -56,7 +56,7 @@ internal object CoreDiagnosticExport {
             for ((parsed, file) in files) {
                 checkActive()
                 remaining -= LogcatReader(file).use { reader ->
-                    reader.forEachRetainedMessage(remaining) { message ->
+                    reader.forEachRetainedMessage(remaining, checkActive) { message ->
                         checkActive()
                         if (records.size >= MAX_RECORDS) throw CoreExportSizeLimitException()
                         records.add(Record(parsed.fileName, message))

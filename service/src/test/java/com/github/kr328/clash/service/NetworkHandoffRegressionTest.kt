@@ -414,6 +414,87 @@ class NetworkHandoffRegressionTest {
         assertFalse(publication.accept(paths.best()).resetConnections)
     }
 
+    @Test fun legacyKnownIneligibleCapabilitiesAreNotAMissingSnapshot() {
+        val paths = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        val wifiPath = NetworkSelection.LinkPath("wifi", setOf("default"))
+        val cellPath = NetworkSelection.LinkPath("cell", setOf("default"))
+        paths.available("wifi", 0, true, listOf("wifi-dns"), path = wifiPath)
+        paths.available("cell", 4, true, listOf("cell-dns"), path = cellPath)
+        val original = paths.best()
+        publication.accept(original)
+
+        // A missing legacy capabilities lookup is unknown, not loss.
+        paths.available("wifi", null, false, emptyList(), linksKnown = false, capabilitiesKnown = false)
+        assertSame(original, paths.best())
+        // A successful lookup with explicit disqualification is different
+        // even if it still has the old LinkProperties/default router.
+        paths.available("wifi", null, true, listOf("wifi-dns"), path = wifiPath, capabilitiesKnown = true)
+        val fallback = paths.best()
+        assertEquals("cell", fallback.network)
+        assertEquals(listOf("cell-dns"), fallback.dns)
+        assertFalse(paths.isProbePath(original))
+        assertTrue(publication.accept(fallback).resetConnections)
+
+        paths.available("wifi", null, false, emptyList(), linksKnown = false, capabilitiesKnown = false)
+        assertSame(fallback, paths.best())
+        paths.capabilities("wifi", 0, true)
+        assertEquals("wifi", paths.best().network)
+        assertFalse(paths.isProbePath(original))
+        assertTrue(publication.accept(paths.best()).resetConnections)
+        assertFalse(publication.accept(paths.best()).resetConnections)
+    }
+
+    @Test fun positiveValidationRefreshesOldMeasurementsWithoutClosingConnections() {
+        for (priority in listOf(0, 4)) {
+            val paths = NetworkSelection<String>()
+            val publication = NetworkPublication<String>()
+            paths.available("only-network", priority, false, listOf("dns"))
+            val original = paths.best()
+            publication.accept(original)
+            assertTrue(paths.isProbePath(original)) // validation is preference only
+
+            paths.capabilities("only-network", priority, true)
+            val recovered = paths.best()
+            assertFalse(paths.isProbePath(original))
+            assertTrue(paths.isProbePath(recovered))
+            assertEquals(original.generation, recovered.generation)
+            assertEquals(NetworkPublication.Change(false, false, false), publication.accept(recovered))
+            repeat(10) {
+                paths.capabilities("only-network", priority, true)
+                assertSame(recovered, paths.best())
+            }
+
+            // A validation-negative callback alone doesn't prove physical loss.
+            paths.capabilities("only-network", priority, false)
+            assertSame(recovered, paths.best())
+            assertTrue(paths.isProbePath(recovered))
+        }
+    }
+
+    @Test fun publicationSnapshotPairsDnsAndDiagnosticBeforeNextCallback() {
+        val paths = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        paths.available("wifi", 0, true, listOf("old-dns"))
+        val first = paths.observation()
+        publication.accept(first.choice)
+        assertEquals(1, first.diagnostic!!.type)
+        assertEquals(2, first.diagnostic!!.validation)
+        paths.dns("wifi", listOf("new-dns"))
+        paths.capabilities("wifi", 0, false)
+
+        val next = paths.observation()
+        assertEquals(first.choice.generation, next.choice.generation)
+        assertNotEquals(first.choice.probeEpoch, next.choice.probeEpoch)
+        assertEquals(listOf("old-dns"), first.choice.dns)
+        assertEquals(2, first.diagnostic!!.validation)
+        assertNull(paths.diagnosticSnapshot(first.choice))
+        assertEquals(0, paths.pathType(first.choice))
+        assertEquals(listOf("new-dns"), next.choice.dns)
+        assertEquals(1, next.diagnostic!!.validation)
+        assertEquals(NetworkPublication.Change(false, false, true), publication.accept(next.choice))
+    }
+
     @Test fun repeatedProbeAndEquivalentCallbacksReuseSnapshotWithoutReset() {
         val paths = NetworkSelection<String>()
         val publication = NetworkPublication<String>()

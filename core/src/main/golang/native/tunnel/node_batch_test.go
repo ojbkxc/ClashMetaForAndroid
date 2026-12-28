@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
@@ -56,5 +57,28 @@ func TestMixedSubscriptionDirectBatchAndExplicitAlias(t *testing.T) {
 	}
 	if err := b.measureMembers(members, b.scope(nil), id, probe); err != nil || b.samples[aliases[0]].ms != 21 {
 		t.Fatal("explicit test of an exact manual member was lost", err)
+	}
+}
+
+// A resolver/adapter can return a successful-looking RTT even after context
+// expiry. The individual timeout must not be mistaken for a successful
+// measurement just because other workers still hold an active batch.
+func TestIndividualNodeDeadlineDoesNotPublishLateSuccess(t *testing.T) {
+	p := sampleProxy("127.0.0.1:443", C.Vless)
+	b := &nodeBatch{
+		eligible: map[C.Proxy]nodeTarget{p: {kind: "tcp"}},
+		samples: map[C.Proxy]nodeReading{},
+	}
+	// No real socket: return a positive value only after the per-node
+	// deadline. The overall 12-second batch must still be active.
+	if err := b.runScoped([]C.Proxy{p}, b.scope(nil), func(ctx context.Context, _ C.Proxy, _ nodeTarget) int {
+		<-ctx.Done()
+		return 18
+	}); err != nil {
+		t.Fatal("a current failed attempt should complete with a failure receipt", err)
+	}
+	ms, kind, state, ttl := b.state(p, time.Now(), b.scope(nil))
+	if ms != unknownDisplayDelay || kind != "" || state != "failed" || ttl <= 0 {
+		t.Fatalf("late success leaked to direct RTT display: %d/%s/%s/%d", ms, kind, state, ttl)
 	}
 }

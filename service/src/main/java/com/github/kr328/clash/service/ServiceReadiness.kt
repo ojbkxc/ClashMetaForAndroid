@@ -33,12 +33,12 @@ internal class ServiceReadiness {
         if (session === owner) profile = null
     }
 
-    @Synchronized fun quiesce(session: Any, onQuiesce: () -> Unit = {}) {
-        if (session === owner) {
-            stopping = true
-            profile = null
-            onQuiesce()
-        }
+    @Synchronized fun quiesce(session: Any, onQuiesce: () -> Unit = {}): Boolean {
+        if (session !== owner) return false
+        stopping = true
+        profile = null
+        onQuiesce()
+        return true
     }
 
     @Synchronized fun end(session: Any, onEnd: () -> Unit): Boolean {

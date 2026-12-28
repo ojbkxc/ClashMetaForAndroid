@@ -11,35 +11,32 @@ import com.github.kr328.clash.service.clash.module.*
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.sendClashStopped
 import com.github.kr328.clash.service.util.shouldReclaimForMemoryPressure
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.withContext
 
 class ClashService : BaseService() {
     private val self: ClashService
         get() = this
 
-    private var reason: String? = null
+    @Volatile private var reason: String? = null
 
-    private val runtime = clashRuntime {
-        val store = ServiceStore(self)
-
-        val close = install(CloseModule(self))
-        val config = install(ConfigurationModule(self))
-        val network = install(NetworkObserveModule(self))
-
-        if (store.dynamicNotification)
-            install(DynamicNotificationModule(self))
-        else
-            install(StaticNotificationModule(self))
-
-        install(AppListCacheModule(self))
-        install(TimeZoneModule(self))
-        install(SuspendModule(self))
-
+    private val runtime = clashRuntime(onFinished = ::onRuntimeFinished) {
         try {
+            val store = ServiceStore(self)
+
+            val close = install(CloseModule(self))
+            val config = install(ConfigurationModule(self))
+            val network = install(NetworkObserveModule(self))
+
+            if (store.dynamicNotification)
+                install(DynamicNotificationModule(self))
+            else
+                install(StaticNotificationModule(self))
+
+            install(AppListCacheModule(self))
+            install(TimeZoneModule(self))
+            install(SuspendModule(self))
+
             while (isActive) {
                 val quit = select<Boolean> {
                     close.onEvent {
@@ -57,19 +54,22 @@ class ClashService : BaseService() {
 
                 if (quit) break
             }
-        } catch (cancelled: CancellationException) {
-            // Normal stop/owner teardown is not a runtime failure.
-            throw cancelled
-        } catch (e: Exception) {
-            D.recordServiceException(D.Source.PROXY, e)
-            Log.e("Create clash runtime: ${e.message}", e)
-
-            reason = e.message
         } finally {
-            withContext(NonCancellable) {
-                StatusProvider.quiesce(self)
-                stopSelf()
+            // Withdraw readiness before module/native cleanup begins.
+            StatusProvider.quiesce(self)
+        }
+    }
+
+    private fun onRuntimeFinished(failure: Exception?) {
+        if (!StatusProvider.quiesce(this)) return
+        try {
+            if (failure != null) {
+                reason = reason ?: failure.message ?: "Proxy runtime failed"
+                D.recordServiceException(D.Source.PROXY, failure)
+                Log.e("Create clash runtime failed")
             }
+        } finally {
+            stopSelf()
         }
     }
 

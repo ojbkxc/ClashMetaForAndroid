@@ -5,6 +5,24 @@ import org.junit.Test
 
 class StartupUpdateGateTest {
     private val candidate = ReleasePolicy.Release("v2.0.3", 200006, "apk", "https://example.invalid")
+    @Test fun reusedTagWithNewBuildReplacesIdlePromptAndRejectsSupersededMetadata() {
+        val reissued = candidate.copy(code = 200007)
+        val gate = StartupUpdateGate().checked(1000, candidate).checked(2000, reissued)
+        assertFalse(gate.requiresUpdateFor(candidate, "2.0.3", 200003))
+        assertTrue(gate.requiresUpdateFor(reissued, "2.0.3", 200003))
+        assertFalse(gate.deferAfterInstallerFailure(reissued).requiresUpdateFor(reissued, "2.0.3", 200003))
+        assertFalse(shouldKeepUpdatePrompt(candidate, reissued, true, true, false))
+        assertTrue(shouldKeepUpdatePrompt(candidate, reissued, true, true, true))
+    }
+
+    @Test fun samePromptPreservesExistingInstallAndOnlyUpgradesOfflinePromptWhenSafe() {
+        assertTrue(shouldKeepUpdatePrompt(candidate, candidate, true, true, false))
+        assertTrue(shouldKeepUpdatePrompt(candidate, candidate, true, false, false))
+        assertTrue(shouldKeepUpdatePrompt(candidate, candidate, false, false, false))
+        assertFalse(shouldKeepUpdatePrompt(candidate, candidate, false, true, false))
+        assertTrue(shouldKeepUpdatePrompt(candidate, candidate, false, true, true))
+    }
+
     @Test fun overlappingStartupAndProfileEventsSettleIntoOneRetry() {
         val path = UpdatePathGeneration()
         val old = path.generation

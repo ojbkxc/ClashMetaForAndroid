@@ -191,6 +191,12 @@ func (b *nodeBatch) finishRouteHealth(gen uint64, now time.Time) {
 	}
 }
 
+func (b *nodeBatch) nodeScopeCurrent(sc nodeScope) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return sc.gen == b.generation
+}
+
 func (b *nodeBatch) routeHistoryCurrent(sc nodeScope) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -605,7 +611,18 @@ func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(con
 				single, stop := context.WithTimeout(ctx, nodeConnectTimeout)
 				reason := probeUnknown
 				ms := probe(context.WithValue(single, probeDiagnosticContextKey{}, &reason), p, targets[p])
-				if ms > 0 && ms < unknownDisplayDelay {
+				// The adapter or resolver can return after its individual deadline
+				// even if the overall batch is still alive. Never publish a late
+				// positive RTT as a current measurement. Check before stop(),
+				// which would otherwise cancel even a timely result.
+				if err := single.Err(); err != nil {
+					ms = unknownDisplayDelay
+					reason = classifyProbeError(err, "")
+				} else if deadline, ok := single.Deadline(); ok && !time.Now().Before(deadline) {
+					// A deadline can pass before its timer goroutine publishes Err.
+					ms = unknownDisplayDelay
+					reason = probeTimeout
+				} else if ms > 0 && ms < unknownDisplayDelay {
 					reason = probeOK
 				}
 				stop()

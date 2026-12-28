@@ -35,7 +35,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     private val self: TunService
         get() = this
 
-    private var reason: String? = null
+    @Volatile private var reason: String? = null
     private var stopReceiverRegistered = false
     private val stopReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -46,7 +46,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         }
     }
 
-    private val runtime = clashRuntime {
+    private val runtime = clashRuntime(onFinished = ::onRuntimeFinished) {
         TS.RUNTIME_ENTERED.record()
         val store = ServiceStore(self)
 
@@ -55,12 +55,8 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         val tun = TunModule(self)
         withTunLifetime(close = {
             StatusProvider.quiesce(self)
-            try {
-                traceTunOperation(TS.CLEANUP_STARTED, TS.CLEANUP_RETURNED, TS.CLEANUP_EXCEPTION) {
-                    tun.close()
-                }
-            } finally {
-                stopSelf()
+            traceTunOperation(TS.CLEANUP_STARTED, TS.CLEANUP_RETURNED, TS.CLEANUP_EXCEPTION) {
+                tun.close()
             }
         }) {
             val network = install(NetworkObserveModule(self))
@@ -74,47 +70,36 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
             install(TimeZoneModule(self))
             install(SuspendModule(self))
 
-            try {
-                currentCoroutineContext().ensureActive()
-                tun.open()
-                currentCoroutineContext().ensureActive()
-                // Native TUN must have accepted the socket before a profile can signal ready.
-                val config = install(ConfigurationModule(self))
+            currentCoroutineContext().ensureActive()
+            tun.open()
+            currentCoroutineContext().ensureActive()
+            // Native TUN must have accepted the socket before a profile can signal ready.
+            val config = install(ConfigurationModule(self))
 
-                while (isActive) {
-                    val quit = select<Boolean> {
-                        config.onEvent {
-                            val stop = config.stopAfterFailure(it)
-                            if (stop) reason = it.message
-                            stop
-                        }
-                        network.onEvent { n ->
-                            if (Build.VERSION.SDK_INT in 22..28) @TargetApi(22) {
-                                val accepted = updateLegacyUnderlyingNetwork(n) { candidate ->
-                                    setUnderlyingNetworks(candidate?.let { arrayOf(it) })
-                                }
-                                if (!accepted) {
-                                    // A late callback or a revoked VPN may reject the update.
-                                    // Do not disconnect or retry service startup here.
-                                    Log.w("VPN underlying network update rejected")
-                                }
-                            }
-
-                            false
-                        }
+            while (isActive) {
+                val quit = select<Boolean> {
+                    config.onEvent {
+                        val stop = config.stopAfterFailure(it)
+                        if (stop) reason = it.message
+                        stop
                     }
+                    network.onEvent { n ->
+                        if (Build.VERSION.SDK_INT in 22..28) @TargetApi(22) {
+                            val accepted = updateLegacyUnderlyingNetwork(n) { candidate ->
+                                setUnderlyingNetworks(candidate?.let { arrayOf(it) })
+                            }
+                            if (!accepted) {
+                                // A late callback or a revoked VPN may reject the update.
+                                // Do not disconnect or retry service startup here.
+                                Log.w("VPN underlying network update rejected")
+                            }
+                        }
 
-                    if (quit) break
+                        false
+                    }
                 }
-            } catch (cancelled: CancellationException) {
-                // Normal stop/owner teardown is not a runtime failure.
-                throw cancelled
-            } catch (e: Exception) {
-                TS.RUNTIME_EXCEPTION.record()
-                D.recordServiceException(D.Source.TUN, e)
-                Log.e("Create clash runtime failed")
 
-                reason = e.message
+                if (quit) break
             }
         }
     }
@@ -144,6 +129,22 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun onRuntimeFinished(failure: Exception?) {
+        // The owner may have been released while native teardown ran. A
+        // stale completion must not withdraw the replacement's readiness.
+        if (!StatusProvider.quiesce(this)) return
+        try {
+            if (failure != null) {
+                reason = reason ?: failure.message ?: "VPN runtime failed"
+                TS.RUNTIME_EXCEPTION.record()
+                D.recordServiceException(D.Source.TUN, failure)
+                Log.e("Create clash runtime failed")
+            }
+        } finally {
+            stopSelf()
+        }
     }
 
     private fun requestShutdown() {

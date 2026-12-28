@@ -18,10 +18,13 @@ interface ClashRuntime {
     fun requestGc()
 }
 
-fun CoroutineScope.clashRuntime(block: suspend ClashRuntimeScope.() -> Unit): ClashRuntime {
+fun CoroutineScope.clashRuntime(
+    onFinished: (Exception?) -> Unit,
+    block: suspend ClashRuntimeScope.() -> Unit
+): ClashRuntime {
     return object : ClashRuntime {
         override fun launch() {
-            launch(Dispatchers.IO) {
+            launchOwnedRuntime(Dispatchers.IO, onFinished) {
                 globalLock.withLock {
                     Log.d("ClashRuntime: initialize")
 

@@ -76,6 +76,59 @@ class DiagnosticReportFileTest {
         } finally { file.delete() }
     }
 
+    @Test fun streamingLegacyExportBoundsOversizedRecordsAndContinuesAfterEmbeddedCr() {
+        val file = Files.createTempFile("diag-large-record", ".log").toFile()
+        try {
+            // This exceeds the export's 8 MiB chronological path and forces
+            // the streaming fallback. No prefix or tail of its private data
+            // may be copied into a report.
+            file.outputStream().buffered().use { output ->
+                output.write("10:Info:before\r\n11:Info:private-fixture-prefix".toByteArray())
+                repeat(1100) { output.write(ByteArray(8192) { 'x'.code.toByte() }) }
+                output.write("private-fixture-tail\n20:Info:embedded\rreturn\n30:Info:after\n40:Info:torn".toByteArray())
+            }
+            val captures = listOf(requireNotNull(LogFile.parseFromFileName("clash-1000.log")) to file)
+            assertNull(CoreDiagnosticExport.orderedOrNull(captures))
+            val retained = mutableListOf<String>()
+            var checks = 0
+            LogcatReader(file).use { reader ->
+                reader.forEachRetainedMessage(checkActive = { checks++ }) { retained += it.message }
+            }
+            assertEquals(4, retained.size)
+            assertEquals("before", retained[0])
+            assertTrue(retained[1].contains("Oversized legacy core record omitted"))
+            assertFalse(retained.joinToString().contains("private-fixture"))
+            assertEquals("embedded\\rreturn", retained[2])
+            assertEquals("after", retained[3])
+            assertTrue(checks > 1000) // cancellation is checked within the large record
+            assertFalse(retained.any { it.contains("torn") })
+            var cancellationChecks = 0
+            var emitted = 0
+            val cancelled = runCatching {
+                LogcatReader(file).use { reader ->
+                    reader.forEachRetainedMessage(checkActive = {
+                        if (++cancellationChecks == 3) throw java.util.concurrent.CancellationException()
+                    }) { emitted++ }
+                }
+            }
+            assertTrue(cancelled.exceptionOrNull() is java.util.concurrent.CancellationException)
+            assertEquals(1, emitted)
+        } finally { file.delete() }
+    }
+
+    @Test fun timelineTailKeepsExactRecordBoundaryButSkipsPartialUtf8AndTornRows() {
+        val file = Files.createTempFile("diag-tail-boundary", ".log").toFile()
+        try {
+            val first = "10:Info:first\n"
+            val tail = "20:Info:连接正常\n30:Info:done\n40:Info:torn"
+            file.writeText(first + tail)
+            val size = tail.toByteArray(Charsets.UTF_8).size
+            assertEquals(listOf("连接正常", "done"), LogcatReader(file).use { it.readTail(size) }.map { it.message })
+            assertEquals(listOf("done"), LogcatReader(file).use { it.readTail(size - 1) }.map { it.message })
+            assertTrue(LogcatReader(file).use { it.readTail(0) }.isEmpty())
+        } finally { file.delete() }
+    }
+
     @Test fun userShareUsesExactReadOnlyFileAndSaveFreezesReportBeforeOpeningPicker() {
         val repo = generateSequence(File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
             .first { it.resolve("settings.gradle.kts").isFile && it.resolve("app/src/main/java").isDirectory }

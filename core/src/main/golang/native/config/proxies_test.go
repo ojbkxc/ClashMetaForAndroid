@@ -1,9 +1,12 @@
 package config
 
 import (
+	"encoding/base64"
 	"testing"
 
 	"github.com/metacubex/mihomo/adapter"
+	"github.com/metacubex/mihomo/adapter/outbound"
+	"github.com/metacubex/mihomo/common/structure"
 	"github.com/metacubex/mihomo/config"
 )
 
@@ -285,4 +288,93 @@ func TestPatchProxies_ExplicitMalformedOrContradictoryFieldsAreNotHidden(t *test
 		proxy["smux"].(map[string]any)["enabled"] != false {
 		t.Fatal("explicit provider field was silently replaced")
 	}
+}
+
+// The actual pinned adapter requires TLS when a Reality public key is
+// configured. The compatibility patch must not conceal an explicit false
+// or invalid value merely because the provider uses a decoder alias.
+func TestPatchProxiesRealityAuthoredTLSAliasReachesValidation(t *testing.T) {
+	key := base64.RawURLEncoding.EncodeToString(append([]byte{9}, make([]byte, 31)...))
+	for _, tc := range []struct {
+		name string
+		value any
+	}{
+		{"disabled", false},
+		{"invalid", "not-a-bool"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := map[string]any{
+				"name": "fixture", "type": "vless", "server": "fixture.invalid", "port": 443,
+				"uuid": "11111111-1111-4111-8111-111111111111", "TLS": tc.value,
+				"reality-opts": map[string]any{"public-key": key}, "Client_Fingerprint": "chrome",
+			}
+			if p, err := adapter.ParseProxy(row); err == nil {
+				_ = p.Close()
+				t.Fatal("fixture must fail upstream validation")
+			}
+			patchProxyMap(row, "safari")
+			if _, exists := row["tls"]; exists || row["TLS"] != tc.value {
+				t.Fatal("compatibility patch overrode authored TLS alias")
+			}
+			if _, exists := row["client-fingerprint"]; exists || row["Client_Fingerprint"] != "chrome" {
+				t.Fatal("compatibility patch overrode authored fingerprint alias")
+			}
+			if p, err := adapter.ParseProxy(row); err == nil {
+				_ = p.Close()
+				t.Fatal("compatibility patch concealed invalid authored TLS configuration")
+			}
+		})
+	}
+}
+
+func TestPatchProxiesPreservesPinnedDecoderFieldPrecedence(t *testing.T) {
+	decoder := structure.NewDecoder(structure.Option{TagName: "proxy", WeaklyTypedInput: true, KeyReplacer: structure.DefaultKeyReplacer})
+	vless := map[string]any{
+		"name": "fixture", "type": "vless", "server": "fixture.invalid", "port": 443,
+		"uuid": "11111111-1111-4111-8111-111111111111",
+		"TLS": true, "SERVERNAME": "authored.invalid", "sni": "legacy.invalid",
+		"Client_Fingerprint": "chrome", "reality-opts": map[string]any{"public-key": "fixture"},
+	}
+	patchProxyMap(vless, "safari")
+	var v outbound.VlessOption
+	if err := decoder.Decode(vless, &v); err != nil || !v.TLS || v.ServerName != "authored.invalid" || v.ClientFingerprint != "chrome" {
+		t.Fatal("VLESS authored values lost decoder precedence")
+	}
+	for _, kind := range []string{"anytls", "hysteria2"} {
+		row := map[string]any{"type": kind, "SNI": "authored.invalid", "servername": "legacy.invalid"}
+		patchProxyMap(row, "")
+		if _, ok := row["sni"]; ok || row["SNI"] != "authored.invalid" {
+			t.Fatal("legacy field replaced a decoder-recognized SNI alias")
+		}
+		// Multiple noncanonical keys are ambiguous in the pinned decoder.
+		// Do not pick a new winner by introducing a canonical fallback.
+		row["Sni"] = "other.invalid"
+		patchProxyMap(row, "")
+		if _, ok := row["sni"]; ok {
+			t.Fatal("ambiguous aliases were hidden by a new exact key")
+		}
+		// A deliberately authored exact key already wins even when an alias
+		// is also present. Preserve that prior behavior.
+		row["sni"] = "exact.invalid"
+		patchProxyMap(row, "")
+		if row["sni"] != "exact.invalid" || row["SNI"] != "authored.invalid" {
+			t.Fatal("exact key precedence changed or an authored alias was deleted")
+		}
+	}
+	// The existing normalization of an explicitly disabled obfs option
+	// must not accidentally expose a different case alias after deletion.
+	hy := map[string]any{
+		"name": "fixture", "type": "hysteria2", "server": "fixture.invalid", "port": 443,
+		"password": "fixture", "obfs": "none", "OBFS": "salamander", "obfs-password": "fixture",
+	}
+	patchProxyMap(hy, "")
+	var h outbound.Hysteria2Option
+	if err := decoder.Decode(hy, &h); err != nil || h.Obfs != "" || hy["OBFS"] != "salamander" {
+		t.Fatal("disabled exact obfs exposed the authored duplicate alias")
+	}
+	p, err := adapter.ParseProxy(hy)
+	if err != nil {
+		t.Fatal("disabled canonical obfs did not reach upstream parser")
+	}
+	_ = p.Close()
 }
