@@ -40,6 +40,18 @@ unknown source cannot trigger this additional reset. The observer snapshots
 existing trackers before updating DNS and interface state. It waits for up
 to eight concurrent closes and skips new or replaced trackers.
 
+On a physical path change, used static Hysteria2 and AnyTLS clients retire
+their QUIC and idle TLS sessions. The next request creates a fresh client.
+Ordinary streams on the same path still share sessions. Pending opens on
+these clients and plain TCP VLESS are canceled, and late results are closed.
+DNS-only updates keep the sessions. Provider-managed, chained, multiplexed
+and explicitly bound routes retain their upstream lifecycle.
+
+The loopback tests exercise QUIC reuse, AnyTLS idle connection retirement
+and VLESS over TLS. They do not authenticate production credentials or test
+REALITY on a carrier network. Measure time to the first successful request
+through the selected route after a handoff separately from direct node RTT.
+
 In mixed groups the direct probe batch and its UI totals omit exact
 subscription information labels. Single-node retests and hints-only lists
 remain available. Provider-wide site checks still follow the provider's

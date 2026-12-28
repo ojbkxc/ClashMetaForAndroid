@@ -1,0 +1,259 @@
+package config
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/metacubex/mihomo/adapter"
+	"github.com/metacubex/mihomo/adapter/outbound"
+	"github.com/metacubex/mihomo/common/structure"
+	C "github.com/metacubex/mihomo/constant"
+	MT "github.com/metacubex/mihomo/tunnel"
+)
+
+// A tunnel tracker represents an application connection. It does not own
+// the underlying Hy2 QUIC connection or the AnyTLS idle session pool.
+// Keep the proxy, its group membership, metadata, ID and URL history stable.
+// Only the transport used to establish new streams changes on a handoff.
+type mobileTransport struct {
+	outbound.ProxyAdapter
+	mu      sync.Mutex
+	current *pathClient
+	reopen  func() (outbound.ProxyAdapter, error)
+	closed  bool
+}
+
+type pathClient struct {
+	adapter outbound.ProxyAdapter
+	pending map[*pathDial]struct{} // nil until the first request
+	dispose bool                   // close after the last dial releases it
+}
+
+type pathDial struct {
+	client *pathClient
+	cancel context.CancelFunc
+}
+
+var errPathChanged = errors.New("physical network changed")
+var errReopenTransport = errors.New("cannot restore proxy transport")
+
+func (p *mobileTransport) start(ctx context.Context) (*pathDial, context.Context, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, nil, io.ErrClosedPipe
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if p.current == nil {
+		// A constructor does no dialing. Serialize only this node's first
+		// construction, never concurrent network I/O.
+		client, err := p.reopen()
+		if err != nil {
+			return nil, nil, errReopenTransport
+		}
+		if client.Type() != p.Type() || client.Name() != p.Name() || client.Addr() != p.Addr() ||
+			client.ProxyInfo() != p.ProxyInfo() || client.SupportUDP() != p.SupportUDP() {
+			_ = client.Close()
+			return nil, nil, errReopenTransport
+		}
+		p.current = &pathClient{adapter: client}
+	}
+	c := p.current
+	if c.pending == nil {
+		c.pending = make(map[*pathDial]struct{})
+	}
+	child, cancel := context.WithCancel(ctx)
+	d := &pathDial{client: c, cancel: cancel}
+	c.pending[d] = struct{}{}
+	return d, child, nil
+}
+
+func (p *mobileTransport) finish(d *pathDial) bool {
+	d.cancel()
+	p.mu.Lock()
+	c := d.client
+	delete(c.pending, d)
+	current := p.current == c
+	dispose := c.dispose && len(c.pending) == 0
+	p.mu.Unlock()
+	if dispose {
+		_ = c.adapter.Close()
+	}
+	return current
+}
+
+func dialOnPath[T io.Closer](p *mobileTransport, ctx context.Context, metadata *C.Metadata,
+	open func(outbound.ProxyAdapter, context.Context, *C.Metadata) (T, error)) (T, error) {
+	var zero T
+	d, child, err := p.start(ctx)
+	if err != nil {
+		return zero, err
+	}
+	// ResolveUDP can fill DstIP on the caller's metadata. A core retry
+	// reuses that pointer, so discard old-path resolution with the dial.
+	before := metadata.DstIP
+	conn, err := open(d.client.adapter, child, metadata)
+	if !p.finish(d) {
+		// A transport can ignore cancellation or complete just as we change
+		// paths. Never publish its result or replay application data here.
+		metadata.DstIP = before
+		if any(conn) != nil {
+			_ = conn.Close()
+		}
+		return zero, errPathChanged
+	}
+	return conn, err
+}
+
+func (p *mobileTransport) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
+	return dialOnPath(p, ctx, metadata, outbound.ProxyAdapter.DialContext)
+}
+
+func (p *mobileTransport) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
+	return dialOnPath(p, ctx, metadata, outbound.ProxyAdapter.ListenPacketContext)
+}
+
+// Detach before cancellation. The observer never waits for a stalled dial.
+// The last returning dial owns disposal if it was in use at detachment.
+func (p *mobileTransport) detach(final bool) outbound.ProxyAdapter {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil
+	}
+	c := p.current
+	if final {
+		p.closed = true
+		p.reopen = nil
+	}
+	if c == nil || (!final && c.pending == nil) {
+		return nil
+	}
+	if !final && p.reopen == nil {
+		// Plain VLESS opens a new TCP connection per dial. It only needs
+		// cancellation of pending opens, not a new adapter.
+		p.current = &pathClient{adapter: c.adapter}
+	} else {
+		c.dispose = true
+		p.current = nil
+	}
+	for d := range c.pending {
+		d.cancel()
+	}
+	if c.dispose && len(c.pending) == 0 {
+		return c.adapter
+	}
+	return nil
+}
+
+func (p *mobileTransport) Close() error {
+	if c := p.detach(true); c != nil {
+		return c.Close()
+	}
+	return nil
+}
+
+type mobileTransports []*mobileTransport
+
+var installedTransports atomic.Pointer[mobileTransports]
+
+// Only run on newly parsed, unpublished static adapters. Providers own their
+// own replacement lifecycle. Leave chains, custom bindings, mux and external
+// credential files to the original adapter as well.
+func prepareMobileTransports(rows []map[string]any, parsed map[string]C.Proxy) mobileTransports {
+	var clients mobileTransports
+	decoder := structure.NewDecoder(structure.Option{
+		TagName: "proxy", WeaklyTypedInput: true, KeyReplacer: structure.DefaultKeyReplacer,
+	})
+	basic := outbound.BasicOption{TunnelForAPI: MT.Tunnel}
+	for _, row := range rows {
+		name, _ := row["name"].(string)
+		proxy, ok := parsed[name].(*adapter.Proxy)
+		if !ok || !canonicalTransportKeys(row) {
+			continue
+		}
+		initial, ok := proxy.Adapter().(outbound.ProxyAdapter)
+		if !ok {
+			continue
+		}
+		info := initial.ProxyInfo()
+		if info.ProviderName != "" || info.SMUX || info.DialerProxy != "" || info.Interface != "" || info.RoutingMark != 0 {
+			continue
+		}
+		p := &mobileTransport{ProxyAdapter: initial, current: &pathClient{adapter: initial}}
+		switch initial.Type() {
+		case C.AnyTLS:
+			opts := outbound.AnyTLSOption{BasicOption: basic}
+			if decoder.Decode(row, &opts) != nil || opts.Certificate != "" || opts.PrivateKey != "" {
+				continue
+			}
+			p.reopen = transportFactory(opts, outbound.NewAnyTLS)
+		case C.Hysteria2:
+			opts := outbound.Hysteria2Option{BasicOption: basic}
+			if decoder.Decode(row, &opts) != nil || opts.Certificate != "" || opts.PrivateKey != "" || opts.RealmOpts.Enable {
+				continue
+			}
+			p.reopen = transportFactory(opts, outbound.NewHysteria2)
+		case C.Vless:
+			if network, ok := row["network"]; ok && network != "" && network != "tcp" {
+				continue
+			}
+		default:
+			continue
+		}
+		proxy.ProxyAdapter = p
+		clients = append(clients, p)
+	}
+	return clients
+}
+
+// The core tolerates case/underscore aliases. Ambiguous duplicate keys could
+// decode differently on a second pass. Keep those rows entirely upstream.
+func canonicalTransportKeys(row map[string]any) bool {
+	for key := range row {
+		if strings.Contains(key, "_") || key != strings.ToLower(key) {
+			return false
+		}
+	}
+	return true
+}
+
+// Keep only typed constructor options, never raw subscription rows. Use
+// the same constructors and auto-close wrapper as the pinned core parser.
+func transportFactory[O any, A outbound.ProxyAdapter](opts O, build func(O) (A, error)) func() (outbound.ProxyAdapter, error) {
+	return func() (outbound.ProxyAdapter, error) {
+		next, err := build(opts)
+		if err != nil {
+			return nil, errReopenTransport
+		}
+		return outbound.NewAutoCloseProxyAdapter(next), nil
+	}
+}
+
+func (clients mobileTransports) reset() {
+	var previous []outbound.ProxyAdapter
+	for _, p := range clients {
+		if old := p.detach(false); old != nil {
+			previous = append(previous, old)
+		}
+	}
+	for _, old := range previous {
+		_ = old.Close()
+	}
+}
+
+// Bind the reset to the profile active before DNS refresh. If a replacement
+// profile starts in the meantime, its connections belong to a different set.
+func PrepareTransportReset() func() {
+	clients := installedTransports.Load()
+	if clients == nil {
+		return func() {}
+	}
+	return clients.reset
+}

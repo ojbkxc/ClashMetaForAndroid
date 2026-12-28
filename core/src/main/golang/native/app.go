@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"cfa/native/app"
+	"cfa/native/config"
 	"cfa/native/tunnel"
 
 	"github.com/metacubex/mihomo/component/iface"
@@ -55,6 +56,7 @@ func resetNetwork(servers *string) {
 	// The Android network observer serializes runtime ownership and waits for this
 	// JNI call before publishing the new physical path. A detached goroutine could
 	// instead close traffic that belongs to the successor runtime.
+	resetTransports := config.PrepareTransportReset()
 	tunnel.ResetNetworkConnections(func() {
 		tunnel.InvalidateNodeDelays()
 		log.Infoln("[APP] primary network changed, flushing interface cache and resetting connections")
@@ -63,6 +65,7 @@ func resetNetwork(servers *string) {
 		}
 		iface.FlushCache()
 		dns.FlushCacheWithDefaultResolver()
+		resetTransports()
 	})
 }
 

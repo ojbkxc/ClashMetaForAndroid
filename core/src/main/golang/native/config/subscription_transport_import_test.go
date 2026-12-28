@@ -111,10 +111,37 @@ func TestStaticSubscriptionTransportImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer discardUnappliedConfig(cfg)
+	clients := prepareMobileTransports(patched.Proxy, cfg.Proxies)
+	if len(clients) != len(rows) {
+		t.Fatal("expected mobile handoff support for each static transport")
+	}
+	clients.reset() // unused transports must not be reconstructed
 	for name, kind := range types {
 		if proxy := cfg.Proxies[name]; proxy == nil || proxy.Type() != kind {
 			t.Fatal("transport adapter missing or substituted")
 		}
+		p, ok := cfg.Proxies[name].Adapter().(*mobileTransport)
+		if !ok || p.current == nil || p.current.adapter != p.ProxyAdapter {
+			t.Fatal("unused transport was replaced")
+		}
+		if kind == C.Vless {
+			if p.reopen != nil {
+				t.Fatal("plain VLESS does not need session reconstruction")
+			}
+			continue
+		}
+		restored, err := p.reopen()
+		if err != nil {
+			t.Fatal("could not reconstruct transport")
+		}
+		if restored.Name() != name || restored.Type() != kind || restored.Addr() != p.Addr() ||
+			restored.ProxyInfo() != p.ProxyInfo() || restored.SupportUDP() != p.SupportUDP() {
+			t.Fatal("restored transport changed the configured route")
+		}
+		_ = restored.Close()
+	}
+	if !reflect.DeepEqual(unpatched.Proxy, patched.Proxy) {
+		t.Fatal("reconstruction changed canonical subscription parameters")
 	}
 
 	if err := FetchAndValid(dir, "", false, func(string) {}); err != nil {

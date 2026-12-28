@@ -114,6 +114,10 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 	}
 	cfg.Rules = rules
 
+	// Install guards before any provider checks or application dials can
+	// observe these adapters. Validation-only parses never register clients.
+	clients := prepareMobileTransports(rawCfg.Proxy, cfg.Proxies)
+	installedTransports.Store(&clients)
 	// Cancel old endpoint measurements before swapping the live adapter instances.
 	tunnel.ConfigureNodeMeasurements(rawCfg.Proxy, cfg.Proxies, cfg.Providers, rawCfg.ProxyProvider)
 	// like hub.Parse()
@@ -138,6 +142,7 @@ func LoadDefault() {
 		panic(err.Error())
 	}
 
+	installedTransports.Store(nil)
 	tunnel.ConfigureNodeMeasurements(nil, nil, nil, nil)
 	hub.ApplyConfig(cfg)
 	publishPurposeReceipt(PurposeRoutePolicy{Routes: []PurposeRoute{}}, nil, nil)

@@ -16,18 +16,19 @@ func TestExplicitIncompleteRealityOptionsCannotFallBackToOrdinaryTLS(t *testing.
 	if reality, err := (outbound.RealityOptions{ShortID: "01"}).Parse(); err != nil || reality != nil {
 		t.Fatalf("upstream behavior changed; review guard")
 	}
-	// Exercise the actual constructor too, without dialing. This malformed
-	// selection was constructible as ordinary TLS with no Reality config.
+	// The decoder rejects an absent public-key before reaching Parse.
+	// An explicitly empty key passes decoding and exercises the fallback.
 	proxy, err := adapter.ParseProxy(map[string]any{
 		"name": "fixture", "type": "vless", "server": "fixture.invalid", "port": 443,
 		"uuid": "11111111-1111-1111-1111-111111111111", "tls": true,
-		"reality-opts": map[string]any{"short-id": "01"},
+		"reality-opts": map[string]any{"public-key": "", "short-id": "01"},
 	}, adapter.WithDialerForAPI(&blockedValidationDialer{}))
 	if err != nil {
-		t.Fatal("upstream constructor fallback changed; review guard")
+		t.Fatalf("unexpected error constructing offline VLESS fixture: %v", err)
 	}
 	defer proxy.Close()
 	for _, fixture := range []string{
+		"proxies:\n  - {name: fixture, type: vless, server: fixture.invalid, port: 443, uuid: 11111111-1111-1111-1111-111111111111, tls: true, reality-opts: {public-key: '', short-id: '01'}}\n",
 		"proxies:\n  - {name: fixture, type: vless, server: fixture.invalid, port: 443, uuid: 11111111-1111-1111-1111-111111111111, tls: true, reality-opts: {short-id: '01'}}\n",
 		"proxy-providers:\n  fixture:\n    type: inline\n    payload:\n      - {name: fixture, type: VLESS, server: fixture.invalid, port: 443, uuid: 11111111-1111-1111-1111-111111111111, tls: true, reality-opts: {support-x25519mlkem768: true}}\n",
 	} {
