@@ -89,9 +89,9 @@ func querySelectedHomeProxy(group C.c_string) *C.char {
 //export healthCheck
 func healthCheck(completable unsafe.Pointer, name C.c_string) {
 	go func(name string) {
-		tunnel.HealthCheck(name)
+		err := tunnel.HealthCheck(name)
 
-		C.complete(completable, nil)
+		C.complete(completable, marshalString(err))
 		C.release_object(completable)
 	}(C.GoString(name))
 }
@@ -107,7 +107,7 @@ func retestNode(completable unsafe.Pointer, name, id C.c_string) {
 
 //export healthCheckAll
 func healthCheckAll() {
-	tunnel.HealthCheckAll()
+	go tunnel.HealthCheckAll()
 }
 
 //export patchSelector

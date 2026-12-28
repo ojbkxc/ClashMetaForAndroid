@@ -9,6 +9,70 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NetworkHandoffRegressionTest {
+    @Test fun positiveRecoveryAndUnblockAreOrderIndependentWithoutRevivingBlockedPath() {
+        // Capability/link and blocked-status callbacks are independent.
+        // Keep the hard block until explicit unblock, regardless of whether
+        // the positive recovery notification arrived before or after it.
+        for (recoverBeforeUnblock in listOf(false, true)) {
+            for (recovery in listOf("validation", "transport", "route")) {
+                val paths = NetworkSelection<String>()
+                val publication = NetworkPublication<String>()
+                val wifi = NetworkSelection.LinkPath("wifi", setOf("ipv4|gw"))
+                paths.available("wifi", 0, true, listOf("w"), path = wifi)
+                paths.available("cell", 4, true, listOf("c"))
+                val original = paths.best()
+                publication.accept(original)
+                paths.losing("wifi")
+                paths.blocked("wifi", true)
+                when (recovery) {
+                    "validation" -> paths.capabilities("wifi", 0, false)
+                    "transport" -> paths.capabilities("wifi", null, true)
+                    "route" -> paths.dns("wifi", listOf("w"), wifi.copy(defaultRoutes = emptySet()))
+                }
+
+                fun recover() {
+                    when (recovery) {
+                        "validation", "transport" -> paths.capabilities("wifi", 0, true)
+                        "route" -> paths.dns("wifi", listOf("w"), wifi)
+                    }
+                }
+
+                if (recoverBeforeUnblock) {
+                    recover()
+                    assertEquals("blocked wifi still cannot supply DNS", listOf("c"), paths.best().dns)
+                    assertFalse(paths.isProbePath(original))
+                }
+                paths.blocked("wifi", false)
+                if (!recoverBeforeUnblock) {
+                    assertEquals("cell", paths.best().network)
+                    recover()
+                }
+                val selected = paths.best()
+                assertEquals("recovery=$recovery order=$recoverBeforeUnblock", "wifi", selected.network)
+                assertEquals(listOf("w"), selected.dns)
+                assertFalse(paths.isProbePath(original))
+                assertTrue(paths.isProbePath(selected))
+                assertTrue(publication.accept(selected).resetConnections)
+            }
+        }
+    }
+
+    @Test fun unblockAloneDoesNotEraseLosingWithoutRecoveryEvidence() {
+        val paths = NetworkSelection<String>()
+        paths.available("wifi", 0, true, listOf("w"))
+        val original = paths.best()
+        paths.available("cell", 4, true, listOf("c"))
+        paths.losing("wifi")
+        paths.blocked("wifi", true)
+        paths.capabilities("wifi", 0, true) // unchanged snapshot
+        paths.dns("wifi", listOf("new-dns")) // not actual route recovery
+        paths.blocked("wifi", false)
+        assertEquals("cell", paths.best().network)
+        assertFalse(paths.isProbePath(original))
+        paths.lost("cell")
+        assertFalse(paths.isProbePath(paths.best()))
+    }
+
     @Test fun soleIpv4LeaseReplacementOnSameHandleInvalidatesExactlyOnce() {
         val v4 = InetAddress.getByAddress(ByteArray(4))
         val v6 = InetAddress.getByAddress(ByteArray(16))

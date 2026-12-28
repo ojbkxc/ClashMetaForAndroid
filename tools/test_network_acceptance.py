@@ -6,7 +6,7 @@ import ssl
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-from network_acceptance import endpoint_parts, probe_once, udp_echo_once, run_probe, run_udp, cpu_stat, meminfo, battery_info, frame_info, summarize_rows
+from network_acceptance import endpoint_parts, probe_once, udp_echo_once, run_probe, run_udp, cpu_stat, meminfo, battery_info, frame_info, summarize_rows, recovery_result
 
 
 class FakeResponse:
@@ -146,6 +146,68 @@ class NetworkAcceptanceTest(unittest.TestCase):
         self.assertEqual(1, result["failure_reason_counts"]["timeout"])
         self.assertEqual(1, result["failure_reason_counts"]["unknown"])
         self.assertNotIn("private", repr(result))
+
+    def switching_fixture(self):
+        identity = dict(kind="probe", version_code=9, network="switching", mode="tun", protocol="vless",
+                        run_id="0123456789abcdef", cohort="abcdef0123456789", timeout_s=5, interval_s=2)
+        def sample(number, start, end, ok, size=1024*1024, complete=True):
+            return dict(identity, sample=number, ok=ok,
+                        started_at_utc=f"2026-01-01T00:00:{start:02d}.000Z",
+                        at_utc=f"2026-01-01T00:00:{end:02d}.000Z",
+                        elapsed_ms=(end-start)*1000, elapsed_from_run_ms=end*1000,
+                        requested_bytes=size, full_size=ok and complete, bytes=size if ok and complete else 0)
+        rows = [sample(1, 2, 3, True),
+                sample(2, 5, 8, True),  # spans the manual marker
+                sample(3, 10, 15, False),
+                sample(4, 17, 18, True),
+                sample(5, 20, 25, False),
+                sample(6, 27, 28, True),
+                sample(7, 30, 31, True)]
+        def footer(samples):
+            good = sum(row["ok"] for row in samples)
+            return dict(identity, kind="probe_run", attempted=len(samples), succeeded=good,
+                        failed=len(samples)-good)
+        return rows, footer
+
+    def test_switch_recovery_requires_two_consecutive_post_marker_full_transfers(self):
+        rows, footer = self.switching_fixture()
+        value = recovery_result(rows + [footer(rows)], "2026-01-01T00:00:06Z")
+        self.assertEqual("confirmed", value["status"])
+        self.assertEqual(1, value["baseline_full_size"])
+        self.assertEqual(1, value["spanning_samples"])
+        self.assertEqual(5, value["post_marker_samples"])
+        self.assertEqual(2, value["post_marker_failed"])
+        self.assertEqual(12000, value["first_full_success_after_marker_ms"])
+        self.assertEqual(25000, value["confirmed_after_marker_ms"])
+
+    def test_switch_recovery_never_credits_smaller_or_short_sample_or_missing_baseline(self):
+        rows, footer = self.switching_fixture()
+        rows[-1].update(requested_bytes=65536, bytes=65536)
+        result = recovery_result(rows + [footer(rows)], "2026-01-01T00:00:06Z")
+        self.assertEqual("not_confirmed", result["status"])
+        self.assertIsNone(result["confirmed_after_marker_ms"])
+        self.assertEqual(1, result["post_marker_short_or_capped"])
+        before_all = recovery_result(rows + [footer(rows)], "2026-01-01T00:00:00Z")
+        self.assertEqual("baseline_not_established", before_all["status"])
+        self.assertIsNone(before_all["first_full_success_after_marker_ms"])
+        self.assertIsNone(before_all["confirmed_after_marker_ms"])
+        after_all = recovery_result(rows + [footer(rows)], "2026-01-01T00:00:50Z")
+        self.assertEqual("no_post_marker_samples", after_all["status"])
+        self.assertIsNone(after_all["observed_post_marker_until_ms"])
+
+    def test_switch_recovery_rejects_incomplete_conflicting_runs_and_clock_jump(self):
+        rows, footer = self.switching_fixture()
+        marker = "2026-01-01T00:00:06Z"
+        for malformed in (
+                rows, rows[:-1] + [footer(rows)],
+                rows + [dict(footer(rows), interval_s="private")],
+                rows + [dict(footer(rows), failed=99)],
+                rows[:-1] + [dict(rows[-1], sample=6), footer(rows)],
+                rows[:-1] + [dict(rows[-1], elapsed_from_run_ms=999999), footer(rows)]):
+            with self.assertRaises(ValueError):
+                recovery_result(malformed, marker)
+        with self.assertRaises(ValueError):
+            recovery_result(rows + [footer(rows)], "2026-01-01T00:00:06")
 
     def test_short_but_complete_response_measures_availability_not_speed(self):
         conn = FakeConnection(FakeResponse(length=131072))

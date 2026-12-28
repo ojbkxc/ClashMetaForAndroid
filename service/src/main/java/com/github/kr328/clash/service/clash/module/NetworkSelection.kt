@@ -93,7 +93,10 @@ internal class NetworkSelection<K : Any> {
         // Only a positive transition from the OS (not a timer or repeated
         // unchanged capabilities) can retire that hint. A fresh validation
         // or recovery from a disallowed transport is evidence of recovery.
-        if (priority != null && !candidate.blocked &&
+        // Recovery evidence and access permission are independent callback
+        // streams. Record evidence even while blocked; selection and probes
+        // still exclude blocked candidates until an explicit unblock.
+        if (priority != null &&
             ((!candidate.validated && validated) || candidate.priority == null)) {
             recoverLosing(candidate)
         }
@@ -129,7 +132,7 @@ internal class NetworkSelection<K : Any> {
         // DNS/address churn or simply adding another route family is not.
         if (previous != null && previous.defaultRoutes.isEmpty() &&
             path != null && path.defaultRoutes.isNotEmpty() &&
-            candidate.priority != null && !candidate.blocked) {
+            candidate.priority != null) {
             recoverLosing(candidate)
         }
         if (path != null) candidate.linkPath = path

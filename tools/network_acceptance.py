@@ -475,6 +475,134 @@ def summarize_rows(rows):
                    full_payload_goodput_mbps=effective)
 
 
+def utc_marker(value):
+    """Only UTC wall-clock markers from the test phone, never a free-form label."""
+    if not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)", value):
+        raise ValueError("Use a UTC ISO-8601 timestamp.")
+    try:
+        return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("Invalid UTC timestamp.") from None
+
+
+def recovery_result(rows, restored_at):
+    """Analyze one complete switching run after a tester-observed link restore.
+
+    This does not determine actual Internet recovery time. Only complete-size
+    successful requests starting after the marker count; in-flight requests,
+    short bodies and unobserved tail windows cannot establish recovery.
+    """
+    marker = utc_marker(restored_at)
+    records = [r for r in rows if r.get("kind") in ("probe", "probe_run")]
+    footers = [r for r in records if r["kind"] == "probe_run"]
+    if len(footers) != 1:
+        raise ValueError("Recovery requires one complete switching run with its summary record.")
+    footer, = footers
+    run_id = footer.get("run_id")
+    cohort = footer.get("cohort")
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{16}", run_id)
+            or not isinstance(cohort, str) or not re.fullmatch(r"[0-9a-f]{16}", cohort)
+            or footer.get("network") != "switching" or footer.get("mode") not in MODES
+            or footer.get("protocol") not in PROTOCOLS
+            or type(footer.get("version_code")) is not int or not 1 <= footer["version_code"] <= 2_147_483_647
+            or type(footer.get("timeout_s")) is not int or not 2 <= footer["timeout_s"] <= 120
+            or type(footer.get("interval_s")) is not int or not 1 <= footer["interval_s"] <= 30):
+        raise ValueError("Recovery requires a labeled switching run.")
+    identity = {k: footer.get(k) for k in
+                ("run_id", "cohort", "network", "mode", "protocol", "version_code", "timeout_s", "interval_s")}
+    samples = [r for r in records if r["kind"] == "probe"]
+    if (not 1 <= len(samples) <= 60 or type(footer.get("attempted")) is not int
+            or footer["attempted"] != len(samples)
+            or any(any(row.get(k) != v for k, v in identity.items()) for row in samples)
+            or any(type(row.get("sample")) is not int for row in samples)):
+        raise ValueError("Missing or mismatched switching samples.")
+    ordered = sorted(samples, key=lambda row: row["sample"])
+    if [row["sample"] for row in ordered] != list(range(1, len(ordered) + 1)):
+        raise ValueError("Missing or duplicate switching samples.")
+    timed = []
+    prior_end = prior_elapsed = None
+    for row in ordered:
+        start = utc_marker(row.get("started_at_utc"))
+        end = utc_marker(row.get("at_utc"))
+        elapsed = row.get("elapsed_from_run_ms")
+        duration = row.get("elapsed_ms")
+        requested = row.get("requested_bytes")
+        if (type(requested) is not int or not 1 <= requested <= 64 * MIB
+                or type(row.get("ok")) is not bool
+                or type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0
+                or type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0
+                or end < start or abs((end - start).total_seconds() * 1000 - duration) > 1000
+                or (prior_end is not None and (start < prior_end or elapsed < prior_elapsed
+                    or abs((end - prior_end).total_seconds() * 1000 - (elapsed - prior_elapsed)) > 1000))):
+            raise ValueError("Invalid sample or inconsistent clock; repeat with a stable phone clock.")
+        timed.append((row, start, end))
+        prior_end, prior_elapsed = end, elapsed
+    if (type(footer.get("succeeded")) is not int
+            or footer["succeeded"] != sum(row["ok"] for row in ordered)
+            or type(footer.get("failed")) is not int
+            or footer["failed"] != len(ordered) - footer["succeeded"]):
+        raise ValueError("Switching summary counts do not match its samples.")
+    # Do not credit a smaller final budget-capped sample with recovery to
+    # the original load. Earlier run samples use the intended cap.
+    size = ordered[0]["requested_bytes"]
+    def full(row):
+        return (row["ok"] and row.get("full_size") is True and row["requested_bytes"] == size
+                and type(row.get("bytes")) is int and row["bytes"] == size)
+
+    before = [row for row, start, end in timed if end < marker]
+    spanning = [row for row, start, end in timed if start < marker <= end]
+    after = [(row, end) for row, start, end in timed if start >= marker]
+    first = confirmation = None
+    consecutive = 0
+    for row, end in after:
+        if full(row):
+            if first is None:
+                first = end
+            consecutive += 1
+            if consecutive == 2 and confirmation is None:
+                confirmation = end
+        else:
+            consecutive = 0
+    baseline_count = sum(full(row) for row in before)
+    if not baseline_count:
+        status = "baseline_not_established"
+    elif not after:
+        status = "no_post_marker_samples"
+    elif confirmation is None:
+        status = "not_confirmed"
+    else:
+        status = "confirmed"
+    # An observation bound, not lower/upper causality bounds on service
+    # recovery. Marker and full sample end UTC are measured on the test phone.
+    return dict(kind="recovery", **identity, requested_bytes=size,
+                status=status, baseline_samples=len(before), baseline_full_size=baseline_count,
+                spanning_samples=len(spanning), post_marker_samples=len(after),
+                post_marker_failed=sum(not row["ok"] for row, end in after),
+                post_marker_short_or_capped=sum(row["ok"] and not full(row) for row, end in after),
+                post_marker_full_size=sum(full(row) for row, end in after),
+                first_full_success_after_marker_ms=(millis((first - marker).total_seconds())
+                                                     if first is not None and baseline_count else None),
+                confirmed_after_marker_ms=(millis((confirmation - marker).total_seconds())
+                                            if confirmation is not None and baseline_count else None),
+                observed_post_marker_until_ms=(millis((after[-1][1] - marker).total_seconds())
+                                                if after else None))
+
+
+def read_jsonl(paths):
+    rows = []
+    for path in paths:
+        with open(path, encoding="utf-8") as file:
+            for line in file:
+                try:
+                    value = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(value, dict):
+                    rows.append(value)
+    return rows
+
+
 def bounded_int(low, high):
     def parse(value):
         n = int(value)
@@ -523,22 +651,22 @@ def main():
     m = commands.add_parser("summarize", help="Aggregate local JSONL probe results.")
     m.add_argument("input", nargs="+")
     def summarize(args):
-        rows = []
-        for path in args.input:
-            with open(path, encoding="utf-8") as file:
-                for line in file:
-                    try:
-                        value = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(value, dict):
-                        rows.append(value)
+        rows = read_jsonl(args.input)
         try:
             for row in summarize_rows(rows):
                 output(row)
         except ValueError as error:
             raise SystemExit(str(error)) from None
     m.set_defaults(action=summarize)
+    r = commands.add_parser("recovery", help="Analyze one local switching run after a manual UTC link-restored marker.")
+    r.add_argument("input")
+    r.add_argument("--restored-at", required=True, help="UTC ISO-8601 marker from the test phone, Z or +00:00.")
+    def recovery(args):
+        try:
+            output(recovery_result(read_jsonl([args.input]), args.restored_at))
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
+    r.set_defaults(action=recovery)
     args = parser.parse_args()
     args.action(args)
 

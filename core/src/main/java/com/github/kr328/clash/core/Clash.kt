@@ -94,6 +94,7 @@ object Clash {
         Bridge.nativeNotifyInstalledAppChanged(uidList)
     }
 
+    /** Borrow [fd] synchronously; JNI duplicates it before native ownership transfer. */
     fun startTun(
         fd: Int,
         stack: String,

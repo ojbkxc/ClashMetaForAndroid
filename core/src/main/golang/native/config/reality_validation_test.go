@@ -1,0 +1,73 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/metacubex/mihomo/adapter"
+	"github.com/metacubex/mihomo/adapter/outbound"
+)
+
+func TestExplicitIncompleteRealityOptionsCannotFallBackToOrdinaryTLS(t *testing.T) {
+	// Document the pinned constructor behavior: ignored Reality fields
+	// would otherwise result in a nil Reality configuration, not an error.
+	if reality, err := (outbound.RealityOptions{ShortID: "01"}).Parse(); err != nil || reality != nil {
+		t.Fatalf("upstream behavior changed; review guard")
+	}
+	// Exercise the actual constructor too, without dialing. This malformed
+	// selection was constructible as ordinary TLS with no Reality config.
+	proxy, err := adapter.ParseProxy(map[string]any{
+		"name": "fixture", "type": "vless", "server": "fixture.invalid", "port": 443,
+		"uuid": "11111111-1111-1111-1111-111111111111", "tls": true,
+		"reality-opts": map[string]any{"short-id": "01"},
+	}, adapter.WithDialerForAPI(&blockedValidationDialer{}))
+	if err != nil {
+		t.Fatal("upstream constructor fallback changed; review guard")
+	}
+	defer proxy.Close()
+	for _, fixture := range []string{
+		"proxies:\n  - {name: fixture, type: vless, server: fixture.invalid, port: 443, uuid: 11111111-1111-1111-1111-111111111111, tls: true, reality-opts: {short-id: '01'}}\n",
+		"proxy-providers:\n  fixture:\n    type: inline\n    payload:\n      - {name: fixture, type: VLESS, server: fixture.invalid, port: 443, uuid: 11111111-1111-1111-1111-111111111111, tls: true, reality-opts: {support-x25519mlkem768: true}}\n",
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(fixture), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := UnmarshalAndPatch(dir); !errors.Is(err, errRealityMissingPublicKey) {
+			t.Fatalf("incomplete Reality selection not rejected: %v", err)
+		}
+		if err := FetchAndValid(dir, "", false, func(string) {}); !errors.Is(err, errDownloadInvalid) {
+			t.Fatal("invalid subscription accepted")
+		}
+	}
+}
+
+func TestRealityOptionGuardDoesNotChangeOtherTransportSettings(t *testing.T) {
+	for _, options := range []any{
+		nil,
+		map[string]any{},
+		map[string]any{"public-key": "", "short-id": "", "support-x25519mlkem768": false},
+		map[string]any{"short-id": 0, "support-x25519mlkem768": 0},
+		map[string]any{"public-key": "configured", "short-id": "01"},
+		map[string]any{"public-key": 1, "short-id": "01"}, // malformed key: upstream validates
+	} {
+		if realityMissingPublicKey(map[string]any{"type": "vless", "reality-opts": options}) {
+			t.Fatalf("ordinary TLS or explicit key was intercepted")
+		}
+	}
+	for _, options := range []any{
+		map[string]any{"short-id": "01"},
+		map[string]any{"short-id": 1},
+		map[string]any{"public-key": nil, "support-x25519mlkem768": 1},
+		map[any]any{"support-x25519mlkem768": true},
+	} {
+		if !realityMissingPublicKey(map[string]any{"type": "vless", "reality-opts": options}) {
+			t.Fatalf("incomplete Reality configuration accepted")
+		}
+		if realityMissingPublicKey(map[string]any{"type": "anytls", "reality-opts": options}) {
+			t.Fatal("VLESS guard applied to unrelated adapter")
+		}
+	}
+}

@@ -77,6 +77,11 @@ jobs:
       - name: Test network measurement and summaries
         run: python3 -m unittest discover -s tools -p test_network_acceptance.py
 
+      - name: Test TUN JNI ownership on host
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -Icore/src/main/cpp tools/tun_handoff_test.c -o "$RUNNER_TEMP/tun_handoff_test"
+          "$RUNNER_TEMP/tun_handoff_test"
+
       - name: Verify purpose catalog consistency
         run: python3 -m unittest discover -s tools -p test_purpose_catalog.py
 

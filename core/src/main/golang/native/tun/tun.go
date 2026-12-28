@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"syscall"
 
 	C "github.com/metacubex/mihomo/constant"
 	LC "github.com/metacubex/mihomo/listener/config"
@@ -31,6 +32,8 @@ func Start(fd int, stack, gateway, portal, dns string) (io.Closer, error) {
 		}
 		prefix, err := netip.ParsePrefix(gatewayStr)
 		if err != nil {
+			// The descriptor is still ours; no upstream listener exists.
+			_ = syscall.Close(fd)
 			log.Errorln("TUN: %s", err)
 			return nil, err
 		}
@@ -48,7 +51,15 @@ func Start(fd int, stack, gateway, portal, dns string) (io.Closer, error) {
 		if len(dnsStr) == 0 {
 			continue
 		}
-		dnsHijack = append(dnsHijack, net.JoinHostPort(dnsStr, "53"))
+		dnsAddr := net.JoinHostPort(dnsStr, "53")
+		if _, err := netip.ParseAddrPort(dnsAddr); err != nil {
+			// Validate the generated literal before handing off the FD.
+			// Mihomo otherwise rejects this same value before opening the TUN.
+			_ = syscall.Close(fd)
+			log.Errorln("TUN: %s", err)
+			return nil, err
+		}
+		dnsHijack = append(dnsHijack, dnsAddr)
 	}
 
 	options := LC.Tun{
@@ -67,6 +78,9 @@ func Start(fd int, stack, gateway, portal, dns string) (io.Closer, error) {
 	tunOptions, _ := json.Marshal(options)
 	log.Debugln(string(tunOptions))
 
+	// After entry, sing_tun may have opened and closed the descriptor on
+	// failure. Its current API cannot distinguish that from pre-open errors.
+	// Never blindly close this integer again after it may have been reused.
 	listener, err := sing_tun.New(options, tunnel.Tunnel)
 	if err != nil {
 		log.Errorln("TUN: %s", err)

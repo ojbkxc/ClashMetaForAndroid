@@ -175,7 +175,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     private fun TunModule.open() {
         val store = ServiceStore(self)
 
-        val device = with(Builder()) {
+        with(Builder()) {
             // Interface address
             addAddress(TUN_GATEWAY, TUN_SUBNET_PREFIX)
             if (store.allowIpv6) {
@@ -267,17 +267,23 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
                 allowBypass()
             }
 
-            TunModule.TunDevice(
-                fd = establish()?.detachFd()
-                    ?: throw NullPointerException("Establish VPN rejected by system"),
-                stack = store.tunStackMode,
-                gateway = "$TUN_GATEWAY/$TUN_SUBNET_PREFIX" + if (store.allowIpv6) ",$TUN_GATEWAY6/$TUN_SUBNET_PREFIX6" else "",
-                portal = TUN_PORTAL + if (store.allowIpv6) ",$TUN_PORTAL6" else "",
-                dns = if (store.dnsHijacking) NET_ANY else (TUN_DNS + if (store.allowIpv6) ",$TUN_DNS6" else ""),
-            )
+            val descriptor = establish()
+                ?: throw IllegalStateException("Establish VPN rejected by system")
+            // The original belongs to Android/Kotlin until JNI returns.
+            // Native start duplicates it only after its callback setup succeeds.
+            // Any exception before that boundary still closes the original.
+            descriptor.use { pfd ->
+                attach(
+                    TunModule.TunDevice(
+                        fd = pfd.fd,
+                        stack = store.tunStackMode,
+                        gateway = "$TUN_GATEWAY/$TUN_SUBNET_PREFIX" + if (store.allowIpv6) ",$TUN_GATEWAY6/$TUN_SUBNET_PREFIX6" else "",
+                        portal = TUN_PORTAL + if (store.allowIpv6) ",$TUN_PORTAL6" else "",
+                        dns = if (store.dnsHijacking) NET_ANY else (TUN_DNS + if (store.allowIpv6) ",$TUN_DNS6" else ""),
+                    )
+                )
+            }
         }
-
-        attach(device)
     }
 
     companion object {

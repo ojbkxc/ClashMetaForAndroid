@@ -6,6 +6,7 @@
 #include "bridge_helper.h"
 #include "libclash.h"
 #include "jni_helper.h"
+#include "tun_handoff.h"
 #include "trace.h"
 
 #include "version.h" // 添加当前编译core版本号变量
@@ -144,13 +145,7 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeStartTun(JNIEnv *env, jobje
                                                               jobject cb) {
     TRACE_METHOD();
 
-    scoped_string _stack = get_string(stack);
-    scoped_string _gateway = get_string(gateway);
-    scoped_string _portal = get_string(portal);
-    scoped_string _dns = get_string(dns);
-    jobject _interface = new_global(cb);
-
-    return startTun(fd, _stack, _gateway, _portal, _dns, _interface);
+    return start_borrowed_tun(env, fd, stack, gateway, portal, dns, cb);
 }
 
 JNIEXPORT void JNICALL

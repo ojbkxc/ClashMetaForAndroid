@@ -185,6 +185,80 @@ no proxy protocol, TLS or obfuscation should be changed simply for measurement.
 | Busy UI plus transfer | Open/close proxy list and diagnostics during bounded transfer; compare app CPU/PSS and frame counts before/after. Confirm no group serialization freeze or capture-induced stall. |
 | Root previously enabled then disabled | With explicit test authorization only, verify cleanup result and that ordinary TUN still routes the included test client. Never enable legacy unsafe Root operations or alter kernel settings for benchmark purposes. |
 
+## Regional field-test worksheet (authorized devices only)
+
+Repeat the same worksheet wherever the app is used, including in mainland
+China if an authorized tester and owned endpoints are available. This is an
+availability/stability acceptance test; it does not establish evasion of
+monitoring, a reason for a remote block, or guaranteed regional reachability.
+Do not change production transport or validation settings just to make a
+measurement pass.
+
+1. Record anonymous cohort, signed APK build code, user-observed network
+   (Wi-Fi, 4G, 5G or unknown), node protocol, confirmed egress (yes/no/unknown)
+   and test-client inclusion (yes/no/unknown). Keep the identity mapping
+   offline. If the egress/inclusion cannot be verified, the path is
+   unverified, not a passing proxy measurement.
+2. Check the owned HTTPS resource through the separately authorized control
+   path, with its own cohort and `--mode control --protocol unknown`. Verify
+   the resource serves the intended immutable bytes and valid certificate.
+   Record all failures. A failed control makes endpoint availability
+   uncertain; do not blame only the app. For the proxy run, retain the
+   unmodified configured node, own endpoint, radio and included client.
+3. Use a three-protocol × three-network matrix (AnyTLS, VLESS, Hysteria2;
+   Wi-Fi, 4G, 5G), for each available combination. Alternate prior/new APKs
+   with the same cohort and at least five comparable runs per build.
+   Each run uses five 1 MiB samples (5 MiB cap) for basic reachability;
+   separately run the larger 8 MiB throughput samples where the tester
+   authorizes the data budget. Keep every attempt, including zero-success
+   runs. Don't substitute a working protocol for a failed one or claim
+   a different radio/access network was tested.
+4. Analyze each cell with `summarize`; report successes/attempts, failure
+   phases and reasons, all-attempt p95, exact-size goodput, and body-only
+   speed. Compare only identical payload sizes, endpoints and path settings.
+   When the control fails as well, record the failure as not isolated.
+   If direct node measurement succeeds but proxy health/end-to-end access
+   fails, keep those observations independent. DNS/TCP/TLS/HTTP phase does
+   not establish the cause of a regional access problem.
+5. Repeat Wi-Fi→cellular, cellular→Wi-Fi, and offline→recovery manually on
+   each available protocol at least three times. Mark the physically selected
+   path restored by observation of the phone's network UI (not a successful
+   request), using UTC from the same test phone. Start probing before the
+   transition, continue until there are enough post-change samples. Do not
+   manually change node or transport during the trial.
+
+For each separate switching trial, use the earlier `probe --network switching`
+command with a fresh cohort for the specific transition setup (matching prior
+and new build trials reuse the controlled cohort). Then analyze only that run:
+
+```sh
+# RESTORED_UTC is a tester-observed ISO-8601 UTC marker from the test phone.
+# No default timestamp or external request is supplied.
+python3 tools/network_acceptance.py recovery switch.jsonl --restored-at "$RESTORED_UTC"
+```
+
+The offline recovery command checks one complete 1–60-sample run, rejects
+missing/duplicate/conflicting rows and inconsistent wall/monotonic clocks,
+and requires a pre-marker full-size success to establish a baseline.
+Overlapping requests are counted separately and not credited. It reports time
+from the marker to the first post-marker full-size request completion, and
+to two consecutive full-size completions; any intervening failure or
+short/capped response breaks that consecutive streak. No success or
+confirmation becomes `not_confirmed`; no pre-marker success becomes
+`baseline_not_established`; no post-marker samples becomes
+`no_post_marker_samples`. Report these separately, not as zero recovery
+latency. A prior two-success confirmation can still be followed by more
+failures: report the entire post-marker failure count and observation window.
+These completion times include probe cadence and transfer time, and are
+observational measurements, not the instant service or core connectivity
+recovered.
+
+Agree on the acceptable failure rate, goodput and recovery tolerance for
+the specific test setup before examining the A/B results. A fixed universal
+threshold for all networks, nodes and radio conditions would be misleading.
+Missing, censored or unverified cells stay explicitly unverified; never
+report an unperformed location, build or protocol as passed.
+
 ## Diagnostic interpretation
 
 The app journal records `NETWORK_PATH_CHANGED` (0 unavailable, 1 path selected)

@@ -148,7 +148,7 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 
 	return &ProxyGroup{
 		Type:                 g.Type().String(),
-		Now:                  g.Now(),
+		Now:                  confirmedGroupSelection(g),
 		Proxies:              proxies,
 		RouteHealthAvailable: testURL != "" && len(g.Providers()) > 0,
 	}
@@ -265,28 +265,28 @@ func queryProxyGroupSelections(read func() map[string]C.Proxy, parent string, na
 }
 
 func confirmedGroupSelection(group outboundgroup.ProxyGroup) string {
-	members := group.Proxies()
-	if len(members) == 0 {
-		return ""
+	if member := confirmedGroupMember(group); member != nil {
+		return member.Name()
 	}
-	now := group.Now()
-	if now == "" {
-		return ""
+	return ""
+}
+
+// URLTest caches the chosen proxy instance for up to 10 seconds. After a
+// provider replaces a leaf under the same name, Now() alone would silently
+// bind the old choice to the new leaf's history. Verify the actual unwrapped
+// instance is the unique current member, not merely a matching name.
+func confirmedGroupMember(group outboundgroup.ProxyGroup) C.Proxy {
+	switch group.Type() {
+	case C.Selector, C.URLTest, C.Fallback:
+	default:
+		return nil
 	}
-	var matched C.Proxy
-	for _, member := range members {
-		if member == nil || member.Name() != now {
-			continue
-		}
-		if matched != nil {
-			return ""
-		}
-		matched = member
+	selected := group.Unwrap(nil, false)
+	if selected == nil || exactHomeMember(group.Proxies(), selected.Name()) != selected ||
+		group.Unwrap(nil, false) != selected {
+		return nil
 	}
-	if matched == nil || group.Now() != now {
-		return ""
-	}
-	return now
+	return selected
 }
 
 // QuerySelectedHomeProxy reads one exact selected leaf, never a universal route
@@ -337,7 +337,7 @@ func selectedHomeLeaf(root C.Proxy, read func() map[string]C.Proxy) (C.Proxy, ou
 		default:
 			return nil, nil, func() bool { return false }
 		}
-		next := exactHomeMember(group.Proxies(), group.Now())
+		next := confirmedGroupMember(group)
 		if next == nil {
 			break
 		}
@@ -349,7 +349,7 @@ func selectedHomeLeaf(root C.Proxy, read func() map[string]C.Proxy) (C.Proxy, ou
 					return false
 				}
 				for _, e := range chain {
-					if e.group.Now() != e.child.Name() || exactHomeMember(e.group.Proxies(), e.child.Name()) != e.child {
+					if confirmedGroupMember(e.group) != e.child {
 						return false
 					}
 					if _, isGroup := e.child.Adapter().(outboundgroup.ProxyGroup); isGroup && read()[e.child.Name()] != e.child {

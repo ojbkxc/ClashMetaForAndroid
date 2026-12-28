@@ -90,12 +90,19 @@ type readbackGroup struct {
 	kind    C.AdapterType
 	now     string
 	members []C.Proxy
+	cached C.Proxy
 }
 
 func (g *readbackGroup) Type() C.AdapterType { return g.kind }
 func (g *readbackGroup) Name() string       { return g.name }
 func (g *readbackGroup) Now() string        { return g.now }
 func (g *readbackGroup) Proxies() []C.Proxy { return g.members }
+func (g *readbackGroup) Unwrap(_ *C.Metadata, _ bool) C.Proxy {
+	if g.cached != nil {
+		return g.cached
+	}
+	return exactHomeMember(g.members, g.now)
+}
 
 type readbackGroupProxy struct {
 	C.Proxy
@@ -108,8 +115,8 @@ func (p *readbackGroupProxy) Adapter() C.ProxyAdapter { return p.group }
 func TestLinkedGroupReadbackIsExactAndAligned(t *testing.T) {
 	a := sampleProxy("127.0.0.1:443", C.AnyTLS)
 	b := sampleProxy("127.0.0.1:444", C.Trojan)
-	linked := &readbackGroupProxy{group: &readbackGroup{name: "linked", now: a.Name(), members: []C.Proxy{a}}}
-	absent := &readbackGroupProxy{group: &readbackGroup{name: "absent", now: a.Name(), members: []C.Proxy{a}}}
+	linked := &readbackGroupProxy{group: &readbackGroup{name: "linked", kind: C.Selector, now: a.Name(), members: []C.Proxy{a}}}
+	absent := &readbackGroupProxy{group: &readbackGroup{name: "absent", kind: C.Selector, now: a.Name(), members: []C.Proxy{a}}}
 	root := &readbackGroupProxy{group: &readbackGroup{name: "parent", members: []C.Proxy{linked, a}}}
 	proxies := map[string]C.Proxy{"parent": root, "linked": linked, "absent": absent, a.Name(): a}
 	read := func() map[string]C.Proxy { return proxies }
@@ -128,7 +135,7 @@ func TestLinkedGroupReadbackIsExactAndAligned(t *testing.T) {
 		t.Fatal("accepted ambiguous selected member")
 	}
 	// A replacement group using the same name is not the original child.
-	proxies["linked"] = &readbackGroupProxy{group: &readbackGroup{name: "linked", now: a.Name(), members: []C.Proxy{a}}}
+	proxies["linked"] = &readbackGroupProxy{group: &readbackGroup{name: "linked", kind: C.Selector, now: a.Name(), members: []C.Proxy{a}}}
 	if got := queryProxyGroupSelections(read, "parent", []string{"linked"}); got[0] != "" {
 		t.Fatal("accepted replacement group outside exact membership")
 	}
@@ -136,7 +143,7 @@ func TestLinkedGroupReadbackIsExactAndAligned(t *testing.T) {
 
 func TestLinkedReadbackPreservesAmbiguityWithUnrequestedRows(t *testing.T) {
 	leaf := sampleProxy("127.0.0.1:443", C.AnyTLS)
-	child := &readbackGroupProxy{group: &readbackGroup{name: leaf.Name(), now: leaf.Name(), members: []C.Proxy{leaf}}}
+	child := &readbackGroupProxy{group: &readbackGroup{name: leaf.Name(), kind: C.Selector, now: leaf.Name(), members: []C.Proxy{leaf}}}
 	root := &readbackGroupProxy{group: &readbackGroup{name: "parent", members: []C.Proxy{child, leaf, child}}}
 	proxies := map[string]C.Proxy{"parent": root, leaf.Name(): child}
 	read := func() map[string]C.Proxy { return proxies }
@@ -153,7 +160,7 @@ func TestLinkedReadbackPreservesAmbiguityWithUnrequestedRows(t *testing.T) {
 
 func BenchmarkLinkedReadbackLargeSubscription(b *testing.B) {
 	leaf := sampleProxy("127.0.0.1:443", C.AnyTLS)
-	child := &readbackGroupProxy{group: &readbackGroup{name: "child", now: leaf.Name(), members: []C.Proxy{leaf}}}
+	child := &readbackGroupProxy{group: &readbackGroup{name: "child", kind: C.Selector, now: leaf.Name(), members: []C.Proxy{leaf}}}
 	root := &readbackGroupProxy{group: &readbackGroup{name: "parent", members: []C.Proxy{child}}}
 	for i := 0; i < 10000; i++ {
 		root.group.members = append(root.group.members, &readbackGroupProxy{group: &readbackGroup{name: "unused-" + strconv.Itoa(i)}})
@@ -329,5 +336,34 @@ func TestRouteFailureOnlyFromExactFreshZeroHistory(t *testing.T) {
 				t.Fatalf("incorrect route failure evidence: %d, %d, %t", ms, ttl, failed)
 			}
 		})
+	}
+}
+
+func TestCachedAutomaticChoiceCannotBorrowSameNameReplacement(t *testing.T) {
+	old := sampleProxy("127.0.0.1:443", C.AnyTLS)
+	replacement := sampleProxy("127.0.0.1:444", C.AnyTLS)
+	auto := &readbackGroupProxy{group: &readbackGroup{name: "auto", kind: C.URLTest,
+		now: old.Name(), members: []C.Proxy{old}, cached: old}}
+	root := &readbackGroupProxy{group: &readbackGroup{name: "rule", kind: C.Selector,
+		now: "auto", members: []C.Proxy{auto}}}
+	proxies := map[string]C.Proxy{"rule": root, "auto": auto}
+	read := func() map[string]C.Proxy { return proxies }
+	_, _, valid := selectedHomeLeaf(root, read)
+	if !valid() || confirmedGroupSelection(auto.group) != old.Name() {
+		t.Fatal("initial choice missing")
+	}
+	auto.group.members = []C.Proxy{replacement}
+	if valid() || confirmedGroupSelection(auto.group) != "" {
+		t.Fatal("cached stale automatic choice was accepted by name")
+	}
+	if got := queryProxyGroupSelections(read, "rule", []string{"auto"}); got[0] != "" {
+		t.Fatal("stale automatic child leaked into linked readback")
+	}
+	if leaf, _, _ := selectedHomeLeaf(root, read); leaf != nil {
+		t.Fatal("old cached choice borrowed replacement leaf's measurements")
+	}
+	auto.group.cached = replacement
+	if leaf, _, verify := selectedHomeLeaf(root, read); leaf != replacement || !verify() {
+		t.Fatal("current replacement remained hidden after actual cache changed")
 	}
 }
