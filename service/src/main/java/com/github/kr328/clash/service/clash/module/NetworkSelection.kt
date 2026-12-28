@@ -169,7 +169,12 @@ internal class NetworkSelection<K : Any> {
             candidate.priority != null) {
             recoverLosing(candidate)
         }
-        if (path != null) candidate.linkPath = path
+        // During DHCP renewal Android can briefly report zero or two IPv4
+        // addresses. Keep the last unique source for comparison only while
+        // the interface, default routes and NAT64 prefix still match.
+        val uncertainSource = path != null && path.soleSource == null && previous?.soleSource != null &&
+            previous.copy(soleSource = null) == path
+        if (path != null && !uncertainSource) candidate.linkPath = path
         candidate.dns = values.toList()
         candidate.linksKnown = true
         return true

@@ -36,9 +36,12 @@ check intervals, credentials, and source subscriptions are preserved.
 On an IPv4-only default path, replacement of its sole usable IPv4 source
 invalidates the old connection set even when Android keeps the same network,
 gateway and DNS. A dual-stack path, multiple candidate addresses or an
-unknown source cannot trigger this additional reset. The observer snapshots
-existing trackers before updating DNS and interface state. It waits for up
-to eight concurrent closes and skips new or replaced trackers.
+unknown source cannot trigger this additional reset. While the same interface,
+default routes and NAT64 prefix remain in place, an ambiguous address snapshot
+keeps the last unique IPv4 source for comparison when a sole source returns.
+The observer snapshots existing trackers before updating DNS and interface
+state. It waits for up to eight concurrent closes and skips new or replaced
+trackers.
 
 On a physical path change, used static Hysteria2 and AnyTLS clients retire
 their QUIC and idle TLS sessions. The next request creates a fresh client.

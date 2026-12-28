@@ -141,6 +141,41 @@ class NetworkHandoffRegressionTest {
         }
     }
 
+    @Test fun ipv4RenewalCanPassThroughAnAmbiguousAddressSnapshot() {
+        val v4 = InetAddress.getByAddress(ByteArray(4))
+        val first = InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1))
+        val second = InetAddress.getByAddress(byteArrayOf(10, 0, 0, 2))
+        fun link(vararg addresses: InetAddress) = NetworkSelection.LinkPath("wlan0", setOf("ipv4|gw"),
+            soleSource = soleIpv4Source(listOf(v4), addresses.asSequence()))
+
+        for (transition in listOf(link(), link(first, second))) {
+            val paths = NetworkSelection<String>()
+            val publication = NetworkPublication<String>()
+            paths.available("wifi", 0, true, listOf("dns"), path = link(first))
+            val original = paths.best()
+            publication.accept(original)
+
+            for (snapshot in listOf(transition, link(first), transition)) {
+                paths.dns("wifi", original.dns, snapshot)
+                assertSame(original, paths.best())
+                assertFalse(publication.accept(paths.best()).resetConnections)
+            }
+            paths.dns("wifi", original.dns, link(second))
+            assertFalse(paths.isProbePath(original))
+            assertEquals(NetworkPublication.Change(true, true, false), publication.accept(paths.best()))
+            paths.dns("wifi", original.dns, link(second))
+            assertFalse(publication.accept(paths.best()).resetConnections)
+
+            // Losing the default route retires the comparison baseline.
+            paths.dns("wifi", original.dns, link().copy(defaultRoutes = emptySet()))
+            publication.accept(paths.best())
+            paths.dns("wifi", original.dns, link())
+            publication.accept(paths.best())
+            paths.dns("wifi", original.dns, link(first))
+            assertFalse(publication.accept(paths.best()).resetConnections)
+        }
+    }
+
     @Test fun losingWifiCanRecoverThroughValidationWithoutNewAvailability() {
         val paths = NetworkSelection<String>()
         val publication = NetworkPublication<String>()
