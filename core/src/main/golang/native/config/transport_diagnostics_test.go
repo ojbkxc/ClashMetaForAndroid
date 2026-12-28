@@ -49,7 +49,7 @@ func TestTransportSetupCategoriesAreTypedAndRedacted(t *testing.T) {
 		{errors.New("fixture.secret: authentication failed"), setupUnknown},
 	} {
 		if got := classifySetupFailure(tc.err); got != tc.want {
-			t.Fatalf("unexpected fixed error category %d instead of %d", got, tc.want)
+			t.Fatalf("unexpected fixed error category for %T: %d instead of %d", tc.err, got, tc.want)
 		}
 	}
 }

@@ -102,6 +102,23 @@ func classifySetupFailure(err error) setupReason {
 		errors.As(err, &hostname) || errors.As(err, &invalidCert) {
 		return setupCertificate
 	}
+	// QUIC TransportError can also match net.ErrClosed via Is; preserve the
+	// more specific typed category before generic socket-closure checks.
+	var tlsAlert coreTLS.AlertError
+	var utlsAlert coreUTLS.AlertError
+	if errors.As(err, &tlsAlert) || errors.As(err, &utlsAlert) {
+		return setupTLSAlert
+	}
+	// A QUIC CRYPTO_ERROR contains a TLS alert code. A plain transport
+	// error, code outside that range, or string resembling an alert is not
+	// sufficient evidence of a TLS-stage error.
+	var transport *quic.TransportError
+	if errors.As(err, &transport) {
+		if transport.ErrorCode >= 0x100 && transport.ErrorCode <= 0x1ff {
+			return setupTLSAlert
+		}
+		return setupUnknown
+	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) || errors.Is(err, resolver.ErrIPNotFound) || errors.Is(err, dialer.ErrorNoIpAddress) {
 		return setupDNS
@@ -117,18 +134,6 @@ func classifySetupFailure(err error) setupReason {
 		return setupClosed
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return setupEOF
-	}
-	var tlsAlert coreTLS.AlertError
-	var utlsAlert coreUTLS.AlertError
-	if errors.As(err, &tlsAlert) || errors.As(err, &utlsAlert) {
-		return setupTLSAlert
-	}
-	// A QUIC CRYPTO_ERROR contains a TLS alert code. A plain transport
-	// error, code outside that range, or string resembling an alert is not
-	// sufficient evidence of a TLS-stage error.
-	var transport *quic.TransportError
-	if errors.As(err, &transport) && transport.ErrorCode >= 0x100 && transport.ErrorCode <= 0x1ff {
-		return setupTLSAlert
 	}
 	// net.Error.Timeout is typed; some QUIC implementations use custom
 	// timeout types without wrapping a context or syscall sentinel.
