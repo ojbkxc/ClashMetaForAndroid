@@ -22,10 +22,11 @@ import (
 // Only the transport used to establish new streams changes on a handoff.
 type mobileTransport struct {
 	outbound.ProxyAdapter
-	mu      sync.Mutex
-	current *pathClient
-	reopen  func() (outbound.ProxyAdapter, error)
-	closed  bool
+	mu             sync.Mutex
+	current        *pathClient
+	reopen         func() (outbound.ProxyAdapter, error)
+	closed         bool
+	guardQUICOpen  bool
 	diagnosticKind C.AdapterType // immutable logical protocol identity
 }
 
@@ -33,15 +34,18 @@ type pathClient struct {
 	adapter outbound.ProxyAdapter
 	pending map[*pathDial]struct{} // nil until the first request
 	dispose bool                   // close after the last dial releases it
+	opening chan struct{}          // token until first successful QUIC open
 }
 
 type pathDial struct {
-	client *pathClient
-	cancel context.CancelFunc
+	client  *pathClient
+	cancel  context.CancelFunc
+	opening chan struct{}
 }
 
 var errPathChanged = errors.New("physical network changed")
 var errReopenTransport = errors.New("cannot restore proxy transport")
+
 // A nil connection without an error is not positive diagnostic evidence.
 // Do not change the adapter's actual return values here.
 var errSetupResultMissing = errors.New("proxy transport returned no connection")
@@ -78,18 +82,30 @@ func (p *mobileTransport) start(ctx context.Context) (*pathDial, context.Context
 	c := p.current
 	if c.pending == nil {
 		c.pending = make(map[*pathDial]struct{})
+		if p.guardQUICOpen {
+			c.opening = make(chan struct{}, 1)
+			c.opening <- struct{}{}
+		}
 	}
 	child, cancel := context.WithCancel(ctx)
-	d := &pathDial{client: c, cancel: cancel}
+	d := &pathDial{client: c, cancel: cancel, opening: c.opening}
 	c.pending[d] = struct{}{}
 	return d, child, nil
 }
 
-func (p *mobileTransport) finish(d *pathDial) bool {
+func (p *mobileTransport) finish(d *pathDial, holder, opened bool) bool {
 	d.cancel()
 	p.mu.Lock()
 	c := d.client
 	delete(c.pending, d)
+	if holder {
+		if opened {
+			close(c.opening)
+			c.opening = nil
+		} else {
+			c.opening <- struct{}{}
+		}
+	}
 	current := p.current == c
 	dispose := c.dispose && len(c.pending) == 0
 	p.mu.Unlock()
@@ -114,8 +130,21 @@ func dialOnPath[T io.Closer](p *mobileTransport, ctx context.Context, metadata *
 	// ResolveUDP can fill DstIP on the caller's metadata. A core retry
 	// reuses that pointer, so discard old-path resolution with the dial.
 	before := metadata.DstIP
-	conn, err := open(d.client.adapter, child, metadata)
-	current := p.finish(d)
+	// Without a separate handshake timeout the pinned Hy2 client holds a
+	// mutex across its first QUIC dial. Let queued callers abandon that wait
+	// on cancellation. Do not serialize destination DNS or established streams.
+	holder := false
+	if d.opening != nil && (op == setupTCP || before.IsValid()) {
+		select {
+		case _, holder = <-d.opening:
+		case <-child.Done():
+		}
+	}
+	var conn T
+	if err = child.Err(); err == nil {
+		conn, err = open(d.client.adapter, child, metadata)
+	}
+	current := p.finish(d, holder, err == nil && any(conn) != nil)
 	// finish cancels the child itself; inspect the original caller context.
 	// An adapter may return a late success despite the caller's timeout, even
 	// without a physical path change. Do not give that connection to the core.
@@ -131,6 +160,11 @@ func dialOnPath[T io.Closer](p *mobileTransport, ctx context.Context, metadata *
 		}
 		diagnostics.record(p.diagnosticKind, op, failure, time.Since(started))
 		return zero, failure
+	}
+	// A failed UDP open may already have filled DstIP. A retry through
+	// another adapter must resolve using its own network and IP preference.
+	if op == setupUDP && err != nil {
+		metadata.DstIP = before
 	}
 	diagnosticErr := err
 	if diagnosticErr == nil && any(conn) == nil {
@@ -245,6 +279,7 @@ func prepareMobileTransports(rows []map[string]any, parsed map[string]C.Proxy) m
 			if decoder.Decode(row, &opts) != nil || opts.Certificate != "" || opts.PrivateKey != "" || opts.RealmOpts.Enable {
 				continue
 			}
+			p.guardQUICOpen = opts.HandshakeTimeout <= 0
 			p.reopen = transportFactory(opts, outbound.NewHysteria2)
 		case C.Vless:
 			if network, ok := row["network"]; ok && network != "" && network != "tcp" {
@@ -331,9 +366,32 @@ func (clients mobileTransports) reset() {
 			previous = append(previous, old)
 		}
 	}
-	for _, old := range previous {
-		_ = old.Close()
+	closeRetiredClients(previous)
+}
+
+// A slow AnyTLS pool shutdown should not serialize every QUIC close on the
+// network observer. All clients are detached before the first close and
+// the observer still waits for completion before publishing the new path.
+func closeRetiredClients(previous []outbound.ProxyAdapter) {
+	workers := len(previous)
+	if workers == 0 {
+		return
 	}
+	if workers > 4 {
+		workers = 4
+	}
+	stride := func(start int) {
+		for i := start; i < len(previous); i += workers {
+			_ = previous[i].Close()
+		}
+	}
+	var wg sync.WaitGroup
+	for i := 1; i < workers; i++ {
+		wg.Add(1)
+		go func(start int) { defer wg.Done(); stride(start) }(i)
+	}
+	stride(0)
+	wg.Wait()
 }
 
 // Bind the reset to the profile active before DNS refresh. If a replacement

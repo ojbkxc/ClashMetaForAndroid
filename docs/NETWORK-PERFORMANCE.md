@@ -50,6 +50,14 @@ these clients and plain TCP VLESS are canceled, and late results are closed.
 DNS-only updates keep the sessions. Provider-managed, chained, multiplexed
 and explicitly bound routes retain their upstream lifecycle.
 
+For Hy2 without an independent handshake timeout, an initial TCP stream
+or already-resolved UDP caller can stop waiting for another cold QUIC open
+when canceled. Once the first such open succeeds, streams no longer queue
+at this guard. No extra dial or change to the provider timeout is made.
+A failed UDP setup restores the original destination IP before a retry.
+During a handoff, up to four detached, idle AnyTLS or Hy2 clients are closed
+in parallel. In-flight adapters are still disposed by their last pending dial.
+
 The loopback tests exercise QUIC reuse, AnyTLS idle connection retirement
 and VLESS over TLS. They do not authenticate production credentials or test
 REALITY on a carrier network. Measure time to the first successful request
