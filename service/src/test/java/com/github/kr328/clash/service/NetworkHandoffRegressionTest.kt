@@ -417,6 +417,27 @@ class NetworkHandoffRegressionTest {
         assertTrue(publication.accept(paths.best()).resetConnections)
     }
 
+    @Test fun addingSecondDefaultRouteInvalidatesOnlyProbesOnce() {
+        val dualStack = NetworkSelection.LinkPath("cell0", setOf("ipv4|gw", "ipv6|gw"))
+        for (first in dualStack.defaultRoutes) {
+            val paths = NetworkSelection<String>()
+            val publication = NetworkPublication<String>()
+            paths.available("cell", 4, true, listOf("dns"), path = dualStack.copy(defaultRoutes = setOf(first)))
+            val singleStack = paths.best()
+            publication.accept(singleStack)
+
+            paths.dns("cell", singleStack.dns, dualStack)
+            val current = paths.best()
+            assertFalse(paths.isProbePath(singleStack))
+            assertTrue(paths.isProbePath(current))
+            assertEquals(NetworkPublication.Change(false, false, false), publication.accept(current))
+
+            paths.dns("cell", current.dns, dualStack.copy())
+            assertSame(current, paths.best())
+            assertTrue(paths.isProbePath(current))
+        }
+    }
+
     @Test fun dnsAndNat64AdditionInvalidateMeasurementsNotEstablishedTraffic() {
         val paths = NetworkSelection<String>()
         val publication = NetworkPublication<String>()

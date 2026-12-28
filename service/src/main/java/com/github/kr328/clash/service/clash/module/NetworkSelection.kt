@@ -156,9 +156,10 @@ internal class NetworkSelection<K : Any> {
             candidate.generation = ++generation
             candidate.probeEpoch = candidate.generation
         } else if (candidate.linksKnown && (candidate.dns != values ||
-                (previous != null && path != null && previous.nat64Prefix != path.nat64Prefix))) {
-            // DNS/NAT64 additions need fresh hostname test results but should not
-            // terminate existing connections on an unchanged physical path.
+                (previous != null && path != null && (previous.nat64Prefix != path.nat64Prefix ||
+                    previous.defaultRoutes != path.defaultRoutes)))) {
+            // A new route family, DNS change or NAT64 addition can make a failed
+            // probe reachable without breaking established connections.
             candidate.probeEpoch = ++generation
         }
         // A real default-route restoration is also recovery evidence.
