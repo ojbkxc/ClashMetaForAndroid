@@ -4,7 +4,7 @@
     <string name="expert_routing_summary">通信の識別とルーティング用データベース</string>
     <string name="expert_ports_help">ローカルプロキシ用ポートです。必要な場合のみ変更します。</string>
     <string name="expert_controller_help">外部から接続設定にアクセスできます。信頼できる接続元と秘密鍵で保護してください。</string>
-    <string name="expert_dns_help">ノード名を解決できない場合は、ノード専用の暗号化 DNS をお試しください。</string>
+    <string name="expert_dns_help">ノードの名前解決には既定で暗号化 DNS を使用します。プロファイルの DNS 設定にも切り替えられます。</string>
     <string name="node_dns">ノードの名前解決</string>
     <string name="node_dns_encrypted">暗号化 DNS（DNSPod と AliDNS）</string>
     <string name="node_dns_custom">カスタムサーバー</string>

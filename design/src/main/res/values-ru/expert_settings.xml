@@ -4,7 +4,7 @@
     <string name="expert_routing_summary">Распознавание трафика и базы маршрутизации</string>
     <string name="expert_ports_help">Порты локальных прокси-сервисов. Меняйте только при необходимости.</string>
     <string name="expert_controller_help">Внешнее управление может открыть доступ к настройкам сети. Ограничьте источники и установите секретный ключ.</string>
-    <string name="expert_dns_help">Если не удаётся определить адрес узла прокси, попробуйте шифрование DNS-запросов для узлов.</string>
+    <string name="expert_dns_help">По умолчанию DNS-запросы для узлов прокси шифруются. Можно переключиться на настройки DNS из профиля.</string>
     <string name="node_dns">DNS для узлов прокси</string>
     <string name="node_dns_encrypted">С шифрованием (DNSPod и AliDNS)</string>
     <string name="node_dns_custom">Свои серверы</string>

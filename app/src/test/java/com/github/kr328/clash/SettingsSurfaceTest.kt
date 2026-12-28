@@ -72,6 +72,7 @@ class SettingsSurfaceTest {
         assertTrue(connection.indexOf("value = configuration::mode") in 0 until connectionAdvanced)
         assertTrue(connection.indexOf("value = configuration.dns::enable") in 0 until connectionAdvanced)
         assertTrue(connection.indexOf("value = configuration.dns::proxyServerNameserver") in 0 until connectionAdvanced)
+        assertTrue(connection.contains("ConfigurationOverride.Dns.EncryptedNodeResolvers"))
         assertTrue(connection.indexOf("value = configuration::externalController") > connectionAdvanced)
         assertTrue(connection.indexOf("dns.listener?.onChanged()") > connection.indexOf("configure = dnsDependencies::add"))
         assertTrue(routing.indexOf("value = configuration.sniffer::enable") in 0 until routingAdvanced)

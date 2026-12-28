@@ -4,7 +4,7 @@
     <string name="expert_routing_summary">流量識別與分流資料庫</string>
     <string name="expert_ports_help">連接埠提供本機代理服務，按需修改。</string>
     <string name="expert_controller_help">外部控制可能暴露網路設定。請限制可信來源並設定金鑰。</string>
-    <string name="expert_dns_help">預設跟隨設定檔。若節點網域名稱解析失敗，可單獨試用加密解析。</string>
+    <string name="expert_dns_help">節點網域名稱預設使用加密解析。選擇「跟隨設定檔」可使用訂閱的 DNS 設定。</string>
     <string name="node_dns">節點網域名稱解析</string>
     <string name="node_dns_encrypted">加密解析（DNSPod 和阿里 DNS）</string>
     <string name="node_dns_custom">自訂伺服器</string>

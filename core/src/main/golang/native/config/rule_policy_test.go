@@ -9,7 +9,20 @@ import (
 
 func TestNodeDNSOverrideAppliesIndependentlyOfWebsiteDNS(t *testing.T) {
 	const preset = `{"dns":{"proxy-server-nameserver":["https://doh.pub/dns-query","tls://223.5.5.5:853"]}}`
-	for _, override := range []string{`{}`, preset} {
+	const follow = `{"dns":{"proxy-server-nameserver":null}}`
+	const custom = `{"dns":{"proxy-server-nameserver":["tls://192.0.2.4:853"]}}`
+	const mode = `{"mode":"rule"}`
+	for _, tc := range []struct {
+		persist, session, want string
+	}{
+		{defaultPersistOverride, defaultSessionOverride, "encrypted"},
+		{`{"dns":{"ipv6":false}}`, mode, "encrypted"},
+		{preset, mode, "encrypted"},
+		{follow, mode, "192.0.2.2:53"},
+		{custom, mode, "192.0.2.4:853"},
+		{follow, custom, "192.0.2.4:853"},
+		{custom, follow, "192.0.2.2:53"},
+	} {
 		raw := config.DefaultRawConfig()
 		raw.DNS.Enable = true
 		raw.DNS.RespectRules = true
@@ -17,9 +30,7 @@ func TestNodeDNSOverrideAppliesIndependentlyOfWebsiteDNS(t *testing.T) {
 		raw.DNS.ProxyServerNameserver = []string{"192.0.2.2"}
 		raw.DNS.Fallback = []string{"192.0.2.3"}
 		raw.DNS.FallbackFilter.GeoIP = false // keep this parser test offline
-		if err := applyOverride(raw, override); err != nil {
-			t.Fatal(err)
-		}
+		applyOverrides(raw, tc.persist, tc.session)
 		if err := patchDns(raw, ""); err != nil {
 			t.Fatal(err)
 		}
@@ -34,34 +45,36 @@ func TestNodeDNSOverrideAppliesIndependentlyOfWebsiteDNS(t *testing.T) {
 			t.Fatal("node override changed website DNS")
 		}
 		nodes := dns.ProxyServerNameserver
-		if override == preset {
+		if tc.want == "encrypted" {
 			if len(nodes) != 2 || nodes[0].Net != "https" || nodes[1].Net != "tls" ||
+				nodes[0].Addr != "https://doh.pub:443/dns-query" || nodes[1].Addr != "223.5.5.5:853" ||
 				nodes[0].ProxyName != "" || nodes[1].ProxyName != "" {
 				t.Fatal("node DNS must use encrypted resolvers without a proxy dependency")
 			}
-		} else if len(nodes) != 1 || nodes[0].Addr != "192.0.2.2:53" {
-			t.Fatal("default changed profile DNS")
+		} else if len(nodes) != 1 || nodes[0].Addr != tc.want {
+			t.Fatalf("node DNS did not honor the selected resolver %s", tc.want)
 		}
 	}
 }
 
 func TestNodeDNSOverrideWithBuiltinDNS(t *testing.T) {
-	for _, override := range []string{`{}`, `{"dns":{"proxy-server-nameserver":["tls://192.0.2.1:853"]}}`} {
+	for _, tc := range []struct {
+		override string
+		want     []string
+	}{
+		{`{}`, []string{"https://doh.pub/dns-query", "tls://223.5.5.5:853"}},
+		{`{"dns":{"proxy-server-nameserver":null}}`, nil},
+		{`{"dns":{"proxy-server-nameserver":["tls://192.0.2.1:853"]}}`, []string{"tls://192.0.2.1:853"}},
+	} {
 		raw := config.DefaultRawConfig()
 		raw.DNS.ProxyServerNameserver = []string{"192.0.2.2"}
-		if err := applyOverride(raw, override); err != nil {
-			t.Fatal(err)
-		}
+		applyOverrides(raw, tc.override, defaultSessionOverride)
 		if err := patchDns(raw, ""); err != nil {
 			t.Fatal(err)
 		}
-		var want []string
-		if override != "{}" {
-			want = []string{"tls://192.0.2.1:853"}
-		}
-		if !slices.Equal(raw.DNS.ProxyServerNameserver, want) ||
+		if !slices.Equal(raw.DNS.ProxyServerNameserver, tc.want) ||
 			!slices.Equal(raw.DNS.NameServer, append(slices.Clone(defaultNameServers), "system://")) {
-			t.Fatal("expected built-in DNS and only explicitly overridden node resolvers")
+			t.Fatal("expected built-in website DNS and the selected node policy")
 		}
 	}
 }

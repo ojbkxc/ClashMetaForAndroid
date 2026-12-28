@@ -4,7 +4,7 @@
     <string name="expert_routing_summary">Traffic identification and routing databases</string>
     <string name="expert_ports_help">These ports expose local proxy services. Only change them for a known need.</string>
     <string name="expert_controller_help">Allowing external control can expose network settings. Protect access with a secret and trusted origins.</string>
-    <string name="expert_dns_help">If proxy node names fail to resolve, try encrypted DNS for those lookups.</string>
+    <string name="expert_dns_help">Proxy node DNS is encrypted by default. Select Use profile to follow the profile’s DNS settings.</string>
     <string name="node_dns">Proxy node DNS</string>
     <string name="node_dns_encrypted">Encrypted (DNSPod and AliDNS)</string>
     <string name="node_dns_custom">Custom servers</string>

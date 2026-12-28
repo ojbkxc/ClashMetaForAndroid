@@ -4,7 +4,7 @@
     <string name="expert_routing_summary">流量识别与分流数据库</string>
     <string name="expert_ports_help">端口提供本地代理服务，按需修改。</string>
     <string name="expert_controller_help">外部控制可能暴露网络设置。请限制可信来源并设置密钥。</string>
-    <string name="expert_dns_help">默认跟随配置。节点域名解析失败时，可单独尝试加密解析。</string>
+    <string name="expert_dns_help">节点域名默认使用加密解析。选择“跟随配置”可使用订阅中的 DNS 设置。</string>
     <string name="node_dns">节点域名解析</string>
     <string name="node_dns_encrypted">加密解析（腾讯 DNSPod 和阿里 DNS）</string>
     <string name="node_dns_custom">自定义服务器</string>

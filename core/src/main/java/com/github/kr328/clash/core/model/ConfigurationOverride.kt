@@ -125,8 +125,12 @@ data class ConfigurationOverride(
         var nameserverPolicy: Map<String, String>? = null,
 
         @SerialName("proxy-server-nameserver")
-        var proxyServerNameserver: List<String>? = null,
-    )
+        var proxyServerNameserver: List<String>? = EncryptedNodeResolvers,
+    ) {
+        companion object {
+            val EncryptedNodeResolvers = listOf("https://doh.pub/dns-query", "tls://223.5.5.5:853")
+        }
+    }
 
     @Serializable
     data class DnsFallbackFilter(

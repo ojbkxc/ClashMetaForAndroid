@@ -41,32 +41,32 @@ func applyOverride(cfg *config.RawConfig, content string) error {
 	if !isObjectJSON(content) {
 		return errors.New("malformed override")
 	}
-	var override config.RawConfig
-	if err := json.Unmarshal([]byte(content), &override); err != nil {
+	if err := json.Unmarshal([]byte(content), new(config.RawConfig)); err != nil {
 		return errors.New("invalid override field")
 	}
-	if err := json.Unmarshal([]byte(content), cfg); err != nil {
-		return err
-	}
-	// Profiles without an active DNS section use Android's built-in policy.
-	// Carry only the explicit node override into that policy, never dormant
-	// DNS servers from a disabled profile.
-	if !cfg.DNS.Enable && len(override.DNS.ProxyServerNameserver) > 0 {
-		useBuiltinDNS(cfg)
-		cfg.DNS.ProxyServerNameserver = override.DNS.ProxyServerNameserver
-	}
-	return nil
+	return json.Unmarshal([]byte(content), cfg)
 }
 
 func patchOverride(cfg *config.RawConfig, _ string) error {
-	if err := applyOverride(cfg, ReadOverride(OverrideSlotPersist)); err != nil {
+	applyOverrides(cfg, ReadOverride(OverrideSlotPersist), ReadOverride(OverrideSlotSession))
+	return nil
+}
+
+func applyOverrides(cfg *config.RawConfig, persist, session string) {
+	// Kotlin omits the default and writes null for "Use profile". Seed a
+	// fresh slice before merging both slots so a session mode change cannot
+	// replace a saved choice or mutate the profile's resolver list.
+	profileNodes := cfg.DNS.ProxyServerNameserver
+	cfg.DNS.ProxyServerNameserver = []string{"https://doh.pub/dns-query", "tls://223.5.5.5:853"}
+	if err := applyOverride(cfg, persist); err != nil {
 		log.Warnln("Ignored invalid persist override")
 	}
-	if err := applyOverride(cfg, ReadOverride(OverrideSlotSession)); err != nil {
+	if err := applyOverride(cfg, session); err != nil {
 		log.Warnln("Ignored invalid session override")
 	}
-
-	return nil
+	if cfg.DNS.Enable && cfg.DNS.ProxyServerNameserver == nil {
+		cfg.DNS.ProxyServerNameserver = profileNodes
+	}
 }
 
 func patchExternalController(cfg *config.RawConfig, _ string) error {
@@ -105,7 +105,10 @@ func useBuiltinDNS(cfg *config.RawConfig) {
 
 func patchDns(cfg *config.RawConfig, _ string) error {
 	if !cfg.DNS.Enable {
+		// Only the app's node choice survives a disabled DNS section.
+		nodes := cfg.DNS.ProxyServerNameserver
 		useBuiltinDNS(cfg)
+		cfg.DNS.ProxyServerNameserver = nodes
 	}
 
 	// Add only our implicit entry; never sort, normalize, or deduplicate user resolvers.

@@ -122,8 +122,8 @@ class OverrideSettingsDesign(
 
             // Match Mihomo's encrypted resolver pair. Keep an existing custom
             // override selectable when opening settings or changing profiles.
-            val encrypted = listOf("https://doh.pub/dns-query", "tls://223.5.5.5:853")
-            val nodeResolvers = listOf(null, encrypted, configuration.dns.proxyServerNameserver).distinct()
+            val encrypted = ConfigurationOverride.Dns.EncryptedNodeResolvers
+            val nodeResolvers = listOf(encrypted, null, configuration.dns.proxyServerNameserver).distinct()
             selectableList(
                 value = configuration.dns::proxyServerNameserver,
                 values = nodeResolvers.toTypedArray(),

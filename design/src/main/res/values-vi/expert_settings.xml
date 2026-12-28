@@ -10,7 +10,7 @@
     <string name="expert_routing_summary">Nhận diện lưu lượng và dữ liệu định tuyến</string>
     <string name="expert_ports_help">Các cổng dịch vụ proxy cục bộ. Chỉ đổi khi cần thiết.</string>
     <string name="expert_controller_help">Điều khiển bên ngoài có thể làm lộ cài đặt mạng. Giới hạn nguồn tin cậy và đặt khóa bí mật.</string>
-    <string name="expert_dns_help">Nếu không phân giải được tên máy chủ proxy, hãy thử dùng DNS mã hóa cho các máy chủ này.</string>
+    <string name="expert_dns_help">Mặc định, tên máy chủ proxy được phân giải qua DNS mã hóa. Bạn có thể chuyển sang dùng DNS của hồ sơ.</string>
     <string name="node_dns">DNS cho máy chủ proxy</string>
     <string name="node_dns_encrypted">DNS mã hóa (DNSPod và AliDNS)</string>
     <string name="node_dns_custom">Máy chủ tùy chỉnh</string>
