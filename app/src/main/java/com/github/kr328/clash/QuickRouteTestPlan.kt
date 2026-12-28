@@ -18,7 +18,7 @@ internal data class QuickRouteTestPlan(val direct: Boolean, val fallback: Boolea
                         else -> false
                     }) direct = true
                 val display = RouteDisplayLatency.from(label, node.nodeDelay, node.nodeFreshForMs,
-                    node.delay, node.routeFreshForMs)
+                    node.delay, node.routeFreshForMs, node.routeTestFailed)
                 if (group.routeHealthAvailable && display.needsFallback) fallback = true
             }
             return QuickRouteTestPlan(direct, fallback)

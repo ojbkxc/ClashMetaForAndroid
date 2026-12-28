@@ -46,7 +46,7 @@ class ProxyViewState(
     } else ""
     private var delayInitialized = false
     val latency = RouteLatencyLabel.from(proxy.isGroup, proxy.nodeDelay, proxy.nodeDelayKind, proxy.nodeTestState, proxy.type)
-    val displayLatency = RouteDisplayLatency.from(latency, proxy.nodeDelay, proxy.nodeFreshForMs, proxy.delay, proxy.routeFreshForMs)
+    val displayLatency = RouteDisplayLatency.from(latency, proxy.nodeDelay, proxy.nodeFreshForMs, proxy.delay, proxy.routeFreshForMs, proxy.routeTestFailed)
     private var selected: Boolean = false
     private var parentNow: String = ""
     private var linkNow: String? = null
@@ -98,7 +98,8 @@ class ProxyViewState(
         if (!delayInitialized) {
             delayInitialized = true
             delayText = displayLatency.proxyMs?.let { config.context.getString(R.string.route_proxy_latency_badge, it) }
-                ?: when (displayLatency.direct) {
+                ?: if (displayLatency.proxyFailed) config.context.getString(R.string.route_proxy_failed_short)
+                else when (displayLatency.direct) {
                 RouteLatencyLabel.Hidden -> ""
                 RouteLatencyLabel.Numeric -> "${proxy.nodeDelay}ms"
                 RouteLatencyLabel.Pending -> config.context.getString(R.string.route_rtt_pending)
@@ -112,7 +113,7 @@ class ProxyViewState(
         controls = if (selected) config.selectedControl else config.unselectedControl
         subtitleColor = config.unselectedSubtitleControl
         delayTextColor = when {
-            !hasDelay && displayLatency.direct == RouteLatencyLabel.Failed -> config.delayFailureColor
+            !hasDelay && (displayLatency.proxyFailed || displayLatency.direct == RouteLatencyLabel.Failed) -> config.delayFailureColor
             selected && hasDelay -> config.delaySelectedTextColor
             else -> config.unselectedSubtitleControl
         }

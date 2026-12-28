@@ -26,6 +26,7 @@ var processors = []processor{
 	patchListeners,
 	patchProviders,
 	patchProxies,
+	validateAnyTLSPorts,
 	patchAutomaticHintMembers,
 	validConfig,
 }

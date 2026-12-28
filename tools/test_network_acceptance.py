@@ -1,6 +1,8 @@
 """Offline tests: fake transport and sanitized parsers; zero external traffic."""
 import http.client
 import io
+import socket
+import ssl
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -62,6 +64,88 @@ class NetworkAcceptanceTest(unittest.TestCase):
         self.assertIsNotNone(result["throughput_mbps"])
         self.assertTrue(result["full_size"])
         self.assertEqual(65536, result["requested_bytes"])
+
+    def test_pre_http_failures_do_not_disclose_exception_text(self):
+        secret = "fixture-private-name"
+        for error, phase, reason in (
+                (socket.gaierror(socket.EAI_AGAIN, secret), "dns", "dns"),
+                (ConnectionRefusedError(secret), "tcp", "io"),
+                (TimeoutError(secret), "dns_or_tcp", "timeout")):
+            with patch("http.client.HTTPConnection.connect", side_effect=error):
+                result = probe_once(("example.invalid", 443, "/fixture"), 65536, 5,
+                                    tls_context=object())
+            self.assertFalse(result["ok"])
+            self.assertEqual(phase, result["failure_phase"])
+            self.assertEqual(reason, result["reason"])
+            self.assertNotIn(secret, repr(result))
+            self.assertNotIn("example.invalid", repr(result))
+
+    def test_tls_handshake_timeout_and_verification_failure_are_distinct(self):
+        class FakeSocket:
+            def close(self):
+                pass
+
+        def tcp_connected(conn):
+            conn.sock = FakeSocket()
+
+        class FakeContext:
+            def __init__(self, error):
+                self.error = error
+                self.host = None
+
+            def wrap_socket(self, sock, server_hostname):
+                self.host = server_hostname
+                raise self.error
+
+        for error, reason in ((TimeoutError("secret"), "timeout"),
+                              (ssl.SSLCertVerificationError("secret"), "tls")):
+            context = FakeContext(error)
+            with patch("http.client.HTTPConnection.connect", tcp_connected):
+                result = probe_once(("example.invalid", 443, "/fixture"), 65536, 5,
+                                    tls_context=context)
+            self.assertEqual("example.invalid", context.host)
+            self.assertEqual("tls", result["failure_phase"])
+            self.assertEqual(reason, result["reason"])
+            self.assertNotIn("secret", repr(result))
+
+    def test_http_stage_timeout_cannot_be_misreported_as_tls_handshake(self):
+        class HeaderTimeout(FakeConnection):
+            def getresponse(self):
+                raise TimeoutError("secret")
+
+        class BodyTlsReadError(FakeResponse):
+            def read1(self, requested):
+                raise ssl.SSLError("secret")
+
+        for conn, phase, reason in (
+                (HeaderTimeout(FakeResponse()), "http_headers", "timeout"),
+                (FakeConnection(BodyTlsReadError()), "http_body", "tls"),
+                (FakeConnection(FakeResponse(status=403)), "http_response", "http")):
+            result = probe_once(("example.invalid", 443, "/fixture"), 65536, 5,
+                                lambda *args, **kwargs: conn, tls_context=object())
+            self.assertFalse(result["ok"])
+            self.assertEqual(phase, result["failure_phase"])
+            self.assertEqual(reason, result["reason"])
+            self.assertTrue(conn.closed)
+            self.assertNotIn("secret", repr(result))
+
+    def test_summary_preserves_failed_stage_denominator_without_arbitrary_fields(self):
+        base = dict(kind="probe", version_code=33, network="switching", mode="tun", protocol="anytls")
+        rows = [dict(base, ok=False, failure_phase="tls", reason="timeout"),
+                dict(base, ok=False, failure_phase="dns", reason="dns"),
+                dict(base, ok=False, failure_phase="private-node", reason="private-host"),
+                dict(base, ok=False, reason="io"),
+                dict(base, ok=True, failure_phase="tls", reason="tls")]
+        result, = summarize_rows(rows)
+        self.assertEqual(4, result["failed"])
+        self.assertEqual(4, sum(result["failure_phase_counts"].values()))
+        self.assertEqual(4, sum(result["failure_reason_counts"].values()))
+        self.assertEqual(1, result["failure_phase_counts"]["dns"])
+        self.assertEqual(1, result["failure_phase_counts"]["tls"])
+        self.assertEqual(2, result["failure_phase_counts"]["unknown"])
+        self.assertEqual(1, result["failure_reason_counts"]["timeout"])
+        self.assertEqual(1, result["failure_reason_counts"]["unknown"])
+        self.assertNotIn("private", repr(result))
 
     def test_short_but_complete_response_measures_availability_not_speed(self):
         conn = FakeConnection(FakeResponse(length=131072))
@@ -161,6 +245,10 @@ class NetworkAcceptanceTest(unittest.TestCase):
             self.assertEqual("user_observed", out.call_args.args[0]["network_source"])
             self.assertEqual("hy2", out.call_args.args[0]["protocol"])
             self.assertEqual(2, out.call_count)
+            sample = out.call_args_list[0].args[0]
+            self.assertIn("started_at_utc", sample)
+            self.assertIn("at_utc", sample)
+            self.assertLessEqual(sample["started_at_utc"], sample["at_utc"])
             self.assertEqual("probe_run", out.call_args.args[0]["kind"])
             self.assertEqual(9, out.call_args.args[0]["not_attempted"])
             self.assertEqual(0, out.call_args.args[0]["failed"])

@@ -54,4 +54,18 @@ class RouteDisplayLatencyTest {
         assertTrue(listOf(direct, unsupported, failedWithProxy, local).any { it.needsFallback })
         assertFalse(listOf(direct, failedWithProxy, local).any { it.needsFallback })
     }
+
+    @Test fun websiteFailureIsNotUnsupportedOrAnInventedDelay() {
+        val failedProxy = RouteDisplayLatency.from(RouteLatencyLabel.Unsupported, 65535, 0, 65535, 1000, true)
+        assertEquals(RouteLatencyLabel.Unsupported, failedProxy.direct)
+        assertTrue(failedProxy.proxyFailed)
+        assertNull(failedProxy.proxyMs)
+        assertNull(failedProxy.directMs)
+        assertTrue(failedProxy.needsFallback) // a later explicit gesture may retry
+        assertFalse(RouteDisplayLatency.from(RouteLatencyLabel.Unsupported, 65535, 0, 65535, 0, true).proxyFailed)
+        val direct = RouteDisplayLatency.from(RouteLatencyLabel.Numeric, 46, 1000, 65535, 1000, true)
+        assertFalse(direct.proxyFailed)
+        assertEquals(46, direct.directMs)
+        assertFalse(RouteDisplayLatency.from(RouteLatencyLabel.Hidden, 65535, 0, 65535, 1000, true).proxyFailed)
+    }
 }

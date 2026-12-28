@@ -215,7 +215,8 @@ class ProxyView(
             RouteLatencyLabel.Unavailable -> context.getString(R.string.route_rtt_unavailable)
             RouteLatencyLabel.Unknown -> context.getString(R.string.node_latency_unknown)
         }
-        val fallback = row.displayLatency.proxyMs?.let { context.getString(R.string.route_proxy_latency_description, it) }.orEmpty()
+        val fallback = row.displayLatency.proxyMs?.let { context.getString(R.string.route_proxy_latency_description, it) }
+            ?: if (row.displayLatency.proxyFailed) context.getString(R.string.route_proxy_failed_description) else ""
         val description = listOf(row.title, row.subtitle, direct, fallback).filter { it.isNotBlank() }.joinToString(", ")
         if (contentDescription != description) contentDescription = description
         isSelected = row.isSelected

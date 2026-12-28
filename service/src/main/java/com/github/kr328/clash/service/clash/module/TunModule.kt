@@ -6,13 +6,12 @@ import android.os.Build
 import androidx.core.content.getSystemService
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.util.parseInetSocketAddress
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
 import java.security.SecureRandom
 
-class TunModule(private val vpn: VpnService) : Module<Unit>(vpn) {
+// Synchronous resource owner: only the TunService runtime opens or closes
+// native listeners, under its global runtime lock.
+class TunModule(private val vpn: VpnService) {
     data class TunDevice(
         val fd: Int,
         var stack: String,
@@ -21,8 +20,7 @@ class TunModule(private val vpn: VpnService) : Module<Unit>(vpn) {
         val dns: String,
     )
 
-    private val connectivity = service.getSystemService<ConnectivityManager>()!!
-    private val close = Channel<Unit>(Channel.CONFLATED)
+    private val connectivity = vpn.getSystemService<ConnectivityManager>()!!
 
     private fun queryUid(
         protocol: Int,
@@ -34,16 +32,6 @@ class TunModule(private val vpn: VpnService) : Module<Unit>(vpn) {
 
         return runCatching { connectivity.getConnectionOwnerUid(protocol, source, target) }
             .getOrElse { -1 }
-    }
-
-    override suspend fun run() {
-        try {
-            return close.receive()
-        } finally {
-            withContext(NonCancellable) {
-                requestStop()
-            }
-        }
     }
 
     fun listenHttp(): InetSocketAddress? {
@@ -66,16 +54,17 @@ class TunModule(private val vpn: VpnService) : Module<Unit>(vpn) {
         )
     }
 
-    suspend fun close() {
-        close.send(Unit)
+    fun close() {
+        // Stop both listeners even if one teardown throws. Called in the
+        // runtime's NonCancellable finalizer; no second teardown coroutine.
+        try {
+            Clash.stopHttp()
+        } finally {
+            Clash.stopTun()
+        }
     }
 
     companion object {
         private val random = SecureRandom()
-
-        fun requestStop() {
-            Clash.stopHttp()
-            Clash.stopTun()
-        }
     }
 }

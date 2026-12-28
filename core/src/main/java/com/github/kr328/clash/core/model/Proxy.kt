@@ -22,6 +22,7 @@ data class Proxy(
     // Remaining freshness of delay (through-node HTTP URLTest), not endpoint RTT.
     val routeFreshForMs: Long = 0L,
     val nodeShareId: String = "",
+    val routeTestFailed: Boolean = false,
 ) : Parcelable {
 
     override fun writeToParcel(parcel: Parcel, flags: Int) {

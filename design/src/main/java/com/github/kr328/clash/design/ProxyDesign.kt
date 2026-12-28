@@ -212,7 +212,7 @@ class ProxyDesign(
         coverage[position] = NodeTestCoverage.from(proxies.asSequence().map {
             val display = RouteDisplayLatency.from(
                 RouteLatencyLabel.from(it.isGroup, it.nodeDelay, it.nodeDelayKind, it.nodeTestState, it.type),
-                it.nodeDelay, it.nodeFreshForMs, it.delay, it.routeFreshForMs
+                it.nodeDelay, it.nodeFreshForMs, it.delay, it.routeFreshForMs, it.routeTestFailed
             )
             if (display.proxyMs != null) fallbackCount++
             display.direct

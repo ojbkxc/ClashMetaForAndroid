@@ -4,12 +4,18 @@ import com.github.kr328.clash.common.log.DiagnosticJournal as D
 
 import android.annotation.TargetApi
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
 import com.github.kr328.clash.common.compat.pendingIntentFlags
+import com.github.kr328.clash.common.compat.registerReceiverCompat
 import com.github.kr328.clash.common.constants.Components
+import com.github.kr328.clash.common.constants.Intents
+import com.github.kr328.clash.common.constants.Permissions
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.service.clash.clashRuntime
 import com.github.kr328.clash.service.clash.module.*
@@ -27,70 +33,78 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         get() = this
 
     private var reason: String? = null
+    private var stopReceiverRegistered = false
+    private val stopReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intents.ACTION_CLASH_REQUEST_STOP) requestShutdown()
+        }
+    }
 
     private val runtime = clashRuntime {
         val store = ServiceStore(self)
 
-        val close = install(CloseModule(self))
-        val tun = install(TunModule(self))
-        val network = install(NetworkObserveModule(self))
-
-        if (store.dynamicNotification)
-            install(DynamicNotificationModule(self))
-        else
-            install(StaticNotificationModule(self))
-
-        install(AppListCacheModule(self))
-        install(TimeZoneModule(self))
-        install(SuspendModule(self))
-
-        try {
-            tun.open()
-            // Native TUN must have accepted the socket before a profile can signal ready.
-            val config = install(ConfigurationModule(self))
-
-            while (isActive) {
-                val quit = select<Boolean> {
-                    close.onEvent {
-                        true
-                    }
-                    config.onEvent {
-                        reason = it.message
-
-                        true
-                    }
-                    network.onEvent { n ->
-                        if (Build.VERSION.SDK_INT in 22..28) @TargetApi(22) {
-                            val accepted = updateLegacyUnderlyingNetwork(n) { candidate ->
-                                setUnderlyingNetworks(candidate?.let { arrayOf(it) })
-                            }
-                            if (!accepted) {
-                                // A late callback or a revoked VPN may reject the update.
-                                // Do not disconnect or retry service startup here.
-                                Log.w("VPN underlying network update rejected")
-                            }
-                        }
-
-                        false
-                    }
-                }
-
-                if (quit) break
-            }
-        } catch (cancelled: CancellationException) {
-            // Normal stop/owner teardown is not a runtime failure.
-            throw cancelled
-        } catch (e: Exception) {
-            D.recordServiceException(D.Source.TUN, e)
-            Log.e("Create clash runtime: ${e.message}", e)
-
-            reason = e.message
-        } finally {
-            withContext(NonCancellable) {
-                StatusProvider.quiesce(self)
+        // Native resources belong to this parent even if an asynchronous child
+        // never reaches its first instruction before cancellation.
+        val tun = TunModule(self)
+        withTunLifetime(close = {
+            StatusProvider.quiesce(self)
+            try {
                 tun.close()
-
+            } finally {
                 stopSelf()
+            }
+        }) {
+            val network = install(NetworkObserveModule(self))
+
+            if (store.dynamicNotification)
+                install(DynamicNotificationModule(self))
+            else
+                install(StaticNotificationModule(self))
+
+            install(AppListCacheModule(self))
+            install(TimeZoneModule(self))
+            install(SuspendModule(self))
+
+            try {
+                currentCoroutineContext().ensureActive()
+                tun.open()
+                currentCoroutineContext().ensureActive()
+                // Native TUN must have accepted the socket before a profile can signal ready.
+                val config = install(ConfigurationModule(self))
+
+                while (isActive) {
+                    val quit = select<Boolean> {
+                        config.onEvent {
+                            reason = it.message
+
+                            true
+                        }
+                        network.onEvent { n ->
+                            if (Build.VERSION.SDK_INT in 22..28) @TargetApi(22) {
+                                val accepted = updateLegacyUnderlyingNetwork(n) { candidate ->
+                                    setUnderlyingNetworks(candidate?.let { arrayOf(it) })
+                                }
+                                if (!accepted) {
+                                    // A late callback or a revoked VPN may reject the update.
+                                    // Do not disconnect or retry service startup here.
+                                    Log.w("VPN underlying network update rejected")
+                                }
+                            }
+
+                            false
+                        }
+                    }
+
+                    if (quit) break
+                }
+            } catch (cancelled: CancellationException) {
+                // Normal stop/owner teardown is not a runtime failure.
+                throw cancelled
+            } catch (e: Exception) {
+                D.recordServiceException(D.Source.TUN, e)
+                Log.e("Create clash runtime: ${e.message}", e)
+
+                reason = e.message
             }
         }
     }
@@ -99,6 +113,15 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         super.onCreate()
 
         if (!StatusProvider.claim(this)) return stopSelf()
+
+        // Register before announcing foreground startup. Waiting for a runtime
+        // child to run lost disconnect broadcasts during slow startup.
+        registerReceiverCompat(
+            stopReceiver,
+            IntentFilter(Intents.ACTION_CLASH_REQUEST_STOP),
+            Permissions.RECEIVE_SELF_BROADCASTS
+        )
+        stopReceiverRegistered = true
 
         StaticNotificationModule.createNotificationChannel(this)
         StaticNotificationModule.notifyLoadingNotification(this)
@@ -110,7 +133,26 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         return super.onStartCommand(intent, flags, startId)
     }
 
+    private fun requestShutdown() {
+        // Revocation may arrive on a Binder thread. Withdraw readiness and the
+        // owner's restart preference immediately, even during native startup.
+        // Do not wait for native cleanup here or open another VPN on revocation.
+        StatusProvider.quiesce(this, clearRestartPreference = true)
+        cancel()
+        stopSelf()
+    }
+
+    override fun onRevoke() {
+        requestShutdown()
+    }
+
     override fun onDestroy() {
+        if (stopReceiverRegistered) {
+            unregisterReceiver(stopReceiver)
+            stopReceiverRegistered = false
+        }
+        StatusProvider.quiesce(this)
+        cancel()
         D.record(D.Source.TUN, D.Event.SERVICE_STOPPED, if (reason == null) D.Level.INFO else D.Level.WARNING)
         StatusProvider.release(this) { sendClashStopped(reason) }
 

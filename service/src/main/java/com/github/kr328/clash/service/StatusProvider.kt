@@ -77,7 +77,10 @@ class StatusProvider : ContentProvider() {
         internal fun profileLoaded(owner: Any, name: String, notify: (first: Boolean) -> Unit) =
             readiness.loaded(owner, name, notify)
 
-        internal fun quiesce(owner: Any) = readiness.quiesce(owner)
+        internal fun quiesce(owner: Any, clearRestartPreference: Boolean = false) =
+            readiness.quiesce(owner) {
+                if (clearRestartPreference) shouldStartClashOnBoot = false
+            }
 
         internal fun release(owner: Any, notify: () -> Unit): Boolean = readiness.end(owner) {
             shouldStartClashOnBoot = false

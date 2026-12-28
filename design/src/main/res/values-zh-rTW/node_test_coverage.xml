@@ -1,6 +1,6 @@
 <resources>
     <string name="node_test_coverage">直測：%1$d 已測 · %2$d 待測 · %3$d 失敗 · %4$d 不支援 · %5$d 暫不可測 · %6$d 未知</string>
-    <string name="route_rtt_failed_short">失敗</string>
+    <string name="route_rtt_failed_short">直測失敗</string>
     <string name="route_rtt_unsupported_short">無直測</string>
     <string name="route_rtt_unavailable_short">暫不可測</string>
     <string name="route_rtt_unavailable">暫時無法測量節點直連延遲</string>
@@ -18,4 +18,6 @@
     <string name="node_coverage_http">%1$d 代理備用</string>
     <string name="route_selection_pending">正在切換至 %1$s…</string>
     <string name="route_combined_test_note">分批直測，失敗或無法直測時透過代理補測，可能涉及其他群組。</string>
+    <string name="route_proxy_failed_short">代理失敗</string>
+    <string name="route_proxy_failed_description">透過此節點存取測試網站失敗，不代表節點完全無法使用。</string>
 </resources>

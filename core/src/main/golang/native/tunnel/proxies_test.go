@@ -286,3 +286,35 @@ func TestLatencySortMatchesDisplayedMeasurement(t *testing.T) {
 		}
 	}
 }
+
+
+func TestRouteFailureOnlyFromExactFreshZeroHistory(t *testing.T) {
+	now := time.Unix(2000, 0)
+	path := now.Add(-time.Minute)
+	for _, tt := range []struct {
+		name string
+		alive bool
+		ms uint16
+		when time.Time
+		url string
+		wantFailed bool
+	}{
+		{"exact failed", false, 0, now, "exact", true},
+		{"other URL", false, 0, now, "different", false},
+		{"pre-network change", false, 0, path.Add(-time.Second), "exact", false},
+		{"expired", false, 0, now.Add(-displayDelayMaxAge), "exact", false},
+		{"future", false, 0, now.Add(time.Second), "exact", false},
+		{"alive zero", true, 0, now, "exact", false},
+		{"mixed readback", false, 20, now, "exact", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			history := map[string]C.ProxyState{
+				"exact": {Alive: tt.alive, History: []C.DelayHistory{{Time: tt.when, Delay: tt.ms}}},
+			}
+			ms, ttl, failed := routeTestReading(history, tt.url, now, path)
+			if ms != unknownDisplayDelay || failed != tt.wantFailed || (ttl > 0) != tt.wantFailed {
+				t.Fatalf("incorrect route failure evidence: %d, %d, %t", ms, ttl, failed)
+			}
+		})
+	}
+}

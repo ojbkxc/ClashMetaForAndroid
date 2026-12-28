@@ -19,6 +19,28 @@ NETWORKS = ("wifi", "4g", "5g", "ethernet", "switching", "unknown")
 MODES = ("tun", "control", "legacy-proxy")
 PROTOCOLS = ("hy2", "vless", "anytls", "other", "unknown")
 PACKAGE = "com.lxseek.alpha"
+# Fixed codes only; never copy an exception string or arbitrary input into output.
+FAILURE_PHASES = ("dns", "dns_or_tcp", "tcp", "tls", "http_request", "http_headers",
+                  "http_response", "http_body", "unknown")
+FAILURE_REASONS = ("dns", "tls", "timeout", "io", "redirect", "http", "encoding",
+                   "range", "truncated", "empty", "unknown")
+
+
+class ObservedHTTPSConnection(http.client.HTTPSConnection):
+    """Observe endpoint-client phases without changing address selection or trust."""
+
+    def connect(self):
+        # The stdlib's TCP connector includes the resolver, so a generic
+        # failure before connection is not necessarily a pure TCP failure.
+        self.failure_phase = "dns_or_tcp"
+        http.client.HTTPConnection.connect(self)
+        self.failure_phase = "tls"
+        # Match HTTPSConnection.connect's SNI handling and trust context.
+        # No HTTP CONNECT tunnel is configured by this tool.
+        server_hostname = self._tunnel_host or self.host
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=server_hostname)
+        self.failure_phase = "http_request"
+
 
 
 def timestamp():
@@ -45,7 +67,7 @@ def millis(seconds):
     return round(seconds * 1000, 2)
 
 
-def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSConnection,
+def probe_once(endpoint, limit, timeout, connection_factory=ObservedHTTPSConnection,
                tls_context=None):
     """Measure one GET; never follow redirects or retain body."""
     host, port, path = endpoint
@@ -61,6 +83,7 @@ def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSCon
     reason = "io"
     complete = False
     body_seconds = 0.0
+    phase = "unknown"
     try:
         conn = connection_factory(host, port, timeout=timeout, context=context)
         conn.request("GET", path, headers={
@@ -68,12 +91,14 @@ def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSCon
             "User-Agent": "ClashMetaForAndroid-network-acceptance/1",
             "Range": "bytes=0-%d" % (limit - 1),
         })
+        phase = "http_headers"
         response = conn.getresponse()
         status = response.status
         headers_at = time.monotonic()
         headers_ms = millis(headers_at - start)
         if headers_at >= deadline:
             raise TimeoutError()
+        phase = "http_response"
         if status not in (200, 206):
             reason = "redirect" if 300 <= status < 400 else "http"
         elif response.getheader("Content-Encoding", "identity").strip().lower() != "identity":
@@ -104,6 +129,7 @@ def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSCon
                     else:
                         expected = range_size
             while reason != "range" and total < limit:
+                phase = "http_body"
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError()
@@ -124,12 +150,27 @@ def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSCon
                 truncated = expected is not None and total != min(limit, expected)
                 ok = total > 0 and not truncated
                 reason = "truncated" if truncated else ("ok" if ok else "empty")
+    except socket.gaierror:
+        reason = "dns"
+        phase = "dns"
     except ssl.SSLError:
         reason = "tls"
+        # A TLS record/read error after successful handshake belongs to the
+        # HTTP stage, not falsely to initial certificate negotiation.
+        if phase == "unknown":
+            phase = getattr(conn, "failure_phase", "unknown")
     except (TimeoutError, socket.timeout):
         reason = "timeout"
-    except (OSError, http.client.HTTPException, ValueError):
+        if phase == "unknown":
+            phase = getattr(conn, "failure_phase", "unknown")
+    except (OSError, http.client.HTTPException, ValueError) as error:
         reason = "io"
+        if phase == "unknown":
+            phase = getattr(conn, "failure_phase", "unknown")
+        if phase == "dns_or_tcp" and isinstance(error, ConnectionError):
+            # Refused/reset/aborted connections are actual socket errors;
+            # generic timeouts stay conservative (resolver or connection).
+            phase = "tcp"
     finally:
         if conn is not None:
             try:
@@ -141,7 +182,10 @@ def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSCon
     full_size = ok and total == limit
     throughput = (round(total * 8 / body_seconds / 1_000_000, 3)
                   if full_size and total >= 64 * 1024 and body_seconds > 0 else None)
-    return dict(ok=ok, reason=reason, status=status, headers_ms=headers_ms,
+    if phase not in FAILURE_PHASES:
+        phase = "unknown"
+    return dict(ok=ok, reason=reason, failure_phase=None if ok else phase,
+                status=status, headers_ms=headers_ms,
                 elapsed_ms=millis(time.monotonic()-start), bytes=total,
                 requested_bytes=limit, full_size=full_size,
                 response_complete=complete, throughput_mbps=throughput)
@@ -182,13 +226,14 @@ def run_probe(args):
     for number in range(1, args.samples + 1):
         if remaining <= 0:
             break
+        sample_started = timestamp()
         sample = probe_once(endpoint, min(args.sample_mib * MIB, remaining), args.timeout,
                             tls_context=context)
         attempted += 1
         succeeded += int(sample["ok"])
         full_size += int(sample["full_size"])
         remaining -= sample["bytes"]
-        output(dict(kind="probe", **identity, at_utc=timestamp(),
+        output(dict(kind="probe", **identity, started_at_utc=sample_started, at_utc=timestamp(),
                     elapsed_from_run_ms=millis(time.monotonic()-start), sample=number, **sample))
         if number != args.samples and remaining > 0:
             time.sleep(args.interval)
@@ -401,12 +446,21 @@ def summarize_rows(rows):
         effective = (round(len(full) * size * 8 / total_ms / 1000, 3)
                      if size is not None and len(attempt_elapsed) == len(samples)
                      and total_ms > 0 else None)
+        failure_counts = {code: 0 for code in FAILURE_PHASES}
+        reason_counts = {code: 0 for code in FAILURE_REASONS}
+        for row in samples:
+            if not row["ok"]:
+                phase = row.get("failure_phase")
+                reason = row.get("reason")
+                failure_counts[phase if phase in FAILURE_PHASES else "unknown"] += 1
+                reason_counts[reason if reason in FAILURE_REASONS else "unknown"] += 1
         yield dict(kind="summary", version_code=version, network=network, mode=mode, protocol=protocol,
                    cohort=cohort, requested_bytes=size, timeout_s=timeout, interval_s=interval,
                    comparison_basis=("user_labeled" if cohort is not None and size is not None and
                                      timeout is not None and interval is not None else "uncontrolled"),
                    samples=len(samples), succeeded=len(good), failed=len(samples)-len(good),
                    failure_pct=round(100 * (len(samples)-len(good))/len(samples), 2),
+                   failure_phase_counts=failure_counts, failure_reason_counts=reason_counts,
                    full_size_succeeded=len(full) if size is not None else None,
                    short_succeeded=len(good)-len(full) if size is not None else None,
                    headers_median_ms=statistics.median(header) if header else None,

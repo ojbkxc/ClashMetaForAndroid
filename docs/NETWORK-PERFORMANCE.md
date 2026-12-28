@@ -176,6 +176,54 @@ correlate these events with request failures and recovery; the change event is
 a system-observed selected path transition, not proof of 4G/5G or Internet access.
 Do not classify cellular priority as a particular radio generation.
 
+### Distinguishing a failed node measurement from a failed HTTPS transfer
+
+An in-app direct node measurement, the app's proxy/URL health check, and this
+controlled HTTPS transfer are different measurements. In particular, a TCP
+connection to an AnyTLS entry or a TLS certificate check is not evidence that
+the AnyTLS application handshake completed; neither is a fast DNS response.
+A proxy health check covers the selected adapter and its configured HTTP test
+endpoint, while a separate authorized HTTPS transfer measures the included
+test client's end-to-end path. Do not use either to infer the other's failure
+stage. Never change validation, SNI, credentials or transport mode to force
+a successful reading.
+
+For each failed sample, the acceptance tool records only fixed codes:
+
+| Endpoint-client phase | Meaning |
+| --- | --- |
+| `dns` | The local endpoint resolver raised a name-resolution error. |
+| `dns_or_tcp` | Failure before endpoint TCP setup completed; timeout or generic I/O cannot always be separated from resolution. |
+| `tcp` | A refused/reset/aborted socket while establishing the endpoint connection. |
+| `tls` | The endpoint TLS handshake was the current phase, including a timeout or validation error. |
+| `http_request` / `http_headers` | Failed writing the request or reading the endpoint's response headers. |
+| `http_response` / `http_body` | Invalid status/encoding/range, or empty/truncated/interrupted response body. |
+| `unknown` | No reliable phase available (including older records). |
+
+`reason` distinguishes DNS/TLS/timeout/I/O errors and HTTP payload/status
+failures; for example a TLS record error during body reading is an
+`http_body` failure with reason `tls`, not necessarily a failed handshake.
+The summary separately counts failed samples by phase and by reason from a
+fixed whitelist (no raw errors, URLs, IPs or node names). Every failed sample
+appears in both denominators, including unknown. These phases are observations
+from the test client, **not** the proxy core's AnyTLS DNS/dial/TLS/authentication
+or proxy application handshake stages; TUN may accept the client's socket
+before the core connects its remote transport. Do not claim an AnyTLS password,
+certificate, server or node fault from the HTTPS phase alone.
+
+For an AnyTLS failure, reproduce on two stable networks and one controlled
+manual transition if available, using the same authorized node and a separate
+owned HTTPS resource. Note UTC times and outcomes of direct measurement and
+proxy health check separately, then correlate the test client's
+`started_at_utc` and `at_utc` (end) with the app's export (convert its local
+timestamps to UTC if necessary). Record the time window, known network label,
+protocol and build, whether the node test was direct or proxied, whether
+subsequent requests succeeded, and exact fixed diagnostic codes. Do not share
+the subscription or endpoint/node addresses, account or credentials.
+A path event inside the request interval is useful correlation, not definite
+causation. If there is no core handshake-stage evidence, report that stage
+as unknown rather than interpreting a generic transport failure.
+
 The read-only adb snapshot emits only numeric app process counters, PSS/RSS where
 available, package frame counts and whole-device battery level/temperature/charge
 counter. Missing/permission-limited fields stay absent/null; no raw dumps are
@@ -187,6 +235,19 @@ app-specific energy usage. Use identical screen brightness, charging state,
 test interval and workload for battery comparisons; a short run with unchanged
 percentage is inconclusive. A dedicated controlled battery/CPU instrumentation
 session may be needed to claim an energy improvement.
+
+### Remaining upstream DNS lifecycle limitation
+
+The pinned Mihomo resolver schedules cache clearing and connection reset in
+asynchronous goroutines. Its in-flight DNS response cache write is not fenced
+by the app's physical-network generation. The app combines redundant path/DNS
+notifications, but that does not prove old queries cannot complete after a
+handoff. Android's upstream system resolver list also needs synchronization.
+Do not paper over either issue with sleeps, repeated global resets or changes
+to provider DNS/rules. A core-level change needs a deterministic local test
+that holds an old response until after invalidation, verifies a different new
+response wins, and exercises concurrent resolver publication under the race
+detector. These upstream cases remain unverified and unfixed by this round.
 
 ## Release gates
 

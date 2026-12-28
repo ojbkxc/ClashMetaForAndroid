@@ -73,6 +73,14 @@ internal class NetworkSelection<K : Any> {
             candidate.generation = ++generation
             candidate.probeEpoch = candidate.generation
         }
+        // onLosing is advisory; Android need not actually lose the handle.
+        // Only a positive transition from the OS (not a timer or repeated
+        // unchanged capabilities) can retire that hint. A fresh validation
+        // or recovery from a disallowed transport is evidence of recovery.
+        if (priority != null && !candidate.blocked &&
+            ((!candidate.validated && validated) || candidate.priority == null)) {
+            recoverLosing(candidate)
+        }
         candidate.priority = priority
         candidate.validated = validated
         return true
@@ -100,6 +108,13 @@ internal class NetworkSelection<K : Any> {
             // terminate existing connections on an unchanged physical path.
             candidate.probeEpoch = ++generation
         }
+        // A real default-route restoration is also recovery evidence.
+        // DNS/address churn or simply adding another route family is not.
+        if (previous != null && previous.defaultRoutes.isEmpty() &&
+            path != null && path.defaultRoutes.isNotEmpty() &&
+            candidate.priority != null && !candidate.blocked) {
+            recoverLosing(candidate)
+        }
         if (path != null) candidate.linkPath = path
         candidate.dns = values.toList()
         candidate.linksKnown = true
@@ -114,6 +129,15 @@ internal class NetworkSelection<K : Any> {
                 it.probeEpoch = it.generation
                 refreshSelection()
             }
+        }
+    }
+
+    private fun recoverLosing(candidate: Candidate) {
+        if (candidate.losing) {
+            candidate.losing = false
+            // Old measurements must stay invalid even if the consumer
+            // conflates loss/recovery into one final selected snapshot.
+            candidate.probeEpoch = ++generation
         }
     }
 

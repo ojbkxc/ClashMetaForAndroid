@@ -30,6 +30,7 @@ type Proxy struct {
 	Type           string `json:"type"`
 	Delay          int    `json:"delay"`
 	RouteFreshForMs int64 `json:"routeFreshForMs,omitempty"`
+	RouteTestFailed bool `json:"routeTestFailed,omitempty"`
 	NodeDelay      int    `json:"nodeDelay"`
 	NodeTestID     string `json:"nodeTestId,omitempty"`
 	NodeShareID    string `json:"nodeShareId,omitempty"`
@@ -491,18 +492,34 @@ func displayDelay(histories map[string]C.ProxyState, url string, now time.Time) 
 // of direct endpoint RTT, and expire independently. Never reuse another URL's
 // history or treat unsuccessful/zero/unknown values as latency.
 func routeDelayReading(histories map[string]C.ProxyState, url string, now, pathSince time.Time) (int, int64) {
-	state := histories[url]
-	if url == "" || !state.Alive || len(state.History) == 0 {
+	ms, ttl, failed := routeTestReading(histories, url, now, pathSince)
+	if failed {
 		return unknownDisplayDelay, 0
+	}
+	return ms, ttl
+}
+
+// Mihomo records an unsuccessful URL test as Alive=false and Delay=0. Keep
+// that evidence separate from missing or expired measurements; a website test
+// failure is not proof that the entire node is offline.
+func routeTestReading(histories map[string]C.ProxyState, url string, now, pathSince time.Time) (int, int64, bool) {
+	state := histories[url]
+	if url == "" || len(state.History) == 0 {
+		return unknownDisplayDelay, 0, false
 	}
 	last := state.History[len(state.History)-1]
 	age := now.Sub(last.Time)
-	if last.Time.IsZero() || last.Time.Before(pathSince) || age < 0 || age >= displayDelayMaxAge || last.Delay == 0 || last.Delay >= unknownDisplayDelay {
-		return unknownDisplayDelay, 0
+	if last.Time.IsZero() || last.Time.Before(pathSince) || age < 0 || age >= displayDelayMaxAge {
+		return unknownDisplayDelay, 0, false
 	}
-	// Round remaining lifetime up to a millisecond for UI expiry scheduling.
 	remaining := (displayDelayMaxAge - age + time.Millisecond - 1).Milliseconds()
-	return int(last.Delay), remaining
+	if !state.Alive && last.Delay == 0 {
+		return unknownDisplayDelay, remaining, true
+	}
+	if !state.Alive || last.Delay == 0 || last.Delay >= unknownDisplayDelay {
+		return unknownDisplayDelay, 0, false
+	}
+	return int(last.Delay), remaining, false
 }
 
 func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testURL string, now time.Time, scope nodeScope) []*Proxy {
@@ -527,9 +544,9 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 				}
 			}
 		}
-		delay, routeTTL := unknownDisplayDelay, int64(0)
+		delay, routeTTL, routeFailed := unknownDisplayDelay, int64(0), false
 		if showRouteHistory {
-			delay, routeTTL = routeDelayReading(p.ExtraDelayHistories(), testURL, now, scope.pathSince)
+			delay, routeTTL, routeFailed = routeTestReading(p.ExtraDelayHistories(), testURL, now, scope.pathSince)
 		}
 
 		_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)
@@ -554,6 +571,7 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 			Type:          p.Type().String(),
 			Delay:         delay,
 			RouteFreshForMs: routeTTL,
+			RouteTestFailed: routeFailed,
 			NodeDelay:     nodeDelay,
 			NodeDelayKind: kind, NodeTestID: id, NodeTestState: state, NodeFreshForMs: remaining,
 			IsGroup: isGroup,
@@ -564,6 +582,7 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 		for _, p := range result {
 			p.Delay = unknownDisplayDelay
 			p.RouteFreshForMs = 0
+			p.RouteTestFailed = false
 		}
 	}
 	return result

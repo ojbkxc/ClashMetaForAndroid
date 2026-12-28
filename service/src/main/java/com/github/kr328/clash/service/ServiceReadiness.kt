@@ -27,10 +27,11 @@ internal class ServiceReadiness {
         emit(first)
     }
 
-    @Synchronized fun quiesce(session: Any) {
+    @Synchronized fun quiesce(session: Any, onQuiesce: () -> Unit = {}) {
         if (session === owner) {
             stopping = true
             profile = null
+            onQuiesce()
         }
     }
 

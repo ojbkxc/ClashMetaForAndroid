@@ -7,6 +7,58 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NetworkHandoffRegressionTest {
+    @Test fun losingWifiCanRecoverThroughValidationWithoutNewAvailability() {
+        val paths = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        paths.available("wifi", 0, true, listOf("w"))
+        paths.available("cell", 4, true, listOf("c"))
+        val old = paths.best()
+        publication.accept(old)
+        paths.losing("wifi")
+        assertEquals("cell", paths.best().network)
+        assertTrue(publication.accept(paths.best()).resetConnections)
+        // Equivalent callbacks and DNS churn are not recovery proof.
+        paths.capabilities("wifi", 0, true)
+        paths.dns("wifi", listOf("w2"))
+        assertEquals("cell", paths.best().network)
+        assertFalse(publication.accept(paths.best()).resetConnections)
+        paths.capabilities("wifi", 0, false)
+        paths.capabilities("wifi", 0, true)
+        val recovered = paths.best()
+        assertEquals("wifi", recovered.network)
+        assertEquals(listOf("w2"), recovered.dns)
+        assertFalse(paths.isProbePath(old))
+        assertTrue(paths.isProbePath(recovered))
+        assertTrue(publication.accept(recovered).resetConnections)
+    }
+
+    @Test fun losingCellularCanRecoverFromKnownRouteLossOrTransportSuspension() {
+        val paths = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        val link = NetworkSelection.LinkPath("cell", setOf("ipv6|gw"))
+        paths.available("cell", 4, true, listOf("d"), path = link)
+        val initial = paths.best()
+        publication.accept(initial)
+        paths.losing("cell")
+        assertFalse(paths.isProbePath(paths.best()))
+        paths.dns("cell", listOf("d"), link.copy(defaultRoutes = emptySet()))
+        assertNull(paths.best().network)
+        paths.dns("cell", listOf("d"), link)
+        val restored = paths.best()
+        assertTrue(paths.isProbePath(restored))
+        assertFalse(paths.isProbePath(initial))
+        assertTrue(publication.accept(restored).resetConnections)
+
+        paths.losing("cell")
+        paths.capabilities("cell", null, true)
+        assertNull(paths.best().network)
+        paths.capabilities("cell", 4, true)
+        val resumed = paths.best()
+        assertFalse(paths.isProbePath(restored))
+        assertTrue(paths.isProbePath(resumed))
+        assertTrue(publication.accept(resumed).resetConnections)
+    }
+
     @Test fun combinedHandoffDispatchesOnlyOneNativeResolverReset() {
         val paths = NetworkSelection<String>()
         val publication = NetworkPublication<String>()
