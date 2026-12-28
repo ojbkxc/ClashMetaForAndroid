@@ -2,11 +2,42 @@ package com.github.kr328.clash.service
 
 import com.github.kr328.clash.service.clash.module.NetworkPublication
 import com.github.kr328.clash.service.clash.module.NetworkSelection
+import com.github.kr328.clash.service.clash.module.soleIpv4Source
 import com.github.kr328.clash.service.clash.module.updateLegacyUnderlyingNetwork
+import java.net.InetAddress
 import org.junit.Assert.*
 import org.junit.Test
 
 class NetworkHandoffRegressionTest {
+    @Test fun soleIpv4LeaseReplacementOnSameHandleInvalidatesExactlyOnce() {
+        val v4 = InetAddress.getByAddress(ByteArray(4))
+        val v6 = InetAddress.getByAddress(ByteArray(16))
+        val first = InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1))
+        val second = InetAddress.getByAddress(byteArrayOf(10, 0, 0, 2))
+        val local = InetAddress.getByAddress(byteArrayOf(169.toByte(), 254.toByte(), 0, 1))
+        assertNull(soleIpv4Source(emptyList(), sequenceOf(first)))
+        assertNull(soleIpv4Source(listOf(v4, v6), sequenceOf(first)))
+        assertNull(soleIpv4Source(listOf(v6), sequenceOf(first)))
+        assertNull(soleIpv4Source(listOf(v4), sequenceOf(first, second)))
+        assertNull(soleIpv4Source(listOf(v4), sequenceOf(local, v4, v6)))
+        fun link(address: InetAddress) = NetworkSelection.LinkPath("same", setOf("ipv4|gateway"),
+            soleSource = soleIpv4Source(listOf(v4), sequenceOf(local, address, v6)))
+        for (priority in listOf(0, 4)) {
+            val paths = NetworkSelection<String>()
+            val publication = NetworkPublication<String>()
+            paths.available("path", priority, true, listOf("dns"), path = link(first))
+            val old = paths.best()
+            publication.accept(old)
+            paths.dns("path", old.dns, link(second))
+            assertFalse(paths.isProbePath(old))
+            assertEquals(NetworkPublication.Change(true, true, false), publication.accept(paths.best()))
+            paths.dns("path", old.dns, link(second))
+            assertFalse(publication.accept(paths.best()).resetConnections)
+            paths.dns("path", old.dns, link(second).copy(soleSource = null))
+            assertFalse(publication.accept(paths.best()).resetConnections)
+        }
+    }
+
     @Test fun losingWifiCanRecoverThroughValidationWithoutNewAvailability() {
         val paths = NetworkSelection<String>()
         val publication = NetworkPublication<String>()

@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 
+	"cfa/native/common"
+
 	"github.com/metacubex/mihomo/config"
 )
 
@@ -48,7 +50,7 @@ func TestAutomaticGroupsExcludeOnlyExactStaticSubscriptionHints(t *testing.T) {
 
 func TestSubscriptionHintPatternDoesNotMatchOrdinaryNodes(t *testing.T) {
 	for _, name := range []string{"剩余流量优化-日本", "套餐到期优化", "US remaining traffic fast", "日本-100 GB"} {
-		if subscriptionHintLabel.MatchString(name) { t.Fatalf("ordinary label matched: %q", name) }
+		if common.IsSubscriptionHint(name) { t.Fatalf("ordinary label matched: %q", name) }
 	}
 }
 

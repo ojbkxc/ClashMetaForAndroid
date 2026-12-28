@@ -209,7 +209,7 @@ class ProxyDesign(
         retryingLoads[position] = false
         failedLoads[position] = false
         var fallbackCount = 0
-        coverage[position] = NodeTestCoverage.from(proxies.asSequence().map {
+        coverage[position] = NodeTestCoverage.from(RouteNodePresentation.measurementRows(proxies).map {
             val display = RouteDisplayLatency.from(
                 RouteLatencyLabel.from(it.isGroup, it.nodeDelay, it.nodeDelayKind, it.nodeTestState, it.type),
                 it.nodeDelay, it.nodeFreshForMs, it.delay, it.routeFreshForMs, it.routeTestFailed
@@ -906,7 +906,7 @@ class ProxyDesign(
         if (!isTestContextCurrent(test) || !canActOnGroup(test.index) || adapter.states.any { it.urlTesting }) return
         if (test is Request.ManualTest.Direct) {
             val stats = coverage.getOrNull(test.index)
-            if (stats?.canProbe != true) {
+            if (test.nodeId.isNullOrEmpty() && stats?.canProbe != true) {
                 val hint = if (stats != null && stats.unavailable > 0) R.string.node_test_unavailable_hint
                     else R.string.node_test_no_targets_hint
                 Toast.makeText(context, hint, Toast.LENGTH_LONG).show()

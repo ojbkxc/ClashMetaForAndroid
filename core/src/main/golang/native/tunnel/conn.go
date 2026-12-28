@@ -3,6 +3,7 @@ package tunnel
 import (
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
@@ -16,7 +17,28 @@ func CloseAllConnections() {
 
 type previousConnection struct {
 	tracker statistic.Tracker
-	chain   []string
+	chain   []string // nil for a physical handoff, which applies to every route
+}
+
+// Freeze the old tracker set before refreshing DNS or interface state. Range
+// is not an atomic snapshot, so also exclude arrivals during the walk.
+func ResetNetworkConnections(refresh func()) {
+	manager := statistic.DefaultManager
+	previous := snapshotNetworkConnections(time.Now(), manager.Range)
+	refresh()
+	closeConnectionSnapshot(previous, manager.Get)
+}
+
+func snapshotNetworkConnections(cutoff time.Time, visit func(func(statistic.Tracker) bool)) []previousConnection {
+	var previous []previousConnection
+	visit(func(c statistic.Tracker) bool {
+		if info := c.Info(); info != nil && info.Start.After(cutoff) {
+			return true
+		}
+		previous = append(previous, previousConnection{tracker: c})
+		return true
+	})
+	return previous
 }
 
 // Capture the exact trackers routed through the old group before mutating its
@@ -55,12 +77,16 @@ func closeConnectionSnapshot(previous []previousConnection, lookup func(string) 
 		for index := start; index < len(previous); index += workers {
 			old := previous[index]
 			c := old.tracker
-			if lookup(c.ID()) == c {
+			if lookup(c.ID()) != c {
+				continue
+			}
+			if old.chain != nil {
 				info := c.Info()
-				if info != nil && slices.Equal([]string(info.Chain), old.chain) {
-					_ = c.Close()
+				if info == nil || !slices.Equal([]string(info.Chain), old.chain) {
+					continue
 				}
 			}
+			_ = c.Close()
 		}
 	}
 	if workers == 1 {

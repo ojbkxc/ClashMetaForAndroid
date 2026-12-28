@@ -31,7 +31,7 @@ func init() {
 			if !logging.ShouldForward(msg.LogLevel, log.Level(), msg.Payload) {
 				continue
 			}
-			cPayload := C.CString(msg.Payload)
+			cPayload := C.CString(logging.AndroidMessage(msg.Payload))
 
 			switch msg.LogLevel {
 			case log.INFO:
@@ -62,7 +62,7 @@ func subscribeLogcat(remote unsafe.Pointer) {
 
 			rMsg := &message{
 				Level:   msg.LogLevel.String(),
-				Message: msg.Payload,
+				Message: logging.AndroidMessage(msg.Payload),
 				Time:    time.Now().UnixNano() / 1000 / 1000,
 			}
 

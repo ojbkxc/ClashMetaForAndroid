@@ -2,9 +2,10 @@ package com.github.kr328.clash.common.log
 
 /** Never expose authentication material in saved, copied or displayed diagnostic lines. */
 object LogPrivacy {
-    private val urls = Regex("""(?i)\b(?:https?|ss|ssr|vmess|vless|trojan|hysteria2?|anytls|socks5?)://[^\s"'<>]+""")
+    private val urls = Regex("""(?i)https?://[^\s"<>]+""")
+    private val proxyLinks = Regex("""(?i)(?:ssr?|vmess|vless|trojan|hysteria2?|hy2|anytls|tuic|socks5?)://[^\s"<>]+""")
     private val emails = Regex("""[\w.%+_-]+@[\w.-]+\.[A-Za-z]{2,}""")
-    private val secret = Regex("""(?i)(["']?\b(?:authorization|proxy-authorization|auth_data|credentials|auth|token|access_token|refresh_token|api[_-]?key|password|passwd|secret|cookie|set-cookie)\b["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:bearer|basic)\s+[^\s,;]+|[^\s,;]+)""")
+    private val secret = Regex("""(?i)(["']?\b(?:authorization|proxy-authorization|auth_data|credentials|auth|auth-str|token|access_token|refresh_token|api[_-]?key|password|passwd|uuid|private[_-]key|secret|cookie|set-cookie)\b["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:bearer|basic)\s+[^\s,;]+|[^\s,;]+)""")
     private val bearer = Regex("""(?i)\b(?:bearer|basic)\s+[A-Za-z0-9+/_.=:-]+""")
     private val jwt = Regex("""\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b""")
     private val opaqueAuth = Regex("""(?im)(["']?\bauth_data\b["']?\s*[:=]\s*)[^\r\n]*""")
@@ -24,7 +25,9 @@ object LogPrivacy {
     }
 
     fun redactSecrets(message: String): String {
-        val safe = opaqueAuth.replace(structuredAuth.replace(cookie.replace(message, "cookie: ***")) { it.groupValues[1] + "***" }) { it.groupValues[1] + "***" }
+        // SyncLog masks HTTP hosts separately and calls this entry point directly.
+        val withoutLinks = if ("://" in message) proxyLinks.replace(message, "[URL]") else message
+        val safe = opaqueAuth.replace(structuredAuth.replace(cookie.replace(withoutLinks, "cookie: ***")) { it.groupValues[1] + "***" }) { it.groupValues[1] + "***" }
         val noSecrets = secret.replace(safe) { it.groupValues[1] + "***" }
         return jwt.replace(bearer.replace(emails.replace(noSecrets, "***@***"), "***"), "***")
     }

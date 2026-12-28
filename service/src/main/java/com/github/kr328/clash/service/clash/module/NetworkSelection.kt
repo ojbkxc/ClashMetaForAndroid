@@ -1,11 +1,27 @@
 package com.github.kr328.clash.service.clash.module
 
+import java.net.Inet4Address
+import java.net.InetAddress
+
+// A renewed IPv4 lease can keep the same Android handle, gateway and DNS.
+// Only a unique source on an IPv4-only default path proves replacement.
+// Temporary IPv6 addresses and ambiguous/multiple sources must not reset it.
+internal fun soleIpv4Source(defaults: List<InetAddress>, addresses: Sequence<InetAddress>): Inet4Address? {
+    if (defaults.isEmpty() || defaults.any { it !is Inet4Address }) return null
+    return addresses.filterIsInstance<Inet4Address>().singleOrNull {
+        !it.isAnyLocalAddress && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isMulticastAddress
+    }
+}
+
 /** Selection is driven by callback lifetimes, never wall time. No sensitive link details are logged. */
 internal class NetworkSelection<K : Any> {
     data class Choice<K>(val network: K?, val generation: Long, val dns: List<String>, val probeEpoch: Long = generation)
-    /** Only interface/default-router changes invalidate a path; DHCP DNS updates and
-     * address-list churn (such as temporary IPv6 addresses) do not close live traffic. */
-    data class LinkPath(val interfaceName: String?, val defaultRoutes: Set<String>, val nat64Prefix: String? = null)
+    data class LinkPath(
+        val interfaceName: String?,
+        val defaultRoutes: Set<String>,
+        val nat64Prefix: String? = null,
+        val soleSource: Inet4Address? = null,
+    )
 
     private data class Candidate(
         var generation: Long,
@@ -99,6 +115,7 @@ internal class NetworkSelection<K : Any> {
         if (path != null && previous != null &&
             ((previous.interfaceName != null && previous.interfaceName != path.interfaceName) ||
                 !path.defaultRoutes.containsAll(previous.defaultRoutes) ||
+                (previous.soleSource != null && path.soleSource != null && previous.soleSource != path.soleSource) ||
                 (previous.nat64Prefix != null && previous.nat64Prefix != path.nat64Prefix))) {
             candidate.generation = ++generation
             candidate.probeEpoch = candidate.generation

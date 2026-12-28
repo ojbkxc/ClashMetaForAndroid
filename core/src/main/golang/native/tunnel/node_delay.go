@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"cfa/native/app"
+	"cfa/native/common"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	impl "github.com/metacubex/mihomo/adapter/provider"
@@ -489,8 +490,41 @@ func (b *nodeBatch) measureMembers(list []C.Proxy, sc nodeScope, id string, prob
 			return errNodeUnavailable
 		}
 		list = []C.Proxy{match}
+	} else {
+		list = batchProbeMembers(list)
 	}
 	return b.runScoped(list, sc, probe)
+}
+
+// Keep manual selection and single-ID tests intact. In a mixed group, a
+// quota/expiry alias should not open another socket or take a bounded slot.
+// Never edit the group-owned slice or remove the only remote choices.
+func batchProbeMembers(list []C.Proxy) []C.Proxy {
+	var filtered []C.Proxy
+	hasNode := false
+	for i, p := range list {
+		switch p.Type() {
+		case C.Direct, C.Reject, C.RejectDrop, C.Compatible, C.Pass, C.PassRule, C.Rematch, C.Dns,
+			C.Relay, C.Selector, C.Fallback, C.URLTest, C.LoadBalance:
+			// These do not count as remote nodes.
+		default:
+			if common.IsSubscriptionHint(p.Name()) {
+				if filtered == nil {
+					filtered = make([]C.Proxy, 0, len(list)-1)
+					filtered = append(filtered, list[:i]...)
+				}
+				continue
+			}
+			hasNode = true
+		}
+		if filtered != nil {
+			filtered = append(filtered, p)
+		}
+	}
+	if hasNode && filtered != nil {
+		return filtered
+	}
+	return list
 }
 
 var errNodeUnavailable = errors.New("node_changed")

@@ -9,8 +9,10 @@ enum class RouteLatencyLabel {
         // These represent built-in routing actions, not remote server nodes.
         private val localActions = setOf("Direct", "Reject", "RejectDrop", "Compatible", "Pass", "PassRule", "Rematch", "Dns")
 
+        fun isRemote(isGroup: Boolean, type: String) = !isGroup && type !in localActions
+
         fun from(isGroup: Boolean, ms: Int, kind: String, status: String, type: String = "") = when {
-            isGroup || type in localActions -> Hidden
+            !isRemote(isGroup, type) -> Hidden
             status == "pending" -> Pending
             status == "failed" -> Failed
             status == "unsupported" -> Unsupported

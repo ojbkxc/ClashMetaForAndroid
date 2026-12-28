@@ -106,12 +106,12 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
         properties?.dnsServers.orEmpty().map { it.asSocketAddressText(53) }.distinct()
 
     private fun linkPath(properties: LinkProperties?) = properties?.let {
-        // LinkProperties can update signal/temporary addresses without changing the
-        // underlying egress path. Reset only when the interface or default router changes.
-        val routes = it.routes.asSequence().filter { route -> route.isDefaultRoute }
-            .map { route -> "${route.destination}|${route.gateway?.hostAddress.orEmpty()}" }.toSet()
+        val defaults = it.routes.filter { route -> route.isDefaultRoute }
+        val routes = defaults.mapTo(mutableSetOf()) { route -> "${route.destination}|${route.gateway?.hostAddress.orEmpty()}" }
+        val source = soleIpv4Source(defaults.map { route -> route.destination.address },
+            it.linkAddresses.asSequence().map { link -> link.address })
         val nat64Prefix = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.nat64Prefix?.toString() else null
-        NetworkSelection.LinkPath(it.interfaceName, routes, nat64Prefix)
+        NetworkSelection.LinkPath(it.interfaceName, routes, nat64Prefix, source)
     }
 
     private val callback = object : ConnectivityManager.NetworkCallback() {

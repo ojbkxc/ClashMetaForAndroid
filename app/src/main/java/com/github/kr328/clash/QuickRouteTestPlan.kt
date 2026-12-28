@@ -3,6 +3,7 @@ package com.github.kr328.clash
 import com.github.kr328.clash.core.model.ProxyGroup
 import com.github.kr328.clash.design.model.RouteDisplayLatency
 import com.github.kr328.clash.design.model.RouteLatencyLabel
+import com.github.kr328.clash.design.model.RouteNodePresentation
 
 /** Current engine rows, not old UI coverage, decide each explicit phase. */
 internal data class QuickRouteTestPlan(val direct: Boolean, val fallback: Boolean) {
@@ -10,7 +11,7 @@ internal data class QuickRouteTestPlan(val direct: Boolean, val fallback: Boolea
         fun from(group: ProxyGroup): QuickRouteTestPlan {
             var direct = false
             var fallback = false
-            for (node in group.proxies) {
+            for (node in RouteNodePresentation.measurementRows(group.proxies)) {
                 val label = RouteLatencyLabel.from(node.isGroup, node.nodeDelay, node.nodeDelayKind,
                     node.nodeTestState, node.type)
                 if (node.nodeTestId.isNotEmpty() && when (label) {

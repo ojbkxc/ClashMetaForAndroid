@@ -31,6 +31,56 @@ func fixtureTracker(id string, chain ...string) *fixtureConnection {
 	return &fixtureConnection{id: id, info: statistic.TrackerInfo{Chain: C.Chain(chain)}}
 }
 
+func TestNetworkHandoffKeepsNewAndReplacedConnections(t *testing.T) {
+	cutoff := time.Now()
+	old := fixtureTracker("old", "leaf", "selected")
+	old.info.Start = cutoff.Add(-time.Minute)
+	other := fixtureTracker("other")
+	during := fixtureTracker("during")
+	during.info.Start = cutoff.Add(time.Nanosecond)
+	replaced := fixtureTracker("reused")
+	gone := fixtureTracker("gone")
+	previous := snapshotNetworkConnections(cutoff, func(visit func(statistic.Tracker) bool) {
+		for _, c := range []*fixtureConnection{old, during, other, replaced, gone} {
+			visit(c)
+		}
+	})
+	after := fixtureTracker("new")
+	replacement := fixtureTracker("reused")
+	live := map[string]statistic.Tracker{
+		"old": old, "other": other, "during": during, "new": after, "reused": replacement,
+	}
+	closeConnectionSnapshot(previous, func(id string) statistic.Tracker { return live[id] })
+	if old.closed.Load() != 1 || other.closed.Load() != 1 {
+		t.Fatal("old connections on all routes must close before handoff returns")
+	}
+	for _, c := range []*fixtureConnection{during, after, gone, replaced, replacement} {
+		if c.closed.Load() != 0 {
+			t.Fatalf("handoff closed a new, gone or replaced tracker %q", c.id)
+		}
+	}
+}
+
+func TestNetworkResetSnapshotsBeforeRefreshingAndWaitsForClose(t *testing.T) {
+	manager := statistic.DefaultManager
+	old := fixtureTracker("handoff-old")
+	fresh := fixtureTracker("handoff-fresh")
+	manager.Join(old)
+	defer manager.Leave(old)
+	defer manager.Leave(fresh)
+	refreshes := 0
+	ResetNetworkConnections(func() {
+		refreshes++
+		if old.closed.Load() != 0 {
+			t.Fatal("old connection closed before caches were refreshed")
+		}
+		manager.Join(fresh)
+	})
+	if refreshes != 1 || old.closed.Load() != 1 || fresh.closed.Load() != 0 {
+		t.Fatal("unexpected refresh count, unfinished old close or new traffic interrupted")
+	}
+}
+
 func TestSelectionClosesOnlyExactPreSwitchConnections(t *testing.T) {
 	old := fixtureTracker("old", "leaf", "selected")
 	other := fixtureTracker("other", "leaf", "different")

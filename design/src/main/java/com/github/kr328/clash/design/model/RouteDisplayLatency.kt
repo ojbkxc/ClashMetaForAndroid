@@ -8,7 +8,7 @@ data class RouteDisplayLatency(val direct: RouteLatencyLabel, val directMs: Int?
     // A pending node can simply be waiting for the next bounded direct batch.
     // It must not trigger a provider-wide network check on its own.
     val needsFallback: Boolean get() = direct != RouteLatencyLabel.Hidden &&
-        direct != RouteLatencyLabel.Pending && directMs == null && proxyMs == null
+        direct != RouteLatencyLabel.Pending && (proxyFailed || (directMs == null && proxyMs == null))
 
     companion object {
         fun from(
@@ -21,10 +21,12 @@ data class RouteDisplayLatency(val direct: RouteLatencyLabel, val directMs: Int?
         ): RouteDisplayLatency {
             if (direct == RouteLatencyLabel.Hidden) return RouteDisplayLatency(direct, null, null)
             val measured = direct == RouteLatencyLabel.Numeric && nodeMs in 1 until 0xffff && nodeFreshForMs > 0
-            if (measured) return RouteDisplayLatency(direct, nodeMs, null)
+            // A TCP handshake can succeed while a request through the proxy
+            // fails. Keep both observations until their respective expiry.
+            val failure = routeTestFailed && routeMs == 0xffff && routeFreshForMs > 0
+            if (measured) return RouteDisplayLatency(direct, nodeMs, null, failure)
             val status = if (direct == RouteLatencyLabel.Numeric) RouteLatencyLabel.Unknown else direct
             val fallback = routeMs.takeIf { it in 1 until 0xffff && routeFreshForMs > 0 }
-            val failure = routeTestFailed && routeMs == 0xffff && routeFreshForMs > 0
             return RouteDisplayLatency(status, null, fallback, failure)
         }
     }

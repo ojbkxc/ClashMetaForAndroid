@@ -30,13 +30,16 @@ func TestStaticSubscriptionTransportImport(t *testing.T) {
 		if i >= 18 {
 			name = []string{"剩余流量: 1 GB", "距离下次重置剩余: 2 天", "套餐到期: 2030-01-01"}[i-18]
 		}
-		row := map[string]any{"name": name, "server": host, "port": 443, "skip-cert-verify": false}
+		row := map[string]any{"name": name, "server": host, "port": 443, "udp": true, "skip-cert-verify": false}
 		switch {
 		case i < 4 || i >= 18:
 			row["type"], row["password"], row["sni"] = "anytls", "fixture", host
+			row["skip-cert-verify"], row["client-fingerprint"] = true, "chrome"
+			row["alpn"] = []string{"h2", "http/1.1"}
 			types[name] = C.AnyTLS
 		case i < 15:
 			row["type"], row["password"], row["sni"] = "hysteria2", "fixture", host
+			row["skip-cert-verify"] = true
 			types[name] = C.Hysteria2
 			if i < 13 {
 				row["obfs"], row["obfs-password"] = "salamander", "fixture"
@@ -45,7 +48,10 @@ func TestStaticSubscriptionTransportImport(t *testing.T) {
 			row["type"], row["uuid"] = "vless", "11111111-1111-1111-1111-111111111111"
 			row["tls"], row["servername"], row["flow"] = true, host, "xtls-rprx-vision"
 			row["client-fingerprint"] = "chrome"
-			row["reality-opts"] = map[string]any{"public-key": key}
+			row["reality-opts"] = map[string]any{"public-key": key, "short-id": "01ab"}
+			if i == 17 {
+				row["server"] = "192.0.2.1"
+			}
 			types[name] = C.Vless
 		}
 		rows = append(rows, row)

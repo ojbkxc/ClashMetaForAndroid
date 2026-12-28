@@ -165,6 +165,12 @@ func displayLatencyRank(p *Proxy) (rank, ms int) {
 	case "Direct", "Reject", "RejectDrop", "Compatible", "Pass", "PassRule", "Rematch", "Dns":
 		return 2, unknownDisplayDelay
 	}
+	// A fast endpoint cannot establish that a website request succeeded.
+	// Keep its RTT visible but out of the successful buckets while the
+	// exact URL failure is fresh. This does not affect engine routing.
+	if p.RouteTestFailed && p.Delay == unknownDisplayDelay && p.RouteFreshForMs > 0 {
+		return 2, unknownDisplayDelay
+	}
 	if p.NodeTestState == "measured" && (p.NodeDelayKind == "tcp" || p.NodeDelayKind == "quic") &&
 		p.NodeDelay > 0 && p.NodeDelay < unknownDisplayDelay && p.NodeFreshForMs > 0 {
 		return 0, p.NodeDelay

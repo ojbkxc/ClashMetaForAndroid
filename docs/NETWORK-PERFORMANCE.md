@@ -33,6 +33,24 @@ and Fallback lists only when another concrete static proxy remains. Manual
 selectors, dynamic/filter-driven groups, transport parameters, authored health
 check intervals, credentials, and source subscriptions are preserved.
 
+On an IPv4-only default path, replacement of its sole usable IPv4 source
+invalidates the old connection set even when Android keeps the same network,
+gateway and DNS. A dual-stack path, multiple candidate addresses or an
+unknown source cannot trigger this additional reset. The observer snapshots
+existing trackers before updating DNS and interface state. It waits for up
+to eight concurrent closes and skips new or replaced trackers.
+
+In mixed groups the direct probe batch and its UI totals omit exact
+subscription information labels. Single-node retests and hints-only lists
+remain available. Provider-wide site checks still follow the provider's
+membership. A fresh site failure remains visible beside a successful endpoint
+RTT and excludes it from the successful latency sort buckets until expiry or
+a successful retest. This display policy does not select a different proxy.
+
+Both Android native logging sinks remove links before delivery. Profile
+load failures report fixed storage or format codes. Do not include live
+subscriptions, link credentials or device network details in test fixtures.
+
 These reduce client-side work, connection setup overhead and stale-path
 competition. Unit tests and synthetic selection benchmarks do not establish
 real-world 4G/5G/Wi-Fi throughput improvements. Use the controlled matrix below.

@@ -30,6 +30,6 @@
     <string name="node_coverage_http">%1$d 代理备用</string>
     <string name="route_selection_pending">正在切换至 %1$s…</string>
     <string name="route_combined_test_note">分批直测，失败或无法直测时通过代理补测，可能涉及其他分组。</string>
-    <string name="route_proxy_failed_short">代理失败</string>
+    <string name="route_proxy_failed_short">站点失败</string>
     <string name="route_proxy_failed_description">通过此节点访问测试网站失败，不代表节点完全不可用。</string>
 </resources>

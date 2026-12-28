@@ -2,6 +2,7 @@ package com.github.kr328.clash
 
 import com.github.kr328.clash.core.model.Proxy
 import com.github.kr328.clash.core.model.ProxyGroup
+import com.github.kr328.clash.design.model.RouteNodePresentation
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -54,5 +55,25 @@ class QuickRouteTestPlanTest {
         assertTrue(QuickRouteTestPlan.canContinueAfterDirectError("node_test_recent"))
         for (message in listOf(null, "", "node_changed", "node_batch_busy", "remote_error"))
             assertFalse(QuickRouteTestPlan.canContinueAfterDirectError(message))
+    }
+
+    @Test fun mixedGroupsIgnoreQuotaRowsWithoutLosingHintsOnlyGroups() {
+        val hint = row("failed", testId = "alias", type = "AnyTLS").copy(name = "剩余流量：1 GB")
+        val local = row("unsupported", type = "Direct")
+        val group = row("unsupported", isGroup = true)
+        val real = row("unsupported", proxyMs = 97, routeFresh = 1000).copy(name = "套餐到期-日本")
+        assertEquals(QuickRouteTestPlan(false, false), plan(hint, group, local, real))
+        assertEquals(QuickRouteTestPlan(true, true), plan(hint, group, local))
+        val mixed = listOf(hint, group, local, real, hint.copy(name = "套餐到期: 2030-01-01"))
+        assertEquals(listOf(real), RouteNodePresentation.measurementRows(mixed).toList())
+        assertEquals(5, mixed.size)
+    }
+
+    @Test fun explicitRetestMayRetryFailedWebsiteDespiteFastTcp() {
+        val real = row("measured", 24, "tcp", 1000, routeFresh = 500,
+            testId = "current", type = "AnyTLS").copy(routeTestFailed = true)
+        assertEquals(QuickRouteTestPlan(true, true), plan(real))
+        assertFalse(plan(real.copy(routeFreshForMs = 0)).fallback)
+        assertFalse(plan(real, available = false).fallback)
     }
 }

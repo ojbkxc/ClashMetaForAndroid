@@ -288,6 +288,19 @@ func TestLatencySortMatchesDisplayedMeasurement(t *testing.T) {
 }
 
 
+func TestFreshSiteFailureDoesNotLeadLatencySort(t *testing.T) {
+	failed := &Proxy{NodeDelay: 3, NodeDelayKind: "tcp", NodeFreshForMs: 1000, NodeTestState: "measured",
+		Delay: unknownDisplayDelay, RouteTestFailed: true, RouteFreshForMs: 1000}
+	healthy := &Proxy{Delay: 230, RouteFreshForMs: 1000}
+	if !lessDisplayLatency(healthy, failed) {
+		t.Fatal("fast endpoint masked failed website request")
+	}
+	failed.RouteFreshForMs = 0
+	if !lessDisplayLatency(failed, healthy) {
+		t.Fatal("expired website failure hid a current endpoint RTT")
+	}
+}
+
 func TestRouteFailureOnlyFromExactFreshZeroHistory(t *testing.T) {
 	now := time.Unix(2000, 0)
 	path := now.Add(-time.Minute)

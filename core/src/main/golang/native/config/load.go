@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	P "path"
 	"path/filepath"
@@ -83,16 +84,21 @@ func LoadWithPurposeRoutes(path, policyJSON string) error {
 func loadProfile(path string, policy PurposeRoutePolicy) error {
 	rawCfg, err := UnmarshalAndPatch(path)
 	if err != nil {
-		log.Errorln("Load %s: %s", path, err.Error())
-
-		return err
+		// YAML and adapter errors can quote entire input values. Do not send
+		// these or the profile path to logcat, notifications or JNI callers.
+		var fileErr *os.PathError
+		if errors.As(err, &fileErr) {
+			log.Errorln("Cannot read local profile")
+			return errDownloadStorage
+		}
+		log.Errorln("Invalid profile configuration")
+		return errDownloadInvalid
 	}
 
 	cfg, err := parseLocked(rawCfg)
 	if err != nil {
-		log.Errorln("Load %s: %s", path, err.Error())
-
-		return err
+		log.Errorln("Profile rejected by the core")
+		return errDownloadInvalid
 	}
 
 	// Compile only the exact local policy with the freshly parsed profile. A

@@ -63,9 +63,22 @@ class RouteDisplayLatencyTest {
         assertNull(failedProxy.directMs)
         assertTrue(failedProxy.needsFallback) // a later explicit gesture may retry
         assertFalse(RouteDisplayLatency.from(RouteLatencyLabel.Unsupported, 65535, 0, 65535, 0, true).proxyFailed)
-        val direct = RouteDisplayLatency.from(RouteLatencyLabel.Numeric, 46, 1000, 65535, 1000, true)
-        assertFalse(direct.proxyFailed)
-        assertEquals(46, direct.directMs)
         assertFalse(RouteDisplayLatency.from(RouteLatencyLabel.Hidden, 65535, 0, 65535, 1000, true).proxyFailed)
+    }
+
+    @Test fun endpointAndWebsiteFailureExpireIndependently() {
+        fun reading(nodeTtl: Long, siteTtl: Long, siteMs: Int = 65535) =
+            RouteDisplayLatency.from(RouteLatencyLabel.Numeric, 46, nodeTtl, siteMs, siteTtl, true)
+
+        val both = reading(1000, 1000)
+        assertTrue(both.proxyFailed)
+        assertEquals(46, both.directMs)
+        assertNull(both.proxyMs)
+        assertTrue(both.needsFallback)
+        assertFalse(reading(1000, 0).proxyFailed)
+        assertFalse(reading(1000, 0).needsFallback)
+        assertFalse(reading(1000, 1000, 72).proxyFailed)
+        assertTrue(reading(0, 1000).proxyFailed)
+        assertNull(reading(0, 1000).directMs)
     }
 }

@@ -36,28 +36,34 @@ func openRemoteContent(url string) (int, error) {
 
 //export notifyDnsChanged
 func notifyDnsChanged(dnsList C.c_string, resetConnections C.int) {
-	app.UpdateSystemDns(C.GoString(dnsList))
+	servers := C.GoString(dnsList)
 	if resetConnections != 0 {
-		// The handoff already flushes the resolver. Do it once, after
-		// refreshing system DNS and the interface cache, under the same
-		// synchronous observer ownership call.
-		notifyNetworkChanged()
+		resetNetwork(&servers)
 	} else {
+		app.UpdateSystemDns(servers)
 		dns.FlushCacheWithDefaultResolver()
 	}
 }
 
 //export notifyNetworkChanged
 func notifyNetworkChanged() {
-	// Measurements from the previous physical network must not survive the handoff.
-	tunnel.InvalidateNodeDelays()
+	resetNetwork(nil)
+}
+
+// nil keeps the current DNS servers. An empty list explicitly clears them.
+func resetNetwork(servers *string) {
 	// The Android network observer serializes runtime ownership and waits for this
 	// JNI call before publishing the new physical path. A detached goroutine could
 	// instead close traffic that belongs to the successor runtime.
-	log.Infoln("[APP] primary network changed, flushing interface cache and resetting connections")
-	iface.FlushCache()
-	dns.FlushCacheWithDefaultResolver()
-	tunnel.CloseAllConnections()
+	tunnel.ResetNetworkConnections(func() {
+		tunnel.InvalidateNodeDelays()
+		log.Infoln("[APP] primary network changed, flushing interface cache and resetting connections")
+		if servers != nil {
+			app.UpdateSystemDns(*servers)
+		}
+		iface.FlushCache()
+		dns.FlushCacheWithDefaultResolver()
+	})
 }
 
 //export notifyInstalledAppsChanged

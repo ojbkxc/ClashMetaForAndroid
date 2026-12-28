@@ -7,6 +7,24 @@ import (
 	"testing"
 )
 
+func TestLoadProfileReturnsOnlySafeParseAndFileErrors(t *testing.T) {
+	dir := t.TempDir()
+	if err := Load(dir); err != errDownloadStorage {
+		t.Fatal("missing profile did not return a safe storage code")
+	}
+	for _, profile := range []string{
+		"ipv6: fixture-value-that-cannot-be-a-bool\n",
+		"proxies:\n  - {type: unknown-fixture, name: private-label}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(profile), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Load(dir); err != errDownloadInvalid {
+			t.Fatal("profile load exposed a raw parser error")
+		}
+	}
+}
+
 // Exercise the JNI entry point, not just the HTTP policy helper. These inputs must
 // fail before making any network request, even with a previously cached provider.
 func TestFetchAndValidateRejectsUnencryptedSourceAndCachedProvider(t *testing.T) {

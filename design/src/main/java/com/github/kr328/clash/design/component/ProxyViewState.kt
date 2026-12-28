@@ -98,7 +98,10 @@ class ProxyViewState(
         if (!delayInitialized) {
             delayInitialized = true
             delayText = displayLatency.proxyMs?.let { config.context.getString(R.string.route_proxy_latency_badge, it) }
-                ?: if (displayLatency.proxyFailed) config.context.getString(R.string.route_proxy_failed_short)
+                ?: if (displayLatency.proxyFailed) {
+                    val failed = config.context.getString(R.string.route_proxy_failed_short)
+                    displayLatency.directMs?.let { "${it}ms · $failed" } ?: failed
+                }
                 else when (displayLatency.direct) {
                 RouteLatencyLabel.Hidden -> ""
                 RouteLatencyLabel.Numeric -> "${proxy.nodeDelay}ms"
@@ -113,7 +116,7 @@ class ProxyViewState(
         controls = if (selected) config.selectedControl else config.unselectedControl
         subtitleColor = config.unselectedSubtitleControl
         delayTextColor = when {
-            !hasDelay && (displayLatency.proxyFailed || displayLatency.direct == RouteLatencyLabel.Failed) -> config.delayFailureColor
+            displayLatency.proxyFailed || (!hasDelay && displayLatency.direct == RouteLatencyLabel.Failed) -> config.delayFailureColor
             selected && hasDelay -> config.delaySelectedTextColor
             else -> config.unselectedSubtitleControl
         }

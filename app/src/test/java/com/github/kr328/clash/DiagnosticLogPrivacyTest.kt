@@ -28,6 +28,19 @@ class DiagnosticLogPrivacyTest {
         assertTrue(escaped.contains("result=401"))
     }
 
+    @Test fun subscriptionAliasesAndTransportFieldsStayOutOfDiagnostics() {
+        val line = "节点HY2://pa'ss@fixture.invalid:443?k=sensitive " +
+            "hysteria2://second@fixture.invalid anytls://third@fixture.invalid vless://fourth@fixture.invalid " +
+            """uuid=identity auth-str=login private-key=keyvalue obfs-password=passvalue result=403"""
+        for (safe in listOf(LogPrivacy.redact(line), LogPrivacy.redactSecrets(line))) {
+            for (field in listOf("fixture", "pa'ss", "sensitive", "second", "third", "fourth",
+                    "identity", "login", "keyvalue", "passvalue")) {
+                assertFalse(safe.contains(field))
+            }
+            assertTrue(safe.contains("result=403"))
+        }
+    }
+
     @Test fun parserRejectsUnexpectedExtensionOverflowAndPathTraversal() {
         assertNull(LogFile.parseFromFileName("clash-123xlog"))
         assertNull(LogFile.parseFromFileName("clash-123456789012345678901.log"))
