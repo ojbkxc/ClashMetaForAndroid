@@ -37,7 +37,7 @@ func openUrl(ctx context.Context, url string) (io.ReadCloser, subscriptionMetada
 		}
 		return dialer.DialContext(ctx, network, addr)
 	}
-	response, err := subscriptionClient(tr).Do(req)
+	response, err := requestSubscription(tr, req)
 	if err != nil {
 		return nil, subscriptionMetadata{}, classifyDownloadError(err)
 	}

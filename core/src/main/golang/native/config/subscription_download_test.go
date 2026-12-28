@@ -1,13 +1,17 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 )
 
@@ -99,8 +103,91 @@ func TestSubscriptionRedirectStaysOnExactTLSOrigin(t *testing.T) {
 func TestUntrustedCertificateIsActionableWithoutURL(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("unexpected authorized request") }))
 	defer server.Close()
-	r, e := subscriptionClient(subscriptionTransport()).Get(server.URL + "/?token=fixture")
-	if r != nil || e == nil || classifyDownloadError(e) != errDownloadCert || strings.Contains(classifyDownloadError(e).Error(), "fixture") {
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/?token=fixture", nil)
+	tr := subscriptionTransport()
+	var dials atomic.Int32
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	r, e := requestSubscription(tr, req)
+	if dials.Load() != 1 || r != nil || e == nil || classifyDownloadError(e) != errDownloadCert || strings.Contains(classifyDownloadError(e).Error(), "fixture") {
 		t.Fatal("untrusted certificate was not rejected with a redacted certificate error")
+	}
+}
+
+func TestSubscriptionRecoversFromInterruptedTLSBeforeSendingRequest(t *testing.T) {
+	var dials, requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Query().Get("token") != "fixture" {
+			t.Error("missing token")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	tr := subscriptionTransport()
+	tr.TLSClientConfig.RootCAs = server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if dials.Add(1) == 1 {
+			client, peer := net.Pipe()
+			go func() {
+				defer peer.Close()
+				// First route disappears immediately after the ClientHello.
+				_, _ = peer.Read(make([]byte, 16384))
+			}()
+			return client, nil
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/?token=fixture", nil)
+	resp, err := requestSubscription(tr, req)
+	if err != nil {
+		t.Fatal(classifyDownloadError(err))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || dials.Load() != 2 || requests.Load() != 1 {
+		t.Fatal("expected one request on a fresh connection")
+	}
+}
+
+func TestSubscriptionDoesNotReplayAfterSendingToken(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.Close()
+	}))
+	defer server.Close()
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/?token=fixture", nil)
+	resp, err := requestSubscription(server.Client().Transport.(*http.Transport), req)
+	if err == nil || resp != nil || requests.Load() != 1 {
+		t.Fatal("unexpected replay after HTTP request")
+	}
+}
+
+func TestSubscriptionSetupRetryIsBounded(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want int32
+	}{
+		{syscall.ECONNRESET, 2}, {os.ErrDeadlineExceeded, 2}, {io.ErrUnexpectedEOF, 2},
+		{context.Canceled, 1}, {syscall.EACCES, 1}, {&net.DNSError{IsNotFound: true}, 1},
+	} {
+		tr := subscriptionTransport()
+		var dials atomic.Int32
+		tr.DialContext = func(context.Context, string, string) (net.Conn, error) {
+			dials.Add(1)
+			return nil, tc.err
+		}
+		req, _ := http.NewRequest(http.MethodGet, "https://example.invalid/", nil)
+		resp, err := requestSubscription(tr, req)
+		if err == nil || resp != nil || dials.Load() != tc.want {
+			t.Errorf("%v: got %d attempts, want %d", tc.err, dials.Load(), tc.want)
+		}
 	}
 }

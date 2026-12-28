@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -64,6 +68,29 @@ func subscriptionTransport() *http.Transport {
 		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
 		DisableKeepAlives: true, TLSHandshakeTimeout: 10 * time.Second,
 	}
+}
+
+// The inner tunnel hands back a pipe before dialing the route. A reset can
+// surface during TLS instead of DialContext. Retry once through the same
+// transport, only before any hop has had a connection to send the token on.
+func requestSubscription(tr *http.Transport, req *http.Request) (*http.Response, error) {
+	client := subscriptionClient(tr)
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}
+	ctx := req.Context() // fetch owns the deadline for both attempts and the body
+	resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
+	if err == nil || connected.Load() || ctx.Err() != nil || classifyDownloadError(err) != errDownloadNetwork {
+		return resp, err
+	}
+	var networkErr net.Error
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
+		(errors.As(err, &networkErr) && networkErr.Timeout()) {
+		return client.Do(req)
+	}
+	return resp, err
 }
 
 func subscriptionBody(r *http.Response) (io.ReadCloser, error) {
