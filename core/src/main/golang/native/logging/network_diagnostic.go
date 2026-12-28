@@ -57,7 +57,9 @@ func DrainNetworkDiagnostics(limit int) ([]NetworkDiagnostic, int) {
 	if limit > len(q.rows) { limit = len(q.rows) }
 	rows := append([]NetworkDiagnostic(nil), q.rows[:limit]...)
 	copy(q.rows, q.rows[limit:])
-	clear(q.rows[len(q.rows)-limit:])
+	for i := len(q.rows)-limit; i < len(q.rows); i++ {
+		q.rows[i] = NetworkDiagnostic{}
+	}
 	q.rows = q.rows[:len(q.rows)-limit]
 	dropped := q.dropped
 	q.dropped = 0
