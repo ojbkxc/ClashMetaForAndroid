@@ -33,8 +33,8 @@ class SettingsSurfaceTest {
         assertTrue(main.indexOf("reply.await()") < main.indexOf("UpdateChecker.checkForUpdate"))
         // The current path must still be ready and the request must match its generation
         // before a mandatory update prompt is allowed to appear.
-        val readyRead = main.indexOf("val stillReady = ready && vpnReadyForUpdate()")
-        val pathCheck = main.indexOf("if (!updatePath.accepts(generation)) return@launch", readyRead)
+        val readyRead = main.indexOf("val stillReady = path.ready && vpnReadyForUpdate()")
+        val pathCheck = main.indexOf("if (!updatePath.accepts(path.generation)) return@launch", readyRead)
         val prompt = main.indexOf("connectionReady = stillReady", pathCheck)
         assertTrue(readyRead >= 0 && pathCheck > readyRead && prompt > pathCheck)
         assertTrue(main.contains("MainDesign.Request.Connect, MainDesign.Request.Disconnect"))
