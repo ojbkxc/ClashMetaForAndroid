@@ -89,7 +89,7 @@ func TestNodeSnapshotAndNoURLFallback(t *testing.T) {
 	if delayAt(&nodes, p, now) != 13 || delayAt(&nodes, other, now) != unknownDisplayDelay || delayAt(&nodes, p, now.Add(displayDelayMaxAge+time.Second)) != unknownDisplayDelay {
 		t.Fatal("cross-instance/expired cache")
 	}
-	rows := convertProxies([]C.Proxy{p}, nil, "", now, nodes.scope(nil))
+	rows := convertProxies([]C.Proxy{p}, nil, "", func() time.Time { return now }, nodes.scope(nil))
 	if rows[0].Delay != unknownDisplayDelay || rows[0].NodeDelay != 13 || rows[0].NodeDelayKind != "tcp" {
 		t.Fatalf("URL and node results mixed: %+v", rows[0])
 	}

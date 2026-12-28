@@ -167,8 +167,13 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         }
         StatusProvider.quiesce(this)
         cancel()
-        D.record(D.Source.TUN, D.Event.SERVICE_STOPPED, if (reason == null) D.Level.INFO else D.Level.WARNING)
-        StatusProvider.release(this) { sendClashStopped(reason) }
+        // A losing or stale service instance can be destroyed without
+        // stopping the active VPN. Keep the journal and stop broadcast on
+        // the same owner-checked release transition.
+        StatusProvider.release(this) {
+            D.record(D.Source.TUN, D.Event.SERVICE_STOPPED, if (reason == null) D.Level.INFO else D.Level.WARNING)
+            sendClashStopped(reason)
+        }
 
         // The runtime owns native teardown under its global lock. An old
         // service's onDestroy must not call a static stop after a successor

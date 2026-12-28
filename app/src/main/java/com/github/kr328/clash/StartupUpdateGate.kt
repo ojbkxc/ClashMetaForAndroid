@@ -12,6 +12,18 @@ internal data class StartupUpdateGate(
         return now >= checked && now - checked < ttl
     }
 
+    // The release is global metadata, not specific to the selected node.
+    // A new ready path should bypass a cached failure, not a fresh success.
+    fun reuseMetadata(now: Long, started: Long, manual: Boolean, retryFailedMetadata: Boolean): Boolean =
+        checkedAt?.let { it >= started } == true ||
+            (!manual && fresh(now) && (!retryFailedMetadata || release != null))
+
+    // A user who deferred while offline has a new installation opportunity
+    // on a confirmed VPN path; reconsider the same verified release without
+    // forcing another HTTP request.
+    fun reconsiderDeferredOnReadyPath(): StartupUpdateGate =
+        if (deferredRelease != null) copy(deferredRelease = null) else this
+
     // A visible, already running VPN may retry after the cache expires or when
     // an earlier check happened before VPN readiness. Never use this to start a VPN.
     fun foregroundCheckDue(now: Long, connected: Boolean, checkedWithVpn: Boolean,
@@ -52,6 +64,27 @@ internal class UpdatePathGeneration {
     private var route: Route? = null
     var generation: Long = 0
         private set
+    private var settleUntil = 0L
+    private var retryReason: Int? = null
+
+    // Service readiness, configuration and selected route broadcasts can
+    // describe one transition. Cancel obsolete work immediately, then wait
+    // for the same short quiet period regardless of the entry point.
+    fun invalidateForRetry(now: Long, reason: Int, serviceBoundary: Boolean) {
+        if (serviceBoundary) boundary() else invalidate()
+        settleUntil = now + 2_000L
+        val previous = retryReason
+        // Prefer specific physical/route evidence over generic config load.
+        fun priority(value: Int) = when (value) { 3 -> 3; 2 -> 2; 1 -> 1; else -> 0 }
+        if (previous == null || priority(reason) > priority(previous)) retryReason = reason
+    }
+
+    fun settleRemaining(now: Long): Long = (settleUntil - now).coerceAtLeast(0L)
+
+    fun takeRetryReason(now: Long): Int? {
+        if (settleRemaining(now) > 0L) return null
+        return retryReason.also { retryReason = null }
+    }
 
     fun invalidate() { generation++ }
     fun boundary() {

@@ -391,3 +391,85 @@ func TestLinkedReadbackDoesNotPublishRemovedMember(t *testing.T) {
 		t.Fatal("failed to recover current child after membership returned")
 	}
 }
+
+
+type historyRowProxy struct {
+	C.Proxy
+	history func() map[string]C.ProxyState
+}
+
+func (p *historyRowProxy) ExtraDelayHistories() map[string]C.ProxyState { return p.history() }
+
+type historyReadbackGroup struct {
+	readbackGroup
+}
+
+func (g *historyReadbackGroup) MarshalJSON() ([]byte, error) {
+	return []byte(`{"testUrl":"https://target.invalid/204"}`), nil
+}
+func (g *historyReadbackGroup) Providers() []CP.ProxyProvider { return nil }
+
+type historyGroupProxy struct {
+	C.Proxy
+	group *historyReadbackGroup
+}
+
+func (p *historyGroupProxy) Name() string { return p.group.name }
+func (p *historyGroupProxy) Adapter() C.ProxyAdapter { return p.group }
+
+func TestQueryProxyGroupReadsLatestRowWithoutBorrowingStaleHistory(t *testing.T) {
+	clock := time.Now().Add(time.Second)
+	const url = "https://target.invalid/204"
+	row := &historyRowProxy{Proxy: sampleProxy("127.0.0.1:443", C.Vless)}
+	active := make(map[string]C.Proxy)
+	group := &historyGroupProxy{group: &historyReadbackGroup{readbackGroup{
+		name: "selected", kind: C.Selector, now: row.Name(), members: []C.Proxy{row},
+	}}}
+	active[group.Name()] = group
+	read := func() map[string]C.Proxy { return active }
+	readClock := func() time.Time { return clock }
+	// A result finishes after the query begins, but before history is read.
+	row.history = func() map[string]C.ProxyState {
+		clock = clock.Add(time.Second)
+		return map[string]C.ProxyState{
+			url: {Alive: true, History: []C.DelayHistory{{Time: clock, Delay: 37}}},
+		}
+	}
+	current := queryProxyGroup(read, group.Name(), Default, nil, readClock)
+	if current == nil || len(current.Proxies) != 1 || current.Proxies[0].Delay != 37 {
+		t.Fatalf("lost a valid result completed during the query: %+v", current)
+	}
+	// Reverse history publication order. Alive belongs to an unknown write.
+	row.history = func() map[string]C.ProxyState {
+		return map[string]C.ProxyState{
+			url: {Alive: true, History: []C.DelayHistory{
+				{Time: clock, Delay: 0}, {Time: clock.Add(-time.Millisecond), Delay: 25},
+			}},
+		}
+	}
+	current = queryProxyGroup(read, group.Name(), Delay, nil, readClock)
+	if current == nil || current.Proxies[0].Delay != unknownDisplayDelay ||
+		current.Proxies[0].RouteTestFailed || current.Proxies[0].RouteFreshForMs != 0 {
+		t.Fatal("out-of-order URL history was reported as confirmed")
+	}
+	// A coherent newer success or failure can be read on the next query.
+	row.history = func() map[string]C.ProxyState {
+		return map[string]C.ProxyState{
+			url: {Alive: false, History: []C.DelayHistory{
+				{Time: clock.Add(-time.Millisecond), Delay: 25}, {Time: clock, Delay: 0},
+			}},
+		}
+	}
+	current = queryProxyGroup(read, group.Name(), Default, nil, readClock)
+	if current == nil || !current.Proxies[0].RouteTestFailed {
+		t.Fatal("coherent failure remained hidden")
+	}
+	// Profile replacement must invalidate the entire result.
+	row.history = func() map[string]C.ProxyState {
+		active[group.Name()] = &historyGroupProxy{group: group.group}
+		return nil
+	}
+	if got := queryProxyGroup(read, group.Name(), Default, nil, readClock); got != nil {
+		t.Fatal("old group published after replacement")
+	}
+}

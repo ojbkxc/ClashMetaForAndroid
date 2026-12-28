@@ -45,6 +45,7 @@ internal object UpdateChecker {
     private data class Prompt(
         val activity: java.lang.ref.WeakReference<AppCompatActivity>,
         val dialog: java.lang.ref.WeakReference<androidx.appcompat.app.AlertDialog>,
+        val connectionReady: Boolean,
     )
     private var activePrompt: Prompt? = null
     private const val MAX_CHECKSUM_BYTES = 4096L
@@ -80,18 +81,24 @@ internal object UpdateChecker {
         startupConnectionClaim.suppress()
     }
 
-    suspend fun checkForUpdate(context: Context, manual: Boolean = false): ReleasePolicy.Release? =
-        withContext(Dispatchers.IO) {
+    suspend fun checkForUpdate(
+        context: Context, manual: Boolean = false,
+        retryFailedMetadata: Boolean = false, pathRetryReason: Int? = null,
+    ): ReleasePolicy.Release? = withContext(Dispatchers.IO) {
             if (!supported(context)) {
                 return@withContext null
             }
             val started = android.os.SystemClock.elapsedRealtime()
             checkLock.withLock {
                 val snapshot = gate
-                if ((snapshot.checkedAt?.let { it >= started } == true) ||
-                    (!manual && snapshot.fresh(android.os.SystemClock.elapsedRealtime()))) {
+                if (snapshot.reuseMetadata(android.os.SystemClock.elapsedRealtime(), started, manual, retryFailedMetadata)) {
+                    if (retryFailedMetadata) gate = snapshot.reconsiderDeferredOnReadyPath()
                     return@withLock snapshot.release
                 }
+                // Log a coalesced path retry only if it actually starts an
+                // HTTP lookup; cache reuse is not a fresh network request.
+                if (pathRetryReason != null) D.record(D.Source.UPDATE, D.Event.UPDATE_PATH_RETRY,
+                    detail = pathRetryReason)
                 D.record(D.Source.UPDATE, D.Event.UPDATE_CHECK)
                 val primary = checkForUpdateInternal(GITHUB_API_LATEST, D.Event.UPDATE_PRIMARY_HTTP, single = true)
                 // A pre-response transport failure affects the same origin's list path
@@ -291,7 +298,11 @@ internal object UpdateChecker {
         // Only one mandatory dialog may be active in the process at a time.
         val previousPrompt = activePrompt
         if (previousPrompt != null && previousPrompt.activity.get() === context &&
-            previousPrompt.dialog.get()?.isShowing == true) return
+            previousPrompt.dialog.get()?.isShowing == true &&
+            (previousPrompt.connectionReady || !connectionReady || installLock.isLocked)) return
+        // An offline prompt offered "continue current"; a newly ready VPN
+        // must upgrade it to the mandatory prompt, without interrupting an
+        // installation already in progress.
         // A recreated or different owner must never be blocked by the old window.
         previousPrompt?.dialog?.get()?.dismiss()
         // Keep the prompt underneath the installer, including after cancellation or failure.
@@ -306,7 +317,7 @@ internal object UpdateChecker {
                     } else gate = gate.deferAfterInstallerFailure(release)
                 }
         } ?: return
-        val prompt = Prompt(java.lang.ref.WeakReference(context), java.lang.ref.WeakReference(dialog))
+        val prompt = Prompt(java.lang.ref.WeakReference(context), java.lang.ref.WeakReference(dialog), connectionReady)
         activePrompt = prompt
         D.record(D.Source.UPDATE, D.Event.UPDATE_DIALOG_SHOWN)
         val destroyObserver = object : DefaultLifecycleObserver {

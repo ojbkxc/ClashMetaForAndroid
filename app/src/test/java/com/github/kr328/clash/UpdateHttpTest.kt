@@ -66,6 +66,43 @@ class UpdateHttpTest {
         assertFalse(call.cancelled)
     }
 
+    @Test fun stalePathRequestIsCancelledAndOnlyOneSettledSuccessorConsumesMetadata() = runBlocking {
+        val path = UpdatePathGeneration()
+        val initial = path.generation
+        val oldCall = ControlledCall(request)
+        var accepted = 0
+        val old = async(start = CoroutineStart.UNDISPATCHED) {
+            executeUpdateHttp(oldCall, request) {
+                if (path.accepts(initial)) accepted++
+            }
+        }
+        path.invalidateForRetry(48_000, 1, serviceBoundary = true)
+        old.cancelAndJoin()
+        path.invalidateForRetry(48_500, 4, serviceBoundary = true)
+        assertTrue(oldCall.cancelled)
+        assertFalse(path.accepts(initial))
+        val lateBody = ObservedBody()
+        oldCall.callback.onResponse(oldCall, response(lateBody))
+        assertTrue(lateBody.closed)
+        assertEquals(0, accepted)
+        assertNull(path.takeRetryReason(50_499))
+        assertEquals(1, path.takeRetryReason(50_500))
+        assertNull(path.takeRetryReason(50_500))
+
+        val next = ControlledCall(request)
+        val ticket = path.generation
+        val successor = async(start = CoroutineStart.UNDISPATCHED) {
+            executeUpdateHttp(next, request) {
+                if (path.accepts(ticket)) accepted++
+            }
+        }
+        val body = ObservedBody()
+        next.callback.onResponse(next, response(body))
+        successor.await()
+        assertTrue(body.closed)
+        assertEquals(1, accepted)
+    }
+
     @Test fun destroyedOwnerCancelsActualCallAndClosesLateResponse() = runBlocking {
         val call = ControlledCall(request)
         var consumed = false

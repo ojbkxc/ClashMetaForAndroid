@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/component/resolver"
+	"github.com/metacubex/mihomo/component/dialer"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/quic-go"
 )
@@ -22,6 +23,9 @@ func TestDiagnosticUsesTypedEvidenceNotErrorText(t *testing.T) {
 	}{
 		{fmt.Errorf("private context: %w", &net.DNSError{Name: "private.invalid", IsTimeout: true}), "tcp", probeDNSTimeout},
 		{fmt.Errorf("private context: %w", resolver.ErrIPNotFound), "quic", probeDNS},
+		{fmt.Errorf("private context: %w", dialer.ErrorNoIpAddress), "tcp", probeDNS},
+		{fmt.Errorf("private context: %w", resolver.ErrIPVersion), "tcp", probeUnsupported},
+		{fmt.Errorf("private context: %w", resolver.ErrIPv6Disabled), "quic", probeUnsupported},
 		{fmt.Errorf("private context: %w", syscall.ECONNRESET), "tcp", probeReset},
 		{syscall.ECONNREFUSED, "tcp", probeRefused},
 		{syscall.ENETUNREACH, "quic", probeUnreachable},

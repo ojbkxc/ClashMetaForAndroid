@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.log.DiagnosticJournal
 import com.github.kr328.clash.log.DiagnosticNetworkSummary
+import com.github.kr328.clash.log.CoreDiagnosticExport
 import java.util.Date
 import com.github.kr328.clash.common.util.fileName
 import com.github.kr328.clash.common.util.intent
@@ -314,13 +315,24 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
             val sync = SyncLog.readAsync().get()
             val crashes = DiagnosticJournal.exceptionDetails()
             val coroutine = currentCoroutineContext()
+            val orderedCore = CoreDiagnosticExport.orderedOrNull(core) { coroutine.ensureActive() }
+            val networkSummary = DiagnosticNetworkSummary(journal)
+            orderedCore?.forEach { record ->
+                coroutine.ensureActive()
+                networkSummary.observeCore(record.message.message, record.message.time.time, record.capture)
+            }
             LogcatFilter(OutputStreamWriter(contentResolver.openOutputStream(uri, "wt")
                 ?: error("Cannot open export output"), Charsets.UTF_8), this@LogcatActivity, includeDate = true).use { out ->
                 out.writeHeader(Date())
                 out.appendLine("# All retained application diagnostics (rotated/cleared records cannot be recovered)")
                 out.appendLine("# App ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android SDK ${android.os.Build.VERSION.SDK_INT}")
-                val networkSummary = DiagnosticNetworkSummary(journal)
                 networkSummary.journalLines().forEach { out.appendLine(it) }
+                if (orderedCore != null) {
+                    networkSummary.coreLines().forEach { out.appendLine(it) }
+                    out.appendLine("# Core summary precedes raw records; final completion marker confirms export reached the end.")
+                } else {
+                    out.appendLine("# Large retained history: streaming by capture file, original timestamps preserved; core summary follows raw records.")
+                }
                 out.appendLine("# Crash and handled exceptions (class and stack frames only): ${crashes.size}")
                 for (detail in crashes) {
                     coroutine.ensureActive()
@@ -338,23 +350,32 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                     out.writeMessage(LogMessage(level, DiagnosticEventText.describe(entry), Date(entry.time)))
                 }
                 out.appendLine("# Core capture files: ${core.size}")
-                for ((parsed, file) in core) {
-                    coroutine.ensureActive()
-                    out.appendLine("# [CORE] ${parsed.fileName}")
-                    LogcatReader(file).use { reader ->
-                        reader.forEachRetainedMessage { message ->
-                            coroutine.ensureActive()
-                            networkSummary.observeCore(message.message)
-                            out.writeMessage(message.copy(message = "[CORE] ${message.message}"))
+                if (orderedCore != null) {
+                    out.appendLine("# Core records: ${orderedCore.size} (ordered by original timestamp, capture file on each row)")
+                    orderedCore.forEach { record ->
+                        coroutine.ensureActive()
+                        out.writeMessage(record.message.copy(message = "[CORE] [${record.capture}] ${record.message.message}"))
+                    }
+                } else {
+                    for ((parsed, file) in core) {
+                        coroutine.ensureActive()
+                        out.appendLine("# [CORE] ${parsed.fileName}")
+                        LogcatReader(file).use { reader ->
+                            reader.forEachRetainedMessage { message ->
+                                coroutine.ensureActive()
+                                networkSummary.observeCore(message.message, message.time.time, parsed.fileName)
+                                out.writeMessage(message.copy(message = "[CORE] ${message.message}"))
+                            }
                         }
                     }
+                    networkSummary.coreLines().forEach { out.appendLine(it) }
                 }
-                networkSummary.coreLines().forEach { out.appendLine(it) }
                 out.appendLine("# Subscription sync details")
                 sync.lineSequence().forEach { line ->
                     coroutine.ensureActive()
                     if (line.isNotBlank()) out.appendLine(LogPrivacy.redact(line))
                 }
+                out.appendLine("# End of retained application diagnostics")
             }
         }
     }

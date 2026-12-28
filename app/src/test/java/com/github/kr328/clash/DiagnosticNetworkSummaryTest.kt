@@ -122,6 +122,30 @@ class DiagnosticNetworkSummaryTest {
         assertTrue(text.contains("Unrecognized structured probe records: 2"))
     }
 
+    @Test fun latestSnapshotUsesOriginalTimeRatherThanArrivalOrHistoricMax() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        val prefix = "[APP] NETDIAG v1 kind=transport protocol=anytls phase=tcp_setup result=refused "
+        summary.observeCore(prefix + "count=126 elapsed_ms=20", 2000, "capture-b")
+        summary.observeCore(prefix + "count=2 elapsed_ms=7", 1000, "capture-a")
+        summary.observeCore(prefix + "count=3 elapsed_ms=6", 3000, "capture-c") // restarted/cleared
+        val report = summary.coreLines().joinToString("\n")
+        assertTrue(report.contains("max_observed_count=126 max_observed_setup_ms=20 latest_epoch_ms=3000 latest_count=3 latest_elapsed_ms=6"))
+        summary.observeCore(prefix + "count=4 elapsed_ms=8", 3000, "capture-d")
+        assertTrue(summary.coreLines().joinToString("\n").contains("latest_epoch_ms=3000 latest_count=unknown latest_elapsed_ms=unknown"))
+    }
+
+    @Test fun exactCrossFileReplayCandidatesPreserveSameFileMultiplicityAndDifferentTimes() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        val row = "[APP] NETDIAG v1 kind=direct protocol=vless phase=probe result=ok count=3 elapsed_ms=10"
+        summary.observeCore(row, 1000, "capture-a")
+        summary.observeCore(row, 1000, "capture-a")
+        summary.observeCore(row, 1000, "capture-b")
+        summary.observeCore(row, 1001, "capture-b")
+        val report = summary.coreLines().joinToString("\n")
+        assertTrue(report.contains("records=3 count=9 max_batch_ms=10 latest_epoch_ms=1001 latest_count=3"))
+        assertTrue(report.contains("exact_cross_file_candidates_excluded=1 tracking_limited=false"))
+    }
+
     @Test fun missingEvidenceIsNotAHealthyNetworkClaim() {
         val summary = DiagnosticNetworkSummary(emptyList())
         assertTrue(summary.journalLines().joinToString("\n").contains("zero does not establish absence"))

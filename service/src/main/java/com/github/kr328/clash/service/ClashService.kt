@@ -93,8 +93,13 @@ class ClashService : BaseService() {
     }
 
     override fun onDestroy() {
-        D.record(D.Source.PROXY, D.Event.SERVICE_STOPPED, if (reason == null) D.Level.INFO else D.Level.WARNING)
-        StatusProvider.release(this) { sendClashStopped(reason) }
+        // A losing or stale service instance can be destroyed without
+        // stopping the active VPN. Keep the journal and stop broadcast on
+        // the same owner-checked release transition.
+        StatusProvider.release(this) {
+            D.record(D.Source.PROXY, D.Event.SERVICE_STOPPED, if (reason == null) D.Level.INFO else D.Level.WARNING)
+            sendClashStopped(reason)
+        }
 
         Log.i("ClashService destroyed: ${reason ?: "successfully"}")
 

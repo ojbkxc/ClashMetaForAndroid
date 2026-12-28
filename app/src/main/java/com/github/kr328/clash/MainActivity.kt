@@ -99,13 +99,12 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private fun invalidateUpdatePath(reason: Int, serviceBoundary: Boolean = false) {
-        if (serviceBoundary) updatePath.boundary() else updatePath.invalidate()
+        val now = android.os.SystemClock.elapsedRealtime()
+        updatePath.invalidateForRetry(now, reason, serviceBoundary)
         checkedWithVpn = false
-        // Coalesce route reconnect/network events before the next actual HTTPS request.
-        nextForegroundUpdateAttempt = android.os.SystemClock.elapsedRealtime() + 2_000L
+        // The bootstrap and foreground ticker share this same quiet period.
+        nextForegroundUpdateAttempt = now + updatePath.settleRemaining(now)
         if (updateMetadataInFlight) updateCheckJob?.cancel()
-        DiagnosticJournal.record(DiagnosticJournal.Source.UPDATE, DiagnosticJournal.Event.UPDATE_PATH_RETRY,
-            detail = reason)
     }
     private var userConnectionAction = false
     private var autoStartedForUpdate = false
@@ -334,7 +333,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                         if (android.os.SystemClock.elapsedRealtime() >= nextModeRead) {
                             design.refreshHomeMode()
                         }
-                        if (activityStarted && clashRunning && updateCheckJob?.isActive != true &&
+                        if (activityStarted && clashRunning && updateCheckJob?.isCompleted != false &&
                             UpdateChecker.foregroundCheckDue(clashRunning, checkedWithVpn, nextForegroundUpdateAttempt)) {
                             design.scheduleUpdateCheck(allowAutoConnect = false)
                         }
@@ -383,8 +382,30 @@ class MainActivity : BaseActivity<MainDesign>() {
     private suspend fun vpnReadyForUpdate(): Boolean =
         clashRunning && withContext(Dispatchers.IO) { StatusClient(this@MainActivity).currentStatus()?.tun == true }
 
+    private data class StableUpdatePath(val generation: Long, val ready: Boolean)
+
+    private suspend fun awaitStableUpdatePath(): StableUpdatePath? = withTimeoutOrNull(10_000L) {
+        while (activityStarted && !isFinishing && !isDestroyed) {
+            val wait = updatePath.settleRemaining(android.os.SystemClock.elapsedRealtime())
+            if (wait > 0L) {
+                delay(wait)
+            } else {
+                val generation = updatePath.generation
+                val ready = vpnReadyForUpdate()
+                if (activityStarted && !isFinishing && !isDestroyed &&
+                    updatePath.accepts(generation) &&
+                    updatePath.settleRemaining(android.os.SystemClock.elapsedRealtime()) == 0L) {
+                    return@withTimeoutOrNull StableUpdatePath(generation, ready)
+                }
+            }
+        }
+        null
+    }
+
     private fun MainDesign.scheduleUpdateCheck(allowAutoConnect: Boolean) {
-        if (updateCheckJob?.isActive == true) return
+        // A cancelled job is not finished until its finally block releases
+        // request ownership. Do not overlap that cleanup with a successor.
+        if (updateCheckJob?.isCompleted == false) return
         // Bound readiness retries even when the service exists but TUN is not yet ready.
         nextForegroundUpdateAttempt = android.os.SystemClock.elapsedRealtime() + 10_000L
         // MainDesign has an Unconfined scope; after a Room/Binder suspension
@@ -411,33 +432,38 @@ class MainActivity : BaseActivity<MainDesign>() {
                 }
                 // Never check the update first and block the VPN on that result. Allow
                 // the normal service start and profile load to settle, with a bounded wait.
-                var ready = withTimeoutOrNull(CONNECTION_STATUS_TIMEOUT_MS) {
+                withTimeoutOrNull(CONNECTION_STATUS_TIMEOUT_MS) {
                     while (activityStarted && !isFinishing && !isDestroyed) {
-                        if (vpnReadyForUpdate()) return@withTimeoutOrNull true
+                        if (vpnReadyForUpdate()) break
                         if (!clashRunning && connectionTimeout?.isActive != true) break
                         delay(500)
                     }
-                    false
-                } == true
-                if (!activityStarted || isFinishing || isDestroyed) return@launch
+                }
+                var path = awaitStableUpdatePath() ?: return@launch
                 // A failed offline metadata lookup must not poison the subsequent
-                // lookup after the VPN actually comes up.
-                var generation = updatePath.generation
+                // lookup after the VPN actually comes up. Fresh successful release
+                // metadata remains valid across routes.
                 val release = try {
                     updateMetadataInFlight = true
-                    var candidate = UpdateChecker.checkForUpdate(this@MainActivity, manual = ready && !checkedWithVpn)
-                    if (!ready && activityStarted && vpnReadyForUpdate()) {
-                        // Connection may finish during the first (offline) lookup.
-                        ready = true
-                        generation = updatePath.generation
-                        candidate = UpdateChecker.checkForUpdate(this@MainActivity, manual = true)
+                    var candidate = UpdateChecker.checkForUpdate(this@MainActivity,
+                        retryFailedMetadata = path.ready && !checkedWithVpn,
+                        pathRetryReason = updatePath.takeRetryReason(android.os.SystemClock.elapsedRealtime()))
+                    if (!path.ready && activityStarted && vpnReadyForUpdate()) {
+                        // A VPN can become ready without a service/path event.
+                        // Wait for the same quiet period before retrying a failure.
+                        path = awaitStableUpdatePath() ?: return@launch
+                        if (path.ready) {
+                            candidate = UpdateChecker.checkForUpdate(this@MainActivity,
+                                retryFailedMetadata = true,
+                                pathRetryReason = updatePath.takeRetryReason(android.os.SystemClock.elapsedRealtime()))
+                        }
                     }
                     candidate
                 } finally {
                     updateMetadataInFlight = false
                 }
-                val stillReady = ready && vpnReadyForUpdate()
-                if (!updatePath.accepts(generation)) return@launch
+                val stillReady = path.ready && vpnReadyForUpdate()
+                if (!updatePath.accepts(path.generation)) return@launch
                 checkedWithVpn = stillReady
                 if (release != null && activityStarted && !isFinishing && !isDestroyed && UpdateChecker.requiresUpdate(release)) {
                     UpdateChecker.showUpdateDialog(this@MainActivity, BuildConfig.VERSION_NAME, release,

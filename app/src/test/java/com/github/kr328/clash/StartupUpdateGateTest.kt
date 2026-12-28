@@ -5,6 +5,43 @@ import org.junit.Test
 
 class StartupUpdateGateTest {
     private val candidate = ReleasePolicy.Release("v2.0.3", 200006, "apk", "https://example.invalid")
+    @Test fun overlappingStartupAndProfileEventsSettleIntoOneRetry() {
+        val path = UpdatePathGeneration()
+        val old = path.generation
+        path.invalidateForRetry(48_000, 1, serviceBoundary = true)
+        val boot = path.generation
+        path.invalidateForRetry(48_500, 4, serviceBoundary = true)
+        assertFalse(path.accepts(old))
+        assertFalse(path.accepts(boot))
+        assertEquals(1_000L, path.settleRemaining(49_500))
+        assertNull(path.takeRetryReason(50_499))
+        assertEquals(1, path.takeRetryReason(50_500))
+        assertNull(path.takeRetryReason(50_501))
+        val settled = path.generation
+        path.invalidateForRetry(57_000, 2, serviceBoundary = false)
+        assertFalse(path.accepts(settled))
+        assertNull(path.takeRetryReason(58_999))
+        assertEquals(2, path.takeRetryReason(59_000))
+        assertNull(path.takeRetryReason(59_001))
+    }
+
+    @Test fun pathChangeBypassesCachedFailureButNotVerifiedFreshRelease() {
+        val failed = StartupUpdateGate().checked(1000, null)
+        val succeeded = StartupUpdateGate().checked(1000, candidate)
+        assertFalse(failed.reuseMetadata(3000, 2999, manual = false, retryFailedMetadata = true))
+        assertTrue(failed.reuseMetadata(3000, 2999, manual = false, retryFailedMetadata = false))
+        assertTrue(succeeded.reuseMetadata(3000, 2999, manual = false, retryFailedMetadata = true))
+        assertTrue(succeeded.requiresUpdate("2.0.3", 200003))
+        val deferred = succeeded.deferAfterInstallerFailure(candidate)
+        assertFalse(deferred.requiresUpdate("2.0.3", 200003))
+        assertTrue(deferred.reconsiderDeferredOnReadyPath().requiresUpdate("2.0.3", 200003))
+        assertTrue(deferred.reuseMetadata(3000, 2999, manual = false, retryFailedMetadata = true))
+        assertFalse(succeeded.reuseMetadata(301_000, 300_999, manual = false, retryFailedMetadata = true))
+        assertFalse(succeeded.reuseMetadata(3000, 2999, manual = true, retryFailedMetadata = false))
+        // Concurrent callers waiting behind an in-flight check still share its result.
+        assertTrue(succeeded.reuseMetadata(1001, 999, manual = true, retryFailedMetadata = false))
+    }
+
     @Test fun pathGenerationRejectsChecksAfterNodeOrPhysicalNetworkChanges() {
         val path = UpdatePathGeneration()
         assertFalse(path.observeRoute("profile", "Rule", "Japan"))

@@ -105,7 +105,11 @@ func QueryProxyGroupNames(excludeNotSelectable bool) []string {
 }
 
 func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.Regexp) *ProxyGroup {
-	p := tunnel.Proxies()[name]
+	return queryProxyGroup(tunnel.Proxies, name, sortMode, uiSubtitlePattern, time.Now)
+}
+
+func queryProxyGroup(read func() map[string]C.Proxy, name string, sortMode SortMode, uiSubtitlePattern *regexp2.Regexp, clock func() time.Time) *ProxyGroup {
+	p := read()[name]
 
 	if p == nil {
 		log.Warnln("Query group `%s`: not found", name)
@@ -121,7 +125,7 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 	}
 
 	testURL := groupDelayURL(g)
-	proxies := convertProxies(g.Proxies(), uiSubtitlePattern, testURL, time.Now(), nodes.scope(g.Providers()))
+	proxies := convertProxies(g.Proxies(), uiSubtitlePattern, testURL, clock, nodes.scope(g.Providers()))
 
 	switch sortMode {
 	case Title:
@@ -146,9 +150,15 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 	default:
 	}
 
+	now := confirmedGroupSelection(g)
+	// The profile can be replaced while expensive history formatting is in
+	// flight. Never publish rows from an old object as the new same-name group.
+	if read()[name] != p {
+		return nil
+	}
 	return &ProxyGroup{
 		Type:                 g.Type().String(),
-		Now:                  confirmedGroupSelection(g),
+		Now:                  now,
 		Proxies:              proxies,
 		RouteHealthAvailable: testURL != "" && len(g.Providers()) > 0,
 	}
@@ -328,7 +338,7 @@ func QuerySelectedHomeProxy(groupName string) *Proxy {
 	if selected == nil || !valid() {
 		return nil
 	}
-	rows := convertProxies([]C.Proxy{selected}, nil, "", time.Now(), nodes.scopeForMember(group.Providers(), selected))
+	rows := convertProxies([]C.Proxy{selected}, nil, "", time.Now, nodes.scopeForMember(group.Providers(), selected))
 	if len(rows) != 1 || tunnel.Mode() != mode || read()[groupName] != root || !valid() {
 		return nil
 	}
@@ -537,6 +547,15 @@ func routeTestReading(histories map[string]C.ProxyState, url string, now, pathSi
 		return unknownDisplayDelay, 0, false
 	}
 	last := state.History[len(state.History)-1]
+	// The upstream URLTest writes Alive and enqueues its history separately.
+	// Concurrent automatic/manual checks can publish out of completion-time
+	// order. A late append of an older success must not hide a newer failure
+	// (or vice versa); the Alive bit is not attributable in this snapshot.
+	for _, previous := range state.History[:len(state.History)-1] {
+		if previous.Time.After(last.Time) || (previous.Time.Equal(last.Time) && previous.Delay != last.Delay) {
+			return unknownDisplayDelay, 0, false
+		}
+	}
 	age := now.Sub(last.Time)
 	if last.Time.IsZero() || last.Time.Before(pathSince) || age < 0 || age >= displayDelayMaxAge {
 		return unknownDisplayDelay, 0, false
@@ -551,7 +570,7 @@ func routeTestReading(histories map[string]C.ProxyState, url string, now, pathSi
 	return int(last.Delay), remaining, false
 }
 
-func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testURL string, now time.Time, scope nodeScope) []*Proxy {
+func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testURL string, clock func() time.Time, scope nodeScope) []*Proxy {
 	result := make([]*Proxy, 0, len(proxies))
 	// One verified physical path read per group, not per node or under the
 	// batch mutex. Sockets and results are checked separately at probe time.
@@ -574,8 +593,16 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, testUR
 			}
 		}
 		delay, routeTTL, routeFailed := unknownDisplayDelay, int64(0), false
+		var histories map[string]C.ProxyState
 		if showRouteHistory {
-			delay, routeTTL, routeFailed = routeTestReading(p.ExtraDelayHistories(), testURL, now, scope.pathSince)
+			histories = p.ExtraDelayHistories()
+		}
+		// Observe time after fetching the row's history. A result that
+		// completed while group conversion was in progress is not a
+		// future-dated sample just because an earlier row was read first.
+		now := clock()
+		if showRouteHistory {
+			delay, routeTTL, routeFailed = routeTestReading(histories, testURL, now, scope.pathSince)
 		}
 
 		_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)

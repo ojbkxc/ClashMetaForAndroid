@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/component/resolver"
+	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"cfa/native/common"
 	"cfa/native/logging"
@@ -59,7 +60,14 @@ func classifyProbeError(err error, kind string) diagnosticReason {
 		}
 		return probeDNS
 	}
-	if errors.Is(err, resolver.ErrIPNotFound) || errors.Is(err, resolver.ErrIPVersion) || errors.Is(err, resolver.ErrIPv6Disabled) {
+	// An explicit address-family policy rejection is not a failed DNS
+	// transaction. In particular, IPv6-disabled is local configuration.
+	if errors.Is(err, resolver.ErrIPVersion) || errors.Is(err, resolver.ErrIPv6Disabled) {
+		return probeUnsupported
+	}
+	// Mihomo's dual-stack lookup may return an empty result without an
+	// error; its dialer then fails before opening any socket.
+	if errors.Is(err, resolver.ErrIPNotFound) || errors.Is(err, dialer.ErrorNoIpAddress) {
 		return probeDNS
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, syscall.ETIMEDOUT) {
@@ -266,7 +274,6 @@ func logWebsiteDiagnostic(g outboundgroup.ProxyGroup, gen uint64, started time.T
 	if scope.pathSince.After(cutoff) {
 		cutoff = scope.pathSince
 	}
-	now := time.Now()
 	var counts [protocolCount][websiteResultCount]int
 	seen := make(map[C.Proxy]bool)
 	for _, p := range g.Proxies() {
@@ -284,7 +291,8 @@ func logWebsiteDiagnostic(g outboundgroup.ProxyGroup, gen uint64, started time.T
 		seen[p] = true
 		r := websiteUnknown
 		if url != "" {
-			r = websiteDiagnosticReading(p.ExtraDelayHistories(), url, now, cutoff)
+			histories := p.ExtraDelayHistories()
+			r = websiteDiagnosticReading(histories, url, time.Now(), cutoff)
 		}
 		counts[diagnosticProtocolFor(p.Type())][r]++
 	}

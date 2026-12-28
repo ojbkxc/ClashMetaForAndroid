@@ -18,6 +18,20 @@ class UpdateUiThreadContractTest {
         assertTrue(schedule.contains("UpdateChecker.showUpdateDialog("))
     }
 
+    @Test fun startupAndForegroundUseSharedQuietWindowAndFailureOnlyRetry() {
+        val main = source("MainActivity")
+        val schedule = main.substringAfter("private fun MainDesign.scheduleUpdateCheck(")
+            .substringBefore("// Read identity")
+        assertTrue(schedule.indexOf("awaitStableUpdatePath()") in 0 until schedule.indexOf("UpdateChecker.checkForUpdate("))
+        assertTrue(schedule.contains("retryFailedMetadata = path.ready && !checkedWithVpn"))
+        assertFalse(schedule.contains("manual = true"))
+        assertTrue(schedule.contains("updateCheckJob?.isCompleted == false"))
+        assertTrue(main.contains("if (updateMetadataInFlight) updateCheckJob?.cancel()"))
+        val checker = source("UpdateChecker")
+        assertTrue(checker.indexOf("snapshot.reuseMetadata(") in 0 until checker.indexOf("D.Event.UPDATE_PATH_RETRY"))
+        assertTrue(checker.indexOf("D.Event.UPDATE_PATH_RETRY") < checker.indexOf("D.Event.UPDATE_CHECK)"))
+    }
+
     @Test fun everyDialogFactoryAndPromptOwnershipAreConfinedToMain() {
         val updater = source("UpdateChecker")
         val helper = updater.substringAfter("private suspend fun showWhileVisible(")
@@ -31,6 +45,7 @@ class UpdateUiThreadContractTest {
         assertTrue(updater.contains("activity.lifecycleScope.launch(Dispatchers.Main.immediate)"))
         assertTrue(updater.contains("UPDATE_DIALOG_SHOWN"))
         assertTrue(updater.contains("UPDATE_INSTALL_FAILED"))
+        assertTrue(updater.contains("previousPrompt.connectionReady || !connectionReady || installLock.isLocked"))
     }
 
     @Test fun reissuedBuildsKeepMonotonicUpgradeOrderAcrossTags() {

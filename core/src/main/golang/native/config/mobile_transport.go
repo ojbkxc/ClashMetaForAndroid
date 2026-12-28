@@ -210,12 +210,18 @@ func prepareMobileTransports(rows []map[string]any, parsed map[string]C.Proxy) m
 		p := &mobileTransport{ProxyAdapter: initial, current: &pathClient{adapter: initial}, diagnosticKind: initial.Type()}
 		switch initial.Type() {
 		case C.AnyTLS:
+			if !canonicalTransportOptions(row) {
+				continue
+			}
 			opts := outbound.AnyTLSOption{BasicOption: basic}
 			if decoder.Decode(row, &opts) != nil || opts.Certificate != "" || opts.PrivateKey != "" {
 				continue
 			}
 			p.reopen = transportFactory(opts, outbound.NewAnyTLS)
 		case C.Hysteria2:
+			if !canonicalTransportOptions(row) {
+				continue
+			}
 			opts := outbound.Hysteria2Option{BasicOption: basic}
 			if decoder.Decode(row, &opts) != nil || opts.Certificate != "" || opts.PrivateKey != "" || opts.RealmOpts.Enable {
 				continue
@@ -240,6 +246,48 @@ func canonicalConfigKeys(row map[string]any) bool {
 	for key := range row {
 		if strings.Contains(key, "_") || key != strings.ToLower(key) {
 			return false
+		}
+	}
+	return true
+}
+
+// A nested option struct is decoded with the same aliases as top-level
+// fields. In the absence of an exact canonical match, two differently
+// spelled aliases can be visited in map iteration order by the decoder.
+// Do not reconstruct stateful clients from such a row: preserve the original
+// parsed adapter, including its original choice of values. VLESS does not
+// reconstruct its adapter in this wrapper, so this check is only used for
+// AnyTLS and Hysteria2.
+func canonicalTransportOptions(value any) bool {
+	switch fields := value.(type) {
+	case map[string]any:
+		if !canonicalConfigKeys(fields) {
+			return false
+		}
+		for _, child := range fields {
+			if !canonicalTransportOptions(child) {
+				return false
+			}
+		}
+	case map[any]any:
+		for key, child := range fields {
+			name, ok := key.(string)
+			if !ok || strings.Contains(name, "_") || name != strings.ToLower(name) ||
+				!canonicalTransportOptions(child) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range fields {
+			if !canonicalTransportOptions(child) {
+				return false
+			}
+		}
+	case []map[string]any:
+		for _, child := range fields {
+			if !canonicalTransportOptions(child) {
+				return false
+			}
 		}
 	}
 	return true

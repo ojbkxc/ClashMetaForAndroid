@@ -94,7 +94,62 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     }
 
     private data class ProbeKey(val kind: String, val protocol: String, val phase: String, val result: String)
-    private class Observation(var records: Long = 0, var count: Long = 0, var maxBatchMs: Int = 0)
+    private class Observation(var records: Long = 0, var count: Long = 0, var maxBatchMs: Int = 0) {
+        var latestTime: Long? = null
+        var latestCount: Int? = null
+        var latestElapsed: Int? = null
+
+        fun latest(time: Long?, value: Int, elapsed: Int) {
+            if (time == null || time < 0) return
+            val previous = latestTime
+            if (previous == null || time > previous) {
+                latestTime = time
+                latestCount = value
+                latestElapsed = elapsed
+            } else if (time == previous && (latestCount != value || latestElapsed != elapsed)) {
+                // Simultaneous conflicting snapshots have no reliable order.
+                latestCount = null
+                latestElapsed = null
+            }
+        }
+
+        fun latestText() = "latest_epoch_ms=${latestTime ?: "unknown"} latest_count=${latestCount ?: "unknown"} latest_elapsed_ms=${latestElapsed ?: "unknown"}"
+    }
+
+    private data class Fingerprint(val key: ProbeKey, val time: Long, val count: Int, val elapsed: Int)
+    private class ReplayMultiplicity {
+        val occurrences = LinkedHashMap<String, Int>()
+        var max = 0
+    }
+    private val replay = HashMap<Fingerprint, ReplayMultiplicity>()
+    private var replayCandidates = 0L
+    private var replayTrackingLimited = false
+
+    private fun isReplayCandidate(key: ProbeKey, time: Long?, count: Int, elapsed: Int, capture: String?): Boolean {
+        if (time == null || time < 0 || capture == null) return false
+        val fingerprint = Fingerprint(key, time, count, elapsed)
+        val existing = replay[fingerprint]
+        if (existing == null && replay.size >= MAX_FINGERPRINTS) {
+            replayTrackingLimited = true
+            return false
+        }
+        val occurrence = existing ?: ReplayMultiplicity().also { replay[fingerprint] = it }
+        // Keep multiplicity within each capture. With no stable batch ID,
+        // identical same-millisecond records across files can be ambiguous;
+        // retain raw rows and explicitly label these exact-match candidates.
+        if (capture !in occurrence.occurrences && occurrence.occurrences.size >= MAX_FILES_PER_FINGERPRINT) {
+            replayTrackingLimited = true
+            return false
+        }
+        val times = (occurrence.occurrences[capture] ?: 0) + 1
+        occurrence.occurrences[capture] = times
+        if (times <= occurrence.max) {
+            replayCandidates++
+            return true
+        }
+        occurrence.max = times
+        return false
+    }
     private val probes = LinkedHashMap<ProbeKey, Observation>()
     private val transport = LinkedHashMap<ProbeKey, Observation>()
     private val maintenance = LinkedHashMap<ProbeKey, Observation>()
@@ -103,7 +158,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     private var bufferDroppedReported = 0L
 
     /** Called only on the already-authorized export stream; no new capture or file read. */
-    fun observeCore(message: String) {
+    fun observeCore(message: String, time: Long? = null, capture: String? = null) {
         if (!message.startsWith("[APP] NETDIAG ")) return
         val match = if (message.length <= 256) probeFormat.matchEntire(message) else null
         val parsed = match?.destructured
@@ -126,14 +181,15 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
             unknownProbeRecords++
             return
         }
+        val key = ProbeKey(kind, protocol, phase, result)
         if (kind == "buffer") {
             if (protocol == "all" && elapsed == 0 && count > 0) {
+                if (isReplayCandidate(key, time, count, elapsed, capture)) return
                 bufferDropMarkers++
                 bufferDroppedReported += count.toLong()
             } else unknownProbeRecords++
             return
         }
-        val key = ProbeKey(kind, protocol, phase, result)
         if (kind == "dns" && protocol != "all") {
             unknownProbeRecords++
             return
@@ -146,16 +202,20 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
             // Transport rows are process-lifetime snapshots, not deltas.
             // A capture may replay a row or combine runs from different process
             // generations; maximum observed value is safe, summation isn't.
+            if (isReplayCandidate(key, time, count, elapsed, capture)) return
             val observation = transport.getOrPut(key) { Observation() }
             observation.records++
             observation.count = maxOf(observation.count, count.toLong())
             observation.maxBatchMs = maxOf(observation.maxBatchMs, elapsed)
+            observation.latest(time, count, elapsed)
         } else {
+            if (isReplayCandidate(key, time, count, elapsed, capture)) return
             val target = if (kind == "dns") maintenance else probes
             val observation = target.getOrPut(key) { Observation() }
             observation.records++
             observation.count += count.toLong()
             observation.maxBatchMs = maxOf(observation.maxBatchMs, elapsed)
+            observation.latest(time, count, elapsed)
         }
     }
 
@@ -173,7 +233,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         "# UPDATE: check_failed_events=$updateFailures transport_timeout=${updateTransport[1]} dns=${updateTransport[2]} connect=${updateTransport[3]} tls=${updateTransport[4]} io=${updateTransport[5]} unknown=${updateTransport[0]} (update API only)",
         "# CORE_CAPTURE: started=$captureStarted stopped=$captureStopped failed=$captureFailed",
         "# JOURNAL_OVERFLOW: markers=$overflow reported_dropped_at_least=$dropped (zero does not guarantee complete history)",
-        "# Core structured probe summary follows retained core logs. No network actions were performed during export."
+        "# Core structured summaries cover retained records only. No network actions were performed during export."
     )
 
     private fun networkStateText(values: Array<LongArray>, off: String, on: String) =
@@ -184,27 +244,29 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     fun coreLines(): List<String> {
         val lines = mutableListOf(
             "# Core structured probe summary / 节点测速摘要 (retained NETDIAG v1 records only; not total runtime)",
-            "# Probe count sums and maximum batch elapsed time are not per-node failure rates or protocol handshake latency; discrete counts may include replayed records.",
+            "# Probe count sums and maximum batch elapsed time are not per-node failure rates or protocol handshake latency. Latest values are per category, not necessarily from the same batch.",
             "# In-memory core records may be lost after process restart unless captured and retained on disk; zero is not an availability claim."
         )
         if (probes.isEmpty()) lines.add("# Probe evidence unavailable: unknown (no recognized structured probe records)")
         probes.entries.sortedWith(compareBy({ it.key.kind }, { it.key.protocol }, { it.key.phase }, { it.key.result }))
             .forEach { (key, value) ->
-                lines.add("# NETDIAG kind=${key.kind} protocol=${key.protocol} phase=${key.phase} result=${key.result} records=${value.records} count=${value.count} max_batch_ms=${value.maxBatchMs}")
+                lines.add("# NETDIAG kind=${key.kind} protocol=${key.protocol} phase=${key.phase} result=${key.result} records=${value.records} count=${value.count} max_batch_ms=${value.maxBatchMs} ${value.latestText()}")
             }
         lines.add("# Core structured maintenance operations / 网络维护摘要 (not DNS query or connection success)")
         if (maintenance.isEmpty()) lines.add("# Maintenance evidence unavailable: unknown (no recognized structured record)")
         maintenance.entries.sortedWith(compareBy({ it.key.kind }, { it.key.phase }, { it.key.result }))
             .forEach { (key, value) ->
-                lines.add("# NETDIAG kind=${key.kind} protocol=${key.protocol} phase=${key.phase} result=${key.result} records=${value.records} count=${value.count} max_observed_ms=${value.maxBatchMs}")
+                lines.add("# NETDIAG kind=${key.kind} protocol=${key.protocol} phase=${key.phase} result=${key.result} records=${value.records} count=${value.count} max_observed_ms=${value.maxBatchMs} ${value.latestText()}")
             }
         lines.add("# Core structured transport snapshots / 连接诊断摘要 (cumulative counters since process start or clear; not summed)")
         if (transport.isEmpty()) lines.add("# Transport evidence unavailable: unknown (no recognized structured snapshot)")
         transport.entries.sortedWith(compareBy({ it.key.protocol }, { it.key.phase }, { it.key.result }))
             .forEach { (key, value) ->
-                lines.add("# NETDIAG kind=transport protocol=${key.protocol} phase=${key.phase} result=${key.result} snapshots=${value.records} max_observed_count=${value.count} max_observed_setup_ms=${value.maxBatchMs}")
+                lines.add("# NETDIAG kind=transport protocol=${key.protocol} phase=${key.phase} result=${key.result} snapshots=${value.records} max_observed_count=${value.count} max_observed_setup_ms=${value.maxBatchMs} ${value.latestText()}")
             }
         lines.add("# Transport setup maxima may span different processes; handoff is not application-level reachability. Values capped at 999999.")
+        lines.add("# NETDIAG_REPLAY: exact_cross_file_candidates_excluded=$replayCandidates tracking_limited=$replayTrackingLimited (same original timestamp and fixed fields; not a unique batch ID; raw records retained)")
+        lines.add("# Latest counts use original timestamps, not capture file order; equal-time conflicting values are unknown. Transport latest is not a delta.")
         lines.add("# NETDIAG_BUFFER: drop_markers=$bufferDropMarkers dropped_reported_sum=$bufferDroppedReported (coverage indicator, not network failures; replay may repeat counts)")
         lines.add("# Native capture replay buffer is bounded; missing or reset records are not evidence of success. Clear-all resets native retained records and transport counters.")
         lines.add("# Unrecognized structured probe records: $unknownProbeRecords (not attributed)")
@@ -213,6 +275,8 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     }
 
     private companion object {
+        const val MAX_FINGERPRINTS = 16384
+        const val MAX_FILES_PER_FINGERPRINT = 16
         val tunLabels = listOf(
             "unknown", "runtime_entered", "establish_request", "descriptor_returned", "establish_null",
             "establish_security_exception", "establish_exception", "attach_call", "attach_returned",

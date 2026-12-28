@@ -7,6 +7,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConnectionLifecycleTest {
+    @Test fun onlyReleasedOwnerEmitsStopJournalAndBroadcast() {
+        val gate = ServiceReadiness()
+        val first = Any()
+        val rejected = Any()
+        val replacement = Any()
+        val releases = mutableListOf<String>()
+
+        assertTrue(gate.begin(first) {})
+        gate.loaded(first, "working") {}
+        assertFalse(gate.begin(rejected) {})
+        // Rejected instance's onDestroy must not announce the live VPN stopped.
+        assertFalse(gate.end(rejected) { releases.add("rejected stop") })
+        assertEquals("working", gate.currentProfile())
+        assertTrue(releases.isEmpty())
+
+        assertTrue(gate.end(first) {
+            releases.add("stop journal")
+            releases.add("stop broadcast")
+        })
+        assertTrue(gate.begin(replacement) {})
+        gate.loaded(replacement, "replacement") {}
+        // A late onDestroy from the old session cannot misreport the new VPN.
+        assertFalse(gate.end(first) { releases.add("stale stop") })
+        assertSame(replacement, gate.readySession()?.first)
+        assertEquals(listOf("stop journal", "stop broadcast"), releases)
+    }
+
     @Test fun warmingUpCannotAppearReadyAndDuplicateServiceCannotStopOwner() {
         val gate = ServiceReadiness()
         val owner = Any()
