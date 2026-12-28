@@ -57,8 +57,7 @@ through the selected route after a handoff separately from direct node RTT.
 
 In mixed groups the direct probe batch and its UI totals omit exact
 subscription information labels. Single-node retests and hints-only lists
-remain available. Provider-wide site checks still follow the provider's
-membership. A fresh site failure remains visible beside a successful endpoint
+remain available. Custom and dynamic provider checks retain their own inventories. A fresh site failure remains visible beside a successful endpoint
 RTT and excludes it from the successful latency sort buckets until expiry or
 a successful retest. This display policy does not select a different proxy.
 
@@ -70,6 +69,30 @@ These reduce client-side work, connection setup overhead and stale-path
 competition. Unit tests and synthetic selection benchmarks do not establish
 real-world 4G/5G/Wi-Fi throughput improvements. Use the controlled matrix below.
 
+
+## Mixed static subscription health checks
+
+Direct endpoint tests use up to six workers. They do not turn a TCP port
+result into website success or attempt an unauthenticated QUIC probe
+when a Hysteria2 profile skips certificate verification.
+
+For static profiles of up to 64 rows with mobile transport guards, a standard
+HTTPS 204 check can be shared by automatic groups covering the same ordered
+list of all real nodes. A manual selector can join when its other entries
+are those same groups or exact information labels duplicating a real
+transport. Membership, fallback priority, manual choices, lazy timers and
+configured intervals are unchanged. Custom checks, additional provider
+tasks, filters and mismatched inventories follow the original provider path.
+
+The shared website batch uses up to six workers, interleaving AnyTLS,
+Hysteria2 and VLESS in the work queue only. Each test retains the standard
+five-second timeout, starting when a worker takes it. Overlapping checks
+and requests within one second after completion share a result. This reduces
+duplicate handshakes but can lengthen a batch when many nodes time out.
+A handoff cancels queued work, fences old URL history writes and starts
+the next path with an empty batch cache. It does not itself send any probes.
+A manual batch joining an earlier check can report fewer newly completed
+website samples than the total number of fresh results in the UI.
 
 ## Repeatable, opt-in test setup
 

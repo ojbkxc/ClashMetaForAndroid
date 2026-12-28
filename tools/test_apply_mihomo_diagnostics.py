@@ -18,15 +18,16 @@ class MihomoPatchTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.core = Path(self.temp.name)
-        # All supported patches touch the adapter package; preserve its
-        # exact pinned checkout in an isolated disposable directory.
-        shutil.copytree(CORE / "adapter", self.core / "adapter")
+        self.sources = ("adapter", "common/queue")
+        for source in self.sources:
+            shutil.copytree(CORE / source, self.core / source)
         subprocess.run(["git", "init", "-q", self.core], check=True)
         apply(self.core, PATCHES, revert=True)
 
     def snapshot(self):
         return {p.relative_to(self.core): p.read_bytes()
-                for p in (self.core / "adapter").rglob("*") if p.is_file()}
+                for source in self.sources
+                for p in (self.core / source).rglob("*") if p.is_file()}
 
     def test_applies_idempotently_and_reverts_exactly(self):
         original = self.snapshot()
@@ -39,6 +40,10 @@ class MihomoPatchTest(unittest.TestCase):
         instrumented = self.snapshot()
         self.assertNotEqual(original, instrumented)
         self.assertIn(b"reportURLTestObservation", instrumented[Path("adapter/adapter.go")])
+        self.assertIn(b"BindMobileCheck", instrumented[Path("adapter/provider/healthcheck.go")])
+        self.assertIn(b"URLTestScope", instrumented[Path("adapter/mobile_health.go")])
+        self.assertNotEqual(original[Path("common/queue/queue.go")],
+                            instrumented[Path("common/queue/queue.go")])
         apply(self.core, PATCHES)
         self.assertEqual(self.snapshot(), instrumented)
         apply(self.core, PATCHES, revert=True)

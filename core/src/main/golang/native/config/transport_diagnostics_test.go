@@ -121,7 +121,7 @@ func TestTransportCoverageGaugeIncludingDefaultAndClear(t *testing.T) {
 		&mobileTransport{diagnosticKind: C.Vless},
 		&mobileTransport{diagnosticKind: C.Hysteria2},
 	}
-	installedTransports.Store(&clients)
+	installedTransports.Store(&mobileProfile{clients: clients})
 	ClearMobileTransportDiagnostics()
 	assertCoverage := func(vless, hy2 string) {
 		t.Helper()

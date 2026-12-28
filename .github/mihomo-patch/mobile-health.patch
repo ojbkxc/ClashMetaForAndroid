@@ -1,0 +1,82 @@
+diff --git a/adapter/adapter.go b/adapter/adapter.go
+index 422232b..ab92d2c 100644
+--- a/adapter/adapter.go
++++ b/adapter/adapter.go
+@@ -174,4 +174,11 @@ func (p *Proxy) URLTest(ctx context.Context, url string, expectedStatus utils.In
+ 		}
+ 
++		if scope, ok := ctx.Value(urlTestScopeKey{}).(*URLTestScope); ok {
++			scope.mu.RLock()
++			defer scope.mu.RUnlock()
++			if scope.expired {
++				return
++			}
++		}
+ 		p.alive.Store(alive)
+ 		p.history.Put(record)
+diff --git a/adapter/provider/healthcheck.go b/adapter/provider/healthcheck.go
+index 822a00d..c014865 100644
+--- a/adapter/provider/healthcheck.go
++++ b/adapter/provider/healthcheck.go
+@@ -28,4 +28,5 @@ type extraOption struct {
+ 
+ type HealthCheck struct {
++	mobileCheck    func(context.Context)
+ 	ctx            context.Context
+ 	ctxCancel      context.CancelFunc
+@@ -121,5 +122,23 @@ func (hc *HealthCheck) touch() {
+ }
+ 
++// BindMobileCheck is called before Initial, only for immutable static groups.
++// Retain the provider's own ticker, lazy activity tracking and lifetime. Never
++// delegate a custom URL, status, timeout or additional provider task.
++func (cp *CompatibleProvider) BindMobileCheck(run func(context.Context)) bool {
++	hc := cp.healthCheck
++	if hc == nil || hc.url != C.DefaultTestURL || hc.expectedStatus.String() != "204" ||
++		hc.timeout != 5*time.Second || len(hc.extra) != 0 || hc.mobileCheck != nil || run == nil {
++		return false
++	}
++	hc.mobileCheck = run
++	return true
++}
++
+ func (hc *HealthCheck) check() {
++	if hc.mobileCheck != nil && len(hc.extra) == 0 {
++		hc.mobileCheck(hc.ctx)
++		return
++	}
++
+ 	if len(hc.proxies) == 0 {
+ 		return
+diff --git a/adapter/mobile_health.go b/adapter/mobile_health.go
+new file mode 100644
+index 0000000..9a9be18
+--- /dev/null
++++ b/adapter/mobile_health.go
+@@ -0,0 +1,26 @@
++package adapter
++
++import (
++	"context"
++	"sync"
++)
++
++// URLTestScope fences history writes for a batch bound to one physical path.
++// A deadline on the same path remains a real failed test. Retiring a path
++// only waits for publication, never for network I/O.
++type URLTestScope struct {
++	mu      sync.RWMutex
++	expired bool
++}
++
++type urlTestScopeKey struct{}
++
++func (s *URLTestScope) Bind(ctx context.Context) context.Context {
++	return context.WithValue(ctx, urlTestScopeKey{}, s)
++}
++
++func (s *URLTestScope) Expire() {
++	s.mu.Lock()
++	s.expired = true
++	s.mu.Unlock()
++}

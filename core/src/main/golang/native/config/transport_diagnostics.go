@@ -198,10 +198,10 @@ func SnapshotMobileTransportDiagnostics() []string {
 	return append(lines, snapshotTransportCoverage(installedTransports.Load())...)
 }
 
-func snapshotTransportCoverage(clients *mobileTransports) []string {
+func snapshotTransportCoverage(profile *mobileProfile) []string {
 	var counts [len(protocolNames)]uint64
-	if clients != nil {
-		for _, client := range *clients {
+	if profile != nil {
+		for _, client := range profile.clients {
 			if client == nil {
 				continue
 			}

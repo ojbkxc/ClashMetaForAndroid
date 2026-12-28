@@ -153,11 +153,11 @@ func TestTransportResetIsScopedToProfileAndPreservesVless(t *testing.T) {
 	defer replacement.Close()
 	previous := installedTransports.Load()
 	defer installedTransports.Store(previous)
-	installedTransports.Store(&mobileTransports{vless})
+	installedTransports.Store(&mobileProfile{clients: mobileTransports{vless}})
 	old, _ := vless.DialContext(context.Background(), &C.Metadata{})
 	before := vless.current
 	reset := PrepareTransportReset()
-	installedTransports.Store(&mobileTransports{replacement})
+	installedTransports.Store(&mobileProfile{clients: mobileTransports{replacement}})
 	_, _ = replacement.DialContext(context.Background(), &C.Metadata{})
 	other := replacement.current
 	reset()

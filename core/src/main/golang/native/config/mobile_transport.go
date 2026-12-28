@@ -190,7 +190,18 @@ func (p *mobileTransport) Close() error {
 
 type mobileTransports []*mobileTransport
 
-var installedTransports atomic.Pointer[mobileTransports]
+type mobileProfile struct {
+	clients mobileTransports
+	health  *mobileHealth
+}
+
+var installedTransports atomic.Pointer[mobileProfile]
+
+func installMobileProfile(profile *mobileProfile) {
+	if old := installedTransports.Swap(profile); old != nil {
+		old.health.stop(true)
+	}
+}
 
 // Only run on newly parsed, unpublished static adapters. Providers own their
 // own replacement lifecycle. Leave chains, custom bindings, mux and external
@@ -328,9 +339,14 @@ func (clients mobileTransports) reset() {
 // Bind the reset to the profile active before DNS refresh. If a replacement
 // profile starts in the meantime, its connections belong to a different set.
 func PrepareTransportReset() func() {
-	clients := installedTransports.Load()
-	if clients == nil {
+	profile := installedTransports.Load()
+	if profile == nil {
 		return func() {}
 	}
-	return clients.reset
+	// Fence old URLTest publications before the UI advances its path cutoff.
+	profile.health.stop(false)
+	return func() {
+		profile.clients.reset()
+		profile.health.resume()
+	}
 }

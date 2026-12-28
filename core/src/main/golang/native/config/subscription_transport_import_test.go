@@ -115,6 +115,11 @@ func TestStaticSubscriptionTransportImport(t *testing.T) {
 	if len(clients) != len(rows) {
 		t.Fatal("expected mobile handoff support for each static transport")
 	}
+	health := prepareMobileHealth(patched, cfg)
+	if health == nil || len(health.order) != len(real) {
+		t.Fatal("parsed static groups did not share the real-node health inventory")
+	}
+	defer health.stop(true)
 	clients.reset() // unused transports must not be reconstructed
 	for name, kind := range types {
 		if proxy := cfg.Proxies[name]; proxy == nil || proxy.Type() != kind {

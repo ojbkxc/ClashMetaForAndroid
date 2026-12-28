@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Apply (or reverse) only the checked-in, narrow Mihomo diagnostic patches.
+"""Apply (or reverse) only the checked-in, pinned Mihomo patches.
 
 The pinned submodule remains an upstream commit. Do not update, reset or
 commit the submodule here. A changed upstream hunk fails the build so it
-cannot silently lose instrumentation. Repeated invocations are safe.
+cannot silently lose instrumentation or scheduling guards.
+Repeated invocations are safe.
 """
 
 from __future__ import annotations
