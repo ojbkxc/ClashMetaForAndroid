@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_card_website_failed">测试失败</string>
+    <string name="route_card_group_choice_description">%1$s，当前选择：%2$s</string>
+</resources>

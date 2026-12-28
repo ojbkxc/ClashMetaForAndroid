@@ -39,15 +39,20 @@ class ProxyViewConfig(val context: Context, var proxyLine: Int) {
     private val subtitleByColumn = floatArrayOf(12f * scaled, 11f * scaled, 10f * scaled)
     private val columnIndex get() = proxyLine.coerceIn(1, 3) - 1
 
-    val contentPadding get() = paddingByColumn[columnIndex]
+    val contentPadding get() = if (columnIndex == 2) 8f * density else paddingByColumn[columnIndex]
+    val verticalContentPadding get() = if (columnIndex == 2) 7f * density else 10f * density
+    // Use more title space with larger text but reserve the same height on
+    // every card; long names do not stretch just their individual grid rows.
+    val titleRows = if (android.os.Build.VERSION.SDK_INT >= 23 &&
+        context.resources.configuration.fontScale >= 1.3f) 2 else 1
     val textMargin get() = marginByColumn[columnIndex]
     val textSize get() = titleByColumn[columnIndex]
     val subtitleTextSize get() = subtitleByColumn[columnIndex]
-    val delayTextSize = 11f * scaled
+    val delayTextSize get() = if (columnIndex == 2) 10.5f * scaled else 11f * scaled
 
     val cardRadius = 18f * density
-    val badgePaddingH = (3f * density)
-    val badgePaddingV = (2f * density)
+    val badgePaddingH = 2f * density
+    val badgePaddingV = 1f * density
     val badgeRadius = (999f * density)
 
     // No arbitrary speed tiers imply a node is online. Only an actual failed probe gets an error color.

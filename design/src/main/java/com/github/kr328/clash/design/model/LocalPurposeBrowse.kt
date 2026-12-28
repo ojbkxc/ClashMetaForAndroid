@@ -6,6 +6,15 @@ import com.github.kr328.clash.design.model.LocalPurposeKind.*
 enum class LocalPurposeFilter {
     Common, Configured, All, AI, Media, Social, Gaming, Work, Shopping, Daily;
 
+    val isScope: Boolean get() = this == Common || this == Configured || this == All
+
+    // A category operates on the full catalog. Global text search has no active chip.
+    fun selectedChips(query: String): Set<LocalPurposeFilter> = when {
+        query.isNotBlank() -> emptySet()
+        isScope -> setOf(this)
+        else -> setOf(All, this)
+    }
+
     private fun category(purpose: LocalPurposeKind): LocalPurposeFilter =
         when (purpose) {
             LocalPurposeKind.AI, DeepSeek, HuggingFace, Perplexity, Grok, Mistral, Poe, Cursor,

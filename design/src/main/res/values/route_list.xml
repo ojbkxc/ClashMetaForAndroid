@@ -11,6 +11,6 @@
     <string name="route_test_node_latency">Test node latency</string>
     <string name="route_sort_node_latency">Node latency (direct first)</string>
     <string name="route_latency_help_title">What does ms mean?</string>
-    <string name="route_latency_help_body">Unmarked ms is round-trip latency from this phone to the actual node endpoint. Proxy ms is measured through that node to the configured website, not endpoint RTT. Tap lightning once: direct first, then proxy testing for missing results; shared providers may include other groups. Missing or failed direct readings do not mean the node is offline.</string>
+    <string name="route_latency_help_body">Plain ms is round-trip latency from this device to the node endpoint. ↗ms is a website test through the proxy, not direct RTT. ! beside direct ms means the website test also failed. A dash (—) means no fresh measurement. Tap the lightning icon to test direct latency first, then proxy fallback; shared providers may include other groups. A failed test does not prove the node is offline.</string>
     <string name="route_direct_mode_empty">Direct mode does not use a node. To choose one, switch to Rule or Global in the menu.</string>
 </resources>

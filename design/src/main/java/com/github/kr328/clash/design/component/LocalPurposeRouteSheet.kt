@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.Typeface
 import android.text.Editable
@@ -15,6 +17,8 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.BaseAdapter
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.ListView
 import android.widget.EditText
 import android.widget.TextView
@@ -63,11 +67,13 @@ internal class LocalPurposeRouteSheet(
     private val selectedFg = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
     private val idleBg = context.resolveThemedColor(R.attr.colorSubtlePill)
     private val chipViews = linkedMapOf<LocalPurposeFilter, TextView>()
+    private val scopeFilters = LocalPurposeFilter.values().filter { it.isScope }
+    private val categoryFilters = LocalPurposeFilter.values().filterNot { it.isScope }
 
     private sealed class DisplayRow {
         data class Heading(val section: LocalPurposeSection) : DisplayRow()
         data class Service(val snapshot: LocalPurposeRoutes, val purpose: LocalPurposeKind,
-            val title: String, val detail: String, val enabled: Boolean) : DisplayRow()
+            val title: String, val detail: String, val spokenDetail: String, val enabled: Boolean) : DisplayRow()
     }
 
     private val statusView = label("", 14f, primary).apply {
@@ -86,20 +92,32 @@ internal class LocalPurposeRouteSheet(
         setBackgroundResource(R.drawable.bg_proxy_soft_row)
         visibility = View.GONE
     }
-    private val filters = HorizontalScrollView(context).apply {
+    private val filters = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        visibility = View.GONE
+        // Scope and category are distinct rows. A category searches the full catalog,
+        // while selecting a scope clears that category, preserving the original filters.
+        addView(filterRow(scopeFilters))
+        addView(filterRow(categoryFilters))
+    }
+
+    private fun filterRow(kinds: List<LocalPurposeFilter>) = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
-        visibility = View.GONE
+        isFillViewport = false
+        isHorizontalFadingEdgeEnabled = true
+        setFadingEdgeLength(dp(12))
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPaddingRelative(dp(6), 0, dp(6), dp(4))
-            for (kind in LocalPurposeFilter.values()) {
+            setPaddingRelative(dp(6), 0, dp(6), 0)
+            for (kind in kinds) {
                 val chip = TextView(context).apply {
                     text = context.getString(filterLabel(kind))
                     textSize = 13f
                     gravity = Gravity.CENTER
                     minimumHeight = dp(48)
-                    setPaddingRelative(dp(14), dp(10), dp(14), dp(10))
+                    minimumWidth = dp(48)
+                    setSingleLine(true)
                     isFocusable = true
                     setOnClickListener {
                         if (busy) return@setOnClickListener
@@ -110,17 +128,22 @@ internal class LocalPurposeRouteSheet(
                 }
                 chipViews[kind] = chip
                 addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) })
             }
         })
     }
     private val emptyView = label("", 14f, secondary).apply { visibility = View.GONE }
-    private val refreshButton = label(context.getString(R.string.local_purpose_refresh), 13f, primary).apply {
+    private val refreshButton = ImageButton(context).apply {
         minimumHeight = dp(48)
-        gravity = Gravity.CENTER
+        minimumWidth = dp(48)
+        setImageResource(R.drawable.ic_baseline_sync)
+        imageTintList = ColorStateList.valueOf(primary)
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        contentDescription = context.getString(R.string.local_purpose_refresh)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
         isFocusable = true
         val ripple = android.util.TypedValue()
-        if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true))
+        if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true))
             setBackgroundResource(ripple.resourceId)
         setOnClickListener {
             if (!busy) {
@@ -131,6 +154,74 @@ internal class LocalPurposeRouteSheet(
             }
         }
     }
+
+    /** One accessory row in normal widths; keep both labels readable on narrow or scaled displays. */
+    private inner class ServiceRow : LinearLayout(context) {
+        private val titleView = label("", 14f, primary).apply {
+            setPaddingRelative(0, 0, 0, 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        private val policyView = label("", 12f, secondary).apply {
+            setPaddingRelative(0, 0, 0, 0)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        private val chevron = ImageView(context).apply {
+            setImageResource(R.drawable.ic_home_chevron)
+            imageTintList = ColorStateList.valueOf(secondary)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        private val accessory = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            addView(policyView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(chevron, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(4) })
+        }
+
+        init {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
+            addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f))
+            addView(accessory, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8)
+            })
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val stacked = resources.configuration.fontScale >= 1.3f ||
+                (View.MeasureSpec.getMode(widthMeasureSpec) != View.MeasureSpec.UNSPECIFIED &&
+                    View.MeasureSpec.getSize(widthMeasureSpec) < dp(312))
+            val desired = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            if (orientation != desired) {
+                orientation = desired
+                titleView.layoutParams = if (stacked)
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                else LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f)
+                accessory.layoutParams = if (stacked)
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(3)
+                    }
+                else LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(8)
+                }
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+
+        fun bind(row: DisplayRow.Service) {
+            titleView.text = row.title
+            policyView.text = row.detail
+            chevron.visibility = if (row.enabled) View.VISIBLE else View.INVISIBLE
+            contentDescription = "${row.title}, ${row.spokenDetail}"
+            // List owns clickability and ripple, not a listener bound to a previous row.
+            alpha = if (row.enabled) 1f else .7f
+            isEnabled = row.enabled
+        }
+    }
+
     private val catalogAdapter = object : BaseAdapter() {
         override fun getCount() = displayRows.size
         override fun getItem(position: Int) = displayRows[position]
@@ -149,28 +240,7 @@ internal class LocalPurposeRouteSheet(
                 text = sectionLabel(row.section)
                 setPaddingRelative(dp(12), dp(10), dp(12), dp(6))
             }
-            is DisplayRow.Service -> ((convertView as? LinearLayout) ?: LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(56)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
-                addView(label("", 14f, primary).apply {
-                    setPaddingRelative(0, 0, 0, dp(3))
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                })
-                addView(label("", 12f, secondary).apply {
-                    setPaddingRelative(0, 0, 0, 0)
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                })
-            }).apply {
-                (getChildAt(0) as TextView).text = row.title
-                (getChildAt(1) as TextView).text = row.detail
-                contentDescription = "${row.title}, ${row.detail}"
-                // List owns clickability and ripple, not a listener bound to a previous row.
-                alpha = if (row.enabled) 1f else .7f
-                isEnabled = row.enabled
-            }
+            is DisplayRow.Service -> ((convertView as? ServiceRow) ?: ServiceRow()).apply { bind(row) }
         }
     }
     private val list = object : ListView(context) {
@@ -200,7 +270,7 @@ internal class LocalPurposeRouteSheet(
             addView(label(context.getString(if (restoreOnly) R.string.local_purpose_recovery_title
                 else R.string.local_purpose_title), 22f, primary, heading = true),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(refreshButton)
+            addView(refreshButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         })
         body.addView(label(context.getString(if (restoreOnly) R.string.local_purpose_recovery_explanation
             else R.string.local_purpose_explanation), 12f, secondary))
@@ -390,14 +460,16 @@ internal class LocalPurposeRouteSheet(
         LocalPurposeFilter.Daily -> R.string.local_purpose_filter_daily
     }
 
-    private fun chipBackground(selected: Boolean): RippleDrawable {
+    private fun chipBackground(selected: Boolean, scope: Boolean): Drawable {
         fun shape(color: Int) = GradientDrawable().apply {
-            cornerRadius = dp(24).toFloat()
+            cornerRadius = dp(16).toFloat()
             setColor(color)
         }
         val fg = if (selected) selectedFg else primary
-        return RippleDrawable(ColorStateList.valueOf((fg and 0x00ffffff) or 0x26000000),
-            shape(if (selected) selectedBg else idleBg), shape(Color.WHITE))
+        return InsetDrawable(
+            RippleDrawable(ColorStateList.valueOf((fg and 0x00ffffff) or 0x26000000),
+                shape(if (selected) selectedBg else if (scope) Color.TRANSPARENT else idleBg), shape(Color.WHITE)),
+            0, dp(8), 0, dp(8))
     }
 
     private fun render() {
@@ -424,12 +496,15 @@ internal class LocalPurposeRouteSheet(
     private fun renderRows(resetPosition: Boolean = false) {
         val snapshot = current
         val query = search.text?.toString().orEmpty().trim()
+        val selectedChips = filter.selectedChips(query)
         for ((kind, chip) in chipViews) {
-            val selected = kind == filter && query.isEmpty()
+            val selected = kind in selectedChips
             chip.isSelected = selected
             chip.isEnabled = !busy
-            chip.background = chipBackground(selected)
+            chip.background = chipBackground(selected, kind.isScope)
+            chip.setPaddingRelative(dp(14), dp(11), dp(14), dp(11))
             chip.setTextColor(if (selected) selectedFg else primary)
+            chip.paint.isFakeBoldText = selected || kind.isScope
             ViewCompat.setStateDescription(chip, context.getString(
                 if (selected) R.string.home_mode_selected else R.string.home_mode_not_selected
             ))
@@ -442,7 +517,8 @@ internal class LocalPurposeRouteSheet(
                 displayRows.add(DisplayRow.Heading(section))
                 for (purpose in purposes) {
                     val group = snapshot.group(purpose)
-                    val detail = when (LocalPurposeBrowse.state(snapshot, purpose)) {
+                    val state = LocalPurposeBrowse.state(snapshot, purpose)
+                    val detail = when (state) {
                         LocalPurposeRouteState.Follow -> context.getString(R.string.local_purpose_follow)
                         LocalPurposeRouteState.Loaded -> context.getString(R.string.local_purpose_row_loaded, group)
                         LocalPurposeRouteState.Pending -> context.getString(R.string.local_purpose_row_pending, group)
@@ -450,8 +526,11 @@ internal class LocalPurposeRouteSheet(
                         LocalPurposeRouteState.Reselect -> context.getString(R.string.local_purpose_row_reselect, group)
                         LocalPurposeRouteState.Unverified -> context.getString(R.string.local_purpose_row_unverified, group)
                     }
-                    displayRows.add(DisplayRow.Service(snapshot, purpose, labels.getValue(purpose), detail,
-                        !busy && canChoose(snapshot, purpose)))
+                    // A loaded receipt is not a traffic-match guarantee. Show the configured
+                    // policy compactly, keep its exact receipt wording for accessibility.
+                    val displayDetail = if (state == LocalPurposeRouteState.Loaded) group else detail
+                    displayRows.add(DisplayRow.Service(snapshot, purpose, labels.getValue(purpose),
+                        displayDetail, detail, !busy && canChoose(snapshot, purpose)))
                 }
             }
         }

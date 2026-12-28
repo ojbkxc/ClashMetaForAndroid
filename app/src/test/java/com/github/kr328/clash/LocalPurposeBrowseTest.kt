@@ -28,6 +28,18 @@ class LocalPurposeBrowseTest {
         assertEquals(catalog, visible(LocalPurposeFilter.All).toSet())
     }
 
+    @Test fun scopeAndCategorySelectionAreSeparateAndGlobalSearchClearsHighlights() {
+        assertEquals(listOf(LocalPurposeFilter.Common, LocalPurposeFilter.Configured, LocalPurposeFilter.All),
+            LocalPurposeFilter.values().filter { it.isScope })
+        assertEquals(7, LocalPurposeFilter.values().count { !it.isScope })
+        for (scope in LocalPurposeFilter.values().filter { it.isScope })
+            assertEquals(setOf(scope), scope.selectedChips(""))
+        for (category in categories) {
+            assertEquals(setOf(LocalPurposeFilter.All, category), category.selectedChips("  "))
+            assertTrue(category.selectedChips("GitHub").isEmpty())
+        }
+    }
+
     @Test fun commonAndConfiguredAreDisplayFiltersAndSearchSpansAllCategories() {
         val common = visible(LocalPurposeFilter.Common)
         assertTrue(LocalPurposeKind.Google in common)

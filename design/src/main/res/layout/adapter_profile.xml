@@ -17,7 +17,7 @@
         <import type="android.view.View" />
         <import type="com.github.kr328.clash.service.model.Profile.Type" />
         <import type="com.github.kr328.clash.design.util.I18nKt" />
-        <import type="com.github.kr328.clash.design.util.IntervalKt" />
+        <import type="com.github.kr328.clash.design.util.ProfileCardUiKt" />
     </data>
 
     <FrameLayout
@@ -38,111 +38,117 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingVertical="12dp"
-            android:paddingStart="14dp"
-            android:paddingEnd="4dp">
+            android:orientation="vertical"
+            android:paddingVertical="8dp"
+            android:paddingHorizontal="14dp">
 
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_marginEnd="6dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/profile_ui_check"
+                    android:visibility="@{profile.active ? View.VISIBLE : View.GONE}" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="2"
+                    android:text="@{profile.name}"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <FrameLayout
+                    android:id="@+id/menu_view"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:contentDescription="@{@string/profile_ui_named_more(profile.name)}"
+                    android:focusable="true"
+                    android:nextFocusLeft="@id/root_view"
+                    android:onClick="@{menu}">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_baseline_more_vert" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@{profile.type == Type.Url ? @string/profile_ui_unsaved : (profile.pending ? @string/format_type_unsaved(I18nKt.toString(profile.type, context)) : I18nKt.toString(profile.type, context))}"
+                android:visibility="@{profile.pending || profile.type != Type.Url ? View.VISIBLE : View.GONE}"
+                android:textColor="?attr/colorTextSecondary"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:id="@+id/profile_allowance"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:orientation="vertical"
-                android:paddingEnd="8dp">
+                android:visibility="gone">
+
+                <com.google.android.material.progressindicator.LinearProgressIndicator
+                    android:id="@+id/profile_allowance_progress"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:importantForAccessibility="no"
+                    android:max="1000"
+                    app:indicatorColor="?attr/colorStatusSuccess"
+                    app:trackColor="?attr/colorControlDisabled"
+                    app:trackCornerRadius="3dp"
+                    app:trackThickness="6dp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
+                    android:layout_marginTop="4dp"
+                    android:baselineAligned="true"
                     android:orientation="horizontal">
 
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_marginEnd="6dp"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/profile_ui_check"
-                        android:visibility="@{profile.active ? View.VISIBLE : View.GONE}" />
-
                     <TextView
+                        android:id="@+id/profile_allowance_info"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:ellipsize="end"
-                        android:maxLines="2"
-                        android:text="@{profile.name}"
-                        android:textColor="?attr/colorOnSurface"
-                        android:textSize="17sp"
-                        android:textStyle="bold" />
+                        android:textColor="?attr/colorTextSecondary"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/profile_allowance_percent"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:gravity="end"
+                        android:textColor="?attr/colorTextSecondary"
+                        android:textSize="12sp" />
                 </LinearLayout>
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="@{profile.type == Type.Url ? @string/profile_ui_unsaved : (profile.pending ? @string/format_type_unsaved(I18nKt.toString(profile.type, context)) : I18nKt.toString(profile.type, context))}"
-                    android:visibility="@{profile.pending || profile.type != Type.Url ? View.VISIBLE : View.GONE}"
-                    android:textColor="?attr/colorTextSecondary"
-                    android:textSize="13sp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text='@{profile.total > 0 ? (I18nKt.toBytesString(profile.download + profile.upload) + " / " + I18nKt.toBytesString(profile.total)) : ""}'
-                    android:textColor="?attr/colorTextSecondary"
-                    android:textSize="13sp"
-                    android:visibility="@{profile.total &lt; 2 ? View.GONE : View.VISIBLE}" />
-
-                <com.google.android.material.progressindicator.LinearProgressIndicator
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:max="1000"
-                    android:progress="@{I18nKt.toProgress(profile.download + profile.upload, profile.total)}"
-                    android:visibility="@{profile.total &lt; 2 ? View.GONE : View.VISIBLE}"
-                    app:indicatorColor="?attr/colorPrimaryButtonBg"
-                    app:trackColor="?attr/colorSubtlePill"
-                    app:trackCornerRadius="3dp"
-                    app:trackThickness="4dp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@{profile.expire > 0 ? @string/profile_expire_format(I18nKt.toDateOnlyStr(profile.expire)) : ``}"
-                    android:textColor="?attr/colorTextSecondary"
-                    android:textSize="13sp"
-                    android:visibility="@{profile.expire == 0 ? View.GONE : View.VISIBLE}" />
-                <TextView
-                    android:id="@+id/elapsed_view"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@{profile.updatedAt > 0 ? @string/profile_ui_updated(IntervalKt.elapsedIntervalString(currentTime.value - profile.updatedAt, context)) : @string/profile_ui_never_updated}"
-                    android:textColor="?attr/colorTextSecondary"
-                    android:textSize="13sp" />
             </LinearLayout>
 
-            <FrameLayout
-                android:id="@+id/menu_view"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:contentDescription="@{@string/profile_ui_named_more(profile.name)}"
-                android:focusable="true"
-                android:nextFocusLeft="@id/root_view"
-                android:onClick="@{menu}">
-
-                <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:layout_gravity="center"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_baseline_more_vert" />
-            </FrameLayout>
+            <TextView
+                android:id="@+id/elapsed_view"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@{ProfileCardUiKt.profileCardDates(profile.expire, profile.updatedAt, currentTime.value, context)}"
+                android:textColor="?attr/colorTextSecondary"
+                android:textSize="12sp" />
         </LinearLayout>
     </FrameLayout>
 </layout>

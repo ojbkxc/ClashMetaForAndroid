@@ -84,10 +84,18 @@
                 android:focusable="true"
                 android:clickable="true"
                 android:visibility="@{profile.imported ? View.VISIBLE : View.GONE}"
-                android:text="@string/duplicate"
+                android:text="@string/profile_ui_duplicate_as_local"
                 android:textSize="16sp"
                 android:textColor="?attr/colorOnSurface"
                 android:onClick="@{() -> master.requestDuplicate(self, profile)}" />
+
+            <!-- Destructive action is visually separate from non-destructive options. -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginVertical="8dp"
+                android:background="?attr/colorCardStroke"
+                android:importantForAccessibility="no" />
 
             <TextView
                 android:layout_width="match_parent"
@@ -102,7 +110,8 @@
                 android:clickable="true"
                 android:text="@string/delete"
                 android:textSize="16sp"
-                android:textColor="@color/color_error"
+                android:textColor="?attr/colorStatusError"
+                android:drawableTint="?attr/colorStatusError"
                 android:onClick="@{() -> master.requestDelete(self, profile)}" />
         </LinearLayout>
     </ScrollView>

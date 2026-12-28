@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="local_purpose_entry">Routing rules</string>
-    <string name="local_purpose_title">Service routes</string>
+    <string name="local_purpose_title">Routing</string>
     <string name="local_purpose_explanation">Choose a route per service. Existing subscription rules take priority in Rule mode.</string>
     <string name="local_purpose_follow">Follow subscription</string>
     <string name="local_purpose_configured">%1$s</string>
@@ -15,7 +15,7 @@
     <string name="local_purpose_status_applied">Local supplement loaded. Subscription rules still take precedence.</string>
     <string name="local_purpose_status_inactive">Inactive outside rule mode.</string>
     <string name="local_purpose_status_invalid">Profile or group changed; reselect or restore the subscription.</string>
-    <string name="local_purpose_status_follow">No local purpose supplements configured.</string>
+    <string name="local_purpose_status_follow">No custom routes.</string>
     <string name="local_purpose_status_conflict">Profile or settings changed; refresh before editing.</string>
     <string name="local_purpose_status_failed">Could not verify the result. Refresh before editing.</string>
     <string name="local_purpose_section_domestic">Domestic services</string>

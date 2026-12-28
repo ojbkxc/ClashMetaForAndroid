@@ -1,0 +1,114 @@
+package com.github.kr328.clash
+
+import com.github.kr328.clash.design.model.HomeAllowanceFormat
+import com.github.kr328.clash.design.model.ProfileAllowancePresentation
+import org.junit.Assert.*
+import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
+import java.util.Locale
+import javax.xml.parsers.DocumentBuilderFactory
+
+class ProfileCardPresentationTest {
+    private val repo = generateSequence(File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
+        .first { it.resolve("settings.gradle.kts").isFile }
+    private val android = "http://schemas.android.com/apk/res/android"
+    private val app = "http://schemas.android.com/apk/res-auto"
+
+    @Test fun allowanceMatchesHomeCountersAndProgress() {
+        val used = (162.88 * (1L shl 30)).toLong()
+        val total = 500L shl 30
+        val card = requireNotNull(ProfileAllowancePresentation.from(used / 2, used - used / 2, total))
+        assertEquals(used, card.used)
+        assertEquals(325, card.progress)
+        assertEquals(32, card.percent)
+        assertFalse(card.underOnePercent)
+        assertEquals(ProfileAllowancePresentation.Tone.Normal, card.tone)
+        assertEquals("162.88 GiB", HomeAllowanceFormat.bytes(card.used, Locale.US))
+        assertEquals("500 GiB", HomeAllowanceFormat.bytes(card.total, Locale.US))
+        assertEquals(SubscriptionPolicy.usedBytes(used / 2, used - used / 2), card.used)
+        assertEquals(SubscriptionPolicy.progress(card.used, card.total), card.progress)
+    }
+
+    @Test fun absentAndOverflowedAllowancesNeverProduceMisleadingProgress() {
+        assertNull(ProfileAllowancePresentation.from(20, 10, 0))
+        assertNull(ProfileAllowancePresentation.from(20, 10, 1))
+        assertNull(ProfileAllowancePresentation.from(20, 10, -1))
+        val empty = requireNotNull(ProfileAllowancePresentation.from(-1, -1, 1000))
+        assertEquals(0L, empty.used)
+        assertEquals(0, empty.progress)
+        assertFalse(empty.underOnePercent)
+        val tiny = requireNotNull(ProfileAllowancePresentation.from(1, 0, 1000))
+        assertTrue(tiny.underOnePercent)
+        val full = requireNotNull(ProfileAllowancePresentation.from(Long.MAX_VALUE, 1, 1000))
+        assertEquals(Long.MAX_VALUE, full.used)
+        assertEquals(1000, full.progress)
+        assertEquals(100, full.percent)
+        assertEquals(ProfileAllowancePresentation.Tone.Critical, full.tone)
+    }
+
+    @Test fun warningColorsUseTheHomepageThresholds() {
+        fun tone(used: Long) = requireNotNull(ProfileAllowancePresentation.from(used, 0, 1000)).tone
+        assertEquals(ProfileAllowancePresentation.Tone.Normal, tone(599))
+        assertEquals(ProfileAllowancePresentation.Tone.Warning, tone(600))
+        assertEquals(ProfileAllowancePresentation.Tone.Warning, tone(849))
+        assertEquals(ProfileAllowancePresentation.Tone.Critical, tone(850))
+    }
+
+    private fun elements(layout: String): List<Element> {
+        val xml = repo.resolve("design/src/main/res/layout/$layout")
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(xml)
+        val nodes = doc.getElementsByTagName("*")
+        return (0 until nodes.length).map { nodes.item(it) as Element }
+    }
+
+    @Test fun subscriptionCardUsesFullWidthVisibleTrackAndResponsiveDateLine() {
+        val nodes = elements("adapter_profile.xml")
+        fun byId(name: String) = nodes.single { it.getAttributeNS(android, "id") == "@+id/$name" }
+        val bar = byId("profile_allowance_progress")
+        assertEquals("match_parent", bar.getAttributeNS(android, "layout_width"))
+        assertEquals("?attr/colorStatusSuccess", bar.getAttributeNS(app, "indicatorColor"))
+        assertEquals("?attr/colorControlDisabled", bar.getAttributeNS(app, "trackColor"))
+        assertEquals("6dp", bar.getAttributeNS(app, "trackThickness"))
+        val allowance = byId("profile_allowance")
+        val menu = byId("menu_view")
+        assertEquals("match_parent", allowance.getAttributeNS(android, "layout_width"))
+        assertEquals("48dp", menu.getAttributeNS(android, "layout_width"))
+        assertEquals("48dp", menu.getAttributeNS(android, "layout_height"))
+        // The menu sits in the heading, no longer reserving a full-height column.
+        assertSame(allowance.parentNode, menu.parentNode.parentNode)
+        val info = byId("profile_allowance_info")
+        val percent = byId("profile_allowance_percent")
+        assertEquals("1", info.getAttributeNS(android, "layout_weight"))
+        assertSame(info.parentNode, percent.parentNode)
+        assertEquals("end", percent.getAttributeNS(android, "gravity"))
+        val dates = byId("elapsed_view")
+        assertTrue(dates.getAttributeNS(android, "text").contains("profileCardDates(profile.expire, profile.updatedAt, currentTime.value, context)"))
+        assertFalse(dates.hasAttributeNS(android, "maxLines"))
+        val adapter = repo.resolve("design/src/main/java/com/github/kr328/clash/design/adapter/ProfileAdapter.kt").readText()
+        assertTrue(adapter.contains("bindAllowance(binding, current)"))
+        assertTrue(adapter.contains("if (allowance == null) View.GONE else View.VISIBLE"))
+        assertTrue(adapter.contains("profileAllowanceProgress.progress = 0"))
+    }
+
+    @Test fun duplicateLabelDescribesAnActualLocalCloneAndDeleteIsSeparate() {
+        val items = elements("dialog_profiles_menu.xml")
+        val copy = items.single { it.getAttributeNS(android, "text") == "@string/profile_ui_duplicate_as_local" }
+        val remove = items.single { it.getAttributeNS(android, "text") == "@string/delete" }
+        assertTrue(copy.getAttributeNS(android, "onClick").contains("requestDuplicate"))
+        assertTrue(copy.getAttributeNS(android, "visibility").contains("profile.imported"))
+        val divider = items.single { it.tagName == "View" }
+        assertEquals("1dp", divider.getAttributeNS(android, "layout_height"))
+        assertTrue(items.indexOf(copy) < items.indexOf(divider))
+        assertTrue(items.indexOf(divider) < items.indexOf(remove))
+        assertEquals("?attr/colorStatusError", remove.getAttributeNS(android, "textColor"))
+        assertTrue(remove.getAttributeNS(android, "onClick").contains("requestDelete"))
+        val manager = repo.resolve("service/src/main/java/com/github/kr328/clash/service/ProfileManager.kt").readText()
+            .substringAfter("override suspend fun clone(uuid: UUID)")
+            .substringBefore("override suspend fun patch(")
+        assertTrue(manager.contains("type = Profile.Type.File"))
+        assertTrue(manager.contains("cloneImportedFiles(uuid, newUUID)"))
+        val zh = repo.resolve("design/src/main/res/values-zh/profile_card_details.xml").readText()
+        assertTrue(zh.contains("复制为本地配置"))
+    }
+}

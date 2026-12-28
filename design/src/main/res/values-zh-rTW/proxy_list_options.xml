@@ -1,0 +1,10 @@
+<resources>
+    <string name="proxy_more_columns_value">%1$d 欄</string>
+    <string name="proxy_more_delay">延遲說明</string>
+    <string name="proxy_more_check">檢測線路</string>
+    <string name="proxy_more_manual_only">僅顯示手動選擇群組</string>
+    <string name="proxy_more_open">已展開</string>
+    <string name="proxy_more_closed">已收合</string>
+    <string name="proxy_more_locate_selection">定位目前選擇</string>
+    <string name="proxy_more_columns_adapted">目前顯示 %1$d 欄（自動調整）</string>
+</resources>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="local_purpose_entry">分流設定</string>
-    <string name="local_purpose_title">依服務分流</string>
+    <string name="local_purpose_title">分流</string>
     <string name="local_purpose_explanation">為服務選擇節點。僅在規則模式生效，訂閱既有規則優先。</string>
     <string name="local_purpose_follow">跟隨訂閱</string>
     <string name="local_purpose_configured">%1$s</string>
@@ -15,7 +15,7 @@
     <string name="local_purpose_status_applied">本地補充規則已載入，訂閱原規則仍優先。</string>
     <string name="local_purpose_status_inactive">非規則模式下不生效。</string>
     <string name="local_purpose_status_invalid">設定或群組已變更，請重選或恢復跟隨訂閱。</string>
-    <string name="local_purpose_status_follow">未設定本地用途補充規則。</string>
+    <string name="local_purpose_status_follow">未自訂分流。</string>
     <string name="local_purpose_status_conflict">設定已變更，請重新整理後再修改。</string>
     <string name="local_purpose_status_failed">未能驗證結果，請重新整理後再修改。</string>
     <string name="local_purpose_section_domestic">國內服務</string>

@@ -9,6 +9,8 @@ import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.design.model.RouteDisplayLatency
 import com.github.kr328.clash.design.model.RouteNodePresentation
+import com.github.kr328.clash.design.model.RouteCardPresentation
+import com.github.kr328.clash.design.model.RouteCardPresentation.BadgeKind
 import kotlin.math.roundToInt
 
 class ProxyViewState(
@@ -20,6 +22,7 @@ class ProxyViewState(
 ) {
     var title: String = ""
     var subtitle: String = ""
+    var subtitleDescription: String = ""
     var delayText: String = ""
     var delayTextColor: Int = 0
     var delayBadgeBg: Int = 0
@@ -35,8 +38,12 @@ class ProxyViewState(
         get() = proxy.name == parent.now
 
     val subscriptionHint = RouteNodePresentation.isSubscriptionHint(proxy.name, proxy.isGroup)
-    private val presentationSubtitle = if (subscriptionHint)
+    private val sourceSubtitle = if (subscriptionHint)
         config.context.getString(R.string.route_subscription_hint) + " · " + proxy.subtitle else proxy.subtitle
+    private val presentationSubtitle = if (subscriptionHint) sourceSubtitle
+        else RouteCardPresentation.protocolSubtitle(proxy.type, proxy.subtitle)
+    val automaticGroup = proxy.isGroup && proxy.type.lowercase(java.util.Locale.ROOT) in
+        setOf("urltest", "fallback", "loadbalance", "load-balance")
     private val groupLabel = if (proxy.isGroup) when (proxy.type.lowercase(java.util.Locale.ROOT)) {
         "urltest" -> config.context.getString(R.string.route_group_auto)
         "fallback" -> config.context.getString(R.string.route_group_fallback)
@@ -45,6 +52,7 @@ class ProxyViewState(
         else -> proxy.type
     } else ""
     private var delayInitialized = false
+    private var groupSubtitleInitialized = false
     val latency = RouteLatencyLabel.from(proxy.isGroup, proxy.nodeDelay, proxy.nodeDelayKind, proxy.nodeTestState, proxy.type)
     val displayLatency = RouteDisplayLatency.from(latency, proxy.nodeDelay, proxy.nodeFreshForMs, proxy.delay, proxy.routeFreshForMs, proxy.routeTestFailed)
     private var selected: Boolean = false
@@ -77,15 +85,21 @@ class ProxyViewState(
         if (proxy.isGroup) {
             title = proxy.name
 
-            if (link == null) {
-                subtitle = groupLabel
-            } else if (linkNow != link.now) {
-                linkNow = link.now
-                subtitle = if (link.now.isBlank()) groupLabel else "$groupLabel · ${link.now}"
+            val choice = link?.now.orEmpty()
+            if (!groupSubtitleInitialized || linkNow != choice) {
+                groupSubtitleInitialized = true
+                linkNow = choice
+                subtitle = if (choice.isBlank()) groupLabel
+                    else config.context.getString(R.string.route_card_group_choice, choice)
+                // The lightweight core readback confirms the immediate member.
+                // For nested groups, do not invent a terminal leaf.
+                subtitleDescription = if (choice.isBlank()) groupLabel
+                    else config.context.getString(R.string.route_card_group_choice_description, groupLabel, choice)
             }
         } else {
             title = proxy.title.ifBlank { proxy.name }
             subtitle = presentationSubtitle
+            subtitleDescription = sourceSubtitle.ifBlank { proxy.type }
         }
 
         if (parentNow != parent.now) {
@@ -97,19 +111,16 @@ class ProxyViewState(
         val hasDelay = displayLatency.directMs != null || displayLatency.proxyMs != null
         if (!delayInitialized) {
             delayInitialized = true
-            delayText = displayLatency.proxyMs?.let { config.context.getString(R.string.route_proxy_latency_badge, it) }
-                ?: if (displayLatency.proxyFailed) {
-                    val failed = config.context.getString(R.string.route_proxy_failed_short)
-                    displayLatency.directMs?.let { "${it}ms · $failed" } ?: failed
-                }
-                else when (displayLatency.direct) {
-                RouteLatencyLabel.Hidden -> ""
-                RouteLatencyLabel.Numeric -> "${proxy.nodeDelay}ms"
-                RouteLatencyLabel.Pending -> config.context.getString(R.string.route_rtt_pending)
-                RouteLatencyLabel.Failed -> config.context.getString(R.string.route_rtt_failed_short)
-                RouteLatencyLabel.Unsupported -> config.context.getString(R.string.route_rtt_unsupported_short)
-                RouteLatencyLabel.Unavailable -> config.context.getString(R.string.route_rtt_unavailable_short)
-                RouteLatencyLabel.Unknown -> "—"
+            val badge = RouteCardPresentation.badge(displayLatency)
+            delayText = when (badge.kind) {
+                BadgeKind.Hidden -> ""
+                BadgeKind.Empty -> "—"
+                BadgeKind.DirectMs -> config.context.getString(R.string.route_card_direct_ms, checkNotNull(badge.ms))
+                BadgeKind.ProxyMs -> config.context.getString(R.string.route_card_proxy_ms, checkNotNull(badge.ms))
+                BadgeKind.DirectFailed -> config.context.getString(R.string.route_rtt_failed_short)
+                BadgeKind.WebsiteFailed -> config.context.getString(R.string.route_card_website_failed)
+                BadgeKind.DirectMsWithWebsiteFailure -> config.context.getString(
+                    R.string.route_card_direct_and_website_failed, checkNotNull(badge.ms))
             }
         }
 

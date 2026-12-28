@@ -1,13 +1,17 @@
 package com.github.kr328.clash.design.adapter
 
 import android.content.Context
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
+import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.databinding.AdapterProfileBinding
+import com.github.kr328.clash.design.model.HomeAllowanceFormat
+import com.github.kr328.clash.design.model.ProfileAllowancePresentation
 import com.github.kr328.clash.design.model.ProfilePageState
-import com.github.kr328.clash.design.model.ProxyPageState
 import com.github.kr328.clash.design.ui.ObservableCurrentTime
 import com.github.kr328.clash.design.util.layoutInflater
+import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.service.model.Profile
 
 class ProfileAdapter(
@@ -42,12 +46,49 @@ class ProfileAdapter(
             return
 
         binding.profile = current
+        bindAllowance(binding, current)
         binding.setClicked {
             onClicked(current)
         }
         binding.setMenu {
             onMenuClicked(current)
         }
+    }
+
+    private fun bindAllowance(binding: AdapterProfileBinding, profile: Profile) {
+        val allowance = ProfileAllowancePresentation.from(profile.upload, profile.download, profile.total)
+        binding.profileAllowance.visibility = if (allowance == null) View.GONE else View.VISIBLE
+        if (allowance == null) {
+            // RecyclerView can rebind a previously metered row to an unmetered profile.
+            binding.profileAllowanceProgress.progress = 0
+            binding.profileAllowanceInfo.text = ""
+            binding.profileAllowanceInfo.contentDescription = null
+            binding.profileAllowancePercent.text = ""
+            binding.profileAllowancePercent.contentDescription = null
+            return
+        }
+
+        val used = HomeAllowanceFormat.bytes(allowance.used)
+        val total = HomeAllowanceFormat.bytes(allowance.total)
+        binding.profileAllowanceInfo.text = context.getString(R.string.home_usage_compact, used, total)
+        binding.profileAllowanceInfo.contentDescription = context.getString(R.string.home_usage_description, used, total)
+        binding.profileAllowancePercent.text = if (allowance.underOnePercent) {
+            context.getString(R.string.home_percent_under_one)
+        } else {
+            context.getString(R.string.home_percent_compact, allowance.percent)
+        }
+        binding.profileAllowancePercent.contentDescription = if (allowance.underOnePercent) {
+            context.getString(R.string.home_used_under_one)
+        } else {
+            context.getString(R.string.home_used_percent, allowance.percent)
+        }
+        binding.profileAllowanceProgress.progress = allowance.progress
+        val indicatorAttr = when (allowance.tone) {
+            ProfileAllowancePresentation.Tone.Normal -> R.attr.colorStatusSuccess
+            ProfileAllowancePresentation.Tone.Warning -> R.attr.colorStatusWarning
+            ProfileAllowancePresentation.Tone.Critical -> R.attr.colorStatusError
+        }
+        binding.profileAllowanceProgress.setIndicatorColor(context.resolveThemedColor(indicatorAttr))
     }
 
     override fun getItemCount(): Int {

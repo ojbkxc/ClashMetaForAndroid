@@ -121,7 +121,8 @@
                             android:layout_marginHorizontal="12dp"
                             android:background="@drawable/bg_proxy_soft_pill"
                             android:orientation="horizontal"
-                            android:padding="3dp">
+                            android:paddingHorizontal="3dp"
+                            android:paddingVertical="1dp">
                             <Button
                                 android:id="@+id/route_mode_rule"
                                 style="?attr/borderlessButtonStyle"

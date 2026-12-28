@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_card_website_failed">測試失敗</string>
+    <string name="route_card_group_choice_description">%1$s，目前選擇：%2$s</string>
+    <string name="route_latency_help_body">普通 ms 為本機至節點入口的往返延遲；↗ms 為透過節點存取測試網站的耗時，並非直連延遲。直測數值旁的 ! 表示網站測試亦失敗。— 表示暫無最新測量結果。點擊閃電優先直測，缺失時透過代理補測（可能涉及共享提供者的其他群組）。測試失敗不代表節點離線。</string>
+</resources>

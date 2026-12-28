@@ -256,7 +256,7 @@
                             android:id="@+id/status_traffic_row"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
+                            android:layout_marginTop="6dp"
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
                             android:visibility="@{clashRunning &amp;&amp; hasTrafficReading ? View.VISIBLE : View.GONE}">
@@ -266,19 +266,19 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:gravity="center"
+                                android:gravity="end"
                                 android:textColor="?attr/colorTextSecondary"
-                                android:textSize="13sp" />
+                                android:textSize="12sp" />
 
                             <TextView
                                 android:id="@+id/traffic_download"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="8dp"
+                                android:layout_marginStart="20dp"
                                 android:layout_weight="1"
-                                android:gravity="center"
+                                android:gravity="start"
                                 android:textColor="?attr/colorTextSecondary"
-                                android:textSize="13sp" />
+                                android:textSize="12sp" />
                         </LinearLayout>
                     </LinearLayout>
 
