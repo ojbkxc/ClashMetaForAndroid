@@ -67,7 +67,7 @@ func TestIndividualNodeDeadlineDoesNotPublishLateSuccess(t *testing.T) {
 	p := sampleProxy("127.0.0.1:443", C.Vless)
 	b := &nodeBatch{
 		eligible: map[C.Proxy]nodeTarget{p: {kind: "tcp"}},
-		samples: map[C.Proxy]nodeReading{},
+		samples:  map[C.Proxy]nodeReading{},
 	}
 	// No real socket: return a positive value only after the per-node
 	// deadline. The overall 12-second batch must still be active.
@@ -80,5 +80,50 @@ func TestIndividualNodeDeadlineDoesNotPublishLateSuccess(t *testing.T) {
 	ms, kind, state, ttl := b.state(p, time.Now(), b.scope(nil))
 	if ms != unknownDisplayDelay || kind != "" || state != "failed" || ttl <= 0 {
 		t.Fatalf("late success leaked to direct RTT display: %d/%s/%s/%d", ms, kind, state, ttl)
+	}
+}
+
+// A mixed subscription can have four AnyTLS and three TCP VLESS endpoints
+// eligible for direct measurement. Hold the first wave until six are in flight.
+func TestMixedDirectSixWorkers(t *testing.T) {
+	b := &nodeBatch{samples: map[C.Proxy]nodeReading{}, eligible: map[C.Proxy]nodeTarget{}}
+	var members []C.Proxy
+	for i := 0; i < 7; i++ {
+		kind := C.AnyTLS
+		if i >= 4 {
+			kind = C.Vless
+		}
+		p := sampleProxy(fmt.Sprintf("127.0.0.1:%d", 443+i), kind)
+		b.eligible[p] = nodeTarget{kind: "tcp"}
+		members = append(members, p)
+	}
+	started := make(chan struct{}, 7)
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- b.measureMembers(members, b.scope(nil), "", func(ctx context.Context, _ C.Proxy, _ nodeTarget) int {
+			started <- struct{}{}
+			select {
+			case <-release:
+				return 20
+			case <-ctx.Done():
+				return 0
+			}
+		})
+	}()
+	timeout := time.NewTimer(2 * time.Second)
+	defer timeout.Stop()
+	for i := 0; i < 6; i++ {
+		select {
+		case <-started:
+		case <-timeout.C:
+			close(release)
+			err := <-done
+			t.Fatalf("only %d probes started before release: %v", i, err)
+		}
+	}
+	close(release)
+	if err := <-done; err != nil || len(b.samples) != 7 || nodeWorkers != 6 {
+		t.Fatalf("workers=%d samples=%d err=%v", nodeWorkers, len(b.samples), err)
 	}
 }

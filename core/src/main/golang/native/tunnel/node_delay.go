@@ -25,7 +25,7 @@ import (
 
 // These results never enter Mihomo's health history or change proxy selection.
 const (
-	nodeWorkers        = 4
+	nodeWorkers        = 6
 	nodeBatchLimit     = 32
 	nodeBatchTimeout   = 12 * time.Second
 	nodeConnectTimeout = 3 * time.Second
