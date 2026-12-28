@@ -92,7 +92,13 @@ class RuntimeTerminationTest {
                 launch { throw failure }
             }
         }
-        assertSame(failure, withTimeout(5000) { result.await() })
+        // With JVM assertions/debug enabled, coroutines may recover a
+        // stacktrace by copying the exception and keeping its original cause.
+        // Verify the original error identity, type and message in either form.
+        val reported = withTimeout(5000) { result.await() }
+        assertTrue(reported === failure || reported?.cause === failure)
+        assertEquals(failure.javaClass, reported?.javaClass)
+        assertEquals(failure.message, reported?.message)
         runtime.join()
         assertTrue(parent.isActive)
         parent.cancel()
