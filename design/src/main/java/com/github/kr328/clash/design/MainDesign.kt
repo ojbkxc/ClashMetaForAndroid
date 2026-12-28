@@ -11,6 +11,8 @@ import android.view.View
 import androidx.core.view.ViewCompat
 import com.google.android.material.button.MaterialButton
 import com.github.kr328.clash.design.model.HomeModeControl
+import com.github.kr328.clash.design.model.HomeProxyCardTitle
+import android.text.TextUtils
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.core.util.trafficDownload
 import com.github.kr328.clash.core.util.trafficUpload
@@ -113,6 +115,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private var targetRunning: Boolean? = null
     private var lastTraffic: Long? = null
     private var homeNode: String? = null
+    private var homeNodeDelay: Int? = null
+    private var homeRoutePrefix: String? = null
     private var nodeDeadline = 0L
     private var effectiveMode: TunnelState.Mode? = null
     private var modePending = false
@@ -168,6 +172,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         hasActiveProfile: Boolean,
         connectionSettled: Boolean,
         resetRoute: Boolean = false,
+        routePrefix: String? = null,
     ) {
         withContext(Dispatchers.Main) {
             loaded = true
@@ -182,6 +187,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 toggleRequested = false
                 targetRunning = null
             }
+            val prefixChanged = homeRoutePrefix != routePrefix
+            homeRoutePrefix = routePrefix
             binding.clashRunning = running
             binding.homeLoaded = true
             if (resetRoute || !running) {
@@ -196,6 +203,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 binding.trafficUpload.setDescriptionIfChanged(null)
                 binding.trafficDownload.setDescriptionIfChanged(null)
             }
+            if (prefixChanged && !resetRoute && running) renderHomeNode()
             if (wasRunning != running || resetRoute) updateModeButtons()
             renderHero()
         }
@@ -372,7 +380,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         withContext(Dispatchers.Main) {
             if (nodeDeadline != 0L && android.os.SystemClock.elapsedRealtime() >= nodeDeadline) {
                 nodeDeadline = 0L
-                binding.homeNodeTitle.setTextIfChanged(homeNode ?: context.getString(R.string.home_choose_node))
+                homeNodeDelay = null
+                renderHomeNode()
             }
             if (value == null) {
                 lastTraffic = null
@@ -461,7 +470,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             homeNode = name
             val fresh = ms != null && android.os.SystemClock.elapsedRealtime() < deadline
             nodeDeadline = if (fresh) deadline else 0L
-            binding.homeNodeTitle.setTextIfChanged(if (fresh) "$name · $ms ms" else name)
+            homeNodeDelay = ms.takeIf { fresh }
+            renderHomeNode()
         }
         if (rerender) {
             updateModeButtons()
@@ -485,8 +495,28 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     private fun resetHomeNode() {
         homeNode = null
+        homeNodeDelay = null
         nodeDeadline = 0L
-        binding.homeNodeTitle.setTextIfChanged(context.getString(R.string.home_choose_node))
+        renderHomeNode()
+    }
+
+    private fun renderHomeNode() {
+        val name = homeNode
+        val view = binding.homeNodeTitle
+        if (name == null) {
+            view.setTextIfChanged(context.getString(R.string.home_choose_node))
+            view.setDescriptionIfChanged(null)
+            return
+        }
+        val node = homeNodeDelay?.let { "$name · $it ms" } ?: name
+        val width = (view.width - view.compoundPaddingLeft - view.compoundPaddingRight).toFloat()
+        val title = HomeProxyCardTitle.fit(homeRoutePrefix, node, width,
+            measure = { view.paint.measureText(it) },
+            truncate = { value, available ->
+                TextUtils.ellipsize(value, view.paint, available, TextUtils.TruncateAt.END).toString()
+            })
+        view.setTextIfChanged(title)
+        view.setDescriptionIfChanged(HomeProxyCardTitle.full(homeRoutePrefix, node))
     }
 
     suspend fun setProfileCard(
@@ -599,6 +629,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         binding.statusTitle.setOnClickListener { onStatusModeClicked() }
         binding.homeHeader.limitReadableWidth()
         binding.homeReadableBody.limitReadableWidth()
+        binding.homeNodeTitle.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) renderHomeNode()
+        }
         renderHero()
     }
 }

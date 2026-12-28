@@ -26,6 +26,7 @@ import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.model.HomeAllowanceFormat
+import com.github.kr328.clash.design.model.HomeProxyCardTitle
 import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.design.model.RouteNodePresentation
 import com.github.kr328.clash.design.model.LocalPurposeRecovery
@@ -655,6 +656,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             hasActiveProfile = active?.imported == true,
             connectionSettled = settled,
             resetRoute = routeReset,
+            routePrefix = HomeProxyCardTitle.prefix(planName, active?.name.takeUnless { repeatsEmail }),
         )
 
         val profileSubtitle = distinctConfigName?.let { getString(DesignR.string.home_profile_config_label, it) }
