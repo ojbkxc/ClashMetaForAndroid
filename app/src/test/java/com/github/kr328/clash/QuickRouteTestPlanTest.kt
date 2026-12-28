@@ -51,6 +51,18 @@ class QuickRouteTestPlanTest {
         assertFalse(plan(row("unsupported", type = "Direct"), row("unsupported", isGroup = true)).fallback)
     }
 
+    @Test fun overlapRequiresARealUncoveredWebsiteOnlyNodeAndDirectWork() {
+        val tcp = row("pending", testId = "tcp", type = "Vless")
+        val hy2 = row("unsupported")
+        assertTrue(plan(tcp, hy2).overlap)
+        assertFalse(plan(tcp, hy2, available = false).overlap)
+        assertFalse(plan(hy2).overlap)
+        assertFalse(plan(tcp, hy2.copy(delay = 155, routeFreshForMs = 2000)).overlap)
+        assertFalse(plan(tcp, hy2.copy(name = "剩余流量：1 GB")).overlap)
+        assertFalse(plan(tcp, row("failed", testId = "retry", type = "AnyTLS")).overlap)
+        assertTrue(plan(tcp, hy2.copy(routeTestFailed = true, routeFreshForMs = 1000)).overlap)
+    }
+
     @Test fun onlyRecentThrottleCanContinueAfterDirectError() {
         assertTrue(QuickRouteTestPlan.canContinueAfterDirectError("node_test_recent"))
         for (message in listOf(null, "", "node_changed", "node_batch_busy", "remote_error"))

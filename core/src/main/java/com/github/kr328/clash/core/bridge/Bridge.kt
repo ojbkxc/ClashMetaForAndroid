@@ -31,7 +31,7 @@ object Bridge {
     external fun nativeQueryProxyGroupSelections(parent: String, namesJson: String): String
     external fun nativeQuerySelectedHomeProxy(group: String): String?
     external fun nativeHealthCheck(completable: CompletableDeferred<Unit>, name: String)
-    external fun nativeRetestNode(completable: CompletableDeferred<Unit>, name: String, id: String)
+    external fun nativeRetestNode(completable: CompletableDeferred<Unit>, name: String, id: String, combined: Boolean)
     external fun nativeHealthCheckAll()
     external fun nativePatchSelector(selector: String, name: String): Boolean
     external fun nativeFetchAndValid(

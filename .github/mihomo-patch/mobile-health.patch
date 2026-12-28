@@ -18,26 +18,37 @@ diff --git a/adapter/provider/healthcheck.go b/adapter/provider/healthcheck.go
 index 822a00d..c014865 100644
 --- a/adapter/provider/healthcheck.go
 +++ b/adapter/provider/healthcheck.go
-@@ -28,4 +28,5 @@ type extraOption struct {
+@@ -28,4 +28,6 @@ type extraOption struct {
  
  type HealthCheck struct {
 +	mobileCheck    func(context.Context)
++	mobileSlots    func() chan struct{}
  	ctx            context.Context
  	ctxCancel      context.CancelFunc
-@@ -121,5 +122,23 @@ func (hc *HealthCheck) touch() {
+@@ -121,5 +123,33 @@ func (hc *HealthCheck) touch() {
  }
  
 +// BindMobileCheck is called before Initial, only for immutable static groups.
 +// Retain the provider's own ticker, lazy activity tracking and lifetime. Never
 +// delegate a custom URL, status, timeout or additional provider task.
-+func (cp *CompatibleProvider) BindMobileCheck(run func(context.Context)) bool {
++func (cp *CompatibleProvider) BindMobileCheck(run func(context.Context), slots func() chan struct{}) bool {
 +	hc := cp.healthCheck
 +	if hc == nil || hc.url != C.DefaultTestURL || hc.expectedStatus.String() != "204" ||
-+		hc.timeout != 5*time.Second || len(hc.extra) != 0 || hc.mobileCheck != nil || run == nil {
++		hc.timeout != 5*time.Second || len(hc.extra) != 0 || hc.mobileCheck != nil || run == nil || slots == nil {
 +		return false
 +	}
 +	hc.mobileCheck = run
++	hc.mobileSlots = slots
 +	return true
++}
++
++// A combined test must only overlap a bounded, shared mobile check.
++func (cp *CompatibleProvider) MobileProbeSlots() (chan struct{}, bool) {
++	hc := cp.healthCheck
++	if hc == nil || hc.mobileSlots == nil || len(hc.extra) != 0 {
++		return nil, false
++	}
++	return hc.mobileSlots(), true
 +}
 +
  func (hc *HealthCheck) check() {

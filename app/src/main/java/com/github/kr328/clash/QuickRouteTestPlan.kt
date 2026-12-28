@@ -6,11 +6,16 @@ import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.design.model.RouteNodePresentation
 
 /** Current engine rows, not old UI coverage, decide each explicit phase. */
-internal data class QuickRouteTestPlan(val direct: Boolean, val fallback: Boolean) {
+internal data class QuickRouteTestPlan(
+    val direct: Boolean,
+    val fallback: Boolean,
+    val overlap: Boolean = false,
+) {
     companion object {
         fun from(group: ProxyGroup): QuickRouteTestPlan {
             var direct = false
             var fallback = false
+            var websiteOnly = false
             for (node in RouteNodePresentation.measurementRows(group.proxies)) {
                 val label = RouteLatencyLabel.from(node.isGroup, node.nodeDelay, node.nodeDelayKind,
                     node.nodeTestState, node.type)
@@ -20,9 +25,14 @@ internal data class QuickRouteTestPlan(val direct: Boolean, val fallback: Boolea
                     }) direct = true
                 val display = RouteDisplayLatency.from(label, node.nodeDelay, node.nodeFreshForMs,
                     node.delay, node.routeFreshForMs, node.routeTestFailed)
-                if (group.routeHealthAvailable && display.needsFallback) fallback = true
+                if (group.routeHealthAvailable && display.needsFallback) {
+                    fallback = true
+                    // A fresh direct result cannot fill an unsupported row.
+                    // For a failed TCP probe, wait for its retest first.
+                    if (label == RouteLatencyLabel.Unsupported) websiteOnly = true
+                }
             }
-            return QuickRouteTestPlan(direct, fallback)
+            return QuickRouteTestPlan(direct, fallback, direct && websiteOnly)
         }
 
         // Only a throttled recent phase may still supplement missing results.

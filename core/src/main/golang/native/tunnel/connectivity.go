@@ -85,7 +85,11 @@ func runHealthTargets(targets []healthTarget, current func() bool) {
 	wg.Wait()
 }
 
-func HealthCheck(name string) (resultErr error) {
+func HealthCheck(name string) error {
+	return healthCheckFor(name, nil, 0)
+}
+
+func healthCheckFor(name string, expected C.Proxy, expectedGen uint64) (resultErr error) {
 	started := time.Now()
 	providers := 0
 	defer func() {
@@ -96,7 +100,7 @@ func HealthCheck(name string) (resultErr error) {
 	gen := nodes.beginRouteHealth()
 	defer func() { nodes.finishRouteHealth(gen, time.Now()) }()
 	p := tunnel.Proxies()[name]
-	if p == nil {
+	if p == nil || (expected != nil && (p != expected || gen != expectedGen)) {
 		return errNodeUnavailable
 	}
 	g, ok := p.Adapter().(outboundgroup.ProxyGroup)

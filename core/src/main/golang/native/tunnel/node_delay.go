@@ -25,7 +25,7 @@ import (
 
 // These results never enter Mihomo's health history or change proxy selection.
 const (
-	nodeWorkers        = 6
+	nodeWorkers        = common.ProbeWorkers
 	nodeBatchLimit     = 32
 	nodeBatchTimeout   = 12 * time.Second
 	nodeConnectTimeout = 3 * time.Second
@@ -537,7 +537,11 @@ var errNodeUnavailable = errors.New("node_changed")
 var errNodeBusy = errors.New("node_batch_busy")
 var errNodeRecent = errors.New("node_test_recent")
 
-func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(context.Context, C.Proxy, nodeTarget) int) (resultErr error) {
+func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(context.Context, C.Proxy, nodeTarget) int) error {
+	return b.runDirect(candidates, sc, probe, nil)
+}
+
+func (b *nodeBatch) runDirect(candidates []C.Proxy, sc nodeScope, probe func(context.Context, C.Proxy, nodeTarget) int, combined *combinedCheck) (resultErr error) {
 	started := time.Now()
 	diagnostic := &probeDiagnosticBatch{}
 	eligibleCount, plannedCount := 0, 0
@@ -608,6 +612,11 @@ func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(con
 				if !targets[p].current() {
 					continue
 				}
+				// Only combined gestures compete with mobile website workers.
+				// Keep standalone direct tests independent of background checks.
+				if combined != nil && !combined.slots.Acquire(ctx) {
+					return
+				}
 				single, stop := context.WithTimeout(ctx, nodeConnectTimeout)
 				reason := probeUnknown
 				ms := probe(context.WithValue(single, probeDiagnosticContextKey{}, &reason), p, targets[p])
@@ -626,6 +635,9 @@ func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(con
 					reason = probeOK
 				}
 				stop()
+				if combined != nil {
+					combined.slots.Release()
+				}
 				ready := nodeProtectionReady()
 				b.mu.Lock()
 				valid := ready && gen == b.generation && ctx.Err() == nil && targets[p].current()
@@ -646,6 +658,11 @@ send:
 		}
 	}
 	close(queue)
+	// All direct candidates have a worker. Overlap their slow tail only
+	// after admission, including a fully throttled but still eligible batch.
+	if combined != nil && eligibleCount > 0 && ctx.Err() == nil && b.nodeScopeCurrent(sc) && nodeProtectionReady() {
+		combined.start()
+	}
 	wg.Wait()
 	// Report a completed test only when this batch produced a current receipt.
 	// An empty group, a network switch, or a provider replacement during the

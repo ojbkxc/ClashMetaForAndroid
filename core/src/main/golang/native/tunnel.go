@@ -97,9 +97,14 @@ func healthCheck(completable unsafe.Pointer, name C.c_string) {
 }
 
 //export retestNode
-func retestNode(completable unsafe.Pointer, name, id C.c_string) {
+func retestNode(completable unsafe.Pointer, name, id C.c_string, combined C.int) {
 	go func(group, id string) {
-		err := tunnel.MeasureNodeDelays(group, id)
+		var err error
+		if combined != 0 && id == "" {
+			err = tunnel.MeasureQuickTest(group)
+		} else {
+			err = tunnel.MeasureNodeDelays(group, id)
+		}
 		C.complete(completable, marshalString(err))
 		C.release_object(completable)
 	}(C.GoString(name), C.GoString(id))

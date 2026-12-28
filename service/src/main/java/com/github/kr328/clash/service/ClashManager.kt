@@ -3,6 +3,7 @@ package com.github.kr328.clash.service
 import android.content.Context
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.core.bridge.ClashException
 import com.github.kr328.clash.core.model.*
 import com.github.kr328.clash.service.data.Selection
 import com.github.kr328.clash.service.model.HomeRouteReadback
@@ -126,6 +127,15 @@ class ClashManager(private val context: Context) : IClashManager,
     }
 
     override suspend fun retestNode(group: String, id: String) = Clash.retestNode(group, id).await()
+
+    override suspend fun tryQuickTest(group: String): Boolean = try {
+        Clash.retestNode(group, "", combined = true).await()
+        true
+    } catch (error: ClashException) {
+        // Only a capability miss before dispatch is safe to retry serially.
+        if (error.message != "node_separate_checks") throw error
+        false
+    }
 
     override suspend fun updateProvider(type: Provider.Type, name: String) {
         return Clash.updateProvider(type, name).await()

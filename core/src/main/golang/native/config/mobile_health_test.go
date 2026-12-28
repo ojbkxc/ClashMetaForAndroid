@@ -13,6 +13,7 @@ import (
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	"github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
@@ -41,7 +42,7 @@ func offlineMobileGroups(t *testing.T, dial func(context.Context, C.AdapterType)
 	}
 	t.Cleanup(func() { discardUnappliedConfig(cfg) })
 	names := []string{"剩余流量：1 GB", "距离下次重置剩余：1 天", "套餐到期：2030-01-01"}
-	for i := 0; i < 18; i++ {
+	for i := 0; i < 19; i++ {
 		names = append(names, fmt.Sprintf("node-%d", i))
 	}
 	for i, name := range names {
@@ -105,11 +106,15 @@ func TestMobileHealthMixedSubscription(t *testing.T) {
 		case <-ctx.Done():
 		}
 	}, nil)
-	if h == nil || len(h.order) != 18 {
+	if h == nil || len(h.order) != 19 {
 		t.Fatal("missing full-profile check")
 	}
 	var wg sync.WaitGroup
 	for _, name := range []string{"manual", "auto", "backup"} {
+		slots, shared := cfg.Providers[name].(*provider.CompatibleProvider).MobileProbeSlots()
+		if !shared || slots == nil || slots != h.slots() {
+			t.Fatalf("%s did not share the current path's budget", name)
+		}
 		wg.Add(1)
 		go func(pd P.ProxyProvider) { defer wg.Done(); pd.HealthCheck() }(cfg.Providers[name])
 	}
@@ -126,7 +131,7 @@ func TestMobileHealthMixedSubscription(t *testing.T) {
 	}
 	close(release)
 	wg.Wait()
-	if peak.Load() != 6 || len(started)+6 != 18 || first[C.AnyTLS] != 2 || first[C.Hysteria2] != 2 || first[C.Vless] != 2 {
+	if peak.Load() != 6 || len(started)+6 != 19 || first[C.AnyTLS] != 2 || first[C.Hysteria2] != 2 || first[C.Vless] != 2 {
 		t.Fatalf("peak=%d total=%d first=%v", peak.Load(), len(started)+6, first)
 	}
 	for _, node := range h.order {
@@ -136,7 +141,7 @@ func TestMobileHealthMixedSubscription(t *testing.T) {
 		}
 	}
 	manual := cfg.Providers["manual"].Proxies()
-	if len(manual) != 23 || manual[0] != cfg.Proxies["auto"] || manual[1] != cfg.Proxies["backup"] || manual[5] != cfg.Proxies["node-0"] {
+	if len(manual) != 24 || manual[0] != cfg.Proxies["auto"] || manual[1] != cfg.Proxies["backup"] || manual[5] != cfg.Proxies["node-0"] {
 		t.Fatal("changed manual membership or order")
 	}
 }
@@ -175,7 +180,7 @@ func TestMobileHealthHandoffDiscardsOldResults(t *testing.T) {
 	cfg.Providers["backup"].HealthCheck()
 	close(release)
 	<-done
-	if attempts.Load() != 24 {
+	if attempts.Load() != 25 {
 		t.Fatalf("stale queue or new batch suppressed: %d", attempts.Load())
 	}
 	for _, p := range h.order {
@@ -187,7 +192,7 @@ func TestMobileHealthHandoffDiscardsOldResults(t *testing.T) {
 	installMobileProfile(nil)
 	lateReset()
 	cfg.Providers["manual"].HealthCheck()
-	if attempts.Load() != 24 {
+	if attempts.Load() != 25 {
 		t.Fatal("retired profile resumed")
 	}
 }
@@ -218,8 +223,11 @@ func TestMobileHealthKeepsIndependentChecks(t *testing.T) {
 			if kind == "distinct hint" {
 				target = "manual"
 			}
+			if _, shared := cfg.Providers[target].(*provider.CompatibleProvider).MobileProbeSlots(); shared {
+				t.Fatal("independent checks must retain sequential testing")
+			}
 			cfg.Providers[target].HealthCheck()
-			if n.Load() <= 18 {
+			if n.Load() <= 19 {
 				t.Fatal("different check was coalesced")
 			}
 		})

@@ -235,12 +235,13 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeHealthCheck(JNIEnv *env, jo
 
 JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeRetestNode(JNIEnv *env, jobject thiz,
-                                                               jobject completable, jstring name, jstring id) {
+                                                               jobject completable, jstring name, jstring id,
+                                                               jboolean combined) {
     TRACE_METHOD();
     jobject future = new_global(completable);
     scoped_string group = get_string(name);
     scoped_string node = get_string(id);
-    retestNode(future, group, node);
+    retestNode(future, group, node, combined == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL

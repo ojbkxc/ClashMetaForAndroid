@@ -31,6 +31,7 @@ type mobileHealth struct {
 type healthPath struct {
 	ctx    context.Context
 	cancel context.CancelFunc
+	slots  common.ProbeSlots
 	scope  adapter.URLTestScope
 	once   *singledo.Single[struct{}]
 }
@@ -46,7 +47,7 @@ func (h *mobileHealth) resume() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	// Match the pinned provider's one-second duplicate suppression window.
-	h.path = &healthPath{ctx: ctx, cancel: cancel, once: singledo.NewSingle[struct{}](time.Second)}
+	h.path = &healthPath{slots: common.NewProbeSlots(), ctx: ctx, cancel: cancel, once: singledo.NewSingle[struct{}](time.Second)}
 }
 
 func (h *mobileHealth) stop(retire bool) {
@@ -63,6 +64,15 @@ func (h *mobileHealth) stop(retire bool) {
 	}
 }
 
+func (h *mobileHealth) slots() chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.path == nil {
+		return nil
+	}
+	return h.path.slots
+}
+
 func (h *mobileHealth) check(owner context.Context) {
 	h.mu.Lock()
 	path := h.path
@@ -75,15 +85,15 @@ func (h *mobileHealth) check(owner context.Context) {
 		defer cancel()
 		stop := context.AfterFunc(owner, cancel)
 		defer stop()
-		runMobileChecks(ctx, h.order)
+		runMobileChecks(ctx, h.order, path.slots)
 		return struct{}{}, nil
 	})
 }
 
 // Start the timeout only when a worker takes the node. Use normal Mihomo
 // URLTest so handshake, HTTPS status, diagnostics and routing history agree.
-func runMobileChecks(ctx context.Context, order []C.Proxy) {
-	const workers = 6
+func runMobileChecks(ctx context.Context, order []C.Proxy, slots common.ProbeSlots) {
+	const workers = common.ProbeWorkers
 	status := utils.IntRanges[uint16]{utils.NewRange[uint16](204, 204)}
 	queue := make(chan C.Proxy)
 	var wg sync.WaitGroup
@@ -92,12 +102,13 @@ func runMobileChecks(ctx context.Context, order []C.Proxy) {
 		go func() {
 			defer wg.Done()
 			for p := range queue {
-				if ctx.Err() != nil {
+				if !slots.Acquire(ctx) {
 					return
 				}
 				single, stop := context.WithTimeout(ctx, 5*time.Second)
 				_, _ = p.URLTest(single, C.DefaultTestURL, status)
 				stop()
+				slots.Release()
 			}
 		}()
 	}
@@ -219,7 +230,7 @@ func prepareMobileHealth(raw *config.RawConfig, cfg *config.Config) *mobileHealt
 				}
 				list = slices.DeleteFunc(slices.Clone(list), func(m C.Proxy) bool { return automatic[m] || aliases[m] })
 			}
-			if !slices.Equal(list, members) || !pd.BindMobileCheck(h.check) {
+			if !slices.Equal(list, members) || !pd.BindMobileCheck(h.check, h.slots) {
 				continue
 			}
 			if !selector {

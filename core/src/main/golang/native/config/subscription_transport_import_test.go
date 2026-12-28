@@ -21,18 +21,18 @@ import (
 func TestStaticSubscriptionTransportImport(t *testing.T) {
 	const host = "fixture.invalid"
 	key := base64.RawURLEncoding.EncodeToString(append([]byte{9}, make([]byte, 31)...))
-	rows := make([]map[string]any, 0, 21)
-	all := make([]string, 0, 21)
-	real := make([]string, 0, 18)
+	rows := make([]map[string]any, 0, 22)
+	all := make([]string, 0, 22)
+	real := make([]string, 0, 19)
 	types := make(map[string]C.AdapterType)
-	for i := 0; i < 21; i++ {
+	for i := 0; i < 22; i++ {
 		name := fmt.Sprintf("transport-fixture-%d", i)
-		if i >= 18 {
-			name = []string{"剩余流量: 1 GB", "距离下次重置剩余: 2 天", "套餐到期: 2030-01-01"}[i-18]
+		if i >= 19 {
+			name = []string{"剩余流量: 1 GB", "距离下次重置剩余: 2 天", "套餐到期: 2030-01-01"}[i-19]
 		}
 		row := map[string]any{"name": name, "server": host, "port": 443, "udp": true, "skip-cert-verify": false}
 		switch {
-		case i < 4 || i >= 18:
+		case i < 4 || i >= 19:
 			row["type"], row["password"], row["sni"] = "anytls", "fixture", host
 			row["skip-cert-verify"], row["client-fingerprint"] = true, "chrome"
 			row["alpn"] = []string{"h2", "http/1.1"}
@@ -56,7 +56,7 @@ func TestStaticSubscriptionTransportImport(t *testing.T) {
 		}
 		rows = append(rows, row)
 		all = append(all, name)
-		if i < 18 {
+		if i < 19 {
 			real = append(real, name)
 		}
 	}

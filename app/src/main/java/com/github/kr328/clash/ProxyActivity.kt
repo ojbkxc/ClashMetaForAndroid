@@ -487,6 +487,12 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                         is ProxyDesign.Request.ManualTest.Combined -> {
                                             val initial = QuickRouteTestPlan.from(readTestGroup())
                                             if (!testIsCurrent()) return@launch
+                                            if (initial.overlap) {
+                                                val completed = awaitDispatchedProbe(remote, manager) {
+                                                    tryQuickTest(names[index])
+                                                }
+                                                if (completed || !testIsCurrent()) return@launch
+                                            }
                                             if (initial.direct) {
                                                 try {
                                                     awaitDispatchedProbe(remote, manager) { retestNode(names[index], "") }

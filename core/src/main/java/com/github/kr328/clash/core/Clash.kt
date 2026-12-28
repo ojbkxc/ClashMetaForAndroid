@@ -174,8 +174,8 @@ object Clash {
         }
     }
 
-    fun retestNode(name: String, id: String): CompletableDeferred<Unit> =
-        CompletableDeferred<Unit>().apply { Bridge.nativeRetestNode(this, name, id) }
+    fun retestNode(name: String, id: String, combined: Boolean = false): CompletableDeferred<Unit> =
+        CompletableDeferred<Unit>().apply { Bridge.nativeRetestNode(this, name, id, combined) }
 
     fun healthCheckAll() {
         Bridge.nativeHealthCheckAll()

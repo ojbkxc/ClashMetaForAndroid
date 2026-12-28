@@ -32,4 +32,5 @@ interface IClashManager {
     suspend fun queryNodeShare(group: String, id: String): String
     suspend fun exportNodeShare(group: String, id: String, ticket: String): String?
     fun queryHomeRoute(expectedProfileId: String, excludeNotSelectable: Boolean, savedRuleGroup: String): HomeRouteReadback
+    suspend fun tryQuickTest(group: String): Boolean
 }
