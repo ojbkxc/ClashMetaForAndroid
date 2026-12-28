@@ -400,7 +400,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         val transportProtocols = setOf("anytls", "hy2", "vless")
         val setupResults = setOf("handoff", "reopen_failed", "cancelled", "timeout", "certificate", "tls_alert", "ok", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown")
         val transportResults = mapOf("tcp_setup" to setupResults, "udp_setup" to setupResults, "coverage" to setOf("wrapped_static"))
-        val websiteFailureResults = setOf("timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error")
+        val websiteFailureResults = setOf("timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error", "dns", "dns_timeout", "dns_no_address", "ip_policy", "quic_reset", "quic_transport", "tls_alert")
         val websiteAttemptResults = mapOf(
             "website_prepare" to websiteFailureResults,
             "website_dial" to websiteFailureResults,

@@ -181,6 +181,18 @@ class DiagnosticNetworkSummaryTest {
         assertFalse(report.contains("fixture-secret"))
     }
 
+    @Test fun typedWebsiteFailuresRetainOnlyFixedLabels() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        val causes = listOf("dns", "dns_no_address", "dns_timeout", "ip_policy", "quic_reset", "quic_transport", "tls_alert")
+        val prefix = "[APP] NETDIAG v1 kind=health protocol=hy2 phase=website_dial result="
+        for (cause in causes) summary.observeCore(prefix + cause + " count=1 elapsed_ms=0")
+        summary.observeCore(prefix + "dns_secret count=1 elapsed_ms=0")
+        val report = summary.coreLines().joinToString("\n")
+        for (cause in causes) assertTrue(report.contains("phase=website_dial result=$cause attempts=1"))
+        assertFalse(report.contains("dns_secret"))
+        assertTrue(report.contains("Unrecognized structured probe records: 1"))
+    }
+
     @Test fun wrapperGaugeReportsLatestIncludingZeroRatherThanHistoricalMaximum() {
         val summary = DiagnosticNetworkSummary(emptyList())
         val prefix = "[APP] NETDIAG v1 kind=transport protocol=vless phase=coverage result=wrapped_static "

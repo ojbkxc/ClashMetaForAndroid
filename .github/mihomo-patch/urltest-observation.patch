@@ -52,10 +52,10 @@ index 422232b..5ae9edf 100644
  	if t == 0 {
 diff --git a/adapter/urltest_observation.go b/adapter/urltest_observation.go
 new file mode 100644
-index 0000000..90b8c88
+index 0000000..0a1819c
 --- /dev/null
 +++ b/adapter/urltest_observation.go
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,126 @@
 +package adapter
 +
 +import (
@@ -69,6 +69,9 @@ index 0000000..90b8c88
 +	"syscall"
 +	"time"
 +
++	"github.com/metacubex/mihomo/component/dialer"
++	"github.com/metacubex/mihomo/component/resolver"
++	"github.com/metacubex/quic-go"
 +	coreTLS "github.com/metacubex/tls"
 +	coreUTLS "github.com/metacubex/utls"
 +)
@@ -114,9 +117,22 @@ index 0000000..90b8c88
 +}
 +
 +func classifyURLTestError(err error) string {
-+	switch {
-+	case errors.Is(err, context.Canceled):
++	if errors.Is(err, context.Canceled) {
 +		return "canceled"
++	}
++	// Identify resolver failures before generic net.Error timeouts. An
++	// address-family policy rejection is not a DNS transaction failure.
++	var dns *net.DNSError
++	switch {
++	case errors.Is(err, resolver.ErrIPVersion), errors.Is(err, resolver.ErrIPv6Disabled):
++		return "ip_policy"
++	case errors.Is(err, resolver.ErrIPNotFound), errors.Is(err, dialer.ErrorNoIpAddress):
++		return "dns_no_address"
++	case errors.As(err, &dns):
++		if dns.Timeout() {
++			return "dns_timeout"
++		}
++		return "dns"
 +	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, syscall.ETIMEDOUT):
 +		return "timeout"
 +	case errors.Is(err, syscall.ECONNRESET):
@@ -127,6 +143,17 @@ index 0000000..90b8c88
 +		return "unreachable"
 +	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 +		return "eof"
++	}
++	var reset *quic.StatelessResetError
++	var transport *quic.TransportError
++	if errors.As(err, &reset) {
++		return "quic_reset"
++	}
++	if errors.As(err, &transport) {
++		if transport.ErrorCode >= 0x100 && transport.ErrorCode <= 0x1ff {
++			return "tls_alert"
++		}
++		return "quic_transport"
 +	}
 +	var timeout net.Error
 +	if errors.As(err, &timeout) && timeout.Timeout() {
@@ -144,6 +171,11 @@ index 0000000..90b8c88
 +		errors.As(err, &coreUVerification) || errors.As(err, &unknownAuthority) ||
 +		errors.As(err, &invalid) || errors.As(err, &hostname) {
 +		return "certificate"
++	}
++	var alert coreTLS.AlertError
++	var uAlert coreUTLS.AlertError
++	if errors.As(err, &alert) || errors.As(err, &uAlert) {
++		return "tls_alert"
 +	}
 +	// Some core adapters flatten errors to strings. Do not infer a phase
 +	// or cause from an error message, especially from arbitrary server text.

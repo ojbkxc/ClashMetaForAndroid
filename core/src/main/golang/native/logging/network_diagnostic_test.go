@@ -35,7 +35,7 @@ func TestWebsiteTerminalDiagnosticAllowlist(t *testing.T) {
 	ClearNetworkDiagnostics()
 	defer ClearNetworkDiagnostics()
 	phases := []string{"website_dial", "website_prepare", "website_request"}
-	results := []string{"timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error"}
+	results := []string{"timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error", "dns", "dns_timeout", "dns_no_address", "ip_policy", "quic_reset", "quic_transport", "tls_alert"}
 	const prefix = "[APP] NETDIAG v1 kind=health protocol=vless phase="
 	for _, phase := range phases {
 		for _, result := range results {

@@ -19,6 +19,9 @@ import (
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/common/utils"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/resolver"
+	"github.com/metacubex/quic-go"
 	coreTLS "github.com/metacubex/tls"
 	coreUTLS "github.com/metacubex/utls"
 )
@@ -84,7 +87,15 @@ func TestExistingURLTestEmitsOneTerminalDiagnostic(t *testing.T) {
 		{name: "stdlib TLS certificate", phase: "website_dial", result: "certificate", dialErr: &tls.CertificateVerificationError{Err: errors.New("fixture-secret")}},
 		{name: "core TLS certificate", phase: "website_dial", result: "certificate", dialErr: &coreTLS.CertificateVerificationError{Err: errors.New("fixture-secret")}},
 		{name: "core uTLS certificate", phase: "website_dial", result: "certificate", dialErr: &coreUTLS.CertificateVerificationError{Err: errors.New("fixture-secret")}},
-		{name: "generic TLS alert", phase: "website_dial", result: "error", dialErr: coreTLS.AlertError(40)},
+		{name: "generic TLS alert", phase: "website_dial", result: "tls_alert", dialErr: coreTLS.AlertError(40)},
+		{name: "empty lookup", phase: "website_dial", result: "dns_no_address", dialErr: fmt.Errorf("fixture-secret: %w", resolver.ErrIPNotFound)},
+		{name: "empty addresses", phase: "website_dial", result: "dns_no_address", dialErr: dialer.ErrorNoIpAddress},
+		{name: "resolver error", phase: "website_dial", result: "dns", dialErr: &net.DNSError{Name: "fixture-secret.invalid"}},
+		{name: "resolver timeout", phase: "website_dial", result: "dns_timeout", dialErr: &net.DNSError{IsTimeout:true}},
+		{name: "disabled family", phase: "website_dial", result: "ip_policy", dialErr: resolver.ErrIPv6Disabled},
+		{name: "QUIC reset", phase: "website_dial", result: "quic_reset", dialErr: &quic.StatelessResetError{}},
+		{name: "QUIC error", phase: "website_dial", result: "quic_transport", dialErr: &quic.TransportError{ErrorCode:1}},
+		{name: "QUIC crypto alert", phase: "website_dial", result: "tls_alert", dialErr: &quic.TransportError{ErrorCode:0x128}},
 		{name: "dial EOF", phase: "website_dial", result: "eof", dialErr: fmt.Errorf("fixture-secret %w", io.EOF)},
 		{name: "opaque dial error", phase: "website_dial", result: "error", dialErr: fmt.Errorf("fixture-secret connection reset by peer")},
 		{name: "dial canceled", phase: "website_dial", result: "canceled", dialErr: context.Canceled},
