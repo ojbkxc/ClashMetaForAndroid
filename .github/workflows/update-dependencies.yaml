@@ -19,6 +19,9 @@ jobs:
       - name: Checkout and Update submodules
         run: git submodule update --init --recursive --remote --force
 
+      - name: Apply pinned Mihomo diagnostic patches
+        run: python3 tools/apply_mihomo_diagnostics.py
+
       - name: Setup Java
         uses: actions/setup-java@v5
         with:
@@ -61,6 +64,9 @@ jobs:
           cd ${{ github.workspace }}/core/src/main/golang/
           update-go-mod-replace ${{ github.workspace }}/core/src/foss/golang/clash/go.mod $(pwd)/go.mod
           go mod tidy
+
+      - name: Restore pristine Mihomo source before dependency PR
+        run: python3 tools/apply_mihomo_diagnostics.py --revert
 
       - uses: actions/create-github-app-token@v3
         id: generate-token

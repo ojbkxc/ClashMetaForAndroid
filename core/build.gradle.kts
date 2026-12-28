@@ -52,9 +52,22 @@ dependencies {
     implementation(libs.kotlin.serialization.json)
 }
 
+// Native Go tests and CI invoke the same idempotent helper directly; local
+// Gradle builds must use the exact same observed upstream URLTest code.
+val mihomoDiagnosticPatches = rootProject.file(".github/mihomo-patch")
+val mihomoDiagnosticHelper = rootProject.file("tools/apply_mihomo_diagnostics.py")
+val prepareMihomoDiagnostics = tasks.register<Exec>("prepareMihomoDiagnostics") {
+    inputs.dir(mihomoDiagnosticPatches)
+    inputs.file(mihomoDiagnosticHelper)
+    val defaultPython = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "python" else "python3"
+    commandLine(providers.environmentVariable("PYTHON").orElse(defaultPython).get(), mihomoDiagnosticHelper.absolutePath)
+}
+
 afterEvaluate {
     tasks.withType(GolangBuildTask::class.java).forEach {
+        it.dependsOn(prepareMihomoDiagnostics)
         it.inputs.dir(golangSource)
+        it.inputs.dir(mihomoDiagnosticPatches)
     }
 }
 

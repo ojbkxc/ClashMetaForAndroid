@@ -49,6 +49,28 @@ object DiagnosticEventText {
             D.Event.TUN_STAGE -> TunDiagnosticStage.textFor(entry.detail)
             D.Event.NETWORK_PATH_CHANGED -> if (entry.detail == 1) "物理网络已切换或恢复" else "物理网络不可用"
             D.Event.DNS_CHANGED -> "DNS 地址数量变化"
+            D.Event.NETWORK_OBSERVE_REGISTRATION -> when (entry.detail) {
+                1 -> "已注册系统网络观察"
+                0 -> "注册系统网络观察失败"
+                else -> "系统网络观察状态未知"
+            }
+            D.Event.NETWORK_PATH_OBSERVED -> when (entry.detail) {
+                1 -> "观测到选用的物理路径"
+                0 -> "当前没有选用的物理路径（不代表已发生网络中断）"
+                else -> "物理路径观测状态未知"
+            }
+            D.Event.NETWORK_PATH_VALIDATION_STATE -> "当前系统验证：${networkType(entry.detail?.div(10))}" +
+                when (entry.detail?.rem(10)) {
+                    2 -> " · 已验证"
+                    1 -> " · 未验证"
+                    else -> " · 状态未知"
+                }
+            D.Event.NETWORK_PATH_BLOCKED_STATE -> "当前系统网络访问：${networkType(entry.detail?.div(10))}" +
+                when (entry.detail?.rem(10)) {
+                    2 -> " · 受限"
+                    1 -> " · 未受限"
+                    else -> " · 状态未知"
+                }
             D.Event.NETWORK_PATH_TYPE -> "当前物理网络：${networkType(entry.detail)}"
             D.Event.NETWORK_PATH_LOST -> "未找到可用物理路径"
             D.Event.NETWORK_PATH_RESTORED -> "物理路径恢复（两次观测间隔，秒；999 表示至少 999 秒）"

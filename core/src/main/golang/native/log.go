@@ -6,8 +6,6 @@ package main
 import "C"
 
 import (
-	"fmt"
-	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -79,60 +77,18 @@ func subscribeLogcat(remote unsafe.Pointer) {
 			rMsg := &message{Level: level, Message: logging.AndroidMessage(payload), Time: when}
 			return int(C.logcat_received(remote, marshalJson(rMsg)))
 		}
-		reportPending := func() bool {
+		var view logging.CaptureDiagnostics
+		reportDiagnostics := func() bool {
 			summaryViewMu.Lock()
 			defer summaryViewMu.Unlock()
-			rows, dropped := logging.DrainNetworkDiagnostics(6)
-			if dropped > 0 {
-				line := fmt.Sprintf("[APP] NETDIAG v1 kind=buffer protocol=all phase=queue result=dropped count=%d elapsed_ms=0", dropped)
-				if status := send(log.INFO.String(), line, time.Now().UnixMilli()); status != 0 {
-					logging.RequeueNetworkDiagnostics(rows, dropped)
-					return status == 2
-				}
-			}
-			for i, row := range rows {
-				if status := send(log.INFO.String(), row.Message, row.TimeMillis); status != 0 {
-					logging.RequeueNetworkDiagnostics(rows[i:], 0)
-					return status == 2
-				}
-			}
-			return true
-		}
-		// Transport records are cumulative snapshots, not individual flow
-		// logs. Send a small changed subset to avoid flooding the JNI channel.
-		last := make(map[string]string)
-		var generation uint64
-		cursor := 0
-		reportTransport := func() bool {
-			summaryViewMu.Lock()
-			defer summaryViewMu.Unlock()
-			if generation != summaryGeneration {
-				generation = summaryGeneration
-				last = make(map[string]string)
-				cursor = 0
-			}
-			rows := config.SnapshotMobileTransportDiagnostics()
-			for seen, sent := 0, 0; seen < len(rows) && sent < 6; seen++ {
-				i := cursor % len(rows)
-				cursor = (i + 1) % len(rows)
-				row := rows[i]
-				key, _, _ := strings.Cut(row, " count=")
-				if last[key] == row { continue }
-				if status := send(log.INFO.String(), row, time.Now().UnixMilli()); status != 0 {
-					cursor = i  // retry the not-yet-accepted row
-					return status == 2
-				}
-				last[key] = row
-				sent++
-			}
-			return true
+			return view.Pump(summaryGeneration, time.Now(), config.SnapshotMobileTransportDiagnostics, func(row logging.NetworkDiagnostic) int {
+				return send(log.INFO.String(), row.Message, row.TimeMillis)
+			})
 		}
 
-		pendingTick := time.NewTicker(time.Second)
-		transportTick := time.NewTicker(5 * time.Second)
-		defer pendingTick.Stop()
-		defer transportTick.Stop()
-		if !reportPending() || !reportTransport() { return }
+		diagnosticTick := time.NewTicker(logging.CaptureDiagnosticInterval)
+		defer diagnosticTick.Stop()
+		if !reportDiagnostics() { return }
 		for {
 			select {
 			case msg, ok := <-sub:
@@ -140,11 +96,16 @@ func subscribeLogcat(remote unsafe.Pointer) {
 				if !logging.ShouldForward(msg.LogLevel, log.Level(), msg.Payload) { continue }
 				// Preserve ordinary raw-capture behavior. A full channel must
 				// not terminate capture or make a structured row look accepted.
-				if status := send(msg.LogLevel.String(), msg.Payload, time.Now().UnixMilli()); status == 1 { return }
-			case <-pendingTick.C:
-				if !reportPending() { return }
-			case <-transportTick.C:
-				if !reportTransport() { return }
+				switch send(msg.LogLevel.String(), msg.Payload, time.Now().UnixMilli()) {
+				case 1:
+					return
+				case 2:
+					summaryViewMu.Lock()
+					view.NoteRawDrop(summaryGeneration)
+					summaryViewMu.Unlock()
+				}
+			case <-diagnosticTick.C:
+				if !reportDiagnostics() { return }
 			}
 		}
 	}(remote)

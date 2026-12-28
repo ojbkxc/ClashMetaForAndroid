@@ -10,7 +10,9 @@
     <string name="diag_core_live">코어 및 앱 로그 · 실시간</string>
     <string name="diag_core_unavailable">코어 기록 불가 · 앱 및 기록 로그</string>
     <string name="diag_sync_details">구독 동기화 세부정보</string>
-    <string name="diag_export_all">모든 로그 내보내기</string>
+    <string name="diag_export_all">전체 로그 파일 저장</string>
     <string name="diag_clear_all">로그 지우기</string>
-    <string name="diag_clear_confirm">저장된 로그를 지울까요? 새 로그는 계속 기록됩니다.</string>
+    <string name="diag_clear_confirm">저장된 로그와 앱 내 보고서 사본을 지울까요? 다른 앱으로 전송된 사본은 유지됩니다.</string>
+    <string name="diag_share_file">전체 로그 파일 공유</string>
+    <string name="diag_export_failed">전체 로그 파일을 준비할 수 없습니다. 다시 시도하세요.</string>
 </resources>

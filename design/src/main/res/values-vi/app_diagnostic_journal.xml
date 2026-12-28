@@ -10,7 +10,9 @@
     <string name="diag_core_live">Nhật ký lõi và ứng dụng · trực tiếp</string>
     <string name="diag_core_unavailable">Không thể ghi nhật ký lõi · hiển thị ứng dụng và lịch sử</string>
     <string name="diag_sync_details">Chi tiết đồng bộ đăng ký</string>
-    <string name="diag_export_all">Xuất toàn bộ nhật ký</string>
+    <string name="diag_export_all">Lưu tệp nhật ký đầy đủ</string>
     <string name="diag_clear_all">Xóa nhật ký</string>
-    <string name="diag_clear_confirm">Xóa nhật ký đã lưu? Nhật ký mới vẫn sẽ được ghi.</string>
+    <string name="diag_clear_confirm">Xóa nhật ký đã lưu và bản sao báo cáo trong ứng dụng? Các tệp đã gửi sang ứng dụng khác không bị ảnh hưởng.</string>
+    <string name="diag_share_file">Chia sẻ tệp nhật ký đầy đủ</string>
+    <string name="diag_export_failed">Không thể tạo tệp nhật ký đầy đủ. Hãy thử lại.</string>
 </resources>

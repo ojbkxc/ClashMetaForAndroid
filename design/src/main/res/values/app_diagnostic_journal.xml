@@ -10,7 +10,9 @@
     <string name="diag_core_live">Live core and app logs</string>
     <string name="diag_core_unavailable">Core capture unavailable · app events and history</string>
     <string name="diag_sync_details">Subscription sync details</string>
-    <string name="diag_export_all">Export all logs</string>
+    <string name="diag_export_all">Save complete log file</string>
     <string name="diag_clear_all">Clear logs</string>
-    <string name="diag_clear_confirm">Clear saved app logs? New logs will continue recording.</string>
+    <string name="diag_clear_confirm">Clear saved logs and private report copies? Copies already sent to other apps are unaffected.</string>
+    <string name="diag_share_file">Share complete log file</string>
+    <string name="diag_export_failed">Could not prepare the complete log file. Try again.</string>
 </resources>

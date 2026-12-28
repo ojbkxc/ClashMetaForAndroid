@@ -6,6 +6,7 @@ import com.github.kr328.clash.design.model.LogFile
 import com.github.kr328.clash.util.logsDir
 import java.io.BufferedWriter
 import java.io.File
+import java.io.IOException
 
 /** Managed capture segments rotate; legacy files remain untouched. */
 class LogcatWriter(context: Context) : AutoCloseable {
@@ -69,6 +70,27 @@ class LogcatWriter(context: Context) : AutoCloseable {
         private var current: LogcatWriter? = null
         @Volatile var clearCutoff = -1L
             private set
+
+        /** Flush already-accepted records and pin managed captures under the rotation lock.
+         * The legacy captures have no active writer; keep them as read-only references to
+         * avoid making an unbounded second copy. A missing legacy file fails the report. */
+        internal fun snapshotRetained(context: Context, snapshotDirectory: File): List<Pair<LogFile, File>> = synchronized(ioLock) {
+            current?.writer?.flush()
+            val directory = context.logsDir
+            val files = if (!directory.exists()) emptyArray() else
+                directory.listFiles() ?: throw IOException("Cannot list core captures")
+            files.filter { it.isFile }.mapNotNull { source ->
+                val parsed = LogFile.parseFromFileName(source.name) ?: return@mapNotNull null
+                // No symlink/path traversal even on old externally-created fixtures.
+                if (source.canonicalFile != directory.canonicalFile.resolve(source.name)) {
+                    throw IOException("Unexpected core capture location")
+                }
+                val pinned = if (LogFile.isManaged(source.name)) {
+                    source.copyTo(snapshotDirectory.resolve(source.name), overwrite = false)
+                } else source
+                parsed to pinned
+            }.sortedWith(compareBy<Pair<LogFile, File>> { it.first.date.time }.thenBy { it.first.fileName })
+        }
 
         /** Keep the live writer usable; delete only recognized capture files. */
         fun clearRetained(context: Context): Boolean = synchronized(ioLock) {

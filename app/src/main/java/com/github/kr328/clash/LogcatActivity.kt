@@ -1,16 +1,20 @@
 package com.github.kr328.clash
 
 import android.content.ComponentName
+import android.content.ClipData
+import android.content.Intent
 import android.content.Context
 import android.content.ServiceConnection
 import android.net.Uri
 import android.os.IBinder
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.log.DiagnosticJournal
 import com.github.kr328.clash.log.DiagnosticNetworkSummary
 import com.github.kr328.clash.log.CoreDiagnosticExport
+import com.github.kr328.clash.log.DiagnosticReportFiles
 import java.util.Date
 import com.github.kr328.clash.common.util.fileName
 import com.github.kr328.clash.common.util.intent
@@ -42,6 +46,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import java.io.OutputStreamWriter
+import java.io.File
+import java.io.IOException
 import kotlin.coroutines.resume
 import com.github.kr328.clash.design.R
 
@@ -149,7 +155,8 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                                 val app = DiagnosticJournal.clearRetained()
                                 val core = LogcatWriter.clearRetained(this@LogcatActivity)
                                 val sync = runCatching { SyncLog.clearAsync().get() }.isSuccess
-                                native && app && core && sync
+                                val reports = DiagnosticReportFiles.clear(cacheDir)
+                                native && app && core && sync && reports
                             }
                             stamp = null
                             design.resetAfterClear()
@@ -157,17 +164,57 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                             design.showToast(if (cleared) R.string.sync_log_cleared else R.string.log_clear_failed,
                                 ToastDuration.Short)
                         }
-                        LogcatDesign.Request.Export -> {
-                            val output = startActivityForResult(ActivityResultContracts.CreateDocument("text/plain"), "clash-diagnostics.txt")
-                            if (output != null) {
+                        LogcatDesign.Request.Export, LogcatDesign.Request.ShareReport -> {
+                            val share = it == LogcatDesign.Request.ShareReport
+                            try {
+                                // Freeze the report before leaving this page for the file picker/chooser.
+                                // No new capture or proxy operation is initiated here.
+                                val report = prepareDiagnosticReport()
                                 try {
-                                    writeAllRetainedDiagnostics(output)
-                                    design.showToast(R.string.file_exported, ToastDuration.Short)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    design.showExceptionToast(error)
+                                    if (share) {
+                                        val file = withContext(Dispatchers.IO) {
+                                            DiagnosticReportFiles.publishForShare(cacheDir, report)
+                                        }
+                                        val uri = FileProvider.getUriForFile(this@LogcatActivity,
+                                            "$packageName.diagnostics.fileprovider", file)
+                                        val send = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            clipData = ClipData.newUri(contentResolver, "diagnostics", uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        startActivity(Intent.createChooser(send, getString(R.string.diag_share_file)))
+                                    } else {
+                                        val output = startActivityForResult(ActivityResultContracts.CreateDocument("text/plain"), report.file.name)
+                                        if (output != null) {
+                                            withContext(Dispatchers.IO) {
+                                                DiagnosticReportFiles.ensureCurrent(report)
+                                                val ctx = currentCoroutineContext()
+                                                contentResolver.openOutputStream(output, "wt")?.use { dest ->
+                                                    report.file.inputStream().use { input ->
+                                                        val buffer = ByteArray(32 * 1024)
+                                                        while (true) {
+                                                            ctx.ensureActive()
+                                                            val size = input.read(buffer)
+                                                            if (size < 0) break
+                                                            dest.write(buffer, 0, size)
+                                                        }
+                                                        dest.flush()
+                                                    }
+                                                } ?: throw IOException("Cannot open export output")
+                                                // Clear in another diagnostic activity cannot make us report an old copy as successful.
+                                                DiagnosticReportFiles.ensureCurrent(report)
+                                            }
+                                            design.showToast(R.string.file_exported, ToastDuration.Short)
+                                        }
+                                    }
+                                } finally {
+                                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { report.close() }
                                 }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                design.showToast(R.string.diag_export_failed, ToastDuration.Long)
                             }
                         }
                         else -> Unit
@@ -301,16 +348,27 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
         }
 
     /** Export is intentionally independent of the paused/filtered/recent UI timeline. */
-    private suspend fun writeAllRetainedDiagnostics(uri: Uri) = withModelProgressBar {
+    private suspend fun prepareDiagnosticReport(): DiagnosticReportFiles.Prepared {
+        // Register the private directory before writing so callers can always dispose it, including on cancellation.
+        val report = DiagnosticReportFiles.prepare(cacheDir, BuildConfig.VERSION_CODE)
+        try {
+            writeAllRetainedDiagnostics(report.file, report.directory)
+            DiagnosticReportFiles.ensureCurrent(report)
+            return report
+        } catch (error: Throwable) {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { report.close() }
+            throw error
+        }
+    }
+
+    private suspend fun writeAllRetainedDiagnostics(output: File, directory: File) = withModelProgressBar {
         configure { isIndeterminate = true }
         withContext(Dispatchers.IO) {
+            val startedAt = Date()
             val journal = DiagnosticJournal.readRetainedOrNull()
-                ?: throw java.io.IOException("Cannot read retained app diagnostics")
-            val core = if (!logsDir.exists()) emptyList() else
-                (logsDir.listFiles() ?: throw java.io.IOException("Cannot read retained core logs"))
-                    .filter { it.isFile }
-                    .mapNotNull { file -> LogFile.parseFromFileName(file.name)?.let { it to file } }
-                    .sortedWith(compareBy<Pair<LogFile, java.io.File>> { it.first.date.time }.thenBy { it.first.fileName })
+                ?: throw IOException("Cannot read retained app diagnostics")
+            val core = LogcatWriter.snapshotRetained(this@LogcatActivity, directory)
+            val coverage = CoreDiagnosticExport.coverage(core)
             // SyncLog reads behind its queued writes. The UI's 100-entry memory window is not used.
             val sync = SyncLog.readAsync().get()
             val crashes = DiagnosticJournal.exceptionDetails()
@@ -321,11 +379,16 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                 coroutine.ensureActive()
                 networkSummary.observeCore(record.message.message, record.message.time.time, record.capture)
             }
-            LogcatFilter(OutputStreamWriter(contentResolver.openOutputStream(uri, "wt")
-                ?: error("Cannot open export output"), Charsets.UTF_8), this@LogcatActivity, includeDate = true).use { out ->
-                out.writeHeader(Date())
+            LogcatFilter(OutputStreamWriter(output.outputStream(), Charsets.UTF_8), this@LogcatActivity, includeDate = true).use { out ->
+                out.writeHeader(startedAt)
+                out.appendLine("# Format: UTF-8 TXT · share or attach this complete file rather than pasting text.")
+                out.appendLine("# Sources are retained snapshots read during export, not a single simultaneous network measurement.")
+                out.appendLine("# No network actions requested during export; queued/rotated/cleared records may be absent.")
                 out.appendLine("# All retained application diagnostics (rotated/cleared records cannot be recovered)")
                 out.appendLine("# App ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android SDK ${android.os.Build.VERSION.SDK_INT}")
+                out.appendLine(coverage.line())
+                out.appendLine("# Core rotation: ${LogcatWriter.MAX_FILES} managed files, ${LogcatWriter.MAX_BYTES} bytes per file (older legacy files retained).")
+                out.appendLine("# Only complete records are exported; an incomplete final fragment is omitted, and a footer confirms report generation completed.")
                 networkSummary.journalLines().forEach { out.appendLine(it) }
                 if (orderedCore != null) {
                     networkSummary.coreLines().forEach { out.appendLine(it) }

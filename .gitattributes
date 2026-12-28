@@ -2,3 +2,6 @@
 
 *.bat text eol=crlf
 *.jar binary
+
+# Unified diff context starts with a required space before tabs.
+.github/mihomo-patch/*.patch -whitespace

@@ -25,6 +25,9 @@ jobs:
       - name: Checkout submodules
         run: git submodule update --init --recursive --force
 
+      - name: Apply pinned Mihomo diagnostic patches
+        run: python3 tools/apply_mihomo_diagnostics.py
+
       - name: Setup Java
         uses: actions/setup-java@v5
         with:
@@ -66,6 +69,9 @@ jobs:
         run: |
           cc -std=c11 -Wall -Wextra -Werror -Icore/src/main/cpp tools/tun_handoff_test.c -o "$RUNNER_TEMP/tun_handoff_test"
           "$RUNNER_TEMP/tun_handoff_test"
+
+      - name: Test exact Mihomo diagnostic patch
+        run: python3 -m unittest discover -s tools -p test_apply_mihomo_diagnostics.py
 
       - name: Test network measurement and summaries
         run: python3 -m unittest discover -s tools -p test_network_acceptance.py

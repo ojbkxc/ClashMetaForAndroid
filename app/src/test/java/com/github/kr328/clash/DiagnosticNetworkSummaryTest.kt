@@ -151,4 +151,84 @@ class DiagnosticNetworkSummaryTest {
         assertTrue(summary.journalLines().joinToString("\n").contains("zero does not establish absence"))
         assertTrue(summary.coreLines().joinToString("\n").contains("Probe evidence unavailable: unknown"))
     }
+
+    @Test fun websiteAttemptReceiptsRemainDistinctFromBatchResultsAndStrictlyValidated() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        fun row(phase: String, result: String, protocol: String = "vless", count: Int = 1) =
+            "[APP] NETDIAG v1 kind=health protocol=$protocol phase=$phase result=$result count=$count elapsed_ms=500"
+        summary.observeCore("[APP] NETDIAG v1 kind=direct protocol=vless phase=probe result=ok count=3 elapsed_ms=20")
+        summary.observeCore(row("website", "failed", count = 3))
+        summary.observeCore(row("website_dial", "certificate"), 1000, "capture-a")
+        summary.observeCore(row("website_dial", "certificate"), 1000, "capture-b") // replay
+        summary.observeCore(row("website_request", "timeout"), 1001, "capture-a")
+        summary.observeCore(row("website_response", "status_mismatch"), 1002, "capture-a")
+        summary.observeCore(row("website_response", "ok", "hy2"), 1003, "capture-a")
+        summary.observeCore(row("website_dial", "ok")) // not a terminal result
+        summary.observeCore(row("website_prepare", "status_mismatch")) // status requires response
+        summary.observeCore(row("website_response", "ok", "all")) // no concrete protocol
+        summary.observeCore(row("website_request", "timeout", count = 2))
+        summary.observeCore(row("website_request", "fixture-secret"))
+        summary.observeCore(row("website_dial", "timeout") + " host=fixture-secret")
+        val report = summary.coreLines().joinToString("\n")
+        assertTrue(report.contains("# PROTOCOL vless: direct_retained(ok=3,other=0) website_history_retained(ok=0,other=3) website_attempt_retained(ok=0,other=3) wrapped_static_latest=unknown"))
+        assertTrue(report.contains("# PROTOCOL hy2: direct_retained(unknown) website_history_retained(unknown) website_attempt_retained(ok=1,other=0)"))
+        assertTrue(report.contains("phase=website_dial result=certificate attempts=1 max_attempt_ms=500"))
+        assertTrue(report.contains("phase=website_request result=timeout attempts=1"))
+        assertTrue(report.contains("phase=website_response result=status_mismatch attempts=1"))
+        assertFalse(report.contains("phase=website_dial result=ok"))
+        assertTrue(report.contains("Unrecognized structured probe records: 6"))
+        assertTrue(report.contains("exact_cross_file_candidates_excluded=1"))
+        assertFalse(report.contains("fixture-secret"))
+    }
+
+    @Test fun wrapperGaugeReportsLatestIncludingZeroRatherThanHistoricalMaximum() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        val prefix = "[APP] NETDIAG v1 kind=transport protocol=vless phase=coverage result=wrapped_static "
+        summary.observeCore(prefix + "count=5 elapsed_ms=0", 2000, "capture-a")
+        summary.observeCore(prefix + "count=8 elapsed_ms=0", 1000, "capture-b")
+        summary.observeCore(prefix + "count=0 elapsed_ms=0", 3000, "capture-a")
+        summary.observeCore(prefix + "count=9 elapsed_ms=1", 4000, "capture-a") // invalid gauge
+        summary.observeCore("[APP] NETDIAG v1 kind=transport protocol=vless phase=tcp_setup result=ok count=7 elapsed_ms=10", 3100)
+        summary.observeCore("[APP] NETDIAG v1 kind=transport protocol=vless phase=tcp_setup result=tls_alert count=2 elapsed_ms=15", 3100)
+        val report = summary.coreLines().joinToString("\n")
+        assertTrue(report.contains("wrapped_static_latest=0"))
+        assertTrue(report.contains("phase=coverage result=wrapped_static observations=3 latest_epoch_ms=3000 latest_count=0 latest_elapsed_ms=0"))
+        assertFalse(report.contains("phase=coverage result=wrapped_static snapshots="))
+        assertTrue(report.contains("result=ok snapshots=1 max_observed_count=7"))
+        assertTrue(report.contains("result=tls_alert snapshots=1 max_observed_count=2"))
+        assertTrue(report.contains("Unrecognized structured probe records: 1"))
+        summary.observeCore(prefix + "count=1 elapsed_ms=0", 3000, "capture-b")
+        assertTrue(summary.coreLines().joinToString("\n").contains("phase=coverage result=wrapped_static observations=4 latest_epoch_ms=3000 latest_count=unknown"))
+    }
+
+    @Test fun initialObservedPathStateIsNotTransitionOrReachabilityClaim() {
+        fun code(name: String, detail: Int? = null) = entry(D.Source.NETWORK, D.Event.valueOf(name), detail)
+        val report = DiagnosticNetworkSummary(listOf(
+            code("NETWORK_OBSERVE_REGISTRATION", 0), code("NETWORK_OBSERVE_REGISTRATION", 1),
+            code("NETWORK_PATH_OBSERVED", 0), code("NETWORK_PATH_OBSERVED", 1),
+            code("NETWORK_PATH_VALIDATION_STATE", 20), code("NETWORK_PATH_VALIDATION_STATE", 22),
+            code("NETWORK_PATH_BLOCKED_STATE", 21), code("NETWORK_PATH_BLOCKED_STATE", 23)
+        )).journalLines().joinToString("\n")
+        assertTrue(report.contains("registration_failed=1 registered=1 invalid_detail=0"))
+        assertTrue(report.contains("absent=1 present=1 invalid_detail=0 (initial absence is not path loss)"))
+        assertTrue(report.contains("cellular(unknown=1,unvalidated=0,validated=1)"))
+        assertTrue(report.contains("cellular(unknown=0,unblocked=1,blocked=0)"))
+        assertTrue(report.contains("wifi(no_observation)"))
+        assertTrue(report.contains("observed_losses=0 observed_restorations=0"))
+        assertTrue(report.contains("cellular(unvalidated=0,validated=0)")) // transition count unchanged
+        assertTrue(report.contains("invalid_detail=1"))
+    }
+
+    @Test fun callbackDropsAreSeparateFromNativeBufferDrops() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        summary.observeCore("[APP] NETDIAG v1 kind=buffer protocol=all phase=queue result=dropped count=10 elapsed_ms=0")
+        summary.observeCore("[APP] NETDIAG v1 kind=buffer protocol=all phase=callback result=dropped count=2 elapsed_ms=0", 1000, "capture-a")
+        summary.observeCore("[APP] NETDIAG v1 kind=buffer protocol=all phase=callback result=dropped count=2 elapsed_ms=0", 1000, "capture-b")
+        summary.observeCore("[APP] NETDIAG v1 kind=buffer protocol=all phase=callback result=dropped count=3 elapsed_ms=1")
+        val report = summary.coreLines().joinToString("\n")
+        assertTrue(report.contains("NETDIAG_BUFFER: drop_markers=1 dropped_reported_sum=10"))
+        assertTrue(report.contains("NETDIAG_CALLBACK: drop_markers=1 dropped_reported_sum=2"))
+        assertTrue(report.contains("Unrecognized structured probe records: 1"))
+    }
+
 }

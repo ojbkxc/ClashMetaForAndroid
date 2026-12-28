@@ -21,7 +21,7 @@ import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.core.model.LogMessage
 import com.github.kr328.clash.log.LogcatCache
-import com.github.kr328.clash.common.log.LogPrivacy
+import com.github.kr328.clash.log.CoreLogPrivacy
 import com.github.kr328.clash.log.LogcatWriter
 import com.github.kr328.clash.log.LogFlushWindow
 import com.github.kr328.clash.service.RemoteService
@@ -169,7 +169,7 @@ class LogcatService : Service(), CoroutineScope by CoroutineScope(Dispatchers.De
                                 message = "Log buffer overflow: $lost messages dropped", time = raw.time))
                             // Bound CPU work on pathological lines without outputting a partial credential.
                             val safe = if (raw.message.length > 16_384) "[Oversized log message omitted]"
-                                else LogPrivacy.redact(raw.message)
+                                else CoreLogPrivacy.redact(raw.message)
                             append(raw.copy(message = safe))
                         }
                         try {

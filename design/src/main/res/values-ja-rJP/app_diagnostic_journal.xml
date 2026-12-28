@@ -10,7 +10,9 @@
     <string name="diag_core_live">コア・アプリログ · ライブ</string>
     <string name="diag_core_unavailable">コアログ利用不可 · アプリと履歴ログ</string>
     <string name="diag_sync_details">サブスクリプション同期の詳細</string>
-    <string name="diag_export_all">すべてのログをエクスポート</string>
+    <string name="diag_export_all">完全なログファイルを保存</string>
     <string name="diag_clear_all">ログを消去</string>
-    <string name="diag_clear_confirm">保存済みのログを消去しますか？新しいログは引き続き記録されます。</string>
+    <string name="diag_clear_confirm">保存済みログとアプリ内のレポートを消去しますか？他のアプリに送信済みのファイルは消去されません。</string>
+    <string name="diag_share_file">完全なログファイルを共有</string>
+    <string name="diag_export_failed">ログファイルを作成できません。再試行してください。</string>
 </resources>

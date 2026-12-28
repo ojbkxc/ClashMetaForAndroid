@@ -3,7 +3,6 @@ package com.github.kr328.clash.log
 import android.content.Context
 import com.github.kr328.clash.core.model.LogMessage
 import com.github.kr328.clash.design.model.LogFile
-import com.github.kr328.clash.common.log.LogPrivacy
 import com.github.kr328.clash.util.logsDir
 import java.io.BufferedReader
 import java.io.FileReader
@@ -66,13 +65,13 @@ class LogcatReader(private val path: File) : AutoCloseable {
                     LogMessage(
                         time = time,
                         level = runCatching { LogMessage.Level.valueOf(it[1]) }.getOrDefault(LogMessage.Level.Warning),
-                        message = LogPrivacy.redact(it[2])
+                        message = CoreLogPrivacy.redact(it[2])
                     )
                 } else {
                     LogMessage(
                         time = time,
                         level = LogMessage.Level.Warning, // or any default level
-                        message = LogPrivacy.redact((if (markUnframed) "[UNFRAMED: time unknown] " else "") + it.joinToString(":"))
+                        message = CoreLogPrivacy.redact((if (markUnframed) "[UNFRAMED: time unknown] " else "") + it.joinToString(":"))
                     )
                 }
                 if (framed || !markUnframed) lastTime = time

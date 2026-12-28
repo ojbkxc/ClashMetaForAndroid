@@ -14,6 +14,10 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     private var observedRecoverySeconds: Int? = null
     private val validations = Array(4) { LongArray(2) }
     private val blocks = Array(4) { LongArray(2) }
+    private val observedValidations = Array(4) { LongArray(3) }
+    private val observedBlocks = Array(4) { LongArray(3) }
+    private val observerRegistration = LongArray(3)
+    private val selectedPathObservation = LongArray(3)
     private var unclassifiedPathEvents = 0L
     private var dnsChanges = 0L
     private var serviceStarts = 0L
@@ -80,6 +84,19 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
                 pathRestored++
                 if (detail != null && detail in 0..999) {
                     observedRecoverySeconds = maxOf(observedRecoverySeconds ?: 0, detail)
+                } else unclassifiedPathEvents++
+            }
+            "NETWORK_OBSERVE_REGISTRATION", "NETWORK_PATH_OBSERVED" -> {
+                val counts = if (entry.event.name == "NETWORK_OBSERVE_REGISTRATION") observerRegistration else selectedPathObservation
+                counts[detail?.takeIf { it in 0..1 } ?: 2]++
+                if (detail != 0 && detail != 1) unclassifiedPathEvents++
+            }
+            "NETWORK_PATH_VALIDATION_STATE", "NETWORK_PATH_BLOCKED_STATE" -> {
+                val type = detail?.div(10)
+                val state = detail?.rem(10)
+                if (type != null && type in 0..3 && state != null && state in 0..2) {
+                    val counts = if (entry.event.name == "NETWORK_PATH_VALIDATION_STATE") observedValidations else observedBlocks
+                    counts[type][state]++
                 } else unclassifiedPathEvents++
             }
             "NETWORK_VALIDATION_CHANGED", "NETWORK_BLOCKED_CHANGED" -> {
@@ -151,11 +168,15 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         return false
     }
     private val probes = LinkedHashMap<ProbeKey, Observation>()
+    private val websiteAttempts = LinkedHashMap<ProbeKey, Observation>()
     private val transport = LinkedHashMap<ProbeKey, Observation>()
+    private val transportCoverage = LinkedHashMap<ProbeKey, Observation>()
     private val maintenance = LinkedHashMap<ProbeKey, Observation>()
     private var unknownProbeRecords = 0L
     private var bufferDropMarkers = 0L
     private var bufferDroppedReported = 0L
+    private var callbackDropMarkers = 0L
+    private var callbackDroppedReported = 0L
 
     /** Called only on the already-authorized export stream; no new capture or file read. */
     fun observeCore(message: String, time: Long? = null, capture: String? = null) {
@@ -185,13 +206,47 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         if (kind == "buffer") {
             if (protocol == "all" && elapsed == 0 && count > 0) {
                 if (isReplayCandidate(key, time, count, elapsed, capture)) return
-                bufferDropMarkers++
-                bufferDroppedReported += count.toLong()
+                if (phase == "callback") {
+                    callbackDropMarkers++
+                    callbackDroppedReported += count.toLong()
+                } else {
+                    bufferDropMarkers++
+                    bufferDroppedReported += count.toLong()
+                }
             } else unknownProbeRecords++
             return
         }
         if (kind == "dns" && protocol != "all") {
             unknownProbeRecords++
+            return
+        }
+        if (kind == "health" && phase in websiteAttemptResults) {
+            // A terminal URLTest receipt describes one attempt, independent of
+            // later provider/batch history. They can describe the same work;
+            // do not add these counters to batch aggregates or infer node rates.
+            if (protocol == "all" || count != 1) {
+                unknownProbeRecords++
+                return
+            }
+            if (isReplayCandidate(key, time, count, elapsed, capture)) return
+            val observation = websiteAttempts.getOrPut(key) { Observation() }
+            observation.records++
+            observation.count++
+            observation.maxBatchMs = maxOf(observation.maxBatchMs, elapsed)
+            observation.latest(time, count, elapsed)
+            return
+        }
+        if (kind == "transport" && phase == "coverage") {
+            // A live gauge can decrease after profile replacement, unlike a
+            // cumulative setup counter. Zero is a measured count, not unknown.
+            if (protocol !in transportProtocols || elapsed != 0) {
+                unknownProbeRecords++
+                return
+            }
+            if (isReplayCandidate(key, time, count, elapsed, capture)) return
+            val observation = transportCoverage.getOrPut(key) { Observation() }
+            observation.records++
+            observation.latest(time, count, elapsed)
             return
         }
         if (kind == "transport") {
@@ -226,6 +281,10 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         "# NETWORK_TYPES: unknown=${pathTypes[0]} wifi=${pathTypes[1]} cellular=${pathTypes[2]} ethernet=${pathTypes[3]} (radio subtype not inferred)",
         "# NETWORK_VALIDATION: ${networkStateText(validations, "unvalidated", "validated")}",
         "# NETWORK_BLOCKED: ${networkStateText(blocks, "unblocked", "blocked")}",
+        "# NETWORK_OBSERVER: registration_failed=${observerRegistration[0]} registered=${observerRegistration[1]} invalid_detail=${observerRegistration[2]} (registered is not an Internet check)",
+        "# NETWORK_PATH_OBSERVED: absent=${selectedPathObservation[0]} present=${selectedPathObservation[1]} invalid_detail=${selectedPathObservation[2]} (initial absence is not path loss)",
+        "# NETWORK_SELECTED_VALIDATION: ${observedStateText(observedValidations, "unvalidated", "validated")} (initial and changed state observations, separate from transition events)",
+        "# NETWORK_SELECTED_BLOCKED: ${observedStateText(observedBlocks, "unblocked", "blocked")} (initial and changed state observations, not evidence of remote interference)",
         "# DNS_CHANGED: notifications=$dnsChanges (not resolver failures)",
         "# SERVICE: start_requests=$serviceStarts stop_requests=$serviceStops ready_events=$serviceReady failed_events=$serviceFailed",
         "# TUN_STAGES: ${tunLabels.mapIndexed { index, label -> "$label=${tunStages[index]}" }.joinToString(" ")} (attach returned is not profile readiness; cleanup returned is not verified closure)",
@@ -241,17 +300,51 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
             "$name($off=${values[index][0]},$on=${values[index][1]})"
         }.joinToString(" ")
 
+    private fun observedStateText(values: Array<LongArray>, off: String, on: String) =
+        listOf("unknown", "wifi", "cellular", "ethernet").mapIndexed { index, name ->
+            val counts = values[index]
+            if (counts.all { it == 0L }) "$name(no_observation)"
+            else "$name(unknown=${counts[0]},$off=${counts[1]},$on=${counts[2]})"
+        }.joinToString(" ")
+
+    // Compact interpretation at the top of the export. Counts from separate
+    // categories are never paired as a numerator/denominator or compared on
+    // the assumption that they refer to one run, node, or time window.
+    private fun protocolOverview(protocol: String): String {
+        fun totals(rows: Map<ProbeKey, Observation>, filter: (ProbeKey) -> Boolean, ok: (ProbeKey) -> Boolean): String {
+            val data = rows.filterKeys { it.protocol == protocol && filter(it) }
+            if (data.isEmpty()) return "unknown"
+            val passed = data.filterKeys(ok).values.sumOf { it.count }
+            val other = data.filterKeys { !ok(it) }.values.sumOf { it.count }
+            return "ok=$passed,other=$other"
+        }
+        val direct = totals(probes, { it.kind == "direct" && it.phase != "batch" }, { it.result == "ok" })
+        val website = totals(probes, { it.kind == "health" && it.phase == "website" && it.result != "sampled" }, { it.result == "ok" })
+        val attempts = totals(websiteAttempts, { true }, { it.result == "ok" })
+        val coverage = transportCoverage[ProbeKey("transport", protocol, "coverage", "wrapped_static")]?.latestCount
+        return "# PROTOCOL $protocol: direct_retained($direct) website_history_retained($website) website_attempt_retained($attempts) wrapped_static_latest=${coverage ?: "unknown"}"
+    }
+
     fun coreLines(): List<String> {
         val lines = mutableListOf(
             "# Core structured probe summary / 节点测速摘要 (retained NETDIAG v1 records only; not total runtime)",
             "# Probe count sums and maximum batch elapsed time are not per-node failure rates or protocol handshake latency. Latest values are per category, not necessarily from the same batch.",
             "# In-memory core records may be lost after process restart unless captured and retained on disk; zero is not an availability claim."
         )
+        lines.add("# Protocol overview / 协议速览 (independent retained counts; other includes non-success and unknown; no unique-node rate or paired batch)")
+        listOf("anytls", "hy2", "vless", "other").forEach { lines.add(protocolOverview(it)) }
         if (probes.isEmpty()) lines.add("# Probe evidence unavailable: unknown (no recognized structured probe records)")
         probes.entries.sortedWith(compareBy({ it.key.kind }, { it.key.protocol }, { it.key.phase }, { it.key.result }))
             .forEach { (key, value) ->
                 lines.add("# NETDIAG kind=${key.kind} protocol=${key.protocol} phase=${key.phase} result=${key.result} records=${value.records} count=${value.count} max_batch_ms=${value.maxBatchMs} ${value.latestText()}")
             }
+        lines.add("# Existing website-test terminal receipts / 网站测试终点诊断 (one per observed URLTest; not additional probes; elapsed is whole attempt, not phase duration)")
+        if (websiteAttempts.isEmpty()) lines.add("# Website attempt stage unavailable: unknown (no recognized terminal receipt)")
+        websiteAttempts.entries.sortedWith(compareBy({ it.key.protocol }, { it.key.phase }, { it.key.result }))
+            .forEach { (key, value) ->
+                lines.add("# NETDIAG kind=health protocol=${key.protocol} phase=${key.phase} result=${key.result} attempts=${value.count} max_attempt_ms=${value.maxBatchMs} ${value.latestText()}")
+            }
+        lines.add("# Request failure can include destination TLS or HTTP read/write; status mismatch means a response did not satisfy the configured status condition. Neither establishes remote cause.")
         lines.add("# Core structured maintenance operations / 网络维护摘要 (not DNS query or connection success)")
         if (maintenance.isEmpty()) lines.add("# Maintenance evidence unavailable: unknown (no recognized structured record)")
         maintenance.entries.sortedWith(compareBy({ it.key.kind }, { it.key.phase }, { it.key.result }))
@@ -264,10 +357,16 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
             .forEach { (key, value) ->
                 lines.add("# NETDIAG kind=transport protocol=${key.protocol} phase=${key.phase} result=${key.result} snapshots=${value.records} max_observed_count=${value.count} max_observed_setup_ms=${value.maxBatchMs} ${value.latestText()}")
             }
-        lines.add("# Transport setup maxima may span different processes; handoff is not application-level reachability. Values capped at 999999.")
+        lines.add("# Transport setup maxima may span different processes; handoff or successful adapter return is not application-level reachability (lazy handshakes may occur later). Values capped at 999999.")
+        lines.add("# Static wrapper coverage / 静态连接观察覆盖 (latest live gauge only; not number of available nodes)")
+        if (transportCoverage.isEmpty()) lines.add("# Static wrapper coverage unavailable: unknown (no recognized gauge)")
+        transportCoverage.entries.sortedBy { it.key.protocol }.forEach { (key, value) ->
+            lines.add("# NETDIAG kind=transport protocol=${key.protocol} phase=coverage result=wrapped_static observations=${value.records} ${value.latestText()}")
+        }
         lines.add("# NETDIAG_REPLAY: exact_cross_file_candidates_excluded=$replayCandidates tracking_limited=$replayTrackingLimited (same original timestamp and fixed fields; not a unique batch ID; raw records retained)")
         lines.add("# Latest counts use original timestamps, not capture file order; equal-time conflicting values are unknown. Transport latest is not a delta.")
         lines.add("# NETDIAG_BUFFER: drop_markers=$bufferDropMarkers dropped_reported_sum=$bufferDroppedReported (coverage indicator, not network failures; replay may repeat counts)")
+        lines.add("# NETDIAG_CALLBACK: drop_markers=$callbackDropMarkers dropped_reported_sum=$callbackDroppedReported (raw capture channel overflow; coverage indicator, not network failures)")
         lines.add("# Native capture replay buffer is bounded; missing or reset records are not evidence of success. Clear-all resets native retained records and transport counters.")
         lines.add("# Unrecognized structured probe records: $unknownProbeRecords (not attributed)")
         lines.add("# Direct probe and website outcomes differ; no structured result alone establishes the remote cause. Unobserved stages remain unknown.")
@@ -296,14 +395,21 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
             "tcp" to setOf("error"),
             "quic" to setOf("error")
         )
-        val bufferResults = mapOf("queue" to setOf("dropped"))
+        val bufferResults = mapOf("queue" to setOf("dropped"), "callback" to setOf("dropped"))
         val dnsResults = mapOf("system_update" to setOf("returned"), "reset" to setOf("dispatched"))
         val transportProtocols = setOf("anytls", "hy2", "vless")
-        val setupResults = setOf("handoff", "reopen_failed", "cancelled", "timeout", "certificate", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown")
-        val transportResults = mapOf("tcp_setup" to setupResults, "udp_setup" to setupResults)
+        val setupResults = setOf("handoff", "reopen_failed", "cancelled", "timeout", "certificate", "tls_alert", "ok", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown")
+        val transportResults = mapOf("tcp_setup" to setupResults, "udp_setup" to setupResults, "coverage" to setOf("wrapped_static"))
+        val websiteFailureResults = setOf("timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error")
+        val websiteAttemptResults = mapOf(
+            "website_prepare" to websiteFailureResults,
+            "website_dial" to websiteFailureResults,
+            "website_request" to websiteFailureResults,
+            "website_response" to setOf("ok", "status_mismatch", "error")
+        )
         val healthResults = mapOf(
             "batch" to setOf("complete", "busy", "recent", "unavailable_or_changed", "unknown", "providers"),
             "website" to setOf("ok", "failed", "unknown", "sampled")
-        )
+        ) + websiteAttemptResults
     }
 }

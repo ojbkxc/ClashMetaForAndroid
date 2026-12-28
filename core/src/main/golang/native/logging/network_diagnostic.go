@@ -19,6 +19,17 @@ type NetworkDiagnostic struct {
 var networkDiagnosticLine = regexp.MustCompile(
 	`^\[APP\] NETDIAG v1 kind=(direct|health|dns) protocol=(anytls|hy2|vless|other|all) phase=(batch|probe|dns|tcp|quic|tls|website|system_update|reset) result=(complete|busy|recent|unavailable_or_changed|unknown|candidates|eligible|planned|attempted|discarded|timeout|canceled|ok|reset|refused|unreachable|protection|unsupported|no_rtt|error|providers|sampled|failed|returned|dispatched) count=[0-9]{1,6} elapsed_ms=[0-9]{1,6}$`)
 
+// Terminal URLTest rows are narrower than historical batch observations:
+// only protocol kinds, fixed phases/results, and one observed test outcome.
+// In particular, never accept a status number, host, URL or error string
+// supplied as a phase or outcome label.
+var websiteDiagnosticLine = regexp.MustCompile(
+	`^\[APP\] NETDIAG v1 kind=health protocol=(anytls|hy2|vless|other) phase=((website_dial|website_prepare|website_request) result=(timeout|canceled|certificate|reset|refused|unreachable|eof|error)|website_response result=(ok|status_mismatch|error)) count=1 elapsed_ms=[0-9]{1,6}$`)
+
+func validNetworkDiagnostic(message string) bool {
+	return networkDiagnosticLine.MatchString(message) || websiteDiagnosticLine.MatchString(message)
+}
+
 type diagnosticQueue struct {
 	mu sync.Mutex
 	rows []NetworkDiagnostic
@@ -28,7 +39,7 @@ type diagnosticQueue struct {
 var networkDiagnostics diagnosticQueue
 
 func (q *diagnosticQueue) append(row NetworkDiagnostic) {
-	if !networkDiagnosticLine.MatchString(row.Message) || row.TimeMillis < 0 {
+	if !validNetworkDiagnostic(row.Message) || row.TimeMillis < 0 {
 		return
 	}
 	q.mu.Lock()

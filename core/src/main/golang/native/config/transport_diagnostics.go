@@ -12,7 +12,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/quic-go"
+	coreTLS "github.com/metacubex/tls"
+	coreUTLS "github.com/metacubex/utls"
 )
 
 type setupOperation int
@@ -38,20 +43,22 @@ const (
 	setupClosed
 	setupEOF
 	setupUnknown
+	setupOK
+	setupTLSAlert
 	setupReasonCount
 )
 
 var operationNames = [...]string{"tcp_setup", "udp_setup"}
-var reasonNames = [...]string{"handoff", "reopen_failed", "cancelled", "timeout", "certificate", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown"}
+var reasonNames = [...]string{"handoff", "reopen_failed", "cancelled", "timeout", "certificate", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown", "ok", "tls_alert"}
 var protocolNames = [...]string{"anytls", "hy2", "vless"}
 
-type setupFailureBucket struct {
+type setupOutcomeBucket struct {
 	count atomic.Uint64
 	maxMillis atomic.Uint64
 }
 
 type transportDiagnostics struct {
-	buckets [len(protocolNames)][setupOperationCount][setupReasonCount]setupFailureBucket
+	buckets [len(protocolNames)][setupOperationCount][setupReasonCount]setupOutcomeBucket
 }
 
 var setupFailures atomic.Pointer[transportDiagnostics]
@@ -79,19 +86,24 @@ func classifySetupFailure(err error) setupReason {
 		return setupReopenFailed
 	case errors.Is(err, context.Canceled):
 		return setupCancelled
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, syscall.ETIMEDOUT):
 		return setupTimeout
 	}
 	var verification *tls.CertificateVerificationError
+	// The pinned core uses separate tls and utls packages. Their error
+	// types are not interchangeable with the standard-library TLS type.
+	var coreVerification *coreTLS.CertificateVerificationError
+	var coreUVerification *coreUTLS.CertificateVerificationError
 	var unknownAuthority x509.UnknownAuthorityError
 	var hostname x509.HostnameError
 	var invalidCert x509.CertificateInvalidError
-	if errors.As(err, &verification) || errors.As(err, &unknownAuthority) ||
+	if errors.As(err, &verification) || errors.As(err, &coreVerification) ||
+		errors.As(err, &coreUVerification) || errors.As(err, &unknownAuthority) ||
 		errors.As(err, &hostname) || errors.As(err, &invalidCert) {
 		return setupCertificate
 	}
 	var dns *net.DNSError
-	if errors.As(err, &dns) {
+	if errors.As(err, &dns) || errors.Is(err, resolver.ErrIPNotFound) || errors.Is(err, dialer.ErrorNoIpAddress) {
 		return setupDNS
 	}
 	switch {
@@ -105,6 +117,18 @@ func classifySetupFailure(err error) setupReason {
 		return setupClosed
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return setupEOF
+	}
+	var tlsAlert coreTLS.AlertError
+	var utlsAlert coreUTLS.AlertError
+	if errors.As(err, &tlsAlert) || errors.As(err, &utlsAlert) {
+		return setupTLSAlert
+	}
+	// A QUIC CRYPTO_ERROR contains a TLS alert code. A plain transport
+	// error, code outside that range, or string resembling an alert is not
+	// sufficient evidence of a TLS-stage error.
+	var transport *quic.TransportError
+	if errors.As(err, &transport) && transport.ErrorCode >= 0x100 && transport.ErrorCode <= 0x1ff {
+		return setupTLSAlert
 	}
 	// net.Error.Timeout is typed; some QUIC implementations use custom
 	// timeout types without wrapping a context or syscall sentinel.
@@ -137,10 +161,16 @@ func diagnosticNumber(n uint64) uint64 {
 
 func (d *transportDiagnostics) record(kind C.AdapterType, op setupOperation, err error, elapsed time.Duration) {
 	p := setupProtocol(kind)
-	if p < 0 || err == nil { return }
-	bucket := &d.buckets[p][op][classifySetupFailure(err)]
-	// A cumulative process-lifetime count and maximum elapsed setup time;
-	// independent atomics can be read during concurrent updates, so this is
+	if p < 0 { return }
+	reason := setupOK
+	if err != nil {
+		reason = classifySetupFailure(err)
+	}
+	bucket := &d.buckets[p][op][reason]
+	// A cumulative process-lifetime count and maximum elapsed setup time.
+	// An ok records only an adapter setup returning without error on the
+	// accepted path, not an authenticated server response nor website access.
+	// Independent atomics can be read during concurrent updates, so this is
 	// a diagnostic snapshot, not a transaction or a latency distribution.
 	millis := uint64(0)
 	if elapsed > 0 { millis = diagnosticNumber(uint64(elapsed.Milliseconds())) }
@@ -153,9 +183,37 @@ func (d *transportDiagnostics) record(kind C.AdapterType, op setupOperation, err
 // SnapshotMobileTransportDiagnostics is used by a user-initiated diagnostic
 // capture, never by the per-dial logging path. The fixed number of buckets
 // and finite labels ensure an error cannot add an arbitrary key or payload.
-// Empty buckets are omitted. No host, IP, account, node or error text.
+// Empty outcome buckets are omitted. Coverage is a live gauge for the
+// currently registered static wrappers, not a process-lifetime count. A
+// zero gauge does not establish a lack of configured or usable nodes:
+// provider-owned and other unsupported adapters are not instrumented here.
+// No host, IP, account, node or error text.
 func SnapshotMobileTransportDiagnostics() []string {
-	return setupFailures.Load().snapshot()
+	lines := setupFailures.Load().snapshot()
+	return append(lines, snapshotTransportCoverage(installedTransports.Load())...)
+}
+
+func snapshotTransportCoverage(clients *mobileTransports) []string {
+	var counts [len(protocolNames)]uint64
+	if clients != nil {
+		for _, client := range *clients {
+			if client == nil {
+				continue
+			}
+			if protocol := setupProtocol(client.diagnosticKind); protocol >= 0 {
+				counts[protocol]++
+			}
+		}
+	}
+
+	// Include zeros, including after loading the default profile. Otherwise
+	// changed-row reporting could retain an earlier nonzero coverage gauge.
+	lines := make([]string, 0, len(protocolNames))
+	for i, protocol := range protocolNames {
+		lines = append(lines, fmt.Sprintf("[APP] NETDIAG v1 kind=transport protocol=%s phase=coverage result=wrapped_static count=%d elapsed_ms=0",
+			protocol, diagnosticNumber(counts[i])))
+	}
+	return lines
 }
 
 func (d *transportDiagnostics) snapshot() []string {

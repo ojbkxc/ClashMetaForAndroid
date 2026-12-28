@@ -10,7 +10,9 @@
     <string name="diag_core_live">核心與應用日誌 · 即時</string>
     <string name="diag_core_unavailable">核心日誌暫不可用 · 顯示應用與歷史日誌</string>
     <string name="diag_sync_details">訂閱同步詳情</string>
-    <string name="diag_export_all">匯出全部記錄</string>
+    <string name="diag_export_all">儲存完整記錄檔案</string>
     <string name="diag_clear_all">清空記錄</string>
-    <string name="diag_clear_confirm">清除已儲存的記錄？新記錄會繼續記錄。</string>
+    <string name="diag_clear_confirm">清除已儲存的記錄及應用程式內報告副本？已傳送至其他應用程式的檔案不受影響。</string>
+    <string name="diag_share_file">分享完整記錄檔案</string>
+    <string name="diag_export_failed">無法產生完整記錄檔案，請重試。</string>
 </resources>

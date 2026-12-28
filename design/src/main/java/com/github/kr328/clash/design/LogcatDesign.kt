@@ -23,7 +23,7 @@ class LogcatDesign(
     private val diagnostic: Boolean = false,
 ) : Design<LogcatDesign.Request>(context) {
     enum class Request {
-        Close, Delete, Export, SyncDetails, ClearAll
+        Close, Delete, Export, ShareReport, SyncDetails, ClearAll
     }
 
     enum class CaptureStatus { NotReady, Connecting, Live, Unavailable }
@@ -150,6 +150,10 @@ class LogcatDesign(
                                 renderMessages()
                                 dialog.dismiss()
                             }.setNegativeButton(R.string.cancel, null).show()
+                        true
+                    }
+                    menu.add(R.string.diag_share_file).setOnMenuItemClickListener {
+                        requests.trySend(Request.ShareReport)
                         true
                     }
                     menu.add(R.string.diag_export_all).setOnMenuItemClickListener {

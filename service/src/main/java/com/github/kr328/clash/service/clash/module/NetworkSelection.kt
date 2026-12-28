@@ -21,6 +21,50 @@ internal fun networkTypeCode(priority: Int?): Int = when (priority) {
     else -> 0
 }
 
+/**
+ * Only fixed diagnostic codes leave the selection lock. Generation is local
+ * identity used for deduplication and is never written to a journal.
+ * State digits: 0 unknown, 1 negative (unvalidated/unblocked), 2 positive.
+ */
+internal data class SelectedPathDiagnostic(
+    val present: Boolean,
+    val generation: Long,
+    val type: Int = 0,
+    val validation: Int = 0,
+    val blocked: Int = 0,
+)
+
+internal class SelectedPathDiagnosticPublication {
+    data class Change(val presence: Int? = null, val validation: Int? = null, val blocked: Int? = null)
+
+    private var last: SelectedPathDiagnostic? = null
+
+    fun observe(snapshot: SelectedPathDiagnostic?): Change {
+        // A superseded choice is not evidence of path loss or unknown state.
+        if (snapshot == null) return Change()
+        val previous = last
+        last = snapshot
+        val presence = if (previous?.present != snapshot.present) {
+            if (snapshot.present) 1 else 0
+        } else null
+        if (!snapshot.present) return Change(presence)
+        val newPath = previous == null || !previous.present || previous.generation != snapshot.generation ||
+            previous.type != snapshot.type
+        return Change(
+            presence,
+            if (newPath || previous?.validation != snapshot.validation) snapshot.type * 10 + snapshot.validation else null,
+            if (newPath || previous?.blocked != snapshot.blocked) snapshot.type * 10 + snapshot.blocked else null,
+        )
+    }
+}
+
+private fun diagnosticState(known: Boolean, positive: Boolean): Int =
+    when {
+        !known -> 0
+        positive -> 2
+        else -> 1
+    }
+
 /** Tracks only observed loss/recovery publications, not inferred internet reachability. */
 internal class NetworkRecoveryDiagnostics {
     private var lostAt: Long? = null
@@ -52,6 +96,7 @@ internal class NetworkSelection<K : Any> {
         var generation: Long,
         var priority: Int?,
         var validated: Boolean,
+        var validationKnown: Boolean,
         var losing: Boolean = false,
         var dns: List<String> = emptyList(),
         var linksKnown: Boolean = true,
@@ -60,6 +105,7 @@ internal class NetworkSelection<K : Any> {
         // snapshots for comparison. Track the current observation separately.
         var sourceKnown: Boolean = linkPath?.soleSource != null,
         var blocked: Boolean = false,
+        var blockedKnown: Boolean = false,
         var probeEpoch: Long = generation,
     ) {
         // A handle can remain VALIDATED while DHCP/radio handoff has already
@@ -80,10 +126,10 @@ internal class NetworkSelection<K : Any> {
         { it.key != selected.network }, { it.value.generation }
     )
 
-    @Synchronized fun available(key: K, priority: Int?, validated: Boolean, dns: List<String>, linksKnown: Boolean = true, path: LinkPath? = null) {
+    @Synchronized fun available(key: K, priority: Int?, validated: Boolean, dns: List<String>, linksKnown: Boolean = true, path: LinkPath? = null, validationKnown: Boolean = true) {
         val existing = candidates[key]
         if (existing == null) {
-            candidates[key] = Candidate(++generation, priority, validated, dns = dns.toList(), linksKnown = linksKnown, linkPath = path)
+            candidates[key] = Candidate(++generation, priority, validated, validationKnown, dns = dns.toList(), linksKnown = linksKnown, linkPath = path)
             refreshSelection()
         } else {
             // Duplicate availability from a callback is not a different physical path.
@@ -91,6 +137,7 @@ internal class NetworkSelection<K : Any> {
             if (existing.losing) existing.probeEpoch = ++generation
             existing.losing = false
             if (priority != null) {
+                existing.validationKnown = validationKnown
                 if (updateCapabilities(existing, priority, validated)) changed = true
             }
             // Legacy onAvailable queries capabilities and link properties
@@ -106,8 +153,9 @@ internal class NetworkSelection<K : Any> {
 
     /** A validation transition concerning the selected path, before or after
      * fallback, is returned as a bounded transport/state code for diagnostics. */
-    @Synchronized fun capabilities(key: K, priority: Int?, validated: Boolean): Int? {
+    @Synchronized fun capabilities(key: K, priority: Int?, validated: Boolean, validationKnown: Boolean = true): Int? {
         val candidate = candidates[key] ?: return null
+        candidate.validationKnown = validationKnown
         val wasSelected = selected.network == key
         val oldPriority = candidate.priority
         val changedValidation = candidate.validated != validated
@@ -189,6 +237,8 @@ internal class NetworkSelection<K : Any> {
 
     @Synchronized fun blocked(key: K, blocked: Boolean): Int? {
         val candidate = candidates[key] ?: return null
+        // A first unblocked callback confirms the baseline without altering selection.
+        candidate.blockedKnown = true
         if (candidate.blocked == blocked) return null
         val wasSelected = selected.network == key
         candidate.blocked = blocked
@@ -239,6 +289,19 @@ internal class NetworkSelection<K : Any> {
     @Synchronized fun pathType(choice: Choice<K>): Int {
         if (selected.network != choice.network || selected.generation != choice.generation) return 0
         return networkTypeCode(candidates[choice.network]?.priority)
+    }
+
+    @Synchronized fun diagnosticSnapshot(choice: Choice<K>): SelectedPathDiagnostic? {
+        if (selected.network != choice.network || selected.generation != choice.generation) return null
+        val key = choice.network ?: return SelectedPathDiagnostic(false, 0)
+        val candidate = candidates[key] ?: return null
+        return SelectedPathDiagnostic(
+            present = true,
+            generation = choice.generation,
+            type = networkTypeCode(candidate.priority),
+            validation = diagnosticState(candidate.validationKnown, candidate.validated),
+            blocked = diagnosticState(candidate.blockedKnown, candidate.blocked),
+        )
     }
 
     private fun refreshSelection() {

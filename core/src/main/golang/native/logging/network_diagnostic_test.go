@@ -30,3 +30,36 @@ func TestFixedNetworkDiagnosticQueueBoundsReplayAndClear(t *testing.T) {
 		t.Fatal("cleared summaries reappeared")
 	}
 }
+
+func TestWebsiteTerminalDiagnosticAllowlist(t *testing.T) {
+	ClearNetworkDiagnostics()
+	defer ClearNetworkDiagnostics()
+	phases := []string{"website_dial", "website_prepare", "website_request"}
+	results := []string{"timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error"}
+	const prefix = "[APP] NETDIAG v1 kind=health protocol=vless phase="
+	for _, phase := range phases {
+		for _, result := range results {
+			RecordNetworkDiagnostic(fmt.Sprintf("%s%s result=%s count=1 elapsed_ms=15", prefix, phase, result))
+		}
+	}
+	for _, result := range []string{"ok", "status_mismatch", "error"} {
+		RecordNetworkDiagnostic(fmt.Sprintf("%swebsite_response result=%s count=1 elapsed_ms=15", prefix, result))
+	}
+	for _, invalid := range []string{
+		prefix+"website_response result=timeout count=1 elapsed_ms=1",
+		prefix+"website_dial result=status_mismatch count=1 elapsed_ms=1",
+		prefix+"website_second_request result=error count=1 elapsed_ms=1",
+		prefix+"website_dial result=secret count=1 elapsed_ms=1",
+		prefix+"website_response result=status_mismatch count=2 elapsed_ms=1",
+		prefix+"website_prepare result=error count=1 elapsed_ms=1000000",
+		prefix+"website_request result=error count=1 elapsed_ms=1 secret",
+		"[APP] NETDIAG v1 kind=dns protocol=vless phase=website_request result=error count=1 elapsed_ms=1",
+		"[APP] NETDIAG v1 kind=health protocol=all phase=website_request result=error count=1 elapsed_ms=1",
+	} {
+		RecordNetworkDiagnostic(invalid)
+	}
+	rows, dropped := DrainNetworkDiagnostics(maxNetworkDiagnostics)
+	if len(rows) != len(phases)*len(results)+3 || dropped != 0 {
+		t.Fatal("terminal schema failed to retain only fixed observations", len(rows), dropped)
+	}
+}

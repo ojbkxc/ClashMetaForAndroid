@@ -42,6 +42,9 @@ type pathDial struct {
 
 var errPathChanged = errors.New("physical network changed")
 var errReopenTransport = errors.New("cannot restore proxy transport")
+// A nil connection without an error is not positive diagnostic evidence.
+// Do not change the adapter's actual return values here.
+var errSetupResultMissing = errors.New("proxy transport returned no connection")
 
 func (p *mobileTransport) start(ctx context.Context) (*pathDial, context.Context, error) {
 	p.mu.Lock()
@@ -99,10 +102,13 @@ func (p *mobileTransport) finish(d *pathDial) bool {
 func dialOnPath[T io.Closer](p *mobileTransport, ctx context.Context, metadata *C.Metadata,
 	op setupOperation, open func(outbound.ProxyAdapter, context.Context, *C.Metadata) (T, error)) (T, error) {
 	started := time.Now()
+	// A clear during this already-running dial must not repopulate the
+	// new diagnostic generation when it eventually returns.
+	diagnostics := setupFailures.Load()
 	var zero T
 	d, child, err := p.start(ctx)
 	if err != nil {
-		setupFailures.Load().record(p.diagnosticKind, op, err, time.Since(started))
+		diagnostics.record(p.diagnosticKind, op, err, time.Since(started))
 		return zero, err
 	}
 	// ResolveUDP can fill DstIP on the caller's metadata. A core retry
@@ -123,12 +129,14 @@ func dialOnPath[T io.Closer](p *mobileTransport, ctx context.Context, metadata *
 		if any(conn) != nil {
 			_ = conn.Close()
 		}
-		setupFailures.Load().record(p.diagnosticKind, op, failure, time.Since(started))
+		diagnostics.record(p.diagnosticKind, op, failure, time.Since(started))
 		return zero, failure
 	}
-	if err != nil {
-		setupFailures.Load().record(p.diagnosticKind, op, err, time.Since(started))
+	diagnosticErr := err
+	if diagnosticErr == nil && any(conn) == nil {
+		diagnosticErr = errSetupResultMissing
 	}
+	diagnostics.record(p.diagnosticKind, op, diagnosticErr, time.Since(started))
 	return conn, err
 }
 

@@ -408,3 +408,26 @@ detector. These upstream cases remain unverified and unfixed by this round.
 This repository's automated script tests are mocked/local. Real radio, node,
 throughput, switching recovery, CPU and battery results require an authorized
 Android device and owned test endpoints. Do not invent such measurements from CI.
+
+## Reading a diagnostic export
+
+Export from the app's Logs page immediately after reproducing the issue, and
+send the exported text file rather than pasting a long excerpt. The footer
+`# End of retained application diagnostics` distinguishes a complete text
+export from a truncated copy. Even a complete export covers only retained
+records, not deleted, rotated or unobserved activity.
+
+A TCP entry-port RTT is not a proxy connection, and a proxy connection setup
+return is not proof of successful authentication or website access. Compare
+direct, setup and website evidence separately. The 200035 cellular capture
+showed VLESS direct TCP reachability for 3/3 entries and website health 0/3;
+that establishes different outcomes, not a particular remote failure cause.
+Check the selected node against one known working, authorized test resource
+and compare the client's diagnostics with corresponding server-side logs
+when available. Do not publish subscriptions, credentials, raw target
+addresses, traffic content, or device identifiers.
+
+A failed health check may involve connection establishment, TLS, a read
+deadline, or an unexpected HTTP response. Do not collapse these into proof
+of blocking or classify missing observations as successful. Keep actual
+protocol and configured checks unchanged while diagnosing the failure.

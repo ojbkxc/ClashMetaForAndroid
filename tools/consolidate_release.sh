@@ -3,14 +3,14 @@
 # No generic deletion path. The workflow verifies the signed APK before backup.
 set -Eeuo pipefail
 [[ "${GITHUB_REPOSITORY:-}" == ojbkxc/ClashMetaForAndroid ]]
-[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200035 ]]
+[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200036 ]]
 repo="repos/$GITHUB_REPOSITORY"
 target=$(git rev-parse HEAD)
 [[ "$target" == "$GITHUB_SHA" ]]
-old=59034c383a67301bb29b1899594ea48f4f9f93a9
-old_id=500282264
-old_hash=8964c1435b7722e43af0b6436d0200c6241796c1687654f020d4efe0a167bf5d
-old_sidecar=b12a21efb47c8cee3a5a9165851db5ac90f810c021853bff4beb9147311f84ef
+old=1f73c664d6c8c52a6fee589b363296efa4634a80
+old_id=500314419
+old_hash=fe2017b8a55ddb7dceb2d81891b868ad1d1df1e9a34fd82aa8643ae5fe6936e4
+old_sidecar=44c8af6cf5488f7671b5a0ea8024f835ebcced6e4b48813c35a189b014ed1fe5
 apk="cmfa-$TAG-alpha-arm64-v8a.apk"
 backup="release-backup/$TAG"
 assert_main() { [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]; }
@@ -29,7 +29,7 @@ old_metadata() {
       --arg hash "sha256:$old_hash" --arg sidecar "sha256:$old_sidecar" \
       '.id == $id and .tag_name == $tag and .target_commitish == $old and
        (.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-       (.body | contains("<!-- android-version-code: 200034 -->")) and
+       (.body | contains("<!-- android-version-code: 200035 -->")) and
        any(.assets[]; .name == $apk and .digest == $hash and .state == "uploaded") and
        any(.assets[]; .name == ($apk + ".sha256") and .digest == $sidecar and .state == "uploaded")' "$out"
 }
@@ -74,14 +74,14 @@ assert_backup_unchanged
 [[ -f "dist/$apk" && -f "dist/$apk.sha256" ]]
 (cd dist && sha256sum -c "$apk.sha256")
 cat > notes.md <<'NOTES'
-<!-- android-version-code: 200035 -->
+<!-- android-version-code: 200036 -->
 
 ## 蓝星网络 v2.0.3
-Android ARM64 · com.lxseek.alpha · 200035
+Android ARM64 · com.lxseek.alpha · 200036
 
-- 合并重复更新检查，保留强制更新与失败恢复。
-- 修正节点 DNS 分类、并发测速历史和连接配置重建。
-- 优化脱敏诊断导出顺序，区分累计值、最新快照与单次测试。
+- 完善协议连接、网络状态与网站测速诊断。
+- 保留测速实际结果，不将端口可达误报为代理可用。
+- 改善脱敏日志导出与诊断覆盖。
 - 保留原有分流策略、订阅、更新与日志功能。
 - 签名与前版一致，支持覆盖安装。
 NOTES
@@ -153,7 +153,7 @@ new_metadata() {
     gh api "$repo/releases/$id" > "$out"
     jq -e --argjson id "$id" --arg tag "$tag" --arg target "$target" --arg apk "$apk" --argjson draft "$is_draft" \
        '.id == $id and .draft == $draft and (.prerelease == false) and .tag_name == $tag and
-        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200035 -->")) and
+        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200036 -->")) and
         (.assets | length == 2) and
         any(.assets[]; .name == $apk and .state == "uploaded") and
         any(.assets[]; .name == ($apk + ".sha256") and .state == "uploaded")' "$out"

@@ -89,9 +89,87 @@ func TestAnyTLSRefusalIsTypedAndNoAdditionalAdapterRetry(t *testing.T) {
 			t.Fatal("refusal changed category, was retried, or produced a connection")
 		}
 	}
-	rows := SnapshotMobileTransportDiagnostics()
+	rows := setupFailures.Load().snapshot()
 	if len(rows) != 1 || !strings.Contains(rows[0], "protocol=anytls phase=tcp_setup result=refused count=2 ") ||
 		strings.Contains(rows[0], "fixture") {
 		t.Fatal("refusal not reported as two fixed diagnostic attempts")
+	}
+}
+
+type typedVlessTestDialer struct {
+	attempts atomic.Int32
+	err error
+}
+
+func (d *typedVlessTestDialer) DialContext(context.Context, string, string) (net.Conn, error) {
+	d.attempts.Add(1)
+	return nil, d.err
+}
+
+func (d *typedVlessTestDialer) ListenPacket(context.Context, string, string, netip.AddrPort) (net.PacketConn, error) {
+	d.attempts.Add(1)
+	return nil, d.err
+}
+
+// Use the exact pinned VLESS parser and adapter with the local diagnostic
+// error-chain patch. No real network I/O or credentials. A typed dialer
+// failure must remain typed across VLESS's error formatting and the
+// mobile wrapper and be attributed to this protocol's setup operation.
+func TestVlessTypedFailuresReachTransportDiagnostics(t *testing.T) {
+	previous := setupFailures.Load()
+	defer setupFailures.Store(previous)
+	for _, tc := range []struct {
+		label string
+		err error
+	}{
+		{"refused", syscall.ECONNREFUSED},
+		{"timeout", context.DeadlineExceeded},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			ClearMobileTransportDiagnostics()
+			dialer := &typedVlessTestDialer{err: tc.err}
+			row := map[string]any{
+				"name": "fixture", "type": "vless", "server": "fixture.invalid",
+				"port": 443, "uuid": "11111111-1111-4111-8111-111111111111",
+				"network": "tcp", "udp": true,
+			}
+			p, err := adapter.ParseProxy(row, adapter.WithDialerForAPI(dialer))
+			if err != nil {
+				t.Fatal("valid VLESS adapter fixture failed")
+			}
+			defer p.Close()
+			if clients := prepareMobileTransports([]map[string]any{row}, map[string]C.Proxy{"fixture": p}); len(clients) != 1 {
+				t.Fatal("mobile wrapper missing")
+			}
+
+			c, err := p.DialContext(context.Background(), &C.Metadata{Host: "destination.invalid", DstPort: 443})
+			if c != nil || !errors.Is(err, tc.err) || dialer.attempts.Load() != 1 {
+				t.Fatal("typed TCP failure was flattened, retried or returned a connection")
+			}
+			want := p.Addr() + " connect error: " + tc.err.Error()
+			if err.Error() != want {
+				t.Fatal("wrapping changed the adapter error text")
+			}
+
+			pc, err := p.ListenPacketContext(context.Background(), &C.Metadata{
+				NetWork: C.UDP, DstIP: netip.MustParseAddr("192.0.2.42"), DstPort: 443,
+			})
+			if pc != nil || !errors.Is(err, tc.err) || dialer.attempts.Load() != 2 {
+				t.Fatal("typed UDP failure was flattened, retried or returned a connection")
+			}
+			if err.Error() != want {
+				t.Fatal("wrapping changed the adapter error text")
+			}
+			rows := setupFailures.Load().snapshot()
+			got := strings.Join(rows, "\n")
+			for _, phase := range []string{"tcp_setup", "udp_setup"} {
+				if !strings.Contains(got, "protocol=vless phase="+phase+" result="+tc.label+" count=1 ") {
+					t.Fatal("typed failure did not reach protocol-specific diagnostics")
+				}
+			}
+			if len(rows) != 2 || strings.Contains(got, "fixture") || strings.Contains(got, "destination") {
+				t.Fatal("diagnostic counter leaked identifiers or misattributed failure")
+			}
+		})
 	}
 }

@@ -123,14 +123,18 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
             val caps = if (legacy) connectivity.getNetworkCapabilities(network) else null
             val links = if (legacy) connectivity.getLinkProperties(network) else null
             selection.available(network, priority(caps), validated(caps), dns(links),
-                linksKnown = legacy && links != null, path = linkPath(links))
+                linksKnown = legacy && links != null, path = linkPath(links),
+                validationKnown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && caps != null)
             updates.trySend(Unit)
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            val status = selection.capabilities(network, priority(caps), validated(caps))
-            if (observing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && status != null)
-                D.record(D.Source.NETWORK, D.Event.NETWORK_VALIDATION_CHANGED, detail = status)
+            val status = selection.capabilities(network, priority(caps), validated(caps),
+                validationKnown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+            if (status != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+                ownership.publish(this@NetworkObserveModule) {
+                    if (observing) D.record(D.Source.NETWORK, D.Event.NETWORK_VALIDATION_CHANGED, detail = status)
+                }
             updates.trySend(Unit)
         }
 
@@ -142,8 +146,10 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
         override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
             // A blocked path must stop supporting new probes or supplying DNS before onLost.
             val status = selection.blocked(network, blocked)
-            if (observing && status != null)
-                D.record(D.Source.NETWORK, D.Event.NETWORK_BLOCKED_CHANGED, detail = status)
+            if (status != null)
+                ownership.publish(this@NetworkObserveModule) {
+                    if (observing) D.record(D.Source.NETWORK, D.Event.NETWORK_BLOCKED_CHANGED, detail = status)
+                }
             updates.trySend(Unit)
         }
 
@@ -163,12 +169,18 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
             connectivity.registerNetworkCallback(request, callback)
         } catch (e: RuntimeException) {
             Log.w("Network observation unavailable", e)
+            D.record(D.Source.NETWORK, D.Event.NETWORK_OBSERVE_REGISTRATION, D.Level.WARNING, detail = 0)
             return // leave Android's default network intact
         }
         ownership.claim(this) {
             Clash.claimNodeProbeNetwork(this)
             observing = true
+            D.record(D.Source.NETWORK, D.Event.NETWORK_OBSERVE_REGISTRATION, detail = 1)
         }
+        // A registered observer with no callbacks still has an initial absent
+        // selection to report. An empty publication never resets connections.
+        updates.trySend(Unit)
+        val diagnostics = SelectedPathDiagnosticPublication()
         val publication = NetworkPublication<Network>()
         val recovery = NetworkRecoveryDiagnostics()
         try {
@@ -191,6 +203,13 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
                     // A new probe callback must not run against previous-path DNS
                     // or race the reset which invalidates fresh measurements.
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) publishProbe(next)
+                    // The OS may deliver capabilities and blocked callbacks before
+                    // link properties make this candidate selectable. Record the
+                    // first owned selected snapshot even if no transition fired.
+                    val diagnostic = diagnostics.observe(selection.diagnosticSnapshot(next))
+                    diagnostic.presence?.let { D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_OBSERVED, detail = it) }
+                    diagnostic.validation?.let { D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_VALIDATION_STATE, detail = it) }
+                    diagnostic.blocked?.let { D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_BLOCKED_STATE, detail = it) }
                 }
                 if (accepted && change.pathChanged) {
                     val hasPath = next.network != null

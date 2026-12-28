@@ -2,6 +2,7 @@ package com.github.kr328.clash.service
 
 import com.github.kr328.clash.service.clash.module.NetworkPublication
 import com.github.kr328.clash.service.clash.module.NetworkSelection
+import com.github.kr328.clash.service.clash.module.SelectedPathDiagnosticPublication
 import com.github.kr328.clash.service.clash.module.soleIpv4Source
 import com.github.kr328.clash.service.clash.module.updateLegacyUnderlyingNetwork
 import java.net.InetAddress
@@ -9,6 +10,72 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NetworkHandoffRegressionTest {
+    @Test fun orderedAndroidCallbacksPublishInitialKnownValidationAndUnblockedBaseline() {
+        val paths = NetworkSelection<String>()
+        val diagnostics = SelectedPathDiagnosticPublication()
+        fun consume() = diagnostics.observe(paths.diagnosticSnapshot(paths.best()))
+        assertEquals(SelectedPathDiagnosticPublication.Change(0), consume())
+        assertEquals(SelectedPathDiagnosticPublication.Change(), consume())
+
+        // API 26+ onAvailable then capabilities, links, blocked callback.
+        paths.available("cell", null, false, emptyList(), linksKnown = false, validationKnown = false)
+        assertNull(paths.capabilities("cell", 4, true))
+        assertEquals(SelectedPathDiagnosticPublication.Change(), consume())
+        paths.dns("cell", listOf("private"), NetworkSelection.LinkPath("cell", setOf("default")))
+        assertEquals(SelectedPathDiagnosticPublication.Change(1, 22, 20), consume())
+        assertNull(paths.blocked("cell", false)) // no policy transition
+        assertEquals(SelectedPathDiagnosticPublication.Change(blocked = 21), consume())
+        repeat(10) {
+            assertNull(paths.capabilities("cell", 4, true))
+            assertNull(paths.blocked("cell", false))
+            assertEquals(SelectedPathDiagnosticPublication.Change(), consume())
+        }
+        assertEquals(20, paths.capabilities("cell", 4, false)) // existing transition code unchanged
+        assertEquals(SelectedPathDiagnosticPublication.Change(validation = 21), consume())
+    }
+
+    @Test fun blockedCallbackBeforeLinksIsCapturedAndNoMissingCallbackIsInvented() {
+        val paths = NetworkSelection<String>()
+        val diagnostics = SelectedPathDiagnosticPublication()
+        fun consume() = diagnostics.observe(paths.diagnosticSnapshot(paths.best()))
+        paths.available("wifi", null, false, emptyList(), linksKnown = false, validationKnown = false)
+        assertNull(paths.capabilities("wifi", 0, false))
+        assertNull(paths.blocked("wifi", false))
+        paths.dns("wifi", listOf("private"), NetworkSelection.LinkPath("wifi", setOf("default")))
+        assertEquals(SelectedPathDiagnosticPublication.Change(1, 11, 11), consume())
+        val old = paths.best()
+        assertEquals(11, paths.blocked("wifi", true))
+        assertNull(paths.diagnosticSnapshot(old)) // superseded snapshot, not unknown network
+        assertEquals(SelectedPathDiagnosticPublication.Change(), diagnostics.observe(null))
+        assertEquals(SelectedPathDiagnosticPublication.Change(0), consume())
+
+        // Fallback and recovery: even unchanged states must describe a new path.
+        paths.available("cell", 4, false, listOf("private"), validationKnown = false)
+        assertEquals(SelectedPathDiagnosticPublication.Change(1, 20, 20), consume())
+        paths.capabilities("cell", 4, false, validationKnown = true)
+        assertEquals(SelectedPathDiagnosticPublication.Change(validation = 21), consume())
+        paths.blocked("wifi", false)
+        assertEquals(SelectedPathDiagnosticPublication.Change(validation = 11, blocked = 11), consume())
+    }
+
+    @Test fun knownSnapshotDoesNotChangeProbeEpochOrResetPolicy() {
+        val paths = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        val diagnostics = SelectedPathDiagnosticPublication()
+        paths.available("cell", 4, false, listOf("private"), validationKnown = false)
+        val before = paths.best()
+        publication.accept(before)
+        diagnostics.observe(paths.diagnosticSnapshot(before))
+        paths.capabilities("cell", 4, false, validationKnown = true)
+        paths.blocked("cell", false)
+        val current = paths.best()
+        assertSame(before, current)
+        assertTrue(paths.isProbePath(before))
+        assertEquals(NetworkPublication.Change(false, false, false), publication.accept(current))
+        assertEquals(SelectedPathDiagnosticPublication.Change(validation = 21, blocked = 21),
+            diagnostics.observe(paths.diagnosticSnapshot(current)))
+    }
+
     @Test fun diagnosticCodesRecordOnlySelectedPathTransitions() {
         val paths = NetworkSelection<String>()
         paths.available("cell", 4, true, listOf("private-dns"))

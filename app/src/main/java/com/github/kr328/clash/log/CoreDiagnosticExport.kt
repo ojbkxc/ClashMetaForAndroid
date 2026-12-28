@@ -4,6 +4,7 @@ import com.github.kr328.clash.core.model.LogMessage
 import com.github.kr328.clash.design.model.LogFile
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 
 internal class CoreExportSizeLimitException : IOException("Chronological core export exceeds bounded memory window")
 
@@ -15,6 +16,28 @@ internal object CoreDiagnosticExport {
     private const val MAX_RECORDS = 65536
 
     data class Record(val capture: String, val message: LogMessage)
+
+    data class Coverage(val files: Int, val managed: Int, val bytes: Long, val incompleteTails: Int) {
+        fun line() = "# Core retained coverage: files=$files managed=$managed bytes=$bytes incomplete_tail_files=$incompleteTails"
+    }
+
+    /** The snapshot's byte count includes framing and any incomplete final fragment;
+     * only complete, newline-terminated records reach the parser. */
+    fun coverage(files: List<Pair<LogFile, File>>): Coverage {
+        var bytes = 0L
+        var incomplete = 0
+        for ((_, file) in files) {
+            RandomAccessFile(file, "r").use { input ->
+                val size = input.length()
+                bytes += size
+                if (size > 0) {
+                    input.seek(size - 1)
+                    if (input.read() != '\n'.code) incomplete++
+                }
+            }
+        }
+        return Coverage(files.size, files.count { LogFile.isManaged(it.first.fileName) }, bytes, incomplete)
+    }
 
     fun orderedOrNull(
         files: List<Pair<LogFile, File>>,
