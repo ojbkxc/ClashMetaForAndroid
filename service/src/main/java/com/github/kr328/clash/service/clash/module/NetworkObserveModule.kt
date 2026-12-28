@@ -11,6 +11,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.core.content.getSystemService
 import com.github.kr328.clash.common.constants.Intents
@@ -127,7 +128,9 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            selection.capabilities(network, priority(caps), validated(caps))
+            val status = selection.capabilities(network, priority(caps), validated(caps))
+            if (observing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && status != null)
+                D.record(D.Source.NETWORK, D.Event.NETWORK_VALIDATION_CHANGED, detail = status)
             updates.trySend(Unit)
         }
 
@@ -138,7 +141,9 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
 
         override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
             // A blocked path must stop supporting new probes or supplying DNS before onLost.
-            selection.blocked(network, blocked)
+            val status = selection.blocked(network, blocked)
+            if (observing && status != null)
+                D.record(D.Source.NETWORK, D.Event.NETWORK_BLOCKED_CHANGED, detail = status)
             updates.trySend(Unit)
         }
 
@@ -165,10 +170,13 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
             observing = true
         }
         val publication = NetworkPublication<Network>()
+        val recovery = NetworkRecoveryDiagnostics()
         try {
             for (unused in updates) {
                 val next = selection.best()
                 val change = publication.accept(next)
+                val observedAt = if (change.pathChanged) SystemClock.elapsedRealtime() else 0L
+                val observedType = if (change.pathChanged) selection.pathType(next) else 0
                 val accepted = ownership.publish(this) {
                     change.notifyNative(
                         dns = { resetConnections ->
@@ -185,7 +193,16 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) publishProbe(next)
                 }
                 if (accepted && change.pathChanged) {
-                    D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_CHANGED, detail = if (next.network == null) 0 else 1)
+                    val hasPath = next.network != null
+                    D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_CHANGED, detail = if (hasPath) 1 else 0)
+                    val recoveredAfter = recovery.observe(hasPath, observedAt)
+                    if (hasPath) {
+                        D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_TYPE, detail = observedType)
+                        if (recoveredAfter != null)
+                            D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_RESTORED, detail = recoveredAfter)
+                    } else {
+                        D.record(D.Source.NETWORK, D.Event.NETWORK_PATH_LOST, D.Level.WARNING)
+                    }
                     enqueueEvent(next.network)
                 }
             }

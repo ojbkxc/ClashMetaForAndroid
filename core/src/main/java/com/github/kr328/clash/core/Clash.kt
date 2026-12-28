@@ -281,11 +281,18 @@ object Clash {
         )
     }
 
+    fun clearNetworkDiagnostics() = Bridge.nativeClearNetworkDiagnostics()
+
     fun subscribeLogcat(): ReceiveChannel<LogMessage> {
         return Channel<LogMessage>(32).apply {
             Bridge.nativeSubscribeLogcat(object : LogcatInterface {
-                override fun received(jsonPayload: String) {
-                    trySend(Json.decodeFromString(LogMessage.serializer(), jsonPayload))
+                override fun received(jsonPayload: String): Int {
+                    val result = trySend(Json.decodeFromString(LogMessage.serializer(), jsonPayload))
+                    return when {
+                        result.isSuccess -> 0
+                        result.isClosed -> 1
+                        else -> 2
+                    }
                 }
             })
         }

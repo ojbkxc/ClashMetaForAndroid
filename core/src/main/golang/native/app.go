@@ -14,7 +14,6 @@ import (
 	"cfa/native/tunnel"
 
 	"github.com/metacubex/mihomo/component/iface"
-	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/log"
 )
 
@@ -42,7 +41,7 @@ func notifyDnsChanged(dnsList C.c_string, resetConnections C.int) {
 		resetNetwork(&servers)
 	} else {
 		app.UpdateSystemDns(servers)
-		dns.FlushCacheWithDefaultResolver()
+		app.DispatchDNSReset()
 	}
 }
 
@@ -64,7 +63,7 @@ func resetNetwork(servers *string) {
 			app.UpdateSystemDns(*servers)
 		}
 		iface.FlushCache()
-		dns.FlushCacheWithDefaultResolver()
+		app.DispatchDNSReset()
 		resetTransports()
 	})
 }

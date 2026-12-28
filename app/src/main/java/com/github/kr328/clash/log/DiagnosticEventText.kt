@@ -1,10 +1,18 @@
 package com.github.kr328.clash.log
 
 import com.github.kr328.clash.common.log.DiagnosticJournal as D
+import com.github.kr328.clash.common.log.TunDiagnosticStage
 import java.util.Locale
 
 /** Stable diagnostic code plus a short explanation. Filtering/export retains the code. */
 object DiagnosticEventText {
+    private fun networkType(code: Int?) = when (code) {
+        1 -> "Wi-Fi"
+        2 -> "移动网络"
+        3 -> "以太网"
+        else -> "未知网络类型"
+    }
+
     fun describe(entry: D.Entry, locale: Locale = Locale.getDefault()): String {
         val code = "[${entry.source.name}] ${entry.event.name}"
         val numeric = entry.releaseTag?.let { " $it" }.orEmpty() + entry.detail?.let { " ($it)" }.orEmpty()
@@ -34,11 +42,27 @@ object DiagnosticEventText {
             D.Event.START_REQUEST -> "请求启动代理"
             D.Event.STOP_REQUEST -> "请求停止代理"
             D.Event.SERVICE_READY -> "代理配置已加载"
-            D.Event.SERVICE_STOPPED -> "服务已停止"
+            D.Event.SERVICE_STOPPED -> if (entry.source == D.Source.TUN) "VPN 服务销毁通知（清理结果见阶段日志）" else "服务已停止"
             D.Event.SERVICE_FAILED -> "服务运行失败"
             D.Event.VPN_PERMISSION_REQUIRED -> "等待系统 VPN 授权"
+            D.Event.TUN_STAGE -> TunDiagnosticStage.textFor(entry.detail)
             D.Event.NETWORK_PATH_CHANGED -> if (entry.detail == 1) "物理网络已切换或恢复" else "物理网络不可用"
             D.Event.DNS_CHANGED -> "DNS 地址数量变化"
+            D.Event.NETWORK_PATH_TYPE -> "当前物理网络：${networkType(entry.detail)}"
+            D.Event.NETWORK_PATH_LOST -> "未找到可用物理路径"
+            D.Event.NETWORK_PATH_RESTORED -> "物理路径恢复（两次观测间隔，秒；999 表示至少 999 秒）"
+            D.Event.NETWORK_VALIDATION_CHANGED -> "系统网络验证：${networkType(entry.detail?.div(10))}" +
+                when (entry.detail?.rem(10)) {
+                    1 -> " · 已验证"
+                    0 -> " · 未验证"
+                    else -> " · 状态未知"
+                }
+            D.Event.NETWORK_BLOCKED_CHANGED -> "系统网络访问：${networkType(entry.detail?.div(10))}" +
+                when (entry.detail?.rem(10)) {
+                    1 -> " · 受限"
+                    0 -> " · 限制解除"
+                    else -> " · 状态未知"
+                }
             D.Event.ROOT_REQUEST -> if (entry.detail == 1) "Root 已授权" else "Root 未授权"
             D.Event.ROOT_APPLY -> "Root 转发预检未通过"
             D.Event.ROOT_CLEANUP -> if (entry.detail == 1) "Root 规则清理已验证" else "Root 规则清理未确认"

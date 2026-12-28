@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import com.github.kr328.clash.common.Global
+import com.github.kr328.clash.core.Clash
 
 class StatusProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
@@ -23,6 +24,11 @@ class StatusProvider : ContentProvider() {
                         }
                     }
                 }
+            }
+            METHOD_CLEAR_NETWORK_DIAGNOSTICS -> Bundle().apply {
+                // This provider is private to the app. Clearing diagnostics
+                // must not start a VPN or change any connection settings.
+                putBoolean(KEY_CLEARED, runCatching { Clash.clearNetworkDiagnostics() }.isSuccess)
             }
             else -> super.call(method, arg, extras)
         }
@@ -66,6 +72,8 @@ class StatusProvider : ContentProvider() {
     companion object {
         const val METHOD_CURRENT_PROFILE = "currentProfile"
         const val KEY_TUN = "tun"
+        const val METHOD_CLEAR_NETWORK_DIAGNOSTICS = "clearNetworkDiagnostics"
+        const val KEY_CLEARED = "cleared"
 
         private const val CLASH_SERVICE_RUNNING_FILE = "service_running.lock"
 

@@ -13,6 +13,31 @@ internal fun soleIpv4Source(defaults: List<InetAddress>, addresses: Sequence<Ine
     }
 }
 
+/** Diagnostic codes only: no network identity, addresses, operator, or assumed radio generation. */
+internal fun networkTypeCode(priority: Int?): Int = when (priority) {
+    0 -> 1 // Wi-Fi
+    4 -> 2 // cellular (4G/5G not distinguishable here)
+    1 -> 3 // Ethernet
+    else -> 0
+}
+
+/** Tracks only observed loss/recovery publications, not inferred internet reachability. */
+internal class NetworkRecoveryDiagnostics {
+    private var lostAt: Long? = null
+    private var hadPath = false
+
+    fun observe(hasPath: Boolean, elapsedRealtime: Long): Int? {
+        if (!hasPath) {
+            if (hadPath && lostAt == null) lostAt = elapsedRealtime
+            return null
+        }
+        hadPath = true
+        val start = lostAt ?: return null
+        lostAt = null
+        return ((elapsedRealtime - start).coerceAtLeast(0) / 1000).coerceAtMost(999).toInt()
+    }
+}
+
 /** Selection is driven by callback lifetimes, never wall time. No sensitive link details are logged. */
 internal class NetworkSelection<K : Any> {
     data class Choice<K>(val network: K?, val generation: Long, val dns: List<String>, val probeEpoch: Long = generation)
@@ -76,9 +101,17 @@ internal class NetworkSelection<K : Any> {
         }
     }
 
-    @Synchronized fun capabilities(key: K, priority: Int?, validated: Boolean) {
-        val candidate = candidates[key] ?: return
+    /** A validation transition concerning the selected path, before or after
+     * fallback, is returned as a bounded transport/state code for diagnostics. */
+    @Synchronized fun capabilities(key: K, priority: Int?, validated: Boolean): Int? {
+        val candidate = candidates[key] ?: return null
+        val wasSelected = selected.network == key
+        val oldPriority = candidate.priority
+        val changedValidation = candidate.validated != validated
         if (updateCapabilities(candidate, priority, validated)) refreshSelection()
+        return if (changedValidation && (wasSelected || selected.network == key))
+            networkTypeCode(priority ?: oldPriority) * 10 + if (validated) 1 else 0
+        else null
     }
 
     private fun updateCapabilities(candidate: Candidate, priority: Int?, validated: Boolean): Boolean {
@@ -141,15 +174,17 @@ internal class NetworkSelection<K : Any> {
         return true
     }
 
-    @Synchronized fun blocked(key: K, blocked: Boolean) {
-        candidates[key]?.let {
-            if (it.blocked != blocked) {
-                it.blocked = blocked
-                it.generation = ++generation
-                it.probeEpoch = it.generation
-                refreshSelection()
-            }
-        }
+    @Synchronized fun blocked(key: K, blocked: Boolean): Int? {
+        val candidate = candidates[key] ?: return null
+        if (candidate.blocked == blocked) return null
+        val wasSelected = selected.network == key
+        candidate.blocked = blocked
+        candidate.generation = ++generation
+        candidate.probeEpoch = candidate.generation
+        refreshSelection()
+        return if (wasSelected || selected.network == key)
+            networkTypeCode(candidate.priority) * 10 + if (blocked) 1 else 0
+        else null
     }
 
     private fun recoverLosing(candidate: Candidate) {
@@ -187,6 +222,11 @@ internal class NetworkSelection<K : Any> {
     }
 
     @Synchronized fun best(): Choice<K> = selected
+
+    @Synchronized fun pathType(choice: Choice<K>): Int {
+        if (selected.network != choice.network || selected.generation != choice.generation) return 0
+        return networkTypeCode(candidates[choice.network]?.priority)
+    }
 
     private fun refreshSelection() {
         val best = candidates.entries.asSequence()

@@ -1,6 +1,9 @@
 package com.github.kr328.clash.service
 
 import com.github.kr328.clash.common.log.DiagnosticJournal as D
+import com.github.kr328.clash.common.log.TunDiagnosticStage as TS
+import com.github.kr328.clash.common.log.traceTunEstablish
+import com.github.kr328.clash.common.log.traceTunOperation
 
 import android.annotation.TargetApi
 import android.app.PendingIntent
@@ -36,11 +39,15 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     private var stopReceiverRegistered = false
     private val stopReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intents.ACTION_CLASH_REQUEST_STOP) requestShutdown()
+            if (intent?.action == Intents.ACTION_CLASH_REQUEST_STOP) {
+                TS.STOP_BROADCAST_RECEIVED.record()
+                requestShutdown()
+            }
         }
     }
 
     private val runtime = clashRuntime {
+        TS.RUNTIME_ENTERED.record()
         val store = ServiceStore(self)
 
         // Native resources belong to this parent even if an asynchronous child
@@ -49,7 +56,9 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         withTunLifetime(close = {
             StatusProvider.quiesce(self)
             try {
-                tun.close()
+                traceTunOperation(TS.CLEANUP_STARTED, TS.CLEANUP_RETURNED, TS.CLEANUP_EXCEPTION) {
+                    tun.close()
+                }
             } finally {
                 stopSelf()
             }
@@ -101,8 +110,9 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
                 // Normal stop/owner teardown is not a runtime failure.
                 throw cancelled
             } catch (e: Exception) {
+                TS.RUNTIME_EXCEPTION.record()
                 D.recordServiceException(D.Source.TUN, e)
-                Log.e("Create clash runtime: ${e.message}", e)
+                Log.e("Create clash runtime failed")
 
                 reason = e.message
             }
@@ -112,7 +122,10 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     override fun onCreate() {
         super.onCreate()
 
-        if (!StatusProvider.claim(this)) return stopSelf()
+        if (!StatusProvider.claim(this)) {
+            TS.OWNER_REJECTED.record()
+            return stopSelf()
+        }
 
         // Register before announcing foreground startup. Waiting for a runtime
         // child to run lost disconnect broadcasts during slow startup.
@@ -143,6 +156,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     }
 
     override fun onRevoke() {
+        TS.REVOKE_CALLBACK.record()
         requestShutdown()
     }
 
@@ -161,7 +175,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         // has already acquired that lock and installed its own tunnel.
         cancelAndJoinBlocking()
 
-        Log.i("TunService destroyed: ${reason ?: "successfully"}")
+        Log.i(if (reason == null) "TunService destroyed" else "TunService destroyed after failure")
 
         super.onDestroy()
     }
@@ -252,7 +266,9 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
 
             // System Proxy
             if (Build.VERSION.SDK_INT >= 29 && store.systemProxy) {
-                listenHttp()?.let {
+                val localProxy = listenHttp()
+                if (localProxy == null) TS.LOOPBACK_UNAVAILABLE.record()
+                localProxy?.let {
                     setHttpProxy(
                         ProxyInfo.buildDirectProxy(
                             it.address.hostAddress,
@@ -267,21 +283,22 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
                 allowBypass()
             }
 
-            val descriptor = establish()
+            val descriptor = traceTunEstablish { establish() }
                 ?: throw IllegalStateException("Establish VPN rejected by system")
             // The original belongs to Android/Kotlin until JNI returns.
             // Native start duplicates it only after its callback setup succeeds.
             // Any exception before that boundary still closes the original.
             descriptor.use { pfd ->
-                attach(
-                    TunModule.TunDevice(
-                        fd = pfd.fd,
-                        stack = store.tunStackMode,
-                        gateway = "$TUN_GATEWAY/$TUN_SUBNET_PREFIX" + if (store.allowIpv6) ",$TUN_GATEWAY6/$TUN_SUBNET_PREFIX6" else "",
-                        portal = TUN_PORTAL + if (store.allowIpv6) ",$TUN_PORTAL6" else "",
-                        dns = if (store.dnsHijacking) NET_ANY else (TUN_DNS + if (store.allowIpv6) ",$TUN_DNS6" else ""),
-                    )
+                val device = TunModule.TunDevice(
+                    fd = pfd.fd,
+                    stack = store.tunStackMode,
+                    gateway = "$TUN_GATEWAY/$TUN_SUBNET_PREFIX" + if (store.allowIpv6) ",$TUN_GATEWAY6/$TUN_SUBNET_PREFIX6" else "",
+                    portal = TUN_PORTAL + if (store.allowIpv6) ",$TUN_PORTAL6" else "",
+                    dns = if (store.dnsHijacking) NET_ANY else (TUN_DNS + if (store.allowIpv6) ",$TUN_DNS6" else ""),
                 )
+                traceTunOperation(TS.ATTACH_STARTED, TS.ATTACH_RETURNED, TS.ATTACH_EXCEPTION) {
+                    attach(device)
+                }
             }
         }
     }

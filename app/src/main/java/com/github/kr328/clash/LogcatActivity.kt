@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.common.log.DiagnosticJournal
+import com.github.kr328.clash.log.DiagnosticNetworkSummary
 import java.util.Date
 import com.github.kr328.clash.common.util.fileName
 import com.github.kr328.clash.common.util.intent
@@ -143,10 +144,11 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                         LogcatDesign.Request.SyncDetails -> startActivity(SyncLogActivity::class.intent)
                         LogcatDesign.Request.ClearAll -> {
                             val cleared = withContext(Dispatchers.IO) {
+                                val native = StatusClient(this@LogcatActivity).clearNetworkDiagnostics()
                                 val app = DiagnosticJournal.clearRetained()
                                 val core = LogcatWriter.clearRetained(this@LogcatActivity)
                                 val sync = runCatching { SyncLog.clearAsync().get() }.isSuccess
-                                app && core && sync
+                                native && app && core && sync
                             }
                             stamp = null
                             design.resetAfterClear()
@@ -317,6 +319,8 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                 out.writeHeader(Date())
                 out.appendLine("# All retained application diagnostics (rotated/cleared records cannot be recovered)")
                 out.appendLine("# App ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android SDK ${android.os.Build.VERSION.SDK_INT}")
+                val networkSummary = DiagnosticNetworkSummary(journal)
+                networkSummary.journalLines().forEach { out.appendLine(it) }
                 out.appendLine("# Crash and handled exceptions (class and stack frames only): ${crashes.size}")
                 for (detail in crashes) {
                     coroutine.ensureActive()
@@ -340,10 +344,12 @@ class LogcatActivity : BaseActivity<LogcatDesign>() {
                     LogcatReader(file).use { reader ->
                         reader.forEachRetainedMessage { message ->
                             coroutine.ensureActive()
+                            networkSummary.observeCore(message.message)
                             out.writeMessage(message.copy(message = "[CORE] ${message.message}"))
                         }
                     }
                 }
+                networkSummary.coreLines().forEach { out.appendLine(it) }
                 out.appendLine("# Subscription sync details")
                 sync.lineSequence().forEach { line ->
                     coroutine.ensureActive()

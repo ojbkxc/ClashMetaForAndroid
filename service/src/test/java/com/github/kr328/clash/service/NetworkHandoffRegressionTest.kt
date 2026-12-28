@@ -9,6 +9,45 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NetworkHandoffRegressionTest {
+    @Test fun diagnosticCodesRecordOnlySelectedPathTransitions() {
+        val paths = NetworkSelection<String>()
+        paths.available("cell", 4, true, listOf("private-dns"))
+        assertEquals(2, paths.pathType(paths.best()))
+        paths.available("wifi", 0, true, listOf("private-dns"))
+        val wifi = paths.best()
+        assertEquals(1, paths.pathType(wifi))
+        assertNull(paths.capabilities("wifi", 0, true))
+        assertEquals(10, paths.capabilities("wifi", 0, false))
+        assertEquals(2, paths.pathType(paths.best()))
+        assertEquals(0, paths.pathType(wifi)) // stale snapshots are unknown
+        assertEquals(11, paths.capabilities("wifi", 0, true))
+        assertEquals(11, paths.blocked("wifi", true))
+        assertNull(paths.blocked("wifi", true))
+        assertEquals(2, paths.pathType(paths.best()))
+        assertEquals(10, paths.blocked("wifi", false))
+        assertNull(paths.blocked("wifi", false))
+        paths.available("ethernet", 1, false, emptyList())
+        assertNull(paths.capabilities("ethernet", 1, false))
+        paths.lost("wifi")
+        paths.capabilities("ethernet", 1, true)
+        assertEquals(3, paths.pathType(paths.best()))
+        paths.lost("ethernet")
+        paths.lost("cell")
+        assertEquals(0, paths.pathType(paths.best()))
+    }
+
+    @Test fun recoveryDurationIsMonotonicBoundedAndDoesNotInventStartupLoss() {
+        val recovery = com.github.kr328.clash.service.clash.module.NetworkRecoveryDiagnostics()
+        assertNull(recovery.observe(false, 100))
+        assertNull(recovery.observe(true, 200))
+        assertNull(recovery.observe(false, 300))
+        assertNull(recovery.observe(false, 1300))
+        assertEquals(2, recovery.observe(true, 2800))
+        assertNull(recovery.observe(true, 3000))
+        assertNull(recovery.observe(false, 5000))
+        assertEquals(999, recovery.observe(true, 2_000_000))
+    }
+
     @Test fun positiveRecoveryAndUnblockAreOrderIndependentWithoutRevivingBlockedPath() {
         // Capability/link and blocked-status callbacks are independent.
         // Keep the hard block until explicit unblock, regardless of whether

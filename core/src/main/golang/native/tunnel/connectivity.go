@@ -7,7 +7,6 @@ import (
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/constant/provider"
-	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 )
 
@@ -86,21 +85,27 @@ func runHealthTargets(targets []healthTarget, current func() bool) {
 	wg.Wait()
 }
 
-func HealthCheck(name string) error {
+func HealthCheck(name string) (resultErr error) {
+	started := time.Now()
+	providers := 0
+	defer func() {
+		elapsed := time.Since(started)
+		writeNetworkDiagnostic("health", "all", "batch", probeBatchStatus(resultErr), 1, elapsed)
+		writeNetworkDiagnostic("health", "all", "batch", "providers", providers, elapsed)
+	}()
 	gen := nodes.beginRouteHealth()
 	defer func() { nodes.finishRouteHealth(gen, time.Now()) }()
 	p := tunnel.Proxies()[name]
 	if p == nil {
-		log.Warnln("Request health check for `%s`: not found", name)
 		return errNodeUnavailable
 	}
 	g, ok := p.Adapter().(outboundgroup.ProxyGroup)
 	if !ok {
-		log.Warnln("Request health check for `%s`: invalid type %s", name, p.Type().String())
 		return errNodeUnavailable
 	}
 
 	targets := healthTargets(g)
+	providers = len(targets)
 	current := func() bool {
 		return routeHealthGenerationCurrent(gen) && tunnel.Proxies()[name] == p && healthTargetsCurrent(targets)
 	}
@@ -113,10 +118,12 @@ func HealthCheck(name string) error {
 	if !current() {
 		return errNodeUnavailable
 	}
+	logWebsiteDiagnostic(g, gen, started, current)
 	return nil
 }
 
 func HealthCheckAll() {
+	started := time.Now()
 	gen := nodes.beginRouteHealth()
 	defer func() { nodes.finishRouteHealth(gen, time.Now()) }()
 	var groups []outboundgroup.ProxyGroup
@@ -148,4 +155,11 @@ func HealthCheckAll() {
 		return true
 	}
 	runHealthTargets(targets, current)
+	status := "unavailable_or_changed"
+	if current() {
+		status = "complete"
+	}
+	elapsed := time.Since(started)
+	writeNetworkDiagnostic("health", "all", "batch", status, 1, elapsed)
+	writeNetworkDiagnostic("health", "all", "batch", "providers", len(targets), elapsed)
 }

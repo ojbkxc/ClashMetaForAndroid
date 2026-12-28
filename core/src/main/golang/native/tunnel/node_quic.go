@@ -64,6 +64,7 @@ func measureQUIC(ctx context.Context, addr string, opts []dialer.Option, name st
 		ServerName: name, MinVersion: tls.VersionTLS13, NextProtos: []string{"h3"},
 	}})
 	if err != nil || name == "" {
+		observeProbe(ctx, probeUnsupported)
 		return unknownDisplayDelay
 	}
 	return handshakeRTTOnPath(ctx, addr, opts, tlsConfig, path)
@@ -84,15 +85,21 @@ func handshakeRTTOnPath(ctx context.Context, addr string, opts []dialer.Option, 
 	pc, conn, err := quicdial.DialQuic(ctx, addr, opts, packetDialer, tlsConfig,
 		&quic.Config{HandshakeIdleTimeout: nodeConnectTimeout, EnableDatagrams: true}, quicdial.DialQuicOption{})
 	if err != nil {
+		observeProbe(ctx, classifyProbeError(err, "quic"))
 		return unknownDisplayDelay
 	}
 	defer pc.Close()
 	defer conn.CloseWithError(0, "")
 	if conn.ConnectionState().TLS.NegotiatedProtocol != "h3" {
+		observeProbe(ctx, probeTLS)
 		return unknownDisplayDelay
 	}
 	s := conn.ConnectionStats()
-	return measuredQUICRTT(s)
+	ms := measuredQUICRTT(s)
+	if ms == unknownDisplayDelay {
+		observeProbe(ctx, probeNoRTT)
+	}
+	return ms
 }
 
 func measuredQUICRTT(s quic.ConnectionStats) int {

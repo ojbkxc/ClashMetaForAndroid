@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
@@ -25,6 +26,7 @@ type mobileTransport struct {
 	current *pathClient
 	reopen  func() (outbound.ProxyAdapter, error)
 	closed  bool
+	diagnosticKind C.AdapterType // immutable logical protocol identity
 }
 
 type pathClient struct {
@@ -89,10 +91,12 @@ func (p *mobileTransport) finish(d *pathDial) bool {
 }
 
 func dialOnPath[T io.Closer](p *mobileTransport, ctx context.Context, metadata *C.Metadata,
-	open func(outbound.ProxyAdapter, context.Context, *C.Metadata) (T, error)) (T, error) {
+	op setupOperation, open func(outbound.ProxyAdapter, context.Context, *C.Metadata) (T, error)) (T, error) {
+	started := time.Now()
 	var zero T
 	d, child, err := p.start(ctx)
 	if err != nil {
+		setupFailures.Load().record(p.diagnosticKind, op, err, time.Since(started))
 		return zero, err
 	}
 	// ResolveUDP can fill DstIP on the caller's metadata. A core retry
@@ -106,17 +110,21 @@ func dialOnPath[T io.Closer](p *mobileTransport, ctx context.Context, metadata *
 		if any(conn) != nil {
 			_ = conn.Close()
 		}
+		setupFailures.Load().record(p.diagnosticKind, op, errPathChanged, time.Since(started))
 		return zero, errPathChanged
+	}
+	if err != nil {
+		setupFailures.Load().record(p.diagnosticKind, op, err, time.Since(started))
 	}
 	return conn, err
 }
 
 func (p *mobileTransport) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
-	return dialOnPath(p, ctx, metadata, outbound.ProxyAdapter.DialContext)
+	return dialOnPath(p, ctx, metadata, setupTCP, outbound.ProxyAdapter.DialContext)
 }
 
 func (p *mobileTransport) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
-	return dialOnPath(p, ctx, metadata, outbound.ProxyAdapter.ListenPacketContext)
+	return dialOnPath(p, ctx, metadata, setupUDP, outbound.ProxyAdapter.ListenPacketContext)
 }
 
 // Detach before cancellation. The observer never waits for a stalled dial.
@@ -186,7 +194,7 @@ func prepareMobileTransports(rows []map[string]any, parsed map[string]C.Proxy) m
 		if info.ProviderName != "" || info.SMUX || info.DialerProxy != "" || info.Interface != "" || info.RoutingMark != 0 {
 			continue
 		}
-		p := &mobileTransport{ProxyAdapter: initial, current: &pathClient{adapter: initial}}
+		p := &mobileTransport{ProxyAdapter: initial, current: &pathClient{adapter: initial}, diagnosticKind: initial.Type()}
 		switch initial.Type() {
 		case C.AnyTLS:
 			opts := outbound.AnyTLSOption{BasicOption: basic}

@@ -19,6 +19,11 @@ class StatusClient(private val context: Context) {
 
     fun currentProfile(): String? = currentStatus()?.name
 
+    fun clearNetworkDiagnostics(): Boolean = runCatching {
+        context.contentResolver.call(uri, StatusProvider.METHOD_CLEAR_NETWORK_DIAGNOSTICS, null, null)
+            ?.getBoolean(StatusProvider.KEY_CLEARED, false) == true
+    }.getOrDefault(false)
+
     fun currentStatus(): ReadyStatus? {
         return try {
             val result = context.contentResolver.call(

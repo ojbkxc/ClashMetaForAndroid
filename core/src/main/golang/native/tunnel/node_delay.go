@@ -531,7 +531,11 @@ var errNodeUnavailable = errors.New("node_changed")
 var errNodeBusy = errors.New("node_batch_busy")
 var errNodeRecent = errors.New("node_test_recent")
 
-func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(context.Context, C.Proxy, nodeTarget) int) error {
+func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(context.Context, C.Proxy, nodeTarget) int) (resultErr error) {
+	started := time.Now()
+	diagnostic := &probeDiagnosticBatch{}
+	eligibleCount, plannedCount := 0, 0
+	defer func() { diagnostic.log(started, len(candidates), eligibleCount, plannedCount, resultErr) }()
 	// Validate once outside the batch lock; actual probe sockets check again.
 	if !nodeProtectionReady() {
 		return errNodeUnavailable
@@ -566,13 +570,18 @@ func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(con
 			}
 		}
 	}
+	eligibleCount = len(targets)
 	// Large profiles progress on subsequent taps even if the first batch failed.
 	sort.SliceStable(list, func(i, j int) bool { return b.samples[list[i]].at.Before(b.samples[list[j]].at) })
 	if len(list) > nodeBatchLimit {
 		list = list[:nodeBatchLimit]
 	}
+	plannedCount = len(list)
 	b.mu.Unlock()
 	defer func() {
+		if ctx.Err() != nil {
+			diagnostic.terminal = classifyProbeError(ctx.Err(), "")
+		}
 		cancel()
 		b.mu.Lock()
 		if b.generation == gen {
@@ -594,14 +603,20 @@ func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(con
 					continue
 				}
 				single, stop := context.WithTimeout(ctx, nodeConnectTimeout)
-				ms := probe(single, p, targets[p])
+				reason := probeUnknown
+				ms := probe(context.WithValue(single, probeDiagnosticContextKey{}, &reason), p, targets[p])
+				if ms > 0 && ms < unknownDisplayDelay {
+					reason = probeOK
+				}
 				stop()
 				ready := nodeProtectionReady()
 				b.mu.Lock()
-				if ready && gen == b.generation && ctx.Err() == nil && targets[p].current() {
+				valid := ready && gen == b.generation && ctx.Err() == nil && targets[p].current()
+				if valid {
 					b.samples[p] = nodeReading{at: time.Now(), ms: ms, target: targets[p]}
 				}
 				b.mu.Unlock()
+				diagnostic.record(p.Type(), reason, !valid)
 			}
 		}()
 	}
@@ -642,11 +657,13 @@ func measureNode(ctx context.Context, p C.Proxy, target nodeTarget) int {
 	if runtime.GOOS == "android" {
 		current, bind := app.ActiveNodeProbePath()
 		if current == nil || !current() {
+			observeProbe(ctx, probeProtection)
 			return unknownDisplayDelay
 		}
 		path := &probeSocketPath{current: current, bind: bind}
 		ms := measureNodeRTT(ctx, p, target, path)
 		if !current() {
+			observeProbe(ctx, probeProtection)
 			return unknownDisplayDelay
 		}
 		return ms
@@ -660,10 +677,12 @@ func measureNodeRTT(ctx context.Context, p C.Proxy, target nodeTarget, path *pro
 	// socket must be excluded by the captured VPN or bound to the verified
 	// physical Network; there is no unprotected fallback.
 	if dialer.DefaultSocketHook == nil || dialer.DefaultInterface.Load() != "" || dialer.DefaultRoutingMark.Load() != 0 {
+		observeProbe(ctx, probeUnsupported)
 		return unknownDisplayDelay
 	}
 	a, ok := p.Adapter().(interface{ DialOptions() []dialer.Option })
 	if !ok {
+		observeProbe(ctx, probeUnsupported)
 		return unknownDisplayDelay
 	}
 	opts := a.DialOptions()
@@ -672,6 +691,7 @@ func measureNodeRTT(ctx context.Context, p C.Proxy, target nodeTarget, path *pro
 		return measureQUIC(ctx, p.Addr(), opts, target.serverName, path)
 	case "tcp":
 	default:
+		observeProbe(ctx, probeUnsupported)
 		return unknownDisplayDelay
 	}
 	var c net.Conn
@@ -682,10 +702,15 @@ func measureNodeRTT(ctx context.Context, p C.Proxy, target nodeTarget, path *pro
 		c, err = dialer.DialContext(ctx, "tcp", p.Addr(), opts...)
 	}
 	if err != nil {
+		observeProbe(ctx, classifyProbeError(err, "tcp"))
 		return unknownDisplayDelay
 	}
 	defer c.Close()
 	// TCP_INFO measures the kernel's handshake RTT, not DNS, TLS, a proxy
 	// authentication exchange or a HEAD request to a remote test origin.
-	return nodeSocketRTT(c)
+	ms := nodeSocketRTT(c)
+	if ms == unknownDisplayDelay {
+		observeProbe(ctx, probeNoRTT)
+	}
+	return ms
 }

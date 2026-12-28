@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-existing:
-        description: 'Consolidate the two verified releases into v2.0.3 (200033) after checks'
+        description: 'Replace the sole verified v2.0.3 release with build 200034 after checks'
         type: boolean
         default: false
 
@@ -96,9 +96,9 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200033 ]]
-            [[ "$(git rev-parse refs/tags/v2.0.3)" == d46581679109d85f93a2f69c4262d83ccf8f8fb6 ]]
-            [[ "$(git rev-parse refs/tags/v2.0.4)" == 586a0122d9eefd3db0de0f95df5b621efc6d463a ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200034 ]]
+            [[ "$(git rev-parse refs/tags/v2.0.3)" == f94ca611f46eb5fdd05325e46fe7e5d9f6fef03d ]]
+            if git show-ref --verify --quiet refs/tags/v2.0.4; then exit 1; fi
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
             [[ "$(printf '%s\n' "$name" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]
@@ -214,7 +214,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-      - name: Back up both verified previous releases
+      - name: Back up the verified previous release
         if: inputs.replace-existing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -222,11 +222,11 @@ jobs:
           CODE: ${{ steps.version.outputs.code }}
         run: bash tools/consolidate_release.sh backup
 
-      - name: Keep previous releases for recovery
+      - name: Keep the previous release for recovery
         if: inputs.replace-existing
         uses: actions/upload-artifact@v7
         with:
-          name: previous-stable-releases
+          name: previous-stable-release
           path: release-backup/
           retention-days: 7
           if-no-files-found: error

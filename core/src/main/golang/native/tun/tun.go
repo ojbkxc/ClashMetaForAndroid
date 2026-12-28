@@ -1,7 +1,6 @@
 package tun
 
 import (
-	"encoding/json"
 	"io"
 	"net"
 	"net/netip"
@@ -16,7 +15,7 @@ import (
 )
 
 func Start(fd int, stack, gateway, portal, dns string) (io.Closer, error) {
-	log.Debugln("TUN: fd = %d, stack = %s, gateway = %s, portal = %s, dns = %s", fd, stack, gateway, portal, dns)
+	log.Debugln("[TUN] Preparing Android virtual interface")
 
 	tunStack, ok := C.StackTypeMapping[strings.ToLower(stack)]
 	if !ok {
@@ -34,7 +33,7 @@ func Start(fd int, stack, gateway, portal, dns string) (io.Closer, error) {
 		if err != nil {
 			// The descriptor is still ours; no upstream listener exists.
 			_ = syscall.Close(fd)
-			log.Errorln("TUN: %s", err)
+			log.Errorln("[TUN] Invalid generated interface prefix")
 			return nil, err
 		}
 
@@ -56,7 +55,7 @@ func Start(fd int, stack, gateway, portal, dns string) (io.Closer, error) {
 			// Validate the generated literal before handing off the FD.
 			// Mihomo otherwise rejects this same value before opening the TUN.
 			_ = syscall.Close(fd)
-			log.Errorln("TUN: %s", err)
+			log.Errorln("[TUN] Invalid generated DNS endpoint")
 			return nil, err
 		}
 		dnsHijack = append(dnsHijack, dnsAddr)
@@ -75,15 +74,12 @@ func Start(fd int, stack, gateway, portal, dns string) (io.Closer, error) {
 		FileDescriptor:      fd,
 	}
 
-	tunOptions, _ := json.Marshal(options)
-	log.Debugln(string(tunOptions))
-
 	// After entry, sing_tun may have opened and closed the descriptor on
 	// failure. Its current API cannot distinguish that from pre-open errors.
 	// Never blindly close this integer again after it may have been reused.
 	listener, err := sing_tun.New(options, tunnel.Tunnel)
 	if err != nil {
-		log.Errorln("TUN: %s", err)
+		log.Errorln("[TUN] Native listener initialization failed")
 		return nil, err
 	}
 

@@ -387,6 +387,12 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryConfiguration(JNIEnv *
 }
 
 JNIEXPORT void JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeClearNetworkDiagnostics(JNIEnv *env, jobject thiz) {
+    TRACE_METHOD();
+    clearNetworkDiagnostics();
+}
+
+JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeSubscribeLogcat(JNIEnv *env, jobject thiz,
                                                                      jobject callback) {
     TRACE_METHOD();
@@ -538,7 +544,7 @@ static int call_logcat_interface_received_impl(void *callback, const char *paylo
 
     ATTACH_JNI();
 
-    (*env)->CallVoidMethod(env,
+    jint status = (*env)->CallIntMethod(env,
                            (jobject) callback,
                            (jmethodID) m_logcat_interface_received,
                            (jstring) new_string(payload));
@@ -547,7 +553,7 @@ static int call_logcat_interface_received_impl(void *callback, const char *paylo
         return 1;
     }
 
-    return 0;
+    return status == 0 || status == 2 ? status : 1;
 }
 
 static int open_content_impl(const char *url, char *error, int error_length) {
@@ -625,7 +631,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
     m_completable_complete_exceptionally = find_method(c_completable, "completeExceptionally",
                                                        "(Ljava/lang/Throwable;)Z");
     m_logcat_interface_received = find_method(c_logcat_interface, "received",
-                                              "(Ljava/lang/String;)V");
+                                              "(Ljava/lang/String;)I");
     m_clash_exception = find_method(_c_clash_exception, "<init>",
                                     "(Ljava/lang/String;)V");
     m_get_message = find_method(c_throwable, "getMessage",

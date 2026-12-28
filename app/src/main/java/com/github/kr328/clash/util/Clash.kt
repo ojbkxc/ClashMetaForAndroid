@@ -1,6 +1,8 @@
 package com.github.kr328.clash.util
 
 import com.github.kr328.clash.common.log.DiagnosticJournal as D
+import com.github.kr328.clash.common.log.TunDiagnosticStage as TS
+import com.github.kr328.clash.common.log.traceTunOperation
 
 import android.content.Context
 import android.content.Intent
@@ -17,11 +19,21 @@ fun Context.startClashService(): Intent? {
     D.record(D.Source.TUN, D.Event.START_REQUEST)
     return dispatchVpnStart(
         prepare = {
-            VpnService.prepare(this).also { permission ->
-                if (permission != null) D.record(D.Source.TUN, D.Event.VPN_PERMISSION_REQUIRED)
+            val permission = try {
+                VpnService.prepare(this)
+            } catch (error: Exception) {
+                TS.PREPARE_EXCEPTION.record()
+                throw error
+            }
+            if (permission != null) D.record(D.Source.TUN, D.Event.VPN_PERMISSION_REQUIRED)
+            else TS.PREPARE_NO_UI.record()
+            permission
+        },
+        startVpn = {
+            traceTunOperation(null, TS.FOREGROUND_REQUEST_RETURNED, TS.FOREGROUND_REQUEST_EXCEPTION) {
+                startForegroundServiceCompat(TunService::class.intent)
             }
         },
-        startVpn = { startForegroundServiceCompat(TunService::class.intent) },
     )
 }
 

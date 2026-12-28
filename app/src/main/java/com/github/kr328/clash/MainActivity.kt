@@ -15,6 +15,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.github.kr328.clash.common.log.DiagnosticJournal
+import com.github.kr328.clash.common.log.TunDiagnosticStage
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.constants.Permissions
 import com.github.kr328.clash.common.compat.registerReceiverCompat
@@ -800,6 +801,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             ActivityResultContracts.StartActivityForResult(),
             vpnRequest
         )
+        if (result.resultCode != RESULT_OK) TunDiagnosticStage.PERMISSION_RESULT_UNCONFIRMED.record()
         if (isFinishing || isDestroyed ||
             (automaticForUpdate && !UpdateChecker.canDispatchStartupConnection())) return false
         if (result.resultCode == RESULT_OK && startClashService() == null) return true
