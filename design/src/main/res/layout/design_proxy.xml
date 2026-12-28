@@ -239,7 +239,7 @@
                             android:layout_height="wrap_content"
                             android:clipToPadding="false"
                             android:paddingHorizontal="12dp"
-                            android:paddingVertical="2dp"
+                            android:paddingVertical="0dp"
                             android:requiresFadingEdge="horizontal"
                             android:fadingEdgeLength="12dp"
                             android:scrollbars="none"

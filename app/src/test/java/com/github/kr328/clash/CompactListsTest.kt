@@ -66,6 +66,28 @@ class CompactListsTest {
         assertTrue(source.contains("effectiveMode.takeIf { state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun }"))
     }
 
+    @Test fun regionPillsAreCompactWithoutReducingTouchTargetsOrAddingEmptyChoices() {
+        val nodes = layout("design_proxy.xml").getElementsByTagName("HorizontalScrollView")
+        val scroll = (0 until nodes.length).map { nodes.item(it) as Element }.single {
+            it.getAttributeNS(android, "id") == "@+id/region_filter_scroll"
+        }
+        assertEquals("0dp", scroll.getAttributeNS(android, "paddingVertical"))
+        assertEquals("horizontal", scroll.getAttributeNS(android, "requiresFadingEdge"))
+        val source = repo.resolve("design/src/main/java/com/github/kr328/clash/design/ProxyDesign.kt").readText()
+        val build = source.substringAfter("private fun buildRegionChips()").substringBefore("private fun routeChipBackground")
+        assertTrue(build.contains("minimumHeight = (48f * density)"))
+        assertTrue(build.contains("minimumWidth = (56f * density)"))
+        assertTrue(build.contains("maxLines = 1"))
+        assertTrue(build.contains("filter { it.first in available }"))
+        assertTrue(build.contains("lastDisplayedRegion = null"))
+        val styles = source.substringAfter("private fun updateRegionChipStyles()").substringBefore("private fun updateRegionVisibility()")
+        assertTrue(styles.contains("InsetDrawable("))
+        assertTrue(styles.contains("val inset = (8f * density)"))
+        assertTrue(styles.contains("radiusDp = 16f"))
+        assertTrue(styles.contains("setStateDescription"))
+        assertTrue(styles.contains("updateRegionVisibility()"))
+    }
+
     @Test fun proxyPageNoLongerHasThePermanentLatencySummary() {
         val doc = layout("design_proxy.xml")
         val nodes = doc.getElementsByTagName("*")

@@ -5,9 +5,11 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -457,22 +459,27 @@ class ProxyDesign(
         val container = binding.regionFilterContainer
         container.removeAllViews()
         regionChipViews.clear()
+        lastDisplayedRegion = null
 
         val density = context.resources.displayMetrics.density
-        val padH = (12f * density).toInt()
-        val padV = (5f * density).toInt()
-        val marginEnd = (6f * density).toInt()
+        val marginEnd = (4f * density).toInt()
 
         val presets = ProxyMenu.REGION_PRESETS.map { it.pattern to context.getString(it.labelResId) }
         val extra = availableRegionPatterns.orEmpty().filter { pattern -> presets.none { it.first == pattern } }
             .mapNotNull { flag -> RouteRegionPreset.flagCountry(flag)?.let { flag to it } }
-        for ((pattern, label) in presets + extra) {
+        val available = availableRegionPatterns.orEmpty()
+        for ((pattern, label) in (presets + extra).filter { it.first in available }) {
             val chip = TextView(context).apply {
                 text = label
                 contentDescription = context.getString(R.string.route_region_filter_option, text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setPadding(padH, padV, padH, padV)
+                // The visual pill is 32dp tall at normal font scale, while
+                // the touch target remains 48dp and grows with larger fonts.
                 minimumHeight = (48f * density).toInt()
+                minimumWidth = (56f * density).toInt()
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
@@ -498,8 +505,8 @@ class ProxyDesign(
     }
 
     // Round clipped ripple for every chip: immediate touch feedback without optimistic mode changes.
-    private fun routeChipBackground(selected: Boolean, neutralFill: Boolean): Drawable {
-        val radius = 24f * context.resources.displayMetrics.density
+    private fun routeChipBackground(selected: Boolean, neutralFill: Boolean, radiusDp: Float = 24f): Drawable {
+        val radius = radiusDp * context.resources.displayMetrics.density
         fun shape(color: Int) = GradientDrawable().apply {
             cornerRadius = radius
             setColor(color)
@@ -515,13 +522,21 @@ class ProxyDesign(
     }
 
     private fun updateRegionChipStyles() {
-        updateRegionVisibility()
+        val density = context.resources.displayMetrics.density
+        val inset = (8f * density).toInt()
+        val horizontal = (14f * density).toInt()
+        val vertical = (11f * density).toInt()
         val activePattern = uiStore.proxyRegionFilter
         for ((pattern, chip) in regionChipViews) {
             chip.visibility = if (pattern in (availableRegionPatterns ?: emptySet())) View.VISIBLE else View.GONE
             val selected = pattern == activePattern
             chip.isSelected = selected
-            chip.background = routeChipBackground(selected, neutralFill = true)
+            chip.background = InsetDrawable(
+                routeChipBackground(selected, neutralFill = true, radiusDp = 16f),
+                0, inset, 0, inset
+            )
+            // A drawable may supply its own padding; restore the intended layout.
+            chip.setPadding(horizontal, vertical, horizontal, vertical)
             chip.setTextColor(if (selected) chipSelectedTextColor else chipUnselectedTextColor)
             androidx.core.view.ViewCompat.setStateDescription(chip, context.getString(
                 if (selected) R.string.home_mode_selected else R.string.home_mode_not_selected
@@ -529,9 +544,9 @@ class ProxyDesign(
             chip.paint.isFakeBoldText = selected
             chip.invalidate()
         }
-        // A persisted/filter-menu choice may be outside the first visible chips.
-        // Scroll only when the choice changes; don't interrupt manual horizontal scrolling.
-        revealSelectedRegion()
+        // Apply visibility after updating children, then reveal the selected
+        // option only when its identity or the available region list changes.
+        updateRegionVisibility()
     }
 
     private fun updateRegionVisibility() {
