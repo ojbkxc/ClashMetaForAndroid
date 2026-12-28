@@ -1,8 +1,9 @@
 package com.github.kr328.clash.design.model
 
 /** Subscription vendors sometimes encode informational rows as nodes.
- * Only recognize exact, value-shaped labels, and only group them for display.
- * They remain available to the user and are never removed from the core.
+ * Only recognize exact, value-shaped labels for display. Static definitions
+ * and manual selectors remain available; explicit automatic groups may omit
+ * the same information-only labels when real static nodes are present.
  */
 object RouteNodePresentation {
     private val traffic = Regex(

@@ -186,7 +186,14 @@ internal fun <K : Any> updateLegacyUnderlyingNetwork(network: K?, setter: (K?) -
 
 /** Only transitions of the selected physical path affect existing connections and RTT samples. */
 internal class NetworkPublication<K : Any> {
-    data class Change(val pathChanged: Boolean, val resetConnections: Boolean, val dnsChanged: Boolean)
+    data class Change(val pathChanged: Boolean, val resetConnections: Boolean, val dnsChanged: Boolean) {
+        // Both native operations flush the DNS cache and reset resolver
+        // connections. Combine them only for this same owned publication.
+        inline fun notifyNative(dns: (resetConnections: Boolean) -> Unit, path: () -> Unit) {
+            if (dnsChanged) dns(resetConnections)
+            else if (resetConnections) path()
+        }
+    }
 
     private var last: NetworkSelection.Choice<K>? = null
     private var hadLivePath = false

@@ -51,23 +51,34 @@ func closeConnectionSnapshot(previous []previousConnection, lookup func(string) 
 	if workers == 0 {
 		return
 	}
+	closeStride := func(start int) {
+		for index := start; index < len(previous); index += workers {
+			old := previous[index]
+			c := old.tracker
+			if lookup(c.ID()) == c {
+				info := c.Info()
+				if info != nil && slices.Equal([]string(info.Chain), old.chain) {
+					_ = c.Close()
+				}
+			}
+		}
+	}
+	if workers == 1 {
+		// The common single-connection case needs no worker or waitgroup.
+		closeStride(0)
+		return
+	}
 	var group sync.WaitGroup
-	for worker := 0; worker < workers; worker++ {
+	for worker := 1; worker < workers; worker++ {
 		group.Add(1)
 		go func(start int) {
 			defer group.Done()
-			for index := start; index < len(previous); index += workers {
-				old := previous[index]
-				c := old.tracker
-				if lookup(c.ID()) == c {
-					info := c.Info()
-					if info != nil && slices.Equal([]string(info.Chain), old.chain) {
-						_ = c.Close()
-					}
-				}
-			}
+			closeStride(start)
 		}(worker)
 	}
+	// The caller was already blocked pending acknowledgment; use it as one
+	// of the bounded workers instead of dispatching unnecessary work.
+	closeStride(0)
 	group.Wait()
 }
 

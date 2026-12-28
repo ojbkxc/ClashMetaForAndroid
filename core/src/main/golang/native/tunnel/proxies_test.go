@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
@@ -130,6 +131,43 @@ func TestLinkedGroupReadbackIsExactAndAligned(t *testing.T) {
 	proxies["linked"] = &readbackGroupProxy{group: &readbackGroup{name: "linked", now: a.Name(), members: []C.Proxy{a}}}
 	if got := queryProxyGroupSelections(read, "parent", []string{"linked"}); got[0] != "" {
 		t.Fatal("accepted replacement group outside exact membership")
+	}
+}
+
+func TestLinkedReadbackPreservesAmbiguityWithUnrequestedRows(t *testing.T) {
+	leaf := sampleProxy("127.0.0.1:443", C.AnyTLS)
+	child := &readbackGroupProxy{group: &readbackGroup{name: leaf.Name(), now: leaf.Name(), members: []C.Proxy{leaf}}}
+	root := &readbackGroupProxy{group: &readbackGroup{name: "parent", members: []C.Proxy{child, leaf, child}}}
+	proxies := map[string]C.Proxy{"parent": root, leaf.Name(): child}
+	read := func() map[string]C.Proxy { return proxies }
+	got := queryProxyGroupSelections(read, "parent", []string{leaf.Name(), "absent", leaf.Name()})
+	if len(got) != 3 || got[0] != "" || got[1] != "" || got[2] != "" {
+		t.Fatalf("group/leaf collision or repeated member accepted: %v", got)
+	}
+	root.group.members = []C.Proxy{child}
+	got = queryProxyGroupSelections(read, "parent", []string{leaf.Name(), "absent", leaf.Name()})
+	if len(got) != 3 || got[0] != leaf.Name() || got[1] != "" || got[2] != leaf.Name() {
+		t.Fatalf("request order or duplicate positions changed: %v", got)
+	}
+}
+
+func BenchmarkLinkedReadbackLargeSubscription(b *testing.B) {
+	leaf := sampleProxy("127.0.0.1:443", C.AnyTLS)
+	child := &readbackGroupProxy{group: &readbackGroup{name: "child", now: leaf.Name(), members: []C.Proxy{leaf}}}
+	root := &readbackGroupProxy{group: &readbackGroup{name: "parent", members: []C.Proxy{child}}}
+	for i := 0; i < 10000; i++ {
+		root.group.members = append(root.group.members, &readbackGroupProxy{group: &readbackGroup{name: "unused-" + strconv.Itoa(i)}})
+	}
+	proxies := map[string]C.Proxy{"parent": root, "child": child}
+	read := func() map[string]C.Proxy { return proxies }
+	names := []string{"child"}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		got := queryProxyGroupSelections(read, "parent", names)
+		if got[0] != leaf.Name() {
+			b.Fatal("lost current child")
+		}
 	}
 }
 

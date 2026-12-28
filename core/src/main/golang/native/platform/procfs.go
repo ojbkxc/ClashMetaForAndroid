@@ -5,6 +5,7 @@ package platform
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -74,11 +75,11 @@ func doQuery(path string, sIP net.IP, sPort int) int {
 
 	reader := bufio.NewReader(file)
 
-	var bytes [2]byte
+	var portBytes [2]byte
 
-	binary.BigEndian.PutUint16(bytes[:], uint16(sPort))
+	binary.BigEndian.PutUint16(portBytes[:], uint16(sPort))
 
-	local := fmt.Sprintf("%s:%s", hex.EncodeToString(nativeEndianIP(sIP)), hex.EncodeToString(bytes[:]))
+	local := []byte(fmt.Sprintf("%s:%s", hex.EncodeToString(nativeEndianIP(sIP)), hex.EncodeToString(portBytes[:])))
 
 	for {
 		row, _, err := reader.ReadLine()
@@ -86,21 +87,54 @@ func doQuery(path string, sIP net.IP, sPort int) int {
 			return -1
 		}
 
-		fields := strings.Fields(string(row))
-
-		if len(fields) <= netIndexOfLocal || len(fields) <= netIndexOfUid {
-			continue
-		}
-
-		if strings.EqualFold(local, fields[netIndexOfLocal]) {
-			uid, err := strconv.Atoi(fields[netIndexOfUid])
-			if err != nil {
-				return -1
-			}
-
+		if uid, matched := socketRowUID(row, local, netIndexOfLocal, netIndexOfUid); matched {
 			return uid
 		}
 	}
+}
+
+// /proc/net/{tcp,udp}{,6} contains ASCII fields. Scan only the two
+// needed columns, borrowing the reader's byte slice instead of allocating a
+// string and a slice of all fields for every unrelated socket in the table.
+// The boolean distinguishes no match from a matching row with an invalid UID,
+// preserving the previous first-match behavior.
+func socketRowUID(row, local []byte, localIndex, uidIndex int) (int, bool) {
+	if localIndex < 0 || uidIndex < 0 {
+		return -1, false
+	}
+	endIndex := localIndex
+	if uidIndex > endIndex {
+		endIndex = uidIndex
+	}
+	var uidField []byte
+	for i, column := 0, 0; column <= endIndex; column++ {
+		for i < len(row) && procSpace(row[i]) {
+			i++
+		}
+		start := i
+		for i < len(row) && !procSpace(row[i]) {
+			i++
+		}
+		if i == start {
+			return -1, false
+		}
+		field := row[start:i]
+		if column == localIndex && !bytes.EqualFold(local, field) {
+			return -1, false
+		}
+		if column == uidIndex {
+			uidField = field
+		}
+	}
+	uid, err := strconv.Atoi(string(uidField))
+	if err != nil {
+		return -1, true
+	}
+	return uid, true
+}
+
+func procSpace(c byte) bool {
+	return c == ' ' || (c >= '\t' && c <= '\r')
 }
 
 func nativeEndianIP(ip net.IP) []byte {

@@ -34,7 +34,9 @@ func UnmarshalAndPatch(profilePath string) (*config.RawConfig, error) {
 	return rawConfig, nil
 }
 
-func Parse(rawConfig *config.RawConfig) (*config.Config, error) {
+// parseLocked requires profileLoadLock; Mihomo temporarily mutates general
+// process-wide settings while parsing and rolls them back on return.
+func parseLocked(rawConfig *config.RawConfig) (*config.Config, error) {
 	cfg, err := config.ParseRawConfig(rawConfig)
 	if err != nil {
 		return nil, err
@@ -43,7 +45,22 @@ func Parse(rawConfig *config.RawConfig) (*config.Config, error) {
 	return cfg, nil
 }
 
+// Serialize native configuration transactions, including temporary settings
+// applied by the parser. Otherwise validation may roll back to its old
+// snapshot after an unrelated Load has installed its new configuration.
+// This does not serialize ordinary tunnel traffic or provider downloads.
 var profileLoadLock sync.Mutex
+
+func validateUnappliedConfig(rawConfig *config.RawConfig) error {
+	profileLoadLock.Lock()
+	defer profileLoadLock.Unlock()
+	cfg, err := parseLocked(rawConfig)
+	if err != nil {
+		return err
+	}
+	discardUnappliedConfig(cfg)
+	return nil
+}
 
 // Existing callers, including validation and default service startup, retain
 // the exact previous behavior: they do not supply a purpose policy.
@@ -71,7 +88,7 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 		return err
 	}
 
-	cfg, err := Parse(rawCfg)
+	cfg, err := parseLocked(rawCfg)
 	if err != nil {
 		log.Errorln("Load %s: %s", path, err.Error())
 

@@ -2,4 +2,4 @@
 
 package app
 
-func NotifyDnsChanged(dnsList string) {}
+func UpdateSystemDns(dnsList string) {}

@@ -16,7 +16,7 @@ object Bridge {
     external fun nativeQueryTunnelState(): String
     external fun nativeQueryTrafficNow(): Long
     external fun nativeQueryTrafficTotal(): Long
-    external fun nativeNotifyDnsChanged(dnsList: String)
+    external fun nativeNotifyDnsChanged(dnsList: String, resetConnections: Boolean)
     external fun nativeSetNodeProbeNetwork(callback: NodeProbeNetwork)
     external fun nativeClearNodeProbeNetwork()
     external fun nativeNotifyNetworkChanged()

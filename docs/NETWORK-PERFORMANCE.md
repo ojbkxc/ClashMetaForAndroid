@@ -23,6 +23,16 @@ on the phone, radio link, node ingress/egress and server configuration.
 - Filter configured-out debug events before copying to Android logcat; retain
   the existing core diagnostic level policy and explicit application events.
 
+The follow-up reliability pass also combines DNS and connection reset work
+on actual physical-network changes; serializes temporary configuration parsing
+with live application; cancels speculative authenticated account requests when
+the home screen is no longer visible or manual sync takes priority; reduces
+legacy process lookup and exact node-switch preparation overhead.
+Exact static quota/expiry information labels are omitted from explicit URLTest
+and Fallback lists only when another concrete static proxy remains. Manual
+selectors, dynamic/filter-driven groups, transport parameters, authored health
+check intervals, credentials, and source subscriptions are preserved.
+
 These reduce client-side work, connection setup overhead and stale-path
 competition. Unit tests and synthetic selection benchmarks do not establish
 real-world 4G/5G/Wi-Fi throughput improvements. Use the controlled matrix below.

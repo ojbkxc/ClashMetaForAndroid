@@ -178,12 +178,9 @@ func FetchAndValid(
 
 	reportStatus(string(bytes))
 
-	cfg, err := Parse(rawCfg)
-	if err != nil {
+	if err := validateUnappliedConfig(rawCfg); err != nil {
 		return errDownloadInvalid
 	}
-
-	discardUnappliedConfig(cfg)
 
 	// Do not expose arbitrary provider headers or metadata from incomplete or
 	// invalid downloads. Only metadata from the validated primary response.

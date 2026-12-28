@@ -80,12 +80,13 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryTrafficTotal(JNIEnv *e
 
 JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeNotifyDnsChanged(JNIEnv *env, jobject thiz,
-                                                                      jstring dns_list) {
+                                                                      jstring dns_list,
+                                                                      jboolean reset_connections) {
     TRACE_METHOD();
 
     scoped_string _dns_list = get_string(dns_list);
 
-    notifyDnsChanged(_dns_list);
+    notifyDnsChanged(_dns_list, (int) reset_connections);
 }
 
 JNIEXPORT void JNICALL

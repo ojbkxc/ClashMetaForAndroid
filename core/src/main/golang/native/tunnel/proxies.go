@@ -203,21 +203,40 @@ func queryProxyGroupSelections(read func() map[string]C.Proxy, parent string, na
 	if !ok {
 		return result
 	}
-	// Build one membership inventory. Repeated child groups or aliases are not
-	// authoritative; only a matching current group instance may supply readback.
-	members := make(map[string]C.Proxy)
+	// The UI usually asks about only a few child groups out of a large
+	// subscription. Reserve membership state only for those names, but scan
+	// all members so duplicates (including group/leaf name collisions) still
+	// invalidate readback. Do not try to infer membership from the global map.
+	type memberMatch struct {
+		proxy C.Proxy
+		seen  bool
+	}
+	members := make(map[string]memberMatch, len(names))
+	for _, name := range names {
+		if name != "" {
+			members[name] = memberMatch{}
+		}
+	}
+	if len(members) == 0 {
+		return result
+	}
 	for _, member := range parentGroup.Proxies() {
 		if member == nil {
 			continue
 		}
-		if _, exists := members[member.Name()]; exists {
-			members[member.Name()] = nil
+		name := member.Name()
+		match, requested := members[name]
+		if !requested {
+			continue
+		}
+		if match.seen {
+			members[name] = memberMatch{seen: true}
 		} else {
-			members[member.Name()] = member
+			members[name] = memberMatch{proxy: member, seen: true}
 		}
 	}
 	for index, name := range names {
-		member := members[name]
+		member := members[name].proxy
 		if member == nil || member != current[name] {
 			continue
 		}

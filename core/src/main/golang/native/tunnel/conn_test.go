@@ -149,3 +149,19 @@ func TestCloseWorkersAreBoundedAndComplete(t *testing.T) {
 		}
 	}
 }
+
+func TestSingleOldConnectionClosedBeforeReturn(t *testing.T) {
+	old := fixtureTracker("old", "selected")
+	n := 0
+	lookup := func(id string) statistic.Tracker {
+		n++
+		if id != old.ID() {
+			t.Fatalf("unexpected tracker ID: %s", id)
+		}
+		return old
+	}
+	closeConnectionSnapshot([]previousConnection{{tracker: old, chain: []string{"selected"}}}, lookup)
+	if n != 1 || old.closed.Load() != 1 {
+		t.Fatal("single tracker was missed, duplicated, or closed after return")
+	}
+}

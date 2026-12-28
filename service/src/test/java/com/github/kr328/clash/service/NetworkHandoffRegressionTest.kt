@@ -7,6 +7,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NetworkHandoffRegressionTest {
+    @Test fun combinedHandoffDispatchesOnlyOneNativeResolverReset() {
+        val paths = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        val calls = mutableListOf<String>()
+        fun publish() {
+            val choice = paths.best()
+            publication.accept(choice).notifyNative(
+                dns = { reset -> calls.add("dns:${choice.dns.joinToString()}:$reset") },
+                path = { calls.add("path") },
+            )
+        }
+        paths.available("wifi", 0, true, listOf("wifi-dns"))
+        publish()
+        paths.dns("wifi", listOf("wifi-new-dns"))
+        publish()
+        paths.available("cell", 4, true, listOf("cell-dns"))
+        publish() // non-selected network
+        paths.lost("wifi")
+        publish() // DNS and path changed; only one synchronous native call
+        paths.lost("cell")
+        publish() // path loss and empty DNS must be applied together
+        paths.available("cell", 4, true, emptyList())
+        publish() // path-only transition must still reset connections
+        publish() // equivalent notification must perform no native work
+        assertEquals(listOf(
+            "dns:wifi-dns:false", "dns:wifi-new-dns:false",
+            "dns:cell-dns:true", "dns::true", "path",
+        ), calls)
+    }
+
     @Test fun validatedWifiWithoutDefaultRouteNeverDisplacesUsableCellular() {
         val paths = NetworkSelection<String>()
         val publication = NetworkPublication<String>()

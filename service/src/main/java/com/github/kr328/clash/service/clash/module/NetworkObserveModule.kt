@@ -170,12 +170,14 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
                 val next = selection.best()
                 val change = publication.accept(next)
                 val accepted = ownership.publish(this) {
-                    if (change.dnsChanged) {
-                        Clash.notifyDnsChanged(next.dns)
-                        D.record(D.Source.NETWORK, D.Event.DNS_CHANGED, detail = next.dns.size.coerceAtMost(999))
-                    }
+                    change.notifyNative(
+                        dns = { resetConnections ->
+                            Clash.notifyDnsChanged(next.dns, resetConnections)
+                            D.record(D.Source.NETWORK, D.Event.DNS_CHANGED, detail = next.dns.size.coerceAtMost(999))
+                        },
+                        path = { Clash.notifyNetworkChanged() },
+                    )
                     if (change.resetConnections) {
-                        Clash.notifyNetworkChanged()
                         service.sendBroadcastSelf(Intent(Intents.ACTION_PHYSICAL_NETWORK_CHANGED))
                     }
                     // A new probe callback must not run against previous-path DNS

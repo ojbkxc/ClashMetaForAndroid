@@ -42,7 +42,12 @@ func Init(home, versionName, gitVersion string, platformVersion int) {
 		uid := app.QuerySocketUid(metadata.RawSrcAddr, metadata.RawDstAddr)
 		pkg := app.QueryAppByUid(uid)
 
-		log.Debugln("[PKG] %s --> %s by %d[%s]", metadata.SourceAddress(), metadata.RemoteAddress(), uid, pkg)
+		// Both Android log sinks discard non-[APP] debug entries above
+		// DEBUG. Avoid formatting two addresses on every classified flow
+		// when that diagnostic is disabled.
+		if log.Level() <= log.DEBUG {
+			log.Debugln("[PKG] %s --> %s by %d[%s]", metadata.SourceAddress(), metadata.RemoteAddress(), uid, pkg)
+		}
 
 		return pkg, nil
 	}

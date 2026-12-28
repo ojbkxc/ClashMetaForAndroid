@@ -44,6 +44,7 @@ import com.github.kr328.clash.v2board.V2BoardSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
@@ -73,7 +74,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
-    private var isRefreshingAccountInfo = false
+    private var accountRefreshJob: Job? = null
     private var lastAccountRefreshTime = 0L
     private var accountRefreshCooldown = ACCOUNT_REFRESH_COOLDOWN_MS
     private var refreshedIdentity: SessionIdentity? = null
@@ -292,6 +293,9 @@ class MainActivity : BaseActivity<MainDesign>() {
                                 syncJob = launch {
                                     design.setSubscriptionSyncing(true)
                                     try {
+                                        // A manual sync supersedes the opportunistic account refresh.
+                                        // Its socket is cancelled before the explicit request starts.
+                                        accountRefreshJob?.cancelAndJoin()
                                         autoSyncSubscription(design)
                                     } finally {
                                         design.setSubscriptionSyncing(false)
@@ -528,9 +532,8 @@ class MainActivity : BaseActivity<MainDesign>() {
             lastAccountRefreshTime = 0L
             accountRefreshCooldown = ACCOUNT_REFRESH_COOLDOWN_MS
         }
-        if (session.isLoggedIn && !isRefreshingAccountInfo && syncJob?.isActive != true &&
+        if (session.isLoggedIn && accountRefreshJob?.isActive != true && syncJob?.isActive != true &&
             (lastAccountRefreshTime == 0L || elapsed - lastAccountRefreshTime >= accountRefreshCooldown)) {
-            isRefreshingAccountInfo = true
             lastAccountRefreshTime = elapsed
             val identity = session.identity()
             val oldEmail = session.email
@@ -538,8 +541,9 @@ class MainActivity : BaseActivity<MainDesign>() {
             val oldPlan = session.planName
             val oldExpire = session.expiredAt
             val needSubscribeMeta = oldPlan.isBlank() || oldEmail.isBlank()
-            this@MainActivity.launch {
+            accountRefreshJob = this@MainActivity.launch {
                 try {
+                    if (!activityStarted || !session.isCurrent(identity)) return@launch
                     if (needSubscribeMeta) {
                         val result = sync.fetchSubscribeUrl(identity)
                         recordAccountResult(session, identity, result)
@@ -548,7 +552,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                             return@launch // Don't immediately send a second account request to the same broken API.
                         }
                     }
-                    if (!session.isCurrent(identity)) return@launch
+                    if (!activityStarted || !session.isCurrent(identity)) return@launch
                     val info = sync.fetchUserInfo(identity)
                     recordAccountResult(session, identity, info)
                     if (session.isCurrent(identity)) accountRefreshCooldown = if (info.isSuccess)
@@ -558,7 +562,6 @@ class MainActivity : BaseActivity<MainDesign>() {
                         events.trySend(Event.V2BoardLoginChanged)
                     }
                 } finally {
-                    isRefreshingAccountInfo = false
                     if (activityStarted && session.identity() != identity) events.trySend(Event.V2BoardLoginChanged)
                 }
             }
@@ -771,6 +774,12 @@ class MainActivity : BaseActivity<MainDesign>() {
         homeReadback.invalidate()
         design?.dismissPurposeRecovery()
         super.onStop()
+        // Only speculative refresh is visibility-owned; user-requested subscription sync
+        // and update installation keep their existing lifecycle.
+        if (accountRefreshJob?.isActive == true) {
+            accountRefreshJob?.cancel()
+            lastAccountRefreshTime = 0L // interrupted work does not consume the refresh interval
+        }
     }
 
     private suspend fun MainDesign.startClash(automaticForUpdate: Boolean): Boolean {
@@ -830,7 +839,14 @@ class MainActivity : BaseActivity<MainDesign>() {
                     ToastDuration.Short
                 )
                 design.fetch()
-                recordAccountResult(session, identity, sync.fetchUserInfo(identity))
+                val info = sync.fetchUserInfo(identity)
+                recordAccountResult(session, identity, info)
+                if (session.isCurrent(identity)) {
+                    refreshedIdentity = identity
+                    lastAccountRefreshTime = android.os.SystemClock.elapsedRealtime()
+                    accountRefreshCooldown = if (info.isSuccess)
+                        ACCOUNT_REFRESH_COOLDOWN_MS else ACCOUNT_REFRESH_FAILURE_COOLDOWN_MS
+                }
                 if (activityStarted && session.isCurrent(identity)) events.trySend(Event.V2BoardLoginChanged)
             } else {
                 design.showSubscriptionRetry(syncResult.exceptionOrNull())

@@ -35,10 +35,16 @@ func openRemoteContent(url string) (int, error) {
 }
 
 //export notifyDnsChanged
-func notifyDnsChanged(dnsList C.c_string) {
-	d := C.GoString(dnsList)
-
-	app.NotifyDnsChanged(d)
+func notifyDnsChanged(dnsList C.c_string, resetConnections C.int) {
+	app.UpdateSystemDns(C.GoString(dnsList))
+	if resetConnections != 0 {
+		// The handoff already flushes the resolver. Do it once, after
+		// refreshing system DNS and the interface cache, under the same
+		// synchronous observer ownership call.
+		notifyNetworkChanged()
+	} else {
+		dns.FlushCacheWithDefaultResolver()
+	}
 }
 
 //export notifyNetworkChanged

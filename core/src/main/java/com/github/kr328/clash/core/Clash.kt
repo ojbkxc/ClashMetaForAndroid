@@ -51,8 +51,10 @@ object Clash {
         return Bridge.nativeQueryTrafficTotal()
     }
 
-    fun notifyDnsChanged(dns: List<String>) {
-        Bridge.nativeNotifyDnsChanged(dns.toSet().joinToString(separator = ","))
+    // A DNS change accompanying a physical handoff must update the
+    // resolver and reset the old path in one synchronous native call.
+    fun notifyDnsChanged(dns: List<String>, resetConnections: Boolean = false) {
+        Bridge.nativeNotifyDnsChanged(dns.toSet().joinToString(separator = ","), resetConnections)
     }
 
     /** Bind only dedicated direct-node probe sockets. Null retires the physical path. */

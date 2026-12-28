@@ -130,7 +130,7 @@ class V2BoardSync(private val context: Context) {
         else -> "subscription:network"
     }
 
-    private fun executeAuthedGet(baseUrl: String, path: String, cleanAuth: String): Pair<Int, JSONObject?> {
+    private suspend fun executeAuthedGet(baseUrl: String, path: String, cleanAuth: String): Pair<Int, JSONObject?> {
         // Only send credentials via Authorization header (supported by V2Board User middleware);
         // avoid query-string auth_data so tokens are not recorded in server/proxy access logs.
         val headerReq = Request.Builder()
@@ -140,8 +140,8 @@ class V2BoardSync(private val context: Context) {
             .get()
             .build()
 
-        return httpClient.newCall(headerReq).execute().use { response ->
-            if (!response.isSuccessful) return@use response.code to null
+        return executePanelHttp(httpClient, headerReq) { response ->
+            if (!response.isSuccessful) return@executePanelHttp response.code to null
             response.code to readDataObject(response)
         }
     }
@@ -168,7 +168,7 @@ class V2BoardSync(private val context: Context) {
 
     // Authenticated requests go only to the persisted API paired with the login frontend.
     // Do not follow a redirect or transparently copy the Authorization header to a fallback.
-    private fun sessionGet(path: String, identity: SessionIdentity, cleanAuth: String): Pair<String, Pair<Int, JSONObject?>> {
+    private suspend fun sessionGet(path: String, identity: SessionIdentity, cleanAuth: String): Pair<String, Pair<Int, JSONObject?>> {
         val origin = identity.origin
         check(origin in configuredOrigins() && session.isCurrent(identity)) { "subscription:http:401" }
         return identity.apiOrigin to executeAuthedGet(identity.apiOrigin, path, cleanAuth)
