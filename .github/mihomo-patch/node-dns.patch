@@ -1,0 +1,72 @@
+diff --git a/dns/resolver.go b/dns/resolver.go
+index eb3f356..9b90836 100644
+--- a/dns/resolver.go
++++ b/dns/resolver.go
+@@ -614,7 +614,7 @@ func NewResolver(config Config) (rs Resolvers) {
+ 	if len(config.ProxyServer) != 0 {
+ 		rs.ProxyResolver = &Resolver{
+ 			ipv6:        config.IPv6,
+-			main:        cacheTransform(config.ProxyServer),
++			main:        nodeLookupClients(cacheTransform(config.ProxyServer), config.ProxyServerPolicy),
+ 			cache:       config.newCache(),
+ 			ipv6Timeout: time.Duration(config.IPv6Timeout) * time.Millisecond,
+ 			policy:      makePolicy(config.ProxyServerPolicy),
+diff --git a/dns/node_lookup.go b/dns/node_lookup.go
+new file mode 100644
+index 0000000..5716adb
+--- /dev/null
++++ b/dns/node_lookup.go
+@@ -0,0 +1,53 @@
++package dns
++
++import (
++	"context"
++	"time"
++
++	D "github.com/miekg/dns"
++)
++
++// Only change the proxy-host resolver's own list. Configured DNS policies,
++// RCODEs, type filters, secure transports and all website resolvers retain
++// the original first-response behavior.
++func nodeLookupClients(clients []dnsClient, policies []Policy) []dnsClient {
++	if len(clients) < 2 || len(policies) != 0 {
++		return clients
++	}
++	for _, dc := range clients {
++		if _, plain := dc.(*client); !plain {
++			return clients
++		}
++	}
++	result := make([]dnsClient, len(clients))
++	for i, dc := range clients {
++		result[i] = nodeLookupClient{dc}
++	}
++	return result
++}
++
++type nodeLookupClient struct{ dnsClient }
++
++// batchExchange already races these clients. A bare, non-authoritative empty
++// success must not immediately cancel every other in-flight address query.
++// No new request, resolver, address or cache entry is synthesized here.
++func (c nodeLookupClient) ExchangeContext(ctx context.Context, query *D.Msg) (*D.Msg, error) {
++	reply, err := c.dnsClient.ExchangeContext(ctx, query)
++	if err != nil || reply == nil || reply.Rcode != D.RcodeSuccess || reply.Authoritative ||
++		reply.AuthenticatedData || reply.Truncated || len(reply.Answer) != 0 || len(reply.Ns) != 0 ||
++		len(query.Question) != 1 {
++		return reply, err
++	}
++	q := query.Question[0]
++	if q.Qclass != D.ClassINET || (q.Qtype != D.TypeA && q.Qtype != D.TypeAAAA) {
++		return reply, nil
++	}
++	timer := time.NewTimer(120 * time.Millisecond)
++	defer timer.Stop()
++	select {
++	case <-timer.C:
++		return reply, nil
++	case <-ctx.Done():
++		return nil, ctx.Err()
++	}
++}

@@ -18,7 +18,7 @@ class MihomoPatchTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.core = Path(self.temp.name)
-        self.sources = ("adapter", "common/queue")
+        self.sources = ("adapter", "common/queue", "dns")
         for source in self.sources:
             shutil.copytree(CORE / source, self.core / source)
         subprocess.run(["git", "init", "-q", self.core], check=True)
@@ -42,6 +42,8 @@ class MihomoPatchTest(unittest.TestCase):
         self.assertIn(b"reportURLTestObservation", instrumented[Path("adapter/adapter.go")])
         self.assertIn(b"BindMobileCheck", instrumented[Path("adapter/provider/healthcheck.go")])
         self.assertIn(b"URLTestScope", instrumented[Path("adapter/mobile_health.go")])
+        self.assertIn(b"nodeLookupClients", instrumented[Path("dns/resolver.go")])
+        self.assertIn(b"nodeLookupClient", instrumented[Path("dns/node_lookup.go")])
         self.assertNotEqual(original[Path("common/queue/queue.go")],
                             instrumented[Path("common/queue/queue.go")])
         apply(self.core, PATCHES)
