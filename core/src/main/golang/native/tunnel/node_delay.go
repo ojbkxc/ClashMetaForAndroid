@@ -284,6 +284,27 @@ type nodeScope struct {
 // Only trust exact members of the current configured provider, after provider
 // overrides. In the pinned upstream AnyTLS and Trojan prove TCP from type
 // alone; VLESS transport and Hysteria2 TLS/obfuscation aren't exposed here.
+func providerNodeTarget(pd P.ProxyProvider, p C.Proxy, version uint32) (nodeTarget, bool) {
+	if p == nil || p.ProxyInfo().ProviderName != pd.Name() {
+		return nodeTarget{}, false
+	}
+	var typ string
+	switch p.Type() {
+	case C.AnyTLS:
+		typ = "anytls"
+	case C.Trojan:
+		typ = "trojan"
+	default:
+		return nodeTarget{}, false
+	}
+	t, ok := directNodeTarget(map[string]any{"type": typ}, p)
+	if ok {
+		t.provider = pd
+		t.version = version
+	}
+	return t, ok
+}
+
 func (b *nodeBatch) scope(providers []P.ProxyProvider) nodeScope {
 	b.mu.Lock()
 	active, gen, since := b.providers, b.generation, b.pathSince
@@ -300,24 +321,50 @@ func (b *nodeBatch) scope(providers []P.ProxyProvider) nodeScope {
 		}
 		ver := pd.Version()
 		for _, p := range pd.Proxies() {
-			if p.ProxyInfo().ProviderName != pd.Name() {
-				continue
-			}
-			var typ string
-			switch p.Type() {
-			case C.AnyTLS:
-				typ = "anytls"
-			case C.Trojan:
-				typ = "trojan"
-			default:
-				continue
-			}
-			t, ok := directNodeTarget(map[string]any{"type": typ}, p)
-			if ok {
-				t.provider = pd
-				t.version = ver
+			if t, ok := providerNodeTarget(pd, p, ver); ok {
 				scope.targets[p] = t
 			}
+		}
+	}
+	return scope
+}
+
+// The periodic home readback needs a single selected leaf. Avoid rebuilding
+// eligibility for every node of every provider (including unrelated providers).
+// Keep the same exact instance, provider version and network generation guards;
+// a provider name alone never authorizes a dynamic node.
+func (b *nodeBatch) scopeForMember(providers []P.ProxyProvider, selected C.Proxy) nodeScope {
+	b.mu.Lock()
+	active, gen, since := b.providers, b.generation, b.pathSince
+	b.mu.Unlock()
+	scope := nodeScope{gen: gen, pathSince: since}
+	// Static nodes and inline transports with authoritative local metadata are
+	// already handled by eligibleTarget, independent of this dynamic scope.
+	if selected == nil || (selected.Type() != C.AnyTLS && selected.Type() != C.Trojan) {
+		return scope
+	}
+	name := selected.ProxyInfo().ProviderName
+	if name == "" || active[name] == nil {
+		return scope
+	}
+	for _, pd := range providers {
+		switch pd.(type) {
+		case *impl.InlineProvider, *impl.ProxySetProvider:
+		default:
+			continue
+		}
+		if pd != active[name] {
+			continue
+		}
+		ver := pd.Version()
+		for _, p := range pd.Proxies() {
+			if p != selected {
+				continue
+			}
+			if t, ok := providerNodeTarget(pd, p, ver); ok {
+				scope.targets = map[C.Proxy]nodeTarget{p: t}
+			}
+			return scope
 		}
 	}
 	return scope

@@ -2,7 +2,9 @@ package com.github.kr328.clash.core
 
 import com.github.kr328.clash.core.bridge.*
 import com.github.kr328.clash.core.model.*
-import com.github.kr328.clash.core.util.parseInetSocketAddress
+import android.net.InetAddresses
+import android.os.Build
+import com.github.kr328.clash.core.util.parseNumericSocketAddress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -104,11 +106,12 @@ object Clash {
             override fun markSocket(fd: Int): Boolean = protect(fd)
 
             override fun querySocketUid(protocol: Int, source: String, target: String): Int {
-                return querySocketUid(
-                    protocol,
-                    parseInetSocketAddress(source),
-                    parseInetSocketAddress(target)
-                )
+                // Earlier Android versions use the native /proc lookup.
+                // getConnectionOwnerUid expects numeric IPs in API 29+.
+                if (Build.VERSION.SDK_INT < 29) return -1
+                val src = parseNumericSocketAddress(source, InetAddresses::parseNumericAddress) ?: return -1
+                val dst = parseNumericSocketAddress(target, InetAddresses::parseNumericAddress) ?: return -1
+                return querySocketUid(protocol, src, dst)
             }
         })
         check(status == 0) { "Unable to start VPN tunnel" }

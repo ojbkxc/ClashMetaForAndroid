@@ -8,10 +8,14 @@ from network_acceptance import endpoint_parts, probe_once, udp_echo_once, run_pr
 
 
 class FakeResponse:
-    def __init__(self, status=200):
+    def __init__(self, status=200, length=100_000, headers=None):
         self.status = status
-        self.length = 100_000
+        self.length = length
+        self.headers = headers or {}
         self.read = 0
+
+    def getheader(self, name, default=None):
+        return self.headers.get(name, default)
 
     def read1(self, requested):
         n = min(requested, self.length)
@@ -56,6 +60,46 @@ class NetworkAcceptanceTest(unittest.TestCase):
         self.assertTrue(conn.closed)
         self.assertNotIn("example.invalid", repr(result))
         self.assertIsNotNone(result["throughput_mbps"])
+        self.assertTrue(result["full_size"])
+        self.assertEqual(65536, result["requested_bytes"])
+
+    def test_short_but_complete_response_measures_availability_not_speed(self):
+        conn = FakeConnection(FakeResponse(length=131072))
+        result = probe_once(("example.invalid", 443, "/test"), 1048576, 3,
+                            lambda *args, **kwargs: conn)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["response_complete"])
+        self.assertFalse(result["full_size"])
+        self.assertIsNone(result["throughput_mbps"])
+
+    def test_compressed_or_wrong_range_payload_is_not_a_valid_sample(self):
+        for response, reason in (
+                (FakeResponse(headers={"Content-Encoding": "gzip"}), "encoding"),
+                (FakeResponse(status=206, headers={"Content-Range": "bytes 1000-100999/*"}), "range"),
+                (FakeResponse(status=206, headers={"Content-Range": "bytes 0-99999/90000"}), "range"),
+                (FakeResponse(status=206, headers={"Content-Range": "bytes 0-200000/*"}), "range")):
+            result = probe_once(("example.invalid", 443, "/test"), 100000, 3,
+                                lambda *args, **kwargs: FakeConnection(response))
+            self.assertFalse(result["ok"])
+            self.assertEqual(reason, result["reason"])
+            self.assertEqual(0, response.read)
+            self.assertIsNone(result["throughput_mbps"])
+        valid = FakeResponse(status=206, headers={"Content-Range": "bytes 0-99999/200000"})
+        result = probe_once(("example.invalid", 443, "/test"), 100000, 3,
+                            lambda *args, **kwargs: FakeConnection(valid))
+        self.assertTrue(result["full_size"])
+
+    def test_headers_and_body_share_one_request_deadline(self):
+        response = FakeResponse(length=131072)
+        # Start 0, headers 1.5, before body read 1.9, then first chunk at
+        # 2.1 (timeout=2); its bytes count against budget, never as speed.
+        with patch("network_acceptance.time.monotonic", side_effect=[0, 1.5, 1.9, 2.1, 2.2]):
+            result = probe_once(("example.invalid", 443, "/test"), 131072, 2,
+                                lambda *args, **kwargs: FakeConnection(response), tls_context=object())
+        self.assertFalse(result["ok"])
+        self.assertEqual("timeout", result["reason"])
+        self.assertEqual(65536, result["bytes"])
+        self.assertIsNone(result["throughput_mbps"])
 
     def test_short_content_length_response_is_never_a_successful_speed_sample(self):
         class ShortSocket:
@@ -108,18 +152,43 @@ class NetworkAcceptanceTest(unittest.TestCase):
         args.confirm_owned_endpoint = True
         args.protocol = "hy2"
         result = dict(ok=True, reason="ok", status=200, headers_ms=1, elapsed_ms=2,
-                      bytes=1024*1024, response_complete=True, throughput_mbps=1)
+                      bytes=1024*1024, requested_bytes=1024*1024, full_size=True,
+                      response_complete=True, throughput_mbps=1)
         with patch("network_acceptance.probe_once", return_value=result) as transport, patch("network_acceptance.output") as out:
             run_probe(args)
             self.assertEqual(1, transport.call_count)
             self.assertEqual(1024*1024, transport.call_args.args[1])
             self.assertEqual("user_observed", out.call_args.args[0]["network_source"])
             self.assertEqual("hy2", out.call_args.args[0]["protocol"])
-            self.assertNotIn("example.invalid", repr(out.call_args))
+            self.assertEqual(2, out.call_count)
+            self.assertEqual("probe_run", out.call_args.args[0]["kind"])
+            self.assertEqual(9, out.call_args.args[0]["not_attempted"])
+            self.assertEqual(0, out.call_args.args[0]["failed"])
+            self.assertEqual(1, out.call_args.args[0]["full_size_succeeded"])
+            self.assertNotIn("example.invalid", repr(out.call_args_list))
         with patch("network_acceptance.socket.getaddrinfo") as resolve:
             with self.assertRaises(SystemExit):
                 run_udp(SimpleNamespace(confirm_owned_endpoint=False))
             resolve.assert_not_called()
+
+    def test_partial_budget_and_failed_attempt_are_not_conflated(self):
+        mib = 1024 * 1024
+        args = SimpleNamespace(confirm_owned_endpoint=True, endpoint="https://example.invalid/test",
+                               budget_mib=1, sample_mib=1, samples=3, timeout=2, interval=1,
+                               version_code=1, network="4g", mode="tun", protocol="hy2",
+                               cohort="0123456789abcdef")
+        outcomes = [dict(ok=False, bytes=mib//2, requested_bytes=mib, full_size=False),
+                    dict(ok=True, bytes=mib//2, requested_bytes=mib//2, full_size=True)]
+        with patch("network_acceptance.probe_once", side_effect=outcomes) as transport, \
+                patch("network_acceptance.time.sleep"), patch("network_acceptance.output") as out:
+            run_probe(args)
+        calls = transport.call_args_list
+        self.assertEqual(mib, calls[0].args[1])
+        self.assertEqual(mib//2, calls[1].args[1])
+        self.assertIs(calls[0].kwargs["tls_context"], calls[1].kwargs["tls_context"])
+        summary = out.call_args.args[0]
+        self.assertEqual((2, 1, 1, mib), (summary["attempted"], summary["failed"],
+                                          summary["not_attempted"], summary["bytes"]))
 
     def test_udp_echo_rejects_wrong_nonce_and_has_no_fake_rtt_on_timeout(self):
         class Socket:
@@ -170,6 +239,46 @@ class NetworkAcceptanceTest(unittest.TestCase):
         self.assertEqual(30, result["headers_p95_ms"])
         self.assertEqual(200, result["request_p95_ms"])
         self.assertNotIn("private address", repr(result))
+        self.assertEqual(500, result["attempt_p95_ms"])
+        self.assertEqual("uncontrolled", result["comparison_basis"])
+
+    def test_summary_keeps_cohort_cap_timeout_and_interval_separate(self):
+        base = dict(kind="probe", version_code=2, network="5g", mode="tun", protocol="hy2",
+                    requested_bytes=100000, cohort="abcdef0123456789", timeout_s=3,
+                    interval_s=2, ok=True, full_size=True, bytes=100000, elapsed_ms=100,
+                    throughput_mbps=10)
+        rows = [base, dict(base, requested_bytes=200000, bytes=200000),
+                dict(base, cohort="1123456789abcdef"), dict(base, timeout_s=10),
+                dict(base, interval_s=3), dict(base, cohort="secret-url")]
+        summaries = list(summarize_rows(rows))
+        self.assertEqual(6, len(summaries))
+        self.assertTrue(all(s["samples"] == 1 for s in summaries))
+        self.assertEqual(5, sum(s["comparison_basis"] == "user_labeled" for s in summaries))
+        self.assertNotIn("secret-url", repr(summaries))
+
+    def test_summary_goodput_charges_failed_and_short_attempt_durations(self):
+        base = dict(kind="probe", version_code=2, network="wifi", mode="tun", protocol="hy2",
+                    requested_bytes=1000000, cohort="abcdef0123456789", timeout_s=3,
+                    interval_s=2, run_id="12345678abcdef00")
+        full = dict(base, sample=1, ok=True, elapsed_ms=1000, bytes=1000000,
+                    full_size=True, throughput_mbps=10)
+        short = dict(base, sample=2, ok=True, elapsed_ms=500, bytes=100000,
+                    full_size=False, throughput_mbps=80)
+        failed = dict(base, sample=3, ok=False, elapsed_ms=2500, bytes=500000,
+                      full_size=False, throughput_mbps=999)
+        summary, = summarize_rows([full, short, failed, dict(full)])
+        self.assertEqual(3, summary["samples"])
+        self.assertEqual(1, summary["full_size_succeeded"])
+        self.assertEqual(1, summary["short_succeeded"])
+        self.assertEqual(10, summary["throughput_median_mbps"])
+        self.assertEqual(2, summary["full_payload_goodput_mbps"])
+        self.assertEqual(1000, summary["request_p95_ms"])
+        self.assertEqual(2500, summary["attempt_p95_ms"])
+        self.assertEqual(33.33, summary["failure_pct"])
+        with self.assertRaises(ValueError):
+            list(summarize_rows([full, dict(full, elapsed_ms=1200)]))
+        incomplete, = summarize_rows([full, dict(short, elapsed_ms=None), failed])
+        self.assertIsNone(incomplete["full_payload_goodput_mbps"])
 
 
 if __name__ == "__main__":

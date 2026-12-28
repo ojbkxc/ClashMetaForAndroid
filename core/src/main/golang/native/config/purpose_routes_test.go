@@ -146,6 +146,60 @@ func TestPurposeSelectorEligibilityAndRejection(t *testing.T) {
 	}
 }
 
+func TestPurposeSharedTargetStillChecksEverySavedFingerprint(t *testing.T) {
+	_, cfg, fingerprints := parsedPurposeFixture(t)
+	policy := PurposeRoutePolicy{Routes: []PurposeRoute{
+		{Purpose: "ai", Group: "static", Fingerprint: fingerprints["static"]},
+		{Purpose: "google", Group: "static", Fingerprint: fingerprints["a"]},
+	}}
+	if _, err := buildPurposeOverlay(cfg, policy, fingerprints); err != errPurposeReselect {
+		t.Fatal("a later binding with a stale fingerprint was accepted for an already validated group", err)
+	}
+	policy.Routes[1].Fingerprint = fingerprints["static"]
+	if _, err := buildPurposeOverlay(cfg, policy, fingerprints); err != nil {
+		t.Fatal("two valid bindings to the same target should compile", err)
+	}
+}
+
+func TestPurposeOverlayInstalledRechecksEveryDistinctLiveTarget(t *testing.T) {
+	_, cfg, fingerprints := parsedPurposeFixture(t)
+	policy := PurposeRoutePolicy{Routes: []PurposeRoute{
+		{Purpose: "ai", Group: "static", Fingerprint: fingerprints["static"]},
+		{Purpose: "google", Group: "static", Fingerprint: fingerprints["static"]},
+		{Purpose: "streaming", Group: "b", Fingerprint: fingerprints["b"]},
+	}}
+	rules, err := buildPurposeOverlay(cfg, policy, fingerprints)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Rules = rules
+	oldRules, oldSubRules, oldRuleProviders := MT.UpdateRules(cfg.Rules, cfg.SubRules, cfg.RuleProviders)
+	oldProxies, oldProviders := MT.UpdateProxies(cfg.Proxies, cfg.Providers)
+	t.Cleanup(func() {
+		MT.UpdateRules(oldRules, oldSubRules, oldRuleProviders)
+		MT.UpdateProxies(oldProxies, oldProviders)
+	})
+	if !purposeOverlayInstalled(cfg, policy) {
+		t.Fatal("valid shared and distinct targets were rejected")
+	}
+
+	// Replace only a later distinct target; the previous validation must
+	// never be reused either for a different name or across receipts.
+	replacement := make(map[string]C.Proxy, len(cfg.Proxies))
+	for name, proxy := range cfg.Proxies {
+		replacement[name] = proxy
+	}
+	replacement["b"] = cfg.Proxies["a"]
+	MT.UpdateProxies(replacement, cfg.Providers)
+	if purposeOverlayInstalled(cfg, policy) {
+		t.Fatal("stale distinct live target was accepted")
+	}
+	MT.UpdateProxies(cfg.Proxies, cfg.Providers)
+	if !purposeOverlayInstalled(cfg, policy) {
+		t.Fatal("restored identity remained stale")
+	}
+}
+
 func TestPurposePolicyIdentityAndReceipt(t *testing.T) {
 	id := "12345678-1234-1234-1234-123456789abc"
 	path := filepath.Join(t.TempDir(), id)

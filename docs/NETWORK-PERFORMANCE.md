@@ -5,6 +5,29 @@ AnyTLS and other protocol settings, TLS validation and network binding.
 Optimizations reduce local overhead and recovery delays; throughput also depends
 on the phone, radio link, node ingress/egress and server configuration.
 
+## Client-side optimizations after build 200033
+
+- Cache selected physical-network snapshots, avoiding repeated full scans when
+  concurrent probes validate a path; honor independently observed legacy
+  default-route loss and preserve live capability checks.
+- Convert TUN connection-owner endpoints directly from numeric IPs; reduce
+  JNI allocations without changing ordinary routing or introducing DNS lookups.
+- Dispose of freshly parsed, never-installed AnyTLS, Hysteria2 and VLESS
+  transport clients after subscription validation or rejected route overlays.
+  Do not close installed adapters or tune server-specified protocol options.
+- Scope homepage selected-node eligibility to one exact provider member.
+  Keep direct RTT, proxy health checks and generation/version guards separate.
+- Avoid duplicate native purpose-route receipt reads and repeated eligibility
+  scans within the same configuration transaction. Keep all fingerprints and
+  individual rule checks.
+- Filter configured-out debug events before copying to Android logcat; retain
+  the existing core diagnostic level policy and explicit application events.
+
+These reduce client-side work, connection setup overhead and stale-path
+competition. Unit tests and synthetic selection benchmarks do not establish
+real-world 4G/5G/Wi-Fi throughput improvements. Use the controlled matrix below.
+
+
 ## Repeatable, opt-in test setup
 
 Use a phone authorized for testing and your own test node plus HTTP/UDP endpoints
@@ -24,10 +47,21 @@ a control measurement. A network label is supplied by the tester after checking
 the device, not inferred from the timing or claimed as verified telemetry.
 Pass `--protocol hy2`, `--protocol vless` or `--protocol anytls` after checking
 the selected node and egress. Repeat each protocol on Wi-Fi, 4G and 5G.
-The summary keeps each protocol and network pair separate. Unlabelled files
-remain in their own `unknown` group. Keep distinct VLESS transports and nodes in
-separate runs and summarize them separately. A short body with unfulfilled
-Content-Length counts as failed unless the requested byte cap was reached.
+The summary keeps each protocol and network pair separate, and also separates
+measurement cohorts, requested transfer size, timeout and sample interval.
+Create a fresh random 16-hex-character cohort token (for example
+`python3 -c 'import secrets; print(secrets.token_hex(8))'`) for every distinct
+phone/node/transport/endpoint/test-client-path setup, reuse it **only** for the
+matched old/new builds, and supply it with `--cohort "$COHORT"`. This is a
+manual comparison label, not proof that those conditions actually matched.
+Keep the private mapping of the token to the test setup offline. Do not put
+hostnames, node names, addresses or credentials in the label. Distinct VLESS
+transports and nodes must use distinct cohorts. Files without the new labels
+remain readable but the summary marks them as uncontrolled; do not treat
+them as controlled A/B results. A short body with unfulfilled Content-Length
+(or valid partial-response Content-Range) counts as failed unless the requested
+byte cap was reached. A short **complete** body proves reachability but
+produces no fixed-size speed estimate.
 
 Normal releases now use TUN; test legacy proxy-only only when comparing an old
 build which actually supports it.
@@ -38,7 +72,7 @@ build which actually supports it.
 python3 tools/network_acceptance.py probe \
   --version-code "$BUILD_CODE" --network wifi --mode tun --protocol hy2 \
   --endpoint "$OWNED_HTTPS_RESOURCE" --confirm-owned-endpoint \
-  --samples 5 --sample-mib 8 --budget-mib 40 --timeout 30 > wifi.jsonl
+  --cohort "$COHORT" --samples 5 --sample-mib 8 --budget-mib 40 --timeout 30 > wifi.jsonl
 # Repeat with --network 4g and --network 5g only when the phone actually displays
 # that radio/network type; mark uncertain readings unknown. Choose a smaller
 # explicit data budget on metered links.
@@ -54,7 +88,7 @@ python3 tools/network_acceptance.py udp \
 python3 tools/network_acceptance.py probe \
   --version-code "$BUILD_CODE" --network switching --mode tun --protocol hy2 \
   --endpoint "$OWNED_HTTPS_RESOURCE" --confirm-owned-endpoint \
-  --samples 20 --sample-mib 1 --budget-mib 20 --timeout 10 > switch.jsonl
+  --cohort "$SWITCH_COHORT" --samples 20 --sample-mib 1 --budget-mib 20 --timeout 10 > switch.jsonl
 
 # On desktop: opt-in single read-only snapshot of the exact authorized phone.
 # Take baseline and end snapshots; do not reset battery counters.
@@ -69,15 +103,37 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p test_network_
 ```
 
 The HTTPS probe performs only sequential GETs with trusted TLS, no redirect,
-no cookies or auth, identity encoding and byte/time limits. There is no stored
+no cookies or auth, identity encoding and bounded requested body size. There is no stored
 response body, private URL or serial number in output; the byte budget counts
 sample body bytes, excluding DNS, TLS and protocol overhead. The URI must not
 contain user information, query strings or fragments; use a dedicated test
-resource without credentials in paths. An HTTP status, DNS/TLS/socket failure,
-empty response or interrupted transfer remains a failed sample. Headers time
-includes DNS/TCP/TLS/request latency, not node RTT. Throughput uses successful
-sample body bytes and elapsed body read time (decimal Mbit/s); very small samples
-have no throughput estimate. The UDP test checks a nonce reply and reports
+resource without credentials in paths. Supply an immutable incompressible resource
+at least as large as the requested sample, returning 200 or an exact zero-based
+206 byte range. Compressed responses, invalid ranges, other status codes,
+DNS/TLS/socket failures, empty responses and interrupted transfers are failed
+samples. TLS trust setup is reused across the run; each GET uses a newly opened
+HTTPS connection. Headers time includes DNS/TCP/TLS/request latency, not node
+RTT or setup of the local trust store. The configured timeout applies to
+socket operations and one request deadline checked through headers and body;
+OS DNS resolution or a blocked protocol read can overrun that deadline before
+Python regains control. Such overrun attempts are failures, not fast samples;
+the tool is not a strict wall-clock process watchdog.
+
+Throughput uses only successful transfers filling the exact requested byte cap
+(at least 64 KiB), and elapsed body read time (decimal Mbit/s). A valid short
+resource does not count as an intended-size measurement. The summary separates
+partial-budget caps and reports the planned, attempted, failed, full-size
+and budget-skipped counts in a `probe_run` record. Skipped attempts are not
+pretend failures or successes. Duplicate records with the same random run
+and sample number are counted once; conflicting records are rejected.
+`request_p95_ms` still measures successful requests; `attempt_p95_ms`
+includes actual failed attempts. `full_payload_goodput_mbps` divides the
+completed exact-size payload bytes by all attempted request durations (including
+failed/short attempts), excluding deliberate intersample sleep. It is null
+when duration data is incomplete, and is **not** sustained line rate.
+Do not pick only successful speed samples or compare incompatible cohorts;
+report the full-size success count, failure rate and both goodput and body
+speed. The UDP test checks a nonce reply and reports
 endpoint echo RTT/loss, not node RTT or QUIC throughput. Use the app's direct
 endpoint RTT measurement for actual node latency; if it shows proxy fallback,
 record that separately rather than labeling it direct.
@@ -94,7 +150,7 @@ no proxy protocol, TLS or obfuscation should be changed simply for measurement.
 
 | Case | Evidence to record |
 | --- | --- |
-| Stable Wi-Fi, 4G, 5G (each available network) | A/B build code, actual test-client path, five or more successful/failed sample outcomes, median throughput, median/p95 headers and request latency, min/max variation. |
+| Stable Wi-Fi, 4G, 5G (each available network) | A/B build code, actual test-client path, five or more successful/failed sample outcomes, median exact-size body throughput, all-attempt goodput/failure rate, median/p95 headers and request latency, all-attempt p95, min/max variation. |
 | Wi-Fi → cellular and cellular → Wi-Fi with active traffic | Manual switch UTC marker, app diagnostic path loss/change/recovery events, failures and first confirmed successful owned endpoint request, expected egress before/after. Repeat at least three times. |
 | Wi-Fi loses link, cellular unavailable (and recovery) | No false successful reading during loss; record failure window and first successful request after link returns, without assuming the app can overcome unavailable radio. |
 | IPv4 / IPv6 availability | Repeated tests with user-owned v4/v6 endpoint and expected route. The UDP probe reports selected address family without addresses; mark unsupported or unreachable explicitly, not automatically passed. |

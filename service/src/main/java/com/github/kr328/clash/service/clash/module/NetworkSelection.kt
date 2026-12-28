@@ -28,32 +28,45 @@ internal class NetworkSelection<K : Any> {
 
     private val candidates = LinkedHashMap<K, Candidate>()
     private var generation = 0L
-    private var preferred: K? = null
+    // Every callback updates this snapshot while holding the same lock as
+    // probe validation. Readers never scan the candidate table again.
+    private var selected = Choice<K>(null, 0L, emptyList())
+    private val ordering = compareBy<Map.Entry<K, Candidate>>(
+        { it.value.losing }, { !it.value.validated }, { it.value.priority!! },
+        { it.key != selected.network }, { it.value.generation }
+    )
 
     @Synchronized fun available(key: K, priority: Int?, validated: Boolean, dns: List<String>, linksKnown: Boolean = true, path: LinkPath? = null) {
         val existing = candidates[key]
         if (existing == null) {
             candidates[key] = Candidate(++generation, priority, validated, dns = dns.toList(), linksKnown = linksKnown, linkPath = path)
+            refreshSelection()
         } else {
             // Duplicate availability from a callback is not a different physical path.
+            var changed = existing.losing
             if (existing.losing) existing.probeEpoch = ++generation
             existing.losing = false
             if (priority != null) {
-                updateCapabilities(existing, priority, validated)
-                if (linksKnown) {
-                    updateLinks(existing, dns, path)
-                }
+                if (updateCapabilities(existing, priority, validated)) changed = true
             }
+            // Legacy onAvailable queries capabilities and link properties
+            // separately. A null capabilities snapshot must not discard a
+            // separately observed route loss (or recovery). When neither
+            // capabilities nor an actual link path are known, preserve DNS.
+            if (linksKnown && (priority != null || path != null)) {
+                if (updateLinks(existing, dns, path)) changed = true
+            }
+            if (changed) refreshSelection()
         }
-        best()
     }
 
     @Synchronized fun capabilities(key: K, priority: Int?, validated: Boolean) {
-        candidates[key]?.let { updateCapabilities(it, priority, validated) }
-        best()
+        val candidate = candidates[key] ?: return
+        if (updateCapabilities(candidate, priority, validated)) refreshSelection()
     }
 
-    private fun updateCapabilities(candidate: Candidate, priority: Int?, validated: Boolean) {
+    private fun updateCapabilities(candidate: Candidate, priority: Int?, validated: Boolean): Boolean {
+        if (candidate.priority == priority && candidate.validated == validated) return false
         // If the same Android handle was temporarily disallowed and restored before
         // the consumer wakes, the former measurements/connection path are stale.
         if (candidate.priority != null && candidate.priority != priority) {
@@ -62,15 +75,17 @@ internal class NetworkSelection<K : Any> {
         }
         candidate.priority = priority
         candidate.validated = validated
+        return true
     }
 
     @Synchronized fun dns(key: K, values: List<String>, path: LinkPath? = null) {
-        candidates[key]?.let { updateLinks(it, values, path) }
-        best()
+        val candidate = candidates[key] ?: return
+        if (updateLinks(candidate, values, path)) refreshSelection()
     }
 
-    private fun updateLinks(candidate: Candidate, values: List<String>, path: LinkPath?) {
+    private fun updateLinks(candidate: Candidate, values: List<String>, path: LinkPath?): Boolean {
         val previous = candidate.linkPath
+        if (candidate.linksKnown && candidate.dns == values && (path == null || path == previous)) return false
         // Adding a second address-family default route does not break traffic already
         // using an existing path. Replacement/removal or interface changes do.
         if (path != null && previous != null &&
@@ -88,6 +103,7 @@ internal class NetworkSelection<K : Any> {
         if (path != null) candidate.linkPath = path
         candidate.dns = values.toList()
         candidate.linksKnown = true
+        return true
     }
 
     @Synchronized fun blocked(key: K, blocked: Boolean) {
@@ -96,9 +112,9 @@ internal class NetworkSelection<K : Any> {
                 it.blocked = blocked
                 it.generation = ++generation
                 it.probeEpoch = it.generation
+                refreshSelection()
             }
         }
-        best()
     }
 
     @Synchronized fun losing(key: K) {
@@ -107,41 +123,46 @@ internal class NetworkSelection<K : Any> {
             if (!it.losing) {
                 it.losing = true
                 it.probeEpoch = ++generation
+                refreshSelection()
             }
         }
-        best()
     }
 
     @Synchronized fun lost(key: K) {
-        candidates.remove(key)
-        best()
+        if (candidates.remove(key) != null) refreshSelection()
     }
 
     @Synchronized fun isProbePath(choice: Choice<K>): Boolean {
         val key = choice.network ?: return false
         val candidate = candidates[key] ?: return false
-        return candidate.generation == choice.generation && candidate.probeEpoch == choice.probeEpoch &&
+        return selected.network == key && selected.generation == choice.generation &&
+            selected.probeEpoch == choice.probeEpoch &&
+            candidate.generation == choice.generation && candidate.probeEpoch == choice.probeEpoch &&
             !candidate.losing && !candidate.blocked && candidate.hasRoutableLinks &&
-            candidate.priority != null && candidate.priority!! < 20 &&
-            best().let { it.network == key && it.generation == choice.generation && it.probeEpoch == choice.probeEpoch }
+            candidate.priority != null && candidate.priority!! < 20
     }
 
-    @Synchronized fun best(): Choice<K> {
-        val best = candidates.entries.asSequence().filter { !it.value.blocked && it.value.priority != null && it.value.hasRoutableLinks }.minWithOrNull(
-            compareBy<Map.Entry<K, Candidate>>(
-                { it.value.losing }, { !it.value.validated }, { it.value.priority!! },
-                { it.key != preferred }, { it.value.generation }
-            )
-        )
+    @Synchronized fun best(): Choice<K> = selected
+
+    private fun refreshSelection() {
+        val best = candidates.entries.asSequence()
+            .filter { !it.value.blocked && it.value.priority != null && it.value.hasRoutableLinks }
+            .minWithOrNull(ordering)
         // Evaluate selection at callback time, not only in the conflated
         // consumer. A Wi-Fi -> cellular -> Wi-Fi sequence can otherwise
         // leave a pre-handoff measurement valid after returning.
-        if (preferred != best?.key) {
-            best?.value?.probeEpoch = ++generation
-            preferred = best?.key
+        val key = best?.key
+        val candidate = best?.value
+        if (selected.network != key) candidate?.probeEpoch = ++generation
+        val pathGeneration = candidate?.generation ?: 0L
+        val dns = candidate?.dns.orEmpty()
+        val probeEpoch = candidate?.probeEpoch ?: 0L
+        // Unchanged physical snapshots (such as signal changes) neither
+        // allocate a new Choice nor invalidate an accepted probe.
+        if (selected.network != key || selected.generation != pathGeneration ||
+            selected.dns != dns || selected.probeEpoch != probeEpoch) {
+            selected = Choice(key, pathGeneration, dns, probeEpoch)
         }
-        return Choice(best?.key, best?.value?.generation ?: 0L, best?.value?.dns.orEmpty(),
-            best?.value?.probeEpoch ?: 0L)
     }
 }
 

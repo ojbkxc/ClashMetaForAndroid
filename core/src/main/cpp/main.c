@@ -442,17 +442,45 @@ static int call_tun_interface_mark_socket_impl(void *tun_interface, int fd) {
     return excluded == JNI_TRUE;
 }
 
+// Go's IP:port representations are ordinarily ASCII (NewStringUTF is
+// equivalent for ASCII). Avoid a temporary Java byte array plus String
+// constructor on each address. Non-ASCII zone names retain the UTF-8
+// conversion used by the rest of the bridge, not modified UTF-8 semantics.
+static jstring new_socket_address(JNIEnv *env, const char *address) {
+    if (address == NULL) return NULL;
+    const unsigned char *p = (const unsigned char *) address;
+    while (*p != 0 && *p < 0x80) ++p;
+    if (*p == 0) return (*env)->NewStringUTF(env, address);
+
+    // Restrict the temporary byte array's lifetime on the uncommon path.
+    if ((*env)->PushLocalFrame(env, 4) != JNI_OK) return NULL;
+    jstring result = new_string(address);
+    return (jstring) (*env)->PopLocalFrame(env, result);
+}
+
 static int call_tun_interface_query_socket_uid_impl(void *tun_interface, int protocol,
                                                     const char *source, const char *target) {
     TRACE_METHOD();
 
     ATTACH_JNI();
 
-    return (*env)->CallIntMethod(env, (jobject) tun_interface,
-                                 (jmethodID) m_tun_interface_query_socket_uid,
-                                 (jint) protocol,
-                                 (jstring) new_string(source),
-                                 (jstring) new_string(target));
+    jint uid = -1;
+    jstring src = new_socket_address(env, source);
+    jstring dst = NULL;
+    if (src != NULL && !(*env)->ExceptionCheck(env)) dst = new_socket_address(env, target);
+    if (dst != NULL && !(*env)->ExceptionCheck(env)) {
+        uid = (*env)->CallIntMethod(env, (jobject) tun_interface,
+                                    m_tun_interface_query_socket_uid,
+                                    (jint) protocol, src, dst);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        uid = -1;
+    }
+    // A thread already attached to the JVM may not detach on scope exit.
+    if (src != NULL) (*env)->DeleteLocalRef(env, src);
+    if (dst != NULL) (*env)->DeleteLocalRef(env, dst);
+    return uid;
 }
 
 static void call_completable_complete_impl(void *completable, const char *exception) {

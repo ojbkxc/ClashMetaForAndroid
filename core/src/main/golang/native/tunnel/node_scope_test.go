@@ -240,6 +240,69 @@ func TestParsedProviderTrojanAndAnyTLSGuardState(t *testing.T) {
 	}
 }
 
+func TestSelectedLeafScopeBuildsOnlyExactRequestedProviderTarget(t *testing.T) {
+	pd, err := impl.ParseProxyProvider("large", map[string]any{
+		"type": "inline", "payload": []map[string]any{
+			{"type": "anytls", "name": "selected", "server": "127.0.0.1", "port": 443, "password": "fixture"},
+			{"type": "trojan", "name": "unselected", "server": "127.0.0.1", "port": 444, "password": "fixture"},
+			{"type": "anytls", "name": "another", "server": "127.0.0.1", "port": 445, "password": "fixture"},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pd.(*impl.InlineProvider).Close()
+	other := fixturePD(t, "unrelated", "")
+	// Recreate an identically named provider and node. Exact membership, not
+	// address, label or declared provider name, must authorize eligibility.
+	stale, err := impl.ParseProxyProvider("large", map[string]any{
+		"type": "inline", "payload": []map[string]any{
+			{"type": "anytls", "name": "selected", "server": "127.0.0.1", "port": 443, "password": "fixture"},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stale.(*impl.InlineProvider).Close()
+	b := &nodeBatch{providers: map[string]P.ProxyProvider{"large": pd, "unrelated": other}, samples: map[C.Proxy]nodeReading{}}
+	providers := []P.ProxyProvider{stale, other, pd}
+	ps := pd.Proxies()
+	selected := b.scopeForMember(providers, ps[0])
+	if len(selected.targets) != 1 {
+		t.Fatalf("single-leaf view built %d targets", len(selected.targets))
+	}
+	all := b.scope(providers)
+	if len(all.targets) != len(ps)+1 {
+		t.Fatalf("full group view lost coverage: %d", len(all.targets))
+	}
+	if selected.targets[ps[0]] != all.targets[ps[0]] {
+		t.Fatal("single-leaf eligibility differs from group eligibility")
+	}
+	if _, _, state, _ := b.stateWithProtection(ps[0], time.Now(), selected, true); state != "pending" {
+		t.Fatal("selected node lost eligibility")
+	}
+	for _, p := range []C.Proxy{ps[1], ps[2], stale.Proxies()[0], other.Proxies()[0]} {
+		if _, _, state, _ := b.stateWithProtection(p, time.Now(), selected, true); state != "unsupported" {
+			t.Fatalf("unrequested or stale candidate accepted: %s", state)
+		}
+	}
+	if staleOnly := b.scopeForMember(providers, stale.Proxies()[0]); len(staleOnly.targets) != 0 {
+		t.Fatal("stale same-name provider authorized its old node")
+	}
+	if excluded := b.scopeForMember([]P.ProxyProvider{other, stale}, ps[0]); len(excluded.targets) != 0 {
+		t.Fatal("provider outside the group authorized a target")
+	}
+	if empty := b.scopeForMember(providers, nil); len(empty.targets) != 0 {
+		t.Fatal("empty request should build no targets")
+	}
+	b.mu.Lock()
+	b.invalidate()
+	b.mu.Unlock()
+	if _, _, state, _ := b.stateWithProtection(ps[0], time.Now(), selected, true); state != "unavailable" {
+		t.Fatal("previous generation survived", state)
+	}
+}
+
 func TestParsedStaticProfileDirectTransportGuardState(t *testing.T) {
 	rows := []map[string]any{
 		{"type": "anytls", "name": "anytls", "server": "127.0.0.1", "port": 443, "password": "fixture"},

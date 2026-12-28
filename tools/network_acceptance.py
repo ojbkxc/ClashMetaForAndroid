@@ -45,10 +45,14 @@ def millis(seconds):
     return round(seconds * 1000, 2)
 
 
-def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSConnection):
-    """Measure one application-level GET; never follow redirects or retain body."""
+def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSConnection,
+               tls_context=None):
+    """Measure one GET; never follow redirects or retain body."""
     host, port, path = endpoint
+    # Loading platform trust stores is local harness setup, not network latency.
+    context = tls_context if tls_context is not None else ssl.create_default_context()
     start = time.monotonic()
+    deadline = start + timeout
     total = 0
     headers_ms = None
     status = None
@@ -58,7 +62,7 @@ def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSCon
     complete = False
     body_seconds = 0.0
     try:
-        conn = connection_factory(host, port, timeout=timeout, context=ssl.create_default_context())
+        conn = connection_factory(host, port, timeout=timeout, context=context)
         conn.request("GET", path, headers={
             "Connection": "close", "Accept-Encoding": "identity",
             "User-Agent": "ClashMetaForAndroid-network-acceptance/1",
@@ -68,34 +72,58 @@ def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSCon
         status = response.status
         headers_at = time.monotonic()
         headers_ms = millis(headers_at - start)
-        if not 200 <= status < 300:
+        if headers_at >= deadline:
+            raise TimeoutError()
+        if status not in (200, 206):
             reason = "redirect" if 300 <= status < 400 else "http"
+        elif response.getheader("Content-Encoding", "identity").strip().lower() != "identity":
+            # Compressed bytes cannot be compared with identity representations.
+            reason = "encoding"
         else:
-            # Deadline and bytes are bounded independently. HTTP response bodies
-            # are intentionally discarded and never included in output.
-            deadline = headers_at + timeout
+            # Do not reset the wall deadline after the headers arrive. DNS and
+            # individual protocol reads may overrun it (OS/socket timeouts are
+            # inactivity limits), so check it whenever Python regains control.
             body_start = headers_at
             # HTTPResponse.read1 can return EOF without IncompleteRead on
             # a truncated Content-Length body. Check against the original size.
             expected = response.length
-            while total < limit:
+            # A valid 206 must begin at the requested zero offset. The range
+            # itself also supplies an expected size for chunked responses.
+            if status == 206:
+                match = re.fullmatch(r"bytes 0-([0-9]+)/(?:([0-9]+)|\*)",
+                                     response.getheader("Content-Range", ""), re.IGNORECASE)
+                if not match:
+                    reason = "range"
+                else:
+                    range_size = int(match.group(1)) + 1
+                    representation_size = (int(match.group(2)) if match.group(2) else None)
+                    if (range_size > limit or
+                            (representation_size is not None and range_size > representation_size) or
+                            (expected is not None and expected != range_size)):
+                        reason = "range"
+                    else:
+                        expected = range_size
+            while reason != "range" and total < limit:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError()
                 if conn.sock is not None:
                     conn.sock.settimeout(max(0.001, min(timeout, remaining)))
                 block = response.read1(min(64 * 1024, limit - total))
+                total += len(block)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError()
                 if not block:
                     complete = expected is None or total == expected
                     break
-                total += len(block)
             body_seconds = time.monotonic() - body_start
-            # A bounded transfer can end at the limit intentionally.
-            if expected is not None:
-                complete = total == expected
-            truncated = expected is not None and total < min(limit, expected)
-            ok = total > 0 and not truncated
-            reason = "truncated" if truncated else ("ok" if ok else "empty")
+            if reason != "range":
+                # A bounded transfer can end at the limit intentionally.
+                if expected is not None:
+                    complete = total == expected
+                truncated = expected is not None and total != min(limit, expected)
+                ok = total > 0 and not truncated
+                reason = "truncated" if truncated else ("ok" if ok else "empty")
     except ssl.SSLError:
         reason = "tls"
     except (TimeoutError, socket.timeout):
@@ -108,10 +136,14 @@ def probe_once(endpoint, limit, timeout, connection_factory=http.client.HTTPSCon
                 conn.close()
             except OSError:
                 pass
+    # A short but complete resource proves reachability, not the intended
+    # fixed-size throughput. Only transfers filling the requested cap qualify.
+    full_size = ok and total == limit
     throughput = (round(total * 8 / body_seconds / 1_000_000, 3)
-                  if ok and total >= 64 * 1024 and body_seconds > 0 else None)
+                  if full_size and total >= 64 * 1024 and body_seconds > 0 else None)
     return dict(ok=ok, reason=reason, status=status, headers_ms=headers_ms,
                 elapsed_ms=millis(time.monotonic()-start), bytes=total,
+                requested_bytes=limit, full_size=full_size,
                 response_complete=complete, throughput_mbps=throughput)
 
 
@@ -132,17 +164,38 @@ def run_probe(args):
         endpoint = endpoint_parts(args.endpoint)
     except ValueError as error:
         raise SystemExit(str(error)) from None
-    remaining = args.budget_mib * MIB
+    # A random opaque cohort token supplied by the tester separates A/B
+    # setups without recording endpoint addresses, node names or credentials.
+    cohort = getattr(args, "cohort", None)
+    if cohort is not None and not re.fullmatch(r"[0-9a-f]{16}", cohort):
+        raise SystemExit("Use a random 16-digit lowercase hex cohort token, not an identifying label.")
+    identity = dict(**sample_identity(args), cohort=cohort, run_id=secrets.token_hex(8),
+                    timeout_s=args.timeout, interval_s=args.interval)
+    try:
+        context = ssl.create_default_context()
+    except (OSError, ValueError):
+        raise SystemExit("Cannot initialize TLS trust for the test client.") from None
+    budget = args.budget_mib * MIB
+    remaining = budget
     start = time.monotonic()
+    attempted = succeeded = full_size = 0
     for number in range(1, args.samples + 1):
         if remaining <= 0:
             break
-        sample = probe_once(endpoint, min(args.sample_mib * MIB, remaining), args.timeout)
+        sample = probe_once(endpoint, min(args.sample_mib * MIB, remaining), args.timeout,
+                            tls_context=context)
+        attempted += 1
+        succeeded += int(sample["ok"])
+        full_size += int(sample["full_size"])
         remaining -= sample["bytes"]
-        output(dict(kind="probe", **sample_identity(args), at_utc=timestamp(),
+        output(dict(kind="probe", **identity, at_utc=timestamp(),
                     elapsed_from_run_ms=millis(time.monotonic()-start), sample=number, **sample))
         if number != args.samples and remaining > 0:
             time.sleep(args.interval)
+    output(dict(kind="probe_run", **identity, planned_samples=args.samples, attempted=attempted,
+                succeeded=succeeded, failed=attempted-succeeded, full_size_succeeded=full_size,
+                not_attempted=args.samples-attempted, budget_bytes=budget, bytes=budget-remaining,
+                elapsed_ms=millis(time.monotonic()-start)))
 
 
 def udp_echo_once(sock, timeout, token_factory=secrets.token_bytes):
@@ -283,6 +336,7 @@ def nearest_rank(values, percentile):
 
 def summarize_rows(rows):
     groups = {}
+    seen = {}
     for row in rows:
         if row.get("kind") != "probe" or row.get("network") not in NETWORKS or row.get("mode") not in MODES:
             continue
@@ -292,24 +346,79 @@ def summarize_rows(rows):
         protocol = row.get("protocol", "unknown")
         if protocol not in PROTOCOLS:
             continue
-        groups.setdefault((version, row["network"], row["mode"], protocol), []).append(row)
+        cohort = row.get("cohort")
+        if not isinstance(cohort, str) or not re.fullmatch(r"[0-9a-f]{16}", cohort):
+            cohort = None
+        size = row.get("requested_bytes")
+        timeout = row.get("timeout_s")
+        interval = row.get("interval_s")
+        # Old JSONL remains readable but is kept apart and cannot substantiate
+        # a controlled same-size A/B comparison. Never merge a final smaller
+        # budget-capped request into the intended larger transfer size.
+        if type(size) is not int or not 1 <= size <= 64 * MIB:
+            size = None
+        if type(timeout) is not int or not 2 <= timeout <= 120:
+            timeout = None
+        if type(interval) is not int or not 1 <= interval <= 30:
+            interval = None
+        run_id = row.get("run_id")
+        number = row.get("sample")
+        if isinstance(run_id, str) and re.fullmatch(r"[0-9a-f]{16}", run_id) and type(number) is int and 1 <= number <= 60:
+            sample_key = (run_id, number)
+            if sample_key in seen:
+                if seen[sample_key] != row:
+                    raise ValueError("Conflicting records for one run/sample. Use the original measurement files.")
+                continue
+            seen[sample_key] = row
+        key = (version, row["network"], row["mode"], protocol, cohort, size, timeout, interval)
+        groups.setdefault(key, []).append(row)
+
     def values(rows, key):
         return [row[key] for row in rows
                 if type(row.get(key)) in (float, int) and math.isfinite(row[key]) and row[key] >= 0]
-    for (version, network, mode, protocol), samples in sorted(groups.items()):
+
+    # Mixed None/str/int keys need a stable total order.
+    for key in sorted(groups, key=lambda items: tuple("" if value is None else str(value) for value in items)):
+        version, network, mode, protocol, cohort, size, timeout, interval = key
+        samples = groups[key]
         good = [row for row in samples if row["ok"]]
-        throughput = values(good, "throughput_mbps")
+        if size is None:
+            # Explicitly marked legacy: retain the old summary, never imply
+            # its historical throughput estimates used the same sample size.
+            full = []
+            throughput = values(good, "throughput_mbps")
+        else:
+            full = [row for row in good if row.get("full_size") is True and
+                    type(row.get("bytes")) is int and row["bytes"] == size]
+            throughput = values(full, "throughput_mbps")
         header = values(good, "headers_ms")
         elapsed = values(good, "elapsed_ms")
+        attempt_elapsed = values(samples, "elapsed_ms")
+        # Count only completed fixed-size payloads as useful delivery and
+        # include each failed/short attempt's request duration. Exclude
+        # intersample pacing; if any duration is missing, don't guess.
+        total_ms = sum(attempt_elapsed)
+        effective = (round(len(full) * size * 8 / total_ms / 1000, 3)
+                     if size is not None and len(attempt_elapsed) == len(samples)
+                     and total_ms > 0 else None)
         yield dict(kind="summary", version_code=version, network=network, mode=mode, protocol=protocol,
+                   cohort=cohort, requested_bytes=size, timeout_s=timeout, interval_s=interval,
+                   comparison_basis=("user_labeled" if cohort is not None and size is not None and
+                                     timeout is not None and interval is not None else "uncontrolled"),
                    samples=len(samples), succeeded=len(good), failed=len(samples)-len(good),
+                   failure_pct=round(100 * (len(samples)-len(good))/len(samples), 2),
+                   full_size_succeeded=len(full) if size is not None else None,
+                   short_succeeded=len(good)-len(full) if size is not None else None,
                    headers_median_ms=statistics.median(header) if header else None,
                    headers_p95_ms=nearest_rank(header, .95),
                    request_p95_ms=nearest_rank(elapsed, .95),
+                   attempt_p95_ms=nearest_rank(attempt_elapsed, .95),
+                   attempt_latency_samples=len(attempt_elapsed),
                    throughput_samples=len(throughput),
                    throughput_median_mbps=statistics.median(throughput) if throughput else None,
                    throughput_min_mbps=min(throughput) if throughput else None,
-                   throughput_max_mbps=max(throughput) if throughput else None)
+                   throughput_max_mbps=max(throughput) if throughput else None,
+                   full_payload_goodput_mbps=effective)
 
 
 def bounded_int(low, high):
@@ -336,6 +445,7 @@ def main():
     common_args(p)
     p.add_argument("--endpoint", required=True)
     p.add_argument("--confirm-owned-endpoint", action="store_true")
+    p.add_argument("--cohort", help="Random 16-digit lowercase hex token shared only by identical A/B test setups.")
     p.add_argument("--sample-mib", type=bounded_int(1, 64), default=1)
     p.add_argument("--budget-mib", type=bounded_int(1, 256), default=8)
     p.add_argument("--samples", type=bounded_int(1, 60), default=5)
@@ -369,8 +479,11 @@ def main():
                         continue
                     if isinstance(value, dict):
                         rows.append(value)
-        for row in summarize_rows(rows):
-            output(row)
+        try:
+            for row in summarize_rows(rows):
+                output(row)
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
     m.set_defaults(action=summarize)
     args = parser.parse_args()
     args.action(args)

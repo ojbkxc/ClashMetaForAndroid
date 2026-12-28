@@ -279,7 +279,7 @@ func QuerySelectedHomeProxy(groupName string) *Proxy {
 	if selected == nil || !valid() {
 		return nil
 	}
-	rows := convertProxies([]C.Proxy{selected}, nil, "", time.Now(), nodes.scope(group.Providers()))
+	rows := convertProxies([]C.Proxy{selected}, nil, "", time.Now(), nodes.scopeForMember(group.Providers(), selected))
 	if len(rows) != 1 || tunnel.Mode() != mode || read()[groupName] != root || !valid() {
 		return nil
 	}

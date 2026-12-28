@@ -376,13 +376,21 @@ func buildPurposeOverlay(cfg *config.Config, policy PurposeRoutePolicy, fingerpr
 		return nil, errPurposeReselect
 	}
 	targets := make(map[string]string, len(policy.Routes))
+	// Eligibility scans the static selector membership. Several purposes can
+	// share a large group; validate it once, but compare every saved fingerprint.
+	validated := make(map[string]bool)
 	for _, route := range policy.Routes {
 		if _, exists := targets[route.Purpose]; exists || len(purposeDomains[route.Purpose]) == 0 {
 			return nil, errPurposeInvalid
 		}
-		if (!eligiblePurposeGroup(cfg, route.Group) && !purposeLeaf(cfg, route.Group)) || !fingerprintPattern.MatchString(route.Fingerprint) ||
-			fingerprints[route.Group] != route.Fingerprint {
+		if !fingerprintPattern.MatchString(route.Fingerprint) || fingerprints[route.Group] != route.Fingerprint {
 			return nil, errPurposeReselect
+		}
+		if !validated[route.Group] {
+			if !eligiblePurposeGroup(cfg, route.Group) && !purposeLeaf(cfg, route.Group) {
+				return nil, errPurposeReselect
+			}
+			validated[route.Group] = true
 		}
 		targets[route.Purpose] = route.Group
 	}
@@ -432,10 +440,17 @@ func purposeOverlayInstalled(cfg *config.Config, policy PurposeRoutePolicy) bool
 		}
 	}
 	proxies := MT.Proxies()
+	// Recheck live adapter identity and safety on every receipt, once per
+	// distinct target. Do not cache across queries or omit any authored rule.
+	checked := make(map[string]bool)
 	for _, route := range policy.Routes {
+		if checked[route.Group] {
+			continue
+		}
 		if proxies[route.Group] != cfg.Proxies[route.Group] || (!eligiblePurposeGroup(cfg, route.Group) && !purposeLeaf(cfg, route.Group)) {
 			return false
 		}
+		checked[route.Group] = true
 	}
 	return true
 }

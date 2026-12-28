@@ -84,6 +84,9 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 	fingerprints := purposeGroupFingerprints(rawCfg, cfg)
 	rules, err := buildPurposeOverlay(cfg, policy, fingerprints)
 	if err != nil {
+		// The freshly parsed adapters have not been handed to the live tunnel.
+		// Stop unused protocol clients without affecting the installed config.
+		discardUnappliedConfig(cfg)
 		return err
 	}
 	cfg.Rules = rules

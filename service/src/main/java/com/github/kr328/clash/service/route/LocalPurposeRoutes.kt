@@ -27,6 +27,7 @@ import java.util.UUID
  */
 internal object LocalPurposeRoutes {
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = false }
+    private val fingerprintPattern = Regex("[0-9a-f]{64}")
     private data class Input(val profile: Imported, val source: String, val generation: String, val policy: LocalPurposePolicy)
     private data class Loaded(val profileId: String, val generation: String, val revision: String)
     @Volatile private var loaded: Loaded? = null
@@ -160,8 +161,10 @@ internal object LocalPurposeRoutes {
         } catch (_: Exception) { null }
     }
 
-    private fun groupFingerprints(input: Input): Map<String, String> {
-        val result = receipt(input) ?: return emptyMap()
+    private fun groupFingerprints(input: Input): Map<String, String> = groupFingerprints(receipt(input))
+
+    private fun groupFingerprints(result: JsonObject?): Map<String, String> {
+        if (result == null) return emptyMap()
         val fingerprints = result["groupFingerprints"] as? JsonObject ?: return emptyMap()
         return result["availableGroups"]?.jsonArray.orEmpty().mapNotNull {
             val name = (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content
@@ -169,16 +172,19 @@ internal object LocalPurposeRoutes {
             if (name.isBlank() || name.length > 256 || name.toByteArray(Charsets.UTF_8).size > 512 || name.any { it.isISOControl() || it == ',' } || name == "GLOBAL")
                 return@mapNotNull null
             val fingerprint = (fingerprints[name] as? JsonPrimitive)?.content
-                ?.takeIf { value -> Regex("[0-9a-f]{64}").matches(value) }
+                ?.takeIf { value -> fingerprintPattern.matches(value) }
                 ?: return@mapNotNull null
             name to fingerprint
         }.toMap()
     }
 
-    private fun groups(input: Input): List<String> = groupFingerprints(input).keys.toList()
-
     private fun snapshot(context: Context, input: Input?, error: String? = null): String {
         val live = loaded
+        // A native receipt validates installed rule identity and each selected
+        // group, then serializes the full catalog. Read it once under this
+        // ProfileProcessor.edit transaction, including null results, so the UI
+        // status and candidate names refer to the same verified observation.
+        val result by lazy(LazyThreadSafetyMode.NONE) { input?.let(::receipt) }
         val status = error ?: when {
             input == null -> "unavailable"
             !input.policy.validFor(input.source) ||
@@ -189,7 +195,7 @@ internal object LocalPurposeRoutes {
                 live.revision != input.policy.revision -> "pending"
             input.policy.routes.isEmpty() -> "follow_subscription"
             Clash.queryTunnelState().mode != TunnelState.Mode.Rule -> "inactive"
-            else -> receiptStatus(input)
+            else -> receiptStatus(input, result)
         }
         return buildJsonObject {
             put("profileId", input?.policy?.profileId ?: "")
@@ -201,12 +207,11 @@ internal object LocalPurposeRoutes {
                 put("group", route.group)
                 put("status", if (route.source == input?.source && route.fingerprint.isNotEmpty()) status else "invalid")
             } } }
-            putJsonArray("selectableGroups") { if (input != null) groups(input).forEach { add(JsonPrimitive(it)) } }
+            putJsonArray("selectableGroups") { groupFingerprints(result).keys.forEach { add(JsonPrimitive(it)) } }
         }.toString()
     }
 
-    private fun receiptStatus(input: Input): String = try {
-        val result = receipt(input)
+    private fun receiptStatus(input: Input, result: JsonObject?): String = try {
         val policy = input.policy
         if (result == null || result["revision"]?.jsonPrimitive?.content != policy.revision) "pending"
         else {

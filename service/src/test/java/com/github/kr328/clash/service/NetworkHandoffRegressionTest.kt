@@ -34,6 +34,66 @@ class NetworkHandoffRegressionTest {
         assertEquals(NetworkPublication.Change(false, false, false), publication.accept(paths.best()))
     }
 
+    @Test fun legacyAvailabilityWithMissingCapabilitiesStillObservesKnownRouterLoss() {
+        val paths = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        val wifi = NetworkSelection.LinkPath("wlan0", setOf("ipv4|gw"))
+        val cell = NetworkSelection.LinkPath("rmnet0", setOf("ipv6|gw"))
+        paths.available("wifi", 0, true, listOf("wifi-dns"), path = wifi)
+        paths.available("cell", 4, true, listOf("cell-dns"), path = cell)
+        val old = paths.best()
+        publication.accept(old)
+
+        // On API 21–25 the two synchronous legacy snapshots can race:
+        // capabilities may be absent, while LinkProperties already shows
+        // a router removal. The missing capabilities alone prove nothing.
+        paths.available("wifi", null, false, emptyList(), linksKnown = false)
+        assertSame(old, paths.best())
+        paths.available("wifi", null, false, emptyList(), path = wifi.copy(defaultRoutes = emptySet()))
+        val fallback = paths.best()
+        assertEquals("cell", fallback.network)
+        assertEquals(listOf("cell-dns"), fallback.dns)
+        assertFalse(paths.isProbePath(old))
+        assertTrue(publication.accept(fallback).resetConnections)
+
+        paths.available("wifi", null, false, listOf("wifi-dns"), path = wifi)
+        val recovered = paths.best()
+        assertEquals("wifi", recovered.network)
+        assertTrue(paths.isProbePath(recovered))
+        assertFalse(paths.isProbePath(old))
+        assertFalse(paths.isProbePath(fallback))
+        assertTrue(publication.accept(recovered).resetConnections)
+        assertFalse(publication.accept(paths.best()).resetConnections)
+    }
+
+    @Test fun repeatedProbeAndEquivalentCallbacksReuseSnapshotWithoutReset() {
+        val paths = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        val wifi = NetworkSelection.LinkPath("wlan0", setOf("ipv4|gw"))
+        val cellular = NetworkSelection.LinkPath("rmnet0", setOf("ipv6|gw"))
+        paths.available("wifi", 0, true, listOf("wifi-dns"), path = wifi)
+        paths.available("cell", 4, true, listOf("cell-dns"), path = cellular)
+        val chosen = paths.best()
+        publication.accept(chosen)
+        repeat(100) {
+            paths.capabilities("wifi", 0, true)
+            paths.dns("wifi", listOf("wifi-dns"), wifi.copy())
+            paths.blocked("wifi", false)
+            paths.capabilities("cell", 4, it % 2 == 0)
+            paths.dns("cell", listOf("cell-dns"), cellular.copy())
+            assertSame(chosen, paths.best())
+            assertTrue(paths.isProbePath(chosen))
+            assertEquals(NetworkPublication.Change(false, false, false), publication.accept(paths.best()))
+        }
+
+        paths.dns("wifi", listOf("changed"), wifi)
+        val dnsChanged = paths.best()
+        assertNotSame(chosen, dnsChanged)
+        assertSame(dnsChanged, paths.best())
+        assertFalse(paths.isProbePath(chosen))
+        assertEquals(NetworkPublication.Change(false, false, true), publication.accept(dnsChanged))
+    }
+
     @Test fun routeDisappearanceAndRestorationDoNotReviveStaleDnsOrMeasurements() {
         val paths = NetworkSelection<String>()
         val publication = NetworkPublication<String>()

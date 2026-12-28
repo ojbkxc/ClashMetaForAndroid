@@ -183,7 +183,7 @@ func FetchAndValid(
 		return errDownloadInvalid
 	}
 
-	destroyProviders(cfg)
+	discardUnappliedConfig(cfg)
 
 	// Do not expose arbitrary provider headers or metadata from incomplete or
 	// invalid downloads. Only metadata from the validated primary response.
