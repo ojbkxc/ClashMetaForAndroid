@@ -243,4 +243,91 @@ class DiagnosticNetworkSummaryTest {
         assertTrue(report.contains("Unrecognized structured probe records: 1"))
     }
 
+    private fun receipt(kind: String, phase: String, result: String, node: String, batch: String, elapsed: Int = 500) =
+        "[APP] NETDIAG v2 kind=$kind protocol=vless phase=$phase result=$result count=1 elapsed_ms=$elapsed node=$node batch=$batch"
+
+    @Test fun perNodeReceiptsSeparateNodeBatchAndDirectFromWebsiteWithoutDoubleCounting() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        val a = "0123456789abcdef"
+        val b = "1234567890abcdef"
+        val batch1 = "1111111111111111"
+        val batch2 = "2222222222222222"
+        val direct = receipt("direct", "probe", "ok", a, batch1, 20)
+        val failed = receipt("health", "website_dial", "dns", a, batch1)
+        summary.observeCore("[APP] NETDIAG v1 kind=direct protocol=vless phase=probe result=ok count=1 elapsed_ms=20")
+        summary.observeCore(direct, 1000, "capture-a")
+        summary.observeCore(direct, 1000, "capture-b") // exact replay
+        summary.observeCore(failed, 1001, "capture-a")
+        summary.observeCore(failed, 1001, "capture-b") // exact replay
+        summary.observeCore(failed.replace("node=$a", "node=$b"), 1001, "capture-b") // distinct node at same time
+        summary.observeCore(failed.replace("batch=$batch1", "batch=$batch2"), 1001, "capture-b") // distinct batch
+        summary.observeCore(receipt("health", "website_response", "ok", a, batch1), 1002, "capture-a")
+        summary.observeCore(receipt("health", "website_request", "tls_alert", a, "0000000000000000"), 1003, "capture-a")
+        summary.observeCore("[APP] NETDIAG v1 kind=health protocol=vless phase=website_response result=ok count=1 elapsed_ms=5", 1004)
+        val report = summary.coreLines().joinToString("\n")
+        assertTrue(report.contains("direct_retained(ok=1,other=0) website_history_retained(unknown) website_attempt_retained(ok=2,other=4)"))
+        assertTrue(report.contains("phase=website_dial result=dns attempts=3"))
+        assertTrue(report.contains("phase=website_request result=tls_alert attempts=1"))
+        assertTrue(report.contains("kind=direct protocol=vless node=$a batch=$batch1 attempts=1 ok=1 other=0"))
+        assertTrue(report.contains("kind=health protocol=vless node=$a batch=$batch1 attempts=2 ok=1 other=1 latest_epoch_ms=1002 latest_phase=website_response latest_result=ok"))
+        assertTrue(report.contains("kind=health protocol=vless node=$a batch=$batch2 attempts=1 ok=0 other=1"))
+        assertTrue(report.contains("kind=health protocol=vless node=$b batch=$batch1 attempts=1 ok=0 other=1"))
+        assertTrue(report.contains("kind=health protocol=vless node=$a batch=unscoped attempts=1 ok=0 other=1"))
+        assertTrue(report.contains("exact_cross_file_candidates_excluded=2"))
+        assertTrue(report.contains("tracked_groups=5 omitted_receipts=0 tracking_limited=false"))
+        assertTrue(report.contains("Unrecognized structured probe records: 0"))
+    }
+
+    @Test fun v2ReceiptRejectsMalformedAndUnscopedDirectRowsWithoutRetainingFields() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        val row = receipt("direct", "dns", "error", "1122334455667788", "1111111111111111")
+        val invalid = listOf(
+            row.replace("1122334455667788", "fixture-secret"),
+            row.replace("1122334455667788", "0000000000000000"),
+            row.replace("1111111111111111", "0000000000000000"),
+            row.replace("1111111111111111", "FFFFFFFFFFFFFFFF"),
+            row.replace("count=1", "count=2"),
+            row.replace("elapsed_ms=500", "elapsed_ms=1000000"),
+            row.replace("phase=dns result=error", "phase=batch result=complete"),
+            row.replace("phase=dns result=error", "phase=probe result=error"),
+            row.substringBefore(" batch="),
+            row + " host=fixture-secret",
+            row.replace("protocol=vless", "protocol=all"),
+            receipt("health", "website_response", "tls_alert", "1122334455667788", "1111111111111111"),
+            receipt("health", "website", "ok", "1122334455667788", "1111111111111111")
+        )
+        invalid.forEach { summary.observeCore(it) }
+        val report = summary.coreLines().joinToString("\n")
+        assertTrue(report.contains("Unrecognized structured probe records: ${invalid.size}"))
+        assertTrue(report.contains("Per-node evidence unavailable: unknown"))
+        assertFalse(report.contains("fixture-secret"))
+    }
+
+    @Test fun perNodeLatestUsesOriginalTimestampAndConflictsAreUnknown() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        val node = "1122334455667788"
+        val batch = "1111111111111111"
+        summary.observeCore(receipt("health", "website_dial", "eof", node, batch), 4000)
+        summary.observeCore(receipt("health", "website_response", "ok", node, batch), 1000)
+        summary.observeCore(receipt("health", "website_request", "timeout", node, batch), null)
+        assertTrue(summary.coreLines().joinToString("\n").contains("latest_epoch_ms=4000 latest_phase=website_dial latest_result=eof"))
+        summary.observeCore(receipt("health", "website_request", "tls_alert", node, batch), 4000)
+        assertTrue(summary.coreLines().joinToString("\n").contains("latest_epoch_ms=4000 latest_phase=unknown latest_result=unknown latest_elapsed_ms=unknown"))
+    }
+
+    @Test fun boundedPerNodeSummaryReportsOmissionsButHealthAggregatesRemainComplete() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        val batch = "9999999999999999"
+        repeat(257) { i ->
+            val node = (i + 1).toString(16).padStart(16, '0')
+            summary.observeCore(receipt("health", "website_response", "ok", node, batch), i.toLong())
+        }
+        summary.observeCore(receipt("health", "website_response", "ok", "0000000000000001", batch), 300L)
+        val report = summary.coreLines()
+        assertEquals(256, report.count { it.startsWith("# NETDIAG_NODE ") })
+        assertTrue(report.any { it.contains("tracked_groups=256 omitted_receipts=1 tracking_limited=true") })
+        assertTrue(report.any { it.contains("phase=website_response result=ok attempts=258") })
+        assertTrue(report.any { it.contains("node=0000000000000001 batch=$batch attempts=2 ok=2 other=0") })
+    }
+
 }

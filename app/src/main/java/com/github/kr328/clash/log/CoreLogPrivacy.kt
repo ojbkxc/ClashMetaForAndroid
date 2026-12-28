@@ -15,6 +15,15 @@ internal object CoreLogPrivacy {
     private val dialNameAndRule = Regex("""(?i)(\[(?:TCP|UDP)\]\s+dial\s+)[^\r\n]{0,1024}?\s+\(match[ \t]+[^\r\n)]{0,1024}\)""")
 
     fun redact(message: String): String {
+        if (message.startsWith("[UNFRAMED: time unknown] [APP] NETDIAG v2 ")) {
+            // Unframed data has no valid original observation time and may
+            // be truncated or forged. Never turn it into a scoped receipt.
+            return "[UNFRAMED: time unknown] [APP] NETDIAG v2 [unframed receipt omitted]"
+        }
+        if (message.startsWith("[APP] NETDIAG v2 ")) {
+            return if (DiagnosticNetworkSummary.isValidNodeReceipt(message)) message
+            else "[APP] NETDIAG v2 [malformed receipt omitted]"
+        }
         var safe = LogPrivacy.redact(message)
         safe = dialNameAndRule.replace(safe) { it.groupValues[1] + "[ROUTE] (match [RULE])" }
         safe = webUrl.replace(safe, "[URL]")

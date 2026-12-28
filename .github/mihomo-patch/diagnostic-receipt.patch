@@ -1,0 +1,63 @@
+diff --git a/adapter/adapter.go b/adapter/adapter.go
+--- a/adapter/adapter.go
++++ b/adapter/adapter.go
+@@ -31,6 +31,7 @@ type internalProxyState struct {
+ 
+ type Proxy struct {
+ 	C.ProxyAdapter
++	diagnosticNodeID atomic.Uint64
+ 	alive   atomic.Bool
+ 	history *queue.Queue[C.DelayHistory]
+ 	extra   xsync.Map[string, *internalProxyState]
+diff --git a/adapter/diagnostic_receipt.go b/adapter/diagnostic_receipt.go
+new file mode 100644
+--- /dev/null
++++ b/adapter/diagnostic_receipt.go
+@@ -0,0 +1,47 @@
++package adapter
++
++import (
++	"context"
++	"crypto/rand"
++	"encoding/binary"
++)
++
++// NewDiagnosticID generates an opaque, local diagnostic identifier. Failure
++// to obtain randomness leaves IDs unavailable, without preventing a test.
++// IDs never contain a host, address, name, secret or process memory address.
++func NewDiagnosticID() uint64 {
++	var buf [8]byte
++	if _, err := rand.Read(buf[:]); err != nil {
++		return 0
++	}
++	return binary.BigEndian.Uint64(buf[:])
++}
++
++// DiagnosticNodeID belongs to the exact parsed adapter instance. A new
++// instance gets a fresh opaque identifier, even when its settings match.
++// No references are retained by the diagnostic identifier mechanism.
++func (p *Proxy) DiagnosticNodeID() uint64 {
++	if id := p.diagnosticNodeID.Load(); id != 0 {
++		return id
++	}
++	if id := NewDiagnosticID(); id != 0 {
++		p.diagnosticNodeID.CompareAndSwap(0, id)
++	}
++	return p.diagnosticNodeID.Load()
++}
++
++type diagnosticBatchKey struct{}
++
++// WithDiagnosticBatch binds a fresh local receipt batch to an existing
++// measurement context. This does not start tests or change deadlines.
++func WithDiagnosticBatch(ctx context.Context) context.Context {
++	return context.WithValue(ctx, diagnosticBatchKey{}, NewDiagnosticID())
++}
++
++func DiagnosticBatchID(ctx context.Context) uint64 {
++	if ctx == nil {
++		return 0
++	}
++	id, _ := ctx.Value(diagnosticBatchKey{}).(uint64)
++	return id
++}

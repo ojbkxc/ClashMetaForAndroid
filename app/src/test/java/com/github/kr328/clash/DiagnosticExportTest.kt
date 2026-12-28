@@ -96,6 +96,28 @@ class DiagnosticExportTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun orderedCoreExportPreservesOpaqueReceiptsAndOmitsInvalidReceiptFields() {
+        val root = Files.createTempDirectory("diag-node-receipts").toFile()
+        try {
+            val first = root.resolve("clash-capture-1000-0.log")
+            val second = root.resolve("clash-capture-2000-0.log")
+            val row = "[APP] NETDIAG v2 kind=health protocol=vless phase=website_dial result=dns count=1 elapsed_ms=500 node=0123456789abcdef batch=1234567890abcdef"
+            first.writeText("1000:Info:$row\n")
+            second.writeText("1000:Info:$row\n2000:Info:$row host=private.example\n3000:Info:incomplete")
+            val files = listOf(first, second).map { requireNotNull(LogFile.parseFromFileName(it.name)) to it }
+            val ordered = requireNotNull(CoreDiagnosticExport.orderedOrNull(files))
+            assertEquals(listOf(row, row, "[APP] NETDIAG v2 [malformed receipt omitted]"), ordered.map { it.message.message })
+            val summary = DiagnosticNetworkSummary(emptyList())
+            ordered.forEach { summary.observeCore(it.message.message, it.message.time.time, it.capture) }
+            val report = summary.coreLines().joinToString("\n")
+            assertTrue(report.contains("node=0123456789abcdef batch=1234567890abcdef attempts=1 ok=0 other=1"))
+            assertTrue(report.contains("phase=website_dial result=dns attempts=1"))
+            assertTrue(report.contains("exact_cross_file_candidates_excluded=1"))
+            assertTrue(report.contains("Unrecognized structured probe records: 1"))
+            assertFalse(report.contains("private.example"))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun exportEntryPointWritesOrderedSummaryBeforeRawAndMarksEnd() {
         val repo = generateSequence(java.io.File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
             .first { it.resolve("settings.gradle.kts").isFile && it.resolve("app/src/main/java").isDirectory }

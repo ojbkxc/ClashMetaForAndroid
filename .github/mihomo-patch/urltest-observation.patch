@@ -11,7 +11,7 @@ index 422232b..5ae9edf 100644
 +	observationResponse := false
  
  	defer func() {
-+		defer reportURLTestObservation(p, observationStarted, observationPhase, observationResponse, err, satisfied)
++		defer reportURLTestObservation(ctx, p, observationStarted, observationPhase, observationResponse, err, satisfied)
  		alive := err == nil
  		record := C.DelayHistory{Time: time.Now()}
  		if alive {
@@ -52,10 +52,10 @@ index 422232b..5ae9edf 100644
  	if t == 0 {
 diff --git a/adapter/urltest_observation.go b/adapter/urltest_observation.go
 new file mode 100644
-index 0000000..0a1819c
+index 0000000..0f7d692
 --- /dev/null
 +++ b/adapter/urltest_observation.go
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,137 @@
 +package adapter
 +
 +import (
@@ -82,6 +82,7 @@ index 0000000..0a1819c
 +	Phase   string
 +	Result  string
 +	Elapsed time.Duration
++	BatchID uint64
 +}
 +
 +type urlTestObserver func(*Proxy, URLTestObservation)
@@ -99,10 +100,19 @@ index 0000000..0a1819c
 +	urlTestObserverPtr.Store(&sink)
 +}
 +
-+func reportURLTestObservation(p *Proxy, started time.Time, phase string, responseReceived bool, err error, satisfied bool) {
++func reportURLTestObservation(ctx context.Context, p *Proxy, started time.Time, phase string, responseReceived bool, err error, satisfied bool) {
 +	observer := urlTestObserverPtr.Load()
 +	if observer == nil {
 +		return
++	}
++	// The mobile path may have retired while this test was in flight. A
++	// stale terminal result is not evidence about the newly active path.
++	if scope, ok := ctx.Value(urlTestScopeKey{}).(*URLTestScope); ok {
++		scope.mu.RLock()
++		defer scope.mu.RUnlock()
++		if scope.expired {
++			return
++		}
 +	}
 +	result := "error"
 +	if err != nil {
@@ -113,7 +123,7 @@ index 0000000..0a1819c
 +			result = "ok"
 +		}
 +	}
-+	(*observer)(p, URLTestObservation{phase, result, time.Since(started)})
++	(*observer)(p, URLTestObservation{Phase: phase, Result: result, Elapsed: time.Since(started), BatchID: DiagnosticBatchID(ctx)})
 +}
 +
 +func classifyURLTestError(err error) string {
@@ -172,13 +182,14 @@ index 0000000..0a1819c
 +		errors.As(err, &invalid) || errors.As(err, &hostname) {
 +		return "certificate"
 +	}
-+	var alert coreTLS.AlertError
-+	var uAlert coreUTLS.AlertError
-+	if errors.As(err, &alert) || errors.As(err, &uAlert) {
++	var alert tls.AlertError
++	var coreAlert coreTLS.AlertError
++	var coreUAlert coreUTLS.AlertError
++	if errors.As(err, &alert) || errors.As(err, &coreAlert) || errors.As(err, &coreUAlert) {
 +		return "tls_alert"
 +	}
 +	// Some core adapters flatten errors to strings. Do not infer a phase
 +	// or cause from an error message, especially from arbitrary server text.
-+	// A TLS alert alone is not evidence of a certificate verification error.
++	// A typed TLS alert is distinct from a certificate verification error.
 +	return "error"
 +}

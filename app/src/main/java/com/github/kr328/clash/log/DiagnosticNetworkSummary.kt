@@ -133,7 +133,12 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         fun latestText() = "latest_epoch_ms=${latestTime ?: "unknown"} latest_count=${latestCount ?: "unknown"} latest_elapsed_ms=${latestElapsed ?: "unknown"}"
     }
 
-    private data class Fingerprint(val key: ProbeKey, val time: Long, val count: Int, val elapsed: Int)
+    // IDs are process-local random opaque values emitted only by the native
+    // diagnostic hook. Including them in the replay key avoids mistaking equal
+    // same-millisecond attempts on different nodes/batches for replay.
+    private data class NodeBatchKey(val kind: String, val protocol: String, val node: String, val batch: String)
+    private data class NodeReceipt(val key: ProbeKey, val nodeBatch: NodeBatchKey, val elapsed: Int)
+    private data class Fingerprint(val key: ProbeKey, val time: Long, val count: Int, val elapsed: Int, val nodeBatch: NodeBatchKey?)
     private class ReplayMultiplicity {
         val occurrences = LinkedHashMap<String, Int>()
         var max = 0
@@ -142,18 +147,18 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     private var replayCandidates = 0L
     private var replayTrackingLimited = false
 
-    private fun isReplayCandidate(key: ProbeKey, time: Long?, count: Int, elapsed: Int, capture: String?): Boolean {
+    private fun isReplayCandidate(key: ProbeKey, time: Long?, count: Int, elapsed: Int, capture: String?, nodeBatch: NodeBatchKey? = null): Boolean {
         if (time == null || time < 0 || capture == null) return false
-        val fingerprint = Fingerprint(key, time, count, elapsed)
+        val fingerprint = Fingerprint(key, time, count, elapsed, nodeBatch)
         val existing = replay[fingerprint]
         if (existing == null && replay.size >= MAX_FINGERPRINTS) {
             replayTrackingLimited = true
             return false
         }
         val occurrence = existing ?: ReplayMultiplicity().also { replay[fingerprint] = it }
-        // Keep multiplicity within each capture. With no stable batch ID,
-        // identical same-millisecond records across files can be ambiguous;
-        // retain raw rows and explicitly label these exact-match candidates.
+        // Keep multiplicity within each capture. There is no unique attempt
+        // ID, even when a node/batch is known; same-millisecond exact matches
+        // across files can be ambiguous. Retain raw rows and label candidates.
         if (capture !in occurrence.occurrences && occurrence.occurrences.size >= MAX_FILES_PER_FINGERPRINT) {
             replayTrackingLimited = true
             return false
@@ -169,6 +174,36 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     }
     private val probes = LinkedHashMap<ProbeKey, Observation>()
     private val websiteAttempts = LinkedHashMap<ProbeKey, Observation>()
+    private class NodeBatchObservation {
+        var attempts = 0L
+        var ok = 0L
+        private var latestTime: Long? = null
+        private var latestPhase: String? = null
+        private var latestResult: String? = null
+        private var latestElapsed: Int? = null
+
+        fun record(key: ProbeKey, time: Long?, elapsed: Int) {
+            attempts++
+            if (key.result == "ok") ok++
+            if (time == null || time < 0) return
+            val previous = latestTime
+            if (previous == null || time > previous) {
+                latestTime = time
+                latestPhase = key.phase
+                latestResult = key.result
+                latestElapsed = elapsed
+            } else if (time == previous && (latestPhase != key.phase || latestResult != key.result || latestElapsed != elapsed)) {
+                // A conflicting equal-time receipt has no reliable order.
+                latestPhase = null
+                latestResult = null
+                latestElapsed = null
+            }
+        }
+
+        fun latestText() = "latest_epoch_ms=${latestTime ?: "unknown"} latest_phase=${latestPhase ?: "unknown"} latest_result=${latestResult ?: "unknown"} latest_elapsed_ms=${latestElapsed ?: "unknown"}"
+    }
+    private val nodeBatches = LinkedHashMap<NodeBatchKey, NodeBatchObservation>()
+    private var nodeBatchOmitted = 0L
     private val transport = LinkedHashMap<ProbeKey, Observation>()
     private val transportCoverage = LinkedHashMap<ProbeKey, Observation>()
     private val maintenance = LinkedHashMap<ProbeKey, Observation>()
@@ -181,6 +216,10 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     /** Called only on the already-authorized export stream; no new capture or file read. */
     fun observeCore(message: String, time: Long? = null, capture: String? = null) {
         if (!message.startsWith("[APP] NETDIAG ")) return
+        if (message.startsWith("[APP] NETDIAG v2 ")) {
+            observeNodeReceipt(message, time, capture)
+            return
+        }
         val match = if (message.length <= 256) probeFormat.matchEntire(message) else null
         val parsed = match?.destructured
         if (parsed == null) {
@@ -229,11 +268,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
                 return
             }
             if (isReplayCandidate(key, time, count, elapsed, capture)) return
-            val observation = websiteAttempts.getOrPut(key) { Observation() }
-            observation.records++
-            observation.count++
-            observation.maxBatchMs = maxOf(observation.maxBatchMs, elapsed)
-            observation.latest(time, count, elapsed)
+            recordWebsiteAttempt(key, time, elapsed)
             return
         }
         if (kind == "transport" && phase == "coverage") {
@@ -272,6 +307,35 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
             observation.maxBatchMs = maxOf(observation.maxBatchMs, elapsed)
             observation.latest(time, count, elapsed)
         }
+    }
+
+    private fun recordWebsiteAttempt(key: ProbeKey, time: Long?, elapsed: Int) {
+        val observation = websiteAttempts.getOrPut(key) { Observation() }
+        observation.records++
+        observation.count++
+        observation.maxBatchMs = maxOf(observation.maxBatchMs, elapsed)
+        observation.latest(time, 1, elapsed)
+    }
+
+    private fun observeNodeReceipt(message: String, time: Long?, capture: String?) {
+        val receipt = parseNodeReceipt(message)
+        if (receipt == null) {
+            unknownProbeRecords++
+            return
+        }
+        val (key, nodeBatch, elapsed) = receipt
+        if (isReplayCandidate(key, time, 1, elapsed, capture, nodeBatch)) return
+
+        // v2 health supersedes the v1 terminal receipt, never the batch
+        // history. v2 direct adds detail only; its aggregate is still v1.
+        if (key.kind == "health") recordWebsiteAttempt(key, time, elapsed)
+        val known = nodeBatches[nodeBatch]
+        if (known == null && nodeBatches.size >= MAX_NODE_BATCHES) {
+            nodeBatchOmitted++
+            return
+        }
+        val observation = known ?: NodeBatchObservation().also { nodeBatches[nodeBatch] = it }
+        observation.record(key, time, elapsed)
     }
 
     fun journalLines(): List<String> = listOf(
@@ -327,7 +391,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
 
     fun coreLines(): List<String> {
         val lines = mutableListOf(
-            "# Core structured probe summary / 节点测速摘要 (retained NETDIAG v1 records only; not total runtime)",
+            "# Core structured probe summary / 节点测速摘要 (retained NETDIAG v1/v2 records only; not total runtime)",
             "# Probe count sums and maximum batch elapsed time are not per-node failure rates or protocol handshake latency. Latest values are per category, not necessarily from the same batch.",
             "# In-memory core records may be lost after process restart unless captured and retained on disk; zero is not an availability claim."
         )
@@ -345,6 +409,15 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
                 lines.add("# NETDIAG kind=health protocol=${key.protocol} phase=${key.phase} result=${key.result} attempts=${value.count} max_attempt_ms=${value.maxBatchMs} ${value.latestText()}")
             }
         lines.add("# Request failure can include destination TLS or HTTP read/write; status mismatch means a response did not satisfy the configured status condition. Neither establishes remote cause.")
+        lines.add("# Per-node terminal receipts / 节点分阶段诊断 (opaque adapter IDs; scoped by node, batch, protocol and test kind, retained attempts only)")
+        lines.add("# Direct and website rows are independent. Batch=unscoped means there is no known shared test batch; opaque IDs are not node names or stable across processes. Counts are not unique-node rates.")
+        if (nodeBatches.isEmpty()) lines.add("# Per-node evidence unavailable: unknown (no recognized v2 receipt)")
+        nodeBatches.entries.sortedWith(compareBy({ it.key.protocol }, { it.key.node }, { it.key.kind }, { it.key.batch }))
+            .forEach { (key, value) ->
+                val batch = if (key.batch == UNSCOPED_ID) "unscoped" else key.batch
+                lines.add("# NETDIAG_NODE kind=${key.kind} protocol=${key.protocol} node=${key.node} batch=$batch attempts=${value.attempts} ok=${value.ok} other=${value.attempts - value.ok} ${value.latestText()}")
+            }
+        lines.add("# NETDIAG_NODE_COVERAGE: tracked_groups=${nodeBatches.size} omitted_receipts=$nodeBatchOmitted tracking_limited=${nodeBatchOmitted > 0} (bounded grouping; raw retained records still exported)")
         lines.add("# Core structured maintenance operations / 网络维护摘要 (not DNS query or connection success)")
         if (maintenance.isEmpty()) lines.add("# Maintenance evidence unavailable: unknown (no recognized structured record)")
         maintenance.entries.sortedWith(compareBy({ it.key.kind }, { it.key.phase }, { it.key.result }))
@@ -363,7 +436,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         transportCoverage.entries.sortedBy { it.key.protocol }.forEach { (key, value) ->
             lines.add("# NETDIAG kind=transport protocol=${key.protocol} phase=coverage result=wrapped_static observations=${value.records} ${value.latestText()}")
         }
-        lines.add("# NETDIAG_REPLAY: exact_cross_file_candidates_excluded=$replayCandidates tracking_limited=$replayTrackingLimited (same original timestamp and fixed fields; not a unique batch ID; raw records retained)")
+        lines.add("# NETDIAG_REPLAY: exact_cross_file_candidates_excluded=$replayCandidates tracking_limited=$replayTrackingLimited (same original timestamp and fixed fields including opaque IDs when present; not a unique attempt ID; raw records retained)")
         lines.add("# Latest counts use original timestamps, not capture file order; equal-time conflicting values are unknown. Transport latest is not a delta.")
         lines.add("# NETDIAG_BUFFER: drop_markers=$bufferDropMarkers dropped_reported_sum=$bufferDroppedReported (coverage indicator, not network failures; replay may repeat counts)")
         lines.add("# NETDIAG_CALLBACK: drop_markers=$callbackDropMarkers dropped_reported_sum=$callbackDroppedReported (raw capture channel overflow; coverage indicator, not network failures)")
@@ -373,9 +446,36 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         return lines
     }
 
-    private companion object {
+    companion object {
+        // The export reader uses exactly the same allowlist as the summary.
+        // Invalid new structured rows may contain arbitrary text: never copy
+        // those fields into a report or the on-screen diagnostic log.
+        internal fun isValidNodeReceipt(message: String) = parseNodeReceipt(message) != null
+
+        private fun parseNodeReceipt(message: String): NodeReceipt? {
+            if (message.length > 256) return null
+            val match = nodeReceiptFormat.matchEntire(message) ?: return null
+            val (kind, protocol, phase, result, elapsedText, node, batch) = match.destructured
+            val elapsed = elapsedText.toIntOrNull()?.takeIf { it in 0..999999 } ?: return null
+            val allowed = when (kind) {
+                // Aggregate batch counters remain v1, not per-node evidence.
+                "direct" -> when (phase) {
+                    "batch" -> null
+                    "probe" -> directNodeProbeResults
+                    else -> directResults[phase]
+                }
+                "health" -> websiteAttemptResults[phase]
+                else -> null
+            }
+            if (protocol !in protocols || protocol == "all" || allowed == null || result !in allowed ||
+                node == UNSCOPED_ID || (kind == "direct" && batch == UNSCOPED_ID)) return null
+            return NodeReceipt(ProbeKey(kind, protocol, phase, result), NodeBatchKey(kind, protocol, node, batch), elapsed)
+        }
+
         const val MAX_FINGERPRINTS = 16384
         const val MAX_FILES_PER_FINGERPRINT = 16
+        const val MAX_NODE_BATCHES = 256
+        const val UNSCOPED_ID = "0000000000000000"
         val tunLabels = listOf(
             "unknown", "runtime_entered", "establish_request", "descriptor_returned", "establish_null",
             "establish_security_exception", "establish_exception", "attach_call", "attach_returned",
@@ -387,6 +487,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         val serviceSources = setOf(D.Source.PROXY, D.Source.TUN)
         val protocols = setOf("anytls", "hy2", "vless", "other", "all")
         val probeFormat = Regex("""\[APP\] NETDIAG v1 kind=([a-z]+) protocol=([a-z0-9]+) phase=([a-z_]+) result=([a-z_]+) count=([0-9]{1,10}) elapsed_ms=([0-9]{1,10})""")
+        val nodeReceiptFormat = Regex("""\[APP\] NETDIAG v2 kind=(direct|health) protocol=(anytls|hy2|vless|other) phase=([a-z_]+) result=([a-z_]+) count=1 elapsed_ms=([0-9]{1,6}) node=([0-9a-f]{16}) batch=([0-9a-f]{16})""")
         val directResults = mapOf(
             "batch" to setOf("complete", "busy", "recent", "unavailable_or_changed", "unknown", "candidates", "eligible", "planned", "attempted", "discarded", "timeout", "canceled"),
             "probe" to setOf("ok", "timeout", "reset", "refused", "unreachable", "canceled", "protection", "unsupported", "error", "no_rtt", "unknown"),
@@ -395,6 +496,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
             "tcp" to setOf("error"),
             "quic" to setOf("error")
         )
+        private val directNodeProbeResults = requireNotNull(directResults["probe"]) - "error"
         val bufferResults = mapOf("queue" to setOf("dropped"), "callback" to setOf("dropped"))
         val dnsResults = mapOf("system_update" to setOf("returned"), "reset" to setOf("dispatched"))
         val transportProtocols = setOf("anytls", "hy2", "vless")

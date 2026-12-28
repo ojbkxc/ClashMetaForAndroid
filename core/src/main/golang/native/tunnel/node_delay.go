@@ -15,6 +15,7 @@ import (
 	"cfa/native/app"
 	"cfa/native/common"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	impl "github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/component/dialer"
@@ -543,7 +544,7 @@ func (b *nodeBatch) runScoped(candidates []C.Proxy, sc nodeScope, probe func(con
 
 func (b *nodeBatch) runDirect(candidates []C.Proxy, sc nodeScope, probe func(context.Context, C.Proxy, nodeTarget) int, combined *combinedCheck) (resultErr error) {
 	started := time.Now()
-	diagnostic := &probeDiagnosticBatch{}
+	diagnostic := &probeDiagnosticBatch{batchID: adapter.NewDiagnosticID()}
 	eligibleCount, plannedCount := 0, 0
 	defer func() { diagnostic.log(started, len(candidates), eligibleCount, plannedCount, resultErr) }()
 	// Validate once outside the batch lock; actual probe sockets check again.
@@ -618,6 +619,7 @@ func (b *nodeBatch) runDirect(candidates []C.Proxy, sc nodeScope, probe func(con
 					return
 				}
 				single, stop := context.WithTimeout(ctx, nodeConnectTimeout)
+				probeStarted := time.Now()
 				reason := probeUnknown
 				ms := probe(context.WithValue(single, probeDiagnosticContextKey{}, &reason), p, targets[p])
 				// The adapter or resolver can return after its individual deadline
@@ -634,6 +636,7 @@ func (b *nodeBatch) runDirect(candidates []C.Proxy, sc nodeScope, probe func(con
 				} else if ms > 0 && ms < unknownDisplayDelay {
 					reason = probeOK
 				}
+				probeElapsed := time.Since(probeStarted)
 				stop()
 				if combined != nil {
 					combined.slots.Release()
@@ -646,6 +649,9 @@ func (b *nodeBatch) runDirect(candidates []C.Proxy, sc nodeScope, probe func(con
 				}
 				b.mu.Unlock()
 				diagnostic.record(p.Type(), reason, !valid)
+				if valid {
+					diagnostic.recordNode(p, reason, probeElapsed)
+				}
 			}
 		}()
 	}

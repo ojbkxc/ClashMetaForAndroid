@@ -96,6 +96,7 @@ func TestExistingURLTestEmitsOneTerminalDiagnostic(t *testing.T) {
 		{name: "QUIC reset", phase: "website_dial", result: "quic_reset", dialErr: &quic.StatelessResetError{}},
 		{name: "QUIC error", phase: "website_dial", result: "quic_transport", dialErr: &quic.TransportError{ErrorCode:1}},
 		{name: "QUIC crypto alert", phase: "website_dial", result: "tls_alert", dialErr: &quic.TransportError{ErrorCode:0x128}},
+		{name: "wrapped typed DNS", phase: "website_dial", result: "dns", dialErr: fmt.Errorf("fixture-secret %w", &net.DNSError{Name: "fixture-secret"})},
 		{name: "dial EOF", phase: "website_dial", result: "eof", dialErr: fmt.Errorf("fixture-secret %w", io.EOF)},
 		{name: "opaque dial error", phase: "website_dial", result: "error", dialErr: fmt.Errorf("fixture-secret connection reset by peer")},
 		{name: "dial canceled", phase: "website_dial", result: "canceled", dialErr: context.Canceled},
@@ -119,13 +120,15 @@ func TestExistingURLTestEmitsOneTerminalDiagnostic(t *testing.T) {
 			proxy := adapter.NewProxy(p)
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
+			ctx = adapter.WithDiagnosticBatch(ctx)
 			_, _ = proxy.URLTest(ctx, target, expected)
 			rows, dropped := DrainNetworkDiagnostics(128)
 			if len(rows) != 1 || dropped != 0 {
 				t.Fatalf("wanted one terminal diagnostic, got %d (dropped %d)", len(rows), dropped)
 			}
-			prefix := fmt.Sprintf("[APP] NETDIAG v1 kind=health protocol=vless phase=%s result=%s count=1 elapsed_ms=", tc.phase, tc.result)
-			if !strings.HasPrefix(rows[0].Message, prefix) || strings.Contains(rows[0].Message, "fixture-secret") || strings.Contains(rows[0].Message, ".invalid") {
+			prefix := fmt.Sprintf("[APP] NETDIAG v2 kind=health protocol=vless phase=%s result=%s count=1 elapsed_ms=", tc.phase, tc.result)
+			suffix := fmt.Sprintf(" node=%016x batch=%016x", proxy.DiagnosticNodeID(), adapter.DiagnosticBatchID(ctx))
+			if !strings.HasPrefix(rows[0].Message, prefix) || !strings.HasSuffix(rows[0].Message, suffix) || strings.Contains(rows[0].Message, "fixture-secret") || strings.Contains(rows[0].Message, ".invalid") {
 				t.Fatalf("unexpected diagnostic or private field: %s", rows[0].Message)
 			}
 			if got := proxy.AliveForTestUrl(target); got != tc.wantAlive {
@@ -153,5 +156,34 @@ func TestWebsiteObserverFiltersNonNodeAndNonCanonicalRows(t *testing.T) {
 	recordWebsiteDiagnostic(p, adapter.URLTestObservation{Phase: "website_response", Result: "fixture-secret"})
 	if rows, dropped := DrainNetworkDiagnostics(128); len(rows) != 0 || dropped != 0 {
 		t.Fatal("observer retained non-node or untrusted labels")
+	}
+}
+
+
+func TestURLTestReceiptSameInstanceAndRetiredScope(t *testing.T) {
+	ClearNetworkDiagnostics()
+	defer ClearNetworkDiagnostics()
+	p := &websiteDiagnosticProxy{kind: C.Vless, name: "fixture-secret"}
+	p.dial = func(context.Context) (C.Conn, error) { return nil, io.EOF }
+	first, second := adapter.NewProxy(p), adapter.NewProxy(p)
+	firstID, secondID := first.DiagnosticNodeID(), second.DiagnosticNodeID()
+	if firstID == 0 || secondID == 0 || firstID == secondID || firstID != first.DiagnosticNodeID() {
+		t.Fatal("identifiers do not belong to exact adapter instances")
+	}
+	_, _ = first.URLTest(context.Background(), "http://fixture.invalid/", nil)
+	_, _ = first.URLTest(context.Background(), "http://fixture.invalid/", nil)
+	scope := &adapter.URLTestScope{}
+	ctx := scope.Bind(adapter.WithDiagnosticBatch(context.Background()))
+	scope.Expire()
+	_, _ = second.URLTest(ctx, "http://fixture.invalid/", nil)
+	rows, lost := DrainNetworkDiagnostics(128)
+	if lost != 0 || len(rows) != 2 {
+		t.Fatal("retired scope emitted a receipt or existing test was duplicated")
+	}
+	suffix := fmt.Sprintf(" node=%016x batch=0000000000000000", firstID)
+	for _, r := range rows {
+		if !strings.HasSuffix(r.Message, suffix) {
+			t.Fatal("unscoped attempts do not preserve the exact node ID", r.Message)
+		}
 	}
 }

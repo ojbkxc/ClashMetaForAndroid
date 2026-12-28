@@ -93,6 +93,7 @@ func (h *mobileHealth) check(owner context.Context) {
 // Start the timeout only when a worker takes the node. Use normal Mihomo
 // URLTest so handshake, HTTPS status, diagnostics and routing history agree.
 func runMobileChecks(ctx context.Context, order []C.Proxy, slots common.ProbeSlots) {
+	ctx = adapter.WithDiagnosticBatch(ctx)
 	const workers = common.ProbeWorkers
 	status := utils.IntRanges[uint16]{utils.NewRange[uint16](204, 204)}
 	queue := make(chan C.Proxy)

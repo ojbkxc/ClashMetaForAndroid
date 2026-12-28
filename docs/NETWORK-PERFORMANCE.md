@@ -462,3 +462,24 @@ A failed health check may involve connection establishment, TLS, a read
 deadline, or an unexpected HTTP response. Do not collapse these into proof
 of blocking or classify missing observations as successful. Keep actual
 protocol and configured checks unchanged while diagnosing the failure.
+
+### Anonymous per-node receipts (build 200038)
+
+The 200037 cellular report showed 19 real nodes in one website-history batch
+(4 AnyTLS, 11 Hysteria2 and 4 VLESS), but 57 retained terminal website attempts.
+Those are independent observations, not 57 unique nodes. Exact matching static
+health checks can share a single six-worker scheduler; custom checks, distinct
+memberships and dynamic providers retain upstream semantics. The 19-node local
+regression checks that three identical workloads coalesce to 19 attempts and
+that selection does not change.
+
+`NETDIAG v2` receipts associate a direct or website terminal result with an
+opaque runtime node identifier and, when available, a batch identifier. These
+identifiers are not node names, IP addresses, credentials, or persistent
+identities; a zero batch denotes an unscoped observation, not a common batch.
+A direct receipt is supplementary to the v1 direct aggregate; website receipts
+replace the earlier terminal records, not the website-history summaries. Do
+not add direct reachability and website responses together, or infer a failure
+rate from independent retained batches. DNS and TLS-alert classification use
+typed errors only; generic failures remain unknown. Retired-path results must
+not overwrite current health history or appear as current-path successes.

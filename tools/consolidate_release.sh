@@ -3,14 +3,14 @@
 # No generic deletion path. The workflow verifies the signed APK before backup.
 set -Eeuo pipefail
 [[ "${GITHUB_REPOSITORY:-}" == ojbkxc/ClashMetaForAndroid ]]
-[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200037 ]]
+[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200038 ]]
 repo="repos/$GITHUB_REPOSITORY"
 target=$(git rev-parse HEAD)
 [[ "$target" == "$GITHUB_SHA" ]]
-old=f3f0483a0c46c88c0c8e63c87c019712882f707b
-old_id=500366708
-old_hash=7b57c99a667f7ccc5e7f8d476b6f68457321640b8e3a6f6fb6ce4c33072ea01d
-old_sidecar=d70a0c40749857154575a34c4f83a4330a48c5d26cddd8dde2f0585cf99820e7
+old=82413385b6734793652e7be7955b1a08d610dd2a
+old_id=500678804
+old_hash=3c48f94c683f8cd0fe4d1b4da0b45046efb421b8457bd500377f9b9c3c0821c0
+old_sidecar=60d5f7d9c1748a7a522d2997ed12ccbccc825a9c64cab7b0613ce6171e7b7c6d
 apk="cmfa-$TAG-alpha-arm64-v8a.apk"
 backup="release-backup/$TAG"
 assert_main() { [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]; }
@@ -29,7 +29,7 @@ old_metadata() {
       --arg hash "sha256:$old_hash" --arg sidecar "sha256:$old_sidecar" \
       '.id == $id and .tag_name == $tag and .target_commitish == $old and
        (.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-       (.body | contains("<!-- android-version-code: 200036 -->")) and
+       (.body | contains("<!-- android-version-code: 200037 -->")) and
        any(.assets[]; .name == $apk and .digest == $hash and .state == "uploaded") and
        any(.assets[]; .name == ($apk + ".sha256") and .digest == $sidecar and .state == "uploaded")' "$out"
 }
@@ -74,14 +74,14 @@ assert_backup_unchanged
 [[ -f "dist/$apk" && -f "dist/$apk.sha256" ]]
 (cd dist && sha256sum -c "$apk.sha256")
 cat > notes.md <<'NOTES'
-<!-- android-version-code: 200037 -->
+<!-- android-version-code: 200038 -->
 
 ## 蓝星网络 v2.0.3
-Android ARM64 · com.lxseek.alpha · 200037
+Android ARM64 · com.lxseek.alpha · 200038
 
-- 修复 VLESS、AnyTLS 与 Hysteria2 配置字段兼容性，保留订阅原选项。
-- 修正网络切换、过期测速结果和 VPN 运行异常的清理。
-- 改善大日志导出、订阅检测及同版本更新提示。
+- 合并相同的静态节点健康检查任务，六路并发、独立超时，减少重复测速。
+- 改善 Hysteria2 冷启动排队、移动网络切换取消与清理。
+- 完善匿名节点与批次诊断，区分直接测速与真实代理测试，保留原订阅参数。
 - 保留原有分流策略、订阅、更新与日志功能。
 - 签名与前版一致，支持覆盖安装。
 NOTES
@@ -153,7 +153,7 @@ new_metadata() {
     gh api "$repo/releases/$id" > "$out"
     jq -e --argjson id "$id" --arg tag "$tag" --arg target "$target" --arg apk "$apk" --argjson draft "$is_draft" \
        '.id == $id and .draft == $draft and (.prerelease == false) and .tag_name == $tag and
-        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200037 -->")) and
+        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200038 -->")) and
         (.assets | length == 2) and
         any(.assets[]; .name == $apk and .state == "uploaded") and
         any(.assets[]; .name == ($apk + ".sha256") and .state == "uploaded")' "$out"

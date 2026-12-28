@@ -63,3 +63,30 @@ func TestWebsiteTerminalDiagnosticAllowlist(t *testing.T) {
 		t.Fatal("terminal schema failed to retain only fixed observations", len(rows), dropped)
 	}
 }
+
+
+func TestNodeDiagnosticSchemaAndPrivacy(t *testing.T) {
+	ClearNetworkDiagnostics()
+	defer ClearNetworkDiagnostics()
+	const direct = "[APP] NETDIAG v2 kind=direct protocol=vless phase=dns result=error count=1 elapsed_ms=0 node=0000000000000123 batch=0000000000000456"
+	const website = "[APP] NETDIAG v2 kind=health protocol=vless phase=website_dial result=tls_alert count=1 elapsed_ms=999999 node=0000000000000123 batch=0000000000000000"
+	RecordNodeDiagnostic("direct", "vless", "dns", "error", -1, 0x123, 0x456)
+	RecordNodeDiagnostic("health", "vless", "website_dial", "tls_alert", 1000000, 0x123, 0)
+	RecordNodeDiagnostic("direct", "vless", "dns", "error", 10, 0, 1)
+	RecordNodeDiagnostic("direct", "vless", "dns", "error", 10, 1, 0)
+	for _, row := range []string{
+		direct+" token=bad",
+		"[APP] NETDIAG v2 kind=direct protocol=vless phase=probe result=ok count=2 elapsed_ms=0 node=0123456789abcdef batch=0123456789abcdef",
+		"[APP] NETDIAG v2 kind=direct protocol=vless phase=dns result=ok count=1 elapsed_ms=0 node=0123456789abcdef batch=0123456789abcdef",
+		"[APP] NETDIAG v2 kind=direct protocol=vless phase=probe result=ok count=1 elapsed_ms=0 node=ABCDEF0123456789 batch=0123456789abcdef",
+		"[APP] NETDIAG v2 kind=health protocol=all phase=website_response result=ok count=1 elapsed_ms=0 node=0123456789abcdef batch=0123456789abcdef",
+		"[APP] NETDIAG v2 kind=health protocol=vless phase=website_response result=dns count=1 elapsed_ms=0 node=0123456789abcdef batch=0123456789abcdef",
+		"[APP] NETDIAG v2 kind=health protocol=vless phase=website_response result=ok count=1 elapsed_ms=0 node=0000000000000000 batch=0123456789abcdef",
+	} {
+		RecordNetworkDiagnostic(row)
+	}
+	rows, lost := DrainNetworkDiagnostics(128)
+	if lost != 0 || len(rows) != 2 || rows[0].Message != direct || rows[1].Message != website {
+		t.Fatalf("unexpected receipt allowlist: got %v (lost %d)", rows, lost)
+	}
+}

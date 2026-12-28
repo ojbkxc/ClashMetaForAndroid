@@ -2,6 +2,9 @@ package tunnel
 
 import (
 	"context"
+	"cfa/native/logging"
+	"github.com/metacubex/mihomo/adapter"
+	"github.com/metacubex/mihomo/adapter/outbound"
 	"errors"
 	"fmt"
 	"net"
@@ -68,5 +71,22 @@ func TestWebsiteDiagnosticOnlyCountsExactFreshResults(t *testing.T) {
 		websiteDiagnosticReading(history, "old", now, start) != websiteUnknown ||
 		websiteDiagnosticReading(history, "missing", now, start) != websiteUnknown {
 		t.Fatal("misclassified failed, absent or old website observations")
+	}
+}
+
+
+func TestDirectNodeReceiptUsesAdapterIdentityWithoutChangingCounts(t *testing.T) {
+	logging.ClearNetworkDiagnostics()
+	defer logging.ClearNetworkDiagnostics()
+	base := outbound.NewBase(outbound.BaseOption{Name: "fixture-secret", Type: C.Vless})
+	p := adapter.NewProxy(base)
+	b := &probeDiagnosticBatch{batchID: 42}
+	b.record(C.Vless, probeDNS, false)
+	b.recordNode(p, probeDNS, 12*time.Millisecond)
+	rows, dropped := logging.DrainNetworkDiagnostics(128)
+	want := fmt.Sprintf("[APP] NETDIAG v2 kind=direct protocol=vless phase=dns result=error count=1 elapsed_ms=12 node=%016x batch=000000000000002a", p.DiagnosticNodeID())
+	if dropped != 0 || len(rows) != 1 || rows[0].Message != want || p.DiagnosticNodeID() == 0 ||
+		b.attempted != 1 || b.counts[protocolVless][probeDNS] != 1 {
+		t.Fatal("receipt did not retain matching identity or changed aggregate count")
 	}
 }

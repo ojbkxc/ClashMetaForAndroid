@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"cfa/native/logging"
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
@@ -86,12 +89,25 @@ func offlineMobileGroups(t *testing.T, dial func(context.Context, C.AdapterType)
 }
 
 func TestMobileHealthMixedSubscription(t *testing.T) {
+	logging.ClearNetworkDiagnostics()
+	t.Cleanup(logging.ClearNetworkDiagnostics)
 	started := make(chan C.AdapterType, 100)
 	release := make(chan struct{})
 	var active, peak atomic.Int32
+	var attempts [3]atomic.Int32
 	h, cfg := offlineMobileGroups(t, func(ctx context.Context, kind C.AdapterType) {
 		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 5*time.Second {
 			t.Error("unexpected timeout")
+		}
+		switch kind {
+		case C.AnyTLS:
+			attempts[0].Add(1)
+		case C.Hysteria2:
+			attempts[1].Add(1)
+		case C.Vless:
+			attempts[2].Add(1)
+		default:
+			t.Error("unexpected transport")
 		}
 		n := active.Add(1)
 		defer active.Add(-1)
@@ -134,6 +150,12 @@ func TestMobileHealthMixedSubscription(t *testing.T) {
 	if peak.Load() != 6 || len(started)+6 != 19 || first[C.AnyTLS] != 2 || first[C.Hysteria2] != 2 || first[C.Vless] != 2 {
 		t.Fatalf("peak=%d total=%d first=%v", peak.Load(), len(started)+6, first)
 	}
+	// Actual 20:34 export showed these 19 routes and 57 terminal
+	// checks. Coalescing should preserve precisely one per transport node.
+	if got := [3]int32{attempts[0].Load(), attempts[1].Load(), attempts[2].Load()}; got != [3]int32{4, 11, 4} {
+		t.Fatalf("expected one attempt per node, by protocol; got %v", got)
+	}
+	assertMobileHealthReceipts(t, 19)
 	for _, node := range h.order {
 		history := node.ExtraDelayHistories()[C.DefaultTestURL].History
 		if len(history) != 1 || node.AliveForTestUrl(C.DefaultTestURL) {
@@ -146,7 +168,44 @@ func TestMobileHealthMixedSubscription(t *testing.T) {
 	}
 }
 
+// Assert the single shared batch has a distinct opaque node identifier for
+// every terminal receipt, without relying on authored node identifiers.
+func assertMobileHealthReceipts(t *testing.T, want int) {
+	t.Helper()
+	rows, dropped := logging.DrainNetworkDiagnostics(128)
+	if dropped != 0 {
+		t.Fatalf("fixture lost diagnostics: %d", dropped)
+	}
+	const zeroID = "0000000000000000"
+	seen := make(map[string]bool)
+	batch := ""
+	for _, row := range rows {
+		if !strings.Contains(row.Message, " kind=health ") || !strings.Contains(row.Message, " phase=website_") {
+			continue
+		}
+		fields := strings.Fields(row.Message)
+		if len(fields) < 2 {
+			t.Fatal("missing identifier fields")
+		}
+		node, nodeOK := strings.CutPrefix(fields[len(fields)-2], "node=")
+		id, batchOK := strings.CutPrefix(fields[len(fields)-1], "batch=")
+		if !nodeOK || !batchOK || len(node) != 16 || len(id) != 16 || node == zeroID || id == zeroID {
+			t.Fatal("missing current-path node or batch identity")
+		}
+		if seen[node] || (batch != "" && id != batch) {
+			t.Fatal("duplicate node or multiple batches in shared workload")
+		}
+		seen[node] = true
+		batch = id
+	}
+	if len(seen) != want {
+		t.Fatalf("expected %d current-path terminal receipts, got %d", want, len(seen))
+	}
+}
+
 func TestMobileHealthHandoffDiscardsOldResults(t *testing.T) {
+	logging.ClearNetworkDiagnostics()
+	t.Cleanup(logging.ClearNetworkDiagnostics)
 	var attempts atomic.Int32
 	started := make(chan struct{}, 6)
 	release := make(chan struct{})
@@ -188,6 +247,10 @@ func TestMobileHealthHandoffDiscardsOldResults(t *testing.T) {
 			t.Fatal("stale history published")
 		}
 	}
+	// A retired scope intentionally returns after the new network's results.
+	// Those six late errors must not be counted as failed node receipts on
+	// the current path (nor as terminal receipts for the retired batch).
+	assertMobileHealthReceipts(t, 19)
 	lateReset := PrepareTransportReset()
 	installMobileProfile(nil)
 	lateReset()

@@ -15,7 +15,8 @@ func init() {
 
 // The hook receives a transient proxy reference only to identify its
 // protocol and exclude built-in/group/subscription metadata entries.
-// No reference, name, endpoint, URL or error is retained.
+// No reference, name, endpoint, URL or error is retained. The proxy itself
+// owns an opaque random ID shared with direct measurements.
 func recordWebsiteDiagnostic(p *adapter.Proxy, sample adapter.URLTestObservation) {
 	if p == nil || common.IsSubscriptionHint(p.Name()) {
 		return
@@ -60,6 +61,10 @@ func recordWebsiteDiagnostic(p *adapter.Proxy, sample adapter.URLTestObservation
 		elapsed = 0
 	} else if elapsed > 999999 {
 		elapsed = 999999
+	}
+	if node := p.DiagnosticNodeID(); node != 0 {
+		RecordNodeDiagnostic("health", protocol, sample.Phase, sample.Result, elapsed, node, sample.BatchID)
+		return
 	}
 	RecordNetworkDiagnostic(fmt.Sprintf("[APP] NETDIAG v1 kind=health protocol=%s phase=%s result=%s count=1 elapsed_ms=%d",
 		protocol, sample.Phase, sample.Result, elapsed))

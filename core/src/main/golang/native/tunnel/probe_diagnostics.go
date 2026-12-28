@@ -144,6 +144,7 @@ func diagnosticProtocolFor(kind C.AdapterType) diagnosticProtocol {
 var diagnosticProtocolLabels = [protocolCount]string{"anytls", "hy2", "vless", "other"}
 
 type probeDiagnosticBatch struct {
+	batchID uint64
 	mu sync.Mutex
 	counts [protocolCount][probeReasonCount]int
 	attempted, discarded int
@@ -159,6 +160,21 @@ func (b *probeDiagnosticBatch) record(kind C.AdapterType, reason diagnosticReaso
 		return
 	}
 	b.counts[diagnosticProtocolFor(kind)][reason]++
+}
+
+// Direct node receipts add exact-instance correlation without altering v1
+// aggregate totals. Unscoped or unsupported adapter receipts stay aggregate-only.
+func (b *probeDiagnosticBatch) recordNode(p C.Proxy, reason diagnosticReason, elapsed time.Duration) {
+	if b.batchID == 0 || p == nil || reason >= probeReasonCount || common.IsSubscriptionHint(p.Name()) {
+		return
+	}
+	exact, ok := p.(interface{ DiagnosticNodeID() uint64 })
+	if !ok {
+		return
+	}
+	label := diagnosticReasonLabels[reason]
+	logging.RecordNodeDiagnostic("direct", diagnosticProtocolLabels[diagnosticProtocolFor(p.Type())], label.phase,
+		label.result, elapsed.Milliseconds(), exact.DiagnosticNodeID(), b.batchID)
 }
 
 type diagnosticLabel struct {

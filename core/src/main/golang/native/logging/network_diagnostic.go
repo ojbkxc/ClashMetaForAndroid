@@ -1,7 +1,9 @@
 package logging
 
 import (
+	"fmt"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -26,8 +28,47 @@ var networkDiagnosticLine = regexp.MustCompile(
 var websiteDiagnosticLine = regexp.MustCompile(
 	`^\[APP\] NETDIAG v1 kind=health protocol=(anytls|hy2|vless|other) phase=((website_dial|website_prepare|website_request) result=(timeout|canceled|certificate|reset|refused|unreachable|eof|error|dns|dns_timeout|dns_no_address|ip_policy|quic_reset|quic_transport|tls_alert)|website_response result=(ok|status_mismatch|error)) count=1 elapsed_ms=[0-9]{1,6}$`)
 
+// V2 rows carry only opaque hexadecimal receipt IDs. The node must be
+// nonzero, and direct tests must be assigned to a known batch. Only existing
+// direct phase/outcome pairs are accepted.
+var nodeDiagnosticLine = regexp.MustCompile(
+	`^\[APP\] NETDIAG v2 kind=(direct|health) protocol=(anytls|hy2|vless|other) phase=([a-z_]{1,16}) result=([a-z_]{1,16}) count=1 elapsed_ms=([0-9]{1,6}) node=([0-9a-f]{16}) batch=([0-9a-f]{16})$`)
+var directNodeDiagnosticPhase = regexp.MustCompile(
+	`^(probe (unknown|ok|timeout|reset|refused|unreachable|canceled|protection|unsupported|no_rtt)|dns (error|timeout)|(tls|quic|tcp) error)$`)
+
+const unknownDiagnosticID = "0000000000000000"
+
+func validNodeDiagnostic(message string) bool {
+	m := nodeDiagnosticLine.FindStringSubmatch(message)
+	if m == nil || m[6] == unknownDiagnosticID {
+		return false
+	}
+	if m[1] == "direct" {
+		return m[7] != unknownDiagnosticID && directNodeDiagnosticPhase.MatchString(m[3]+" "+m[4])
+	}
+	// Reuse the terminal allowlist instead of creating a separate, more
+	// permissive result vocabulary when adding correlation fields.
+	legacy := strings.Replace(message[:strings.Index(message, " node=")], "NETDIAG v2", "NETDIAG v1", 1)
+	return websiteDiagnosticLine.MatchString(legacy)
+}
+
 func validNetworkDiagnostic(message string) bool {
-	return networkDiagnosticLine.MatchString(message) || websiteDiagnosticLine.MatchString(message)
+	return networkDiagnosticLine.MatchString(message) || websiteDiagnosticLine.MatchString(message) || validNodeDiagnostic(message)
+}
+
+// RecordNodeDiagnostic accepts only fixed stage/outcome labels and numeric
+// opaque identifiers. The capture queue revalidates the complete row.
+func RecordNodeDiagnostic(kind, protocol, phase, result string, elapsedMillis int64, node, batch uint64) {
+	if node == 0 || (kind == "direct" && batch == 0) {
+		return
+	}
+	if elapsedMillis < 0 {
+		elapsedMillis = 0
+	} else if elapsedMillis > 999999 {
+		elapsedMillis = 999999
+	}
+	RecordNetworkDiagnostic(fmt.Sprintf("[APP] NETDIAG v2 kind=%s protocol=%s phase=%s result=%s count=1 elapsed_ms=%d node=%016x batch=%016x",
+		kind, protocol, phase, result, elapsedMillis, node, batch))
 }
 
 type diagnosticQueue struct {
