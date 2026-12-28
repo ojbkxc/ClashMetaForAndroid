@@ -29,6 +29,7 @@ var processors = []processor{
 	validateAnyTLSPorts,
 	validateRealityOptions,
 	patchAutomaticHintMembers,
+	patchGroupHealth,
 	validConfig,
 }
 
@@ -98,6 +99,29 @@ func patchDns(cfg *config.RawConfig, _ string) error {
 		cfg.DNS.NameServer = append(cfg.DNS.NameServer, "system://")
 	}
 
+	return nil
+}
+
+// Mihomo shares each node's results by URL. Apply the same status check to
+// manual tests on selectors and automatic checks on their member groups.
+func patchGroupHealth(cfg *config.RawConfig, _ string) error {
+	for _, group := range cfg.ProxyGroup {
+		if _, explicit := group["expected-status"]; explicit || !canonicalConfigKeys(group) {
+			continue
+		}
+		if group["use"] != nil || group["include-all"] != nil || group["include-all-providers"] != nil {
+			continue // provider-managed tests may inherit a different URL
+		}
+		switch group["url"] {
+		case "http://www.gstatic.com/generate_204":
+			group["url"] = C.DefaultTestURL
+		case nil, "", C.DefaultTestURL:
+			// A static group without a URL uses Mihomo's HTTPS generate_204.
+		default:
+			continue
+		}
+		group["expected-status"] = "204"
+	}
 	return nil
 }
 

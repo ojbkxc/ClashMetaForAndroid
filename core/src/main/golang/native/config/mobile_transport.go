@@ -183,7 +183,7 @@ func prepareMobileTransports(rows []map[string]any, parsed map[string]C.Proxy) m
 	for _, row := range rows {
 		name, _ := row["name"].(string)
 		proxy, ok := parsed[name].(*adapter.Proxy)
-		if !ok || !canonicalTransportKeys(row) {
+		if !ok || !canonicalConfigKeys(row) {
 			continue
 		}
 		initial, ok := proxy.Adapter().(outbound.ProxyAdapter)
@@ -223,7 +223,7 @@ func prepareMobileTransports(rows []map[string]any, parsed map[string]C.Proxy) m
 
 // The core tolerates case/underscore aliases. Ambiguous duplicate keys could
 // decode differently on a second pass. Keep those rows entirely upstream.
-func canonicalTransportKeys(row map[string]any) bool {
+func canonicalConfigKeys(row map[string]any) bool {
 	for key := range row {
 		if strings.Contains(key, "_") || key != strings.ToLower(key) {
 			return false
