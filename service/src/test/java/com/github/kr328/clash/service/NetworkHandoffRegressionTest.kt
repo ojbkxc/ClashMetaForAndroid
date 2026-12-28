@@ -155,10 +155,18 @@ class NetworkHandoffRegressionTest {
             val original = paths.best()
             publication.accept(original)
 
-            for (snapshot in listOf(transition, link(first), transition)) {
+            var previousProbe = original
+            for (snapshot in listOf(transition, transition, link(first), link(first), transition)) {
                 paths.dns("wifi", original.dns, snapshot)
-                assertSame(original, paths.best())
-                assertFalse(publication.accept(paths.best()).resetConnections)
+                val current = paths.best()
+                if (snapshot.soleSource != null && previousProbe === original) {
+                    assertFalse(paths.isProbePath(previousProbe))
+                    assertTrue(paths.isProbePath(current))
+                } else {
+                    assertSame(previousProbe, current)
+                }
+                assertFalse(publication.accept(current).resetConnections)
+                previousProbe = current
             }
             paths.dns("wifi", original.dns, link(second))
             assertFalse(paths.isProbePath(original))
@@ -173,6 +181,28 @@ class NetworkHandoffRegressionTest {
             publication.accept(paths.best())
             paths.dns("wifi", original.dns, link(first))
             assertFalse(publication.accept(paths.best()).resetConnections)
+        }
+    }
+
+    @Test fun firstUniqueIpv4SourceRefreshesFailedProbeWithoutClosingConnections() {
+        val v4 = InetAddress.getByAddress(ByteArray(4))
+        val address = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1))
+        val pending = NetworkSelection.LinkPath("cell", setOf("ipv4|gw"))
+        val ready = pending.copy(soleSource = soleIpv4Source(listOf(v4), sequenceOf(address)))
+        val paths = NetworkSelection<String>()
+        val publication = NetworkPublication<String>()
+        paths.available("cell", 4, true, listOf("dns"), path = pending)
+        val beforeLease = paths.best()
+        publication.accept(beforeLease)
+        paths.dns("cell", beforeLease.dns, ready)
+        val afterLease = paths.best()
+        assertFalse(paths.isProbePath(beforeLease))
+        assertTrue(paths.isProbePath(afterLease))
+        assertEquals(beforeLease.generation, afterLease.generation)
+        assertEquals(NetworkPublication.Change(false, false, false), publication.accept(afterLease))
+        repeat(10) {
+            paths.dns("cell", afterLease.dns, ready)
+            assertSame(afterLease, paths.best())
         }
     }
 

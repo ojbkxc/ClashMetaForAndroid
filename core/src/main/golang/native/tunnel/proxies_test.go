@@ -91,6 +91,7 @@ type readbackGroup struct {
 	now     string
 	members []C.Proxy
 	cached C.Proxy
+	onUnwrap func()
 }
 
 func (g *readbackGroup) Type() C.AdapterType { return g.kind }
@@ -98,6 +99,9 @@ func (g *readbackGroup) Name() string       { return g.name }
 func (g *readbackGroup) Now() string        { return g.now }
 func (g *readbackGroup) Proxies() []C.Proxy { return g.members }
 func (g *readbackGroup) Unwrap(_ *C.Metadata, _ bool) C.Proxy {
+	if g.onUnwrap != nil {
+		g.onUnwrap()
+	}
 	if g.cached != nil {
 		return g.cached
 	}
@@ -365,5 +369,25 @@ func TestCachedAutomaticChoiceCannotBorrowSameNameReplacement(t *testing.T) {
 	auto.group.cached = replacement
 	if leaf, _, verify := selectedHomeLeaf(root, read); leaf != replacement || !verify() {
 		t.Fatal("current replacement remained hidden after actual cache changed")
+	}
+}
+
+func TestLinkedReadbackDoesNotPublishRemovedMember(t *testing.T) {
+	leaf := sampleProxy("127.0.0.1:443", C.AnyTLS)
+	child := &readbackGroupProxy{group: &readbackGroup{name: "auto", kind: C.URLTest, now: leaf.Name(), members: []C.Proxy{leaf}}}
+	parent := &readbackGroupProxy{group: &readbackGroup{name: "parent", kind: C.Selector, now: child.Name(), members: []C.Proxy{child}}}
+	active := map[string]C.Proxy{"parent": parent, "auto": child}
+	read := func() map[string]C.Proxy { return active }
+	child.group.onUnwrap = func() {
+		// The group objects are unchanged, but the relationship disappeared.
+		parent.group.members = nil
+	}
+	if got := queryProxyGroupSelections(read, "parent", []string{"auto"}); got[0] != "" {
+		t.Fatal("published a child removed during readback")
+	}
+	child.group.onUnwrap = nil
+	parent.group.members = []C.Proxy{child}
+	if got := queryProxyGroupSelections(read, "parent", []string{"auto"}); got[0] != leaf.Name() {
+		t.Fatal("failed to recover current child after membership returned")
 	}
 }

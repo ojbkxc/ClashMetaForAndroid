@@ -66,6 +66,12 @@ func (p *mobileTransport) start(ctx context.Context) (*pathDial, context.Context
 		}
 		p.current = &pathClient{adapter: client}
 	}
+	// The context may have expired while waiting for the per-node lock or
+	// while constructing a replacement. Keep the valid idle client, but
+	// do not start any network operation for an already-canceled request.
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	c := p.current
 	if c.pending == nil {
 		c.pending = make(map[*pathDial]struct{})
@@ -103,15 +109,22 @@ func dialOnPath[T io.Closer](p *mobileTransport, ctx context.Context, metadata *
 	// reuses that pointer, so discard old-path resolution with the dial.
 	before := metadata.DstIP
 	conn, err := open(d.client.adapter, child, metadata)
-	if !p.finish(d) {
-		// A transport can ignore cancellation or complete just as we change
-		// paths. Never publish its result or replay application data here.
+	current := p.finish(d)
+	// finish cancels the child itself; inspect the original caller context.
+	// An adapter may return a late success despite the caller's timeout, even
+	// without a physical path change. Do not give that connection to the core.
+	failure := ctx.Err()
+	if failure == nil && !current {
+		failure = errPathChanged
+	}
+	if failure != nil {
+		// Never publish stale/canceled results or replay application data here.
 		metadata.DstIP = before
 		if any(conn) != nil {
 			_ = conn.Close()
 		}
-		setupFailures.Load().record(p.diagnosticKind, op, errPathChanged, time.Since(started))
-		return zero, errPathChanged
+		setupFailures.Load().record(p.diagnosticKind, op, failure, time.Since(started))
+		return zero, failure
 	}
 	if err != nil {
 		setupFailures.Load().record(p.diagnosticKind, op, err, time.Since(started))

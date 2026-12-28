@@ -6,6 +6,7 @@
     <string name="expert_controller_help">Allowing external control can expose network settings. Protect access with a secret and trusted origins.</string>
     <string name="expert_dns_help">Proxy node DNS is encrypted by default. Select Use profile to follow the profile’s DNS settings.</string>
     <string name="node_dns">Proxy node DNS</string>
+    <string name="node_dns_automatic">Automatic (use profile first)</string>
     <string name="node_dns_encrypted">Encrypted (DNSPod and AliDNS)</string>
     <string name="node_dns_custom">Custom servers</string>
     <string name="expert_resolvers_help">Custom DNS servers and filtering can change how domains resolve.</string>

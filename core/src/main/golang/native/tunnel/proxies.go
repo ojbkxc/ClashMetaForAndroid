@@ -210,38 +210,11 @@ func queryProxyGroupSelections(read func() map[string]C.Proxy, parent string, na
 	if !ok {
 		return result
 	}
-	// The UI usually asks about only a few child groups out of a large
-	// subscription. Reserve membership state only for those names, but scan
-	// all members so duplicates (including group/leaf name collisions) still
-	// invalidate readback. Do not try to infer membership from the global map.
-	type memberMatch struct {
-		proxy C.Proxy
-		seen  bool
-	}
-	members := make(map[string]memberMatch, len(names))
-	for _, name := range names {
-		if name != "" {
-			members[name] = memberMatch{}
-		}
-	}
-	if len(members) == 0 {
-		return result
-	}
-	for _, member := range parentGroup.Proxies() {
-		if member == nil {
-			continue
-		}
-		name := member.Name()
-		match, requested := members[name]
-		if !requested {
-			continue
-		}
-		if match.seen {
-			members[name] = memberMatch{seen: true}
-		} else {
-			members[name] = memberMatch{proxy: member, seen: true}
-		}
-	}
+	// Read only requested members, then verify relationship again after
+	// collecting child choices. A provider refresh may have replaced a
+	// same-name group or removed it while leaving the parent object intact.
+	members := requestedGroupMembers(parentGroup.Proxies(), names)
+	selected := make([]C.Proxy, len(names))
 	for index, name := range names {
 		member := members[name].proxy
 		if member == nil || member != current[name] {
@@ -251,17 +224,67 @@ func queryProxyGroupSelections(read func() map[string]C.Proxy, parent string, na
 		if !ok {
 			continue
 		}
-		selection := confirmedGroupSelection(group)
-		latest := read()
-		if selection != "" && latest[parent] == parentProxy && latest[name] == member {
-			result[index] = selection
+		selected[index] = confirmedGroupMember(group)
+	}
+	for index, name := range names {
+		choice := selected[index]
+		if choice == nil {
+			continue
+		}
+		group := members[name].proxy.Adapter().(outboundgroup.ProxyGroup)
+		if confirmedGroupMember(group) != choice {
+			selected[index] = nil
 		}
 	}
-	// A profile replacement invalidates the entire relationship.
+	latestMembers := requestedGroupMembers(parentGroup.Proxies(), names)
+	latest := read()
+	if latest[parent] != parentProxy {
+		return result
+	}
+	for index, name := range names {
+		member := members[name].proxy
+		choice := selected[index]
+		if choice != nil && member == latest[name] && member == latestMembers[name].proxy {
+			result[index] = choice.Name()
+		}
+	}
+
 	if read()[parent] != parentProxy {
 		return make([]string, len(names))
 	}
 	return result
+}
+
+type requestedGroupMember struct {
+	proxy C.Proxy
+	seen  bool
+}
+
+// Reserve membership state only for requested names, but inspect the whole
+// group so duplicates (including group/leaf collisions) remain ambiguous.
+func requestedGroupMembers(proxies []C.Proxy, names []string) map[string]requestedGroupMember {
+	members := make(map[string]requestedGroupMember, len(names))
+	for _, name := range names {
+		if name != "" {
+			members[name] = requestedGroupMember{}
+		}
+	}
+	for _, member := range proxies {
+		if member == nil {
+			continue
+		}
+		name := member.Name()
+		match, requested := members[name]
+		if !requested {
+			continue
+		}
+		if match.seen {
+			members[name] = requestedGroupMember{seen: true}
+		} else {
+			members[name] = requestedGroupMember{proxy: member, seen: true}
+		}
+	}
+	return members
 }
 
 func confirmedGroupSelection(group outboundgroup.ProxyGroup) string {

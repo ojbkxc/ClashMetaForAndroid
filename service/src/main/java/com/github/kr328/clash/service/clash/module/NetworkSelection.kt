@@ -56,6 +56,9 @@ internal class NetworkSelection<K : Any> {
         var dns: List<String> = emptyList(),
         var linksKnown: Boolean = true,
         var linkPath: LinkPath? = null,
+        // linkPath can retain the last unique IPv4 lease through ambiguous
+        // snapshots for comparison. Track the current observation separately.
+        var sourceKnown: Boolean = linkPath?.soleSource != null,
         var blocked: Boolean = false,
         var probeEpoch: Long = generation,
     ) {
@@ -145,7 +148,15 @@ internal class NetworkSelection<K : Any> {
 
     private fun updateLinks(candidate: Candidate, values: List<String>, path: LinkPath?): Boolean {
         val previous = candidate.linkPath
-        if (candidate.linksKnown && candidate.dns == values && (path == null || path == previous)) return false
+        val sourceRecovered = path?.soleSource != null && !candidate.sourceKnown
+        // During DHCP renewal Android can briefly report zero or two IPv4
+        // addresses. Retain the last unique source for comparing a future
+        // lease only while the interface, default routes and NAT64 match.
+        val uncertainSource = path != null && path.soleSource == null && previous?.soleSource != null &&
+            previous.copy(soleSource = null) == path
+        if (path != null) candidate.sourceKnown = path.soleSource != null
+        if (candidate.linksKnown && candidate.dns == values && !sourceRecovered &&
+            (path == null || path == previous || uncertainSource)) return false
         // Adding a second address-family default route does not break traffic already
         // using an existing path. Replacement/removal or interface changes do.
         if (path != null && previous != null &&
@@ -155,11 +166,12 @@ internal class NetworkSelection<K : Any> {
                 (previous.nat64Prefix != null && previous.nat64Prefix != path.nat64Prefix))) {
             candidate.generation = ++generation
             candidate.probeEpoch = candidate.generation
-        } else if (candidate.linksKnown && (candidate.dns != values ||
+        } else if (candidate.linksKnown && (candidate.dns != values || sourceRecovered ||
                 (previous != null && path != null && (previous.nat64Prefix != path.nat64Prefix ||
                     previous.defaultRoutes != path.defaultRoutes)))) {
-            // A new route family, DNS change or NAT64 addition can make a failed
-            // probe reachable without breaking established connections.
+            // A newly confirmed source address, new route family, DNS change
+            // or NAT64 addition can make a failed probe reachable without
+            // proving that established connections must be terminated.
             candidate.probeEpoch = ++generation
         }
         // A real default-route restoration is also recovery evidence.
@@ -169,11 +181,6 @@ internal class NetworkSelection<K : Any> {
             candidate.priority != null) {
             recoverLosing(candidate)
         }
-        // During DHCP renewal Android can briefly report zero or two IPv4
-        // addresses. Keep the last unique source for comparison only while
-        // the interface, default routes and NAT64 prefix still match.
-        val uncertainSource = path != null && path.soleSource == null && previous?.soleSource != null &&
-            previous.copy(soleSource = null) == path
         if (path != null && !uncertainSource) candidate.linkPath = path
         candidate.dns = values.toList()
         candidate.linksKnown = true

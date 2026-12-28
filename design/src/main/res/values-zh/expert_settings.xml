@@ -6,6 +6,7 @@
     <string name="expert_controller_help">外部控制可能暴露网络设置。请限制可信来源并设置密钥。</string>
     <string name="expert_dns_help">节点域名默认使用加密解析。选择“跟随配置”可使用订阅中的 DNS 设置。</string>
     <string name="node_dns">节点域名解析</string>
+    <string name="node_dns_automatic">自动（优先订阅设置）</string>
     <string name="node_dns_encrypted">加密解析（腾讯 DNSPod 和阿里 DNS）</string>
     <string name="node_dns_custom">自定义服务器</string>
     <string name="expert_resolvers_help">自定义 DNS 服务器及过滤规则会影响域名解析。</string>

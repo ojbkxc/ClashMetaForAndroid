@@ -379,10 +379,56 @@ def nearest_rank(values, percentile):
     return ordered[max(0, math.ceil(len(ordered)*percentile)-1)]
 
 
+def valid_run_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{16}", value) is not None
+
+
+def complete_probe_run(samples, footer):
+    """Determine capture completeness, not successful network reachability."""
+    if footer is None or not samples:
+        return False
+    identity = ("version_code", "network", "mode", "protocol", "cohort", "timeout_s", "interval_s")
+    numbers = [row.get("sample") for row in samples]
+    if (any(type(n) is not int for n in numbers)
+            or sorted(numbers) != list(range(1, len(samples) + 1))
+            or any(any(row.get(key) != footer.get(key) for key in identity) for row in samples)
+            or any(type(row.get("ok")) is not bool or type(row.get("full_size")) is not bool
+                   or type(row.get("requested_bytes")) is not int or not 1 <= row["requested_bytes"] <= 64 * MIB
+                   or type(row.get("bytes")) is not int or not 0 <= row["bytes"] <= row["requested_bytes"]
+                   or row["full_size"] != (row["ok"] and row["bytes"] == row["requested_bytes"])
+                   for row in samples)):
+        return False
+    integer_fields = ("planned_samples", "attempted", "succeeded", "failed",
+                      "full_size_succeeded", "not_attempted", "budget_bytes", "bytes")
+    if any(type(footer.get(key)) is not int for key in integer_fields):
+        return False
+    planned, attempted, budget = footer["planned_samples"], footer["attempted"], footer["budget_bytes"]
+    succeeded = sum(row["ok"] for row in samples)
+    total_bytes = sum(row["bytes"] for row in samples)
+    # In this harness only budget exhaustion permits the footer to skip
+    # planned attempts. Interrupted or partial JSONL is not a complete run.
+    return (1 <= attempted == len(samples) <= planned <= 60
+            and MIB <= budget <= 256 * MIB
+            and footer["succeeded"] == succeeded and footer["failed"] == attempted - succeeded
+            and footer["full_size_succeeded"] == sum(row["full_size"] for row in samples)
+            and footer["not_attempted"] == planned - attempted
+            and footer["bytes"] == total_bytes <= budget
+            and (attempted == planned or total_bytes == budget))
+
+
+
 def summarize_rows(rows):
     groups = {}
     seen = {}
+    run_rows = {}
+    footers = {}
     for row in rows:
+        run_id = row.get("run_id")
+        if row.get("kind") == "probe_run" and valid_run_id(run_id):
+            if run_id in footers and footers[run_id] != row:
+                raise ValueError("Conflicting completion records for one run.")
+            footers[run_id] = row
+            continue
         if row.get("kind") != "probe" or row.get("network") not in NETWORKS or row.get("mode") not in MODES:
             continue
         version = row.get("version_code")
@@ -408,15 +454,25 @@ def summarize_rows(rows):
             interval = None
         run_id = row.get("run_id")
         number = row.get("sample")
-        if isinstance(run_id, str) and re.fullmatch(r"[0-9a-f]{16}", run_id) and type(number) is int and 1 <= number <= 60:
+        if valid_run_id(run_id) and type(number) is int and 1 <= number <= 60:
             sample_key = (run_id, number)
             if sample_key in seen:
                 if seen[sample_key] != row:
                     raise ValueError("Conflicting records for one run/sample. Use the original measurement files.")
                 continue
             seen[sample_key] = row
+        if valid_run_id(run_id):
+            run_rows.setdefault(run_id, []).append(row)
         key = (version, row["network"], row["mode"], protocol, cohort, size, timeout, interval)
         groups.setdefault(key, []).append(row)
+
+    # A completion footer without its samples cannot be silently dropped
+    # from controlled results. Retain observed partial runs but mark them
+    # explicitly and withhold their validated comparison flag.
+    if any(run_id not in run_rows for run_id in footers):
+        raise ValueError("A completed probe run has no retained samples; include the original measurement file.")
+    complete = {run_id: complete_probe_run(samples, footers.get(run_id))
+                for run_id, samples in run_rows.items()}
 
     def values(rows, key):
         return [row[key] for row in rows
@@ -426,6 +482,13 @@ def summarize_rows(rows):
     for key in sorted(groups, key=lambda items: tuple("" if value is None else str(value) for value in items)):
         version, network, mode, protocol, cohort, size, timeout, interval = key
         samples = groups[key]
+        tracked = {row["run_id"] for row in samples if valid_run_id(row.get("run_id"))}
+        complete_runs = sum(complete[run_id] for run_id in tracked)
+        incomplete_runs = len(tracked) - complete_runs
+        untracked_samples = sum(not valid_run_id(row.get("run_id")) for row in samples)
+        coverage = ("incomplete" if incomplete_runs else
+                    "untracked" if untracked_samples else "complete")
+        labeled = cohort is not None and size is not None and timeout is not None and interval is not None
         good = [row for row in samples if row["ok"]]
         if size is None:
             # Explicitly marked legacy: retain the old summary, never imply
@@ -456,10 +519,17 @@ def summarize_rows(rows):
                 reason_counts[reason if reason in FAILURE_REASONS else "unknown"] += 1
         yield dict(kind="summary", version_code=version, network=network, mode=mode, protocol=protocol,
                    cohort=cohort, requested_bytes=size, timeout_s=timeout, interval_s=interval,
-                   comparison_basis=("user_labeled" if cohort is not None and size is not None and
-                                     timeout is not None and interval is not None else "uncontrolled"),
+                   comparison_basis=("user_labeled" if labeled else "uncontrolled"),
+                   coverage_status=coverage, comparison_eligible=labeled and coverage == "complete",
+                   complete_runs=complete_runs, incomplete_runs=incomplete_runs,
+                   untracked_samples=untracked_samples,
                    samples=len(samples), succeeded=len(good), failed=len(samples)-len(good),
+                   # Legacy failure_pct remains the observed subset rate,
+                   # never an estimate of missing attempts.
                    failure_pct=round(100 * (len(samples)-len(good))/len(samples), 2),
+                   observed_success_pct=round(100 * len(good)/len(samples), 2),
+                   observed_full_size_success_pct=(round(100 * len(full)/len(samples), 2)
+                                                   if size is not None else None),
                    failure_phase_counts=failure_counts, failure_reason_counts=reason_counts,
                    full_size_succeeded=len(full) if size is not None else None,
                    short_succeeded=len(good)-len(full) if size is not None else None,
@@ -543,6 +613,8 @@ def recovery_result(rows, restored_at):
             or type(footer.get("failed")) is not int
             or footer["failed"] != len(ordered) - footer["succeeded"]):
         raise ValueError("Switching summary counts do not match its samples.")
+    if not complete_probe_run(ordered, footer):
+        raise ValueError("Switching run coverage or byte totals are inconsistent.")
     # Do not credit a smaller final budget-capped sample with recovery to
     # the original load. Earlier run samples use the intended cap.
     size = ordered[0]["requested_bytes"]
@@ -554,16 +626,19 @@ def recovery_result(rows, restored_at):
     spanning = [row for row, start, end in timed if start < marker <= end]
     after = [(row, end) for row, start, end in timed if start >= marker]
     first = confirmation = None
+    confirmation_index = None
     consecutive = 0
-    for row, end in after:
+    for index, (row, end) in enumerate(after):
         if full(row):
             if first is None:
                 first = end
             consecutive += 1
             if consecutive == 2 and confirmation is None:
                 confirmation = end
+                confirmation_index = index
         else:
             consecutive = 0
+    followup = after[confirmation_index + 1:] if confirmation_index is not None else []
     baseline_count = sum(full(row) for row in before)
     if not baseline_count:
         status = "baseline_not_established"
@@ -581,6 +656,20 @@ def recovery_result(rows, restored_at):
                 post_marker_failed=sum(not row["ok"] for row, end in after),
                 post_marker_short_or_capped=sum(row["ok"] and not full(row) for row, end in after),
                 post_marker_full_size=sum(full(row) for row, end in after),
+                post_marker_success_pct=(round(100 * sum(row["ok"] for row, end in after)/len(after), 2)
+                                         if after else None),
+                post_marker_full_size_success_pct=(round(100 * sum(full(row) for row, end in after)/len(after), 2)
+                                                   if after else None),
+                post_confirmation_samples=len(followup) if baseline_count and confirmation is not None else None,
+                post_confirmation_failed=(sum(not row["ok"] for row, end in followup)
+                                          if baseline_count and confirmation is not None else None),
+                post_confirmation_full_size=(sum(full(row) for row, end in followup)
+                                             if baseline_count and confirmation is not None else None),
+                # Require at least one additional full request after the
+                # initial confirmation before claiming stability through the
+                # end of the observed run; do not infer unobserved intervals.
+                stable_through_observed_end=(all(full(row) for row, end in followup)
+                                             if baseline_count and confirmation is not None and followup else None),
                 first_full_success_after_marker_ms=(millis((first - marker).total_seconds())
                                                      if first is not None and baseline_count else None),
                 confirmed_after_marker_ms=(millis((confirmation - marker).total_seconds())

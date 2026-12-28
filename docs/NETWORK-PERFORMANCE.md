@@ -169,6 +169,21 @@ partial-budget caps and reports the planned, attempted, failed, full-size
 and budget-skipped counts in a `probe_run` record. Skipped attempts are not
 pretend failures or successes. Duplicate records with the same random run
 and sample number are counted once; conflicting records are rejected.
+A footer is not a successful connection. The summary checks each tracked
+run's complete sequence, identity, outcome counts, requested/body byte bounds
+and budget exhaustion when planned samples were skipped. Missing or
+inconsistent run data sets `coverage_status=incomplete`; historical rows
+without run identifiers are `untracked`. A footer with no retained samples is
+an input error rather than a zero-failure run. Run-coverage counts are per
+sample-size summary, so do not sum them across cap groups. All rate metrics
+describe observed samples only; `observed_success_pct` includes valid short
+responses, while `observed_full_size_success_pct` requires the stated exact
+byte cap. `failure_pct` remains the observed subset rate for compatibility.
+Only `comparison_eligible=true` means that the locally retained run data has
+both matching labels and complete coverage. This is a necessary, not
+sufficient, requirement for controlled A/B interpretation; it cannot detect
+a completely omitted run or verify device/path labels independently.
+Maintain the planned run worksheet and include all original JSONL files.
 `request_p95_ms` still measures successful requests; `attempt_p95_ms`
 includes actual failed attempts. `full_payload_goodput_mbps` divides the
 completed exact-size payload bytes by all attempted request durations (including
@@ -264,9 +279,16 @@ confirmation becomes `not_confirmed`; no pre-marker success becomes
 `no_post_marker_samples`. Report these separately, not as zero recovery
 latency. A prior two-success confirmation can still be followed by more
 failures: report the entire post-marker failure count and observation window.
-These completion times include probe cadence and transfer time, and are
-observational measurements, not the instant service or core connectivity
-recovered.
+The recovery command reports post-marker success and exact-size success
+percentages, subsequent samples/failures/full-size successes after
+confirmation, and `stable_through_observed_end`. This last field is true
+only when at least one more full-size sample was attempted after confirmation
+and every subsequent sample was full-size successful; false means the
+following observations did not all succeed at that size, and null means no
+post-confirmation evidence. It cannot rule out outages between probes or
+after the run ends. These completion times include probe cadence and transfer
+time, and are observational measurements, not the instant service or core
+connectivity recovered.
 
 Agree on the acceptable failure rate, goodput and recovery tolerance for
 the specific test setup before examining the A/B results. A fixed universal
@@ -282,6 +304,17 @@ it from the app's unified diagnostic page as needed. Use exact UTC markers to
 correlate these events with request failures and recovery; the change event is
 a system-observed selected path transition, not proof of 4G/5G or Internet access.
 Do not classify cellular priority as a particular radio generation.
+
+The app's retained `NETDIAG v1` diagnostic summary is a troubleshooting aid.
+It separates direct measurement outcomes, website checks, DNS maintenance,
+and transport setup snapshots. A transport `handoff`, a dispatched DNS reset,
+or a selected/validated physical network does not mean that an end-to-end
+request succeeded. Probe observations may replay; transport snapshots are
+cumulative maxima (not sums); the capture queue is bounded and clear or
+restart can lose history. Use typed stage counts to decide which component
+to inspect, not to calculate overall reliability. Calculate observed
+success rates and recovery only from complete controlled HTTPS probe runs.
+
 
 ### Distinguishing a failed node measurement from a failed HTTPS transfer
 

@@ -166,7 +166,9 @@ class NetworkAcceptanceTest(unittest.TestCase):
         def footer(samples):
             good = sum(row["ok"] for row in samples)
             return dict(identity, kind="probe_run", attempted=len(samples), succeeded=good,
-                        failed=len(samples)-good)
+                        failed=len(samples)-good, planned_samples=len(samples), not_attempted=0,
+                        full_size_succeeded=sum(row["full_size"] for row in samples),
+                        budget_bytes=20*1024*1024, bytes=sum(row["bytes"] for row in samples))
         return rows, footer
 
     def test_switch_recovery_requires_two_consecutive_post_marker_full_transfers(self):
@@ -405,6 +407,75 @@ class NetworkAcceptanceTest(unittest.TestCase):
         self.assertTrue(all(s["samples"] == 1 for s in summaries))
         self.assertEqual(5, sum(s["comparison_basis"] == "user_labeled" for s in summaries))
         self.assertNotIn("secret-url", repr(summaries))
+
+    def test_summary_coverage_rejects_success_only_truncated_measurement(self):
+        base = dict(kind="probe", version_code=2, network="wifi", mode="tun", protocol="anytls",
+                    requested_bytes=1024*1024, cohort="abcdef0123456789", timeout_s=3,
+                    interval_s=2, run_id="12345678abcdef00")
+        full = dict(base, sample=1, ok=True, elapsed_ms=1000, bytes=1024*1024,
+                    full_size=True, throughput_mbps=8.3)
+        failed = dict(base, sample=2, ok=False, elapsed_ms=3000, bytes=0, full_size=False)
+        footer = dict(base, kind="probe_run", planned_samples=2, attempted=2,
+                      succeeded=1, failed=1, full_size_succeeded=1, not_attempted=0,
+                      budget_bytes=2*1024*1024, bytes=1024*1024)
+        complete, = summarize_rows([full, failed, footer, dict(full), dict(footer)])
+        self.assertEqual("complete", complete["coverage_status"])
+        self.assertTrue(complete["comparison_eligible"])
+        self.assertEqual(50, complete["observed_success_pct"])
+        self.assertEqual(50, complete["observed_full_size_success_pct"])
+        partial, = summarize_rows([full, footer])
+        self.assertEqual("incomplete", partial["coverage_status"])
+        self.assertFalse(partial["comparison_eligible"])
+        self.assertEqual(100, partial["observed_success_pct"])  # observed subset, not complete run
+        self.assertEqual(1, partial["incomplete_runs"])
+        missing_footer, = summarize_rows([full, failed])
+        self.assertEqual("incomplete", missing_footer["coverage_status"])
+        self.assertFalse(missing_footer["comparison_eligible"])
+        with self.assertRaises(ValueError):
+            list(summarize_rows([footer]))
+        with self.assertRaises(ValueError):
+            list(summarize_rows([full, failed, footer, dict(footer, bytes=8)]))
+
+    def test_budget_skipped_run_is_complete_but_short_payload_has_separate_success_rate(self):
+        base = dict(kind="probe", version_code=3, network="4g", mode="tun", protocol="hy2",
+                    requested_bytes=1024*1024, cohort="abcdef0123456789", timeout_s=3,
+                    interval_s=2, run_id="12345678abcdef00")
+        failed = dict(base, sample=1, ok=False, bytes=512*1024, full_size=False)
+        short = dict(base, sample=2, requested_bytes=512*1024, ok=True, bytes=512*1024,
+                     full_size=True)
+        footer = dict(base, kind="probe_run", planned_samples=3, attempted=2, succeeded=1,
+                      failed=1, full_size_succeeded=1, not_attempted=1,
+                      budget_bytes=1024*1024, bytes=1024*1024)
+        results = list(summarize_rows([failed, short, footer]))
+        self.assertTrue(all(result["comparison_eligible"] for result in results))
+        self.assertEqual({0, 100}, {result["observed_full_size_success_pct"] for result in results})
+        altered = list(summarize_rows([failed, short, dict(footer, budget_bytes=2*1024*1024)]))
+        self.assertTrue(all(result["coverage_status"] == "incomplete" for result in altered))
+        short_resource = dict(base, sample=1, ok=True, bytes=128*1024, full_size=False)
+        footer = dict(footer, planned_samples=1, attempted=1, not_attempted=0, failed=0,
+                      full_size_succeeded=0, bytes=128*1024)
+        result, = summarize_rows([short_resource, footer])
+        self.assertTrue(result["comparison_eligible"])
+        self.assertEqual(100, result["observed_success_pct"])
+        self.assertEqual(0, result["observed_full_size_success_pct"])
+
+    def test_switch_recovery_reports_relapse_after_initial_confirmation(self):
+        rows, footer = self.switching_fixture()
+        no_followup = recovery_result(rows + [footer(rows)], "2026-01-01T00:00:06Z")
+        self.assertIsNone(no_followup["stable_through_observed_end"])
+        self.assertEqual(0, no_followup["post_confirmation_samples"])
+        failed = dict(rows[-1], sample=8, ok=False, full_size=False, bytes=0,
+                      started_at_utc="2026-01-01T00:00:33Z", at_utc="2026-01-01T00:00:35Z",
+                      elapsed_ms=2000, elapsed_from_run_ms=35000)
+        rows.append(failed)
+        relapse = recovery_result(rows + [footer(rows)], "2026-01-01T00:00:06Z")
+        self.assertEqual("confirmed", relapse["status"])
+        self.assertEqual(1, relapse["post_confirmation_failed"])
+        self.assertFalse(relapse["stable_through_observed_end"])
+        rows[-1].update(ok=True, full_size=True, bytes=1024*1024)
+        stable = recovery_result(rows + [footer(rows)], "2026-01-01T00:00:06Z")
+        self.assertEqual(1, stable["post_confirmation_full_size"])
+        self.assertTrue(stable["stable_through_observed_end"])
 
     def test_summary_goodput_charges_failed_and_short_attempt_durations(self):
         base = dict(kind="probe", version_code=2, network="wifi", mode="tun", protocol="hy2",

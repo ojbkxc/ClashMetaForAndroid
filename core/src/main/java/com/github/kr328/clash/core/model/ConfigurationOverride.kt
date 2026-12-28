@@ -125,9 +125,13 @@ data class ConfigurationOverride(
         var nameserverPolicy: Map<String, String>? = null,
 
         @SerialName("proxy-server-nameserver")
-        var proxyServerNameserver: List<String>? = EncryptedNodeResolvers,
+        var proxyServerNameserver: List<String>? = AutomaticNodeResolvers,
     ) {
         companion object {
+            // Internal UI default: omitted by ConfigurationOverrideJson (encodeDefaults=false).
+            // A real encrypted selection now serializes explicitly instead of being indistinguishable
+            // from an absent setting. The marker is not a DNS resolver.
+            val AutomaticNodeResolvers = listOf("app://automatic-node-dns")
             val EncryptedNodeResolvers = listOf("https://doh.pub/dns-query", "tls://223.5.5.5:853")
         }
     }

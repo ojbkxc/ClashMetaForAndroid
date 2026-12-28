@@ -15,8 +15,8 @@ func TestNodeDNSOverrideAppliesIndependentlyOfWebsiteDNS(t *testing.T) {
 	for _, tc := range []struct {
 		persist, session, want string
 	}{
-		{defaultPersistOverride, defaultSessionOverride, "encrypted"},
-		{`{"dns":{"ipv6":false}}`, mode, "encrypted"},
+		{defaultPersistOverride, defaultSessionOverride, "192.0.2.2:53"},
+		{`{"dns":{"ipv6":false}}`, mode, "192.0.2.2:53"},
 		{preset, mode, "encrypted"},
 		{follow, mode, "192.0.2.2:53"},
 		{custom, mode, "192.0.2.4:853"},
@@ -108,5 +108,67 @@ func TestAndroidSystemDNSAppendPreservesAuthoredPolicy(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAutoNodeDNSPreservesProfileListAndBootstrap(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile []string
+		persist string
+		session string
+		want    []string
+	}{
+		{"absent", nil, `{}`, `{}`, []string{"https://doh.pub/dns-query", "tls://223.5.5.5:853"}},
+		{"empty", []string{}, `{}`, `{}`, []string{}},
+		{"authored", []string{"tls://192.0.2.1:853"}, `{}`, `{"mode":"rule"}`, []string{"tls://192.0.2.1:853"}},
+		{"explicit_empty", []string{"tls://192.0.2.1:853"}, `{"dns":{"proxy-server-nameserver":[]}}`, `{}`, []string{}},
+		{"follow_absent", nil, `{"dns":{"proxy-server-nameserver":null}}`, `{}`, nil},
+		{"invalid_keeps_profile", []string{"tls://192.0.2.1:853"}, `{"dns":{"proxy-server-nameserver":false}}`, `{}`, []string{"tls://192.0.2.1:853"}},
+		{"invalid_session_keeps_override", []string{"tls://192.0.2.1:853"}, `{"dns":{"proxy-server-nameserver":["tls://192.0.2.2:853"]}}`, `{"dns":{"proxy-server-nameserver":false}}`, []string{"tls://192.0.2.2:853"}},
+		{"session_follow", []string{"tls://192.0.2.1:853"}, `{"dns":{"proxy-server-nameserver":["tls://192.0.2.2:853"]}}`, `{"dns":{"proxy-server-nameserver":null}}`, []string{"tls://192.0.2.1:853"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := config.DefaultRawConfig()
+			raw.DNS.Enable = true
+			raw.DNS.ProxyServerNameserver = slices.Clone(tc.profile)
+			raw.DNS.DefaultNameserver = []string{"tls://192.0.2.9:853"}
+			raw.DNS.NameServer = []string{"https://192.0.2.8/dns-query"}
+			raw.DNS.IPv6 = true
+			raw.Rule = []string{"MATCH,DIRECT"}
+			applyOverrides(raw, tc.persist, tc.session)
+			if err := patchDns(raw, ""); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(raw.DNS.ProxyServerNameserver, tc.want) ||
+				(raw.DNS.ProxyServerNameserver == nil) != (tc.want == nil) {
+				t.Fatal("node resolver policy changed or lost nil/empty distinction")
+			}
+			if !slices.Equal(raw.DNS.DefaultNameserver, []string{"tls://192.0.2.9:853"}) ||
+				!slices.Equal(raw.DNS.NameServer, []string{"https://192.0.2.8/dns-query"}) ||
+				!raw.DNS.IPv6 || !slices.Equal(raw.Rule, []string{"MATCH,DIRECT"}) {
+				t.Fatal("bootstrap, website DNS, IPv6 or routing policy changed")
+			}
+		})
+	}
+}
+
+func TestAutoNodeDNSFromSubscriptionYAML(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{"", []string{"https://doh.pub/dns-query", "tls://223.5.5.5:853"}},
+		{"  proxy-server-nameserver: []\n", []string{}},
+		{"  proxy-server-nameserver: [tls://192.0.2.3:853]\n", []string{"tls://192.0.2.3:853"}},
+	} {
+		raw, err := config.UnmarshalRawConfig([]byte("dns:\n  enable: true\n" + tc.line))
+		if err != nil {
+			t.Fatal(err)
+		}
+		applyOverrides(raw, defaultPersistOverride, defaultSessionOverride)
+		if !slices.Equal(raw.DNS.ProxyServerNameserver, tc.want) {
+			t.Fatal("raw subscription resolver intent was not preserved")
+		}
 	}
 }

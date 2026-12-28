@@ -27,6 +27,12 @@ internal class ServiceReadiness {
         emit(first)
     }
 
+    /** A load failure may have changed native routing. Keep the owner, but
+     * withhold readiness until that same live owner confirms a successful load. */
+    @Synchronized fun invalidateProfile(session: Any) {
+        if (session === owner) profile = null
+    }
+
     @Synchronized fun quiesce(session: Any, onQuiesce: () -> Unit = {}) {
         if (session === owner) {
             stopping = true

@@ -13,16 +13,37 @@ import com.github.kr328.clash.service.route.LocalPurposeRoutes
 import com.github.kr328.clash.service.data.ImportedDao
 import com.github.kr328.clash.service.data.SelectionDao
 import com.github.kr328.clash.service.store.ServiceStore
-import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.service.util.sendClashStarted
 import com.github.kr328.clash.service.util.sendProfileLoaded
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.select
 import java.util.*
 
 class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadException>(service) {
-    data class LoadException(val message: String)
+    class LoadException(
+        val message: String,
+        private val attempted: UUID?,
+        private val identityKnown: Boolean,
+    ) {
+        internal val stopDecision = CompletableDeferred<Boolean>()
+
+        // A failure before reading the selected profile is not safely
+        // attributable to a stale request. Fail closed in that case.
+        internal fun resolve(current: UUID?, onStop: () -> Unit): Boolean {
+            val stop = !identityKnown || attempted == current
+            if (stop) onStop()
+            stopDecision.complete(stop)
+            return stop
+        }
+    }
+
+    /** Runtime acknowledgement: a newer profile activation queued behind the
+     * failed load must win before withdrawing the running VPN. */
+    internal suspend fun stopAfterFailure(error: LoadException): Boolean = ProfileProcessor.edit {
+        error.resolve(store.activeProfile) { StatusProvider.quiesce(service) }
+    }
 
     private val store = ServiceStore(service)
     private val reload = Channel<Unit>(Channel.CONFLATED)
@@ -53,14 +74,15 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
                 }
             }
 
+            var attempted: UUID? = null
+            var identityKnown = false
             try {
-                val current = store.activeProfile
-                    ?: throw NullPointerException("No profile selected")
+                attempted = store.activeProfile
+                identityKnown = true
+                val current = attempted ?: throw NullPointerException("No profile selected")
 
                 if (current == loaded && changed != null && changed != loaded)
                     continue
-
-                loaded = current
 
                 val active = ProfileProcessor.edit {
                     val requested = store.activeProfile
@@ -87,18 +109,33 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
                     }
                     profile
                 }
+                // Only remember an identity the core actually loaded.
+                if (active != null) loaded = current
                 if (active == null || store.activeProfile != current) {
                     reload.trySend(Unit)
                     continue
                 }
 
+                // A current-profile broadcast may already have satisfied the
+                // queued internal recovery request; do not reload it again.
+                reload.tryReceive()
                 Log.d("Profile ${active.name} loaded")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
                 LocalPurposeRoutes.invalidate()
+                loaded = null
+                // Native failures can occur after applying a partial config;
+                // do not claim the old profile is still ready during recovery.
+                StatusProvider.profileInvalidated(service)
                 D.recordServiceException(D.Source.PROFILE, e)
-                return enqueueEvent(LoadException(e.message ?: "Unknown"))
+                val failure = LoadException(e.message ?: "Unknown", attempted, identityKnown)
+                enqueueEvent(failure)
+                if (failure.stopDecision.await()) return
+                // No automatic selection/fallback. Re-read the latest user
+                // choice and apply it normally under ProfileProcessor.edit.
+                D.record(D.Source.PROFILE, D.Event.PROFILE_LOAD_SUPERSEDED)
+                reload.trySend(Unit)
             }
         }
     }

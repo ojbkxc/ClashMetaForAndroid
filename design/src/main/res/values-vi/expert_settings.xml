@@ -12,6 +12,7 @@
     <string name="expert_controller_help">Điều khiển bên ngoài có thể làm lộ cài đặt mạng. Giới hạn nguồn tin cậy và đặt khóa bí mật.</string>
     <string name="expert_dns_help">Mặc định, tên máy chủ proxy được phân giải qua DNS mã hóa. Bạn có thể chuyển sang dùng DNS của hồ sơ.</string>
     <string name="node_dns">DNS cho máy chủ proxy</string>
+    <string name="node_dns_automatic">Tự động (ưu tiên cấu hình)</string>
     <string name="node_dns_encrypted">DNS mã hóa (DNSPod và AliDNS)</string>
     <string name="node_dns_custom">Máy chủ tùy chỉnh</string>
     <string name="expert_resolvers_help">Máy chủ DNS và bộ lọc tùy chỉnh ảnh hưởng đến phân giải tên miền.</string>

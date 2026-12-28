@@ -6,6 +6,7 @@
     <string name="expert_controller_help">외부 제어로 네트워크 설정이 노출될 수 있습니다. 신뢰할 수 있는 출처와 비밀 키로 보호하세요.</string>
     <string name="expert_dns_help">기본적으로 프록시 노드 도메인 조회에 암호화된 DNS를 사용합니다. 프로필의 DNS 설정으로 전환할 수 있습니다.</string>
     <string name="node_dns">프록시 노드 DNS</string>
+    <string name="node_dns_automatic">자동 (프로필 우선)</string>
     <string name="node_dns_encrypted">암호화된 DNS(DNSPod 및 AliDNS)</string>
     <string name="node_dns_custom">사용자 지정 서버</string>
     <string name="expert_resolvers_help">사용자 지정 DNS 서버와 필터는 도메인 확인에 영향을 줍니다.</string>

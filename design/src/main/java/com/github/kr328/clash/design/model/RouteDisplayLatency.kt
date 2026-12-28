@@ -6,9 +6,11 @@ package com.github.kr328.clash.design.model
  */
 data class RouteDisplayLatency(val direct: RouteLatencyLabel, val directMs: Int?, val proxyMs: Int?, val proxyFailed: Boolean = false) {
     // A pending node can simply be waiting for the next bounded direct batch.
-    // It must not trigger a provider-wide network check on its own.
+    // It must not trigger a provider-wide check on its own. But a confirmed
+    // website failure is evidence for retrying on an explicit test even if
+    // the independent endpoint reading has now expired.
     val needsFallback: Boolean get() = direct != RouteLatencyLabel.Hidden &&
-        direct != RouteLatencyLabel.Pending && (proxyFailed || (directMs == null && proxyMs == null))
+        (proxyFailed || (direct != RouteLatencyLabel.Pending && directMs == null && proxyMs == null))
 
     companion object {
         fun from(

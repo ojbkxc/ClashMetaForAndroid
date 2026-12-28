@@ -46,9 +46,9 @@ class ClashService : BaseService() {
                         true
                     }
                     config.onEvent {
-                        reason = it.message
-
-                        true
+                        val stop = config.stopAfterFailure(it)
+                        if (stop) reason = it.message
+                        stop
                     }
                     network.onEvent {
                         false

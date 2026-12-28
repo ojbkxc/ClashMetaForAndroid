@@ -123,13 +123,15 @@ class OverrideSettingsDesign(
             // Match Mihomo's encrypted resolver pair. Keep an existing custom
             // override selectable when opening settings or changing profiles.
             val encrypted = ConfigurationOverride.Dns.EncryptedNodeResolvers
-            val nodeResolvers = listOf(encrypted, null, configuration.dns.proxyServerNameserver).distinct()
+            val automatic = ConfigurationOverride.Dns.AutomaticNodeResolvers
+            val nodeResolvers = listOf(automatic, encrypted, null, configuration.dns.proxyServerNameserver).distinct()
             selectableList(
                 value = configuration.dns::proxyServerNameserver,
                 values = nodeResolvers.toTypedArray(),
                 valuesText = nodeResolvers.map {
                     when (it) {
                         null -> R.string.dont_modify
+                        automatic -> R.string.node_dns_automatic
                         encrypted -> R.string.node_dns_encrypted
                         else -> R.string.node_dns_custom
                     }

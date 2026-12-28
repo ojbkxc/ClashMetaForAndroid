@@ -76,4 +76,12 @@ class QuickRouteTestPlanTest {
         assertFalse(plan(real.copy(routeFreshForMs = 0)).fallback)
         assertFalse(plan(real, available = false).fallback)
     }
+
+    @Test fun pendingEndpointDoesNotSuppressKnownWebsiteFailureRetry() {
+        val pending = row("pending", routeFresh = 1000, testId = "current", type = "AnyTLS")
+        assertFalse(plan(pending).fallback)
+        assertTrue(plan(pending.copy(routeTestFailed = true)).fallback)
+        assertFalse(plan(pending.copy(routeTestFailed = true, routeFreshForMs = 0)).fallback)
+        assertFalse(plan(pending.copy(routeTestFailed = true), available = false).fallback)
+    }
 }

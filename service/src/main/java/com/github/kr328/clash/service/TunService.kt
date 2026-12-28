@@ -84,9 +84,9 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
                 while (isActive) {
                     val quit = select<Boolean> {
                         config.onEvent {
-                            reason = it.message
-
-                            true
+                            val stop = config.stopAfterFailure(it)
+                            if (stop) reason = it.message
+                            stop
                         }
                         network.onEvent { n ->
                             if (Build.VERSION.SDK_INT in 22..28) @TargetApi(22) {

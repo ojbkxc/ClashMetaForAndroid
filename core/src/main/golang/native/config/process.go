@@ -52,19 +52,41 @@ func patchOverride(cfg *config.RawConfig, _ string) error {
 	return nil
 }
 
+// Detect a supplied node-resolver override separately from its value.
+// A null override explicitly follows the profile; an empty array stays empty.
+func setsNodeDNS(content string) bool {
+	var fields struct {
+		DNS struct {
+			ProxyServerNameserver json.RawMessage `json:"proxy-server-nameserver"`
+		} `json:"dns"`
+	}
+	return json.Unmarshal([]byte(content), &fields) == nil && fields.DNS.ProxyServerNameserver != nil
+}
+
 func applyOverrides(cfg *config.RawConfig, persist, session string) {
-	// Kotlin omits the default and writes null for "Use profile". Seed a
-	// fresh slice before merging both slots so a session mode change cannot
-	// replace a saved choice or mutate the profile's resolver list.
 	profileNodes := cfg.DNS.ProxyServerNameserver
-	cfg.DNS.ProxyServerNameserver = []string{"https://doh.pub/dns-query", "tls://223.5.5.5:853"}
+	// Do not let decoding an override array mutate the saved profile slice.
+	cfg.DNS.ProxyServerNameserver = nil
+	explicit := false
 	if err := applyOverride(cfg, persist); err != nil {
 		log.Warnln("Ignored invalid persist override")
+	} else if setsNodeDNS(persist) {
+		explicit = true
 	}
 	if err := applyOverride(cfg, session); err != nil {
 		log.Warnln("Ignored invalid session override")
+	} else if setsNodeDNS(session) {
+		explicit = true
 	}
-	if cfg.DNS.Enable && cfg.DNS.ProxyServerNameserver == nil {
+	if !explicit {
+		// Automatic mode respects authored DNS, including explicitly empty
+		// lists. Only supply a default for an absent active profile list.
+		if cfg.DNS.Enable && profileNodes != nil {
+			cfg.DNS.ProxyServerNameserver = profileNodes
+		} else {
+			cfg.DNS.ProxyServerNameserver = []string{"https://doh.pub/dns-query", "tls://223.5.5.5:853"}
+		}
+	} else if cfg.DNS.Enable && cfg.DNS.ProxyServerNameserver == nil {
 		cfg.DNS.ProxyServerNameserver = profileNodes
 	}
 }

@@ -6,6 +6,7 @@
     <string name="expert_controller_help">Внешнее управление может открыть доступ к настройкам сети. Ограничьте источники и установите секретный ключ.</string>
     <string name="expert_dns_help">По умолчанию DNS-запросы для узлов прокси шифруются. Можно переключиться на настройки DNS из профиля.</string>
     <string name="node_dns">DNS для узлов прокси</string>
+    <string name="node_dns_automatic">Автоматически (приоритет профиля)</string>
     <string name="node_dns_encrypted">С шифрованием (DNSPod и AliDNS)</string>
     <string name="node_dns_custom">Свои серверы</string>
     <string name="expert_resolvers_help">Пользовательские DNS-серверы и фильтры влияют на разрешение доменов.</string>

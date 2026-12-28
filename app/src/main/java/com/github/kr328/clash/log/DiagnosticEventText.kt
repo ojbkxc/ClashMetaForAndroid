@@ -39,6 +39,7 @@ object DiagnosticEventText {
             D.Event.PROFILE_DELETE -> "删除配置"
             D.Event.PROFILE_ACTIVATED -> "切换配置"
             D.Event.PROFILE_FAILED -> "配置加载或验证失败"
+            D.Event.PROFILE_LOAD_SUPERSEDED -> "旧配置加载失败，按最新选择重试"
             D.Event.START_REQUEST -> "请求启动代理"
             D.Event.STOP_REQUEST -> "请求停止代理"
             D.Event.SERVICE_READY -> "代理配置已加载"
