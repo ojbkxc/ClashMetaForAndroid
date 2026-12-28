@@ -123,6 +123,9 @@ data class ConfigurationOverride(
 
         @SerialName("nameserver-policy")
         var nameserverPolicy: Map<String, String>? = null,
+
+        @SerialName("proxy-server-nameserver")
+        var proxyServerNameserver: List<String>? = null,
     )
 
     @Serializable

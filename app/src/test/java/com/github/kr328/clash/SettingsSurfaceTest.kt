@@ -71,6 +71,7 @@ class SettingsSurfaceTest {
         assertTrue(routingAdvanced > 0)
         assertTrue(connection.indexOf("value = configuration::mode") in 0 until connectionAdvanced)
         assertTrue(connection.indexOf("value = configuration.dns::enable") in 0 until connectionAdvanced)
+        assertTrue(connection.indexOf("value = configuration.dns::proxyServerNameserver") in 0 until connectionAdvanced)
         assertTrue(connection.indexOf("value = configuration::externalController") > connectionAdvanced)
         assertTrue(connection.indexOf("dns.listener?.onChanged()") > connection.indexOf("configure = dnsDependencies::add"))
         assertTrue(routing.indexOf("value = configuration.sniffer::enable") in 0 until routingAdvanced)
@@ -90,6 +91,7 @@ class SettingsSurfaceTest {
         val keys = listOf("override", "meta_features", "dont_modify", "reset_override_settings_message",
             "expert_connection_summary", "expert_routing_summary", "expert_ports_help", "expert_controller_help",
             "expert_dns_help", "expert_resolvers_help", "expert_engine_help", "expert_identification_help",
+            "node_dns", "node_dns_encrypted", "node_dns_custom",
             "expert_identification", "expert_identification_details", "expert_geo_help", "expert_geoip_format",
             "expert_geosite_format", "expert_country_format", "expert_asn_format")
         for (locale in listOf("values", "values-zh", "values-zh-rHK", "values-zh-rTW", "values-ru",

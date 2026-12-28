@@ -4,7 +4,10 @@
     <string name="expert_routing_summary">트래픽 식별 및 라우팅 데이터베이스</string>
     <string name="expert_ports_help">로컬 프록시 서비스 포트입니다. 필요한 경우에만 변경하세요.</string>
     <string name="expert_controller_help">외부 제어로 네트워크 설정이 노출될 수 있습니다. 신뢰할 수 있는 출처와 비밀 키로 보호하세요.</string>
-    <string name="expert_dns_help">일반적으로 프로필의 DNS 설정을 사용하세요.</string>
+    <string name="expert_dns_help">프록시 노드 도메인 조회에 실패하면 노드용 암호화 DNS를 사용해 보세요.</string>
+    <string name="node_dns">프록시 노드 DNS</string>
+    <string name="node_dns_encrypted">암호화된 DNS(DNSPod 및 AliDNS)</string>
+    <string name="node_dns_custom">사용자 지정 서버</string>
     <string name="expert_resolvers_help">사용자 지정 DNS 서버와 필터는 도메인 확인에 영향을 줍니다.</string>
     <string name="expert_engine_help">지연 테스트, 연결 시도, 앱별 라우팅에 영향을 줍니다.</string>
     <string name="expert_identification_help">트래픽 헤더에서 목적지를 식별하여 라우팅 규칙 적용을 지원합니다.</string>

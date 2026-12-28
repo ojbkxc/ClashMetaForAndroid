@@ -41,10 +41,21 @@ func applyOverride(cfg *config.RawConfig, content string) error {
 	if !isObjectJSON(content) {
 		return errors.New("malformed override")
 	}
-	if err := json.Unmarshal([]byte(content), new(config.RawConfig)); err != nil {
+	var override config.RawConfig
+	if err := json.Unmarshal([]byte(content), &override); err != nil {
 		return errors.New("invalid override field")
 	}
-	return json.Unmarshal([]byte(content), cfg)
+	if err := json.Unmarshal([]byte(content), cfg); err != nil {
+		return err
+	}
+	// Profiles without an active DNS section use Android's built-in policy.
+	// Carry only the explicit node override into that policy, never dormant
+	// DNS servers from a disabled profile.
+	if !cfg.DNS.Enable && len(override.DNS.ProxyServerNameserver) > 0 {
+		useBuiltinDNS(cfg)
+		cfg.DNS.ProxyServerNameserver = override.DNS.ProxyServerNameserver
+	}
+	return nil
 }
 
 func patchOverride(cfg *config.RawConfig, _ string) error {
@@ -82,16 +93,19 @@ func patchProfile(cfg *config.RawConfig, _ string) error {
 	return nil
 }
 
+func useBuiltinDNS(cfg *config.RawConfig) {
+	cfg.DNS = config.DefaultRawConfig().DNS
+	cfg.DNS.Enable = true
+	cfg.DNS.NameServer = defaultNameServers
+	cfg.DNS.EnhancedMode = C.DNSFakeIP
+	cfg.DNS.FakeIPRange = defaultFakeIPRange
+	cfg.DNS.FakeIPFilter = defaultFakeIPFilter
+	cfg.ClashForAndroid.AppendSystemDNS = true
+}
+
 func patchDns(cfg *config.RawConfig, _ string) error {
 	if !cfg.DNS.Enable {
-		cfg.DNS = config.DefaultRawConfig().DNS
-		cfg.DNS.Enable = true
-		cfg.DNS.NameServer = defaultNameServers
-		cfg.DNS.EnhancedMode = C.DNSFakeIP
-		cfg.DNS.FakeIPRange = defaultFakeIPRange
-		cfg.DNS.FakeIPFilter = defaultFakeIPFilter
-
-		cfg.ClashForAndroid.AppendSystemDNS = true
+		useBuiltinDNS(cfg)
 	}
 
 	// Add only our implicit entry; never sort, normalize, or deduplicate user resolvers.

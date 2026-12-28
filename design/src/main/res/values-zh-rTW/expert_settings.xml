@@ -4,7 +4,10 @@
     <string name="expert_routing_summary">流量識別與分流資料庫</string>
     <string name="expert_ports_help">連接埠提供本機代理服務，按需修改。</string>
     <string name="expert_controller_help">外部控制可能暴露網路設定。請限制可信來源並設定金鑰。</string>
-    <string name="expert_dns_help">預設跟隨設定檔的 DNS 設定。</string>
+    <string name="expert_dns_help">預設跟隨設定檔。若節點網域名稱解析失敗，可單獨試用加密解析。</string>
+    <string name="node_dns">節點網域名稱解析</string>
+    <string name="node_dns_encrypted">加密解析（DNSPod 和阿里 DNS）</string>
+    <string name="node_dns_custom">自訂伺服器</string>
     <string name="expert_resolvers_help">自訂 DNS 伺服器與篩選規則會影響網域解析。</string>
     <string name="expert_engine_help">影響延遲測試、連線嘗試及應用程式分流。</string>
     <string name="expert_identification_help">從流量標頭識別目的地，協助比對規則。</string>
