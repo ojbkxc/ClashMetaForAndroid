@@ -106,7 +106,7 @@ func shareList(data []byte) ([]string, bool, error) {
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	for _, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
 			continue
 		}
 		scheme, body, ok := strings.Cut(line, "://")
@@ -262,6 +262,35 @@ func convertShareList(lines []string) (config []byte, err error) {
 	if err != nil || len(rows) != len(lines) || len(rows) == 0 {
 		return nil, errDownloadInvalid
 	}
+	for i, row := range rows {
+		scheme, _, _ := strings.Cut(lines[i], "://")
+		if row["type"] != shareTypes[scheme] {
+			return nil, errDownloadInvalid
+		}
+		if scheme == "ss" {
+			source, err := url.Parse(lines[i])
+			if err != nil {
+				return nil, errDownloadInvalid
+			}
+			q, err := url.ParseQuery(source.RawQuery)
+			if err != nil || len(q["plugin"]) > 1 || len(q["uot"]) > 1 || len(q["udp-over-tcp"]) > 1 {
+				return nil, errDownloadInvalid
+			}
+			if q.Get("plugin") != "" && row["plugin"] == nil {
+				return nil, errDownloadInvalid
+			}
+			if q.Get("prefix") != "" {
+				return nil, errDownloadInvalid
+			}
+		}
+	}
+	return buildImportedProfile(rows)
+}
+
+func buildImportedProfile(rows []map[string]any) ([]byte, error) {
+	if len(rows) == 0 || len(rows) > maxShareSubscriptionNodes {
+		return nil, errDownloadInvalid
+	}
 	// The existing converter may generate duplicate labels (for example a
 	// literal label already ends with -01). Names are presentation metadata;
 	// keep them when possible, supply a deterministic unique safe label
@@ -272,8 +301,7 @@ func convertShareList(lines []string) (config []byte, err error) {
 	}
 	names := make([]string, 0, len(rows))
 	for i, row := range rows {
-		scheme, _, _ := strings.Cut(lines[i], "://")
-		if row["type"] != shareTypes[scheme] || !validConvertedPort(row["port"]) || !validConvertedText(row) {
+		if !validConvertedPort(row["port"]) || !validConvertedText(row) {
 			return nil, errDownloadInvalid
 		}
 		server, ok := row["server"].(string)
@@ -312,6 +340,10 @@ func normalizeSubscriptionBytes(data []byte) ([]byte, bool, error) {
 	if len(data) > maxShareSubscriptionBytes || nativeProfile(data) {
 		return data, false, nil
 	}
+	if result, recognized, err := convertForeignJSON(data); recognized {
+		return result, err == nil, err
+	}
+
 	if lines, recognized, err := shareList(data); recognized {
 		if err != nil {
 			return nil, false, err
@@ -319,15 +351,25 @@ func normalizeSubscriptionBytes(data []byte) ([]byte, bool, error) {
 		result, err := convertShareList(lines)
 		return result, err == nil, err
 	}
+	if result, recognized, err := convertForeignText(data); recognized {
+		return result, err == nil, err
+	}
 	if decoded, ok := decodeShareEnvelope(data); ok {
 		if nativeProfile(decoded) {
 			return decoded, true, nil
 		}
+		if result, recognized, err := convertForeignJSON(decoded); recognized {
+			return result, err == nil, err
+		}
+
 		if lines, recognized, err := shareList(decoded); recognized {
 			if err != nil {
 				return nil, false, err
 			}
 			result, err := convertShareList(lines)
+			return result, err == nil, err
+		}
+		if result, recognized, err := convertForeignText(decoded); recognized {
 			return result, err == nil, err
 		}
 	}

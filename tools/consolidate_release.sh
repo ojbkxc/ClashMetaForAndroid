@@ -3,14 +3,14 @@
 # No generic deletion path. The workflow verifies the signed APK before backup.
 set -Eeuo pipefail
 [[ "${GITHUB_REPOSITORY:-}" == ojbkxc/ClashMetaForAndroid ]]
-[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200041 ]]
+[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200042 ]]
 repo="repos/$GITHUB_REPOSITORY"
 target=$(git rev-parse HEAD)
 [[ "$target" == "$GITHUB_SHA" ]]
-old=92666b16cf2ad130a4e285342475a898a5043a7f
-old_id=501732583
-old_hash=a31bb0a585e9fa10f1f00f4a41d10b3a3a6360782c9a3c932ea537ef8e08407e
-old_sidecar=9bcba4c5d56e4f29a5b2bf95ef744c67616224b87a0f6d87cf6dd4a0240f75a2
+old=6707c3e7de1738729b0218d7fa6518a8cb940db5
+old_id=501785427
+old_hash=537604ddb2445e8399ba422e8b26b398af6fb664c39e035ae4b2cdc06511bd4c
+old_sidecar=6d32c532442d0fd3f77ba263723cf7ce10bbe4c5912e0217e6c43292e0199c5b
 apk="cmfa-$TAG-alpha-arm64-v8a.apk"
 backup="release-backup/$TAG"
 assert_main() { [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]; }
@@ -29,7 +29,7 @@ old_metadata() {
       --arg hash "sha256:$old_hash" --arg sidecar "sha256:$old_sidecar" \
       '.id == $id and .tag_name == $tag and .target_commitish == $old and
        (.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-       (.body | contains("<!-- android-version-code: 200040 -->")) and
+       (.body | contains("<!-- android-version-code: 200041 -->")) and
        any(.assets[]; .name == $apk and .digest == $hash and .state == "uploaded") and
        any(.assets[]; .name == ($apk + ".sha256") and .digest == $sidecar and .state == "uploaded")' "$out"
 }
@@ -74,12 +74,13 @@ assert_backup_unchanged
 [[ -f "dist/$apk" && -f "dist/$apk.sha256" ]]
 (cd dist && sha256sum -c "$apk.sha256")
 cat > notes.md <<'NOTES'
-<!-- android-version-code: 200041 -->
+<!-- android-version-code: 200042 -->
 
 ## 蓝星网络 v2.0.3
-Android ARM64 · com.lxseek.alpha · 200041
+Android ARM64 · com.lxseek.alpha · 200042
 
-- 新增分流管理入口（代理页面右上角菜单首层），默认展示已配置规则；内置 92 项服务及分类，支持本地图标或独立简称、分类和搜索。
+- 订阅自动识别并本地转换：Clash YAML/JSON、Base64/明文节点列表，常见 sing-box、Xray/V2Ray、SIP008/Outline、Surge、Quantumult X、Loon 节点导出，以及更多客户端分享订阅链接。不转发给在线转换服务；无法等价转换的高级设置明确拒绝。
+- 保留分流管理入口（代理页面右上角菜单首层），默认展示已配置规则；内置 92 项服务及分类，支持本地图标或独立简称、分类和搜索。
 - 可分别配置服务的真实节点或代理组，搜索选择后保存并应用；提供已载入、等待验证、失效重选、继承与单项恢复的明确状态。
 - 新增最多 32 个自定义精确网站域名，可单项编辑或清除；不扩大内置域名范围，订阅原有优先规则保持不变，仅在规则模式生效。
 - 保留上版首页、订阅、地区筛选、节点卡片、日志与移动连接稳定性优化。
@@ -153,7 +154,7 @@ new_metadata() {
     gh api "$repo/releases/$id" > "$out"
     jq -e --argjson id "$id" --arg tag "$tag" --arg target "$target" --arg apk "$apk" --argjson draft "$is_draft" \
        '.id == $id and .draft == $draft and (.prerelease == false) and .tag_name == $tag and
-        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200041 -->")) and
+        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200042 -->")) and
         (.assets | length == 2) and
         any(.assets[]; .name == $apk and .state == "uploaded") and
         any(.assets[]; .name == ($apk + ".sha256") and .state == "uploaded")' "$out"

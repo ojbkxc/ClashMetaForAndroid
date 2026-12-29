@@ -9,9 +9,24 @@ class PastedSubscriptionLinkTest {
         val source = "https://sub.example:8443/path?token=a%2Bb%3D&format=fixture"
         val encoded = URLEncoder.encode(source, "UTF-8")
         assertEquals(source, normalizePastedSubscriptionLink("  $source  "))
-        for (scheme in listOf("clash", "clashmeta", "flclash")) {
+        for (scheme in listOf("clash", "clashmeta", "flclash", "v2ray", "v2rayn", "v2rayng")) {
             assertEquals(source, normalizePastedSubscriptionLink("$scheme://install-config?url=$encoded&name=fixture"))
         }
+    }
+
+    @Test fun documentedRemoteProfileWrappers() {
+        val source = "https://sub.example:8443/path?token=a%2Bb%3D&format=fixture"
+        val encoded = URLEncoder.encode(source, "UTF-8")
+        assertEquals(source, normalizePastedSubscriptionLink("sing-box://import-remote-profile?url=$encoded#Fixture"))
+        assertEquals(source, normalizePastedSubscriptionLink("hiddify://install-sub?url=$encoded#Fixture"))
+        assertEquals(source, normalizePastedSubscriptionLink("hiddify://import/$source#Fixture"))
+        assertEquals(source, normalizePastedSubscriptionLink(source.replace("https://", "ssconf://") + "#Fixture"))
+        assertNull(normalizePastedSubscriptionLink("hiddify://import/http://sub.example/key"))
+        assertNull(normalizePastedSubscriptionLink("hiddify://import/https://sub.example/key #Fixture"))
+        assertNull(normalizePastedSubscriptionLink("ssconf://sub.example/key #Fixture"))
+        assertNull(normalizePastedSubscriptionLink("hiddify://import/vless://secret@sub.example"))
+        assertNull(normalizePastedSubscriptionLink("ssconf://user:pass@sub.example/key"))
+        assertNull(normalizePastedSubscriptionLink("sing-box://import-remote-profile?url=$encoded&url=$encoded"))
     }
 
     @Test fun rejectsUnsafeAmbiguousOrNestedLinks() {

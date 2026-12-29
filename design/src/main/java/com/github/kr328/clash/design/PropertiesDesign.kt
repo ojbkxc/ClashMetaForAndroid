@@ -1,6 +1,6 @@
 package com.github.kr328.clash.design
 
-import com.github.kr328.clash.common.util.isHttpsSubscriptionLink
+import com.github.kr328.clash.common.util.normalizePastedSubscriptionLink
 import android.content.Context
 import android.view.View
 import com.github.kr328.clash.core.model.FetchStatus
@@ -118,11 +118,12 @@ class PropertiesDesign(context: Context) : Design<PropertiesDesign.Request>(cont
                 hint = context.getText(R.string.profile_ui_import_hint),
                 error = context.getText(R.string.profile_ui_invalid_link),
                 secure = true,
-                validator = ::isHttpsSubscriptionLink
+                validator = { normalizePastedSubscriptionLink(it) != null }
             )
 
-            if (url != profile.source) {
-                profile = profile.copy(source = url.trim())
+            val source = normalizePastedSubscriptionLink(url) ?: return@launch
+            if (source != profile.source) {
+                profile = profile.copy(source = source)
             }
         }
     }
