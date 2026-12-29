@@ -6,7 +6,7 @@ import ssl
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-from network_acceptance import endpoint_parts, probe_once, udp_echo_once, run_probe, run_udp, cpu_stat, meminfo, battery_info, frame_info, summarize_rows, recovery_result
+from network_acceptance import endpoint_parts, probe_once, udp_echo_once, run_probe, run_udp, cpu_stat, meminfo, battery_info, frame_info, summarize_rows, recovery_result, matrix_rows
 
 
 class FakeResponse:
@@ -458,6 +458,43 @@ class NetworkAcceptanceTest(unittest.TestCase):
         self.assertTrue(result["comparison_eligible"])
         self.assertEqual(100, result["observed_success_pct"])
         self.assertEqual(0, result["observed_full_size_success_pct"])
+
+    def test_matrix_distinguishes_complete_failures_from_missing_or_partial_runs(self):
+        def run(number, network="wifi", protocol="hy2", version=1, n=5, mode="tun"):
+            identity = dict(version_code=version, network=network, mode=mode, protocol=protocol,
+                            cohort="%016x" % (100 + number), timeout_s=5, interval_s=2,
+                            run_id="%016x" % number)
+            samples = [dict(identity, kind="probe", requested_bytes=1024*1024, sample=i+1,
+                            ok=False, bytes=0, full_size=False, elapsed_ms=5000) for i in range(n)]
+            return samples + [dict(identity, kind="probe_run", planned_samples=n, attempted=n,
+                                   succeeded=0, failed=n, full_size_succeeded=0, not_attempted=0,
+                                   budget_bytes=8*1024*1024, bytes=0)]
+
+        rows = []
+        for i, network in enumerate(("wifi", "4g", "5g")):
+            for j, protocol in enumerate(("hy2", "vless", "anytls")):
+                rows.extend(run(i*3+j, network, protocol))
+        rows.extend(run(9, version=2)[:-1])
+        rows.extend(run(10, "4g", version=2, n=3))
+        rows.extend(run(11, "4g", version=2, n=2))
+        rows.extend(run(12, "5g", version=2, mode="control"))
+        rows.extend(run(13, "switching", version=2))
+        results = list(matrix_rows(rows + rows))
+        self.assertEqual(18, len(results))
+        self.assertTrue(all(r["coverage"] == "recorded" for r in results[:9]))
+        self.assertEqual(5, results[0]["groups"][0]["metrics"]["failed"])
+        self.assertEqual(0, results[0]["groups"][0]["metrics"]["observed_success_pct"])
+        self.assertIsNone(results[0]["groups"][0]["metrics"]["throughput_median_mbps"])
+        self.assertEqual("unverified", results[9]["coverage"])
+        self.assertIsNone(results[9]["groups"][0]["metrics"])
+        self.assertEqual("under_sampled", results[12]["coverage"])
+        self.assertEqual(2, len(results[12]["groups"]))
+        self.assertEqual("missing", results[15]["coverage"])
+        self.assertEqual([], results[15]["groups"])
+        with self.assertRaises(ValueError):
+            list(matrix_rows(run(14, mode="control")))
+        with self.assertRaises(ValueError):
+            list(matrix_rows(rows + [dict(rows[0], elapsed_ms=100)]))
 
     def test_switch_recovery_reports_relapse_after_initial_confirmation(self):
         rows, footer = self.switching_fixture()

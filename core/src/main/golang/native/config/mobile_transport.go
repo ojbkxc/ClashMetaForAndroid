@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -47,7 +48,7 @@ type pathDial struct {
 	opening chan struct{}
 }
 
-var errPathChanged = errors.New("physical network changed")
+var errPathChanged = fmt.Errorf("physical network changed: %w", context.Canceled)
 var errReopenTransport = errors.New("cannot restore proxy transport")
 
 // A nil connection without an error is not positive diagnostic evidence.

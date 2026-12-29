@@ -22,10 +22,11 @@ import (
 // adapters at startup. Their health history already lives on each proxy,
 // keyed by URL. Share only an identical, standard 204 workload.
 type mobileHealth struct {
-	order   []C.Proxy
-	mu      sync.Mutex
-	path    *healthPath
-	retired bool
+	order     []C.Proxy
+	automatic []*outboundgroup.URLTest
+	mu        sync.Mutex
+	path      *healthPath
+	retired   bool
 }
 
 type healthPath struct {
@@ -86,6 +87,15 @@ func (h *mobileHealth) check(owner context.Context) {
 		stop := context.AfterFunc(owner, cancel)
 		defer stop()
 		runMobileChecks(ctx, h.order, path.slots)
+		// A manual selector or fallback can own this shared batch. Drop
+		// the automatic group's cached choice without touching its pin.
+		h.mu.Lock()
+		if h.path == path && ctx.Err() == nil {
+			for _, g := range h.automatic {
+				g.InvalidateMobileChoice()
+			}
+		}
+		h.mu.Unlock()
 		return struct{}{}, nil
 	})
 }
@@ -137,14 +147,38 @@ func mobileCheckOrder(members []C.Proxy) []C.Proxy {
 		buckets[idx] = append(buckets[idx], p)
 	}
 	order := make([]C.Proxy, 0, len(members))
-	for len(order) < len(members) {
+	// Cover each protocol in the first six slots. Then distribute the
+	// remaining nodes proportionally so a large Hy2 bucket cannot form
+	// a long homogeneous tail.
+	for len(order) < len(members) && len(order) < common.ProbeWorkers {
 		for i, bucket := range buckets {
-			if len(bucket) > 0 {
+			if len(bucket) > 0 && len(order) < common.ProbeWorkers {
 				order = append(order, bucket[0])
 				buckets[i] = bucket[1:]
 			}
 		}
 	}
+	remaining := len(members) - len(order)
+	var weight, credit [len(protocolNames)]int
+	for i, bucket := range buckets {
+		weight[i] = len(bucket)
+	}
+	for len(order) < len(members) {
+		pick := -1
+		for i, bucket := range buckets {
+			if len(bucket) == 0 {
+				continue
+			}
+			credit[i] += weight[i]
+			if pick < 0 || credit[i] > credit[pick] {
+				pick = i
+			}
+		}
+		order = append(order, buckets[pick][0])
+		buckets[pick] = buckets[pick][1:]
+		credit[pick] -= remaining
+	}
+	common.SpreadProbeHosts(order, true)
 	return order
 }
 
@@ -236,6 +270,9 @@ func prepareMobileHealth(raw *config.RawConfig, cfg *config.Config) *mobileHealt
 			}
 			if !selector {
 				automatic[p] = true
+				if group, ok := g.(*outboundgroup.URLTest); ok {
+					h.automatic = append(h.automatic, group)
+				}
 			}
 		}
 	}

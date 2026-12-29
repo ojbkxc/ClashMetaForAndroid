@@ -174,6 +174,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     }
     private val probes = LinkedHashMap<ProbeKey, Observation>()
     private val websiteAttempts = LinkedHashMap<ProbeKey, Observation>()
+    private data class WebsiteSample(val time: Long, val ok: Boolean, val elapsed: Int)
     private class NodeBatchObservation {
         var attempts = 0L
         var ok = 0L
@@ -198,6 +199,13 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
                 latestResult = null
                 latestElapsed = null
             }
+        }
+
+        fun websiteSample(): WebsiteSample? {
+            if (attempts != 1L || latestResult == null || latestResult == "canceled") return null
+            val time = latestTime ?: return null
+            val elapsed = latestElapsed ?: return null
+            return WebsiteSample(time, latestResult == "ok", elapsed)
         }
 
         fun latestText() = "latest_epoch_ms=${latestTime ?: "unknown"} latest_phase=${latestPhase ?: "unknown"} latest_result=${latestResult ?: "unknown"} latest_elapsed_ms=${latestElapsed ?: "unknown"}"
@@ -338,6 +346,26 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         observation.record(key, time, elapsed)
     }
 
+    // Never score endpoint RTT, unscoped attempts, or repeated receipts in
+    // one batch. The window is limited to retained, unambiguous website tests.
+    private fun stabilityLines(): List<String> {
+        if (nodeBatchOmitted != 0L || replayTrackingLimited) return emptyList()
+        val groups = nodeBatches.entries.asSequence()
+            .filter { it.key.kind == "health" && it.key.batch != UNSCOPED_ID }
+            .groupBy { it.key.protocol to it.key.node }
+        return groups.mapNotNull { (identity, rows) ->
+            val samples = rows.mapNotNull { it.value.websiteSample() }
+                .groupBy { it.time }.values.mapNotNull { it.singleOrNull() }
+                .sortedByDescending { it.time }.take(10)
+            if (samples.size < 2) return@mapNotNull null
+            val delays = samples.filter { it.ok }.map { it.elapsed }.sorted()
+            val n = delays.size
+            val median = if (n == 0) "unknown" else ((delays[(n - 1) / 2] + delays[n / 2]) / 2).toString()
+            val failed = samples.takeWhile { !it.ok }.size
+            "# NODE_STABILITY protocol=${identity.first} node=${identity.second} samples=${samples.size} ok=$n success_pct=${100 * n / samples.size} median_ok_ms=$median recent_failures=$failed"
+        }.sorted()
+    }
+
     fun journalLines(): List<String> = listOf(
         "# Network diagnostic summary / 网络诊断摘要 (retained event counts; zero does not establish absence of failure)",
         "# NETWORK_PATH: selected_or_restored=${path[1]} unavailable=${path[0]} unknown=${path[2]}",
@@ -418,6 +446,11 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
                 lines.add("# NETDIAG_NODE kind=${key.kind} protocol=${key.protocol} node=${key.node} batch=$batch attempts=${value.attempts} ok=${value.ok} other=${value.attempts - value.ok} ${value.latestText()}")
             }
         lines.add("# NETDIAG_NODE_COVERAGE: tracked_groups=${nodeBatches.size} omitted_receipts=$nodeBatchOmitted tracking_limited=${nodeBatchOmitted > 0} (bounded grouping; raw retained records still exported)")
+        val stability = stabilityLines()
+        if (stability.isNotEmpty()) {
+            lines.add("# 节点稳定性 / Last 2–10 unambiguous scoped website samples per runtime node. Retained observations may span networks. Recent failures are consecutive in this window only.")
+            lines.addAll(stability)
+        }
         lines.add("# Core structured maintenance operations / 网络维护摘要 (not DNS query or connection success)")
         if (maintenance.isEmpty()) lines.add("# Maintenance evidence unavailable: unknown (no recognized structured record)")
         maintenance.entries.sortedWith(compareBy({ it.key.kind }, { it.key.phase }, { it.key.result }))

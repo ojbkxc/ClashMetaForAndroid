@@ -122,7 +122,7 @@ func TestMobileHealthMixedSubscription(t *testing.T) {
 		case <-ctx.Done():
 		}
 	}, nil)
-	if h == nil || len(h.order) != 19 {
+	if h == nil || len(h.order) != 19 || len(h.automatic) != 1 {
 		t.Fatal("missing full-profile check")
 	}
 	var wg sync.WaitGroup

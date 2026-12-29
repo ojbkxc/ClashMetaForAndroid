@@ -50,13 +50,28 @@ these clients and plain TCP VLESS are canceled, and late results are closed.
 DNS-only updates keep the sessions. Provider-managed, chained, multiplexed
 and explicitly bound routes retain their upstream lifecycle.
 
-For Hy2 without an independent handshake timeout, an initial TCP stream
-or already-resolved UDP caller can stop waiting for another cold QUIC open
-when canceled. Once the first such open succeeds, streams no longer queue
-at this guard. No extra dial or change to the provider timeout is made.
+For Hy2 without an independent handshake timeout, the per-client queue
+covers session acquisition on the first open and later reconnects. A
+waiting TCP or UDP caller can leave when canceled. UDP destination
+resolution happens outside this queue. Active streams transfer in parallel.
+The guard preserves the configured timeout and starts no additional dial.
 A failed UDP setup restores the original destination IP before a retry.
 During a handoff, up to four detached, idle AnyTLS or Hy2 clients are closed
 in parallel. In-flight adapters are still disposed by their last pending dial.
+
+AnyTLS starts a cleanup timer only when an idle session is pooled. The
+timer stops rescheduling after the pool drains. Expired sessions are
+discarded before reuse, subject to the configured minimum idle count.
+If opening a stream on a reused session fails with a typed closure, broken
+pipe or reset while writing the control frame, the client may open one
+fresh session within the original context. This path never resends a
+destination or application data. Cancellation, refusal and timeout alone
+do not trigger it. Disabled reuse stays disabled.
+
+VLESS REALITY profile checks reject a URL or a host with a port in the
+server name, and reject an explicit TLS-off setting. The provider still
+controls the server name, key, short ID and Vision flow. Verify those values
+against the server when the REALITY stage fails.
 
 The loopback tests exercise QUIC reuse, AnyTLS idle connection retirement
 and VLESS over TLS. They do not authenticate production credentials or test
@@ -101,6 +116,17 @@ A handoff cancels queued work, fences old URL history writes and starts
 the next path with an empty batch cache. It does not itself send any probes.
 A manual batch joining an earlier check can report fewer newly completed
 website samples than the total number of fresh results in the UI.
+
+The first six website slots rotate across available protocols. Subsequent
+slots distribute the remaining workload by protocol count. Within each
+six-slot block the queue favors distinct configured server names, keeping
+those protocol slots. Direct tests spread their admitted list separately.
+No extra DNS query or synchronization barrier is involved. Different host
+names may still point to one server. After a current-path shared check,
+URLTest refreshes its cached choice on demand and retains configured
+tolerance and healthy pins. Fallback considers earlier healthy members when
+a pin fails. Concurrent dial failures share one in-flight recovery check per
+group. Canceled requests do not count toward this threshold.
 
 ## Repeatable, opt-in test setup
 
@@ -172,6 +198,7 @@ python3 tools/network_acceptance.py snapshot \
 
 # Local aggregation (no network requests).
 python3 tools/network_acceptance.py summarize wifi.jsonl 4g.jsonl 5g.jsonl switch.jsonl
+python3 tools/network_acceptance.py matrix wifi.jsonl 4g.jsonl 5g.jsonl
 # Offline tests for the measurement/parsing code. They never contact endpoints.
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p test_network_acceptance.py -v
 ```
@@ -236,6 +263,16 @@ QUIC only with an authorized QUIC endpoint/client that actually supports it;
 no proxy protocol, TLS or obfuscation should be changed simply for measurement.
 
 ## Acceptance matrix
+
+The offline `matrix` command outputs nine TUN cells per observed TUN build.
+Each cell keeps cohorts, sample sizes, timeouts and pacing separate.
+`missing` means there are no matching samples. `unverified` withholds
+metrics when no group has complete, labeled records. `under_sampled`
+means no eligible group has five attempts. `recorded` means at least one
+eligible group has five or more attempts, even if every request failed.
+Review each group and the egress checks before comparing builds. Neither
+automatic network detection nor a pass verdict is provided. Control and
+switching samples cannot fill a stable TUN cell.
 
 | Case | Evidence to record |
 | --- | --- |
@@ -407,18 +444,16 @@ test interval and workload for battery comparisons; a short run with unchanged
 percentage is inconclusive. A dedicated controlled battery/CPU instrumentation
 session may be needed to claim an energy improvement.
 
-### Remaining upstream DNS lifecycle limitation
+### DNS lifecycle on Android
 
-The pinned Mihomo resolver schedules cache clearing and connection reset in
-asynchronous goroutines. Its in-flight DNS response cache write is not fenced
-by the app's physical-network generation. The app combines redundant path/DNS
-notifications, but that does not prove old queries cannot complete after a
-handoff. Android's upstream system resolver list also needs synchronization.
-Do not paper over either issue with sleeps, repeated global resets or changes
-to provider DNS/rules. A core-level change needs a deterministic local test
-that holds an old response until after invalidation, verifies a different new
-response wins, and exercises concurrent resolver publication under the race
-detector. These upstream cases remain unverified and unfixed by this round.
+The pinned core patch publishes an immutable system DNS list atomically.
+A system DNS update or Android cache flush advances its generation, even
+when the addresses match. Each resolver swaps its cache and in-flight query
+group together on next use. An old answer finishing late cannot repopulate
+the new cache. Connection cleanup may still complete asynchronously.
+The local regression holds back an old DNS answer, completes a new query,
+then releases the old answer and verifies the new value stays cached.
+Concurrent publication is covered by the DNS race tests.
 
 ## Release gates
 
@@ -483,3 +518,20 @@ not add direct reachability and website responses together, or infer a failure
 rate from independent retained batches. DNS and TLS-alert classification use
 typed errors only; generic failures remain unknown. Retired-path results must
 not overwrite current health history or appear as current-path successes.
+
+`NODE_STABILITY` uses the last 2–10 unambiguous, dated website observations
+per runtime node, with at most one receipt per scoped batch. It excludes
+cancellations, duplicate timestamps, direct probes and unscoped results.
+It is omitted if tracking capacity was exceeded. The percentage and
+median successful delay use integer units. The consecutive failures cover
+only this retained window and can span networks. These rows are diagnostic
+only and never override a manual choice.
+
+Transport phases include Hy2 queue wait, open and QUIC dial, VLESS connect,
+TLS or REALITY and stream setup, and AnyTLS connect, TLS, reuse and reopen.
+These are nested measurements. Do not add them to the TCP/UDP totals.
+`coverage/skip_verify` counts wrapped static Hy2 and AnyTLS entries explicitly
+skipping certificate verification after excluding known information aliases.
+It does not test certificates. Before removing that setting in a subscription,
+verify the issued chain and server name on the actual service, then test the
+updated profile. The client does not silently rewrite trust settings.

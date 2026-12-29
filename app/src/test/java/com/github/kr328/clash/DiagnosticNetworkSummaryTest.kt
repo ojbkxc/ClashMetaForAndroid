@@ -264,6 +264,35 @@ class DiagnosticNetworkSummaryTest {
     private fun receipt(kind: String, phase: String, result: String, node: String, batch: String, elapsed: Int = 500) =
         "[APP] NETDIAG v2 kind=$kind protocol=vless phase=$phase result=$result count=1 elapsed_ms=$elapsed node=$node batch=$batch"
 
+    @Test fun nodeStabilitySeparatesLatestScopedWebsiteChecksFromDirectAndReplay() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        val node = "1122334455667788"
+        fun batch(i: Int) = i.toString(16).padStart(16, '0')
+        val timeout = receipt("health", "website_dial", "timeout", node, batch(3))
+        summary.observeCore(timeout, 3000, "a")
+        summary.observeCore(timeout, 3000, "b")
+        summary.observeCore(receipt("health", "website_response", "ok", node, batch(1), 100), 1000)
+        summary.observeCore(receipt("health", "website_response", "ok", node, batch(2), 300), 2000)
+        summary.observeCore(receipt("direct", "probe", "ok", node, batch(4)), 4000)
+        summary.observeCore(receipt("health", "website_request", "canceled", node, batch(5)), 5000)
+        summary.observeCore(receipt("health", "website_response", "ok", node, batch(0)), 6000)
+        val line = summary.coreLines().single { it.startsWith("# NODE_STABILITY ") }
+        assertTrue(line.contains("samples=3 ok=2 success_pct=66 median_ok_ms=200 recent_failures=1"))
+    }
+
+    @Test fun nodeStabilityWindowExcludesOlderSuccessesAndAmbiguousTimes() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        val node = "1122334455667788"
+        for (i in 1..13) {
+            val ok = i == 1 || i > 11
+            val message = receipt("health", if (ok) "website_response" else "website_dial",
+                if (ok) "ok" else "timeout", node, i.toString(16).padStart(16, '0'))
+            summary.observeCore(message, i.coerceAtMost(12).toLong())
+        }
+        val line = summary.coreLines().single { it.startsWith("# NODE_STABILITY ") }
+        assertTrue(line.contains("samples=10 ok=0 success_pct=0 median_ok_ms=unknown recent_failures=10"))
+    }
+
     @Test fun perNodeReceiptsSeparateNodeBatchAndDirectFromWebsiteWithoutDoubleCounting() {
         val summary = DiagnosticNetworkSummary(emptyList())
         val a = "0123456789abcdef"

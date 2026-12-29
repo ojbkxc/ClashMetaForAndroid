@@ -589,6 +589,9 @@ func (b *nodeBatch) runDirect(candidates []C.Proxy, sc nodeScope, probe func(con
 	}
 	plannedCount = len(list)
 	b.mu.Unlock()
+	// Preserve oldest-first admission and avoid holding the batch mutex
+	// while inspecting addresses. Never change group or subscription order.
+	common.SpreadProbeHosts(list, false)
 	defer func() {
 		if ctx.Err() != nil {
 			diagnostic.terminal = classifyProbeError(ctx.Err(), "")

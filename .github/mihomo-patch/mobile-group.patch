@@ -1,0 +1,457 @@
+diff --git a/adapter/outboundgroup/fallback.go b/adapter/outboundgroup/fallback.go
+index 98aaf20..6724294 100644
+--- a/adapter/outboundgroup/fallback.go
++++ b/adapter/outboundgroup/fallback.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/callback"
+@@ -19,6 +20,7 @@ type Fallback struct {
+ 	*GroupBase
+ 	disableUDP     bool
+ 	testUrl        string
++	choiceMu       sync.Mutex
+ 	selected       string
+ 	expectedStatus string
+ }
+@@ -46,6 +48,8 @@ func (f *Fallback) DialContext(ctx context.Context, metadata *C.Metadata) (C.Con
+ 				f.onDialFailed(proxy.Type(), err, f.healthCheck)
+ 			}
+ 		})
++	} else if err == nil {
++		f.onDialSuccess()
+ 	}
+ 
+ 	return c, err
+@@ -89,7 +93,7 @@ func (f *Fallback) MarshalJSON() ([]byte, error) {
+ 		"all":            all,
+ 		"testUrl":        f.testUrl,
+ 		"expectedStatus": f.expectedStatus,
+-		"fixed":          f.selected,
++		"fixed":          f.fixedChoice(),
+ 		"hidden":         f.Hidden(),
+ 		"icon":           f.Icon(),
+ 		"emptyFallback":  f.EmptyFallback().Name(),
+@@ -104,25 +108,35 @@ func (f *Fallback) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
+ 
+ func (f *Fallback) findAliveProxy(touch bool) C.Proxy {
+ 	proxies := f.GetProxies(touch)
++	f.choiceMu.Lock()
++	defer f.choiceMu.Unlock()
++	// A failed pin may follow the first healthy proxy. Do not lose the
++	// earlier candidate or fall back to a dead first row.
++	var first C.Proxy
+ 	for _, proxy := range proxies {
+-		if len(f.selected) == 0 {
+-			if proxy.AliveForTestUrl(f.testUrl) {
+-				return proxy
+-			}
+-		} else {
+-			if proxy.Name() == f.selected {
+-				if proxy.AliveForTestUrl(f.testUrl) {
+-					return proxy
+-				} else {
+-					f.selected = ""
+-				}
+-			}
++		if !proxy.AliveForTestUrl(f.testUrl) {
++			continue
++		}
++		if f.selected == "" || proxy.Name() == f.selected {
++			return proxy
++		}
++		if first == nil {
++			first = proxy
+ 		}
+ 	}
+-
++	f.selected = ""
++	if first != nil {
++		return first
++	}
+ 	return proxies[0]
+ }
+ 
++func (f *Fallback) fixedChoice() string {
++	f.choiceMu.Lock()
++	defer f.choiceMu.Unlock()
++	return f.selected
++}
++
+ func (f *Fallback) Set(name string) error {
+ 	var p C.Proxy
+ 	for _, proxy := range f.GetProxies(false) {
+@@ -136,7 +150,7 @@ func (f *Fallback) Set(name string) error {
+ 		return errors.New("proxy not exist")
+ 	}
+ 
+-	f.selected = name
++	f.ForceSet(name)
+ 	if !p.AliveForTestUrl(f.testUrl) {
+ 		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(5000))
+ 		defer cancel()
+@@ -148,7 +162,9 @@ func (f *Fallback) Set(name string) error {
+ }
+ 
+ func (f *Fallback) ForceSet(name string) {
++	f.choiceMu.Lock()
+ 	f.selected = name
++	f.choiceMu.Unlock()
+ }
+ 
+ func (f *Fallback) Providers() []P.ProxyProvider {
+diff --git a/adapter/outboundgroup/groupbase.go b/adapter/outboundgroup/groupbase.go
+index eed45e0..bc8eed1 100644
+--- a/adapter/outboundgroup/groupbase.go
++++ b/adapter/outboundgroup/groupbase.go
+@@ -6,14 +6,13 @@ import (
+ 	"fmt"
+ 	"strings"
+ 	"sync"
++	"syscall"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/adapter/outbound"
+-	"github.com/metacubex/mihomo/common/atomic"
+ 	"github.com/metacubex/mihomo/common/utils"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	P "github.com/metacubex/mihomo/constant/provider"
+-	"github.com/metacubex/mihomo/log"
+ 
+ 	"github.com/dlclark/regexp2"
+ 	"golang.org/x/exp/slices"
+@@ -30,7 +29,7 @@ type GroupBase struct {
+ 	failedTestMux     sync.Mutex
+ 	failedTimes       int
+ 	failedTime        time.Time
+-	failedTesting     atomic.Bool
++	failedTesting     bool
+ 	testTimeout       int
+ 	maxFailedTimes    int
+ 	emptyFallback     C.Proxy
+@@ -85,7 +84,6 @@ func NewGroupBase(opt GroupBaseOption) *GroupBase {
+ 		excludeFilterRegs: excludeFilterRegs,
+ 		excludeTypeArray:  excludeTypeArray,
+ 		providers:         opt.Providers,
+-		failedTesting:     atomic.NewBool(false),
+ 		testTimeout:       opt.TestTimeout,
+ 		maxFailedTimes:    opt.MaxFailedTimes,
+ 		emptyFallback:     opt.EmptyFallback,
+@@ -267,44 +265,42 @@ func (gb *GroupBase) onDialFailed(adapterType C.AdapterType, err error, fn func(
+ 		return
+ 	}
+ 
+-	if errors.Is(err, C.ErrNotSupport) {
++	if errors.Is(err, C.ErrNotSupport) || errors.Is(err, context.Canceled) {
+ 		return
+ 	}
+ 
++	// Record outcomes in arrival order. Reserve a single check before
++	// starting a goroutine, and never hold the counter lock during I/O.
++	now := time.Now()
++	refused := errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(err.Error(), "connection refused")
++	gb.failedTestMux.Lock()
++	if gb.failedTesting {
++		gb.failedTestMux.Unlock()
++		return
++	}
++	if gb.failedTimes == 0 || now.Sub(gb.failedTime) > time.Duration(gb.testTimeout)*time.Millisecond {
++		gb.failedTime = now
++		gb.failedTimes = 0
++	}
++	gb.failedTimes++
++	if !refused && gb.failedTimes < gb.maxFailedTimes {
++		gb.failedTestMux.Unlock()
++		return
++	}
++	gb.failedTesting = true
++	gb.failedTimes = 0
++	gb.failedTestMux.Unlock()
+ 	go func() {
+-		if strings.Contains(err.Error(), "connection refused") {
+-			fn()
+-			return
+-		}
+-
+-		gb.failedTestMux.Lock()
+-		defer gb.failedTestMux.Unlock()
+-
+-		gb.failedTimes++
+-		if gb.failedTimes == 1 {
+-			log.Debugln("ProxyGroup: %s first failed", gb.Name())
+-			gb.failedTime = time.Now()
+-		} else {
+-			if time.Since(gb.failedTime) > time.Duration(gb.testTimeout)*time.Millisecond {
+-				gb.failedTimes = 0
+-				return
+-			}
+-
+-			log.Debugln("ProxyGroup: %s failed count: %d", gb.Name(), gb.failedTimes)
+-			if gb.failedTimes >= gb.maxFailedTimes {
+-				log.Warnln("because %s failed multiple times, activate health check", gb.Name())
+-				fn()
+-			}
+-		}
++		defer func() {
++			gb.failedTestMux.Lock()
++			gb.failedTesting = false
++			gb.failedTestMux.Unlock()
++		}()
++		fn()
+ 	}()
+ }
+ 
+ func (gb *GroupBase) healthCheck() {
+-	if gb.failedTesting.Load() {
+-		return
+-	}
+-
+-	gb.failedTesting.Store(true)
+ 	wg := sync.WaitGroup{}
+ 	for _, proxyProvider := range gb.providers {
+ 		wg.Add(1)
+@@ -316,12 +312,10 @@ func (gb *GroupBase) healthCheck() {
+ 	}
+ 
+ 	wg.Wait()
+-	gb.failedTesting.Store(false)
+-	gb.failedTimes = 0
+ }
+ 
+ func (gb *GroupBase) onDialSuccess() {
+-	if !gb.failedTesting.Load() {
+-		gb.failedTimes = 0
+-	}
++	gb.failedTestMux.Lock()
++	gb.failedTimes = 0
++	gb.failedTestMux.Unlock()
+ }
+diff --git a/adapter/outboundgroup/urltest.go b/adapter/outboundgroup/urltest.go
+index 64e4def..7de221a 100644
+--- a/adapter/outboundgroup/urltest.go
++++ b/adapter/outboundgroup/urltest.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/callback"
+@@ -20,6 +21,7 @@ type URLTestOption struct {
+ 
+ type URLTest struct {
+ 	*GroupBase
++	choiceMu       sync.Mutex
+ 	selected       string
+ 	testUrl        string
+ 	expectedStatus string
+@@ -49,7 +51,9 @@ func (u *URLTest) Set(name string) error {
+ }
+ 
+ func (u *URLTest) ForceSet(name string) {
++	u.choiceMu.Lock()
+ 	u.selected = name
++	u.choiceMu.Unlock()
+ 	u.fastSingle.Reset()
+ }
+ 
+@@ -71,6 +75,8 @@ func (u *URLTest) DialContext(ctx context.Context, metadata *C.Metadata) (c C.Co
+ 				u.onDialFailed(proxy.Type(), err, u.healthCheck)
+ 			}
+ 		})
++	} else if err == nil {
++		u.onDialSuccess()
+ 	}
+ 
+ 	return c, err
+@@ -100,9 +106,21 @@ func (u *URLTest) healthCheck() {
+ 	u.fastSingle.Reset()
+ }
+ 
++// InvalidateMobileChoice drops the ten-second selection cache after a
++// shared check. Leave the explicit pin and provider tolerance intact.
++func (u *URLTest) InvalidateMobileChoice() { u.fastSingle.Reset() }
++
++func (u *URLTest) fixedChoice() string {
++	u.choiceMu.Lock()
++	defer u.choiceMu.Unlock()
++	return u.selected
++}
++
+ func (u *URLTest) fast(touch bool) C.Proxy {
+ 	elm, _, shared := u.fastSingle.Do(func() (C.Proxy, error) {
+ 		proxies := u.GetProxies(touch)
++		u.choiceMu.Lock()
++		defer u.choiceMu.Unlock()
+ 		if u.selected != "" {
+ 			for _, proxy := range proxies {
+ 				if !proxy.AliveForTestUrl(u.testUrl) {
+@@ -117,10 +135,11 @@ func (u *URLTest) fast(touch bool) C.Proxy {
+ 
+ 		fast := proxies[0]
+ 		minDelay := fast.LastDelayForTestUrl(u.testUrl)
+-		fastNotExist := true
++		fastNotExist := u.fastNode == nil || proxies[0] != u.fastNode
++		alive := fast.AliveForTestUrl(u.testUrl)
+ 
+ 		for _, proxy := range proxies[1:] {
+-			if u.fastNode != nil && proxy.Name() == u.fastNode.Name() {
++			if proxy == u.fastNode {
+ 				fastNotExist = false
+ 			}
+ 
+@@ -129,14 +148,15 @@ func (u *URLTest) fast(touch bool) C.Proxy {
+ 			}
+ 
+ 			delay := proxy.LastDelayForTestUrl(u.testUrl)
+-			if delay < minDelay {
++			if !alive || delay < minDelay {
++				alive = true
+ 				fast = proxy
+ 				minDelay = delay
+ 			}
+ 
+ 		}
+ 		// tolerance
+-		if u.fastNode == nil || fastNotExist || !u.fastNode.AliveForTestUrl(u.testUrl) || u.fastNode.LastDelayForTestUrl(u.testUrl) > fast.LastDelayForTestUrl(u.testUrl)+u.tolerance {
++		if u.fastNode == nil || fastNotExist || !u.fastNode.AliveForTestUrl(u.testUrl) || uint32(u.fastNode.LastDelayForTestUrl(u.testUrl)) > uint32(fast.LastDelayForTestUrl(u.testUrl))+uint32(u.tolerance) {
+ 			u.fastNode = fast
+ 		}
+ 		return u.fastNode, nil
+@@ -173,7 +193,7 @@ func (u *URLTest) MarshalJSON() ([]byte, error) {
+ 		"all":            all,
+ 		"testUrl":        u.testUrl,
+ 		"expectedStatus": u.expectedStatus,
+-		"fixed":          u.selected,
++		"fixed":          u.fixedChoice(),
+ 		"hidden":         u.Hidden(),
+ 		"icon":           u.Icon(),
+ 		"emptyFallback":  u.EmptyFallback().Name(),
+diff --git a/adapter/outboundgroup/mobile_group_test.go b/adapter/outboundgroup/mobile_group_test.go
+new file mode 100644
+index 0000000..29b1e2f
+--- /dev/null
++++ b/adapter/outboundgroup/mobile_group_test.go
+@@ -0,0 +1,117 @@
++package outboundgroup
++
++import (
++	"context"
++	"sync"
++	"sync/atomic"
++	"syscall"
++	"testing"
++	"time"
++
++	C "github.com/metacubex/mihomo/constant"
++)
++
++type healthRow struct {
++	C.Proxy
++	name  string
++	delay uint16
++	live  bool
++}
++
++func (p *healthRow) Name() string                { return p.name }
++func (p *healthRow) AliveForTestUrl(string) bool { return p.live }
++func (p *healthRow) LastDelayForTestUrl(string) uint16 {
++	if !p.live {
++		return 65535
++	}
++	return p.delay
++}
++func TestMobileFallbackRecoversEarlierChoice(t *testing.T) {
++	a, b, c := &healthRow{name: "a"}, &healthRow{name: "b", live: true, delay: 42}, &healthRow{name: "c", live: true, delay: 70}
++	f, _ := NewFallback(GroupCommonOption{}, FallbackOption{}, a, nil)
++	f.providerProxies = []C.Proxy{a, b, c}
++	f.ForceSet("c")
++	if f.Now() != "c" {
++		t.Fatal("fixed live choice ignored")
++	}
++	c.live = false
++	if f.Now() != "b" || f.fixedChoice() != "" {
++		t.Fatal("earlier healthy fallback skipped")
++	}
++}
++
++func TestMobileURLTestCacheAndTolerance(t *testing.T) {
++	a, b := &healthRow{name: "a", live: true, delay: 50}, &healthRow{name: "b", live: true, delay: 60}
++	u, _ := NewURLTest(GroupCommonOption{}, URLTestOption{Tolerance: 20}, a, nil)
++	u.providerProxies = []C.Proxy{a, b}
++	if u.Now() != "a" {
++		t.Fatal("initial choice")
++	}
++	b.delay = 45
++	u.InvalidateMobileChoice()
++	if u.Now() != "a" {
++		t.Fatal("first member lost tolerance")
++	}
++	a.live = false
++	u.InvalidateMobileChoice()
++	if u.Now() != "b" {
++		t.Fatal("failed choice retained")
++	}
++	a.live = true
++	u.ForceSet("a")
++	u.InvalidateMobileChoice()
++	if u.Now() != "a" {
++		t.Fatal("live pin lost")
++	}
++	var wg sync.WaitGroup
++	for i := 0; i < 8; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for i := 0; i < 50; i++ {
++				u.ForceSet("b")
++				_ = u.Now()
++				_ = u.fixedChoice()
++				u.InvalidateMobileChoice()
++			}
++		}()
++	}
++	wg.Wait()
++}
++
++func TestMobileConcurrentFailuresLaunchOneCheck(t *testing.T) {
++	gb := NewGroupBase(GroupBaseOption{MaxFailedTimes: 2})
++	var calls atomic.Int32
++	started, release := make(chan struct{}), make(chan struct{})
++	defer close(release)
++	run := func() {
++		if calls.Add(1) == 1 {
++			close(started)
++		}
++		<-release
++	}
++	gb.onDialFailed(C.Vless, context.Canceled, run)
++	gb.onDialFailed(C.AnyTLS, syscall.ECONNRESET, run)
++	if gb.failedTimes != 1 || gb.failedTesting {
++		t.Fatal("cancellation counted")
++	}
++	gb.onDialSuccess()
++	if gb.failedTimes != 0 {
++		t.Fatal("success did not reset count")
++	}
++	gb.onDialFailed(C.Vless, syscall.ECONNREFUSED, run)
++	select {
++	case <-started:
++	case <-time.After(time.Second):
++		t.Fatal("no recheck")
++	}
++	var wg sync.WaitGroup
++	for i := 0; i < 48; i++ {
++		wg.Add(1)
++		go func() { defer wg.Done(); gb.onDialFailed(C.AnyTLS, syscall.ECONNREFUSED, run); gb.onDialSuccess() }()
++	}
++	wg.Wait()
++	if calls.Load() != 1 {
++		t.Fatal("simultaneous health checks", calls.Load())
++	}
++}

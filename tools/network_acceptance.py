@@ -545,6 +545,44 @@ def summarize_rows(rows):
                    full_payload_goodput_mbps=effective)
 
 
+def matrix_rows(rows):
+    """Inventory same-size TUN observations. Coverage is not a pass/fail verdict."""
+    networks = ("wifi", "4g", "5g")
+    protocols = ("hy2", "vless", "anytls")
+    by_version = {}
+    for group in summarize_rows(rows):
+        if group["mode"] != "tun":
+            continue
+        cells = by_version.setdefault(group["version_code"], {})
+        key = (group["network"], group["protocol"])
+        if key[0] not in networks or key[1] not in protocols:
+            continue
+        # Keep every setup separate. In particular, two partial cohorts or
+        # different body caps must never add up to five comparable attempts.
+        record = {field: group[field] for field in (
+            "cohort", "requested_bytes", "timeout_s", "interval_s", "coverage_status",
+            "comparison_eligible", "samples", "complete_runs", "incomplete_runs")}
+        record["metrics"] = None
+        if group["comparison_eligible"]:
+            record["metrics"] = {field: group[field] for field in (
+                "succeeded", "failed", "full_size_succeeded", "observed_success_pct",
+                "observed_full_size_success_pct", "attempt_latency_samples", "attempt_p95_ms",
+                "headers_median_ms", "headers_p95_ms", "throughput_samples",
+                "throughput_median_mbps", "full_payload_goodput_mbps")}
+        cells.setdefault(key, []).append(record)
+    if not by_version:
+        raise ValueError("No TUN probe samples found. Supply original Android probe JSONL files.")
+    for version, cells in sorted(by_version.items()):
+        for network in networks:
+            for protocol in protocols:
+                groups = cells.get((network, protocol), [])
+                largest = max((g["samples"] for g in groups if g["comparison_eligible"]), default=0)
+                coverage = ("missing" if not groups else "unverified" if not largest else
+                            "under_sampled" if largest < 5 else "recorded")
+                yield dict(kind="matrix_cell", version_code=version, mode="tun",
+                           network=network, protocol=protocol, coverage=coverage, groups=groups)
+
+
 def utc_marker(value):
     """Only UTC wall-clock markers from the test phone, never a free-form label."""
     if not isinstance(value, str) or not re.fullmatch(
@@ -739,14 +777,17 @@ def main():
     s.set_defaults(action=snapshot)
     m = commands.add_parser("summarize", help="Aggregate local JSONL probe results.")
     m.add_argument("input", nargs="+")
+    matrix = commands.add_parser("matrix", help="Show offline Wi-Fi, 4G and 5G TUN coverage by build and protocol.")
+    matrix.add_argument("input", nargs="+")
     def summarize(args):
         rows = read_jsonl(args.input)
         try:
-            for row in summarize_rows(rows):
+            for row in args.aggregate(rows):
                 output(row)
         except ValueError as error:
             raise SystemExit(str(error)) from None
-    m.set_defaults(action=summarize)
+    m.set_defaults(action=summarize, aggregate=summarize_rows)
+    matrix.set_defaults(action=summarize, aggregate=matrix_rows)
     r = commands.add_parser("recovery", help="Analyze one local switching run after a manual UTC link-restored marker.")
     r.add_argument("input")
     r.add_argument("--restored-at", required=True, help="UTC ISO-8601 marker from the test phone, Z or +00:00.")

@@ -48,6 +48,7 @@ class MihomoPatchTest(unittest.TestCase):
         self.assertIn(b"mobileDNS.invalidate()", instrumented[Path("dns/patch_android.go")])
         self.assertIn(b"staleSession", instrumented[Path("transport/anytls/session/client.go")])
         self.assertIn(b"VlessReality", instrumented[Path("adapter/outbound/vless.go")])
+        self.assertIn(b"InvalidateMobileChoice", instrumented[Path("adapter/outboundgroup/urltest.go")])
         self.assertNotEqual(original[Path("common/queue/queue.go")],
                             instrumented[Path("common/queue/queue.go")])
         apply(self.core, PATCHES)
