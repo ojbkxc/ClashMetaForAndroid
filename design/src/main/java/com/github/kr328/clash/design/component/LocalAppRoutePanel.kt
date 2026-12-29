@@ -111,7 +111,7 @@ internal class LocalAppRoutePanel(
         render()
     }
 
-    fun invalidate() {
+    fun invalidatePolicy() {
         epoch++
         editor?.dismiss()
         receipt = null

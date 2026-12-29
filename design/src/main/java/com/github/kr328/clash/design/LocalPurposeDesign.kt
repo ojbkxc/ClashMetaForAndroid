@@ -74,7 +74,7 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
 
     fun updateApps(snapshot: LocalAppRoutes?, catalog:List<LocalAppItem>? = null, failed:Boolean = false, highlight:String? = null) =
         appPanel.update(snapshot,catalog,failed,highlight)
-    fun invalidateApps() = appPanel.invalidate()
+    fun invalidateApps() = appPanel.invalidatePolicy()
 
     init {
         binding.self = this
