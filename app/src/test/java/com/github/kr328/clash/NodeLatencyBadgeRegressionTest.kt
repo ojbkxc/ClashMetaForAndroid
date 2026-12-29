@@ -22,15 +22,15 @@ class NodeLatencyBadgeRegressionTest {
 
         assertEquals(Badge(BadgeKind.DirectMs, 239), receipt(50, 50))
         assertEquals(Badge(BadgeKind.ProxyMs, 1311), receipt(0, 50))
-        assertEquals(Badge(BadgeKind.Unknown), receipt(0, 0))
-        assertEquals(Badge(BadgeKind.WebsiteFailed), receipt(0, 50, failed = true))
-        assertEquals(Badge(BadgeKind.DirectMsWithWebsiteFailure, 239), receipt(50, 50, failed = true))
+        assertEquals(Badge(BadgeKind.Hidden), receipt(0, 0))
+        assertEquals(Badge(BadgeKind.Hidden), receipt(0, 50, failed = true))
+        assertEquals(Badge(BadgeKind.DirectMs, 239), receipt(50, 50, failed = true))
     }
 
-    @Test fun noLanguageOrAppOverlayCanReintroduceWordsBeforeSuccessfulNumbers() {
+    @Test fun noLanguageOrAppOverlayCanReintroduceWordsOrMarkersAroundSuccessfulNumbers() {
         val repo = generateSequence(File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
             .first { it.resolve("settings.gradle.kts").isFile && it.resolve("design/src/main/res").isDirectory }
-        val expected = mapOf("route_card_direct_ms" to "1311ms", "route_card_proxy_ms" to "↗1311ms")
+        val expected = mapOf("route_card_direct_ms" to "1311ms", "route_card_proxy_ms" to "1311ms")
         val defaults = mutableSetOf<String>()
         val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
         // Check every values qualifier, not just Chinese, and include overlays outside the original XML file.

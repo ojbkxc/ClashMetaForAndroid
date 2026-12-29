@@ -2,7 +2,7 @@ package com.github.kr328.clash.design
 
 import com.github.kr328.clash.design.model.RouteLatencyLabel
 
-// Count exactly the same status as the row badge; groups do not count as nodes.
+// Count the same direct-test states used by the row model; groups do not count as nodes.
 data class NodeTestCoverage(val measured: Int, val pending: Int, val failed: Int, val unsupported: Int, val unavailable: Int, val unknown: Int) {
     val canProbe: Boolean get() = measured + pending + failed > 0
     val total: Int get() = measured + pending + failed + unsupported + unavailable + unknown

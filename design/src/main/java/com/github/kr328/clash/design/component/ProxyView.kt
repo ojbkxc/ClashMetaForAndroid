@@ -53,10 +53,8 @@ class ProxyView(
     private var cachedTitleMetricSize = -1f
     private var cachedTitleRowHeight = 0f
     private var cachedProtocolWidth = 0f
-    private var cachedCompactBadgeWidth = 0f
-    private var cachedPreferredBadgeWidth = 0f
+    private var cachedNumericBadgeWidth = 0f
     private var lastBadgeText = ""
-    private var lastBadgeCompact = ""
     private var lastBadgeWidth = -1f
     private var lastBadgeSize = -1f
     private var cachedBadgeLabel = ""
@@ -111,22 +109,15 @@ class ProxyView(
             cachedDelayAscent = fm.ascent
             cachedDelayHeight = fm.descent - fm.ascent
             textPaint.isFakeBoldText = true
-            // The narrow footer uses the known compact alternatives, not
-            // the widest optional explanatory text. When there is room,
-            // reserve a larger slot and prefer the full explanatory label.
-            cachedCompactBadgeWidth = listOf(
-                context.getString(R.string.route_card_direct_ms, 65534),
-                context.getString(R.string.route_card_proxy_ms, 65534),
-                context.getString(R.string.route_card_direct_and_website_failed_compact, 65534),
-                context.getString(R.string.route_card_website_failed),
-                context.getString(R.string.route_rtt_failed_short),
-                context.getString(R.string.route_card_untested),
-                context.getString(R.string.route_rtt_unsupported_short),
-                context.getString(R.string.route_rtt_unavailable_short),
-                context.getString(R.string.route_card_testing),
-            ).maxOf { textPaint.measureText(it) } + cfg.badgePaddingH * 2
-            cachedPreferredBadgeWidth = maxOf(cachedCompactBadgeWidth,
-                textPaint.measureText(context.getString(R.string.route_card_direct_and_website_failed, 65534)) + cfg.badgePaddingH * 2)
+            // Every row reserves the same numeric-only geometry. Five
+            // digits plus ms are the longest valid reading, never a status
+            // label. Use both real maximum and representative wider digits.
+            cachedNumericBadgeWidth = maxOf(
+                textPaint.measureText(context.getString(R.string.route_card_direct_ms, 65534)),
+                textPaint.measureText(context.getString(R.string.route_card_proxy_ms, 65534)),
+                textPaint.measureText(context.getString(R.string.route_card_direct_ms, 88888)),
+                textPaint.measureText(context.getString(R.string.route_card_proxy_ms, 88888)),
+            ) + cfg.badgePaddingH * 2
             textPaint.isFakeBoldText = false
             cachedDelayMetricSize = cfg.delayTextSize
         }
@@ -136,19 +127,13 @@ class ProxyView(
         textPaint.textSize = cfg.delayTextSize
         textPaint.isFakeBoldText = true
         val available = (width - RouteCardLayout.horizontalPadding(width, cfg.badgePaddingH) * 2).coerceAtLeast(0f)
-        val preferred = state.delayText
-        val compact = state.compactDelayText
-        if (preferred == lastBadgeText && compact == lastBadgeCompact &&
-            available == lastBadgeWidth && cfg.delayTextSize == lastBadgeSize) return cachedBadgeLabel
-        val label = when {
-            textPaint.measureText(preferred) <= available -> preferred
-            textPaint.measureText(compact) <= available -> compact
-            // Outside supported widths/font sizes, prefer a legible
-            // ellipsis rather than squeezing digits. Full value in TalkBack.
-            else -> TextUtils.ellipsize(compact, textPaint, available, TextUtils.TruncateAt.END).toString()
-        }
-        lastBadgeText = preferred
-        lastBadgeCompact = compact
+        val reading = state.delayText
+        if (reading == lastBadgeText && available == lastBadgeWidth && cfg.delayTextSize == lastBadgeSize)
+            return cachedBadgeLabel
+        // In an exceptionally narrow unsupported layout show no partial
+        // number or ellipsis. The complete reading is still in node details.
+        val label = reading.takeIf { textPaint.measureText(it) <= available }.orEmpty()
+        lastBadgeText = reading
         lastBadgeWidth = available
         lastBadgeSize = cfg.delayTextSize
         cachedBadgeLabel = label
@@ -193,7 +178,7 @@ class ProxyView(
     }
 
     private fun stackBadge(inner: Float, cfg: ProxyViewConfig) =
-        RouteCardLayout.stackCompactFooter(inner, cachedProtocolWidth, cachedCompactBadgeWidth, cfg.textMargin)
+        RouteCardLayout.stackCompactFooter(inner, cachedProtocolWidth, cachedNumericBadgeWidth, cfg.textMargin)
 
     private fun titleHeight(cfg: ProxyViewConfig) = cachedTitleRowHeight * cfg.titleRows
 
@@ -290,24 +275,11 @@ class ProxyView(
         val row = state ?: return
         row.update(false)
         val proxy = row.proxy
-        val direct = when (row.displayLatency.direct) {
-            RouteLatencyLabel.Hidden -> ""
-            RouteLatencyLabel.Numeric -> context.getString(
-                if (proxy.nodeDelayKind == "tcp") R.string.node_tcp_latency_ms else R.string.node_quic_latency_ms,
-                proxy.nodeDelay
-            )
-            RouteLatencyLabel.Failed -> context.getString(R.string.route_rtt_failed)
-            RouteLatencyLabel.Pending -> context.getString(R.string.route_rtt_pending)
-            RouteLatencyLabel.Unsupported -> context.getString(R.string.route_rtt_unsupported)
-            RouteLatencyLabel.Unavailable -> context.getString(R.string.route_rtt_unavailable)
-            RouteLatencyLabel.Unknown -> context.getString(R.string.node_latency_unknown)
-        }
-        val fallback = row.displayLatency.proxyMs?.let { context.getString(R.string.route_proxy_latency_description, it) }
-            ?: if (row.displayLatency.proxyFailed) context.getString(R.string.route_proxy_failed_description) else ""
+        val details = describeRouteLatency(context, proxy, row.displayLatency)
         val rawName = proxy.name.takeIf { it != row.title }.orEmpty()
         val selection = if (row.selectionPending) context.getString(R.string.route_card_switching) else ""
         val testing = if (row.testing) context.getString(R.string.route_card_testing) else ""
-        val description = listOf(row.title, rawName, row.subtitleDescription, direct, fallback,
+        val description = listOf(row.title, rawName, row.subtitleDescription, details.direct, details.website,
             selection, testing).filter { it.isNotBlank() }.joinToString(", ")
         if (contentDescription != description) contentDescription = description
         isSelected = row.isSelected
@@ -344,17 +316,16 @@ class ProxyView(
         val titleTop = blockTop
         val footerTop = blockTop + titleHeight + gap
 
-        // The whole grid switches to a stacked footer at narrow widths or
-        // large font sizes, not just cards with long measurements.
-        var reservedRight = 0f
+        // The whole grid switches to a stacked footer for narrow widths
+        // and large fonts. Keep the remote-node protocol width stable even
+        // when a measurement is still missing.
+        val slot = if (stack) innerWidth else cachedNumericBadgeWidth
+        val badgeW = RouteCardLayout.compactBadgeSlot(innerWidth, slot,
+            cachedProtocolWidth, cfg.textMargin, stack)
+        val reservedRight = if (!stack && state.latency != RouteLatencyLabel.Hidden) badgeW + cfg.textMargin else 0f
         if (state.delayText.isNotEmpty()) {
             textPaint.textSize = cfg.delayTextSize
             textPaint.isFakeBoldText = true
-            // Reserve the same slot for every remote node at this width.
-            // Website fallback and failure text cannot reflow the protocol.
-            val slot = if (stack) innerWidth else cachedPreferredBadgeWidth
-            val badgeW = RouteCardLayout.compactBadgeSlot(innerWidth, slot,
-                cachedProtocolWidth, cfg.textMargin, stack)
             val badgeH = cachedDelayHeight + cfg.badgePaddingV * 2
             val badgeLeft = innerRight - badgeW
             val badgeRight = badgeLeft + badgeW
@@ -379,7 +350,6 @@ class ProxyView(
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.isFakeBoldText = false
 
-            if (!stack) reservedRight = badgeW + cfg.textMargin
         }
 
         // The title is independent of the measurement; only larger-font cards

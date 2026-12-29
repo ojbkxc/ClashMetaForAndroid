@@ -14,23 +14,18 @@ object RouteCardPresentation {
         }
     }
 
-    enum class BadgeKind {
-        Hidden, Unknown, Pending, Unsupported, Unavailable, DirectMs, ProxyMs, DirectFailed, WebsiteFailed, DirectMsWithWebsiteFailure
-    }
+    // Preserve measurement provenance for callers/details; the Canvas uses
+    // the same numeric format for both, and never paints a missing status.
+    enum class BadgeKind { Hidden, DirectMs, ProxyMs }
 
     data class Badge(val kind: BadgeKind, val ms: Int? = null)
 
-    fun badge(latency: RouteDisplayLatency): Badge = when {
-        latency.direct == RouteLatencyLabel.Hidden -> Badge(BadgeKind.Hidden)
-        latency.proxyFailed && latency.directMs != null ->
-            Badge(BadgeKind.DirectMsWithWebsiteFailure, latency.directMs)
-        latency.proxyFailed -> Badge(BadgeKind.WebsiteFailed)
-        latency.directMs != null -> Badge(BadgeKind.DirectMs, latency.directMs)
-        latency.proxyMs != null -> Badge(BadgeKind.ProxyMs, latency.proxyMs)
-        latency.direct == RouteLatencyLabel.Failed -> Badge(BadgeKind.DirectFailed)
-        latency.direct == RouteLatencyLabel.Pending -> Badge(BadgeKind.Pending)
-        latency.direct == RouteLatencyLabel.Unsupported -> Badge(BadgeKind.Unsupported)
-        latency.direct == RouteLatencyLabel.Unavailable -> Badge(BadgeKind.Unavailable)
-        else -> Badge(BadgeKind.Unknown)
+    fun badge(latency: RouteDisplayLatency): Badge {
+        if (latency.direct == RouteLatencyLabel.Hidden) return Badge(BadgeKind.Hidden)
+        val direct = latency.directMs?.takeIf { latency.direct == RouteLatencyLabel.Numeric && it in 1 until 0xffff }
+        if (direct != null) return Badge(BadgeKind.DirectMs, direct)
+        val proxy = latency.proxyMs?.takeIf { !latency.proxyFailed && it in 1 until 0xffff }
+        if (proxy != null) return Badge(BadgeKind.ProxyMs, proxy)
+        return Badge(BadgeKind.Hidden)
     }
 }

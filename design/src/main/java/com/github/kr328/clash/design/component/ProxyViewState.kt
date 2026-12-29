@@ -26,9 +26,6 @@ class ProxyViewState(
     var subtitle: String = ""
     var subtitleDescription: String = ""
     var delayText: String = ""
-    var compactDelayText: String = ""
-    private var measuredDelayText: String = ""
-    private var measuredCompactText: String = ""
     var delayTextColor: Int = 0
     var delayBadgeBg: Int = 0
     var background: Int = config.unselectedBackground
@@ -118,44 +115,24 @@ class ProxyViewState(
             selected = proxy.name == parent.now
         }
 
-        // The fallback is visibly marked as proxy latency; never render it as endpoint RTT.
-        val hasDelay = displayLatency.directMs != null || displayLatency.proxyMs != null
+        // The compact card displays only an actual fresh measurement.
+        // Source, failure and pending state remain in the measurement model,
+        // node action details, and accessibility; testing does not replace a
+        // still-valid numeric reading with text.
         if (!delayInitialized) {
             delayInitialized = true
             val badge = RouteCardPresentation.badge(displayLatency)
-            measuredDelayText = when (badge.kind) {
+            delayText = when (badge.kind) {
                 BadgeKind.Hidden -> ""
-                BadgeKind.Unknown -> "—"
-                BadgeKind.Pending -> config.context.getString(R.string.route_card_untested)
-                BadgeKind.Unsupported -> config.context.getString(R.string.route_rtt_unsupported_short)
-                BadgeKind.Unavailable -> config.context.getString(R.string.route_rtt_unavailable_short)
                 BadgeKind.DirectMs -> config.context.getString(R.string.route_card_direct_ms, checkNotNull(badge.ms))
                 BadgeKind.ProxyMs -> config.context.getString(R.string.route_card_proxy_ms, checkNotNull(badge.ms))
-                BadgeKind.DirectFailed -> config.context.getString(R.string.route_rtt_failed_short)
-                BadgeKind.WebsiteFailed -> config.context.getString(R.string.route_card_website_failed)
-                BadgeKind.DirectMsWithWebsiteFailure -> config.context.getString(
-                    R.string.route_card_direct_and_website_failed, checkNotNull(badge.ms))
-            }
-            measuredCompactText = when (badge.kind) {
-                BadgeKind.DirectMsWithWebsiteFailure -> config.context.getString(
-                    R.string.route_card_direct_and_website_failed_compact, checkNotNull(badge.ms))
-                else -> measuredDelayText
             }
         }
-        // Only an identified single-node test request owns this transient
-        // receipt. The core's ordinary Pending status means "not tested",
-        // not that the node is currently running a test.
-        delayText = if (testing) config.context.getString(R.string.route_card_testing) else measuredDelayText
-        compactDelayText = if (testing) delayText else measuredCompactText
 
         controls = if (selected) config.selectedControl else config.unselectedControl
         subtitleColor = config.unselectedSubtitleControl
-        delayTextColor = when {
-            testing -> config.unselectedSubtitleControl
-            displayLatency.proxyFailed || (!hasDelay && displayLatency.direct == RouteLatencyLabel.Failed) -> config.delayFailureColor
-            selected && hasDelay -> config.delaySelectedTextColor
-            else -> config.unselectedSubtitleControl
-        }
+        delayTextColor = if (selected && delayText.isNotEmpty()) config.delaySelectedTextColor
+            else config.unselectedSubtitleControl
         delayBadgeBg = 0
 
         val target = if (selected) config.selectedBackground else config.unselectedBackground

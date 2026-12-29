@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="route_card_direct_and_website_failed">%1$dms · сбой веб</string>
-    <string name="route_card_website_failed">Сбой веб</string>
-    <string name="route_card_untested">Не измер.</string>
     <string name="route_card_testing">Проверка…</string>
     <string name="route_card_switching">Выбор…</string>
     <string name="route_card_group_choice_description">%1$s, выбран: %2$s</string>
     <string name="route_rtt_failed_short">Сбой RTT</string>
     <string name="route_rtt_unsupported_short">Н/Д</string>
     <string name="route_rtt_unavailable_short">Недоступно</string>
-    <string name="route_latency_help_body">Обычные ms означают время до узла и обратно. ↗ms — проверка сайта через прокси. Сбой веб или ! рядом с RTT означает, что проверка сайта также не удалась. Не измерено, Н/Д, недоступно и — (нет свежего значения) — разные состояния. Значок молнии запускает прямую проверку и при необходимости проверку через прокси; общие провайдеры могут включать другие группы. Сбой проверки не означает, что узел отключён.</string>
+    <string name="route_latency_help_body">На карточке отображается только свежее действительное значение в мс. Приоритет имеет задержка до узла и обратно; если её нет, в том же формате отображается время проверки сайта через прокси. При отсутствии свежего значения поле пустое. Долгое нажатие на узел показывает тип измерения, ошибку проверки сайта и статус прямого измерения. Значок молнии запускает прямую проверку и при необходимости проверку через прокси; общие провайдеры могут включать другие группы. Сбой проверки не означает, что узел отключён.</string>
 </resources>

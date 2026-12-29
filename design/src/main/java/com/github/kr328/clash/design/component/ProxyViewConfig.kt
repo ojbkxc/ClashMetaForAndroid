@@ -61,7 +61,7 @@ class ProxyViewConfig(val context: Context, var proxyLine: Int) {
     val badgePaddingV = 1f * density
     val badgeRadius = (999f * density)
 
-    // No arbitrary speed tiers imply a node is online. Only an actual failed probe gets an error color.
+    // The compact numeric reading uses neutral text; diagnostic failures
+    // remain available separately rather than coloring a valid number red.
     val delaySelectedTextColor = selectedControl
-    val delayFailureColor = context.resolveThemedColor(R.attr.colorStatusError)
 }

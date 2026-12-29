@@ -31,6 +31,7 @@ import com.github.kr328.clash.design.component.RouteRegionSheet
 import com.github.kr328.clash.design.component.showRoutePurposePicker
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.component.NodeActionsDialog
+import com.github.kr328.clash.design.component.describeRouteLatency
 import com.github.kr328.clash.design.component.NodeShareResultDialog
 import com.github.kr328.clash.design.databinding.DesignProxyBinding
 import com.github.kr328.clash.design.model.RouteLatencyLabel
@@ -969,6 +970,7 @@ class ProxyDesign(
         dismissNodeShare()
         val session = nodeShare.begin(target)
         nodeActions = NodeActionsDialog(context, proxy.title.ifBlank { proxy.name }, target.testId.isNotEmpty(),
+            latencyDetails = describeRouteLatency(context, proxy).text(),
             speedTest = {
                 if (isNodeActionCurrent(session)) {
                     dismissNodeShare()

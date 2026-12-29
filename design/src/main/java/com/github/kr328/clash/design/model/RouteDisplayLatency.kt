@@ -2,7 +2,7 @@ package com.github.kr328.clash.design.model
 
 /**
  * Presentation of two distinct measurements. Endpoint RTT wins when available.
- * Website-through-proxy latency is useful only as an explicitly marked fallback.
+ * Website-through-proxy latency retains separate provenance for diagnostics.
  */
 data class RouteDisplayLatency(val direct: RouteLatencyLabel, val directMs: Int?, val proxyMs: Int?, val proxyFailed: Boolean = false) {
     // A pending node can simply be waiting for the next bounded direct batch.

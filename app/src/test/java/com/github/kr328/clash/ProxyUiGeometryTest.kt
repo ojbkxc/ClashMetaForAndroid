@@ -31,10 +31,9 @@ class ProxyUiGeometryTest {
                         val style = RouteCardLayout.style(columns)
                         val floor = pagePixels / columns
                         val rows = RouteCardLayout.titleRows(font, supportsMultiline = true)
-                        val compact = listOf("65534ms", "↗65534ms", "65534ms !",
-                            "网站失败", "直测失败", "暂不可测", "测速中…")
+                        val compact = listOf("65534ms", "88888ms")
                             .maxOf { measure(it, style.latencySp * font * density) } + 4f * density
-                        val preferred = maxOf(compact, measure("65534ms · 网站失败", style.latencySp * font * density) + 4f * density)
+                        val preferred = compact
                         val protocol = measure("AnyTLS", style.protocolSp * font * density)
                         val decisions = (floor - 1..floor + 2).map { measured ->
                             val uniform = RouteCardLayout.uniformCardWidth(measured, pagePixels, columns)

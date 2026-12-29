@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="route_card_direct_and_website_failed">%1$dms · lỗi web</string>
-    <string name="route_card_website_failed">Lỗi web</string>
-    <string name="route_card_untested">Chưa đo</string>
     <string name="route_card_testing">Đang đo…</string>
     <string name="route_card_switching">Đang đổi</string>
     <string name="route_card_group_choice_description">%1$s, đang chọn: %2$s</string>
     <string name="route_rtt_failed_short">Lỗi RTT</string>
     <string name="route_rtt_unsupported_short">Không hỗ trợ</string>
     <string name="route_rtt_unavailable_short">Tạm không đo</string>
-    <string name="route_latency_help_body">ms thường là độ trễ khứ hồi từ thiết bị đến nút. ↗ms là thời gian kiểm tra trang web qua proxy. Lỗi web hoặc ! cạnh giá trị trực tiếp nghĩa là kiểm tra web cũng thất bại. Chưa đo, không hỗ trợ, tạm không khả dụng và — (không có kết quả mới) là các trạng thái khác nhau. Biểu tượng tia sét đo trực tiếp trước, rồi kiểm tra qua proxy khi cần; các nhà cung cấp dùng chung có thể gồm nhóm khác. Đo thất bại không có nghĩa là nút ngoại tuyến.</string>
+    <string name="route_latency_help_body">Thẻ chỉ hiển thị giá trị đo mới và hợp lệ (ms). Ưu tiên độ trễ khứ hồi từ thiết bị đến nút; nếu không có, dùng giá trị kiểm tra trang web qua proxy với cùng định dạng. Khi không có giá trị hợp lệ, để trống. Nhấn giữ nút để xem loại phép đo, lỗi kiểm tra trang web và trạng thái đo trực tiếp. Biểu tượng tia sét đo trực tiếp trước, rồi kiểm tra qua proxy khi cần; các nhà cung cấp dùng chung có thể gồm nhóm khác. Đo thất bại không có nghĩa là nút ngoại tuyến.</string>
 </resources>

@@ -15,6 +15,7 @@ internal class NodeActionsDialog(
     private val context: Context,
     name: String,
     directTest: Boolean,
+    latencyDetails: String,
     private val speedTest: () -> Unit,
     private val share: () -> Unit,
     private val onDismiss: () -> Unit,
@@ -50,6 +51,11 @@ internal class NodeActionsDialog(
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPaddingRelative(dp(4), dp(8), dp(4), dp(8))
+        })
+        if (latencyDetails.isNotBlank()) addView(TextView(context).apply {
+            text = latencyDetails
+            textSize = 14f
+            setPaddingRelative(dp(4), 0, dp(4), dp(8))
         })
         addView(speed)
         addView(shareButton)
