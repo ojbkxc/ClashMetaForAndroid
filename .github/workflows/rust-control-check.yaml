@@ -1,0 +1,27 @@
+name: Rust control contract
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'platform/rust-control/**'
+      - '.github/workflows/rust-control-check.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust and check pure domain contract
+        working-directory: platform/rust-control
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 clippy --locked --all-targets -- -D warnings
+          cargo +1.100.1 test --locked
+          cargo +1.100.1 build --locked --release
