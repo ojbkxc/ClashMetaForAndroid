@@ -3,14 +3,14 @@
 # No generic deletion path. The workflow verifies the signed APK before backup.
 set -Eeuo pipefail
 [[ "${GITHUB_REPOSITORY:-}" == ojbkxc/ClashMetaForAndroid ]]
-[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200039 ]]
+[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200040 ]]
 repo="repos/$GITHUB_REPOSITORY"
 target=$(git rev-parse HEAD)
 [[ "$target" == "$GITHUB_SHA" ]]
-old=3f2fa4e0198788cf32c555848891e569dc715fea
-old_id=500927776
-old_hash=fc2fc8db5836425df18a13b32ad98ededefad6c28361a032981bf2d1fd799129
-old_sidecar=78fb3646d5f732f21acf7ecb58ee988c8734d14b56ce2149dcf14d1a972f2616
+old=cbbfeeb9942e9117be59ad4dded3b0a1b8efe5bb
+old_id=501054029
+old_hash=04e3f5fbe4c447b4dba4dd5e11b7922c87eac4be79cd709fe4b77bfc71d43833
+old_sidecar=ae9c5eeeb423d018d386d70a1ef939c5f1b284a2f59890db77793c2c64f6c1c9
 apk="cmfa-$TAG-alpha-arm64-v8a.apk"
 backup="release-backup/$TAG"
 assert_main() { [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]; }
@@ -29,7 +29,7 @@ old_metadata() {
       --arg hash "sha256:$old_hash" --arg sidecar "sha256:$old_sidecar" \
       '.id == $id and .tag_name == $tag and .target_commitish == $old and
        (.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-       (.body | contains("<!-- android-version-code: 200038 -->")) and
+       (.body | contains("<!-- android-version-code: 200039 -->")) and
        any(.assets[]; .name == $apk and .digest == $hash and .state == "uploaded") and
        any(.assets[]; .name == ($apk + ".sha256") and .digest == $sidecar and .state == "uploaded")' "$out"
 }
@@ -74,15 +74,15 @@ assert_backup_unchanged
 [[ -f "dist/$apk" && -f "dist/$apk.sha256" ]]
 (cd dist && sha256sum -c "$apk.sha256")
 cat > notes.md <<'NOTES'
-<!-- android-version-code: 200039 -->
+<!-- android-version-code: 200040 -->
 
 ## 蓝星网络 v2.0.3
-Android ARM64 · com.lxseek.alpha · 200039
+Android ARM64 · com.lxseek.alpha · 200040
 
-- 首页代理卡片显示当前套餐或订阅名称，连接流量数字排版更紧凑。
-- 统一地区筛选、节点卡片、代理选项、订阅管理及服务分流的界面与文案。
-- 保留之前的节点健康检查、匿名诊断与移动网络稳定性改进。
-- 保留原有分流策略、订阅、更新与日志功能。
+- 首页仅展示已确认的套餐名称，节点与延迟独立排版，规则/全局切换提示、流量数字与同步反馈更清晰。
+- 地区筛选支持溢出展开、实际节点数量、组合搜索与清空；两列/三列节点卡片适配、保留末尾线路编号、区分测试状态。
+- 优化订阅管理、添加/编辑订阅、设置、分流、日志和浅色/深色适配；订阅链接弹窗保护敏感数据。
+- 包含此前合入的移动连接稳定性与诊断改进；保留现有分流、订阅和更新功能。
 - 签名与前版一致，支持覆盖安装。
 NOTES
 
@@ -153,7 +153,7 @@ new_metadata() {
     gh api "$repo/releases/$id" > "$out"
     jq -e --argjson id "$id" --arg tag "$tag" --arg target "$target" --arg apk "$apk" --argjson draft "$is_draft" \
        '.id == $id and .draft == $draft and (.prerelease == false) and .tag_name == $tag and
-        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200039 -->")) and
+        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200040 -->")) and
         (.assets | length == 2) and
         any(.assets[]; .name == $apk and .state == "uploaded") and
         any(.assets[]; .name == ($apk + ".sha256") and .state == "uploaded")' "$out"
