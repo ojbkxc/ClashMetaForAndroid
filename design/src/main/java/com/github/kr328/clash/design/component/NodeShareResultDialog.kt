@@ -53,8 +53,8 @@ internal class NodeShareResultDialog(
         contentDescription = context.getString(R.string.node_share_qr_description)
         visibility = View.GONE
     }
-    private val qrButton = actionButton(R.string.node_share_qr) { revealQr() }
-    private val body = LinearLayout(context).apply {
+    private val qrButton: Button = actionButton(R.string.node_share_qr) { revealQr() }
+    private val body: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         setPaddingRelative(dp(20), dp(8), dp(20), dp(12))
@@ -77,10 +77,10 @@ internal class NodeShareResultDialog(
         addView(actionButton(android.R.string.ok) { dismiss() })
     }
     private val activity = context as? AppCompatActivity
-    private val observer = object : DefaultLifecycleObserver {
+    private val observer: DefaultLifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStop(owner: LifecycleOwner) { dismiss() }
     }
-    private val dialog = AppBottomSheetDialog(context).apply {
+    private val dialog: AppBottomSheetDialog = AppBottomSheetDialog(context).apply {
             val scroll = NestedScrollView(context).apply { addView(body) }
             body.limitReadableWidth()
             setContentView(scroll)
@@ -120,7 +120,7 @@ internal class NodeShareResultDialog(
         }
     }
 
-    fun dismiss() = dialog.dismiss()
+    fun dismiss(): Unit { dialog.dismiss() }
 
     private fun copyLink() {
         val value = uri ?: return
