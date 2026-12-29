@@ -2,7 +2,6 @@ package com.github.kr328.clash.design.view
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -33,7 +32,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private var group = Group.Apps
     private var expanded = false
     private var snapshot: ActiveTrafficRanking? = null
-    private var placeholder = R.string.home_rank_disconnected
 
     private val tabs: List<TextView>
     private val hint = text(12f, muted)
@@ -43,6 +41,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private var previousTabState: Pair<Group, Boolean>? = null
 
     init {
+        visibility = GONE
         orientation = VERTICAL
         setBackgroundResource(R.drawable.bg_home_dashboard_card)
         setPadding(dp(12), dp(12), dp(12), dp(6))
@@ -86,22 +85,31 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         render()
     }
 
-    fun visibleOnScreen() = isShown && hasWindowFocus() && getGlobalVisibleRect(Rect())
-
-    fun clear(message: Int) {
-        if (snapshot == null && placeholder == message) return
+    fun clear() {
+        if (snapshot == null && visibility == GONE) return
+        visibility = GONE
         snapshot = null
         expanded = false
-        placeholder = message
         render()
     }
 
     fun show(snapshot: ActiveTrafficRanking?) {
-        if (snapshot == null) return clear(R.string.home_rank_unavailable)
-        if (this.snapshot == snapshot) return
-        this.snapshot = snapshot
+        val observed = HomeTrafficRankingDisplay.visibleSnapshot(snapshot) ?: return clear()
+        if (this.snapshot == observed) return
+        if (this.snapshot == null && ranked(observed, group).isEmpty()) {
+            // A newly shown card should start on a category with actual data.
+            group = Group.values().first { ranked(observed, it).isNotEmpty() }
+        }
+        this.snapshot = observed
         render()
     }
+
+    private fun ranked(data: ActiveTrafficRanking, group: Group) =
+        HomeTrafficRankingDisplay.positiveRows(when (group) {
+            Group.Apps -> data.applications
+            Group.Websites -> data.websites
+            Group.Nodes -> data.nodes
+        })
 
     private fun render() {
         val hasSnapshot = snapshot != null
@@ -122,17 +130,12 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         }
         previousTabState = tabState
         val data = snapshot
-        val ranked = data?.let { when (group) {
-            Group.Apps -> it.applications
-            Group.Websites -> it.websites
-            Group.Nodes -> it.nodes
-        } }.orEmpty().take(20)
-        val valid = ranked.filter { it.upload >= 0L && it.download >= 0L }
+        val valid = data?.let { ranked(it, group) }.orEmpty()
         val shown = valid.take(HomeTrafficRankingDisplay.visibleCount(valid.size, expanded))
         val status = when {
-            data == null -> placeholder
-            !data.complete || ranked.size != valid.size -> R.string.home_rank_partial
-            ranked.isEmpty() -> R.string.home_rank_empty
+            data == null -> null
+            !data.complete -> R.string.home_rank_partial
+            valid.isEmpty() -> R.string.home_rank_empty
             else -> null
         }
         hint.visibility = if (status == null) GONE else VISIBLE
@@ -164,6 +167,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         }
         more.visibility = if (valid.size > 3) VISIBLE else GONE
         more.setText(if (expanded) R.string.home_rank_less else R.string.home_rank_more)
+        visibility = if (data == null) GONE else VISIBLE
     }
 
     private data class Row(val container: LinearLayout, val name: TextView, val bytes: TextView,

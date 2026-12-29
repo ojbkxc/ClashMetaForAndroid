@@ -163,15 +163,16 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     override val root: View
         get() = binding.root
 
-    fun trafficRankingVisible(): Boolean = binding.homeTrafficRanking.visibleOnScreen()
+    // Poll from the focused home viewport, not the ranking card: a GONE card
+    // must be able to receive its first positive sample without a placeholder.
+    fun trafficRankingVisible(): Boolean = loaded && running && hasActiveProfile &&
+        targetRunning == null && !toggleRequested && root.isShown && root.hasWindowFocus() &&
+        root.getGlobalVisibleRect(android.graphics.Rect())
 
     fun showTrafficRanking(snapshot: com.github.kr328.clash.core.model.ActiveTrafficRanking?) =
         binding.homeTrafficRanking.show(snapshot)
 
-    fun clearTrafficRanking(connected: Boolean, transitioning: Boolean = false) {
-        binding.homeTrafficRanking.clear(if (connected || transitioning) R.string.home_rank_loading
-            else R.string.home_rank_disconnected)
-    }
+    fun clearTrafficRanking() = binding.homeTrafficRanking.clear()
 
     suspend fun setAccountInfo(loggedIn: Boolean, email: String?, balanceFen: Int?) {
         withContext(Dispatchers.Main) {
@@ -220,7 +221,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 routeReadable = false
                 resetHomeNode()
                 modePending = false
-                clearTrafficRanking(running, transitioning = targetRunning != null)
+                clearTrafficRanking()
                 binding.hasTrafficReading = false
                 lastTraffic = null
                 binding.trafficUpload.setTextIfChanged("")
@@ -247,7 +248,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             toggleRequested = false
             if (targetRunning != null) connectionIssue = false
             this@MainDesign.targetRunning = targetRunning
-            clearTrafficRanking(running, transitioning = targetRunning != null)
+            clearTrafficRanking()
             renderHero()
         }
     }

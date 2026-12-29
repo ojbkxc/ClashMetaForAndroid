@@ -127,12 +127,12 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var trafficRankingJob: Job? = null
     private val trafficRankingPoll = TrafficRankingPollGate()
 
-    private fun stopTrafficRanking(transitioning: Boolean = false) {
+    private fun stopTrafficRanking() {
         trafficRankingPoll.invalidate()
         trafficRankingJob?.cancel()
         // Keep the Job reference until it completes; Binder cancellation cannot
         // interrupt a synchronous server transaction that is already in progress.
-        design?.clearTrafficRanking(clashRunning, transitioning)
+        design?.clearTrafficRanking()
     }
 
     private fun MainDesign.trafficRankingVisibleNow(): Boolean =
@@ -158,8 +158,10 @@ class MainActivity : BaseActivity<MainDesign>() {
             }
             if (readbackEpoch == homeReadback.epoch &&
                 trafficRankingPoll.accepts(ticket, trafficRankingVisibleNow(),
-                    homeReadback.activeProfileId, snapshot?.profileId)) {
-                showTrafficRanking(snapshot)
+                    homeReadback.activeProfileId, null)) {
+                // A current but mismatched response is unavailable, not a reason
+                // to keep the previous ranking visible. Old tickets still lose.
+                showTrafficRanking(snapshot?.takeIf { it.profileId == ticket.profile })
             }
         }
     }
@@ -237,7 +239,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                                 return@onReceive
                             }
                             if (pendingMode != null) return@onReceive
-                            stopTrafficRanking(transitioning = true)
+                            stopTrafficRanking()
                             ExitIpHomeMemory.clear()
                             design.clearHomeExitIp()
                             pendingMode = desired
@@ -409,7 +411,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             setConnectionTarget(null)
             return false
         }
-        stopTrafficRanking(transitioning = true)
+        stopTrafficRanking()
         ExitIpHomeMemory.clear()
         clearHomeExitIp()
         setConnectionTarget(targetRunning)

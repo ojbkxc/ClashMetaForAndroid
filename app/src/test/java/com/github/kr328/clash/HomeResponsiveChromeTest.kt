@@ -47,6 +47,24 @@ class HomeResponsiveChromeTest {
         assertEquals("no", attr("profile_flow_progress_bar", "importantForAccessibility"))
     }
 
+    @Test fun trafficRankingIsGoneWithoutReservedSpaceAndCanSampleWhileHidden() {
+        val ranking = view("home_traffic_ranking")
+        assertEquals(view("home_readable_body"), ranking.parentNode)
+        assertEquals("wrap_content", attr("home_traffic_ranking", "layout_height"))
+        assertEquals("gone", attr("home_traffic_ranking", "visibility"))
+        // It is a direct LinearLayout child: GONE removes its height and margin
+        // in the shared light/dark layout. No wrapper or placeholder is reserved.
+        val design = repo.resolve("design/src/main/java/com/github/kr328/clash/design/MainDesign.kt").readText()
+        val poll = design.substringAfter("fun trafficRankingVisible(): Boolean =")
+            .substringBefore("fun showTrafficRanking")
+        assertTrue(poll.contains("root.hasWindowFocus()"))
+        assertTrue(poll.contains("root.getGlobalVisibleRect"))
+        assertFalse(poll.contains("homeTrafficRanking"))
+        val card = repo.resolve("design/src/main/java/com/github/kr328/clash/design/view/HomeTrafficRankingCard.kt").readText()
+        assertTrue(card.contains("visibleSnapshot(snapshot) ?: return clear()"))
+        assertTrue(card.contains("visibility = if (data == null) GONE else VISIBLE"))
+    }
+
     @Test fun paddedTouchTargetsAndTabularValues() {
         assertEquals("116dp", attr("status_icon", "layout_width"))
         assertEquals("48dp", attr("status_title", "minHeight"))

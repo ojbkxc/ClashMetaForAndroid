@@ -1,11 +1,26 @@
 package com.github.kr328.clash.design.model
 
+import com.github.kr328.clash.core.model.ActiveTrafficRankRow
+import com.github.kr328.clash.core.model.ActiveTrafficRanking
 import kotlin.math.roundToInt
 
 /** Pure presentation helpers. Counts are never invented or accumulated across samples. */
 object HomeTrafficRankingDisplay {
     const val collapsedRows = 3
     const val maxRows = 20
+
+    // Counter values are observations, not estimates. Check each direction
+    // independently (their sum could overflow Long).
+    private fun isPositive(row: ActiveTrafficRankRow): Boolean =
+        row.upload >= 0L && row.download >= 0L && (row.upload > 0L || row.download > 0L)
+
+    fun positiveRows(rows: List<ActiveTrafficRankRow>): List<ActiveTrafficRankRow> =
+        rows.filter(::isPositive).take(maxRows)
+
+    fun visibleSnapshot(snapshot: ActiveTrafficRanking?): ActiveTrafficRanking? =
+        snapshot?.takeIf {
+            it.applications.any(::isPositive) || it.websites.any(::isPositive) || it.nodes.any(::isPositive)
+        }
 
     fun visibleCount(available: Int, expanded: Boolean): Int =
         available.coerceIn(0, if (expanded) maxRows else collapsedRows)
