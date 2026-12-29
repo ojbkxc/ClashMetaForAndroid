@@ -25,7 +25,7 @@
 
 - **已合入 main：** 基线 [d53c8dc](https://github.com/ojbkxc/ClashMetaForAndroid/commit/d53c8dce795039f745b96f80fbc16d415548bd19) 已完善双内核共享订阅管理、V2Board 绑定、工具/连接详情与真实活跃流量排行，并隐藏无真实正流量时的首页排行。Go 本地网站/应用分流及部分控制能力已进入代码和编译验收；Rust 本地分流目前仍有生产启用门槛，不因候选代码存在而宣称全部可用。相关功能以实际版本能力为准。
 - **已验证与进行中：** 上述基线的 Go CI 核对成功；[双 APK 验证工作流 52561154381](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52561154381) 已成功完成。该同一提交的未签名 ARM64 测试 APK 实测 Go 24.75 MiB、Rust 41.98 MiB；Rust 预览仍含 Go 导入辅助库，不能宣称比 Go 更小或纯 Rust。真实装机、整体协议/分流、网络切换、电量等设备验证另行记录。
-- **最新开发：** 数字延迟卡片 [b0b01be](https://github.com/ojbkxc/ClashMetaForAndroid/commit/b0b01be534ba14d307db0edabe50a8462cdc6b3f) 已合入 main 并通过 Go CI；无有效测量时留空，详情保留真实诊断。共享国家/地区分类、严格同地区成员与健康证据、分流选择展示模型和 Rust 私有路由合同已完成候选代码及 47 项联合主机测试；原浏览筛选语义保留，真实内核路由仍未接线，生产用户不可使用未验证的地区自动故障转移。Linux 离线验证 host、Android Magisk 生命周期/控制/桥接纯模型已完成独立实现与合成验证，尚未连接实际 Root 宿主，也未验证真机。Android standalone CLI 实验明确限定于本机应用代理而非 TUN/透明代理/系统服务；未经实际交叉编译和设备验证不得列为可安装产物。
+- **最新开发：** 数字延迟卡片 [b0b01be](https://github.com/ojbkxc/ClashMetaForAndroid/commit/b0b01be534ba14d307db0edabe50a8462cdc6b3f) 已合入 main 并通过 Go CI；无有效测量时留空，详情保留真实诊断。共享国家/地区分类、严格同地区成员与健康证据、分流选择展示模型和 Rust 私有路由合同已完成候选代码及 47 项联合主机测试；原浏览筛选语义保留，真实内核路由仍未接线，生产用户不可使用未验证的地区自动故障转移。Linux 离线验证 host、Android Magisk 生命周期/控制/桥接纯模型已完成独立实现与合成验证，尚未连接实际 Root 宿主，也未验证真机。Android standalone CLI 本机应用代理实验已通过 ARM64/API24 构建与 ELF 校验，不包含 TUN/透明代理/系统服务，不是可安装 Magisk 模块；未进行设备验证。数字地球首页按钮已合入 Android 共用设计，依订阅标签和真实选中节点展示，未通过真机验收。Rust APK A/B 两产物已构建但发现 Go checksum 输入差异，隔离后需重新严格对照，默认构建未改变。
 - **发布边界：** 保留现有版本号、tag、包名、签名及升级逻辑；本轮文档/候选验证不触发正式发布。后续只有实际 ARM64 构建、完整性/身份验收和相应设备测试完成，才评审新增发布资产。Android Magisk ZIP 不由 APK 更新器安装。
 
 ### 整体架构与实现方案
@@ -63,6 +63,9 @@
 - [Rust 离线配置验证 host](platform/rust-host/README.md)
 - [Rust 离线进程监督（仅合成/配置验证，不是运行服务）](platform/rust-host/OFFLINE-SUPERVISOR.md)
 - [共享响应式 WebUI 离线候选（未接真实服务）](platform/web-ui/README.md)
+- [数字地球首页总开关](docs/HOME-GLOBE.md) · [离线地图素材与几何](docs/HOME-GLOBE-ATLAS.md)
+- [Rust 本地事务日志与恢复候选](platform/rust-host/HOST-JOURNAL.md) · [WebUI 只读投影契约](platform/rust-web-projection/README.md)
+- [固定 Meow 路由离线可行性验证（不启生产地区转移）](docs/RUST-REGION-PINNED-TUNNEL-FEASIBILITY.md)
 - [Magisk 生命周期纯领域模型](platform/rust-module-lifecycle/README.md)
 - [Magisk 受限控制契约与桥接测试](platform/android-module-control/README.md) · [集成验证](platform/android-module-bridge-tests/README.md)
 

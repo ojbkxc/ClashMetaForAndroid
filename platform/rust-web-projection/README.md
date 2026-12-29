@@ -1,0 +1,129 @@
+# Rust read-only projection for the shared WebUI
+
+This is a host-local, **serialize-only** presentation adapter candidate for
+the existing WebUI and control contract. It does not start a service,
+implement an IPC/HTTP listener, authenticate an external peer, open sockets,
+read files, run a command, configure a route, write settings, start a core,
+or supply a Magisk/root capability. Existing Android APKs are unchanged.
+
+## Existing contract reused, not duplicated
+
+The adapter uses the original `lxseek_rust_control::ControlState`,
+`Grant`, `ReadStatus`, `SnapshotToken`, `OwnerEpoch`, `ProfileId`,
+`TargetId`, `EngineState`, `Mode` and `Counter`. Its capture method
+actually calls that contract's authorized `read_status` with a host
+supplied monotonic timestamp. No untrusted Deserialize implementation,
+network request type or public raw read endpoint is added here.
+
+For a future trusted local host integration:
+
+1. Authenticate the viewer and verify the local grant is fresh and unrevoked,
+   authorized for status and the proposed additional read capabilities.
+   The broker (not this pure adapter) must mint opaque owner/actor/grant IDs,
+   enforce platform permission and viewer-specific admission, and maintain
+   authorization/revocation. Do not give the page raw grants, IDs other
+   than intended opaque presentation IDs, or privileged controller access.
+2. Call `ReadScope::capture` before collecting bounded data. Every detail
+   sample is associated with its exact capture using
+   `Scoped::from_host_capture`. Only actual current observations with that
+   owner/profile/revision/generation/state version, grant, host and read
+   capabilities may be wrapped. Never relabel an old cache, guess the
+   active leaf, invent a region or infer route/cleanup success from names.
+3. Independently reauthenticate, re-evaluate the read capabilities and
+   capture authorized status again. Supply current trusted monotonic time
+   to `ProjectionSession::project_at`. Before/after status, grant, host
+   and capability set must match exactly. Each sample must also match
+   that scope, be within the before/after interval, and the full interval
+   through publication must be <= 5 seconds and within grant expiry.
+4. The session accepts a strictly newer emitted state version only.
+   Independently remember each valid authorized after-read's high water
+   marks even if optional data is rejected or the scope changed mid-read.
+   This prevents a failed projection from reviving stale data. It also
+   tracks retired stopped generations and all profile revision high
+   waters (up to the shared control contract's limit) for this owner
+   session. A malformed detail does not produce a successful emission;
+   a freshly recaptured, not-yet-emitted version may be retried.
+   Never weaken the authoritative control store's own high water marks.
+5. If the service disappears, authentication or source ownership changes,
+   or valid data cannot be obtained, discard the active presentation and
+   show unknown. Retire the session on authority/owner change and only
+   create another through an authenticated host event; a browser request,
+   malformed frame or absent response never resets ownership authority.
+   There is no wire representation that can create a ReadScope/session.
+
+## Meaning of data
+
+The existing version-1 browser projection is reused without a parallel
+schema. The private serialized frame contains the original ReadStatus's
+actual token, state, mode and pending status. Its write capability set is
+always empty even if the trusted control's own grant can plan/apply.
+No actor, grant epoch, permission set, credential, approval, operation ID,
+controller URL, process identity, raw configuration, file path or raw
+diagnostic text is included.
+
+- Unknown/no sample means an absent optional field, never fake zero.
+  Actual traffic totals and usage use the original unsigned Counter's
+  decimal string serialization, including u64::MAX. Real zero is
+  represented only by a present measured counter of 0.
+- Kernel readiness is not evidence of attachment. AccessState::Verified
+  means a separate, trusted, same-scope attachment readback;
+  CleanupEvidence::VerifiedClean requires independent owned cleanup
+  evidence. Neither is inferred from core state. Contradictory explicit
+  cleanup diagnostics fail the frame.
+- Runtime-only capabilities (proxy catalog, traffic, purpose routes) are
+  removed from the non-ready public frame; corresponding supplied data
+  is rejected. Purpose routes are removed outside Rule. Profiles and
+  bounded diagnostics are distinct read capabilities. Desktop system
+  proxy status is only admitted for desktop hosts, and Android module
+  status only for its module host. A route reported Applied must have
+  an explicit confirmed target, not an inferred inherited/default route.
+- Catalog entries use opaque target IDs, kind, recognized protocol, and
+  the trusted host's actual shared classifier membership. A host
+  projection must verify the current visible group and its selected ID;
+  this adapter validates unique IDs, membership references and selection
+  existence, not live group identity on its own. No local region guesses.
+  Valid measured latency is 1..65534, separately typed entrance/website;
+  missing latency stays absent. No node-server address or auth fields.
+- Profiles include at most one row per opaque profile ID; the active
+  Ready row must be valid with the exact active profile revision. The
+  row revision is host-side evidence, not an extra web field. Plans
+  must be confirmed independently, not inferred from source names.
+- ReviewedLabel is only a host-reviewed redacted presentation value.
+  It rejects unexpected controls, directional overrides, URL/credential
+  syntax, emails, absolute paths and excessive UTF-16 length, but no
+  generic string heuristic can prove an arbitrary label is not a secret.
+  The authoritative host must never pass raw node configs, original
+  subscription URLs, account names/emails, key material, logs or arbitrary
+  remote strings into this label constructor. Debug and errors reveal no
+  caller string. All browser labels remain text, not HTML.
+- Caps: 4096 catalog rows, 128 regions, at most 16384 region memberships,
+  256 profiles, 160 local rule rows, 6 enumerated diagnostic kinds,
+  160 UTF-16 code units per reviewed label, and 4 MiB bounded final JSON.
+  Exceeding a cap rejects the whole frame; no silent truncation or
+  claim that a partial list is complete. Future larger data needs
+  independently versioned paging and verified receipts.
+
+## Reproducible isolated acceptance
+
+With the shared fixed dependency lock and installed Rust toolchain:
+
+    cargo fmt --all --check
+    cargo test --locked --offline
+    cargo test --release --locked --offline
+    cargo clippy --all-targets --locked --offline -- -D warnings
+    cargo run --locked --offline --example serialize_synthetic > /tmp/synthetic-projection.json
+    node tests/web_contract.mjs /tmp/synthetic-projection.json
+
+The example emits only built-in synthetic fixtures, not a general export
+or actual host connector. The Node test imports the real sibling
+platform/web-ui/model.mjs and decodes freshly generated Rust JSON. It also
+works with the separately hardened WebUI model and contains no hardcoded
+pre-generated golden wire. The 4096-row synthetic catalog is exercised by
+Rust and the actual WebUI model.
+
+No actual Linux/desktop/Android/Magisk adapter, daemon, API, IPC, native
+auth broker, engine, root command, browser connection or user data was
+used in validation. Future host integration must independently verify
+attachment and cleanup, actual config/group/profile identities, measured
+traffic and read authorization before exposing these data. The combined
+WebUI production bootstrap stays offline.

@@ -55,9 +55,23 @@ oversized catalog, URL-like/credential-like labels and unknown status are
 rejected to OFFLINE. This UI-side validation is not authentication or
 complete secret detection. Future host must issue safe labels and enforce
 bounded serialization, freshness, privacy and authority. There is no
-persistence of network data. isNewerSnapshot is a pure helper for future
-adapter use, rejects old same-owner versions and changed ownership until
-the authenticated session explicitly resets. It is not a connected adapter.
+persistence of network data. The pairwise isNewerSnapshot helper rejects
+older/stale versions, foreign host/owner and direct stopped-generation
+resurrection; OFFLINE alone cannot admit a connected snapshot.
+ProjectionSessionFence is a pure future adapter guard: bind a verified
+owner/host to one authenticated session, retain stopped-generation and
+per-profile revision high-water (256 IDs without eviction), and close
+on malformed/offline input. Rejected stale input does not mutate the
+fence; old callbacks cannot re-open a closed session. Only an authenticated
+adapter may establish a new session and must discard old callbacks.
+No wire reset, runtime connectivity, authentication or future host
+authorization mechanism is implemented here.
+
+Effective live-only read capabilities are suppressed unless Ready (and
+purpose routing requires Rule mode). Explicit cleanup diagnostics must
+agree with a stopped-clean receipt; a loaded route status requires its
+confirmed explicit target, not unverified inheritance. All other values
+still require authoritative host projection.
 
 Navigation exposes only current read capabilities. Proxy search and same
 host-classified regions combine; missing regions are hidden. The list renders

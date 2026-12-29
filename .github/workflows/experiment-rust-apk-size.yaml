@@ -67,6 +67,8 @@ jobs:
           (cd "$(go env GOROOT)" && for p in "$GITHUB_WORKSPACE"/.github/patch/*.patch; do patch -p1 < "$p"; done)
           (cd core/src/foss/golang && go mod tidy)
           (cd core/src/main/golang && go mod tidy)
+          # Both profiles start with exactly the same prepared Go build inputs.
+          sha256sum -- core/src/{main,foss}/golang/go.{mod,sum} > "$RUNNER_TEMP/size-go-inputs.sha256"
       - name: Set up pinned Android and Rust toolchains
         run: |
           set -euo pipefail
@@ -92,15 +94,29 @@ jobs:
           python3 -m unittest discover -s tools -p test_purpose_serializer_gate.py
           python3 -m unittest discover -s tools -p test_app_policy_serializer_gate.py
           python3 -m unittest discover -s tools -p test_purpose_catalog.py
-          (cd core/src/main/golang && go test -mod=mod -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/... github.com/metacubex/mihomo/dns github.com/metacubex/mihomo/transport/anytls/session github.com/metacubex/mihomo/adapter/outboundgroup)
+          # Dependency-package tests may add checksums to go.sum with -mod=mod.
+          # Keep their dependency graph separate while preserving the module
+          # root and its relative local Mihomo replacement.
+          (
+            cd core/src/main/golang
+            test_mod="$PWD/.size-host-tests.mod"
+            test_sum="${test_mod%.mod}.sum"
+            [[ ! -e "$test_mod" && ! -L "$test_mod" && ! -e "$test_sum" && ! -L "$test_sum" ]]
+            trap 'rm -f -- "$test_mod" "$test_sum"' EXIT
+            cp -- go.mod "$test_mod"
+            cp -- go.sum "$test_sum"
+            go test -mod=mod -modfile="$test_mod" -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/... github.com/metacubex/mihomo/dns github.com/metacubex/mihomo/transport/anytls/session github.com/metacubex/mihomo/adapter/outboundgroup
+          )
           (cd platform/rust-control && rustup run 1.100.1 cargo test --locked)
           host_crate="$RUNNER_TEMP/meow-owner-host"
           python3 tools/prepare_meow_ffi.py --source "$MEOW_ANDROID_SOURCE" --dest "$host_crate" --offline
           (cd "$host_crate" && rustup run 1.100.1 cargo test --locked --lib purpose_owner::tests -- --nocapture) | tee "$RUNNER_TEMP/meow-owner-host-tests.log"
           grep -Eq 'test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/meow-owner-host-tests.log"
+          sha256sum --check --strict "$RUNNER_TEMP/size-go-inputs.sha256"
       - name: Build isolated Rust APK with only the chosen profile variation
         run: |
           set -euo pipefail
+          sha256sum --check --strict "$RUNNER_TEMP/size-go-inputs.sha256"
           # Fresh runner per matrix cell. Do not reuse default native target
           # across profiles or inherit a runner profile setting accidentally.
           while IFS= read -r variable; do
@@ -136,10 +152,12 @@ jobs:
                    service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest "${tasks[@]}")
           fi
           ./gradlew --no-daemon --stacktrace -PcmfaEngine=rust "${tasks[@]}"
+          sha256sum --check --strict "$RUNNER_TEMP/size-go-inputs.sha256"
           [[ ! -e signing.properties && ! -e release.keystore ]]
       - name: Validate actual APK and collect post-AGP size evidence
         run: |
           set -euo pipefail
+          sha256sum --check --strict "$RUNNER_TEMP/size-go-inputs.sha256"
           shopt -s nullglob
           apks=(build-rust/app/outputs/apk/alpha/release/*.apk)
           [[ ${#apks[@]} -eq 1 ]]
@@ -206,7 +224,9 @@ jobs:
               "engine": engine, "abi": abi, "ndk": sha(ndk / "source.properties"),
               "meow_android": pins, "cargo_lock_sha256": pinned_sha("Cargo.lock"),
               "cargo_toml_sha256": pinned_sha("Cargo.toml"),
+              "go_main_mod_sha256": sha(root / "core/src/main/golang/go.mod"),
               "go_main_sum_sha256": sha(root / "core/src/main/golang/go.sum"),
+              "go_foss_mod_sha256": sha(root / "core/src/foss/golang/go.mod"),
               "go_foss_sum_sha256": sha(root / "core/src/foss/golang/go.sum"),
               "mihomo_sha": subprocess.check_output(
                   ["git", "-C", "core/src/foss/golang/clash", "rev-parse", "HEAD"], text=True).strip(),
@@ -316,7 +336,8 @@ jobs:
               raise ValueError("Expected baseline and candidate metrics")
           a, b = sorted(records, key=lambda r: r["case"])
           for key in ("sha", "engine", "abi", "ndk", "meow_android", "cargo_lock_sha256",
-                      "cargo_toml_sha256", "go_main_sum_sha256", "go_foss_sum_sha256",
+                      "cargo_toml_sha256", "go_main_mod_sha256", "go_main_sum_sha256",
+                      "go_foss_mod_sha256", "go_foss_sum_sha256",
                       "mihomo_sha", "rustc", "toolchain", "experiment"):
               if a[key] != b[key]:
                   raise ValueError("Non-identical experimental input: " + key)

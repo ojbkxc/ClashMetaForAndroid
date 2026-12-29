@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { OFFLINE, normalizeProjection as normalize, availablePages, canReadRoutes,
-  filterProxies, isNewerSnapshot, formatBytes, usagePercent, statusText } from "../model.mjs";
+  filterProxies, isNewerSnapshot, ProjectionSessionFence, formatBytes, usagePercent, statusText } from "../model.mjs";
 import { projection, stoppedProjection, id } from "./fixtures.mjs";
 
 test("no adapter is unknown, not stopped/connected/zero, only home",()=>{
@@ -67,7 +67,87 @@ test("owner/generation/profile state high-water and explicit reset",()=>{
  p.status.token.generation="3";p.status.token.profile.revision="10";assert(!isNewerSnapshot(a,normalize(p)));
  p.status.token.generation="4";assert(isNewerSnapshot(a,normalize(p)));
  p.status.token.owner=id(33);assert(!isNewerSnapshot(a,normalize(p)));
- assert(isNewerSnapshot(a,OFFLINE));assert(isNewerSnapshot(OFFLINE,normalize(p)));
+ assert(isNewerSnapshot(a,OFFLINE));assert(!isNewerSnapshot(OFFLINE,normalize(p)));
+});
+test("nonready live-only capabilities cannot expose active navigation",()=>{
+ const p=stoppedProjection();
+ p.read_capabilities=["proxy_catalog","profiles","purpose_routes","traffic_totals","diagnostics"];
+ p.profiles=[];p.diagnostics=[{kind:"cleanup",state:"unknown"}];
+ const m=normalize(p);assert(m.connected);
+ assert.deepEqual(m.capabilities,["profiles","diagnostics"]);
+ assert.deepEqual(availablePages(m),["home","profiles","tools"]);
+ assert(!canReadRoutes(m));assert.equal(m.traffic,null);
+ const global=normalize(projection({global:true}));assert(!global.capabilities.includes("purpose_routes"));
+});
+test("explicit stopped-clean and contradictory cleanup diagnostic cannot both be true",()=>{
+ for(const state of ["pending","failed","unknown","unavailable"]){
+  const p=stoppedProjection({clean:true});p.read_capabilities=["diagnostics"];p.diagnostics=[{kind:"cleanup",state}];
+  assert.equal(normalize(p),OFFLINE);
+ }
+ const p=stoppedProjection();p.read_capabilities=["diagnostics"];p.diagnostics=[{kind:"cleanup",state:"verified"}];
+ assert.equal(normalize(p),OFFLINE);
+ p.stopped_clean=true;assert(normalize(p).connected);
+});
+test("applied requires actual explicit target; unknown inheritance may remain unknown",()=>{
+ const p=projection();p.routes[0].target=null;
+ assert.equal(normalize(p),OFFLINE);
+ p.routes[0].state="unknown";assert(normalize(p).connected);
+});
+test("stopped generation retirement persists through other nonready observations",()=>{
+ const raw=projection(); const first=normalize(raw);
+ const stopped=stoppedProjection({clean:true});stopped.host=raw.host;
+ stopped.status.token={...raw.status.token,state_version:"6"};
+ const revived=structuredClone(raw);revived.status.token.state_version="7";
+ assert(!isNewerSnapshot(normalize(stopped),normalize(revived)));
+ const fence=new ProjectionSessionFence(first.status.token.owner,first.host);
+ assert(fence.project(raw).connected);assert(fence.project(stopped).connected);
+ const unknown=structuredClone(stopped);unknown.stopped_clean=false;unknown.status.state="unknown";unknown.status.token.state_version="7";
+ assert(fence.project(unknown).connected);
+ revived.status.token.state_version="8";assert.equal(fence.project(revived),null);
+ revived.status.token.generation="4";assert(fence.project(revived).connected);
+});
+test("session retains profile high-water across profile switches and rejects owner/host replacement",()=>{
+ const raw=projection(),fence=new ProjectionSessionFence(raw.status.token.owner,raw.host);
+ assert(fence.project(raw).connected);
+ const b=structuredClone(raw);
+ b.status.token={...raw.status.token,profile:{profile:id(3),revision:"1"},generation:"4",state_version:"6"};
+ b.profiles=[{...raw.profiles[1],validation:"valid"}];assert(fence.project(b).connected);
+ const old=structuredClone(raw);
+ old.status.token={...raw.status.token,profile:{profile:id(2),revision:"8"},generation:"5",state_version:"7"};
+ assert.equal(fence.project(old),null);
+ const other=structuredClone(raw);other.status.token={...raw.status.token,generation:"6",state_version:"8",owner:id(77)};
+ assert.equal(fence.project(other),null);
+ const otherHost=projection({host:"linux_headless"});
+ otherHost.status.token={...raw.status.token,generation:"6",state_version:"8"};
+ assert.equal(fence.project(otherHost),null);
+ old.status.token.profile.revision="9";assert(fence.project(old).connected);
+});
+test("offline closes the authenticated session rather than accepting old callbacks",()=>{
+ const raw=projection(),fence=new ProjectionSessionFence(raw.status.token.owner,raw.host);
+ assert(fence.project(raw).connected);
+ assert.equal(fence.project({unexpected:"bad payload"}),OFFLINE);
+ assert.equal(fence.project(raw),null);
+ const newRaw=structuredClone(raw);newRaw.status.token.state_version="6";
+ assert.equal(fence.project(newRaw),null);
+ // Constructing a new fence requires a proven new adapter session; no wire reset.
+ const fresh=new ProjectionSessionFence(newRaw.status.token.owner,newRaw.host);
+ assert(fresh.project(newRaw).connected);assert.equal(fresh.close(),OFFLINE);
+ assert.equal(fresh.project(newRaw),null);
+});
+test("profile revision fence is bounded without evicting old high-water",()=>{
+ const raw=stoppedProjection(); const own=raw.status.token.owner;
+ const fence=new ProjectionSessionFence(own,raw.host);
+ for(let i=1;i<=256;i++){
+  const version=String(i);
+  raw.status.token={owner:own,profile:{profile:id(1000+i),revision:"1"},state_version:version,generation:version};
+  assert(fence.project(raw).connected);
+ }
+ raw.status.token={owner:own,profile:{profile:id(1257),revision:"1"},state_version:"257",generation:"257"};
+ assert.equal(fence.project(raw),null);
+ raw.status.token={owner:own,profile:{profile:id(1001),revision:"2"},state_version:"258",generation:"258"};
+ assert(fence.project(raw).connected); // rejected capacity did not mutate admitted fence
+ raw.status.token={owner:own,profile:{profile:id(1001),revision:"1"},state_version:"259",generation:"259"};
+ assert.equal(fence.project(raw),null);
 });
 const invalids=[
  ["unknown schema",p=>p.version=2],

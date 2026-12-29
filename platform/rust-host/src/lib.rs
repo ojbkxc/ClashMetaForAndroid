@@ -164,3 +164,12 @@ mod linux;
 
 /// Offline, owner-fenced subprocess conformance; never runs proxy traffic.
 pub mod offline_supervisor;
+
+/// Local Linux-only durable journal candidate. No service or effect replay.
+#[cfg(all(
+    target_os = "linux",
+    target_pointer_width = "64",
+    target_endian = "little",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub mod journal;

@@ -12,6 +12,8 @@ const HOSTS = ["linux_headless", "linux_desktop", "windows_desktop", "macos_desk
 const STATES = ["stopped", "validating", "starting", "ready", "stopping", "failed", "unknown"];
 const ACCESS = ["verified", "unknown", "not_applicable"];
 const MAX_ROWS = 4096, MAX_ROUTES = 160, MAX_PROFILES = 256;
+// Same owner-lifetime high-water ceiling as rust-control; never evict.
+const MAX_PROFILE_REVISIONS = 256;
 const MODES = ["rule", "global"];
 export const PAGE_SIZE = 60;
 export const OFFLINE = Object.freeze({ connected: false, capabilities: Object.freeze([]) });
@@ -124,9 +126,14 @@ function readRoutes(raw, status) {
   valid(status.state === "ready" && status.mode === "rule");
   return unique(list(raw, MAX_ROUTES, raw => {
     const r = object(raw, ["id", "kind", "name", "target", "state"]);
+    const target = nullable(r.target, label);
+    const state = enumValue(r.state, ["configured", "pending", "applied", "reselect", "unknown"]);
+    // Applied is a confirmed explicit loaded target, not implicit inherit.
+    // An inherited/default route lacks an independently confirmed target
+    // and must use configured/unknown until the typed schema supports it.
+    valid(state !== "applied" || target !== null);
     return { id: opaqueId(r.id), kind: enumValue(r.kind, ["website", "application"]),
-      name: label(r.name), target: nullable(r.target, label),
-      state: enumValue(r.state, ["configured", "pending", "applied", "reselect", "unknown"]) };
+      name: label(r.name), target, state };
   }), "id");
 }
 function readDiagnostics(raw, caps, host) {
@@ -164,26 +171,101 @@ export function normalizeProjection(raw) {
       const t = object(v.traffic,["upload","download"]);
       return {upload: counter(t.upload), download: counter(t.download)};
     })() : null;
+    // A stopped core is not proof of cleanup. Contradictory explicit
+    // cleanup diagnostics cannot coexist with a stopped-clean receipt.
+    const cleanup = diagnostics?.find(r => r.kind === "cleanup");
+    valid(!stoppedClean || cleanup === undefined || cleanup.state === "verified");
+    valid(status.state !== "stopped" || cleanup?.state !== "verified" || stoppedClean);
+    // Read capability availability may be reported as a host-level ceiling.
+    // The effective UI set must not show live-only pages while the run/mode
+    // cannot support them. Actual non-null invalid data is still rejected above.
+    const effectiveCaps = caps.filter(cap => {
+      if (["proxy_catalog", "traffic_totals", "purpose_routes"].includes(cap) && status.state !== "ready") return false;
+      if (cap === "purpose_routes" && status.mode !== "rule") return false;
+      return true;
+    });
     return freeze({ connected:true, host, status, access, stoppedClean,
-      capabilities:caps, proxies, profiles, routes, diagnostics, traffic });
+      capabilities:effectiveCaps, proxies, profiles, routes, diagnostics, traffic });
   } catch {
     // Reject the entire inconsistent/stale/unknown shape, without reflecting
     // values or validating partial data as real observations.
     return OFFLINE;
   }
 }
+/** Only compares already-normalized snapshots in the same active session.
+ * OFFLINE may clear the view but does not authenticate a subsequent owner.
+ * A real adapter must use a per-session fence, not this comparison alone. */
 export function isNewerSnapshot(previous, next) {
-  if (!next.connected) return true; // disconnected clears previous data
-  if (!previous.connected) return true;
+  if (!next.connected) return true;
+  if (!previous.connected) return false;
   const a=previous.status.token,b=next.status.token;
-  if (a.owner!==b.owner) return false; // host must explicitly reset adapter session
+  if (previous.host!==next.host || a.owner!==b.owner) return false;
   if (BigInt(b.state_version)<=BigInt(a.state_version) ||
       BigInt(b.generation)<BigInt(a.generation)) return false;
+  if (previous.status.state==="stopped" && next.status.state==="ready" &&
+      BigInt(b.generation)<=BigInt(a.generation)) return false;
   const ap=a.profile,bp=b.profile;
   if (ap?.profile===bp?.profile && ap && BigInt(bp.revision)<BigInt(ap.revision)) return false;
   if ((ap?.profile!==bp?.profile || ap?.revision!==bp?.revision) &&
       BigInt(b.generation)<=BigInt(a.generation)) return false;
   return true;
+}
+
+/**
+ * Pure future host-session projection guard; no transport or authority.
+ *
+ * Only an authenticated adapter may construct one for a proven current
+ * owner/host and bind callbacks to that exact instance. A disconnect or
+ * malformed projection closes it: old callbacks cannot re-open OFFLINE.
+ * A subsequent authenticated session needs its own newly scoped instance
+ * after dropping old callbacks; browser content cannot authorize that.
+ *
+ * Keep the highest known revision per profile and the retired stopped
+ * generation across every accepted snapshot, including nonready states.
+ * Never evict a revision to admit a stale one.
+ */
+export class ProjectionSessionFence {
+  #owner; #host; #closed = false; #last = null;
+  #profileHigh = new Map(); #retiredGeneration = null;
+
+  constructor(owner, host) {
+    this.#owner = opaqueId(owner);
+    this.#host = enumValue(host, HOSTS);
+  }
+
+  /** Return the admitted normalized projection, OFFLINE when closing, or
+   * null for a rejected stale/foreign result. Null does not mutate history. */
+  project(raw) {
+    if (this.#closed) return null;
+    const next = normalizeProjection(raw);
+    if (!next.connected) {
+      this.#closed = true;
+      return OFFLINE;
+    }
+    const { token, state } = next.status;
+    if (token.owner !== this.#owner || next.host !== this.#host ||
+        (this.#last !== null && !isNewerSnapshot(this.#last, next))) return null;
+    const generation = BigInt(token.generation);
+    if (state === "ready" && this.#retiredGeneration !== null &&
+        generation <= this.#retiredGeneration) return null;
+    const profile = token.profile;
+    if (profile) {
+      const revision = BigInt(profile.revision);
+      const prior = this.#profileHigh.get(profile.profile);
+      if ((prior !== undefined && revision < prior) ||
+          (prior === undefined && this.#profileHigh.size >= MAX_PROFILE_REVISIONS)) return null;
+      this.#profileHigh.set(profile.profile, revision);
+    }
+    if (state === "stopped") this.#retiredGeneration = generation;
+    this.#last = { connected: true, host: next.host, status: { token, state } };
+    return next;
+  }
+
+  /** A transport disconnect must retire this instance, not reset counters. */
+  close() {
+    this.#closed = true;
+    return OFFLINE;
+  }
 }
 export function availablePages(model) {
   const caps=model.capabilities, pages=["home"];

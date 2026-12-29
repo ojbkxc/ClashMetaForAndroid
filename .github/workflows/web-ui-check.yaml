@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'platform/web-ui/**'
+      - 'platform/rust-control/**' # shared ReadStatus contract and state fences
+      - 'platform/rust-web-projection/**'
       - '.github/workflows/web-ui-check.yaml'
   workflow_dispatch:
 permissions:
@@ -22,3 +24,23 @@ jobs:
       - name: Verify offline model and static safety
         working-directory: platform/web-ui
         run: node --test tests/model.test.mjs tests/static.test.mjs
+  projection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify Rust projection and actual WebUI wire contract
+        working-directory: platform/rust-web-projection
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 clippy --locked --all-targets -- -D warnings
+          cargo +1.100.1 test --locked
+          cargo +1.100.1 run --locked --example serialize_synthetic > "$RUNNER_TEMP/rust-web-projection.json"
+          node tests/web_contract.mjs "$RUNNER_TEMP/rust-web-projection.json"
