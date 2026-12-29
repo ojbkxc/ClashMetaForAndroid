@@ -21,7 +21,7 @@ class SettingsSurfaceTest {
                 "http://schemas.android.com/apk/res/android", "onClick",
             ))?.groupValues?.get(1)
         }
-        assertEquals(listOf("StartApp", "StartNetwork", "OpenExitIp", "OpenLogs", "OpenAbout",
+        assertEquals(listOf("StartApp", "StartNetwork", "OpenExitIp", "OpenTools", "OpenLogs", "OpenAbout",
             "StartOverride", "StartMetaFeature", "StartRoot"), actions)
         val appSettings = repo.resolve("design/src/main/java/com/github/kr328/clash/design/AppSettingsDesign.kt").readText()
         assertFalse(appSettings.contains("Request.CheckUpdate"))
