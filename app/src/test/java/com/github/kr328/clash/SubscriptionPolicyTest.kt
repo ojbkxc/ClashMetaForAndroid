@@ -8,6 +8,7 @@ import java.util.UUID
 import com.github.kr328.clash.service.ProfileStorage
 import com.github.kr328.clash.service.SubscriptionMeta
 import com.github.kr328.clash.v2board.SyncLog
+import com.github.kr328.clash.v2board.AccountProfileBinding
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -18,28 +19,35 @@ import java.io.IOException
 class SubscriptionPolicyTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private val profiles = listOf("A" to "https://one.example", "B" to "https://two.example")
-    private fun match(id: String, source: String) =
-        SubscriptionPolicy.matchProfile(profiles, id, source, { it.first }, { it.second }, { false })
+    private val idA = "00000000-0000-0000-0000-000000000001"
+    private val idB = "00000000-0000-0000-0000-000000000002"
+    private val profiles = listOf(idA to "https://one.example", idB to "https://two.example")
+    private fun match(binding: AccountProfileBinding?, source: String) =
+        SubscriptionPolicy.matchProfile(profiles, binding, source, { it.first }, { it.second }, { false })
 
-    @Test fun tokenChangesKeepTheAccountBinding() {
-        assertEquals("B", match("B", "https://new.example")?.first)
-        assertNull(match("", "https://new.example"))
-        assertEquals("A", match("", "https://one.example")?.first)
-        assertNull(match("deleted", "https://new.example"))
+    @Test fun tokenChangesKeepTheConfirmedAccountBindingButNotLegacyUuid() {
+        val binding = AccountProfileBinding.confirmed(idB, "https://two.example")!!
+        assertEquals(idB, match(binding, "https://new.example")?.first)
+        assertNull(match(null, "https://new.example"))
+        assertEquals(idA, match(null, "https://one.example")?.first)
+        assertNull(match(AccountProfileBinding.confirmed(idB, "https://old.example"), "https://new.example"))
         assertEquals("name-2", SubscriptionPolicy.availableName("name", setOf("name", "name-1")))
     }
 
     @Test fun exactSourcePrefersSavedAndNeverOverrulesBoundDraft() {
         data class Row(val id: String, val url: String, val pending: Boolean)
-        val draft = Row("editing", "https://s.example/sub", true)
-        val saved = Row("saved", draft.url, false)
-        fun select(rows: List<Row>, id: String = "", url: String = draft.url) =
-            SubscriptionPolicy.matchProfile(rows, id, url, { it.id }, { it.url }, { it.pending })
+        val draft = Row(idA, "https://s.example/sub", true)
+        val saved = Row(idB, draft.url, false)
+        val verified = AccountProfileBinding.confirmed(idA, draft.url)
+        fun select(rows: List<Row>, binding: AccountProfileBinding? = null, url: String = draft.url) =
+            SubscriptionPolicy.matchProfile(rows, binding, url, { it.id }, { it.url }, { it.pending })
         assertEquals(saved, select(listOf(draft, saved)))
-        assertEquals(draft, select(listOf(draft, saved), "editing"))
-        assertEquals(draft, select(listOf(draft))) // Must prompt for review, not activate it.
+        assertEquals(draft, select(listOf(draft, saved), verified))
+        assertEquals(draft, select(listOf(draft)))
         assertNull(select(listOf(draft, saved), url = "https://other.example/sub"))
+        val edited = draft.copy(url = "https://manual.example/sub", pending = false)
+        assertEquals(saved, select(listOf(edited, saved), verified))
+        assertNull(select(listOf(edited), verified))
     }
 
     @Test fun headerDistinguishesZeroFromMissingOrInvalid() {

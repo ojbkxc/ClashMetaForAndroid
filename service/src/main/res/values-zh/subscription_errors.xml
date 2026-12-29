@@ -19,4 +19,12 @@
     <string name="subscription_node_unsupported">不支持此节点格式</string>
     <string name="subscription_node_invalid_parameters">节点参数无效或不受支持</string>
     <string name="subscription_node_unknown_protocol">未知协议</string>
+    <string name="subscription_issue_not_signed_in">请先登录账号，再同步订阅。</string>
+    <string name="subscription_issue_empty">当前账号没有可用的订阅链接，请向服务商确认套餐。原订阅未修改。</string>
+    <string name="subscription_issue_rust_credentials">Rust 版无法导入缺少或无效的节点认证、Reality 参数。原订阅未修改。</string>
+    <string name="subscription_issue_rust_protocol">Rust 版暂不支持订阅中的节点协议或参数，请使用兼容配置或 Go 版。原订阅未修改。</string>
+    <string name="subscription_issue_rust_rules">Rust 版暂不支持订阅中的分组或规则，请使用兼容配置或 Go 版。原订阅未修改。</string>
+    <string name="subscription_issue_rust_options">Rust 版暂不支持订阅中的 DNS、提供方或其他高级选项，请使用兼容配置或 Go 版。原订阅未修改。</string>
+    <string name="subscription_issue_rust_format">Rust 内核未通过订阅校验。原订阅未修改。</string>
+    <string name="subscription_issue_rust_core">Rust 内核无法进行订阅校验，请检查安装包并使用已验证版本。原订阅未修改。</string>
 </resources>

@@ -33,6 +33,7 @@ import com.github.kr328.clash.design.model.RouteNodePresentation
 import com.github.kr328.clash.design.model.LocalPurposeRecovery
 import com.github.kr328.clash.util.parseLocalPurposeRoutes
 import com.github.kr328.clash.service.model.HomeRouteReadback
+import com.github.kr328.clash.service.model.Profile
 import kotlinx.coroutines.withTimeoutOrNull
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.resolveThemedColor
@@ -551,7 +552,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         val balanceFen: Int?,
         val plan: String,
         val expiredAt: Long,
-        val profileUuid: String,
+        val profileBinding: com.github.kr328.clash.v2board.AccountProfileBinding?,
     )
 
     private fun accountSnapshot(session: V2BoardSession): AccountSnapshot = synchronized(session) {
@@ -563,7 +564,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             if (loggedIn && confirmedIdentity == identity) session.balance else null,
             if (loggedIn && confirmedIdentity == identity) session.planName else "",
             if (loggedIn) session.expiredAt else 0L,
-            if (loggedIn) session.v2boardProfileUuid else "",
+            if (loggedIn && confirmedIdentity == identity) session.confirmedProfileBinding(identity) else null,
         )
     }
 
@@ -580,7 +581,9 @@ class MainActivity : BaseActivity<MainDesign>() {
         if (!session.isCurrent(identity)) return
         val previousRejected = rejectedIdentity
         val previousConfirmed = confirmedIdentity
-        if (result.isSuccess) {
+        val noSubscription = com.github.kr328.clash.service.SubscriptionFailure.from(result.exceptionOrNull()) ==
+            com.github.kr328.clash.service.SubscriptionFailure.NoSubscription
+        if (result.isSuccess || noSubscription) {
             confirmedIdentity = identity
             if (rejectedIdentity == identity) rejectedIdentity = null
         } else if (HomeAccountPresentation.authorizationRejected(result.exceptionOrNull()?.message)) {
@@ -635,7 +638,9 @@ class MainActivity : BaseActivity<MainDesign>() {
                     if (needSubscribeMeta) {
                         val result = sync.fetchSubscribeUrl(identity)
                         recordAccountResult(session, identity, result)
-                        if (result.isFailure) {
+                        if (result.isFailure &&
+                            com.github.kr328.clash.service.SubscriptionFailure.from(result.exceptionOrNull()) !=
+                            com.github.kr328.clash.service.SubscriptionFailure.NoSubscription) {
                             if (session.isCurrent(identity)) accountRefreshCooldown = ACCOUNT_REFRESH_FAILURE_COOLDOWN_MS
                             return@launch // Don't immediately send a second account request to the same broken API.
                         }
@@ -656,8 +661,9 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
 
         val account = accountSnapshot(session)
-        val belongsToAccount = account.loggedIn && active != null &&
-            active.uuid.toString() == account.profileUuid
+        val belongsToAccount = account.loggedIn && active != null && active.imported &&
+            !active.pending && active.type == Profile.Type.Url &&
+            account.profileBinding?.matches(active.uuid.toString(), active.source) == true
         val used = SubscriptionPolicy.usedBytes(active?.upload ?: 0, active?.download ?: 0)
         val total = active?.total ?: 0
         val flowInfo = if (total > 0L) getString(DesignR.string.home_usage_compact,
@@ -965,8 +971,13 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     private suspend fun MainDesign.showSubscriptionRetry(error: Throwable?) {
         val failure = com.github.kr328.clash.service.SubscriptionFailure.from(error)
+        if (failure.rustCompatibility || failure == com.github.kr328.clash.service.SubscriptionFailure.NoSubscription) {
+            showToast(com.github.kr328.clash.service.SubscriptionFailure.message(this@MainActivity, error), ToastDuration.Long)
+            return
+        }
         val requiresLogin = failure == com.github.kr328.clash.service.SubscriptionFailure.PanelResponse ||
-            failure == com.github.kr328.clash.service.SubscriptionFailure.Authorization
+            failure == com.github.kr328.clash.service.SubscriptionFailure.Authorization ||
+            failure == com.github.kr328.clash.service.SubscriptionFailure.NotSignedIn
         showToast(com.github.kr328.clash.service.SubscriptionFailure.message(this@MainActivity, error), ToastDuration.Long) {
             if (requiresLogin) setAction(DesignR.string.panel_sign_in_again) {
                 startActivity(V2BoardActivity.openFreshLogin(this@MainActivity))

@@ -129,6 +129,17 @@ class ProfileManager(private val context: Context) : IProfileManager,
         return uuid
     }
 
+    override suspend fun installAccountUrl(existing: UUID?, expectedSource: String, name: String, source: String,
+                                           interval: Long, generation: String): UUID {
+        val uuid = ProfileProcessor.installUrl(context, existing, expectedSource, name, source, interval,
+            accountGeneration = generation)
+        scheduleUpdate(uuid, false)
+        return uuid
+    }
+
+    override suspend fun setAccountActiveIfCurrent(uuid: UUID, expected: UUID?, generation: String): Boolean =
+        ProfileProcessor.activeIfCurrent(context, uuid, expected, generation)
+
     override suspend fun setActiveIfCurrent(uuid: UUID, expected: UUID?): Boolean =
         ProfileProcessor.activeIfCurrent(context, uuid, expected)
 

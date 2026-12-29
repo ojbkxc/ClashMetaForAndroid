@@ -95,6 +95,78 @@
                 android:textColor="?attr/colorOnSurface"
                 android:onClick="@{() -> master.requestDuplicate(self, profile)}" />
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="16dp"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
+                android:clickable="true"
+                android:visibility="@{View.VISIBLE}"
+                android:drawableStart="@drawable/ic_outline_info"
+                android:drawablePadding="14dp"
+                android:paddingVertical="10dp"
+                android:text="@string/subscription_details"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:onClick="@{() -> master.requestDetails(self, profile)}" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="16dp"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
+                android:clickable="true"
+                android:visibility="@{profile.imported &amp;&amp; profile.type == Type.Url &amp;&amp; !profile.pending ? View.VISIBLE : View.GONE}"
+                android:drawableStart="@drawable/ic_baseline_open_in_new"
+                android:drawablePadding="14dp"
+                android:paddingVertical="10dp"
+                android:text="@string/subscription_share_title"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:onClick="@{() -> master.requestShare(self, profile)}" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="16dp"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
+                android:clickable="true"
+                android:visibility="@{profile.imported &amp;&amp; !profile.pending ? View.VISIBLE : View.GONE}"
+                android:drawableStart="@drawable/ic_outline_article"
+                android:drawablePadding="14dp"
+                android:paddingVertical="10dp"
+                android:text="@string/subscription_config_view"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:onClick="@{() -> master.requestViewConfig(self, profile)}" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="16dp"
+                android:background="?attr/selectableItemBackground"
+                android:focusable="true"
+                android:clickable="true"
+                android:visibility="@{profile.imported &amp;&amp; !profile.pending ? View.VISIBLE : View.GONE}"
+                android:drawableStart="@drawable/ic_baseline_save"
+                android:drawablePadding="14dp"
+                android:paddingVertical="10dp"
+                android:text="@string/subscription_config_export"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:onClick="@{() -> master.requestExportConfig(self, profile)}" />
+
             <!-- Destructive action is visually separate from non-destructive options. -->
             <View
                 android:layout_width="match_parent"

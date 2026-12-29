@@ -7,6 +7,7 @@ import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.service.data.Imported
 import com.github.kr328.clash.service.data.ImportedDao
+import com.github.kr328.clash.service.isLocalNodeShareProfile
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.service.util.sendProfileChanged
@@ -150,7 +151,8 @@ internal object LocalPurposeRoutes {
             withContext(NonCancellable) {
                 if (Clash.isRust) {
                     check(routes.isEmpty()) { "Rust 版暂不支持本地补充分流；原分流未修改，请使用原内核" }
-                    Clash.startRustProfile(path, ServiceStore(context).allowIpv6)
+                    Clash.startRustProfile(path, ServiceStore(context).allowIpv6,
+                        shareLocalFile = isLocalNodeShareProfile(profile.type, profile.source))
                 } else Clash.loadWithPurposeRoutes(path, payload).await()
             }
             loaded = candidate

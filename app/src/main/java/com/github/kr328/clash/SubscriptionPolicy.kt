@@ -1,12 +1,24 @@
 package com.github.kr328.clash
 
+import com.github.kr328.clash.v2board.AccountProfileBinding
+
 internal object SubscriptionPolicy {
     // A pending row overlays the saved URL/name. It is not proof of what is installed.
     // Prefer a saved exact match over a draft when there is no account binding.
-    fun <T> matchProfile(items: List<T>, boundId: String, url: String,
+    fun <T> matchProfile(items: List<T>, binding: AccountProfileBinding?, url: String,
         id: (T) -> String, source: (T) -> String, pending: (T) -> Boolean
     ): T? {
-        if (boundId.isNotBlank()) items.firstOrNull { id(it) == boundId }?.let { return it }
+        if (binding != null) items.firstOrNull {
+            id(it) == binding.uuid && (pending(it) || binding.matches(id(it), source(it)))
+        }?.let { return it }
+        val matches = items.filter { source(it) == url }
+        return matches.firstOrNull { !pending(it) } ?: matches.firstOrNull()
+    }
+
+    // Manual import never has an account binding; preserve its behavior.
+    fun <T> matchManualProfile(items: List<T>, url: String,
+        source: (T) -> String, pending: (T) -> Boolean
+    ): T? {
         val matches = items.filter { source(it).trim() == url }
         return matches.firstOrNull { !pending(it) } ?: matches.firstOrNull()
     }

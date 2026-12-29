@@ -1,0 +1,27 @@
+<resources>
+    <string name="subscription_share_title">Share subscription</string>
+    <string name="subscription_share_confirm">The subscription link may contain access credentials and let recipients use your plan. Continue only if you have permission to share it. The link is not copied or sent until you choose an action.</string>
+    <string name="subscription_share_note">Anyone with this link or QR code may be able to use the subscription. Share only with a trusted recipient.</string>
+    <string name="subscription_share_unavailable">This subscription link cannot be shared. Refresh and try again.</string>
+    <string name="subscription_import_file">Import configuration file</string>
+    <string name="subscription_import_image_qr">Read QR from photo</string>
+    <string name="subscription_image_failed">No usable subscription QR code was found in this image.</string>
+    <string name="subscription_node_qr_unsupported">This version does not yet import individual node QR codes.</string>
+    <string name="subscription_file_failed">Could not verify the import. Refresh the list; no existing subscription was replaced.</string>
+    <string name="subscription_file_name">Local configuration</string>
+    <string name="subscription_config_view">View downloaded configuration</string>
+    <string name="subscription_config_export">Export configuration</string>
+    <string name="subscription_config_sensitive">The downloaded configuration may contain access credentials. Continue only if you are authorized to view or export it. A downloaded subscription is read-only. Export includes the main configuration only, not provider files.</string>
+    <string name="subscription_config_failed">Could not read the downloaded configuration.</string>
+    <string name="subscription_config_exported">Configuration exported</string>
+    <string name="subscription_details">Subscription details</string>
+    <string name="subscription_detail_url">Remote subscription · source hidden</string>
+    <string name="subscription_detail_file">Local configuration</string>
+    <string name="subscription_detail_external">External configuration</string>
+    <string name="subscription_detail_updated">Updated: %1$s</string>
+    <string name="subscription_detail_active">Currently active</string>
+    <string name="subscription_detail_inactive">Not active</string>
+    <string name="subscription_image_reading">Reading image…</string>
+    <string name="subscription_detail_expire">Expires: %1$s</string>
+    <string name="subscription_detail_minutes">%1$d minutes</string>
+</resources>

@@ -79,24 +79,27 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         var displayedIdentity = sync.session.identity()
         fun ownsSession(): Boolean = displayedIdentity.origin == origin && displayedIdentity.apiOrigin == apiOrigin &&
             sync.session.isCurrent(displayedIdentity)
+        // Storage can fail after the exact browser jar was securely retired.
+        // Only the same still-owned session may retry that step as completed.
+        var retiredForSignOut: SessionIdentity? = null
         suspend fun signOut() {
             val identity = displayedIdentity
             val cleared = withExpectedPanelState(
                 sync.session, identity, sync.session::identity,
                 { live() && ownsSession() },
             ) {
-                if (!browser.signOut(design.webViewOrNull, isolated)) false
-                else {
-                    sync.session.clear()
-                    true
+                sync.session.clear {
+                    retiredForSignOut == identity || browser.signOut(design.webViewOrNull, isolated).also {
+                        if (it) retiredForSignOut = identity
+                    }
                 }
             }
-            if (cleared == null || (cleared == false && isolated && !browser.isCurrent())) {
+            if (cleared == null || (cleared == false && retiredForSignOut != identity && isolated && !browser.isCurrent())) {
                 finish()
                 return
             }
             if (cleared == false) {
-                design.showToast(com.github.kr328.clash.service.R.string.subscription_issue_storage, ToastDuration.Long)
+                design.showToast(R.string.native_panel_login_error_storage, ToastDuration.Long)
                 return
             }
             D.record(D.Source.ACCOUNT, D.Event.SIGN_OUT)
@@ -114,6 +117,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         // Do not write an unverified account, a retired session, or a late result
         // from a page/dialog we've left. Session comparison + mutation is one monitor
         // transaction, even if a second activity signs in or out concurrently.
+        var accountCommitFailed = false
         fun commitVerified(
             before: SessionIdentity,
             auth: String,
@@ -121,13 +125,16 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             prepare: () -> Boolean = { true },
             eligible: () -> Boolean,
         ): SessionIdentity? {
+            accountCommitFailed = false
             if (auth.isBlank() || auth.length > 16384 || auth.any { it.code < 32 || it.code == 127 }) return null
             return withExpectedPanelState(sync.session, before, sync.session::identity, {
                 canAuthenticate() && !loginDetected && eligible() && origin in sync.configuredOrigins() &&
                     PanelEndpoints.isBound(origin, apiOrigin)
             }) {
-                if (!prepare()) return@withExpectedPanelState null
-                sync.session.save(auth, "", verifiedEmail, origin, apiOrigin)
+                if (!sync.session.save(auth, "", verifiedEmail, origin, apiOrigin, prepare)) {
+                    accountCommitFailed = true
+                    return@withExpectedPanelState null
+                }
                 sync.session.identity().takeIf {
                     it.revision != before.revision && it.auth == auth && it.origin == origin &&
                         it.apiOrigin == apiOrigin && sync.session.isCurrent(it)
@@ -221,7 +228,11 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         design.showToast(SubscriptionFailure.message(this@V2BoardActivity, checked.exceptionOrNull()), ToastDuration.Long)
                         continue
                     }
-                    val identity = commitVerified(before, auth) { eligible(ticket) } ?: continue
+                    val identity = commitVerified(before, auth) { eligible(ticket) }
+                    if (identity == null) {
+                        if (accountCommitFailed) design.showToast(R.string.native_panel_login_error_storage, ToastDuration.Long)
+                        continue
+                    }
                     acceptLogin(identity)
                     syncSignedIn(identity, openDashboard = true)
                 }
@@ -269,7 +280,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 if (identity == null) {
                     D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_FAILED, D.Level.WARNING)
                     return@showNativePanelLogin Result.failure(IllegalStateException(
-                        if (retirementFailed) "subscription:storage" else "Account changed"))
+                        if (retirementFailed || accountCommitFailed) "subscription:storage" else "Account changed"))
                 }
                 acceptLogin(identity)
                 Result.success(Unit)

@@ -31,7 +31,7 @@ interface RustControlApi {
     fun healthCheckAll()
 }
 
-object RustControl : RustControlApi by RustControlClient(RustEngineRuntime::controller)
+object RustControl : RustControlApi by RustControlClient(RustNodeShareRuntime.shares, RustEngineRuntime::controller)
 
 private fun JsonObject.str(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -64,7 +64,7 @@ private fun modeOf(value: String?): TunnelState.Mode = when (value?.lowercase(Lo
 }
 
 /** Blocking methods; invoke from service I/O workers, not Android's main looper. */
-internal class RustControlClient(private val active: () -> RustControllerEndpoint?) : RustControlApi {
+internal class RustControlClient(private val nodeShares: RustNodeShares? = null, private val active: () -> RustControllerEndpoint?) : RustControlApi {
     private val http = RustControlHttp(active)
     private fun endpoint() = active() ?: controlError("offline")
     private fun mode(ep: RustControllerEndpoint) = modeOf(http.request(ep, "GET", "/configs").str("mode"))
@@ -89,6 +89,7 @@ internal class RustControlClient(private val active: () -> RustControllerEndpoin
     override fun setMode(mode: TunnelState.Mode) {
         if (mode == TunnelState.Mode.Script) controlError("unsupported_mode")
         val ep = endpoint()
+        nodeShares?.invalidate()
         http.request(ep, "PATCH", "/configs", buildJsonObject { put("mode", mode.name.lowercase(Locale.ROOT)) })
         if (mode(ep) != mode) controlError("mode_not_applied")
     }
@@ -143,14 +144,14 @@ internal class RustControlClient(private val active: () -> RustControllerEndpoin
     private fun currentBatch(ep: RustControllerEndpoint, name: String, target: Target?) = synchronized(batches) {
         batches[name]?.takeIf { !it.canceled.get() && it.ep === ep && it.target == target }
     }
-    private fun row(p: JsonObject, batch: Batch? = null): Proxy {
+    private fun row(p: JsonObject, batch: Batch? = null, shareId: String = ""): Proxy {
         val name = p.str("name") ?: controlError("invalid_member")
         val reading = batch?.values?.get(name)
         val remaining = reading?.let { (60_000 - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it.nanos)).coerceIn(0, 60_000) } ?: 0L
         // Generic Meow history doesn't identify the tested URL; only exact-target receipts qualify.
         return Proxy(name, name, "", p.str("type") ?: controlError("invalid_member"),
             reading?.delay?.takeIf { remaining > 0 } ?: 0xffff, p["all"] is JsonArray,
-            routeFreshForMs = remaining, routeTestFailed = reading != null && remaining > 0 && reading.delay == null)
+            routeFreshForMs = remaining, nodeShareId = shareId, routeTestFailed = reading != null && remaining > 0 && reading.delay == null)
     }
     override fun queryGroup(name: String, sort: ProxySort): ProxyGroup {
         val ep = endpoint()
@@ -162,7 +163,12 @@ internal class RustControlClient(private val active: () -> RustControllerEndpoin
         val items = memberIndex(ep, routes, unique)
         val test = target(name, group)
         val batch = currentBatch(ep, name, test)
-        val data = members.map { row(items.getValue(it), batch) }
+        val data = members.map { member ->
+            val item = items.getValue(member)
+            val shareId = if ("all" !in item && item.str("provider-name") == "" && item.str("name") == member)
+                nodeShares?.idFor(ep, name, member, item.str("type").orEmpty()).orEmpty() else ""
+            row(item, batch, shareId)
+        }
         return ProxyGroup(group.str("type") ?: controlError("invalid_group"), when (sort) {
             ProxySort.Default -> data
             ProxySort.Title -> data.sortedBy { it.title }
@@ -205,6 +211,7 @@ internal class RustControlClient(private val active: () -> RustControllerEndpoin
         val group = http.request(ep, "GET", path)
         val members = group.members() ?: return false
         if (group.str("type") != "Selector" || members.count { it == name } != 1) return false
+        nodeShares?.invalidate()
         http.request(ep, "PUT", path, buildJsonObject { put("name", name) })
         val result = http.request(ep, "GET", path)
         return result.str("type") == "Selector" && result.members()?.let(result::choice) == name
@@ -222,6 +229,7 @@ internal class RustControlClient(private val active: () -> RustControllerEndpoin
         }.sorted()
     }
     override fun invalidate() {
+        nodeShares?.invalidate()
         synchronized(batches) { generation++; batches.values.forEach { it.canceled.set(true) }; batches.clear() }
     }
     override fun updateProvider(type: Provider.Type, name: String) {

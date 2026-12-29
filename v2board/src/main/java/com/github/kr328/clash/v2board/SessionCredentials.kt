@@ -39,18 +39,32 @@ internal class SecureCredentialStore(private val prefs: SharedPreferences) {
         return loaded.takeIf { it.valid } ?: SessionCredentials()
     }
 
-    fun save(value: SessionCredentials) {
-        val sealed = if (value.valid && Build.VERSION.SDK_INT >= 23) runCatching {
-            val key = requireNotNull(Api23.key(create = true))
-            val json = JSONObject().put("auth", value.auth).put("token", value.token).put("origin", value.origin).put("api_origin", value.apiOrigin)
-            Base64.encodeToString(SessionCipher.seal(key, json.toString().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        }.getOrNull() else null
-        // On unsupported or unavailable Android Keystore, keep a working login only
-        // in this process, never fall back to storing plaintext.
-        val edit = prefs.edit().remove("auth_data").remove("user_token").remove("auth_origin")
-        if (sealed == null) edit.remove(SEALED) else edit.putString(SEALED, sealed)
-        edit.commit()
-    }
+    /**
+     * Report success only if the new ciphertext was committed, the previous
+     * ciphertext was durably removed, or its dedicated key was invalidated.
+     * Never install a candidate in memory on an unverified failure.
+     */
+    fun save(value: SessionCredentials): CredentialPersistence = persistCredentialChange(
+        valid = value.valid,
+        seal = {
+            if (Build.VERSION.SDK_INT >= 23) {
+                val key = requireNotNull(Api23.key(create = true))
+                val json = JSONObject().put("auth", value.auth).put("token", value.token)
+                    .put("origin", value.origin).put("api_origin", value.apiOrigin)
+                Base64.encodeToString(SessionCipher.seal(key, json.toString().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            } else null
+        },
+        write = { sealed ->
+            // Credential and account metadata are one durable preference
+            // transaction. A crash can never pair the new sealed account
+            // with the previously persisted email/plan.
+            val edit = prefs.edit().remove("auth_data").remove("user_token").remove("auth_origin")
+                .remove("email").remove("plan_name").remove("reset_day").remove("expired_at").remove("balance")
+            if (sealed == null) edit.remove(SEALED) else edit.putString(SEALED, sealed)
+            edit.commit()
+        },
+        retireAlias = { Build.VERSION.SDK_INT >= 23 && Api23.retire() },
+    )
 
     companion object {
         private const val SEALED = "sealed_credentials_v1"
@@ -59,6 +73,16 @@ internal class SecureCredentialStore(private val prefs: SharedPreferences) {
     @RequiresApi(23)
     private object Api23 {
         private const val ALIAS = "lxseek.v2board.session.v1"
+
+        // Only this account's dedicated ciphertext alias; never delete other
+        // keystore entries. A fresh KeyStore receipt proves the key is absent.
+        fun retire(): Boolean {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (store.containsAlias(ALIAS)) store.deleteEntry(ALIAS)
+            val verified = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            return !verified.containsAlias(ALIAS) && verified.getKey(ALIAS, null) == null
+        }
+
         fun key(create: Boolean): SecretKey? {
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
@@ -73,4 +97,31 @@ internal class SecureCredentialStore(private val prefs: SharedPreferences) {
             }.generateKey()
         }
     }
+}
+
+
+/** Logout is Persisted when the sealed record is durably removed, or
+ * MemoryOnly when its inaccessible key is the only confirmed receipt. */
+internal enum class CredentialPersistence { Persisted, MemoryOnly, Failed }
+
+/** Small deterministic durability policy; adapters report real receipts only.
+ * Android SharedPreferences can mutate its in-process map even if commit()
+ * reports false. Never infer disk durability from a read of that map. */
+internal fun persistCredentialChange(
+    valid: Boolean,
+    seal: () -> String?,
+    write: (String?) -> Boolean,
+    retireAlias: () -> Boolean,
+): CredentialPersistence {
+    val ciphertext = if (valid) try { seal() } catch (_: Exception) { null } else null
+    fun commit(sealed: String?): Boolean = try { write(sealed) } catch (_: Exception) { false }
+    if (ciphertext != null && commit(ciphertext)) return CredentialPersistence.Persisted
+
+    // A failed ciphertext commit might have updated memory (and possibly
+    // partially reached storage). Explicitly remove it and the old record.
+    if (commit(null)) return if (valid) CredentialPersistence.MemoryOnly else CredentialPersistence.Persisted
+    // Deleting the dedicated key is a safe fallback only after a fresh
+    // independent readback. Failure/unavailable keystore is never success.
+    val retired = try { retireAlias() } catch (_: Exception) { false }
+    return if (retired) CredentialPersistence.MemoryOnly else CredentialPersistence.Failed
 }

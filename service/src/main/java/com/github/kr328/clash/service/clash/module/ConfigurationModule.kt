@@ -142,7 +142,11 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
                 // rules while the coordinator decides whether to reconnect.
                 if (Clash.isRust) Clash.stopTun()
                 D.recordServiceException(D.Source.PROFILE, e)
-                val failure = LoadException(e.message ?: "Unknown", attempted, identityKnown)
+                val subscriptionFailure = com.github.kr328.clash.service.SubscriptionFailure.from(e)
+                val message = if (subscriptionFailure.rustCompatibility)
+                    com.github.kr328.clash.service.SubscriptionFailure.message(service, e)
+                else e.message ?: "Unknown"
+                val failure = LoadException(message, attempted, identityKnown)
                 enqueueEvent(failure)
                 if (failure.stopDecision.await()) return
                 // No automatic selection/fallback. Re-read the latest user

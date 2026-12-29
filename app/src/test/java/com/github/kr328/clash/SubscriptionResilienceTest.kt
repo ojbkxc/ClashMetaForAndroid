@@ -11,6 +11,18 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 class SubscriptionResilienceTest {
+    @Test fun rustAndEmptySubscriptionErrorsAreNotAuthenticationFailures() {
+        assertEquals(SubscriptionFailure.NoSubscription, SubscriptionFailure.from(Exception("subscription:empty")))
+        assertEquals(SubscriptionFailure.NotSignedIn, SubscriptionFailure.from(Exception("panel:not_authenticated")))
+        for (code in listOf("credentials","protocol","rules","options","format","core")) {
+            val failure = SubscriptionFailure.from(Exception("subscription:rust:$code"))
+            assertTrue(failure.rustCompatibility)
+            assertFalse(failure.transient)
+        }
+        assertFalse(SubscriptionFailure.Authorization.rustCompatibility)
+        assertEquals(SubscriptionFailure.Unknown, SubscriptionFailure.from(Exception("subscription:rust:secret=fixture")))
+    }
+
     @Test fun redirectsAndPanelTrustRequireExactHttpsOrigin() {
         assertEquals("https://panel.example", PanelOrigin.of("https://PANEL.example:443/a?token=q"))
         assertEquals("https://panel.example:8443", PanelOrigin.of("https://panel.example:8443/#/login"))

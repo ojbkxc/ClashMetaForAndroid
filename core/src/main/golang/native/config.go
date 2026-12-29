@@ -64,6 +64,16 @@ func exportNodeShare(path, group, id, ticket C.c_string) *C.char {
 	return C.CString(config.ExportNodeShare(C.GoString(path), C.GoString(group), C.GoString(id), C.GoString(ticket)))
 }
 
+//export queryRustNodeShare
+func queryRustNodeShare(path, group, name, profileDigest C.c_string) *C.char {
+	return C.CString(config.QueryRustNodeShare(C.GoString(path), C.GoString(group), C.GoString(name), C.GoString(profileDigest)))
+}
+
+//export exportRustNodeShare
+func exportRustNodeShare(path, group, name, profileDigest, rowDigest C.c_string) *C.char {
+	return C.CString(config.ExportRustNodeShare(C.GoString(path), C.GoString(group), C.GoString(name), C.GoString(profileDigest), C.GoString(rowDigest)))
+}
+
 //export readOverride
 func readOverride(slot C.int) *C.char {
 	return C.CString(config.ReadOverride(config.OverrideSlot(slot)))

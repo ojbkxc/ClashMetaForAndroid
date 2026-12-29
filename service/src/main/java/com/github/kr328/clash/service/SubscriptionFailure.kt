@@ -7,6 +7,14 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     Https(R.string.subscription_issue_https),
     Certificate(R.string.subscription_issue_cert),
     Authorization(R.string.subscription_issue_auth),
+    NotSignedIn(R.string.subscription_issue_not_signed_in),
+    NoSubscription(R.string.subscription_issue_empty),
+    RustCredentials(R.string.subscription_issue_rust_credentials),
+    RustProtocol(R.string.subscription_issue_rust_protocol),
+    RustRules(R.string.subscription_issue_rust_rules),
+    RustOptions(R.string.subscription_issue_rust_options),
+    RustFormat(R.string.subscription_issue_rust_format),
+    RustCore(R.string.subscription_issue_rust_core),
     Gone(R.string.subscription_issue_link),
     Busy(R.string.subscription_issue_busy, true),
     Offline(R.string.subscription_issue_network, true),
@@ -16,6 +24,10 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     Changed(R.string.subscription_issue_changed),
     Draft(R.string.subscription_issue_draft),
     Unknown(R.string.subscription_issue_unknown);
+
+    val rustCompatibility: Boolean get() = this in setOf(
+        RustCredentials, RustProtocol, RustRules, RustOptions, RustFormat, RustCore
+    )
 
     /** Keep a disabled schedule disabled; permanent failures retry on the normal interval. */
     fun retryDelay(interval: Long, attempt: Int): Long? {
@@ -74,6 +86,14 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
             if (nodeIssue(error) != null) return Format
             return when (msg) {
                 "subscription:https" -> Https
+                "panel:not_authenticated", "Not logged in" -> NotSignedIn
+                "subscription:empty", "Subscribe URL is empty" -> NoSubscription
+                "subscription:rust:credentials" -> RustCredentials
+                "subscription:rust:protocol" -> RustProtocol
+                "subscription:rust:rules" -> RustRules
+                "subscription:rust:options" -> RustOptions
+                "subscription:rust:format" -> RustFormat
+                "subscription:rust:core" -> RustCore
                 "subscription:cert" -> Certificate
                 "subscription:network" -> Offline
                 "subscription:invalid", "Invalid subscription URL", "Unsupported subscription URL scheme" -> Format

@@ -16,7 +16,11 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
+import com.github.kr328.clash.design.util.limitReadableWidth
 import androidx.core.widget.NestedScrollView
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.NodeShareUri
@@ -31,9 +35,13 @@ import kotlin.math.roundToInt
 internal class NodeShareResultDialog(
     private val context: Context,
     value: String,
+    private val subscription: Boolean = false,
     private val onDismiss: () -> Unit,
 ) {
-    private var uri: String? = value.takeIf(NodeShareUri::valid)
+    private val title = if (subscription) R.string.subscription_share_title else R.string.node_share_title
+    private var uri: String? = value.takeIf {
+        if (subscription) NodeShareQrEncoder.validSubscription(it) else NodeShareUri.valid(it)
+    }
     private val scope = MainScope()
     private val density = context.resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).roundToInt()
@@ -51,7 +59,13 @@ internal class NodeShareResultDialog(
         gravity = Gravity.CENTER_HORIZONTAL
         setPaddingRelative(dp(20), dp(8), dp(20), dp(12))
         addView(TextView(context).apply {
-            text = context.getString(R.string.node_share_result_note)
+            text = context.getString(title)
+            textSize = 20f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPaddingRelative(dp(4),dp(6),dp(4),dp(6))
+        }, LinearLayout.LayoutParams(-1,-2))
+        addView(TextView(context).apply {
+            text = context.getString(if (subscription) R.string.subscription_share_note else R.string.node_share_result_note)
             setPaddingRelative(dp(4), dp(8), dp(4), dp(8))
         })
         val width = minOf(context.resources.displayMetrics.widthPixels - dp(64),
@@ -60,13 +74,18 @@ internal class NodeShareResultDialog(
         addView(actionButton(R.string.node_share_copy) { copyLink() })
         addView(qrButton)
         addView(actionButton(R.string.node_share_system) { shareLink() })
+        addView(actionButton(android.R.string.ok) { dismiss() })
     }
-    private val dialog = AlertDialog.Builder(context)
-        .setTitle(R.string.node_share_title)
-        .setView(NestedScrollView(context).apply { addView(body) })
-        .setPositiveButton(android.R.string.ok, null)
-        .create().apply {
+    private val activity = context as? AppCompatActivity
+    private val observer = object : DefaultLifecycleObserver {
+        override fun onStop(owner: LifecycleOwner) { dismiss() }
+    }
+    private val dialog = AppBottomSheetDialog(context).apply {
+            val scroll = NestedScrollView(context).apply { addView(body) }
+            body.limitReadableWidth()
+            setContentView(scroll)
             setOnDismissListener {
+                activity?.lifecycle?.removeObserver(observer)
                 uri = null
                 scope.cancel()
                 image.setImageDrawable(null)
@@ -80,14 +99,25 @@ internal class NodeShareResultDialog(
         setText(text)
         isAllCaps = false
         minimumHeight = dp(48)
+        layoutParams = LinearLayout.LayoutParams(-1,-2)
         setOnClickListener { action() }
     }
 
-    fun show() {
-        if (uri == null) return
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        dialog.show()
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    fun show(): Boolean {
+        if (uri == null) return false
+        activity?.lifecycle?.addObserver(observer)
+        return try {
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            dialog.show()
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            true
+        } catch (_: Exception) {
+            activity?.lifecycle?.removeObserver(observer)
+            uri = null
+            scope.cancel()
+            onDismiss()
+            false
+        }
     }
 
     fun dismiss() = dialog.dismiss()
@@ -96,7 +126,7 @@ internal class NodeShareResultDialog(
         val value = uri ?: return
         try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-            val data = ClipData.newPlainText(context.getString(R.string.node_share_title), value)
+            val data = ClipData.newPlainText(context.getString(title), value)
             if (Build.VERSION.SDK_INT >= 24) {
                 data.description.extras = PersistableBundle().apply {
                     // Same key on older Android and Android 13+, suppress clipboard preview.
@@ -115,7 +145,7 @@ internal class NodeShareResultDialog(
         try {
             // Only an explicit button opens the Android chooser; no recipient is chosen by the app.
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, value)
-            context.startActivity(Intent.createChooser(send, context.getString(R.string.node_share_title)))
+            context.startActivity(Intent.createChooser(send, context.getString(title)))
             dismiss()
         } catch (_: Exception) {
             Toast.makeText(context, R.string.node_share_action_failed, Toast.LENGTH_SHORT).show()
@@ -126,8 +156,13 @@ internal class NodeShareResultDialog(
         val value = uri ?: return
         qrButton.isEnabled = false
         scope.launch {
-            val pixels = withContext(Dispatchers.Default) { NodeShareQrEncoder.encode(value) }
-            if (!dialog.isShowing || uri == null) return@launch
+            val pixels = withContext(Dispatchers.Default) {
+                if (subscription) NodeShareQrEncoder.encodeSubscription(value) else NodeShareQrEncoder.encode(value)
+            }
+            if (!dialog.isShowing || uri == null) {
+                pixels?.argb?.fill(0)
+                return@launch
+            }
             if (pixels == null) {
                 qrButton.isEnabled = true
                 Toast.makeText(context, R.string.node_share_qr_failed, Toast.LENGTH_LONG).show()
@@ -147,5 +182,13 @@ internal class NodeShareResultDialog(
                 }
             }
         }
+    }
+}
+
+/** Share only an explicitly confirmed subscription URL; node actions use the same sheet. */
+object SubscriptionShareDialog {
+    fun show(context: AppCompatActivity, url: String, onDismiss: () -> Unit = {}): Boolean {
+        if (!NodeShareQrEncoder.validSubscription(url) || context.isFinishing || context.isDestroyed) return false
+        return NodeShareResultDialog(context, url, subscription = true, onDismiss = onDismiss).show()
     }
 }

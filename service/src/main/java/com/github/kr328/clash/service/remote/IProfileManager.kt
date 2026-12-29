@@ -20,4 +20,7 @@ interface IProfileManager {
     suspend fun queryActive(): Profile?
     suspend fun setActive(profile: Profile)
     suspend fun hasActiveImportedProfile(): Boolean
+    suspend fun installAccountUrl(existing: UUID?, expectedSource: String, name: String, source: String,
+                                  interval: Long, generation: String): UUID
+    suspend fun setAccountActiveIfCurrent(uuid: UUID, expected: UUID?, generation: String): Boolean
 }

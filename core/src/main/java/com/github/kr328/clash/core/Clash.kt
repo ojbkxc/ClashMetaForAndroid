@@ -5,6 +5,8 @@ import com.github.kr328.clash.core.model.*
 import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.core.rust.RustControl
 import com.github.kr328.clash.core.rust.RustEngineRuntime
+import com.github.kr328.clash.core.rust.RustNodeShares
+import com.github.kr328.clash.core.rust.RustNodeShareRuntime
 import android.net.InetAddresses
 import android.os.Build
 import com.github.kr328.clash.core.util.parseNumericSocketAddress
@@ -30,11 +32,24 @@ object Clash {
     fun validateRustProfile(path: File) {
         RustProfile.read(path)
     }
-    fun startRustProfile(path: File, ipv6: Boolean) {
+    fun startRustProfile(path: File, ipv6: Boolean, shareLocalFile: Boolean = false) {
+        RustNodeShareRuntime.shares.clear()
+        // ProfileProcessor.edit holds the private profile file stable during
+        // preparation. Bind the exact original bytes before/after validation
+        // and the bytes actually staged into the successful Rust runtime.
+        val before = if (shareLocalFile) RustNodeShares.digestFile(path.resolve("config.yaml")) else null
         val yaml = RustProfile.read(path)
+        val after = if (before != null) RustNodeShares.digestFile(path.resolve("config.yaml")) else null
         val mode = RustProfile.mode()
         val home = Global.application.noBackupFilesDir.resolve("rust-runtime").resolve(path.name).resolve("meow")
-        RustEngineRuntime.start(home, yaml, mode, ipv6)
+        val expectedPreparedDigest = if (before != null && before == after)
+            RustNodeShares.digestBytes(yaml.toByteArray(Charsets.UTF_8)) else null
+        val startup = RustEngineRuntime.start(home, yaml, mode, ipv6)
+        if (before != null && expectedPreparedDigest != null) {
+            // Startup proved the actual staged bytes before native readiness;
+            // the private credential-bearing copy has already been deleted.
+            RustNodeShareRuntime.shares.bind(startup, path, before, expectedPreparedDigest)
+        }
     }
 
     enum class OverrideSlot {
@@ -294,9 +309,9 @@ object Clash {
 
     fun queryPurposeRoutes(): String = if (isRust) unsupported("本地补充分流") else Bridge.nativeQueryPurposeRoutes()
     fun queryNodeShare(path: File, group: String, id: String): String =
-        if (isRust) unsupported("节点分享") else Bridge.nativeQueryNodeShare(path.absolutePath, group, id)
+        if (isRust) RustNodeShareRuntime.shares.query(path, group, id) else Bridge.nativeQueryNodeShare(path.absolutePath, group, id)
     fun exportNodeShare(path: File, group: String, id: String, ticket: String): String =
-        if (isRust) unsupported("节点分享") else Bridge.nativeExportNodeShare(path.absolutePath, group, id, ticket)
+        if (isRust) RustNodeShareRuntime.shares.export(path, group, id, ticket) else Bridge.nativeExportNodeShare(path.absolutePath, group, id, ticket)
 
     fun queryProviders(): List<Provider> {
         if (isRust) return RustControl.queryProviders()

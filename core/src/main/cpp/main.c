@@ -333,6 +333,32 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeExportNodeShare(JNIEnv *env
     return new_string(result);
 }
 
+// Static Rust File-profile export only; no TRACE_METHOD or credentials in logs.
+JNIEXPORT jstring JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryRustNodeShare(JNIEnv *env, jobject thiz,
+                                                                       jstring path, jstring group, jstring name,
+                                                                       jstring profileDigest) {
+    scoped_string _path = get_string(path);
+    scoped_string _group = get_string(group);
+    scoped_string _name = get_string(name);
+    scoped_string _profile_digest = get_string(profileDigest);
+    scoped_string result = queryRustNodeShare(_path, _group, _name, _profile_digest);
+    return new_string(result);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeExportRustNodeShare(JNIEnv *env, jobject thiz,
+                                                                        jstring path, jstring group, jstring name,
+                                                                        jstring profileDigest, jstring rowDigest) {
+    scoped_string _path = get_string(path);
+    scoped_string _group = get_string(group);
+    scoped_string _name = get_string(name);
+    scoped_string _profile_digest = get_string(profileDigest);
+    scoped_string _row_digest = get_string(rowDigest);
+    scoped_string result = exportRustNodeShare(_path, _group, _name, _profile_digest, _row_digest);
+    return new_string(result);
+}
+
 JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeFetchAndValid(JNIEnv *env, jobject thiz,
                                                                    jobject callback,

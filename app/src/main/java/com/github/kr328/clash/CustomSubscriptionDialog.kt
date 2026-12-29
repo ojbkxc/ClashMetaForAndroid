@@ -66,6 +66,9 @@ object CustomSubscriptionDialog {
         onImported: (suspend (profileName: String) -> Unit)? = null,
         onDuplicateSwitched: (suspend (profileName: String) -> Unit)? = null,
         onError: (suspend (message: String) -> Unit)? = null,
+        initialUrl: String? = null,
+        onFileImportRequested: (() -> Unit)? = null,
+        onPhotoQrRequested: (() -> Unit)? = null,
     ) {
         if (activity.isFinishing || activity.isDestroyed || openDialogs.containsKey(activity)) return
 
@@ -273,6 +276,14 @@ object CustomSubscriptionDialog {
             addView(more, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(alternate, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
+        val fileImport = textButton().apply {
+            setText(DesignR.string.subscription_import_file)
+            minHeight = dp(48)
+        }
+        val photoQr = textButton().apply {
+            setText(DesignR.string.subscription_import_image_qr)
+            minHeight = dp(48)
+        }
         val fields = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             isFocusableInTouchMode = true
@@ -285,6 +296,8 @@ object CustomSubscriptionDialog {
             // only optional synchronization settings are collapsed.
             addView(nameLayout)
             addView(actions)
+            addView(fileImport)
+            addView(photoQr)
             addView(extra)
         }
         val scroll = NestedScrollView(activity).apply {
@@ -345,12 +358,23 @@ object CustomSubscriptionDialog {
 
         // Keep input visible on recoverable failure; the sheet cannot dismiss/swipe
         // during the import and the primary action is disabled until a result arrives.
-        val controls = listOf<View>(urlLayout, urlInput, nameLayout, nameInput, interval, more, importButton, alternate, cancel)
+        fun chooseDocument(source: String, callback: (() -> Unit)?) {
+            fileImport.isEnabled = false
+            photoQr.isEnabled = false
+            dialog.dismiss()
+            if (callback != null) callback()
+            else activity.startActivity(ProfilesActivity::class.intent.putExtra(ProfilesActivity.EXTRA_IMPORT_SOURCE, source))
+        }
+        fileImport.setOnClickListener { chooseDocument(ProfilesActivity.IMPORT_FILE, onFileImportRequested) }
+        photoQr.setOnClickListener { chooseDocument(ProfilesActivity.IMPORT_PHOTO_QR, onPhotoQrRequested) }
+        val controls = listOf<View>(urlLayout, urlInput, nameLayout, nameInput, interval, more, importButton, alternate, cancel) +
+            listOf(fileImport, photoQr)
         var importingNow = false
         fun refreshImportEnabled() {
             importButton.isEnabled = !importingNow && !urlInput.text.isNullOrBlank()
         }
         urlInput.addTextChangedListener { refreshImportEnabled() }
+        initialUrl?.let(::normalizePastedSubscriptionLink)?.let { urlInput.setText(it) }
         refreshImportEnabled()
         fun setImporting(importing: Boolean) {
             importingNow = importing
@@ -416,7 +440,7 @@ object CustomSubscriptionDialog {
         urlInput.setOnEditorActionListener(submitEditor)
         nameInput.setOnEditorActionListener(submitEditor)
         fields.requestFocus()
-        dialog.setOnDismissListener { openDialogs.remove(activity) }
+        dialog.setOnDismissListener { urlInput.text?.clear(); openDialogs.remove(activity) }
         openDialogs[activity] = Unit
         try {
             dialog.show()
@@ -447,9 +471,9 @@ object CustomSubscriptionDialog {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     withProfile {
-                        val existing = SubscriptionPolicy.matchProfile(
-                            queryAll().filter { it.type == Profile.Type.Url }, "", url,
-                            { it.uuid.toString() }, { it.source }, { it.pending }
+                        val existing = SubscriptionPolicy.matchManualProfile(
+                            queryAll().filter { it.type == Profile.Type.Url }, url,
+                            { it.source }, { it.pending }
                         )
                         check(existing?.pending != true) {
                             "subscription:draft"

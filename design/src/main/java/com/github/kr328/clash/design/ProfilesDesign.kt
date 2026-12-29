@@ -27,6 +27,12 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
     sealed class Request {
         object UpdateAll : Request()
         object Create : Request()
+        object ImportFile : Request()
+        object ReadPhotoQr : Request()
+        data class Share(val profile: Profile) : Request()
+        data class Details(val profile: Profile) : Request()
+        data class ViewConfig(val profile: Profile) : Request()
+        data class ExportConfig(val profile: Profile) : Request()
         data class Active(val profile: Profile) : Request()
         data class Update(val profile: Profile) : Request()
         data class Edit(val profile: Profile) : Request()
@@ -186,6 +192,36 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
         requests.trySend(Request.Duplicate(profile))
 
         dialog.dismiss()
+    }
+
+    fun requestShare(dialog: Dialog, profile: Profile) {
+        dialog.dismiss()
+        MaterialAlertDialogBuilder(context).setTitle(R.string.subscription_share_title)
+            .setMessage(R.string.subscription_share_confirm)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(android.R.string.ok) { _,_ -> requests.trySend(Request.Share(profile)) }
+            .show()
+    }
+
+    fun requestDetails(dialog: Dialog, profile: Profile) {
+        dialog.dismiss()
+        requests.trySend(Request.Details(profile))
+    }
+
+    fun requestViewConfig(dialog: Dialog, profile: Profile) {
+        dialog.dismiss()
+        MaterialAlertDialogBuilder(context).setTitle(R.string.subscription_config_view)
+            .setMessage(R.string.subscription_config_sensitive)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(android.R.string.ok) { _,_ -> requests.trySend(Request.ViewConfig(profile)) }.show()
+    }
+
+    fun requestExportConfig(dialog: Dialog, profile: Profile) {
+        dialog.dismiss()
+        MaterialAlertDialogBuilder(context).setTitle(R.string.subscription_config_export)
+            .setMessage(R.string.subscription_config_sensitive)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(android.R.string.ok) { _,_ -> requests.trySend(Request.ExportConfig(profile)) }.show()
     }
 
     fun requestDelete(dialog: Dialog, profile: Profile) {

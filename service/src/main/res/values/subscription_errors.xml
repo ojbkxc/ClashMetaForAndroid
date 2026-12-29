@@ -19,4 +19,12 @@
     <string name="subscription_node_unsupported">Unsupported node format</string>
     <string name="subscription_node_invalid_parameters">Invalid or unsupported node parameters</string>
     <string name="subscription_node_unknown_protocol">Unknown protocol</string>
+    <string name="subscription_issue_not_signed_in">Sign in to your account before syncing a subscription.</string>
+    <string name="subscription_issue_empty">This account has no available subscription link. Check your plan with the provider. Your existing subscription is unchanged.</string>
+    <string name="subscription_issue_rust_credentials">This Rust build cannot import the missing or invalid node authentication or Reality settings. Your existing subscription is unchanged.</string>
+    <string name="subscription_issue_rust_protocol">This Rust build does not yet support a node protocol or its parameters. Use a compatible configuration or the Go build. Your existing subscription is unchanged.</string>
+    <string name="subscription_issue_rust_rules">This Rust build does not yet support the subscription’s groups or routing rules. Use a compatible configuration or the Go build. Your existing subscription is unchanged.</string>
+    <string name="subscription_issue_rust_options">This Rust build does not yet support the subscription’s DNS, providers, or advanced options. Use a compatible configuration or the Go build. Your existing subscription is unchanged.</string>
+    <string name="subscription_issue_rust_format">The Rust core could not validate this subscription. Your existing subscription is unchanged.</string>
+    <string name="subscription_issue_rust_core">The Rust core is unavailable for subscription validation. Check the installed app and use a verified build. Your existing subscription is unchanged.</string>
 </resources>

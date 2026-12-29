@@ -124,6 +124,7 @@ class V2BoardSync(private val context: Context) {
     private fun safeFailure(e: Exception): String = when {
         e is javax.net.ssl.SSLPeerUnverifiedException || e is javax.net.ssl.SSLHandshakeException -> "subscription:cert"
         e.message == "subscription:http:401" -> "subscription:http:401"
+        e.message == "Account changed" -> "Account changed"
         e.message == "panel:html" -> "panel:html"
         e.message == "panel:invalid" || e is org.json.JSONException -> "panel:invalid"
         e.message == "subscription:invalid" -> "subscription:invalid"
@@ -220,6 +221,7 @@ class V2BoardSync(private val context: Context) {
     private suspend fun sessionGet(path: String, identity: SessionIdentity, cleanAuth: String): Pair<String, Pair<Int, JSONObject?>> {
         val origin = identity.origin
         check(origin in configuredOrigins() && session.isCurrent(identity)) { "subscription:http:401" }
+        check(session.canRefresh(identity)) { "Account changed" }
         return identity.apiOrigin to executeAuthedGet(identity.apiOrigin, path, cleanAuth)
     }
 
@@ -230,7 +232,7 @@ class V2BoardSync(private val context: Context) {
                 val auth = identity.auth
                 if (auth.isBlank()) {
                     SyncLog.add("获取订阅失败: 未登录")
-                    return@withContext Result.failure(Exception("Not logged in"))
+                    return@withContext Result.failure(IllegalStateException("panel:not_authenticated"))
                 }
 
                 val cleanAuth = auth.trim().removeSurrounding("\"").removeSurrounding("'")
@@ -273,8 +275,11 @@ class V2BoardSync(private val context: Context) {
                                 Result.failure(Exception("subscription:https"))
                             }
                         } else {
+                            currentCoroutineContext().ensureActive()
+                            if (!session.markSubscriptionAbsent(identity, data))
+                                return@withContext Result.failure(IllegalStateException("Account changed"))
                             SyncLog.add("错误: 服务器未返回订阅地址")
-                            Result.failure(Exception("Subscribe URL is empty"))
+                            Result.failure(IllegalStateException("subscription:empty"))
                         }
                     } else {
                         Result.failure(Exception("panel:invalid"))
@@ -298,7 +303,8 @@ class V2BoardSync(private val context: Context) {
                 val code = when (val reason = result.exceptionOrNull()?.message) {
                     "panel:html" -> 1
                     "panel:invalid" -> 2
-                    "Not logged in" -> 3
+                    "Not logged in", "panel:not_authenticated" -> 3
+                    "subscription:empty" -> 6
                     "Account changed" -> 4
                     "subscription:https" -> 5
                     else -> reason?.removePrefix("subscription:http:")?.toIntOrNull()?.takeIf { it in 100..599 } ?: 0
@@ -312,7 +318,7 @@ class V2BoardSync(private val context: Context) {
         return withContext(Dispatchers.IO) {
             try {
                 val auth = identity.auth
-                if (auth.isBlank()) return@withContext Result.failure(Exception("Not logged in"))
+                if (auth.isBlank()) return@withContext Result.failure(IllegalStateException("panel:not_authenticated"))
                 val balanceRequest = session.beginBalanceRefresh(identity)
                     ?: return@withContext Result.failure(IllegalStateException("Account changed"))
 

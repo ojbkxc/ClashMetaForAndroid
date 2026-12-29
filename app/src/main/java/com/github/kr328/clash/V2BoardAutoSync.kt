@@ -25,30 +25,33 @@ object V2BoardAutoSync {
     suspend fun sync(context: Context, subscribeUrl: String, identity: SessionIdentity): Result<String> =
         withContext(Dispatchers.IO) {
             lock.withLock {
+                val session = V2BoardSync.getInstance(context).session
+                var issued: com.github.kr328.clash.v2board.AccountProfileSync? = null
                 try {
-                    val session = V2BoardSync.getInstance(context).session
-                    fun checkAccount() = check(session.isCurrent(identity)) { "Account changed" }
-                    checkAccount()
+                    check(session.isCurrent(identity)) { "Account changed" }
                     require(CustomSubscriptionDialog.isValidSubscriptionUrl(subscribeUrl)) { "subscription:https" }
+                    val ticket = session.beginProfileSync(identity, subscribeUrl)
+                        ?: error(if (session.isCurrent(identity)) "subscription:storage" else "Account changed")
+                    issued = ticket
+                    fun checkAccount() = check(session.isProfileSyncCurrent(identity, ticket, subscribeUrl)) { "Account changed" }
+                    checkAccount()
                     val interval = TimeUnit.MINUTES.toMillis(ConfigManager.getSyncIntervalMinutes())
                     SyncLog.add("正在同步订阅")
                     withProfile {
                         checkAccount()
                         val profiles = queryAll().filter { it.type == Profile.Type.Url }
                         val existing = SubscriptionPolicy.matchProfile(
-                            profiles, session.v2boardProfileUuid, subscribeUrl,
+                            profiles, ticket.binding, subscribeUrl,
                             { it.uuid.toString() }, { it.source }, { it.pending }
                         )
-                        check(existing?.pending != true) {
-                            "subscription:draft"
-                        }
+                        check(existing?.pending != true) { "subscription:draft" }
                         val base = session.email.ifBlank { ConfigManager.getAppName() }
                         val name = existing?.name?.takeIf { it.isNotBlank() }
                             ?: SubscriptionPolicy.availableName(base, profiles.map { it.name }.toSet())
                         checkAccount()
                         val previousActive = queryActive()?.uuid
-                        suspend fun install() = installUrl(existing?.uuid, existing?.source.orEmpty(),
-                            name, subscribeUrl, existing?.interval ?: interval)
+                        suspend fun install() = installAccountUrl(existing?.uuid, existing?.source.orEmpty(),
+                            name, subscribeUrl, existing?.interval ?: interval, ticket.generation)
                         val uuid = try { install() } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Exception) {
@@ -60,9 +63,14 @@ object V2BoardAutoSync {
                         }
                         currentCoroutineContext().ensureActive()
                         checkAccount()
-                        check(session.bindProfile(identity, uuid.toString())) { "Account changed" }
-                        // Do not undo a manual switch made while this download was in flight.
-                        setActiveIfCurrent(uuid, previousActive)
+                        val saved = queryByUUID(uuid)
+                        check(saved != null && saved.imported && !saved.pending && saved.type == Profile.Type.Url &&
+                            saved.source == subscribeUrl) { "subscription:changed" }
+                        checkAccount()
+                        check(session.bindProfile(identity, ticket, uuid.toString(), saved.source)) { "Account changed" }
+                        checkAccount()
+                        setAccountActiveIfCurrent(uuid, previousActive, ticket.generation)
+                        checkAccount()
                         SyncLog.add("订阅已更新")
                         Result.success(if (existing == null) context.getString(R.string.v2board_subscription_added, name)
                             else context.getString(R.string.v2board_subscription_updated))
@@ -72,6 +80,8 @@ object V2BoardAutoSync {
                 } catch (error: Exception) {
                     SyncLog.add("订阅同步失败 (${error.javaClass.simpleName})")
                     Result.failure(error)
+                } finally {
+                    issued?.let { session.finishProfileSync(it) }
                 }
             }
         }

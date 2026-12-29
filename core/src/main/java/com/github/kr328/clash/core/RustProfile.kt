@@ -9,19 +9,22 @@ import java.io.File
 /** Only explicitly equivalent configurations enter the preview data plane. No profile is rewritten. */
 internal object RustProfile {
     fun read(dir: File): String {
-        val prepared = Bridge.nativeRustProfileCheck(dir.absolutePath)
+        val prepared = try { Bridge.nativeRustProfileCheck(dir.absolutePath) }
+            catch (_: LinkageError) { throw IllegalStateException("subscription:rust:core") }
         // The success value is sensitive; only fixed messages may leave this method.
         require(prepared.startsWith("ok:")) {
             when (prepared) {
-                "credentials", "reality" -> "Rust 版：节点认证或 REALITY 参数不完整"
-                "protocol", "node_options" -> "Rust 版暂不支持此节点协议或参数，请使用原内核"
-                "rules", "groups" -> "Rust 版暂不支持此分组或规则；原配置未修改"
-                "profile_options" -> "Rust 版暂不支持此配置中的 DNS、提供方或其他高级选项；原配置未修改"
-                else -> "Rust 版无法读取或验证该配置；原配置未修改"
+                "credentials", "reality" -> "subscription:rust:credentials"
+                "protocol", "node_options" -> "subscription:rust:protocol"
+                "rules", "groups" -> "subscription:rust:rules"
+                "profile_options", "mode" -> "subscription:rust:options"
+                else -> "subscription:rust:format"
             }
         }
         return prepared.substring(3).also {
-            check(RustEngineRuntime.validate(it)) { "Rust 内核未通过配置校验；原配置未修改" }
+            val valid = try { RustEngineRuntime.validate(it) }
+                catch (_: Exception) { throw IllegalStateException("subscription:rust:core") }
+            check(valid) { "subscription:rust:format" }
         }
     }
 

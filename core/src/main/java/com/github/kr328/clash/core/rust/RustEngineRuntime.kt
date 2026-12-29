@@ -69,12 +69,13 @@ object RustEngineRuntime {
 
     /** home must be an app-private, per-subscription *runtime* directory, not the user's profile. */
     @Synchronized
-    fun start(home: File, yaml: String, mode: String = "", ipv6: Boolean = false) {
+    internal fun start(home: File, yaml: String, mode: String = "", ipv6: Boolean = false): RustStartedConfigReceipt {
         check(!ownsNative) { "Rust 内核已启动，请勿重复连接" }
         require(mode in setOf("", "rule", "global", "direct")) { "Rust 内核运行模式无效" }
         require(yaml.isNotBlank() && yaml.length <= MAX_CONFIG) { "Rust 配置为空或过大" }
         val bytes = yaml.toByteArray(Charsets.UTF_8)
         require(bytes.size <= MAX_CONFIG) { "Rust 配置过大" }
+        val preparedDigest = RustNodeShares.digestBytes(bytes)
         check(home.isDirectory || home.mkdirs()) { "无法准备 Rust 内核的私有运行目录" }
 
         // Rust reads this conventional filename during startup and retains the parsed configuration.
@@ -85,6 +86,7 @@ object RustEngineRuntime {
         try {
             temporary.outputStream().use { it.write(bytes) }
             check(temporary.renameTo(config)) { "无法暂存 Rust 配置，原订阅未修改" }
+            check(RustNodeShares.digestFile(config) == preparedDigest) { "Rust 配置暂存校验失败" }
             failure = "Rust 内核初始化失败"
             val core = MeowCore
             core.nativeSetHomeDir(home.absolutePath)
@@ -114,6 +116,7 @@ object RustEngineRuntime {
             }
             tunIpv6 = actualIpv6
             endpoint = candidate
+            return RustStartedConfigReceipt(candidate, preparedDigest)
         } catch (e: Throwable) {
             stop()
             if (e is Error && e !is LinkageError) throw e
@@ -124,6 +127,7 @@ object RustEngineRuntime {
             // owned Rust structs, and deletes config.android-stripped.yaml after parsing.
             // File/remote providers are excluded by the preview compatibility gate.
             // config.yaml here is only our temporary private copy, never the original.
+            bytes.fill(0)
             temporary.delete()
             config.delete()
         }

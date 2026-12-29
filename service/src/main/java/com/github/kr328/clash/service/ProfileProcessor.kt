@@ -4,6 +4,7 @@ import com.github.kr328.clash.common.log.DiagnosticJournal as D
 
 import android.content.Context
 import android.net.Uri
+import com.github.kr328.clash.common.util.AccountImportFence
 import androidx.room.withTransaction
 import com.github.kr328.clash.service.data.Database
 import com.github.kr328.clash.core.Clash
@@ -95,19 +96,30 @@ object ProfileProcessor {
     } catch (error: Exception) {
         D.record(D.Source.PROFILE, D.Event.PROFILE_FAILED, D.Level.WARNING)
         throw error
+    } catch (error: LinkageError) {
+        if (!Clash.isRust) throw error
+        D.record(D.Source.PROFILE, D.Event.PROFILE_FAILED, D.Level.WARNING)
+        throw IllegalStateException("subscription:rust:core")
     }
 
-    private suspend fun install(context: Context, draft: Pending, old: Imported?, meta: SubscriptionMeta?, removeDraft: Boolean) {
+    private suspend fun install(context: Context, draft: Pending, old: Imported?, meta: SubscriptionMeta?,
+                                removeDraft: Boolean, accountGeneration: String? = null) {
         currentCoroutineContext().ensureActive()
         // Once the first rename happens, finish the paired database/filesystem transaction.
         withContext(NonCancellable) {
             val installed = draft.toInstalled(old, meta)
-            ProfileStorage.replace(context.processingDir, context.importedDir.resolve(draft.uuid.toString())) {
-                Database.database.withTransaction {
-                    if (old == null) ImportedDao().insert(installed) else ImportedDao().update(installed)
-                    if (removeDraft) PendingDao().remove(draft.uuid)
+            suspend fun replace() {
+                ProfileStorage.replace(context.processingDir, context.importedDir.resolve(draft.uuid.toString())) {
+                    Database.database.withTransaction {
+                        if (old == null) ImportedDao().insert(installed) else ImportedDao().update(installed)
+                        if (removeDraft) PendingDao().remove(draft.uuid)
+                    }
                 }
             }
+            if (accountGeneration == null) replace() else
+                check(AccountImportFence.commitIfCurrent(context.filesDir, accountGeneration, draft.source) {
+                    replace()
+                }) { "Account changed" }
             if (removeDraft) context.pendingDir.resolve(draft.uuid.toString()).deleteRecursively()
             context.sendProfileChanged(draft.uuid)
             D.record(D.Source.PROFILE, if (old == null) D.Event.PROFILE_IMPORT else D.Event.PROFILE_UPDATE)
@@ -143,8 +155,11 @@ object ProfileProcessor {
     // Automated imports/refreshes prepare their own validated staging copy. They never patch,
     // consume, or "clean up" a draft owned by a person editing the same subscription.
     suspend fun installUrl(context: Context, id: UUID?, expectedSource: String, name: String, source: String,
-                           interval: Long, callback: IFetchObserver? = null): UUID = withContext(Dispatchers.IO) {
+                           interval: Long, callback: IFetchObserver? = null,
+                           accountGeneration: String? = null): UUID = withContext(Dispatchers.IO) {
         processLock.withLock {
+            if (accountGeneration != null)
+                check(AccountImportFence.matches(context.filesDir, accountGeneration, source)) { "Account changed" }
             val uuid = id ?: UUID.randomUUID()
             suspend fun requireUniqueSource() {
                 if (id != null) return
@@ -177,7 +192,7 @@ object ProfileProcessor {
                 requireUniqueSource()
                 check(!PendingDao().exists(uuid)) { "subscription:draft" }
                 check(ImportedDao().queryByUUID(uuid) == old) { "subscription:changed" }
-                install(context, draft, old, meta, false)
+                install(context, draft, old, meta, false, accountGeneration)
             }
             uuid
         }
@@ -264,12 +279,19 @@ object ProfileProcessor {
         }
     }
 
-    suspend fun activeIfCurrent(context: Context, uuid: UUID, expected: UUID?): Boolean = edit {
+    suspend fun activeIfCurrent(context: Context, uuid: UUID, expected: UUID?,
+                                accountGeneration: String? = null): Boolean = edit {
         val store = ServiceStore(context)
         val effective = store.activeProfile?.takeIf { ImportedDao().exists(it) }
         if (effective != expected || !ImportedDao().exists(uuid)) return@edit false
+        if (accountGeneration != null) {
+            val actual = ImportedDao().queryByUUID(uuid) ?: return@edit false
+            if (actual.type != Profile.Type.Url || PendingDao().exists(uuid)) return@edit false
+            if (!AccountImportFence.activateIfCurrent(context.filesDir, accountGeneration, actual.source) {
+                    if (expected != uuid) store.activeProfile = uuid
+                }) return@edit false
+        } else if (expected != uuid) store.activeProfile = uuid
         if (expected != uuid) {
-            store.activeProfile = uuid
             context.sendProfileChanged(uuid)
             D.record(D.Source.PROFILE, D.Event.PROFILE_ACTIVATED)
         }
