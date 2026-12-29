@@ -56,6 +56,7 @@
 
 - [ARM64 双内核兼容和发布验收](docs/DUAL-CORE-ACCEPTANCE.md)
 - [Rust 多平台路线](docs/RUST-PLATFORM-BOUNDARY.md)
+- [Rust Android APK 瘦身路线与手动 A/B 试验](docs/RUST-APK-SIZE-ROADMAP.md)
 - [Sparkle 平台研究及 AI 控制架构](docs/SPARKLE-PLATFORM-DESIGN-REVIEW.md)
 - [Android Magisk/KernelSU 平台计划、Surfing 重点研究与测试矩阵](docs/ANDROID-MAGISK-PLATFORM-PLAN.md)
 - [Magisk 与跨平台响应式 UI、控制回执设计](docs/ANDROID-MAGISK-UX-AND-CONTROL.md)

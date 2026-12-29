@@ -1,0 +1,354 @@
+# Optional size experiment only. No signing, release, tag or default-build changes.
+name: Experimental Rust APK size A-B (unsigned)
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment:
+        description: 'Choose ONE comparison; full protocol features stay enabled'
+        type: choice
+        required: true
+        default: thin-lto-strip
+        options:
+          - thin-lto-strip
+          - opt-size
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-size-experiment-${{ github.sha }}-${{ inputs.experiment }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    name: ARM64 unsigned / ${{ matrix.case }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [baseline, candidate]
+    env:
+      SIZE_CASE: ${{ matrix.case }}
+      SIZE_EXPERIMENT: ${{ inputs.experiment }}
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Assert identical input, unsigned only
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ ! -e signing.properties ]]
+          # Tracked encrypted keystore is not required for this unsigned experiment.
+          rm -f -- release.keystore
+          [[ ! -e signing.properties && ! -e release.keystore ]]
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-disabled: true
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-download-base-url: 'https://github.com/MetaCubeX/go/releases/download/build'
+          go-version: '1.26'
+          cache: false
+      - name: Prepare pinned Mihomo helper exactly as ordinary dual-core CI
+        run: |
+          set -euo pipefail
+          python3 tools/apply_mihomo_diagnostics.py
+          (cd "$(go env GOROOT)" && for p in "$GITHUB_WORKSPACE"/.github/patch/*.patch; do patch -p1 < "$p"; done)
+          (cd core/src/foss/golang && go mod tidy)
+          (cd core/src/main/golang && go mod tidy)
+      - name: Set up pinned Android and Rust toolchains
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "ndk;29.0.14206865" "cmake;3.22.1"
+          sudo apt-get update -qq
+          sudo apt-get install -y libclang-dev ninja-build cmake make perl pkg-config
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android
+          echo "CMAKE=$ANDROID_HOME/cmake/3.22.1/bin/cmake" >> "$GITHUB_ENV"
+      - name: Verify pinned Rust source and native gate fixtures
+        run: |
+          set -euo pipefail
+          export MEOW_ANDROID_SOURCE="$RUNNER_TEMP/meow-android"
+          git init -q "$MEOW_ANDROID_SOURCE"
+          git -C "$MEOW_ANDROID_SOURCE" fetch --quiet --no-tags --depth=1             https://github.com/meow-rs/meow-android.git e182554db37682b81204f56c4960fec6e677ef6e
+          git -C "$MEOW_ANDROID_SOURCE" update-ref HEAD FETCH_HEAD
+          python3 -B core/src/rust/test_build.py -v
+          echo "MEOW_ANDROID_SOURCE=$MEOW_ANDROID_SOURCE" >> "$GITHUB_ENV"
+      - name: Existing native and host contract tests (same source; once)
+        if: matrix.case == 'baseline'
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools -p 'test_engine_apk.py'
+          python3 -m unittest discover -s tools -p test_purpose_serializer_gate.py
+          python3 -m unittest discover -s tools -p test_app_policy_serializer_gate.py
+          python3 -m unittest discover -s tools -p test_purpose_catalog.py
+          (cd core/src/main/golang && go test -mod=mod -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/... github.com/metacubex/mihomo/dns github.com/metacubex/mihomo/transport/anytls/session github.com/metacubex/mihomo/adapter/outboundgroup)
+          (cd platform/rust-control && rustup run 1.100.1 cargo test --locked)
+          host_crate="$RUNNER_TEMP/meow-owner-host"
+          python3 tools/prepare_meow_ffi.py --source "$MEOW_ANDROID_SOURCE" --dest "$host_crate" --offline
+          (cd "$host_crate" && rustup run 1.100.1 cargo test --locked --lib purpose_owner::tests -- --nocapture) | tee "$RUNNER_TEMP/meow-owner-host-tests.log"
+          grep -Eq 'test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/meow-owner-host-tests.log"
+      - name: Build isolated Rust APK with only the chosen profile variation
+        run: |
+          set -euo pipefail
+          # Fresh runner per matrix cell. Do not reuse default native target
+          # across profiles or inherit a runner profile setting accidentally.
+          while IFS= read -r variable; do
+            [[ -z "$variable" ]] || unset "$variable"
+          done < <(compgen -e | grep '^CARGO_PROFILE_RELEASE_' || true)
+
+          case "$SIZE_CASE:$SIZE_EXPERIMENT" in
+            baseline:thin-lto-strip|baseline:opt-size) ;;
+            candidate:thin-lto-strip)
+              export CARGO_PROFILE_RELEASE_LTO=thin
+              export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+              export CARGO_PROFILE_RELEASE_STRIP=symbols
+              ;;
+            candidate:opt-size)
+              # Separate experiment: change only opt-level, not LTO/strip.
+              export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
+              ;;
+            *) exit 2 ;;
+          esac
+          mkdir -p experiment-evidence
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          profile = {k: v for k, v in os.environ.items() if k.startswith("CARGO_PROFILE_RELEASE_")}
+          Path("experiment-evidence/profile.json").write_text(json.dumps(profile, sort_keys=True) + "\n")
+          PY
+          # Native preBuild may already compile release-profile Rust even
+          # for JVM/debug tests. Run baseline tests under these SAME sanitized
+          # environment settings so no stale FFI build uses another profile.
+          tasks=(:app:assembleAlphaRelease)
+          if [[ "$SIZE_CASE" == baseline ]]; then
+            tasks=(app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest
+                   service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest "${tasks[@]}")
+          fi
+          ./gradlew --no-daemon --stacktrace -PcmfaEngine=rust "${tasks[@]}"
+          [[ ! -e signing.properties && ! -e release.keystore ]]
+      - name: Validate actual APK and collect post-AGP size evidence
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(build-rust/app/outputs/apk/alpha/release/*.apk)
+          [[ ${#apks[@]} -eq 1 ]]
+          apk="${apks[0]}"
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          # A production-signed or accidentally debug-signed artifact must
+          # never be labelled as this unsigned size experiment.
+          [[ -x "$bt/apksigner" ]]
+          if "$bt/apksigner" verify --verbose "$apk" > experiment-evidence/apksigner-check.txt 2>&1; then
+            echo "Refusing an APK that verifies as signed in an unsigned experiment" >&2
+            exit 1
+          else
+            status=$?
+            [[ "$status" == 1 ]] || { echo "Unexpected apksigner status" >&2; exit 1; }
+          fi
+          python3 .github/scripts/verify-engine-apk.py --require-purpose-policy --engine rust --aapt "$bt/aapt" "$apk"
+          python3 .github/scripts/verify-purpose-serializer.py "$apk"
+          python3 .github/scripts/verify-app-policy-serializer.py "$apk"
+
+          export EXPERIMENT_APK="$apk" EXPERIMENT_BUILD_TOOLS="$bt"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, sys, zipfile
+          from collections import Counter
+          root = pathlib.Path.cwd()
+          evidence = root / "experiment-evidence"
+          apk = pathlib.Path(os.environ["EXPERIMENT_APK"])
+          engine = "rust"
+          pins = "e182554db37682b81204f56c4960fec6e677ef6e"
+          src = os.environ["MEOW_ANDROID_SOURCE"]
+          crate = "core/src/main/rust/meow-android-ffi/"
+          ndk = pathlib.Path(os.environ["ANDROID_HOME"]) / "ndk/29.0.14206865"
+          bt = pathlib.Path(os.environ["EXPERIMENT_BUILD_TOOLS"])
+          readelf = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          libs = ["libclash.so", "libbridge.so", "libmeow_android_ffi.so"]
+          abi = "arm64-v8a"
+
+          def sha(p):
+              with p.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+
+          def pinned_sha(name):
+              b = subprocess.check_output(["git", "-C", src, "show", pins + ":" + crate + name])
+              return hashlib.sha256(b).hexdigest()
+
+          def evidence_elf(path, label):
+              output = subprocess.check_output([str(readelf), "--wide", "--sections",
+                  "--program-headers", "--dyn-syms", "--dynamic", str(path)], text=True)
+              (evidence / (label + ".elf.txt")).write_text(output)
+              return {"bytes": path.stat().st_size, "sha256": sha(path),
+                      "relative_path": str(path.relative_to(root))}
+
+          # Fail instead of estimating an unobserved AGP stage. Search only
+          # the named app intermediate and exact release variant/ABI.
+          def stage_file(stage, lib):
+              directory = root / "build-rust/app/intermediates" / stage
+              candidates = [p for p in directory.rglob(lib)
+                            if p.is_file() and "alphaRelease" in p.parts and abi in p.parts]
+              if len(candidates) != 1:
+                  raise ValueError(f"Expected one actual {stage}/{lib}; found {len(candidates)}")
+              return candidates[0]
+
+          report = {
+              "sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "engine": engine, "abi": abi, "ndk": sha(ndk / "source.properties"),
+              "meow_android": pins, "cargo_lock_sha256": pinned_sha("Cargo.lock"),
+              "cargo_toml_sha256": pinned_sha("Cargo.toml"),
+              "go_main_sum_sha256": sha(root / "core/src/main/golang/go.sum"),
+              "go_foss_sum_sha256": sha(root / "core/src/foss/golang/go.sum"),
+              "mihomo_sha": subprocess.check_output(
+                  ["git", "-C", "core/src/foss/golang/clash", "rev-parse", "HEAD"], text=True).strip(),
+              "rustc": subprocess.check_output(["rustup", "run", "1.100.1", "rustc", "--version"], text=True).strip(),
+              "toolchain": {
+                  "go": subprocess.check_output(["go", "version"], text=True).strip(),
+                  "java": subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True).strip(),
+                  "cmake": subprocess.check_output([os.environ["CMAKE"], "--version"], text=True).splitlines()[0],
+                  "ndk_clang": subprocess.check_output([str(readelf.with_name("clang")), "--version"], text=True).splitlines()[0],
+                  "build_tools": sha(bt / "source.properties"),
+                  "gradle_properties": sha(root / "gradle/wrapper/gradle-wrapper.properties"),
+                  "gradle_jar": sha(root / "gradle/wrapper/gradle-wrapper.jar"),
+                  "gradle_catalog": sha(root / "gradle/libs.versions.toml"),
+              },
+              "case": os.environ["SIZE_CASE"], "experiment": os.environ["SIZE_EXPERIMENT"],
+              "profile": json.loads((evidence / "profile.json").read_text()),
+              "apk": {"bytes": apk.stat().st_size, "sha256": sha(apk), "native": {}, "groups": {}},
+              "native_stages": {}
+          }
+          raw = root / "build-rust/core/generated/meow/jniLibs" / abi / "libmeow_android_ffi.so"
+          report["native_stages"]["raw"] = {"libmeow_android_ffi.so": evidence_elf(raw, "raw-meow")}
+          for category in ("merged_native_libs", "stripped_native_libs"):
+              report["native_stages"][category] = {
+                  lib: evidence_elf(stage_file(category, lib), category + "-" + lib)
+                  for lib in libs
+              }
+
+          sys.path.insert(0, str(root / "tools"))
+          from build_meow_ffi import check_elf
+          groups = Counter()
+          with zipfile.ZipFile(apk) as archive:
+              # Also reject an invalid/partial signature rather than assuming
+              # apksigner failure alone proves there is no signing material.
+              import re
+              if any(re.fullmatch(r"META-INF/(?:[^/]+\.(SF|RSA|DSA|EC)|SIG-[^/]+)", n, re.IGNORECASE)
+                     for n in archive.namelist()):
+                  raise ValueError("Unexpected v1 signing records")
+              with apk.open("rb") as f:
+                  if archive.start_dir >= 16:
+                      f.seek(archive.start_dir - 16)
+                      if f.read(16) == b"APK Sig Block 42":
+                          raise ValueError("Unexpected APK signing block")
+              for lib in libs:
+                  member = "lib/" + abi + "/" + lib
+                  item = archive.getinfo(member)
+                  path = evidence / lib
+                  with archive.open(member) as stream, path.open("wb") as dst:
+                      import shutil
+                      shutil.copyfileobj(stream, dst)
+                  if lib == "libmeow_android_ffi.so":
+                      # Recheck 16KiB load offsets, required JNI and allowed
+                      # DT_NEEDED on the actual packaged Rust library.
+                      check_elf(path, readelf)
+                  report["apk"]["native"][lib] = {
+                      **evidence_elf(path, "packaged-" + lib),
+                      "zip_compressed_bytes": item.compress_size,
+                      "zip_uncompressed_bytes": item.file_size
+                  }
+                  if report["apk"]["native"][lib]["sha256"] != report["native_stages"]["stripped_native_libs"][lib]["sha256"]:
+                      raise ValueError("Packaged native bytes do not match AGP stripped stage: " + lib)
+                  path.unlink()  # avoid duplicating libraries in evidence
+              for item in archive.infolist():
+                  name = item.filename
+                  group = ("native" if name.startswith("lib/") else
+                           "geo" if name in ("assets/geoip.metadb", "assets/geosite.dat") else
+                           "dex" if name.endswith(".dex") and "/" not in name else
+                           "resources" if name.startswith("res/") or name == "resources.arsc" else "other")
+                  groups[group] += item.compress_size
+          report["apk"]["groups"] = dict(groups)
+          (evidence / "size-metrics.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+          print(json.dumps(report, indent=2, sort_keys=True))
+          PY
+
+          short="${GITHUB_SHA:0:12}"
+          name="cmfa-rust-arm64-v8a-experimental-$SIZE_EXPERIMENT-$SIZE_CASE-$short-unsigned.apk"
+          cp "$apk" "experiment-evidence/$name"
+          (cd experiment-evidence && sha256sum "$name" > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-apk-experimental-${{ inputs.experiment }}-${{ matrix.case }}-${{ github.sha }}-unsigned
+          path: experiment-evidence/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-size-metrics-${{ inputs.experiment }}-${{ matrix.case }}-${{ github.sha }}
+          path: experiment-evidence/size-metrics.json
+          if-no-files-found: error
+          retention-days: 7
+
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rust-size-metrics-${{ inputs.experiment }}-*-${{ github.sha }}
+          path: metrics
+          merge-multiple: false
+      - name: Compare same-input APK and AGP stage sizes
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          records = [json.loads(p.read_text()) for p in pathlib.Path("metrics").rglob("size-metrics.json")]
+          if len(records) != 2 or {r["case"] for r in records} != {"baseline", "candidate"}:
+              raise ValueError("Expected baseline and candidate metrics")
+          a, b = sorted(records, key=lambda r: r["case"])
+          for key in ("sha", "engine", "abi", "ndk", "meow_android", "cargo_lock_sha256",
+                      "cargo_toml_sha256", "go_main_sum_sha256", "go_foss_sum_sha256",
+                      "mihomo_sha", "rustc", "toolchain", "experiment"):
+              if a[key] != b[key]:
+                  raise ValueError("Non-identical experimental input: " + key)
+          if a["sha"] != os.environ["GITHUB_SHA"] or a["engine"] != "rust" or a["abi"] != "arm64-v8a" or a["experiment"] not in ("thin-lto-strip","opt-size"):
+              raise ValueError("Incorrect experiment identity")
+          if set(a["apk"]["native"]) != set(b["apk"]["native"]) or set(a["native_stages"]) != set(b["native_stages"]) or any(set(a["native_stages"][k]) != set(b["native_stages"][k]) for k in a["native_stages"]):
+              raise ValueError("Incomplete or differing measured native inventory")
+          if a["profile"]:
+              raise ValueError("Baseline has unexpected release profile overrides")
+          expected = ({"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
+                       "CARGO_PROFILE_RELEASE_STRIP": "symbols"} if b["experiment"] == "thin-lto-strip"
+                      else {"CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"})
+          if b["profile"] != expected:
+              raise ValueError("Candidate profile differs from the selected experiment")
+          lines = ["## Experimental unsigned ARM64 Rust size A/B", "",
+                   f"SHA: {a['sha']} | Experiment: {a['experiment']} | same full features/Cargo.lock", "",
+                   "| Metric | Baseline bytes | Candidate bytes | Delta bytes | Delta % |",
+                   "|---|---:|---:|---:|---:|"]
+          def add(label, old, new):
+              change = (new - old) / old * 100 if old else 0
+              lines.append(f"| {label} | {old:,} | {new:,} | {new-old:+,} | {change:+.2f}% |")
+          add("APK total", a["apk"]["bytes"], b["apk"]["bytes"])
+          for key in sorted(a["apk"]["native"]):
+              for field in ("zip_compressed_bytes", "zip_uncompressed_bytes"):
+                  add(f"{key} / {field}", a["apk"]["native"][key][field], b["apk"]["native"][key][field])
+          for stage in sorted(a["native_stages"]):
+              for lib in sorted(a["native_stages"][stage]):
+                  add(f"{stage} / {lib}", a["native_stages"][stage][lib]["bytes"],
+                      b["native_stages"][stage][lib]["bytes"])
+          lines += ["", "Build/size evidence only. No signing, publishing, device or connectivity claim."]
+          text = "\n".join(lines) + "\n"
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(text)
+          PY
