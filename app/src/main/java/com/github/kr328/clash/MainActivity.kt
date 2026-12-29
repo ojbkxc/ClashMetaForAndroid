@@ -252,7 +252,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                                     withClash {
                                         parseLocalPurposeRoutes(patchLocalPurposeRoute(
                                             before.profileId, before.revision, before.generation,
-                                            outgoing.purpose.wireName, ""))
+                                            outgoing.purpose, ""))
                                     }
                                 }
                                 if (result == null) {

@@ -32,7 +32,8 @@ class CompactListsTest {
         assertTrue(source.contains("binding.chooseRoutePurpose.visibility == View.VISIBLE"))
         assertTrue(source.contains("configurePurposes = { openLocalPurposeRoutes() }"))
         val menu = repo.resolve("design/src/main/java/com/github/kr328/clash/design/component/ProxyMenu.kt").readText()
-        assertTrue(menu.contains("if (canConfigurePurposes()) row(advanced"))
+        assertTrue(menu.substringBefore("val advanced = LinearLayout(context)").contains("if (canConfigurePurposes()) row(list"))
+        assertFalse(menu.contains("if (canConfigurePurposes()) row(advanced"))
     }
 
     @Test fun homeUsesCompactSubscriptionActionsAndNoInlineModeButtons() {

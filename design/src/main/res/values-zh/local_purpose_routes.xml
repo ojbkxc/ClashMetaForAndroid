@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="local_purpose_entry">分流设置</string>
-    <string name="local_purpose_title">分流</string>
-    <string name="local_purpose_explanation">单独设置服务；未设置则继承分类默认或订阅。仅规则模式生效，订阅规则优先。服务地区限制仍适用。</string>
+    <string name="local_purpose_entry">分流管理</string>
+    <string name="local_purpose_title">分流管理</string>
+    <string name="local_purpose_explanation">单独设置服务；未设置则继承分类默认或订阅。按已知服务域名匹配，并非整个 Android 应用。仅规则模式生效，订阅规则优先。服务地区限制仍适用。</string>
     <string name="local_purpose_follow">跟随订阅</string>
     <string name="local_purpose_configured">%1$s</string>
     <string name="local_purpose_target_invalid">不可用：%1$s</string>
@@ -133,4 +133,17 @@
     <string name="local_purpose_reconfirm_title">重新确认路线</string>
     <string name="local_purpose_reconfirm">为「%1$s」重新确认当前「%2$s」路线？它可能与之前保存的同名路线不同，订阅规则优先。</string>
     <string name="local_purpose_choice_selected">当前选择</string>
+    <string name="local_purpose_add">＋ 添加规则</string>
+    <string name="local_purpose_catalog_title">服务库</string>
+    <string name="local_purpose_back_configured">返回已配置规则</string>
+    <string name="local_purpose_add_website">添加自定义网站</string>
+    <string name="local_purpose_website_hint">example.com</string>
+    <string name="local_purpose_website_explanation">填写单个完整域名，不含网址协议、路径、IP 地址或通配符。仅匹配该域名，优先于本地服务默认，订阅规则仍优先。最多添加 32 个网站。</string>
+    <string name="local_purpose_website_invalid">请输入有效域名，例如 example.com。</string>
+    <string name="local_purpose_website_no_target">该网站目前没有可选择的路线。</string>
+    <string name="local_purpose_select_route">选择路线</string>
+    <string name="local_purpose_save_apply">保存并应用</string>
+    <string name="local_purpose_remove">清除</string>
+    <string name="local_purpose_website_limit">已配置 32 个自定义网站</string>
+    <string name="local_purpose_custom_websites">自定义网站</string>
 </resources>

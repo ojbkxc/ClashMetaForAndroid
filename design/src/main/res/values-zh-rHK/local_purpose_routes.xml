@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="local_purpose_entry">分流設定</string>
-    <string name="local_purpose_title">分流</string>
-    <string name="local_purpose_explanation">單獨設定服務；未設定則繼承分類預設或訂閱。僅規則模式生效，訂閱規則優先。服務地區限制仍適用。</string>
+    <string name="local_purpose_entry">分流管理</string>
+    <string name="local_purpose_title">分流管理</string>
+    <string name="local_purpose_explanation">單獨設定服務；未設定則繼承分類預設或訂閱。按已知服務網域匹配，並非整個 Android 應用程式。僅規則模式生效，訂閱規則優先。服務地區限制仍適用。</string>
     <string name="local_purpose_follow">跟隨訂閱</string>
     <string name="local_purpose_configured">%1$s</string>
     <string name="local_purpose_target_invalid">無法使用：%1$s</string>
@@ -133,4 +133,17 @@
     <string name="local_purpose_reconfirm_title">重新確認路線</string>
     <string name="local_purpose_reconfirm">為「%1$s」重新確認目前「%2$s」路線？它可能與之前儲存的同名路線不同，訂閱規則優先。</string>
     <string name="local_purpose_choice_selected">目前選擇</string>
+    <string name="local_purpose_add">＋ 新增規則</string>
+    <string name="local_purpose_catalog_title">服務庫</string>
+    <string name="local_purpose_back_configured">返回已設定規則</string>
+    <string name="local_purpose_add_website">新增自訂網站</string>
+    <string name="local_purpose_website_hint">example.com</string>
+    <string name="local_purpose_website_explanation">輸入單一完整網域名稱，不含網址協定、路徑、IP 位址或萬用字元。僅匹配該網域，優先於本地服務預設，訂閱規則仍優先。最多新增 32 個網站。</string>
+    <string name="local_purpose_website_invalid">請輸入有效網域名稱，例如 example.com。</string>
+    <string name="local_purpose_website_no_target">此網站目前沒有可選擇的路線。</string>
+    <string name="local_purpose_select_route">選擇路線</string>
+    <string name="local_purpose_save_apply">儲存並套用</string>
+    <string name="local_purpose_remove">清除</string>
+    <string name="local_purpose_website_limit">已設定 32 個自訂網站</string>
+    <string name="local_purpose_custom_websites">自訂網站</string>
 </resources>

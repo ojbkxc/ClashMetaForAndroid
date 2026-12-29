@@ -24,7 +24,6 @@ import com.github.kr328.clash.design.model.HomeProxyScope
 import com.github.kr328.clash.design.model.HomeHeroChrome
 import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
-import com.github.kr328.clash.design.model.LocalPurposeKind
 import com.github.kr328.clash.design.model.LocalPurposeRecovery
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.limitReadableWidth
@@ -54,7 +53,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private val binding = DesignMainBinding
         .inflate(context.layoutInflater, context.root, false)
 
-    data class PurposeClear(val snapshot: LocalPurposeRoutes, val purpose: LocalPurposeKind)
+    data class PurposeClear(val snapshot: LocalPurposeRoutes, val purpose: String)
 
     private var recoverySheet: LocalPurposeRouteSheet? = null
     private var pendingClear: PurposeClear? = null

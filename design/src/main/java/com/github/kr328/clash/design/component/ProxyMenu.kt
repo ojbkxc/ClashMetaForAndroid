@@ -268,6 +268,8 @@ class ProxyMenu(
         val sorts = listOf(ProxySort.Default, ProxySort.Title, ProxySort.Delay)
         choice(list, R.drawable.ic_baseline_swap_vert, R.string.sort, listOf(R.string.default_, R.string.name, R.string.route_sort_node_latency),
             sorts.indexOf(uiStore.proxySort)) { uiStore.proxySort = sorts[it]; requests.trySend(ProxyDesign.Request.ReloadAll) }
+        // Frequently used, user-configured routing belongs at the first menu level.
+        if (canConfigurePurposes()) row(list, R.drawable.ic_home_settings_line, R.string.local_purpose_entry, action = configurePurposes)
         val advanced = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -285,7 +287,6 @@ class ProxyMenu(
         }
         updateDisclosure()
         body.addView(advanced)
-        if (canConfigurePurposes()) row(advanced, R.drawable.ic_home_settings_line, R.string.local_purpose_entry, action = configurePurposes)
         row(advanced, R.drawable.ic_outline_info, R.string.proxy_more_delay) {
             val detail = listOfNotNull(context.getString(R.string.route_latency_help_body), testCoverage()).joinToString("\n\n")
             MaterialAlertDialogBuilder(context).setTitle(R.string.proxy_more_delay)

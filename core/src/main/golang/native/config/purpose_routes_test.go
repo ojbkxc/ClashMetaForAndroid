@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -527,5 +528,200 @@ func TestGranularPurposeDomainPartitionExactlyMatchesLegacy(t *testing.T) {
 			legacy = append(legacy, leaves[child]...)
 		}
 		check(name, legacy)
+	}
+}
+
+func TestCustomWebsiteHostCanonical(t *testing.T) {
+	maximum := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 61)
+	for _, host := range []string{"example.com", "www.example.com", "a-b.example.a1", "xn--fiqs8s.example.com", maximum} {
+		if got, ok := customWebsiteHost("website:" + host); !ok || got != host {
+			t.Fatalf("valid host %q rejected", host)
+		}
+	}
+	invalid := []string{
+		"", "example.com", "Website:example.com", "website:EXAMPLE.com", "website:example.COM", "website:",
+		"website:example", "website:.example.com", "website:example.com.", "website:example..com", "website:-example.com", "website:example-.com",
+		"website:example.c-om-", "website:example.-com", "website:example.123", "website:127.0.0.1", "website:[2001:db8::1]", "website:2001:db8::1",
+		"website:*.example.com", "website:https://example.com", "website://example.com", "website:example.com:443", "website:example.com/a", "website:example.com?q=x", "website:example.com#x",
+		"website:user@example.com", "website:example.com%2e", "website:example.com ", "website: example.com", "website:example.com\t", "website:example.com\n", "website:examp\x00le.com",
+		"website:foo_bar.com", "website:例子.com", "website:example.com\\", "website:" + strings.Repeat("a", 64) + ".com", "website:" + maximum + "a",
+	}
+	for _, suffix := range []string{"local", "localhost", "internal", "lan", "home", "test", "invalid"} {
+		invalid = append(invalid, "website:host."+suffix)
+	}
+	for _, id := range invalid {
+		if got, ok := customWebsiteHost(id); ok {
+			t.Fatalf("invalid ID %q accepted as %q", id, got)
+		}
+	}
+}
+
+func TestCustomWebsitePolicyBoundsAndUntrustedWire(t *testing.T) {
+	_, cfg, fps := parsedPurposeFixture(t)
+	id := "12345678-1234-1234-1234-123456789abc"
+	path := filepath.Join(t.TempDir(), id)
+	makePolicy := func(routes []PurposeRoute) PurposeRoutePolicy {
+		return PurposeRoutePolicy{ProfileID: id, Revision: "42", Routes: routes}
+	}
+	base := make([]PurposeRoute, 0, len(purposeOrder))
+	for _, name := range purposeOrder {
+		base = append(base, PurposeRoute{Purpose: name, Group: "b", Fingerprint: fps["b"]})
+	}
+	custom := make([]PurposeRoute, 0, maxPurposeWebsites+1)
+	for i := 0; i <= maxPurposeWebsites; i++ {
+		custom = append(custom, PurposeRoute{Purpose: "website:h" + strconv.Itoa(i) + ".example.com", Group: "b", Fingerprint: fps["b"]})
+	}
+	valid := append(append([]PurposeRoute(nil), base...), custom[:maxPurposeWebsites]...)
+	if len(valid) != 124 {
+		t.Fatal("wrong total capacity", len(valid))
+	}
+	decode := func(policy PurposeRoutePolicy) (PurposeRoutePolicy, error) {
+		encoded, err := json.Marshal(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decodePurposePolicy(path, string(encoded))
+	}
+	policy, err := decode(makePolicy(valid))
+	if err != nil || len(policy.Routes) != 124 || policy.Routes[92].Purpose != custom[0].Purpose {
+		t.Fatalf("valid local policy rejected: %v", err)
+	}
+	rules, err := buildPurposeOverlay(cfg, policy, fps)
+	if err != nil || len(rules) != len(cfg.Rules)+156+32 {
+		t.Fatalf("unexpected maximal rule count: %d, %v", len(rules), err)
+	}
+	if len(purposeDomains) != 92 || len(purposeDomains[custom[0].Purpose]) != 0 {
+		t.Fatal("custom data leaked into static catalog")
+	}
+	for _, routes := range [][]PurposeRoute{
+		custom,
+		append(append([]PurposeRoute(nil), valid...), custom[maxPurposeWebsites]),
+		{custom[0], custom[0]}, {base[0], base[0]},
+		{{Purpose: "website:Example.com", Group: "b", Fingerprint: fps["b"]}},
+		{{Purpose: "website:example.com/path", Group: "b", Fingerprint: fps["b"]}},
+		{{Purpose: "unknown", Group: "b", Fingerprint: fps["b"]}},
+	} {
+		if _, err := decode(makePolicy(routes)); err != errPurposeInvalid {
+			t.Fatalf("invalid wire accepted: %v", err)
+		}
+		if _, err := buildPurposeOverlay(cfg, makePolicy(routes), fps); err != errPurposeInvalid {
+			t.Fatalf("invalid native input accepted: %v", err)
+		}
+	}
+	stale := custom[0]
+	stale.Fingerprint = fps["a"]
+	if _, err := buildPurposeOverlay(cfg, makePolicy([]PurposeRoute{stale}), fps); err != errPurposeReselect {
+		t.Fatalf("stale custom target accepted: %v", err)
+	}
+	stale.Fingerprint = "invalid"
+	if _, err := decode(makePolicy([]PurposeRoute{stale})); err != errPurposeInvalid {
+		t.Fatalf("invalid fingerprint wire accepted: %v", err)
+	}
+	if _, err := buildPurposeOverlay(cfg, makePolicy([]PurposeRoute{stale}), fps); err != errPurposeReselect {
+		t.Fatalf("invalid fingerprint accepted: %v", err)
+	}
+}
+
+func TestCustomWebsiteOverlayExactOnlyAndAuthoredRulesWin(t *testing.T) {
+	text := strings.Replace(purposeFixture, "  - MATCH,DIRECT", "  - DOMAIN-SUFFIX,example.net,static\n  - MATCH,DIRECT", 1)
+	raw, err := config.UnmarshalRawConfig([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.ParseRawConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fps := purposeGroupFingerprints(raw, cfg)
+	base := append([]C.Rule(nil), cfg.Rules...)
+	originalProxies := make(map[string]C.Proxy, len(cfg.Proxies))
+	for name, proxy := range cfg.Proxies {
+		originalProxies[name] = proxy
+	}
+	var routes = []PurposeRoute{{Purpose: "ai", Group: "a", Fingerprint: fps["a"]}, {Purpose: "streaming", Group: "a", Fingerprint: fps["a"]}}
+	hosts := []string{"chatgpt.com", "gemini.google.com", "www.netflix.com", "api.openai.com", "app.example.net", "docs.example.com"}
+	for _, host := range hosts {
+		routes = append(routes, PurposeRoute{Purpose: "website:" + host, Group: "b", Fingerprint: fps["b"]})
+	}
+	build := func(input []PurposeRoute) []C.Rule {
+		t.Helper()
+		rules, err := buildPurposeOverlay(cfg, PurposeRoutePolicy{Routes: input}, fps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules
+	}
+	match := func(rules []C.Rule, host string) string {
+		for _, rule := range rules {
+			if ok, target := rule.Match(&C.Metadata{Host: host}, C.RuleMatchHelper{}); ok {
+				return target
+			}
+		}
+		return ""
+	}
+	rules := build(routes)
+	if len(rules) != len(base)+20+len(hosts) {
+		t.Fatal("incorrect overlay rule count")
+	}
+	for i := 0; i < len(base)-1; i++ {
+		if rules[i] != base[i] {
+			t.Fatal("authored rule lost identity or first priority", i)
+		}
+	}
+	if rules[len(rules)-1] != base[len(base)-1] {
+		t.Fatal("authored terminal MATCH was altered")
+	}
+	wantOrder := []string{"api.openai.com", "app.example.net", "chatgpt.com", "docs.example.com", "gemini.google.com", "www.netflix.com"}
+	for i, host := range wantOrder {
+		rule := rules[len(base)-1+i]
+		if rule.RuleType() != C.Domain || rule.Payload() != host || rule.Adapter() != "b" {
+			t.Fatalf("incorrect custom rule %d type/payload/target: %v", i, rule)
+		}
+	}
+	want := map[string]string{
+		"chatgpt.com": "b", "www.chatgpt.com": "a", "gemini.google.com": "b", "sub.gemini.google.com": "DIRECT",
+		"docs.example.com": "b", "DOCS.EXAMPLE.COM": "b", "sub.docs.example.com": "DIRECT", "evildocs.example.com": "DIRECT", "docs.example.com.evil.invalid": "DIRECT",
+		"api.openai.com": "REJECT", "www.netflix.com": "DIRECT", "api.netflix.com": "a", "app.example.net": "static", "sub.app.example.net": "static", "": "DIRECT",
+	}
+	for host, target := range want {
+		if got := match(rules, host); got != target {
+			t.Errorf("%q chose %s, want %s", host, got, target)
+		}
+	}
+	reversed := append([]PurposeRoute(nil), routes...)
+	for i, j := 0, len(reversed)-1; i < j; i, j = i+1, j-1 {
+		reversed[i], reversed[j] = reversed[j], reversed[i]
+	}
+	other := build(reversed)
+	for i, r := range rules {
+		if r.RuleType() != other[i].RuleType() || r.Payload() != other[i].Payload() || r.Adapter() != other[i].Adapter() {
+			t.Fatalf("input order changed compiled rule %d", i)
+		}
+	}
+	var cleared []PurposeRoute
+	for _, route := range routes {
+		if route.Purpose != "website:chatgpt.com" {
+			cleared = append(cleared, route)
+		}
+	}
+	after := build(cleared)
+	if len(after) != len(rules)-1 || match(after, "chatgpt.com") != "a" || match(after, "docs.example.com") != "b" || match(after, "api.openai.com") != "REJECT" {
+		t.Fatal("clearing one custom did not restore only its former policy")
+	}
+	if len(cfg.Rules) != len(base) {
+		t.Fatal("original rules modified")
+	}
+	for i, r := range base {
+		if cfg.Rules[i] != r {
+			t.Fatal("original rule changed", i)
+		}
+	}
+	if len(cfg.Proxies) != len(originalProxies) {
+		t.Fatal("proxy registry modified")
+	}
+	for name, proxy := range originalProxies {
+		if cfg.Proxies[name] != proxy {
+			t.Fatal("proxy identity changed", name)
+		}
 	}
 }

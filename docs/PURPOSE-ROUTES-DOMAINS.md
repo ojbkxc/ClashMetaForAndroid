@@ -4,8 +4,8 @@ These are **supplemental**, device-local, opt-in routes for the active profile. 
 
 ## Using the service picker (使用说明)
 
-1. Connect with the desired profile in **Rule** mode (规则). Open **Proxy → More → Advanced options → Routing rules**（代理 → 右上角更多 → 高级选项 → 分流设置）.
-2. Browse the service, or search by name (the search covers the complete catalog). Tap a service and choose a target from the currently verified list. For example, select a fixed node for one service or an eligible selector group for several services. Confirm the change; it is saved only for the active profile. It does not change the shared group's selected member or the main routing mode.
+1. Connect with the desired profile in **Rule** mode (规则). Open **Proxy → More → Routing rules**（代理 → 右上角更多 → 分流设置）.
+2. The initial view lists explicitly configured service and website routes. Tap **Add** (添加) to browse the service library or add a custom website; search there by service name across the complete built-in catalog. Service icons are bundled local illustrations. Tap a service and search/select a target from the currently verified list. For example, select a fixed node for one service or an eligible selector group for several services. Confirm **Save and apply**; the binding is saved only for the active profile. It does not change the shared group's selected member or the main routing mode.
 3. Check the resulting receipt: **loaded** means the local supplemental rules were verified by the core, not that a specific request used one or that a service is reachable. Saved/pending, inactive, reselect and unverified are distinct states. If a profile’s source or target identity changes and a saved binding is no longer valid, select a verified target again or remove the saved choice; an old same-name target is not silently trusted. Switching profiles uses each profile’s own saved bindings, if any.
 4. To remove a service override, choose its **Inherit default** option if a category default exists, or **Follow subscription** if not. To remove the category default itself, clear that category's saved choice. Confirm each removal. The **Configured** tab contains explicit saved bindings; an inherited row is not an extra saved binding.
 5. If stale supplemental selections prevent a connection, disconnect and use Home **用途路线恢复** (restore purpose routes). This recovery screen shows only saved bindings and permits their explicit removal, one by one, without starting the VPN. Reconnect manually when the unwanted bindings have been removed.
@@ -17,8 +17,9 @@ Only targets explicitly offered by the core are available, including eligible fi
 In Rule mode the order is:
 
 1. Original subscription/profile rules before the first terminal `MATCH`, including existing `DIRECT` and `REJECT`. Their order is unchanged.
-2. The explicit local service binding, or its saved category default if the service has no explicit choice, for the service's finite recognized domain scope.
-3. The original terminal `MATCH` and remaining rules. With no terminal `MATCH`, local supplement rules are appended at the end.
+2. An explicitly configured local custom website (exact hostname only).
+3. The explicit local service binding, or its saved category default if the service has no explicit choice, for the service's finite recognized domain scope.
+4. The original terminal `MATCH` and remaining rules. With no terminal `MATCH`, local supplement rules are appended at the end.
 
 Absent a matching local binding, the original subscription/profile's behavior is unchanged. These supplements are inactive outside Rule mode, including Global and Direct modes. They do not change DNS, TUN, transport protocols, location/region detection, carrier charging, or service/account eligibility. A platform's access and region restrictions still apply, and a route selection is not a guarantee of availability. Domains and shared infrastructure not explicitly covered by the catalog, and traffic without a recognized destination hostname, follow the original profile; no catch-all local service rule or automatic regional fallback is added.
 
@@ -43,6 +44,25 @@ The mainland service entries are intentionally restricted to primary product dom
 The `google` pack continues to match exact hosts only: `www.google.com`, `google.com`, `accounts.google.com`, `mail.google.com`, `maps.google.com`, `www.google.co.jp`, `www.google.com.hk`, `play.google.com`, and `drive.google.com`. There is no broad Google or Google APIs suffix, and its scope remains separate from the AI and video entries. DeepSeek has its own pack, not part of the AI default.
 
 These references establish product domain identity; they do not claim complete network coverage. Shared CDNs not explicitly listed, mobile API domains not verified as product-specific, and IP-only traffic inherit the original subscription behavior.
+
+## User-configured exact websites
+
+A custom website is separate from the fixed service library. Add a syntactically valid bare
+DNS hostname such as `www.example.com` and explicitly choose a verified target.
+This feature is local to the active profile and limited to 32 custom hosts. The
+canonical wire ID is `website:<host>` with lowercase ASCII host labels. URL,
+port, path, query, wildcard, IP literals and reserved local/test names are rejected.
+It matches only the exact hostname, not sibling hosts/subdomains or their IP
+addresses. It does not perform DNS discovery, infer extra domains, or alter
+regional restrictions or traffic charging. Syntax validation is not a DNS
+lookup, ownership check, or claim of reachability. An original pre-MATCH rule always
+has priority. Within the local supplement an exact custom website rule precedes
+an otherwise matching service/default binding. Remove it using Follow
+subscription, or offline recovery if the profile cannot connect. The website's
+hostname is stored only as part of the local route policy and its required
+core/UI identity/readback; no remote icon or search request is needed. Normal
+traffic diagnostic logs may independently record hostnames of actual requests,
+subject to their existing privacy and export controls.
 
 ## Independent AI and video services
 

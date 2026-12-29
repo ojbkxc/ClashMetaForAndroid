@@ -102,4 +102,50 @@ class LocalPurposePolicyTest {
         assertEquals(mapOf("ai" to "legacy", "claude" to "second"), clear.routes.associate { it.purpose to it.group })
         assertEquals(listOf("claude"), clear.edit("ai", "", source, generation).routes.map { it.purpose })
     }
+
+    @Test fun customWebsiteRequiresCanonicalDomainSyntax() {
+        val p = LocalPurposePolicy(id.toString())
+        val valid = "website:example.example.com"
+        assertEquals("example.example.com", LocalPurposePolicy.websiteHost(valid))
+        val row = p.edit(valid, "group", source, generation, fingerprint)
+        assertEquals(row, row.validate(id))
+        assertFalse(row.validFor(updated))
+        assertEquals(p.routes, row.edit(valid, "", updated, updated).routes)
+        val bad = listOf("website:", "website:example", "website:Example.com", "website:https://example.com",
+            "website:example.com/path", "website:example.com?token=fixture", "website:example.com:443",
+            "website:*.example.com", "website:example.com.", "website:a..com", "website:-bad.com", "website:bad-.com",
+            "website:127.0.0.1", "website:[::1]", "website:one.123", "website:example.local", "website:example.localhost",
+            "website:example.internal", "website:example.lan", "website:example.home", "website:example.test",
+            "website:example.invalid", "website:\u0000bad.com", "website:ä.com", "website:\u007f.com",
+            "website:" + "a".repeat(64) + ".com")
+        for (purpose in bad) {
+            assertFalse(LocalPurposePolicy.acceptsPurpose(purpose))
+            assertThrows(IllegalArgumentException::class.java) { p.edit(purpose, "group", source, generation, fingerprint) }
+            assertThrows(IllegalArgumentException::class.java) { row.copy(routes = listOf(row.routes.single().copy(purpose = purpose))).validate(id) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { p.edit(valid, "group", source, generation) }
+    }
+
+    @Test fun maximumCustomAndLegacyPolicyRoundTripsAndOneClearFreesSlot() {
+        var p = LocalPurposePolicy(id.toString())
+        val group = "\\".repeat(256)
+        for (purpose in LocalPurposePolicy.purposes) p = p.edit(purpose, group, source, generation, fingerprint)
+        val custom = (0 until LocalPurposePolicy.MAX_CUSTOM_WEBSITES).map { i ->
+            "website:" + i.toString().padStart(2, '0') + "a".repeat(61) + "." +
+                "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(61)
+        }
+        for (purpose in custom) p = p.edit(purpose, group, source, generation, fingerprint)
+        assertEquals(124, p.validate(id).routes.size)
+        val encoded = kotlinx.serialization.json.Json.encodeToString(LocalPurposePolicy.serializer(), p)
+        assertTrue(encoded.toByteArray(Charsets.UTF_8).size <= LocalPurposePolicy.MAX_POLICY_BYTES)
+        assertEquals(p, kotlinx.serialization.json.Json.decodeFromString(LocalPurposePolicy.serializer(), encoded).validate(id))
+        assertThrows(IllegalArgumentException::class.java) { p.edit("website:another.com", group, source, generation, fingerprint) }
+        val cleared = p.edit(custom.first(), "", updated, updated)
+        assertEquals(123, cleared.routes.size)
+        assertTrue(cleared.routes.any { it.purpose == "ai" })
+        assertEquals(124, cleared.edit("website:another.com", group, source, generation, fingerprint).validate(id).routes.size)
+        assertThrows(IllegalArgumentException::class.java) {
+            p.copy(routes = p.routes + LocalPurposeBinding("website:another.com", group, source, generation, fingerprint)).validate(id)
+        }
+    }
 }

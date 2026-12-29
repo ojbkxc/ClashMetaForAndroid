@@ -44,7 +44,6 @@ import com.github.kr328.clash.design.model.RegionSheetLayout
 import com.github.kr328.clash.design.model.RouteNodePresentation
 import com.github.kr328.clash.design.model.RouteTestContext
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
-import com.github.kr328.clash.design.model.LocalPurposeKind
 import com.github.kr328.clash.design.model.NodeShareInteraction
 import com.github.kr328.clash.design.model.NodeShareUri
 import com.github.kr328.clash.design.store.UiStore
@@ -70,7 +69,7 @@ class ProxyDesign(
         object Filter : Request()
         object ChoosePurpose : Request()
         object RefreshLocalPurposeRoutes : Request()
-        data class SaveLocalPurposeRoute(val snapshot: LocalPurposeRoutes, val purpose: LocalPurposeKind, val group: String) : Request()
+        data class SaveLocalPurposeRoute(val snapshot: LocalPurposeRoutes, val purpose: String, val group: String) : Request()
         object ReLaunch : Request()
         class QueryNodeShare(val session: NodeShareInteraction.Session) : Request()
         class ExportNodeShare(val session: NodeShareInteraction.Session, val ticket: String) : Request()

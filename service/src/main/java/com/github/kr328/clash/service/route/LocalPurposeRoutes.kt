@@ -240,10 +240,10 @@ internal object LocalPurposeRoutes {
             ?: return snapshot(context, null, "unavailable")
         if (current.policy.profileId != profileId || current.policy.revision != revision ||
             current.generation != generation) return snapshot(context, current, "conflict")
+        if (!LocalPurposePolicy.acceptsPurpose(purpose))
+            return snapshot(context, current, "failed")
         val fingerprint = if (group.isEmpty()) "" else groupFingerprints(current)[group]
             ?: return snapshot(context, current, "failed")
-        if (purpose !in LocalPurposePolicy.purposes)
-            return snapshot(context, current, "failed")
         return try {
             val next = current.policy.edit(purpose, group, current.source, current.generation, fingerprint)
             if (next != current.policy) {

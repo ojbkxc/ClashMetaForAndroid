@@ -363,7 +363,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 val outgoing = it
                                 val result = withClash {
                                     patchLocalPurposeRoute(outgoing.snapshot.profileId, outgoing.snapshot.revision,
-                                        outgoing.snapshot.generation, outgoing.purpose.wireName, outgoing.group)
+                                        outgoing.snapshot.generation, outgoing.purpose, outgoing.group)
                                 }
                                 design.showLocalPurposeRoutes(parseLocalPurposeRoutes(result))
                             } catch (cancelled: CancellationException) {

@@ -1,5 +1,31 @@
 package com.github.kr328.clash.design.model
 
+import java.util.Locale
+
+object CustomWebsiteRoute {
+    const val MAX_ROUTES = 32
+    private const val PREFIX = "website:"
+    private val reserved = setOf("local", "localhost", "internal", "lan", "home", "test", "invalid")
+    private val label = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+    fun normalizeId(raw: String): String? {
+        if (raw.any(Char::isISOControl)) return null
+        val trimmed = raw.trim()
+        if (trimmed.length !in 1..253 || trimmed.any {
+                it !in 'a'..'z' && it !in 'A'..'Z' && it !in '0'..'9' && it != '.' && it != '-'
+            }) return null
+        val host = trimmed.lowercase(Locale.ROOT)
+        val labels = host.split('.')
+        if (labels.size < 2 || labels.any { !label.matches(it) }) return null
+        val last = labels.last()
+        if (last in reserved || last.none { it in 'a'..'z' }) return null
+        return PREFIX + host
+    }
+
+    fun host(id: String): String? = if (id.startsWith(PREFIX))
+        id.substring(PREFIX.length).takeIf { normalizeId(it) == id } else null
+}
+
 enum class LocalPurposeSection { Domestic, Overseas }
 
 enum class LocalPurposeKind(val wireName: String, val section: LocalPurposeSection) {
@@ -143,9 +169,12 @@ data class LocalPurposeRoutes(
     val routes: Map<LocalPurposeKind, String>,
     val selectableGroups: List<String>,
     val status: LocalPurposeStatus,
+    val customRoutes: Map<String, String> = emptyMap(),
 ) {
     internal val hasRevision: Boolean
-        get() = profileId.isNotBlank() && revision.isNotBlank() && generation.isNotBlank()
+        get() = profileId.isNotBlank() && revision.isNotBlank() && generation.isNotBlank() &&
+            customRoutes.size <= CustomWebsiteRoute.MAX_ROUTES &&
+            customRoutes.all { (id, target) -> CustomWebsiteRoute.host(id) != null && target.isNotBlank() }
 
     val canEdit: Boolean
         get() = hasRevision && status in setOf(
@@ -158,9 +187,15 @@ data class LocalPurposeRoutes(
         get() = hasRevision && (canEdit || status == LocalPurposeStatus.Pending)
 
     fun canChoose(purpose: LocalPurposeKind): Boolean =
-        canChange(purpose, "") || selectableGroups.any { canChange(purpose, it) }
+        canChoose(purpose.wireName)
+
+    fun canChoose(purposeId: String): Boolean =
+        canChange(purposeId, "") || selectableGroups.any { canChange(purposeId, it) }
 
     fun group(purpose: LocalPurposeKind): String = routes[purpose].orEmpty()
+
+    fun group(purposeId: String): String = LocalPurposeKind.fromWire(purposeId)?.let(::group)
+        ?: if (CustomWebsiteRoute.host(purposeId) != null) customRoutes[purposeId].orEmpty() else ""
 
     /** Only a locally saved category is inherited; never infer a target from a node name. */
     fun inheritedGroup(purpose: LocalPurposeKind): String =
@@ -169,8 +204,15 @@ data class LocalPurposeRoutes(
     fun effectiveLocalGroup(purpose: LocalPurposeKind): String =
         group(purpose).ifEmpty { inheritedGroup(purpose) }
 
-    fun canChange(purpose: LocalPurposeKind, group: String): Boolean =
-        if (group.isEmpty()) canRestore && this.group(purpose).isNotEmpty()
-        else canEdit && group in selectableGroups &&
-            (group != this.group(purpose) || status == LocalPurposeStatus.Invalid)
+    fun canChange(purpose: LocalPurposeKind, group: String): Boolean = canChange(purpose.wireName, group)
+
+    fun canChange(purposeId: String, group: String): Boolean {
+        val kind = LocalPurposeKind.fromWire(purposeId)
+        if (kind == null && CustomWebsiteRoute.host(purposeId) == null) return false
+        val current = this.group(purposeId)
+        if (group.isEmpty()) return canRestore && current.isNotEmpty()
+        if (!canEdit || group !in selectableGroups || group.isBlank()) return false
+        if (kind == null && purposeId !in customRoutes && customRoutes.size >= CustomWebsiteRoute.MAX_ROUTES) return false
+        return group != current || status == LocalPurposeStatus.Invalid
+    }
 }

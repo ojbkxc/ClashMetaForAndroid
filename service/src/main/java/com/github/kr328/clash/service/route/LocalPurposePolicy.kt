@@ -24,13 +24,14 @@ internal data class LocalPurposePolicy(
 
     /** Each explicit edit authorizes only the selected purpose, never stale siblings. */
     fun edit(purpose: String, group: String, source: String, generation: String, fingerprint: String = ""): LocalPurposePolicy {
-        require(purpose in purposes)
+        require(acceptsPurpose(purpose))
         require(group.length <= 256 && group.toByteArray(Charsets.UTF_8).size <= 512 && group.none { it.isISOControl() || it == ',' })
         require(group.isEmpty() || digest.matches(fingerprint))
         val binding = if (group.isEmpty()) null else LocalPurposeBinding(purpose, group, source, generation, fingerprint)
         if (routes.firstOrNull { it.purpose == purpose } == binding) return this
         val retained = routes.filterNot { it.purpose == purpose }
         val next = if (binding == null) retained else retained + binding
+        require(capacityAllowed(next))
         if (next == routes) return this
         return copy(revision = UUID.randomUUID().toString(), routes = next)
     }
@@ -39,8 +40,8 @@ internal data class LocalPurposePolicy(
         require(profileId == id.toString())
         require(revision == "0" || runCatching { UUID.fromString(revision).toString() == revision }.getOrDefault(false))
         require(revision != "0" || routes.isEmpty())
-        require(routes.size <= purposes.size && routes.map { it.purpose }.distinct().size == routes.size)
-        require(routes.all { it.purpose in purposes && it.group.isNotEmpty() && it.group.length <= 256 && it.group.toByteArray(Charsets.UTF_8).size <= 512 &&
+        require(capacityAllowed(routes) && routes.map { it.purpose }.distinct().size == routes.size)
+        require(routes.all { acceptsPurpose(it.purpose) && it.group.isNotEmpty() && it.group.length <= 256 && it.group.toByteArray(Charsets.UTF_8).size <= 512 &&
             it.group.none { c -> c.isISOControl() || c == ',' } &&
             digest.matches(it.source) && digest.matches(it.generation) &&
             (it.fingerprint.isEmpty() || digest.matches(it.fingerprint)) })
@@ -65,6 +66,30 @@ internal data class LocalPurposePolicy(
             "alipay", "amap", "didi", "ctrip", "fliggy",
             "railway_12306", "wps", "feishu", "dingtalk", "tencent_meeting",
             "alicloud_drive", "quark", "xunlei", "huawei", "xiaomi")
+        const val MAX_CUSTOM_WEBSITES = 32
+        private const val WEBSITE_PREFIX = "website:"
+        private val forbiddenWebsiteSuffixes = setOf("local", "localhost", "internal", "lan", "home", "test", "invalid")
+
+        /** Canonical exact DNS host only. Never parse a URL or infer a domain from it. */
+        fun websiteHost(purpose: String): String? {
+            if (!purpose.startsWith(WEBSITE_PREFIX) || purpose.length > WEBSITE_PREFIX.length + 253) return null
+            val host = purpose.substring(WEBSITE_PREFIX.length)
+            val labels = host.split('.')
+            if (labels.size < 2 || labels.any { label ->
+                    label.length !in 1..63 || label.first() == '-' || label.last() == '-' ||
+                        label.any { c -> c !in 'a'..'z' && c !in '0'..'9' && c != '-' }
+                }) return null
+            val suffix = labels.last()
+            if (suffix in forbiddenWebsiteSuffixes || suffix.none { it in 'a'..'z' }) return null
+            return host
+        }
+
+        fun acceptsPurpose(purpose: String): Boolean = purpose in purposes || websiteHost(purpose) != null
+
+        private fun capacityAllowed(routes: List<LocalPurposeBinding>): Boolean =
+            routes.size <= purposes.size + MAX_CUSTOM_WEBSITES &&
+                routes.count { it.purpose.startsWith(WEBSITE_PREFIX) } <= MAX_CUSTOM_WEBSITES
+
         // Bind the receipt/CAS token to both source identity and raw config.
         // Historical saved binding.generation digests remain readable.
         fun bindGeneration(source: String, configGeneration: String): String {

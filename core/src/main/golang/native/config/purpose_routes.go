@@ -191,6 +191,71 @@ var purposeOrder = []string{"google", "ai", "openai", "claude", "gemini", "strea
 	"quark", "xunlei", "huawei", "xiaomi",
 }
 
+const maxPurposeWebsites = 32
+const websitePurposePrefix = "website:"
+
+// Custom website IDs are an explicitly authored exact host, never a URL,
+// suffix, wildcard, IP literal or automatically normalized wire value.
+func customWebsiteHost(id string) (string, bool) {
+	if !strings.HasPrefix(id, websitePurposePrefix) {
+		return "", false
+	}
+	host := id[len(websitePurposePrefix):]
+	if len(host) == 0 || len(host) > 253 {
+		return "", false
+	}
+	labels := strings.Split(host, ".")
+	if len(labels) < 2 {
+		return "", false
+	}
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return "", false
+			}
+		}
+	}
+	last := labels[len(labels)-1]
+	switch last {
+	case "local", "localhost", "internal", "lan", "home", "test", "invalid":
+		return "", false
+	}
+	if !strings.ContainsAny(last, "abcdefghijklmnopqrstuvwxyz") {
+		return "", false
+	}
+	return host, true
+}
+
+// Both wire decoding and native overlay building fail closed on unknown,
+// duplicate and excessive settings. Custom IDs have their own independent cap.
+func validatePurposeIDs(routes []PurposeRoute) ([]string, error) {
+	if len(routes) > len(purposeOrder)+maxPurposeWebsites {
+		return nil, errPurposeInvalid
+	}
+	seen := make(map[string]bool, len(routes))
+	var custom []string
+	for _, route := range routes {
+		id := route.Purpose
+		if seen[id] {
+			return nil, errPurposeInvalid
+		}
+		seen[id] = true
+		if len(purposeDomains[id]) != 0 {
+			continue
+		}
+		if _, ok := customWebsiteHost(id); !ok || len(custom) >= maxPurposeWebsites {
+			return nil, errPurposeInvalid
+		}
+		custom = append(custom, id)
+	}
+	sort.Strings(custom)
+	return custom, nil
+}
+
 func decodePurposePolicy(path, content string) (PurposeRoutePolicy, error) {
 	var policy PurposeRoutePolicy
 	if len(content) == 0 || len(content) > 192*1024 {
@@ -200,21 +265,21 @@ func decodePurposePolicy(path, content string) (PurposeRoutePolicy, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&policy); err != nil || !profileIDPattern.MatchString(policy.ProfileID) ||
 		policy.ProfileID != filepath.Base(filepath.Clean(path)) || !revisionPattern.MatchString(policy.Revision) ||
-		policy.Routes == nil || len(policy.Routes) > len(purposeOrder) {
+		policy.Routes == nil || len(policy.Routes) > len(purposeOrder)+maxPurposeWebsites {
 		return PurposeRoutePolicy{}, errPurposeInvalid
 	}
 	var rest any
 	if dec.Decode(&rest) != io.EOF {
 		return PurposeRoutePolicy{}, errPurposeInvalid
 	}
-	seen := make(map[string]bool)
+	if _, err := validatePurposeIDs(policy.Routes); err != nil {
+		return PurposeRoutePolicy{}, err
+	}
 	for _, route := range policy.Routes {
-		if _, ok := purposeDomains[route.Purpose]; !ok || seen[route.Purpose] ||
-			strings.TrimSpace(route.Group) == "" || len(route.Group) > 512 || strings.ContainsAny(route.Group, "\x00\r\n") ||
+		if strings.TrimSpace(route.Group) == "" || len(route.Group) > 512 || strings.ContainsAny(route.Group, "\x00\r\n") ||
 			!fingerprintPattern.MatchString(route.Fingerprint) {
 			return PurposeRoutePolicy{}, errPurposeInvalid
 		}
-		seen[route.Purpose] = true
 	}
 	return policy, nil
 }
@@ -390,14 +455,15 @@ func buildPurposeOverlay(cfg *config.Config, policy PurposeRoutePolicy, fingerpr
 	if !purposeControllerCompatible(cfg) {
 		return nil, errPurposeReselect
 	}
+	custom, err := validatePurposeIDs(policy.Routes)
+	if err != nil {
+		return nil, err
+	}
 	targets := make(map[string]string, len(policy.Routes))
 	// Eligibility scans the static selector membership. Several purposes can
 	// share a large group; validate it once, but compare every saved fingerprint.
 	validated := make(map[string]bool)
 	for _, route := range policy.Routes {
-		if _, exists := targets[route.Purpose]; exists || len(purposeDomains[route.Purpose]) == 0 {
-			return nil, errPurposeInvalid
-		}
 		if !fingerprintPattern.MatchString(route.Fingerprint) || fingerprints[route.Group] != route.Fingerprint {
 			return nil, errPurposeReselect
 		}
@@ -410,6 +476,12 @@ func buildPurposeOverlay(cfg *config.Config, policy PurposeRoutePolicy, fingerpr
 		targets[route.Purpose] = route.Group
 	}
 	var additions []C.Rule
+	// Explicit exact-host settings precede the local service defaults, but the
+	// subscription's authored rules are still installed before every supplement.
+	for _, id := range custom {
+		host, _ := customWebsiteHost(id)
+		additions = append(additions, RW.NewRuleWrapper(R.NewDomain(host, targets[id])))
+	}
 	// A category default is expanded to its children only when that child has
 	// no explicit selection. Do not emit duplicate rules; authored rules remain
 	// ahead of every local supplement. Clearing a child restores its parent.

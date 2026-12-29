@@ -1,10 +1,11 @@
-# Local purpose route acceptance (independent services and legacy defaults)
+# Local purpose route acceptance (configured routes, service library and websites)
 
 This is the acceptance boundary for the UI/catalog migration. It is not
 a claim that a service, account, website, endpoint, or geographic region works.
 There are 92 persisted IDs: the original 86 and six new independent service
 IDs. Two of the original IDs remain default categories; they do not represent
-new network destinations.
+new built-in network destinations. A separate opt-in custom website key is
+`website:<host>`; it never becomes a built-in service ID.
 
 ## Required automated checks
 
@@ -16,19 +17,26 @@ Run the exact candidate checkout, not an old published artifact.
   rejects overlap; checks the frozen legacy 86-ID / 156-domain scope including
   exact-versus-suffix match types; confirms unique service labels in default,
   Simplified and Traditional Chinese locales; checks receipt/explanation text
-  and privacy/confirmation source contracts. The legacy fingerprint is fixed
+  and privacy/confirmation source contracts. Verify the configured-first view,
+  local-only service icons, target search, exact-host validation and custom
+  website policy limits in addition to the unchanged built-in catalog. The legacy fingerprint is fixed
   from main `92666b1`; do not update it just to silence a failed test.
 - Native config tests must execute the actual overlay builder, including:
   no settings, category-only default, one explicit child override, simultaneous
   categories, both clear orders, older saved categories, invalid group and stale
   fingerprint, existing subscription rules before the first MATCH, non-rule
-  mode, and no unrecognized or shared-CDN/IP-only expansion.
+  mode, and no unrecognized or shared-CDN/IP-only expansion. For explicitly
+  configured websites, verify exact DOMAIN placement before local service rules
+  (but after original pre-MATCH rules), no subdomain/suffix expansion, the
+  independent 32-entry limit, canonical IDs, invalid entries and stale identity.
 - Service policy and Android model tests must execute the actual persistence
   and projection helpers: one explicit edit, no mutation of inherited child
   rows, unknown IDs rejected, profile/source/generation/revision mismatch
   rejected, search/category tabs read-only, explicit-versus-inherited state,
   unavailable/pending/loaded/inactive/reselect/conflict/unverified, clear-only
-  offline recovery, exact readback after a confirmed save.
+  offline recovery, exact readback after a confirmed save, and custom website
+  add/edit/clear, including offline removal and full-map readback. Reject the
+  33rd custom entry while allowing edits/removal of existing ones.
 - Run the existing ARM64 Build Debug CI (unit tests and unsigned release
   build) on the candidate commit. Build/compilation evidence does not prove
   device operation or service reachability.
@@ -43,7 +51,11 @@ before/after rule list identity using authorized fixture data.
 
 1. Open Routing under Rule mode with a fixture containing manually selectable
    eligible targets. Inspect all six new service labels and the two clearly
-   named defaults. A clean profile inherits the subscription. Set AI default
+   named defaults by tapping Add to enter the service library. The initial view
+   shows only explicitly saved service/website routes; clean profile has an empty
+   configured state. Icons render locally and never need a network fetch. Search
+   from the library and choose an eligible target using its searchable picker.
+   Press Save and apply; do not treat a picker selection as a save. A clean profile inherits the subscription. Set AI default
    to fixture group A; only its unconfigured children inherit A. Set one child
    explicitly to B; its siblings remain on A. Save requires confirmation and
    waits for revision/generation/core receipt. Clearing that child restores A;
@@ -73,7 +85,31 @@ before/after rule list identity using authorized fixture data.
    and generation are identity digests; group labels are supplied by the
    configuration and are not network endpoints. Arbitrary names are not
    evidence that a service is reachable.
-7. Check Chinese labels, two categories/leaf rows, long names, keyboard search,
+7. Use the custom website form with fixture host `www.example.com`. Confirm that
+   `website:www.example.com` is the only matching local website ID, its route is
+   visible in Configured, and the target chooser can search eligible nodes without
+   changing the active proxy group's selection. Test exact vs subdomain matching
+   using synthetic config/rule objects, not actual DNS or HTTP traffic. When a
+   built-in service also matches the hostname, the custom exact rule has local
+   priority; an earlier original subscription rule still wins.
+   - Accept an ASCII DNS hostname with at least two labels, total length ≤253,
+     labels of 1–63 letters/digits/hyphens (no leading/trailing hyphen), terminal
+     label containing a letter. Wire IDs use strict lowercase. The input can
+     normalize ASCII case; wire decode must reject noncanonical IDs.
+   - Reject URL, IPv4/IPv6, port, slash, query, wildcard, trailing dot, empty
+     label, Unicode/space within hostname, a numeric-only final label, reserved
+     final labels local/localhost/internal/lan/home/test/invalid, and overlong
+     names. Include a 63-char label and 253-char total boundary; reject 64/254.
+   - Verify 32 accepted distinct website IDs and rejection of the 33rd, while
+     permitting existing edits/deletes. A canceled operation saves nothing.
+   - Verify no custom hostname is transmitted for icon loading, search,
+     new diagnostic events, telemetry, or another profile. Existing runtime logs
+     of actual traffic remain subject to their normal privacy controls. The hostname necessarily exists
+     in the local policy/receipt and generated exact match rule. Never paste
+     secret-bearing URLs or production credentials in the field or reports.
+   - Clear custom rows offline one by one; confirm the saved map changes only
+     by the explicit removal (including built-in settings remaining unchanged).
+8. Check Chinese labels, two categories/leaf rows, long names, keyboard search,
    320/360/393/412 dp, font scale 1.0/1.3/1.5, dark/light, and accessibility
    descriptions. Keep service explanations even when space is tight.
 

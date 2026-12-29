@@ -15,6 +15,8 @@ RECOVERY = MODEL.with_name("LocalPurposeRecovery.kt")
 POLICY = ROOT / "service/src/main/java/com/github/kr328/clash/service/route/LocalPurposePolicy.kt"
 SERVICE = POLICY.with_name("LocalPurposeRoutes.kt")
 SHEET = ROOT / "design/src/main/java/com/github/kr328/clash/design/component/LocalPurposeRouteSheet.kt"
+CHOICE = SHEET.with_name("ProxyChoiceSheet.kt")
+ICONS = SHEET.with_name("PurposeServiceIcon.kt")
 MAIN = ROOT / "app/src/main/java/com/github/kr328/clash/MainActivity.kt"
 RES = ROOT / "design/src/main/res"
 
@@ -219,6 +221,87 @@ class PurposeCatalogTest(unittest.TestCase):
                     self.assertIn("無需啟動", recovery)
                     self.assertIn("手動", recovery)
 
+    def test_configured_first_library_and_local_target_search(self):
+        sheet = SHEET.read_text()
+        choice = CHOICE.read_text()
+        self.assertIn("private var catalogOpen = false", sheet)
+        self.assertIn("LocalPurposeFilter.Configured", sheet)
+        self.assertIn("if (!catalogOpen)", sheet)
+        self.assertIn("snapshot.customRoutes", sheet)
+        self.assertIn("showWebsiteForm()", sheet)
+        self.assertIn("CustomWebsiteRoute.normalizeId", sheet)
+        self.assertIn("local_purpose_save_apply", sheet)
+        self.assertIn("snapshot.selectableGroups", sheet)
+        self.assertIn("showProxyChoiceSheet", sheet)
+        # Search results carry stable original choice indices, rather than
+        # using filtered list positions as target identities.
+        self.assertIn("visible.getOrNull(position)", choice)
+        self.assertIn("index in options.disabled", choice)
+        self.assertIn("onChoose(index)", choice)
+        self.assertIn("labels.indices.filter", choice)
+        self.assertIn("IME_FLAG_NO_PERSONALIZED_LEARNING", sheet)
+        self.assertIn("IMPORTANT_FOR_AUTOFILL_NO", sheet)
+        self.assertIn("IME_FLAG_NO_PERSONALIZED_LEARNING", choice)
+        self.assertIn("IMPORTANT_FOR_AUTOFILL_NO", choice)
+        for lang, strings in self.strings.items():
+            for key in ("local_purpose_add", "local_purpose_catalog_title",
+                        "local_purpose_back_configured", "local_purpose_add_website",
+                        "local_purpose_website_explanation", "local_purpose_website_invalid",
+                        "local_purpose_website_no_target", "local_purpose_website_limit",
+                        "local_purpose_save_apply", "local_purpose_target_search",
+                        "local_purpose_target_saved_unavailable"):
+                self.assertTrue(strings[key], (lang, key))
+        self.assertNotRegex(sheet + choice, r'\b(?:startVpn|startClash|startService|startForegroundService|selectProxy|OkHttpClient|HttpURLConnection|WebView)\b')
+
+    def test_website_policy_is_distinct_from_builtin_catalog(self):
+        service = POLICY.read_text()
+        self.assertIn('WEBSITE_PREFIX = "website:"', service)
+        self.assertIn("MAX_CUSTOM_WEBSITES = 32", service)
+        reserved = {"local", "localhost", "internal", "lan", "home", "test", "invalid"}
+        self.assertEqual(set(re.findall(r'"([a-z]+)"', service.split(
+            "forbiddenWebsiteSuffixes = setOf(", 1)[1].split(")", 1)[0])), reserved)
+        self.assertIn("WEBSITE_PREFIX.length + 253", service)
+        self.assertIn("label.length !in 1..63", service)
+        self.assertIn("require(capacityAllowed(next))", service)
+        self.assertIn("require(capacityAllowed(routes)", service)
+        self.assertIn("routes.count", service)
+        self.assertIn("LocalPurposePolicy.acceptsPurpose(purpose)", SERVICE.read_text())
+        self.assertFalse(any(i.startswith("website:") for i in self.order))
+        model = self.model_source.split("object CustomWebsiteRoute", 1)[1].split(
+            "enum class LocalPurposeSection", 1)[0]
+        native = NATIVE.read_text()
+        self.assertIn('PREFIX = "website:"', model)
+        self.assertIn("MAX_ROUTES = 32", model)
+        self.assertIn("trimmed.length !in 1..253", model)
+        self.assertIn("[a-z0-9-]{0,61}", model)
+        self.assertIn("normalizeId(it) == id", model)
+        self.assertEqual(set(re.findall(r'"([a-z]+)"', model.split(
+            "reserved = setOf(", 1)[1].split(")", 1)[0])), reserved)
+        self.assertIn('websitePurposePrefix = "website:"', native)
+        self.assertIn("maxPurposeWebsites = 32", native)
+        validator = balanced_body(native, "func customWebsiteHost(id string) (string, bool) {")
+        self.assertIn("len(host) > 253", validator)
+        self.assertIn("len(label) > 63", validator)
+        self.assertEqual(set(re.findall(r'"([a-z]+)"', validator.split(
+            "switch last", 1)[1].split(":", 1)[0])), reserved)
+        self.assertIn("len(custom) >= maxPurposeWebsites", native)
+        overlay = balanced_body(native, "func buildPurposeOverlay(cfg *config.Config, policy PurposeRoutePolicy, fingerprints map[string]string) ([]C.Rule, error) {")
+        self.assertLess(overlay.index("for _, id := range custom"), overlay.index("for _, name := range purposeOrder"))
+        custom_rules = overlay.split("for _, id := range custom", 1)[1].split("for parent, children", 1)[0]
+        self.assertIn("R.NewDomain(host, targets[id])", custom_rules)
+        self.assertNotIn("NewDomainSuffix", custom_rules)
+        self.assertLess(overlay.index("cfg.Rules[:firstMatch]"), overlay.index("merged, additions..."))
+        self.assertLess(overlay.index("merged, additions..."), overlay.index("cfg.Rules[firstMatch:]"))
+
+
+    def test_icons_are_local_only_and_do_not_resolve_hostnames(self):
+        self.assertTrue(ICONS.is_file())
+        source = ICONS.read_text()
+        sheet = SHEET.read_text()
+        self.assertIn("purposeServiceIcon(", source)
+        self.assertIn("purposeServiceIcon(", sheet)
+        self.assertNotRegex(source, r'(?i)(https?://|okhttp|httpurlconnection|webview|inetaddress|\b(?:glide|coil|picasso)\b)')
+
     def test_policy_receipts_and_native_payload_do_not_serialize_subscription_source(self):
         source = SERVICE.read_text()
         native_payload = source.split("val payload = buildJsonObject", 1)[1].split("}.toString()", 1)[0]
@@ -245,18 +328,25 @@ class PurposeCatalogTest(unittest.TestCase):
         recovery = MAIN.read_text().split("MainDesign.Request.SavePurposeRecovery ->", 1)[1].split(
             "MainDesign.Request.OpenProfiles ->", 1)[0]
         self.assertIn('offline = !clashRunning', recovery)
-        self.assertRegex(recovery, r'outgoing\.purpose\.wireName,\s*""')
+        self.assertRegex(recovery, r'outgoing\.purpose,\s*""')
         self.assertNotRegex(recovery, r'\b(?:startVpn|startClash|startService|startForegroundService|selectProxy)\s*\(')
-        self.assertIn("after.routes != before.routes - purpose", RECOVERY.read_text())
+        self.assertIn("after.routes != expectedRoutes || after.customRoutes != expectedCustom", RECOVERY.read_text())
+        self.assertIn("before.customRoutes - purposeId", RECOVERY.read_text())
+        readback = MAIN.with_name("util") / "LocalPurposeRouteReadback.kt"
+        readback_source = readback.read_text()
+        self.assertIn("CustomWebsiteRoute.host(id) != null", readback_source)
+        self.assertIn("id !in custom", readback_source)
+        self.assertIn("custom.size < CustomWebsiteRoute.MAX_ROUTES", readback_source)
+        self.assertIn("routes.isEmpty() && customRoutes.isEmpty()", readback_source)
         sheet = SHEET.read_text()
         # A click/confirmation is the only path to saving. Filter/search/loading
         # must not mutate a persisted policy.
-        self.assertEqual(len(re.findall(r"\bsave\(snapshot, purpose, group\)", sheet)), 1)
-        confirm = sheet.split("fun confirm(group: String)", 1)[1].split("val labels = choices", 1)[0]
+        self.assertEqual(len(re.findall(r"\bsave\(snapshot, id, group\)", sheet)), 1)
+        confirm = sheet.split("fun confirm(group: String)", 1)[1].split("val saved = snapshot.group(id)", 1)[0]
         self.assertIn(".setPositiveButton(", confirm)
         self.assertIn("current !== snapshot", confirm)
         self.assertIn("restoreOnly && group.isNotEmpty()", confirm)
-        self.assertIn("save(snapshot, purpose, group)", confirm)
+        self.assertIn("save(snapshot, id, group)", confirm)
         self.assertNotRegex(BROWSE.read_text(), r'\b(?:save|write|patchLocalPurposeRoute|startVpn|selectProxy)\s*\(')
 
 

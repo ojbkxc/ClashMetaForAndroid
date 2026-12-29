@@ -45,6 +45,12 @@ internal fun showProxyChoiceSheet(
     context: Context, title: Int, labels: List<String>, selected: Int,
     options: ProxyChoiceSheetOptions = ProxyChoiceSheetOptions(),
     onChoose: (Int) -> Unit,
+) = showProxyChoiceSheet(context, context.getString(title), labels, selected, options, onChoose)
+
+internal fun showProxyChoiceSheet(
+    context: Context, title: String, labels: List<String>, selected: Int,
+    options: ProxyChoiceSheetOptions = ProxyChoiceSheetOptions(),
+    onChoose: (Int) -> Unit,
 ) {
     val dialog = AppBottomSheetDialog(context)
     val density = context.resources.displayMetrics.density
@@ -56,7 +62,7 @@ internal fun showProxyChoiceSheet(
         isFocusableInTouchMode = true
         setPaddingRelative(dp(16), dp(4), dp(16), dp(16))
         addView(TextView(context).apply {
-            setText(title)
+            text = title
             textSize = 20f
             setTextColor(primary)
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)

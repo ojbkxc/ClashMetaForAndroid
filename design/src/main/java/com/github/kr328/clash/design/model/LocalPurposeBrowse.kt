@@ -68,9 +68,25 @@ object LocalPurposeBrowse {
             .thenBy { (it.defaultPurpose ?: it).ordinal }.thenBy { it.ordinal })
     }
 
-    fun state(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind): LocalPurposeRouteState {
+    fun visibleCustom(snapshot: LocalPurposeRoutes, filter: LocalPurposeFilter, query: String,
+                      restoreOnly: Boolean): List<String> {
+        if (!snapshot.hasRevision) return emptyList()
+        val needle = query.trim()
+        if (!restoreOnly && needle.isEmpty() && filter !in setOf(LocalPurposeFilter.All, LocalPurposeFilter.Configured)) return emptyList()
+        return snapshot.customRoutes.keys.filter { id ->
+            val host = CustomWebsiteRoute.host(id) ?: return@filter false
+            needle.isEmpty() || host.contains(needle, ignoreCase = true)
+        }.sorted()
+    }
+
+    fun state(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind): LocalPurposeRouteState =
+        state(snapshot, purpose.wireName)
+
+    fun state(snapshot: LocalPurposeRoutes, purposeId: String): LocalPurposeRouteState {
         if (!snapshot.hasRevision) return LocalPurposeRouteState.Unverified
-        val group = snapshot.effectiveLocalGroup(purpose)
+        val kind = LocalPurposeKind.fromWire(purposeId)
+        if (kind == null && CustomWebsiteRoute.host(purposeId) == null) return LocalPurposeRouteState.Unverified
+        val group = kind?.let(snapshot::effectiveLocalGroup) ?: snapshot.group(purposeId)
         if (group.isEmpty()) return LocalPurposeRouteState.Follow
         return when (snapshot.status) {
             LocalPurposeStatus.Applied -> if (group in snapshot.selectableGroups)

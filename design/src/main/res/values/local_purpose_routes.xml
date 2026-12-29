@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="local_purpose_entry">Routing rules</string>
-    <string name="local_purpose_title">Routing</string>
-    <string name="local_purpose_explanation">Set individual routes. Unset services inherit category defaults or the subscription. Rule mode only; subscription rules take precedence. Service region restrictions still apply.</string>
+    <string name="local_purpose_entry">Routing management</string>
+    <string name="local_purpose_title">Routing management</string>
+    <string name="local_purpose_explanation">Set individual routes. Unset services inherit category defaults or the subscription. Matches known service hostnames, not entire Android apps. Rule mode only; subscription rules take precedence. Service region restrictions still apply.</string>
     <string name="local_purpose_follow">Follow subscription</string>
     <string name="local_purpose_configured">%1$s</string>
     <string name="local_purpose_target_invalid">Unavailable: %1$s</string>
@@ -133,4 +133,17 @@
     <string name="local_purpose_reconfirm_title">Confirm route again</string>
     <string name="local_purpose_reconfirm">Confirm the current %2$s route for %1$s again? It may differ from the previously saved route of the same name. Subscription rules take precedence.</string>
     <string name="local_purpose_choice_selected">Current selection</string>
+    <string name="local_purpose_add">+ Add rule</string>
+    <string name="local_purpose_catalog_title">Service library</string>
+    <string name="local_purpose_back_configured">Back to configured rules</string>
+    <string name="local_purpose_add_website">Add custom website</string>
+    <string name="local_purpose_website_hint">example.com</string>
+    <string name="local_purpose_website_explanation">Enter a single exact hostname, without a URL, path, IP address or wildcard. Exact host only, before local service defaults; subscription rules still take precedence. Up to 32 custom websites.</string>
+    <string name="local_purpose_website_invalid">Enter a valid hostname, for example example.com.</string>
+    <string name="local_purpose_website_no_target">No selectable route is available for this website.</string>
+    <string name="local_purpose_select_route">Select route</string>
+    <string name="local_purpose_save_apply">Save and apply</string>
+    <string name="local_purpose_remove">Remove</string>
+    <string name="local_purpose_website_limit">32 custom websites configured</string>
+    <string name="local_purpose_custom_websites">Custom websites</string>
 </resources>
