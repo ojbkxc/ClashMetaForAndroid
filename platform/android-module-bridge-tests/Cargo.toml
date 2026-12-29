@@ -1,0 +1,12 @@
+[package]
+name = "lxseek-android-module-bridge-tests"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "GPL-3.0-only"
+
+[dev-dependencies]
+lxseek-rust-control = { path = "../rust-control" }
+lxseek-android-module-control = { path = "../android-module-control" }
+lxseek-rust-module-lifecycle = { path = "../rust-module-lifecycle" }

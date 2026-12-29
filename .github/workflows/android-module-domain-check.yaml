@@ -1,0 +1,34 @@
+name: Android module pure domain contracts
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'platform/rust-control/**'
+      - 'platform/rust-module-lifecycle/**'
+      - 'platform/android-module-control/**'
+      - 'platform/android-module-bridge-tests/**'
+      - '.github/workflows/android-module-domain-check.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [rust-module-lifecycle, android-module-control, android-module-bridge-tests]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test isolated domain, not daemon or install
+        working-directory: platform/${{ matrix.crate }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 clippy --locked --all-targets -- -D warnings
+          cargo +1.100.1 test --locked
+          cargo +1.100.1 test --release --locked

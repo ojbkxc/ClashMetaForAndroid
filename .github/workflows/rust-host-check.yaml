@@ -1,0 +1,27 @@
+name: Rust offline validation host
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'platform/rust-host/**'
+      - '.github/workflows/rust-host-check.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify the Linux host with synthetic local fixtures
+        working-directory: platform/rust-host
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 clippy --locked --all-targets -- -D warnings
+          cargo +1.100.1 test --locked
+          cargo +1.100.1 build --locked --release
