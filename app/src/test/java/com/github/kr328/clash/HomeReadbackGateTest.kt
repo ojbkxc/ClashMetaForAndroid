@@ -1,5 +1,6 @@
 package com.github.kr328.clash
 
+import com.github.kr328.clash.design.model.RouteScope
 import com.github.kr328.clash.service.model.HomeRouteReadback
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,10 +40,30 @@ class HomeReadbackGateTest {
         assertFalse(gate.accepts(new, "uuid"))
     }
 
-    @Test fun selectedRuleGroupFollowsSavedGroupOrFirstFallback() {
-        val groups = listOf("first", "second")
-        assertEquals("second", HomeRouteReadback.ruleGroup(groups, "second"))
-        assertEquals("first", HomeRouteReadback.ruleGroup(groups, "unknown"))
-        assertNull(HomeRouteReadback.ruleGroup(emptyList(), "unknown"))
+    private fun assertHomeAndProxyGroup(
+        expected: String?, groups: List<String>, manual: Set<String>, saved: String
+    ) {
+        assertEquals(expected, HomeRouteReadback.ruleGroup(groups, manual, saved))
+        val page = RouteScope.Rule.preferredRulePage(groups, manual, saved)
+        assertEquals(expected, groups.getOrNull(page))
+    }
+
+    @Test fun automaticGroupsListedFirstDoNotOverrideTheManualGroupShownOnTheProxyPage() {
+        // Synthetic labels only: group membership, not display language or a country keyword,
+        // decides which selector supplies the read-only home title.
+        val groups = listOf("延迟优选", "后备", "GLOBAL", "手选甲", "手选乙")
+        val manual = setOf("GLOBAL", "手选甲", "手选乙")
+        for (saved in listOf("", "已删除", "延迟优选", "GLOBAL")) {
+            assertHomeAndProxyGroup("手选甲", groups, manual, saved)
+        }
+        assertHomeAndProxyGroup("手选乙", groups, manual, "手选乙")
+        assertHomeAndProxyGroup("手选乙", groups.reversed(), manual, "")
+    }
+
+    @Test fun subscriptionsWithoutManualGroupsKeepTheSavedOrFirstAvailableGroup() {
+        val groups = listOf("优选甲", "后备乙")
+        assertHomeAndProxyGroup("后备乙", groups, emptySet(), "后备乙")
+        assertHomeAndProxyGroup("优选甲", groups, emptySet(), "已删除")
+        assertHomeAndProxyGroup(null, emptyList(), emptySet(), "")
     }
 }

@@ -137,7 +137,6 @@ class ProxyViewState(
                     R.string.route_card_direct_and_website_failed, checkNotNull(badge.ms))
             }
             measuredCompactText = when (badge.kind) {
-                BadgeKind.ProxyMs -> config.context.getString(R.string.route_card_proxy_ms_compact, checkNotNull(badge.ms))
                 BadgeKind.DirectMsWithWebsiteFailure -> config.context.getString(
                     R.string.route_card_direct_and_website_failed_compact, checkNotNull(badge.ms))
                 else -> measuredDelayText

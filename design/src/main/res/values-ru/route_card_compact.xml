@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="route_card_proxy_ms">Веб %1$dms</string>
     <string name="route_card_direct_and_website_failed">%1$dms · сбой веб</string>
     <string name="route_card_website_failed">Сбой веб</string>
     <string name="route_card_untested">Не измер.</string>
@@ -10,5 +9,5 @@
     <string name="route_rtt_failed_short">Сбой RTT</string>
     <string name="route_rtt_unsupported_short">Н/Д</string>
     <string name="route_rtt_unavailable_short">Недоступно</string>
-    <string name="route_latency_help_body">Обычные ms означают время до узла и обратно. Веб ms (↗ms в узкой карточке) — проверка сайта через прокси. Сбой веб или ! рядом с RTT означает, что проверка сайта также не удалась. Не измерено, Н/Д, недоступно и — (нет свежего значения) — разные состояния. Значок молнии запускает прямую проверку и при необходимости проверку через прокси; общие провайдеры могут включать другие группы. Сбой проверки не означает, что узел отключён.</string>
+    <string name="route_latency_help_body">Обычные ms означают время до узла и обратно. ↗ms — проверка сайта через прокси. Сбой веб или ! рядом с RTT означает, что проверка сайта также не удалась. Не измерено, Н/Д, недоступно и — (нет свежего значения) — разные состояния. Значок молнии запускает прямую проверку и при необходимости проверку через прокси; общие провайдеры могут включать другие группы. Сбой проверки не означает, что узел отключён.</string>
 </resources>

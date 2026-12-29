@@ -30,8 +30,13 @@ data class HomeRouteReadback(
 
         override fun newArray(size: Int): Array<HomeRouteReadback?> = arrayOfNulls(size)
 
-        /** Follow the proxy page's saved group, with its first-group fallback. */
-        fun ruleGroup(groups: List<String>, saved: String): String? =
-            groups.firstOrNull { it == saved } ?: groups.firstOrNull()
+        /** Match RouteScope.Rule.preferredRulePage; automatic child groups
+         * should not obscure the manual selector on the home screen. */
+        fun ruleGroup(groups: List<String>, manual: Set<String>, saved: String): String? {
+            if (saved in groups && saved in manual && saved != "GLOBAL") return saved
+            return groups.firstOrNull { it in manual && it != "GLOBAL" }
+                ?: groups.firstOrNull { it == saved }
+                ?: groups.firstOrNull()
+        }
     }
 }

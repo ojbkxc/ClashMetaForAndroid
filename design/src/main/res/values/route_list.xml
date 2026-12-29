@@ -11,6 +11,6 @@
     <string name="route_test_node_latency">Test node latency</string>
     <string name="route_sort_node_latency">Node latency (direct first)</string>
     <string name="route_latency_help_title">What does ms mean?</string>
-    <string name="route_latency_help_body">Plain ms is round-trip latency to the node endpoint. Web ms (↗ms on smaller cards) is a website test through the proxy. Web failed or ! beside direct ms means the website test also failed. Untested, N/A, Unavailable and a dash (—, no fresh result) describe different measurement states. Tap the lightning icon to test direct latency first, then proxy fallback; shared providers may include other groups. A failed test does not prove the node is offline.</string>
+    <string name="route_latency_help_body">Plain ms is round-trip latency to the node endpoint. ↗ms is a website test through the proxy. Web failed or ! beside direct ms means the website test also failed. Untested, N/A, Unavailable and a dash (—, no fresh result) describe different measurement states. Tap the lightning icon to test direct latency first, then proxy fallback; shared providers may include other groups. A failed test does not prove the node is offline.</string>
     <string name="route_direct_mode_empty">Direct mode does not use a node. To choose one, switch to Rule or Global in the menu.</string>
 </resources>

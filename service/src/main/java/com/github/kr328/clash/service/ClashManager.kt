@@ -65,8 +65,11 @@ class ClashManager(private val context: Context) : IClashManager,
             val mode = Clash.queryTunnelState().mode
             val group = when (mode) {
                 TunnelState.Mode.Global -> "GLOBAL"
-                TunnelState.Mode.Rule -> HomeRouteReadback.ruleGroup(
-                    Clash.queryGroupNames(excludeNotSelectable), savedRuleGroup)
+                TunnelState.Mode.Rule -> {
+                    val manual = Clash.queryGroupNames(true)
+                    val groups = if (excludeNotSelectable) manual else Clash.queryGroupNames(false)
+                    HomeRouteReadback.ruleGroup(groups, manual.toSet(), savedRuleGroup)
+                }
                 else -> null
             }
             // Native freshness is relative to this read, not arrival in UI.

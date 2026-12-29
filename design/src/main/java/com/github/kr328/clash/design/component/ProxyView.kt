@@ -116,7 +116,7 @@ class ProxyView(
             // reserve a larger slot and prefer the full explanatory label.
             cachedCompactBadgeWidth = listOf(
                 context.getString(R.string.route_card_direct_ms, 65534),
-                context.getString(R.string.route_card_proxy_ms_compact, 65534),
+                context.getString(R.string.route_card_proxy_ms, 65534),
                 context.getString(R.string.route_card_direct_and_website_failed_compact, 65534),
                 context.getString(R.string.route_card_website_failed),
                 context.getString(R.string.route_rtt_failed_short),
@@ -126,7 +126,6 @@ class ProxyView(
                 context.getString(R.string.route_card_testing),
             ).maxOf { textPaint.measureText(it) } + cfg.badgePaddingH * 2
             cachedPreferredBadgeWidth = maxOf(cachedCompactBadgeWidth,
-                textPaint.measureText(context.getString(R.string.route_card_proxy_ms, 65534)) + cfg.badgePaddingH * 2,
                 textPaint.measureText(context.getString(R.string.route_card_direct_and_website_failed, 65534)) + cfg.badgePaddingH * 2)
             textPaint.isFakeBoldText = false
             cachedDelayMetricSize = cfg.delayTextSize

@@ -97,12 +97,12 @@ class CompactRouteCardPresentationTest {
             }
         }
         val default = entries("values/route_card_compact.xml")
-        assertEquals("Web %1\$dms", default["route_card_proxy_ms"])
-        assertEquals("↗%1\$dms", default["route_card_proxy_ms_compact"])
+        assertEquals("↗%1\$dms", default["route_card_proxy_ms"])
         assertEquals("%1\$dms · Web failed", default["route_card_direct_and_website_failed"])
         assertEquals("%1\$dms !", default["route_card_direct_and_website_failed_compact"])
         for (locale in listOf("values", "values-zh", "values-zh-rHK", "values-zh-rTW")) {
             val local = entries("$locale/route_card_compact.xml")
+            if (locale != "values") assertFalse(local.containsKey("route_card_proxy_ms"))
             val help = local["route_latency_help_body"] ?: entries("$locale/route_list.xml")["route_latency_help_body"]
             assertTrue(help.orEmpty().contains("↗ms"))
             assertTrue(help.orEmpty().contains("!"))

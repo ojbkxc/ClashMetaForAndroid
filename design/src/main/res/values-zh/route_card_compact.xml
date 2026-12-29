@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="route_card_proxy_ms" formatted="true">网站 %1$dms</string>
     <string name="route_card_direct_and_website_failed" formatted="true">%1$dms · 网站失败</string>
     <string name="route_card_website_failed">网站失败</string>
     <string name="route_card_untested">待测</string>
