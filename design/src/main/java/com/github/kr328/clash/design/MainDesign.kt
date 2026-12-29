@@ -162,6 +162,16 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     override val root: View
         get() = binding.root
 
+    fun trafficRankingVisible(): Boolean = binding.homeTrafficRanking.visibleOnScreen()
+
+    fun showTrafficRanking(snapshot: com.github.kr328.clash.core.model.ActiveTrafficRanking?) =
+        binding.homeTrafficRanking.show(snapshot)
+
+    fun clearTrafficRanking(connected: Boolean, transitioning: Boolean = false) {
+        binding.homeTrafficRanking.clear(if (connected || transitioning) R.string.home_rank_loading
+            else R.string.home_rank_disconnected)
+    }
+
     suspend fun setAccountInfo(loggedIn: Boolean, email: String?, balanceFen: Int?) {
         withContext(Dispatchers.Main) {
             val label = if (loggedIn) email.orEmpty().trim()
@@ -209,6 +219,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 routeReadable = false
                 resetHomeNode()
                 modePending = false
+                clearTrafficRanking(running, transitioning = targetRunning != null)
                 binding.hasTrafficReading = false
                 lastTraffic = null
                 binding.trafficUpload.setTextIfChanged("")
@@ -235,6 +246,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             toggleRequested = false
             if (targetRunning != null) connectionIssue = false
             this@MainDesign.targetRunning = targetRunning
+            clearTrafficRanking(running, transitioning = targetRunning != null)
             renderHero()
         }
     }

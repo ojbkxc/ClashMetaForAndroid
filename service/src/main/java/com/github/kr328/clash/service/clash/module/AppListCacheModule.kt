@@ -10,14 +10,22 @@ import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 
 class AppListCacheModule(service: Service) : Module<Unit>(service) {
+    companion object {
+        // A live, nonpersistent projection of the *same* package cache used by
+        // the Go Android resolver. Shared-user labels are not package identity.
+        @Volatile private var rankingPackages: Map<String, Int> = emptyMap()
+        internal fun rankableUid(name: String): Int? = rankingPackages[name]
+    }
+
     private fun PackageInfo.uniqueUidName(): String =
         if (sharedUserId?.isNotBlank() == true) sharedUserId!! else packageName
 
     private fun reload() {
-        val packages = service.packageManager.getInstalledPackages(0)
+        rankingPackages = emptyMap()
+        val groups = service.packageManager.getInstalledPackages(0)
             .filter { it.applicationInfo != null }
             .groupBy { it.uniqueUidName() }
-            .map { (_, v) ->
+        val packages = groups.map { (_, v) ->
                 val info = v[0]
 
                 if (v.size == 1) {
@@ -31,6 +39,11 @@ class AppListCacheModule(service: Service) : Module<Unit>(service) {
             }
 
         Clash.notifyInstalledAppsChanged(packages)
+        rankingPackages = groups.values.mapNotNull { group ->
+            val info = group.singleOrNull()?.takeIf { it.sharedUserId.isNullOrBlank() }
+                ?: return@mapNotNull null
+            info.packageName to info.applicationInfo!!.uid
+        }.toMap()
 
         Log.d("Installed ${packages.size} packages cached")
     }
@@ -42,12 +55,18 @@ class AppListCacheModule(service: Service) : Module<Unit>(service) {
             addDataScheme("package")
         }
 
-        while (true) {
-            reload()
+        try {
+            while (true) {
+                reload()
 
-            packageChanged.receive()
-
-            delay(TimeUnit.SECONDS.toMillis(10))
+                packageChanged.receive()
+                // Do not attribute a label from the old package list while
+                // the existing resolver cache waits for its debounce.
+                rankingPackages = emptyMap()
+                delay(TimeUnit.SECONDS.toMillis(10))
+            }
+        } finally {
+            rankingPackages = emptyMap()
         }
     }
 }

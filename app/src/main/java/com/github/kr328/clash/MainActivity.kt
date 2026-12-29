@@ -104,6 +104,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         val now = android.os.SystemClock.elapsedRealtime()
         updatePath.invalidateForRetry(now, reason, serviceBoundary)
         checkedWithVpn = false
+        stopTrafficRanking()
         // The bootstrap and foreground ticker share this same quiet period.
         nextForegroundUpdateAttempt = now + updatePath.settleRemaining(now)
         if (updateMetadataInFlight) updateCheckJob?.cancel()
@@ -120,6 +121,45 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var warningProfile: java.util.UUID? = null
     private var expiryWarned = false
     private var trafficWarned = false
+    private var trafficRankingJob: Job? = null
+    private val trafficRankingPoll = TrafficRankingPollGate()
+
+    private fun stopTrafficRanking(transitioning: Boolean = false) {
+        trafficRankingPoll.invalidate()
+        trafficRankingJob?.cancel()
+        // Keep the Job reference until it completes; Binder cancellation cannot
+        // interrupt a synchronous server transaction that is already in progress.
+        design?.clearTrafficRanking(clashRunning, transitioning)
+    }
+
+    private fun MainDesign.trafficRankingVisibleNow(): Boolean =
+        activityStarted && clashRunning && connectionTimeout?.isActive != true &&
+            pendingMode == null && trafficRankingVisible()
+
+    private fun MainDesign.scheduleTrafficRanking() {
+        val visible = trafficRankingVisibleNow()
+        if (!visible) {
+            stopTrafficRanking()
+            return
+        }
+        val ticket = trafficRankingPoll.begin(android.os.SystemClock.elapsedRealtime(),
+            homeReadback.activeProfileId, visible, trafficRankingJob?.isCompleted == false) ?: return
+        val readbackEpoch = homeReadback.epoch
+        trafficRankingJob = this@MainActivity.launch {
+            val snapshot = try {
+                withTimeoutOrNull(2500L) { withClash { queryActiveTrafficRanking(ticket.profile) } }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (readbackEpoch == homeReadback.epoch &&
+                trafficRankingPoll.accepts(ticket, trafficRankingVisibleNow(),
+                    homeReadback.activeProfileId, snapshot?.profileId)) {
+                showTrafficRanking(snapshot)
+            }
+        }
+    }
 
     override suspend fun main() {
         val design = MainDesign(this)
@@ -194,6 +234,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                                 return@onReceive
                             }
                             if (pendingMode != null) return@onReceive
+                            stopTrafficRanking(transitioning = true)
                             pendingMode = desired
                             pendingModeUntil = android.os.SystemClock.elapsedRealtime() + 6_000L
                             design.setModePending(true)
@@ -340,6 +381,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                 }
                 if (activityStarted && clashRunning) {
                     ticker.onReceive {
+                        design.scheduleTrafficRanking()
                         design.fetchTraffic()
                         if (android.os.SystemClock.elapsedRealtime() >= nextModeRead) {
                             design.refreshHomeMode()
@@ -361,6 +403,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             setConnectionTarget(null)
             return false
         }
+        stopTrafficRanking(transitioning = true)
         setConnectionTarget(targetRunning)
         val dispatched = try {
             if (targetRunning) startClash(automaticForUpdate) else {
@@ -770,28 +813,33 @@ class MainActivity : BaseActivity<MainDesign>() {
     private fun formatBytes(bytes: Long): String = HomeAllowanceFormat.bytes(bytes)
 
     override fun onProfileChanged() {
+        stopTrafficRanking()
         homeReadback.invalidate()
         super.onProfileChanged()
     }
 
     override fun onProfileLoaded() {
+        stopTrafficRanking()
         homeReadback.invalidate()
         super.onProfileLoaded()
     }
 
     override fun onServiceRecreated() {
+        stopTrafficRanking()
         homeServiceBoundary = true
         homeReadback.invalidate()
         super.onServiceRecreated()
     }
 
     override fun onStarted() {
+        stopTrafficRanking()
         homeServiceBoundary = true
         homeReadback.invalidate()
         super.onStarted()
     }
 
     override fun onStopped(cause: String?) {
+        stopTrafficRanking()
         homeServiceBoundary = true
         homeReadback.invalidate()
         super.onStopped(cause)
@@ -804,6 +852,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onStop() {
+        stopTrafficRanking()
         unregisterReceiver(updateNetworkChanged)
         if (updateMetadataInFlight) {
             checkedWithVpn = false

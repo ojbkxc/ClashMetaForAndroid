@@ -126,6 +126,7 @@ class StatusProvider : ContentProvider() {
             }
         // Read from the :background process, including startup/teardown owners.
         val hasServiceOwner: Boolean get() = readiness.hasOwner()
+        internal fun readyGeneration(): Long? = readiness.readySnapshot()?.generation
         val currentProfile: String? get() = readiness.currentProfile()
     }
 }

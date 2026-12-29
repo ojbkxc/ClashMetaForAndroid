@@ -12,6 +12,7 @@ import com.github.kr328.clash.service.remote.IClashManager
 import com.github.kr328.clash.service.remote.ILogObserver
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.route.LocalPurposeRoutes
+import com.github.kr328.clash.service.clash.module.AppListCacheModule
 import com.github.kr328.clash.service.util.sendOverrideChanged
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -25,6 +26,60 @@ class ClashManager(private val context: Context) : IClashManager,
     override fun queryTunnelState(): TunnelState {
         return Clash.queryTunnelState()
     }
+
+    companion object {
+        // All Binder manager instances share one in-flight sample. A repeated
+        // tap must not queue expensive package lookups or controller reads.
+        private val activeTrafficBusy = java.util.concurrent.atomic.AtomicBoolean()
+    }
+
+    private fun rankingGeneration(expectedProfileId: String): Long? =
+        ProfileProcessor.tryRead {
+            val active = store.activeProfile?.takeIf { it.toString() == expectedProfileId }
+                ?: return@tryRead -1L
+            if (!LocalPurposeRoutes.isLoadedProfile(active)) return@tryRead -1L
+            StatusProvider.readyGeneration() ?: -1L
+        }?.takeIf { it > 0L }
+
+    override suspend fun queryActiveTrafficRanking(expectedProfileId: String): ActiveTrafficRanking? =
+        withContext(Dispatchers.IO) {
+            if (!activeTrafficBusy.compareAndSet(false, true)) return@withContext null
+            try {
+                currentCoroutineContext().ensureActive()
+                val generation = rankingGeneration(expectedProfileId) ?: return@withContext null
+                // Don't hold ProfileProcessor.edit while reading native state.
+                // Check generation again after the bounded read and aggregation.
+                val pm = context.packageManager
+                val packageByUid = HashMap<Int, String?>()
+                val snapshot = Clash.queryActiveTrafficRanking(expectedProfileId, generation) { name, uid ->
+                    // Rust supplies a real connection owner uid. Go's pinned Android
+                    // resolver may return a package or shared-user label without uid;
+                    // only accept projected exact singleton packages, never infer
+                    // identity from a shared-user label or arbitrary process text.
+                    val candidateUid = uid ?: if (!Clash.isRust) AppListCacheModule.rankableUid(name) else null
+                    if (candidateUid == null || candidateUid <= 0) false else try {
+                        if (!packageByUid.containsKey(candidateUid)) {
+                            packageByUid[candidateUid] = pm.getPackagesForUid(candidateUid)?.singleOrNull()
+                        }
+                        val installed = packageByUid[candidateUid] == name
+                        installed && (uid != null ||
+                            (AppListCacheModule.rankableUid(name) == candidateUid &&
+                                pm.getApplicationInfo(name, 0).uid == candidateUid))
+                    } catch (_: Exception) { false }
+                }
+                currentCoroutineContext().ensureActive()
+                snapshot.takeIf { rankingGeneration(expectedProfileId) == generation }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Raw native/controller errors may contain private hosts or credentials.
+                null
+            } catch (_: LinkageError) {
+                null
+            } finally {
+                activeTrafficBusy.set(false)
+            }
+        }
 
     override fun queryTrafficTotal(): Long {
         return Clash.queryTrafficTotal()

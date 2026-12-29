@@ -76,6 +76,14 @@ object Clash {
         return Bridge.nativeQueryTrafficNow()
     }
 
+    /** Snapshot only active connections; do not retain raw host/application metadata. */
+    fun queryActiveTrafficRanking(
+        profileId: String, generation: Long, verifyApplication: (String, Int?) -> Boolean,
+    ): ActiveTrafficRanking = ActiveTrafficReducer.reduce(
+        if (isRust) RustControl.activeTrafficSnapshot() else Bridge.nativeActiveTrafficSnapshot(),
+        profileId, generation, verifyApplication,
+    )
+
     fun queryTrafficTotal(): Traffic {
         if (isRust) return RustTraffic.total()
         return Bridge.nativeQueryTrafficTotal()

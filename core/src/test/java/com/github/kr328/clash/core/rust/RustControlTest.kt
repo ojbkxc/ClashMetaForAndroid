@@ -3,6 +3,7 @@ package com.github.kr328.clash.core.rust
 import com.github.kr328.clash.core.model.*
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.serialization.json.*
 import java.io.Closeable
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -213,6 +214,113 @@ class RustControlTest {
             assertFalse(worker.isAlive)
             assertEquals("probe_interrupted",(outcome.get() as? RustControlException)?.code)
             assertEquals(0xffff,s.client.queryGroup("auto",ProxySort.Default).proxies.first().delay)
+        }
+    }
+
+    private fun activeRow(
+        id: String = "00000000-0000-4000-8000-000000000001",
+        metadata: String = """{"host":"Example.Invalid.","process":"example.synthetic","uid":12345}""",
+        counts: String = """"upload":17,"download":23""",
+        chain: String = """["leaf","selector"]""",
+    ) = """{"id":"$id","metadata":$metadata,$counts,"chains":$chain,"rulePayload":"never-return-raw"}"""
+
+    private fun activeSnapshot(vararg rows: String) =
+        """{"uploadTotal":999999,"downloadTotal":123456,"connections":[${rows.joinToString(",")}]}"""
+
+    @Test fun activeConnectionsWireIsSanitizedAndDoesNotDoubleCountGroups() {
+        val first = activeRow(metadata = """{"host":"Example.Invalid.","process":"example.synthetic","uid":12345,"inboundUser":"private-fixture","sourceIP":"192.0.2.99"}""")
+        val second = activeRow("00000000-0000-4000-8000-000000000002",
+            metadata = """{"host":"example.net/path?secret=private-fixture","sniffHost":"valid.example","process":"not/package","uid":-1}""", chain = """["DIRECT"]""")
+        val zero = activeRow("00000000-0000-4000-8000-000000000003", counts = """"upload":0,"download":0""")
+        Stub { req -> assertEquals("/connections", req.path); Resp(body = activeSnapshot(first, second, zero)) }.use { s ->
+            val raw = s.client.activeTrafficSnapshot()
+            assertFalse(raw.contains("private-fixture"))
+            assertFalse(raw.contains("never-return-raw"))
+            assertFalse(raw.contains("selector"))
+            assertFalse(raw.contains("192.0.2.99"))
+            assertFalse(raw.contains("uploadTotal"))
+            val decoded = Json.parseToJsonElement(raw).jsonObject
+            assertEquals(JsonPrimitive("active"), decoded["scope"])
+            assertEquals(JsonPrimitive(true), decoded["complete"])
+            val rows = decoded.getValue("entries").jsonArray
+            assertEquals(2, rows.size)
+            val a = rows[0].jsonObject
+            assertEquals(JsonPrimitive("example.invalid"), a["host"])
+            assertEquals(JsonPrimitive("example.synthetic"), a["application"])
+            assertEquals(JsonPrimitive(12345), a["uid"])
+            assertEquals(JsonPrimitive("leaf"), a["node"])
+            assertEquals(JsonPrimitive(17), a["upload"])
+            assertEquals(JsonPrimitive(23), a["download"])
+            val b = rows[1].jsonObject
+            assertEquals(JsonPrimitive(""), b["application"])
+            assertNull(b["uid"])
+            assertEquals(JsonPrimitive("valid.example"), b["host"])
+            assertEquals(JsonPrimitive("DIRECT"), b["node"])
+            assertEquals("Bearer test-token", s.calls.single().auth)
+        }
+    }
+
+    @Test fun activeConnectionsKeepsMissingFieldsUnknownAndUsesOnlyValidLiteralAddresses() {
+        val a = activeRow(metadata = """{"host":"","sniffHost":"","destinationIP":"2001:db8::1","process":"example.synthetic","uid":null}""", chain = """[]""")
+        val b = activeRow("00000000-0000-4000-8000-000000000002",
+            metadata = """{"host":"","destinationIP":"198.18.0.1","dnsMode":"fake-ip","process":"example.synthetic"}""", chain = """["https://invalid.example/token"]""")
+        val c = activeRow("00000000-0000-4000-8000-000000000003",
+            metadata = """{"host":"user@domain.example","destinationIP":"1::2::3"}""", chain = """[]""")
+        val response = RustActiveTraffic.parse(Json.parseToJsonElement(activeSnapshot(a,b,c)).jsonObject)
+        val rows = Json.parseToJsonElement(response).jsonObject.getValue("entries").jsonArray.map { it.jsonObject }
+        assertEquals(JsonPrimitive("2001:db8::1"), rows[0]["host"])
+        rows.forEach { assertEquals(JsonPrimitive(""),it["application"]); assertEquals(JsonPrimitive(""),it["node"]) }
+        assertEquals(JsonPrimitive(""), rows[1]["host"])
+        assertEquals(JsonPrimitive(""), rows[2]["host"])
+    }
+
+    @Test fun activeConnectionsRejectsAmbiguousOrOversizedInputWithoutPartialTotals() {
+        val duplicate = activeRow()
+        error("invalid_connection_id") { RustActiveTraffic.parse(Json.parseToJsonElement(activeSnapshot(duplicate, duplicate)).jsonObject) }
+        for (counts in listOf(""""upload":-1,"download":1""", """"upload":"1","download":0""", """"upload":9223372036854775808,"download":0""")) {
+            error("invalid_connection_counter") { RustActiveTraffic.parse(Json.parseToJsonElement(activeSnapshot(activeRow(counts = counts))).jsonObject) }
+        }
+        val excessive = buildJsonObject { put("connections", JsonArray(List(4097) { JsonNull })) }
+        error("too_many_connections") { RustActiveTraffic.parse(excessive) }
+        Stub { Resp(size = 9 * 1024 * 1024) }.use { s -> error("invalid_size") { s.client.activeTrafficSnapshot() } }
+        Stub { Resp(302,"not-a-real-secret","Location: https://example.invalid/\r\n") }.use { s ->
+            error("http_302") { s.client.activeTrafficSnapshot() }
+            assertEquals(1,s.calls.size)
+        }
+    }
+
+    @Test fun generationAndInterruptionAbortStalledActiveSnapshot() {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val resume = java.util.concurrent.CountDownLatch(1)
+        val outcome = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        Stub {
+            started.countDown(); resume.await(5,java.util.concurrent.TimeUnit.SECONDS)
+            Resp(body = activeSnapshot(activeRow()))
+        }.use { s ->
+            val worker = thread { try { s.client.activeTrafficSnapshot() } catch (e: Exception) { outcome.set(e) } }
+            try {
+                assertTrue(started.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                s.client.invalidate()
+                worker.join(1200)
+                assertFalse(worker.isAlive)
+                assertEquals("engine_changed",(outcome.get() as? RustControlException)?.code)
+            } finally { resume.countDown() }
+        }
+        val waiting = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        outcome.set(null)
+        Stub {
+            waiting.countDown(); release.await(5,java.util.concurrent.TimeUnit.SECONDS)
+            Resp(body = activeSnapshot(activeRow()))
+        }.use { s ->
+            val worker = thread { try { s.client.activeTrafficSnapshot() } catch (e: Exception) { outcome.set(e) } }
+            try {
+                assertTrue(waiting.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                worker.interrupt()
+                worker.join(1200)
+                assertFalse(worker.isAlive)
+                assertEquals("interrupted",(outcome.get() as? RustControlException)?.code)
+            } finally { release.countDown() }
         }
     }
 }

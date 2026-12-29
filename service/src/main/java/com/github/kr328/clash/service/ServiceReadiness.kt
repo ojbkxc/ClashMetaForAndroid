@@ -10,9 +10,10 @@ internal class ServiceReadiness {
     private var owner: Any? = null
     private var profile: String? = null
     private var stopping = false
+    private var generation = 0L
     private var tunIpv6: Boolean? = null
 
-    data class ReadySnapshot(val owner: Any, val name: String, val tunIpv6: Boolean?)
+    data class ReadySnapshot(val owner: Any, val name: String, val tunIpv6: Boolean?, val generation: Long)
 
     @Synchronized fun begin(session: Any, onBegin: () -> Unit): Boolean {
         if (owner != null) return false
@@ -32,6 +33,7 @@ internal class ServiceReadiness {
         if (session !== owner || stopping) return
         val first = profile == null
         profile = name
+        generation++
         emit(first)
     }
 
@@ -72,7 +74,7 @@ internal class ServiceReadiness {
     @Synchronized fun readySnapshot(): ReadySnapshot? {
         val session = owner ?: return null
         val name = profile ?: return null
-        return ReadySnapshot(session, name, tunIpv6)
+        return ReadySnapshot(session, name, tunIpv6, generation)
     }
 
     @Synchronized fun hasOwner(): Boolean = owner != null

@@ -9,6 +9,7 @@ internal class HomeReadbackGate {
         private set
     private var sequence = 0L
     private var profileId: String? = null
+    val activeProfileId: String? get() = profileId
 
     fun invalidate() { epoch++ }
 

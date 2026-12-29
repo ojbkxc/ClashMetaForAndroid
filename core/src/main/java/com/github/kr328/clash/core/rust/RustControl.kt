@@ -16,6 +16,8 @@ import java.util.concurrent.locks.ReentrantLock
 
 interface RustControlApi {
     fun invalidate()
+    /** Process-local reader only: return to the shared reducer, never to Binder. */
+    fun activeTrafficSnapshot(): String
     fun queryTunnelState(): TunnelState
     fun setMode(mode: TunnelState.Mode)
     fun queryGroupNames(excludeNotSelectable: Boolean): List<String>
@@ -67,6 +69,23 @@ internal class RustControlClient(private val active: () -> RustControllerEndpoin
     private fun endpoint() = active() ?: controlError("offline")
     private fun mode(ep: RustControllerEndpoint) = modeOf(http.request(ep, "GET", "/configs").str("mode"))
     override fun queryTunnelState() = TunnelState(mode(endpoint()))
+    override fun activeTrafficSnapshot(): String {
+        val ep = endpoint()
+        val expectedGeneration = generation
+        val started = System.nanoTime()
+        fun checkpoint() {
+            if (Thread.currentThread().isInterrupted) controlError("interrupted")
+            if (active() !== ep || generation != expectedGeneration) controlError("engine_changed")
+            if (System.nanoTime() - started >= TimeUnit.MILLISECONDS.toNanos(1_900)) controlError("timeout")
+        }
+        val snapshot = http.request(ep, "GET", "/connections", maxBodyBytes = 8 * 1024 * 1024,
+            timeoutMillis = 1_900, checkpoint = ::checkpoint)
+        checkpoint()
+        val result = RustActiveTraffic.parse(snapshot, ::checkpoint)
+        checkpoint()
+        return result
+    }
+
     override fun setMode(mode: TunnelState.Mode) {
         if (mode == TunnelState.Mode.Script) controlError("unsupported_mode")
         val ep = endpoint()

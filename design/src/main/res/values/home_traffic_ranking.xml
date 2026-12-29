@@ -1,0 +1,17 @@
+<resources>
+    <string name="home_rank_title">Traffic ranking</string>
+    <string name="home_rank_scope">Active connections only · closed connections disappear; not session totals</string>
+    <string name="home_rank_apps">Apps</string>
+    <string name="home_rank_websites">Sites</string>
+    <string name="home_rank_nodes">Nodes</string>
+    <string name="home_rank_disconnected">Connect to see active connections</string>
+    <string name="home_rank_loading">Waiting for active connections…</string>
+    <string name="home_rank_unavailable">Connection data unavailable</string>
+    <string name="home_rank_partial">Partial connection sample</string>
+    <string name="home_rank_empty">No active connections</string>
+    <string name="home_rank_unknown">Unknown</string>
+    <string name="home_rank_bytes">↑ %1$s  ·  ↓ %2$s</string>
+    <string name="home_rank_more">Show more (up to 20)</string>
+    <string name="home_rank_less">Show less</string>
+    <string name="home_rank_bytes_accessible">Uploaded %1$s, downloaded %2$s</string>
+</resources>

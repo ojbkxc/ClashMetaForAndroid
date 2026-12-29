@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"cfa/native/app"
+	"cfa/native/traffic"
 	"cfa/native/tunnel"
 )
 
@@ -38,6 +39,11 @@ func queryTotal(upload, download *C.uint64_t) {
 
 	*upload = C.uint64_t(up)
 	*download = C.uint64_t(down)
+}
+
+//export queryActiveTrafficSnapshot
+func queryActiveTrafficSnapshot() *C.char {
+	return C.CString(traffic.ActiveSnapshot())
 }
 
 //export queryGroupNames

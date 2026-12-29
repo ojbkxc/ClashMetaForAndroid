@@ -9,6 +9,7 @@ import java.io.FilterInputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.Proxy
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -31,20 +32,32 @@ internal fun controlSegment(name: String): String {
  * 204. Never follow Location, negotiate upgrades, consult system proxies, cookies or DNS.
  * Open-ended feeds (traffic/logs), chunked and compressed bodies are not accepted here. */
 internal class RustControlHttp(private val active: () -> RustControllerEndpoint?) {
-    fun request(ep: RustControllerEndpoint, method: String, path: String, payload: JsonObject? = null): JsonObject {
+    fun request(
+        ep: RustControllerEndpoint,
+        method: String,
+        path: String,
+        payload: JsonObject? = null,
+        maxBodyBytes: Int = MAX_BODY,
+        timeoutMillis: Long = 8_000L,
+        checkpoint: () -> Unit = {},
+    ): JsonObject {
         if (active() !== ep) controlError("engine_changed")
         if (method !in setOf("GET", "PUT", "PATCH") || !path.startsWith("/") ||
             path.length > 24576 || path.any { it.code !in 33..126 }) controlError("invalid_request")
         if (ep.port !in 1..65535 || ep.token.length !in 1..512 ||
             ep.token.any { it.code !in 33..126 }) controlError("invalid_endpoint")
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+        if (maxBodyBytes !in 1..MAX_BODY || timeoutMillis !in 1..8_000L) controlError("invalid_request")
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         fun timeout(): Int = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).let {
+            if (Thread.currentThread().isInterrupted) controlError("interrupted")
+            if (active() !== ep) controlError("engine_changed")
+            checkpoint()
             if (it <= 0) controlError("timeout")
             it.toInt()
         }
         try {
-            Socket().use { sock ->
-                sock.connect(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), ep.port), 1200)
+            Socket(Proxy.NO_PROXY).use { sock ->
+                sock.connect(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), ep.port), minOf(1200, timeout()))
                 if (active() !== ep) controlError("engine_changed")
                 val body = payload?.toString()?.toByteArray(Charsets.UTF_8) ?: byteArrayOf()
                 if (body.size > 8192) controlError("invalid_request")
@@ -61,12 +74,26 @@ internal class RustControlHttp(private val active: () -> RustControllerEndpoint?
                 }
                 val stream = BufferedInputStream(object : FilterInputStream(sock.getInputStream()) {
                     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                        sock.soTimeout = timeout()
-                        return super.read(buffer, offset, length)
+                        while (true) {
+                            sock.soTimeout = minOf(150, timeout())
+                            try {
+                                return super.read(buffer, offset, length)
+                            } catch (_: java.net.SocketTimeoutException) {
+                                // Retry only a stalled read, within the original deadline. Check
+                                // cancellation and engine identity on every wait, never resend.
+                                timeout()
+                            }
+                        }
                     }
                     override fun read(): Int {
-                        sock.soTimeout = timeout()
-                        return super.read()
+                        while (true) {
+                            sock.soTimeout = minOf(150, timeout())
+                            try {
+                                return super.read()
+                            } catch (_: java.net.SocketTimeoutException) {
+                                timeout()
+                            }
+                        }
                     }
                 })
                 var headerBytes = 0
@@ -94,7 +121,7 @@ internal class RustControlHttp(private val active: () -> RustControllerEndpoint?
                     when (h.substringBefore(':').lowercase(Locale.ROOT)) {
                         "content-length" -> {
                             val length = value.toIntOrNull() ?: controlError("invalid_size")
-                            if (size != null || length !in 0..MAX_BODY) controlError("invalid_size")
+                            if (size != null || length !in 0..maxBodyBytes) controlError("invalid_size")
                             size = length
                         }
                         "transfer-encoding", "content-encoding" -> controlError("unsupported_encoding")
@@ -113,7 +140,11 @@ internal class RustControlHttp(private val active: () -> RustControllerEndpoint?
                         if (read < 0) controlError("truncated")
                         n += read
                     }
-                    val text = bytes.toString(Charsets.UTF_8)
+                    val text = try {
+                        Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+                    } catch (_: java.nio.charset.CharacterCodingException) {
+                        controlError("invalid_json")
+                    }
                     // Bound nesting before invoking the recursive JSON decoder.
                     var depth = 0; var quoted = false; var escaped = false
                     for (c in text) {
@@ -125,7 +156,7 @@ internal class RustControlHttp(private val active: () -> RustControllerEndpoint?
                     }
                     Json.parseToJsonElement(text) as? JsonObject ?: controlError("invalid_json")
                 }
-                if (active() !== ep) controlError("engine_changed")
+                timeout()
                 return result
             }
         } catch (e: RustControlException) { throw e }
