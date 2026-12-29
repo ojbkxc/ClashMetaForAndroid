@@ -1,6 +1,26 @@
-# Built-in purpose-routing domain scope (v2)
+# Built-in purpose-routing domain scope
 
-These are **supplemental**, device-local, opt-in routes. They match the known domain names below only; they do not identify all app traffic or shared CDN/IP endpoints. Subscription rules before the first MATCH keep their priority. Global/direct mode bypasses the rule matcher.
+These are **supplemental**, device-local, opt-in routes for the active profile. Nothing is selected automatically. They match the finite domain names below only; they do not identify all app traffic or shared CDN/IP endpoints. They neither rewrite subscriptions nor select lines for users.
+
+## Using the service picker (使用说明)
+
+1. Connect with the desired profile in **Rule** mode (规则). Open **Proxy → More → Advanced options → Routing rules**（代理 → 右上角更多 → 高级选项 → 分流设置）.
+2. Browse the service, or search by name (the search covers the complete catalog). Tap a service and choose a target from the currently verified list. For example, select a fixed node for one service or an eligible selector group for several services. Confirm the change; it is saved only for the active profile. It does not change the shared group's selected member or the main routing mode.
+3. Check the resulting receipt: **loaded** means the local supplemental rules were verified by the core, not that a specific request used one or that a service is reachable. Saved/pending, inactive, reselect and unverified are distinct states. If a profile’s source or target identity changes and a saved binding is no longer valid, select a verified target again or remove the saved choice; an old same-name target is not silently trusted. Switching profiles uses each profile’s own saved bindings, if any.
+4. To remove a service override, choose its **Inherit default** option if a category default exists, or **Follow subscription** if not. To remove the category default itself, clear that category's saved choice. Confirm each removal. The **Configured** tab contains explicit saved bindings; an inherited row is not an extra saved binding.
+5. If stale supplemental selections prevent a connection, disconnect and use Home **用途路线恢复** (restore purpose routes). This recovery screen shows only saved bindings and permits their explicit removal, one by one, without starting the VPN. Reconnect manually when the unwanted bindings have been removed.
+
+Only targets explicitly offered by the core are available, including eligible fixed nodes and eligible manual selectors with verified static remote members. Choosing the same selector group for several services means those services use the group's actual selection. It does not create independently selected members. No target is inferred from a node name, country, latency, or service.
+
+## Rule priority and traffic coverage
+
+In Rule mode the order is:
+
+1. Original subscription/profile rules before the first terminal `MATCH`, including existing `DIRECT` and `REJECT`. Their order is unchanged.
+2. The explicit local service binding, or its saved category default if the service has no explicit choice, for the service's finite recognized domain scope.
+3. The original terminal `MATCH` and remaining rules. With no terminal `MATCH`, local supplement rules are appended at the end.
+
+Absent a matching local binding, the original subscription/profile's behavior is unchanged. These supplements are inactive outside Rule mode, including Global and Direct modes. They do not change DNS, TUN, transport protocols, location/region detection, carrier charging, or service/account eligibility. A platform's access and region restrictions still apply, and a route selection is not a guarantee of availability. Domains and shared infrastructure not explicitly covered by the catalog, and traffic without a recognized destination hostname, follow the original profile; no catch-all local service rule or automatic regional fallback is added.
 
 The mainland service entries are intentionally restricted to primary product domains and published product subdomains. Shared infrastructure such as `qq.com`, `alicdn.com`, `bytecdn*`, and broad `163.com` is not included.
 
@@ -20,13 +40,42 @@ The mainland service entries are intentionally restricted to primary product dom
 | netease | music.163.com (music only) | [NetEase products](https://ir.netease.com/zh-hans/company-overview/products) |
 | xiaohongshu | xiaohongshu.com | [Xiaohongshu agreement](https://oa.xiaohongshu.com/h5/terms/ZXXY20220316001/-1) |
 
-The existing international packs remain finite: `google` matches explicitly enumerated hosts (not a broad Google suffix), `ai` matches named AI providers and exact Gemini/Aistudio API hosts, and `streaming` matches known international streaming provider names. DeepSeek has its own pack and is intentionally removed from the generic AI pack.
+The `google` pack continues to match exact hosts only: `www.google.com`, `google.com`, `accounts.google.com`, `mail.google.com`, `maps.google.com`, `www.google.co.jp`, `www.google.com.hk`, `play.google.com`, and `drive.google.com`. There is no broad Google or Google APIs suffix, and its scope remains separate from the AI and video entries. DeepSeek has its own pack, not part of the AI default.
 
-These references establish product domain identity; they do not claim complete network coverage. Shared CDNs, mobile API domains not verified as product-specific, DNS and IP-only traffic inherit the subscription.
+These references establish product domain identity; they do not claim complete network coverage. Shared CDNs not explicitly listed, mobile API domains not verified as product-specific, and IP-only traffic inherit the original subscription behavior.
+
+## Independent AI and video services
+
+The previous `ai` and `streaming` wire IDs remain valid as explicit user-saved **AI default** and **Video default** (AI 默认 / 流媒体默认). A previously saved valid category binding retains the exact same domain scope when none of its children is explicitly configured. The six independently selectable services split those two previous packs; they add **no new domain names or match modes**. The core emits only leaf rules, never overlapping category and leaf rules for the same destination.
+
+| Independent ID | Parent default | Domain scope and match type |
+| --- | --- | --- |
+| openai | ai | Suffix: openai.com, chatgpt.com, oaistatic.com, oaiusercontent.com |
+| claude | ai | Suffix: anthropic.com, claude.ai |
+| gemini | ai | Exact hosts: gemini.google.com, aistudio.google.com, generativelanguage.googleapis.com |
+| youtube | streaming | Suffix: youtube.com, youtu.be, youtube-nocookie.com, googlevideo.com, ytimg.com |
+| netflix | streaming | Suffix: netflix.com, nflxvideo.net, nflximg.net, nflxext.com, nflxso.net |
+| disneyplus | streaming | Suffix: disneyplus.com |
+
+A suffix entry covers that domain and its subdomains, not other similarly named domains. An exact-host entry covers only the specified host. The AI default covers **only** the three AI children above, not all services listed in the AI browsing category. Likewise the video default covers only YouTube, Netflix and Disney+, not every media service. Other services (such as DeepSeek, Perplexity, TikTok and Prime Video) remain independently configured.
+
+Examples of local inheritance (before considering original profile rules):
+
+| Category default | Explicit child | Effective local binding |
+| --- | --- | --- |
+| Not set | Not set | Follow subscription (no local binding) |
+| Target A | Not set | Inherit target A |
+| Target A | Target B | Use target B for this child only |
+| Target A | Clear target B | Return to inherited target A |
+| Clear target A | Target B | Keep target B for the child; siblings without explicit bindings follow subscription |
+
+There is no separate per-child exclusion marker for bypassing a saved default. If a child should follow the subscription while its siblings retain a common target, remove the category default and save individual choices for only the desired siblings. Nothing is changed automatically. Every explicit saved binding is still validated, even a category whose children all have explicit overrides; if it is stale, remove or reselect it.
+
+The catalog retains all 86 prior IDs and adds the six new IDs (92 IDs: 90 independent leaf scopes and two default categories). The same 156 exact-host/suffix patterns remain in the leaf union. Existing policy files do not need an automatic migration or rewrite; historical unverified bindings still cannot activate without renewed explicit selection. New child bindings require a client that understands those IDs; before downgrading to an older client, remove the new child bindings using a supporting client to avoid an unsupported saved policy.
 
 ## Additional opt-in product packs
 
-Existing 16 packs retain their original identifiers and match exactly as before. New packs default to following the subscription. These are conservative product-domain suffixes, not comprehensive endpoint inventories; the links identify the main service, not proof of every endpoint. Shared hosting/CDN domains stay outside the catalog (in particular generic cloud infrastructure).
+All other packs retain their original identifiers, match scopes and independent opt-in behavior. Entries with no explicit selection continue to follow the subscription. These are conservative product-domain suffixes, not comprehensive endpoint inventories; the links identify the main service, not proof of every endpoint. Generic shared hosting/CDN domains stay outside the catalog.
 
 | ID | Service | Scope | Product site |
 | --- | --- | --- | --- | --- |
@@ -103,12 +152,11 @@ Existing 16 packs retain their original identifiers and match exactly as before.
 
 ## Service picker
 
-The 86 existing wire IDs are grouped into AI, media, social, games, work,
-shopping and daily services; the common tab is a fixed starter list (not a usage
-tracker) and the configured tab lists saved supplements. Search spans the entire
-catalog independently of the current tab. Offline recovery continues to expose
-only previously configured entries. Each service shows its receipt state:
-loaded supplement, pending verification, inactive, reselect, or unverified.
-Loaded means the local supplement was verified by the core, **not** evidence
-that any particular connection matched it; existing subscription rules still
-take priority. Filtering/searching does not change routing or policy.
+The 92 wire IDs are grouped into AI, media, social, games, work, shopping and
+daily services; the common tab is a fixed starter list (not a usage tracker).
+The configured tab lists explicit saved supplements; the catalog views also show
+whether a child inherits its category default. Search spans the entire catalog
+independently of the current tab. Offline recovery continues to expose only
+previously configured entries, so inherited selections cannot be cleared as
+though they were separately stored choices. Filtering/searching does not change
+routing or policy.

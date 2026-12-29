@@ -53,7 +53,7 @@ class LocalPurposeRoutesTest {
             "ctrip", "fliggy", "railway_12306", "wps", "feishu",
             "dingtalk", "tencent_meeting", "alicloud_drive", "quark", "xunlei",
             "huawei", "xiaomi")
-        val overseas = setOf("google", "ai", "streaming",
+        val overseas = setOf("google", "ai", "openai", "claude", "gemini", "streaming", "youtube", "netflix", "disneyplus",
             "microsoft", "apple", "github", "gitlab", "huggingface",
             "perplexity", "grok", "mistral", "poe", "cursor",
             "telegram", "whatsapp", "facebook", "instagram", "x_twitter",
@@ -65,15 +65,17 @@ class LocalPurposeRoutesTest {
         val actual = LocalPurposeKind.values()
         assertEquals(domestic, actual.filter { it.section == LocalPurposeSection.Domestic }.map { it.wireName }.toSet())
         assertEquals(overseas, actual.filter { it.section == LocalPurposeSection.Overseas }.map { it.wireName }.toSet())
-        assertEquals(86, actual.size)
+        assertEquals(92, actual.size)
         assertTrue((domestic + overseas).all { LocalPurposeKind.fromWire(it)?.wireName == it })
         assertNull(LocalPurposeKind.fromWire("unknown-provider"))
         assertNull(LocalPurposeKind.fromWire("DeepSeek"))
     }
 
     @Test fun serviceSearchMatchesLocalizedLabelOrStableIdAndEachServiceInheritsIndependently() {
-        assertTrue(LocalPurposeKind.AI.matches("ChatGPT", "海外 AI"))
-        assertTrue(LocalPurposeKind.Streaming.matches("YouTube", "海外流媒体"))
+        assertTrue(LocalPurposeKind.OpenAI.matches("ChatGPT", "ChatGPT / OpenAI"))
+        assertTrue(LocalPurposeKind.DisneyPlus.matches("Disney Plus", "Disney+"))
+        assertFalse(LocalPurposeKind.AI.matches("ChatGPT", "AI 默认"))
+        assertTrue(LocalPurposeKind.YouTube.matches("YouTube", "YouTube"))
         assertTrue(LocalPurposeKind.Bilibili.matches("B站", "B站 / Bilibili"))
         assertTrue(LocalPurposeKind.Bilibili.matches("bili", "哔哩哔哩"))
         assertTrue(LocalPurposeKind.TencentVideo.matches("tencent video", "腾讯视频"))
@@ -86,5 +88,12 @@ class LocalPurposeRoutesTest {
         assertEquals("real-AI-group", state.group(LocalPurposeKind.DeepSeek))
         assertTrue(state.canChange(LocalPurposeKind.DeepSeek, ""))
         assertFalse(state.canChange(LocalPurposeKind.AI, ""))
+    }
+    @Test fun invalidSavedGroupCanBeExplicitlyReconfirmedOnlyIfStillOffered() {
+        val invalid = snapshot(LocalPurposeStatus.Invalid, "actual-group")
+        assertTrue(invalid.canChange(LocalPurposeKind.Google, "actual-group"))
+        assertFalse(invalid.copy(selectableGroups = emptyList()).canChange(LocalPurposeKind.Google, "actual-group"))
+        assertFalse(invalid.copy(status = LocalPurposeStatus.Applied).canChange(LocalPurposeKind.Google, "actual-group"))
+        assertFalse(invalid.copy(status = LocalPurposeStatus.Pending).canChange(LocalPurposeKind.Google, "actual-group"))
     }
 }

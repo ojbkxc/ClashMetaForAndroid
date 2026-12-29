@@ -20,9 +20,9 @@ class LocalPurposeBrowseTest {
     private fun visible(filter: LocalPurposeFilter, query: String = "", recovery: Boolean = false) =
         LocalPurposeBrowse.visible(snapshot, filter, query, recovery) { it.wireName }
 
-    @Test fun sevenCategoriesCoverEachOfThe86ExistingServicesExactlyOnce() {
+    @Test fun sevenCategoriesCoverEachOfThe92ServicesExactlyOnce() {
         val all = categories.flatMap { category -> catalog.filter { category.includes(it, false) } }
-        assertEquals(86, all.size)
+        assertEquals(92, all.size)
         assertEquals(catalog, all.toSet())
         assertTrue(categories.all { category -> catalog.any { category.includes(it, false) } })
         assertEquals(catalog, visible(LocalPurposeFilter.All).toSet())
@@ -45,7 +45,7 @@ class LocalPurposeBrowseTest {
         assertTrue(LocalPurposeKind.Google in common)
         assertTrue(LocalPurposeKind.Zhipu !in common)
         assertEquals(snapshot.routes.keys, visible(LocalPurposeFilter.Configured).toSet())
-        assertEquals(listOf(LocalPurposeKind.AI), visible(LocalPurposeFilter.Gaming, "ChatGPT"))
+        assertEquals(listOf(LocalPurposeKind.OpenAI), visible(LocalPurposeFilter.Gaming, "ChatGPT"))
         assertEquals(listOf(LocalPurposeKind.Zhipu), visible(LocalPurposeFilter.Common, "zhipu"))
         assertTrue(visible(LocalPurposeFilter.All, "no-such-product").isEmpty())
         assertEquals(setOf(LocalPurposeKind.GitHub, LocalPurposeKind.Zhipu), snapshot.routes.keys)
@@ -78,5 +78,37 @@ class LocalPurposeBrowseTest {
             assertEquals(expected, LocalPurposeBrowse.state(state, item))
             assertEquals(LocalPurposeRouteState.Follow, LocalPurposeBrowse.state(state, LocalPurposeKind.AI))
         }
+    }
+    @Test fun independentRoutesOverrideOnlyTheirOwnInheritedDefault() {
+        val state = snapshot.copy(routes = mapOf(
+            LocalPurposeKind.AI to "Tokyo",
+            LocalPurposeKind.Claude to "Singapore"
+        ))
+        assertEquals("Tokyo", state.inheritedGroup(LocalPurposeKind.Claude))
+        assertEquals("Singapore", state.effectiveLocalGroup(LocalPurposeKind.Claude))
+        assertEquals("Tokyo", state.effectiveLocalGroup(LocalPurposeKind.OpenAI))
+        assertEquals("", state.group(LocalPurposeKind.OpenAI))
+        assertEquals(LocalPurposeRouteState.Loaded, LocalPurposeBrowse.state(state, LocalPurposeKind.OpenAI))
+        assertEquals("", state.effectiveLocalGroup(LocalPurposeKind.Netflix))
+        assertTrue(state.canChange(LocalPurposeKind.Claude, ""))
+        assertFalse(state.canChange(LocalPurposeKind.OpenAI, ""))
+        assertEquals("Tokyo", state.copy(routes = state.routes - LocalPurposeKind.Claude)
+            .effectiveLocalGroup(LocalPurposeKind.Claude))
+        assertEquals(LocalPurposeRouteState.Pending, LocalPurposeBrowse.state(
+            state.copy(status = LocalPurposeStatus.Pending), LocalPurposeKind.OpenAI))
+    }
+    @Test fun inheritedChildrenAreNotConfiguredOrRecoverableAndGroupedNextToDefaults() {
+        val inherited = snapshot.copy(routes = mapOf(LocalPurposeKind.AI to "Tokyo"))
+        fun rows(filter: LocalPurposeFilter, recovery: Boolean = false) =
+            LocalPurposeBrowse.visible(inherited, filter, "", recovery) { it.wireName }
+        assertEquals(listOf(LocalPurposeKind.AI), rows(LocalPurposeFilter.Configured))
+        assertEquals(listOf(LocalPurposeKind.AI), rows(LocalPurposeFilter.All, true))
+        val grouped = rows(LocalPurposeFilter.Common).filter { it == LocalPurposeKind.AI || it.defaultPurpose == LocalPurposeKind.AI }
+        assertEquals(listOf(LocalPurposeKind.AI, LocalPurposeKind.OpenAI, LocalPurposeKind.Claude, LocalPurposeKind.Gemini), grouped)
+        assertTrue(inherited.canChange(LocalPurposeKind.OpenAI, "Tokyo"))
+        assertFalse(inherited.canChange(LocalPurposeKind.OpenAI, ""))
+        val missing = inherited.copy(generation = "")
+        assertTrue(LocalPurposeBrowse.visible(missing, LocalPurposeFilter.All, "", false) { it.wireName }.isEmpty())
+        assertEquals(LocalPurposeRouteState.Unverified, LocalPurposeBrowse.state(missing, LocalPurposeKind.OpenAI))
     }
 }

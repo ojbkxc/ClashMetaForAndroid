@@ -19,6 +19,7 @@ object LocalPurposeRecovery {
         // Neither a missing field nor clearing an unrelated setting counts as
         // proof. Require the entire authoritative configured map to match.
         if (after.routes != before.routes - purpose) return Outcome.Unconfirmed
+        if (after.routes.isNotEmpty() && after.status == LocalPurposeStatus.FollowSubscription) return Outcome.Unconfirmed
         return if (after.routes.isEmpty()) {
             if (after.status == LocalPurposeStatus.FollowSubscription) Outcome.Restored else Outcome.Unconfirmed
         } else Outcome.ClearedOne

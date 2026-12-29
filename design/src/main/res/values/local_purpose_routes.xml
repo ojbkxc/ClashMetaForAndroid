@@ -2,19 +2,19 @@
 <resources>
     <string name="local_purpose_entry">Routing rules</string>
     <string name="local_purpose_title">Routing</string>
-    <string name="local_purpose_explanation">Choose a route per service. Existing subscription rules take priority in Rule mode.</string>
+    <string name="local_purpose_explanation">Set individual routes. Unset services inherit category defaults or the subscription. Rule mode only; subscription rules take precedence. Service region restrictions still apply.</string>
     <string name="local_purpose_follow">Follow subscription</string>
     <string name="local_purpose_configured">%1$s</string>
     <string name="local_purpose_target_invalid">Unavailable: %1$s</string>
     <string name="local_purpose_refresh">Refresh status</string>
     <string name="local_purpose_confirm_title">Save route</string>
-    <string name="local_purpose_confirm">Use %2$s for %1$s?</string>
+    <string name="local_purpose_confirm">Save %2$s as the local supplementary route for %1$s? Subscription rules take precedence; region restrictions still apply.</string>
     <string name="local_purpose_saving">Saving and verifying…</string>
     <string name="local_purpose_status_unavailable">No active profile or core receipt.</string>
     <string name="local_purpose_status_pending">Saved; waiting for core verification.</string>
     <string name="local_purpose_status_applied">Local supplement loaded. Subscription rules still take precedence.</string>
     <string name="local_purpose_status_inactive">Inactive outside rule mode.</string>
-    <string name="local_purpose_status_invalid">Profile or group changed; reselect or restore the subscription.</string>
+    <string name="local_purpose_status_invalid">Profile or route changed. Reselect or remove the local setting.</string>
     <string name="local_purpose_status_follow">No custom routes.</string>
     <string name="local_purpose_status_conflict">Profile or settings changed; refresh before editing.</string>
     <string name="local_purpose_status_failed">Could not verify the result. Refresh before editing.</string>
@@ -25,8 +25,15 @@
     <string name="local_purpose_section_collapsed">Collapsed</string>
     <string name="local_purpose_search">Search services</string>
     <string name="local_purpose_search_empty">No matching services.</string>
-    <string name="local_purpose_service_ai">Overseas AI · ChatGPT / Claude / Gemini</string>
-    <string name="local_purpose_service_streaming">Overseas video · YouTube / Netflix / Disney+</string>
+    <string name="local_purpose_service_ai">AI default</string>
+    <string name="local_purpose_service_streaming">Video default</string>
+    <string name="local_purpose_service_openai">ChatGPT / OpenAI</string>
+    <string name="local_purpose_service_claude">Claude</string>
+    <string name="local_purpose_service_gemini">Gemini</string>
+    <string name="local_purpose_service_youtube">YouTube</string>
+    <string name="local_purpose_service_netflix">Netflix</string>
+    <string name="local_purpose_service_disneyplus">Disney+</string>
+    <string name="local_purpose_inherited">Inherit default: %1$s</string>
     <string name="local_purpose_service_bilibili">Bilibili</string>
     <string name="local_purpose_service_douyin">Douyin</string>
     <string name="local_purpose_service_baidu">Baidu</string>
@@ -41,7 +48,7 @@
     <string name="local_purpose_service_netease">NetEase Cloud Music</string>
     <string name="local_purpose_service_xiaohongshu">Xiaohongshu</string>
     <string name="local_purpose_recovery_title">Restore subscription rules</string>
-    <string name="local_purpose_recovery_explanation">Remove local purpose supplements one by one without starting the VPN. After restoring, reconnect manually.</string>
+    <string name="local_purpose_recovery_explanation">Remove local settings one by one without starting the VPN. A service may still inherit a category default. Remove all local settings to follow only the subscription, then reconnect manually.</string>
     <string name="local_purpose_recovery_cleared">Local purpose supplements removed. You can reconnect manually.</string>
     <string name="local_purpose_service_microsoft">Microsoft / Outlook / Office</string>
     <string name="local_purpose_service_apple">Apple / iCloud</string>
@@ -113,4 +120,17 @@
     <string name="local_purpose_service_xunlei">Xunlei</string>
     <string name="local_purpose_service_huawei">Huawei</string>
     <string name="local_purpose_service_xiaomi">Xiaomi</string>
+    <string name="local_purpose_target_explanation">Choose a node or group offered by the current profile. The check marks a saved route or inheritance choice, not a successful connection. Subscription rules take precedence.</string>
+    <string name="local_purpose_target_search">Search nodes or groups</string>
+    <string name="local_purpose_target_search_empty">No matching choices.</string>
+    <string name="local_purpose_target_saved_unavailable">Saved choice unavailable. Select another route or remove the local setting.</string>
+    <string name="local_purpose_inherit_from">Inherit %1$s: %2$s</string>
+    <string name="local_purpose_inherit_detail">Remove the individual setting. Category receipt: %1$s</string>
+    <string name="local_purpose_follow_detail">Remove the local setting and follow existing subscription rules.</string>
+    <string name="local_purpose_restore_title">Remove local route</string>
+    <string name="local_purpose_restore_confirm">Remove the saved route for %1$s only? Result: %2$s. Other services keep their own saved routes. Subscription rules still take precedence.</string>
+    <string name="local_purpose_target_reconfirm">This route name is still offered, but its previous configuration is no longer verified. Tap to confirm it again.</string>
+    <string name="local_purpose_reconfirm_title">Confirm route again</string>
+    <string name="local_purpose_reconfirm">Confirm the current %2$s route for %1$s again? It may differ from the previously saved route of the same name. Subscription rules take precedence.</string>
+    <string name="local_purpose_choice_selected">Current selection</string>
 </resources>

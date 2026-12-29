@@ -2,6 +2,7 @@ package com.github.kr328.clash.service.route
 
 import kotlinx.serialization.Serializable
 import java.util.UUID
+import java.security.MessageDigest
 
 @Serializable
 internal data class LocalPurposeBinding(
@@ -26,8 +27,10 @@ internal data class LocalPurposePolicy(
         require(purpose in purposes)
         require(group.length <= 256 && group.toByteArray(Charsets.UTF_8).size <= 512 && group.none { it.isISOControl() || it == ',' })
         require(group.isEmpty() || digest.matches(fingerprint))
+        val binding = if (group.isEmpty()) null else LocalPurposeBinding(purpose, group, source, generation, fingerprint)
+        if (routes.firstOrNull { it.purpose == purpose } == binding) return this
         val retained = routes.filterNot { it.purpose == purpose }
-        val next = if (group.isEmpty()) retained else retained + LocalPurposeBinding(purpose, group, source, generation, fingerprint)
+        val next = if (binding == null) retained else retained + binding
         if (next == routes) return this
         return copy(revision = UUID.randomUUID().toString(), routes = next)
     }
@@ -45,7 +48,7 @@ internal data class LocalPurposePolicy(
     }
 
     companion object {
-        val purposes = setOf("google", "ai", "streaming", "bilibili", "douyin", "baidu",
+        val purposes = setOf("google", "ai", "openai", "claude", "gemini", "streaming", "youtube", "netflix", "disneyplus", "bilibili", "douyin", "baidu",
             "tencent_video", "tencent_social", "hongguo", "deepseek", "alibaba", "iqiyi",
             "youku", "migu", "netease", "xiaohongshu",
             "microsoft", "apple", "github", "gitlab", "huggingface",
@@ -62,6 +65,15 @@ internal data class LocalPurposePolicy(
             "alipay", "amap", "didi", "ctrip", "fliggy",
             "railway_12306", "wps", "feishu", "dingtalk", "tencent_meeting",
             "alicloud_drive", "quark", "xunlei", "huawei", "xiaomi")
+        // Bind the receipt/CAS token to both source identity and raw config.
+        // Historical saved binding.generation digests remain readable.
+        fun bindGeneration(source: String, configGeneration: String): String {
+            require(digest.matches(source) && digest.matches(configGeneration))
+            return MessageDigest.getInstance("SHA-256")
+                .digest("purpose-generation-v2:$source:$configGeneration".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+        }
+
         const val MAX_POLICY_BYTES = 192 * 1024
         private val digest = Regex("[0-9a-f]{64}")
     }

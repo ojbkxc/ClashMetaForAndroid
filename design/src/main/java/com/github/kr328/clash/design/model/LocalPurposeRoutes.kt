@@ -88,7 +88,20 @@ enum class LocalPurposeKind(val wireName: String, val section: LocalPurposeSecti
     Quark("quark", LocalPurposeSection.Domestic),
     Xunlei("xunlei", LocalPurposeSection.Domestic),
     Huawei("huawei", LocalPurposeSection.Domestic),
-    Xiaomi("xiaomi", LocalPurposeSection.Domestic);
+    Xiaomi("xiaomi", LocalPurposeSection.Domestic),
+    OpenAI("openai", LocalPurposeSection.Overseas),
+    Claude("claude", LocalPurposeSection.Overseas),
+    Gemini("gemini", LocalPurposeSection.Overseas),
+    YouTube("youtube", LocalPurposeSection.Overseas),
+    Netflix("netflix", LocalPurposeSection.Overseas),
+    DisneyPlus("disneyplus", LocalPurposeSection.Overseas);
+
+    val defaultPurpose: LocalPurposeKind?
+        get() = when (this) {
+            OpenAI, Claude, Gemini -> AI
+            YouTube, Netflix, DisneyPlus -> Streaming
+            else -> null
+        }
 
     fun matches(query: String, localizedLabel: String): Boolean {
         val needle = query.trim()
@@ -96,8 +109,14 @@ enum class LocalPurposeKind(val wireName: String, val section: LocalPurposeSecti
             wireName.replace('_', ' ').contains(needle.replace('_', ' '), ignoreCase = true) ||
             when (this) {
                 Google -> listOf("Google", "Gmail", "Google Maps", "Google Drive", "Google Play", "谷歌")
-                AI -> listOf("ChatGPT", "OpenAI", "Claude", "Anthropic", "Gemini")
-                Streaming -> listOf("YouTube", "Netflix", "Disney+", "迪士尼", "网飞", "奈飞")
+                AI -> listOf("AI default", "AI 默认")
+                OpenAI -> listOf("ChatGPT", "Chat GPT", "OpenAI", "Open AI")
+                Claude -> listOf("Anthropic", "Claude")
+                Gemini -> listOf("Gemini", "Google Gemini", "AI Studio")
+                Streaming -> listOf("Media default", "流媒体默认")
+                YouTube -> listOf("YouTube", "You Tube", "油管")
+                Netflix -> listOf("Netflix", "网飞", "奈飞")
+                DisneyPlus -> listOf("Disney+", "Disney Plus", "迪士尼")
                 else -> emptyList()
             }.any { it.contains(needle, ignoreCase = true) }
     }
@@ -125,7 +144,7 @@ data class LocalPurposeRoutes(
     val selectableGroups: List<String>,
     val status: LocalPurposeStatus,
 ) {
-    private val hasRevision: Boolean
+    internal val hasRevision: Boolean
         get() = profileId.isNotBlank() && revision.isNotBlank() && generation.isNotBlank()
 
     val canEdit: Boolean
@@ -139,10 +158,19 @@ data class LocalPurposeRoutes(
         get() = hasRevision && (canEdit || status == LocalPurposeStatus.Pending)
 
     fun canChoose(purpose: LocalPurposeKind): Boolean =
-        (canEdit && selectableGroups.any { it != group(purpose) }) || (canRestore && group(purpose).isNotEmpty())
+        canChange(purpose, "") || selectableGroups.any { canChange(purpose, it) }
 
     fun group(purpose: LocalPurposeKind): String = routes[purpose].orEmpty()
 
+    /** Only a locally saved category is inherited; never infer a target from a node name. */
+    fun inheritedGroup(purpose: LocalPurposeKind): String =
+        purpose.defaultPurpose?.let(::group).orEmpty()
+
+    fun effectiveLocalGroup(purpose: LocalPurposeKind): String =
+        group(purpose).ifEmpty { inheritedGroup(purpose) }
+
     fun canChange(purpose: LocalPurposeKind, group: String): Boolean =
-        group != this.group(purpose) && (if (group.isEmpty()) canRestore else canEdit && group in selectableGroups)
+        if (group.isEmpty()) canRestore && this.group(purpose).isNotEmpty()
+        else canEdit && group in selectableGroups &&
+            (group != this.group(purpose) || status == LocalPurposeStatus.Invalid)
 }

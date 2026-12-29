@@ -54,27 +54,34 @@ type purposeDomain struct {
 	suffix bool
 }
 
-// Explicitly finite, non-overlapping domain packs. Google is intentionally
+// Explicitly finite, non-overlapping leaf domain packs. Two legacy category
+// IDs remain valid as defaults for their independent services. Google is intentionally
 // exact-host rather than a broad google.com/googleapis.com suffix which would
 // also capture AI services. Shared CDN traffic and IP-only flows inherit
 // the subscription. These are not comprehensive destination classifiers.
+// Only these explicit parent/child relationships may inherit a route.
+var purposeChildren = map[string][]string{
+	"ai": {"openai", "claude", "gemini"},
+	"streaming": {"youtube", "netflix", "disneyplus"},
+}
+
 var purposeDomains = map[string][]purposeDomain{
 	"google": {
 		{"www.google.com", false}, {"google.com", false}, {"accounts.google.com", false},
 		{"mail.google.com", false}, {"maps.google.com", false}, {"www.google.co.jp", false},
 		{"www.google.com.hk", false}, {"play.google.com", false}, {"drive.google.com", false},
 	},
-	"ai": {
+	"openai": {
 		{"openai.com", true}, {"chatgpt.com", true}, {"oaistatic.com", true}, {"oaiusercontent.com", true},
-		{"anthropic.com", true}, {"claude.ai", true},
-		{"gemini.google.com", false}, {"aistudio.google.com", false}, {"generativelanguage.googleapis.com", false},
 	},
-	"streaming": {
+	"claude": {{"anthropic.com", true}, {"claude.ai", true}},
+	"gemini": {{"gemini.google.com", false}, {"aistudio.google.com", false}, {"generativelanguage.googleapis.com", false}},
+	"youtube": {
 		{"youtube.com", true}, {"youtu.be", true}, {"youtube-nocookie.com", true},
-		{"googlevideo.com", true}, {"ytimg.com", true}, {"netflix.com", true},
-		{"nflxvideo.net", true}, {"nflximg.net", true}, {"nflxext.com", true}, {"nflxso.net", true},
-		{"disneyplus.com", true},
+		{"googlevideo.com", true}, {"ytimg.com", true},
 	},
+	"netflix": {{"netflix.com", true}, {"nflxvideo.net", true}, {"nflximg.net", true}, {"nflxext.com", true}, {"nflxso.net", true}},
+	"disneyplus": {{"disneyplus.com", true}},
 	"bilibili": {{"bilibili.com", true}},
 	"douyin": {{"douyin.com", true}},
 	"baidu": {{"baidu.com", true}},
@@ -160,7 +167,15 @@ var purposeDomains = map[string][]purposeDomain{
 	"xiaomi": {{"mi.com", true}, {"xiaomi.com", true}},
 }
 
-var purposeOrder = []string{"google", "ai", "streaming", "bilibili", "douyin", "baidu", "tencent_video",
+func init() {
+	for parent, children := range purposeChildren {
+		for _, child := range children {
+			purposeDomains[parent] = append(purposeDomains[parent], purposeDomains[child]...)
+		}
+	}
+}
+
+var purposeOrder = []string{"google", "ai", "openai", "claude", "gemini", "streaming", "youtube", "netflix", "disneyplus", "bilibili", "douyin", "baidu", "tencent_video",
 	"tencent_social", "hongguo", "deepseek", "alibaba", "iqiyi", "youku", "migu", "netease", "xiaohongshu",
 	"microsoft", "apple", "github", "gitlab", "huggingface", "perplexity",
 	"grok", "mistral", "poe", "cursor", "telegram", "whatsapp",
@@ -395,7 +410,22 @@ func buildPurposeOverlay(cfg *config.Config, policy PurposeRoutePolicy, fingerpr
 		targets[route.Purpose] = route.Group
 	}
 	var additions []C.Rule
+	// A category default is expanded to its children only when that child has
+	// no explicit selection. Do not emit duplicate rules; authored rules remain
+	// ahead of every local supplement. Clearing a child restores its parent.
+	for parent, children := range purposeChildren {
+		if target, selected := targets[parent]; selected {
+			for _, child := range children {
+				if _, explicit := targets[child]; !explicit {
+					targets[child] = target
+				}
+			}
+		}
+	}
 	for _, name := range purposeOrder {
+		if _, category := purposeChildren[name]; category {
+			continue
+		}
 		target, selected := targets[name]
 		if !selected {
 			continue

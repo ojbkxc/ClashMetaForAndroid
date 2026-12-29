@@ -192,12 +192,16 @@ internal class LocalPurposeRouteSheet(
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val available = View.MeasureSpec.getSize(widthMeasureSpec)
+            val textWidth = titleView.paint.measureText(titleView.text.toString()) +
+                policyView.paint.measureText(policyView.text.toString())
             val stacked = resources.configuration.fontScale >= 1.3f ||
                 (View.MeasureSpec.getMode(widthMeasureSpec) != View.MeasureSpec.UNSPECIFIED &&
-                    View.MeasureSpec.getSize(widthMeasureSpec) < dp(312))
+                    (available < dp(312) || textWidth + dp(60) > available))
             val desired = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             if (orientation != desired) {
                 orientation = desired
+                policyView.gravity = (if (stacked) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
                 titleView.layoutParams = if (stacked)
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 else LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f)
@@ -307,6 +311,8 @@ internal class LocalPurposeRouteSheet(
         render()
         body.limitReadableWidth()
         dialog.setContentView(NestedScrollView(context).apply { addView(body) })
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         dialog.show()
         body.requestFocus()
     }
@@ -337,6 +343,12 @@ internal class LocalPurposeRouteSheet(
         LocalPurposeKind.Google -> R.string.route_google
         LocalPurposeKind.AI -> R.string.local_purpose_service_ai
         LocalPurposeKind.Streaming -> R.string.local_purpose_service_streaming
+        LocalPurposeKind.OpenAI -> R.string.local_purpose_service_openai
+        LocalPurposeKind.Claude -> R.string.local_purpose_service_claude
+        LocalPurposeKind.Gemini -> R.string.local_purpose_service_gemini
+        LocalPurposeKind.YouTube -> R.string.local_purpose_service_youtube
+        LocalPurposeKind.Netflix -> R.string.local_purpose_service_netflix
+        LocalPurposeKind.DisneyPlus -> R.string.local_purpose_service_disneyplus
         LocalPurposeKind.Bilibili -> R.string.local_purpose_service_bilibili
         LocalPurposeKind.Douyin -> R.string.local_purpose_service_douyin
         LocalPurposeKind.Baidu -> R.string.local_purpose_service_baidu
@@ -517,7 +529,7 @@ internal class LocalPurposeRouteSheet(
             chip.setTextColor(if (selected) selectedFg else primary)
             chip.paint.isFakeBoldText = selected || kind.isScope
             ViewCompat.setStateDescription(chip, context.getString(
-                if (selected) R.string.home_mode_selected else R.string.home_mode_not_selected
+                if (selected) R.string.local_purpose_choice_selected else R.string.not_selected
             ))
         }
 
@@ -527,21 +539,17 @@ internal class LocalPurposeRouteSheet(
             for ((section, purposes) in matching.groupBy { it.section }) {
                 displayRows.add(DisplayRow.Heading(section))
                 for (purpose in purposes) {
-                    val group = snapshot.group(purpose)
+                    val group = snapshot.effectiveLocalGroup(purpose)
+                    val inherited = snapshot.group(purpose).isEmpty() && group.isNotEmpty()
                     val state = LocalPurposeBrowse.state(snapshot, purpose)
-                    val detail = when (state) {
-                        LocalPurposeRouteState.Follow -> context.getString(R.string.local_purpose_follow)
-                        LocalPurposeRouteState.Loaded -> context.getString(R.string.local_purpose_row_loaded, group)
-                        LocalPurposeRouteState.Pending -> context.getString(R.string.local_purpose_row_pending, group)
-                        LocalPurposeRouteState.Inactive -> context.getString(R.string.local_purpose_row_inactive, group)
-                        LocalPurposeRouteState.Reselect -> context.getString(R.string.local_purpose_row_reselect, group)
-                        LocalPurposeRouteState.Unverified -> context.getString(R.string.local_purpose_row_unverified, group)
-                    }
-                    // A loaded receipt is not a traffic-match guarantee. Show the configured
-                    // policy compactly, keep its exact receipt wording for accessibility.
-                    val displayDetail = if (state == LocalPurposeRouteState.Loaded) group else detail
+                    val detail = routeDetail(state, group)
+                    // Keep the truthful receipt wording visible, not just spoken to TalkBack.
+                    // Loaded means a supplementary rule was loaded, not that a site is reachable.
+                    val shown = if (inherited) context.getString(R.string.local_purpose_inherit_from,
+                        purposeLabel(requireNotNull(purpose.defaultPurpose)), detail) else detail
+                    val spoken = shown
                     displayRows.add(DisplayRow.Service(snapshot, purpose, labels.getValue(purpose),
-                        displayDetail, detail, !busy && canChoose(snapshot, purpose)))
+                        shown, spoken, !busy && canChoose(snapshot, purpose)))
                 }
             }
         }
@@ -555,15 +563,48 @@ internal class LocalPurposeRouteSheet(
             R.string.local_purpose_configured_empty else R.string.local_purpose_search_empty)
     }
 
-    private fun targetChoices(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind): List<String> =
-        (listOf("") + if (!restoreOnly && snapshot.canEdit) snapshot.selectableGroups.filterNot {
-            it != snapshot.group(purpose) && RouteNodePresentation.isSubscriptionHint(it, false)
+    private fun routeDetail(state: LocalPurposeRouteState, group: String): String = when (state) {
+        LocalPurposeRouteState.Follow -> context.getString(R.string.local_purpose_follow)
+        LocalPurposeRouteState.Loaded -> context.getString(R.string.local_purpose_row_loaded, group)
+        LocalPurposeRouteState.Pending -> context.getString(R.string.local_purpose_row_pending, group)
+        LocalPurposeRouteState.Inactive -> context.getString(R.string.local_purpose_row_inactive, group)
+        LocalPurposeRouteState.Reselect -> context.getString(R.string.local_purpose_row_reselect, group)
+        LocalPurposeRouteState.Unverified -> context.getString(R.string.local_purpose_row_unverified, group)
+    }
+
+    private fun followLabel(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind): String {
+        val parent = purpose.defaultPurpose
+        val inherited = snapshot.inheritedGroup(purpose)
+        return if (parent != null && inherited.isNotEmpty())
+            context.getString(R.string.local_purpose_inherit_from, purposeLabel(parent), inherited)
+        else context.getString(R.string.local_purpose_follow)
+    }
+
+    private fun followDetail(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind): String {
+        val parent = purpose.defaultPurpose
+        val inherited = snapshot.inheritedGroup(purpose)
+        return if (parent != null && inherited.isNotEmpty())
+            context.getString(R.string.local_purpose_inherit_detail,
+                routeDetail(LocalPurposeBrowse.state(snapshot, parent), inherited))
+        else context.getString(R.string.local_purpose_follow_detail)
+    }
+
+    private fun targetChoices(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind): List<String> {
+        val saved = snapshot.group(purpose)
+        return (listOf("") + if (!restoreOnly && snapshot.canEdit) snapshot.selectableGroups.filter { name ->
+            // Presentation only: do not invent a target or give a subscription metadata row
+            // a new action. Keep an already saved name visible (including a same-name
+            // Invalid receipt that the model may allow the user to reconfirm).
+            (name == saved || !RouteNodePresentation.isSubscriptionHint(name, false)) &&
+                (snapshot.canChange(purpose, name) || name == saved)
         } else emptyList()).distinct()
+    }
 
     private fun canChoose(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind): Boolean =
         snapshot.canChange(purpose, "") || (!restoreOnly && snapshot.canEdit &&
-            snapshot.selectableGroups.any { group ->
-                group != snapshot.group(purpose) && !RouteNodePresentation.isSubscriptionHint(group, false)
+            snapshot.selectableGroups.any { name ->
+                (name == snapshot.group(purpose) || !RouteNodePresentation.isSubscriptionHint(name, false)) &&
+                    snapshot.canChange(purpose, name)
             })
 
     private fun choose(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind) {
@@ -572,10 +613,20 @@ internal class LocalPurposeRouteSheet(
         fun confirm(group: String) {
             if (!isShowing || busy || current !== snapshot || (restoreOnly && group.isNotEmpty()) ||
                 !snapshot.canChange(purpose, group)) return
-            val target = group.ifEmpty { context.getString(R.string.local_purpose_follow) }
+            val target = group.ifEmpty { followLabel(snapshot, purpose) }
+            val reconfirm = group.isNotEmpty() && group == snapshot.group(purpose) &&
+                snapshot.status == LocalPurposeStatus.Invalid
             MaterialAlertDialogBuilder(context)
-                .setTitle(R.string.local_purpose_confirm_title)
-                .setMessage(context.getString(R.string.local_purpose_confirm, purposeLabel(purpose), target))
+                .setTitle(when {
+                    group.isEmpty() -> R.string.local_purpose_restore_title
+                    reconfirm -> R.string.local_purpose_reconfirm_title
+                    else -> R.string.local_purpose_confirm_title
+                })
+                .setMessage(context.getString(when {
+                    group.isEmpty() -> R.string.local_purpose_restore_confirm
+                    reconfirm -> R.string.local_purpose_reconfirm
+                    else -> R.string.local_purpose_confirm
+                }, purposeLabel(purpose), target))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
                     if (!isShowing || busy || current !== snapshot || (restoreOnly && group.isNotEmpty()) ||
@@ -593,9 +644,33 @@ internal class LocalPurposeRouteSheet(
             confirm("")
             return
         }
-        val labels = choices.map { it.ifEmpty { context.getString(R.string.local_purpose_follow) } }
-        showProxyChoiceSheet(context, purposeLabelRes(purpose), labels, choices.indexOf(snapshot.group(purpose))) { index ->
-            choices.getOrNull(index)?.let(::confirm)
+        // A previously saved target can disappear from the live receipt. Keep it visible
+        // (checked but disabled) without turning it back into an available target.
+        val saved = snapshot.group(purpose)
+        val missing = saved.isNotEmpty() && saved !in choices
+        val displayed = if (missing) choices + saved else choices
+        val labels = displayed.map { it.ifEmpty { followLabel(snapshot, purpose) } }
+        val subtitles = buildMap {
+            put(0, followDetail(snapshot, purpose))
+            if (saved.isNotEmpty()) {
+                val selected = displayed.indexOf(saved)
+                if (selected >= 0) put(selected,
+                    when {
+                        missing -> context.getString(R.string.local_purpose_target_saved_unavailable)
+                        snapshot.status == LocalPurposeStatus.Invalid && snapshot.canChange(purpose, saved) ->
+                            context.getString(R.string.local_purpose_target_reconfirm)
+                        else -> routeDetail(LocalPurposeBrowse.state(snapshot, purpose), saved)
+                    })
+            }
+        }
+        showProxyChoiceSheet(context, purposeLabelRes(purpose), labels, displayed.indexOf(saved),
+            ProxyChoiceSheetOptions(
+                explanation = context.getString(R.string.local_purpose_target_explanation),
+                searchHint = R.string.local_purpose_target_search,
+                subtitles = subtitles,
+                disabled = if (missing) setOf(displayed.lastIndex) else emptySet(),
+            )) { index ->
+            displayed.getOrNull(index)?.takeIf { it in choices }?.let(::confirm)
         }
     }
 }

@@ -284,16 +284,26 @@ func TestPurposeFingerprintSurvivesIdenticalReloadAndRejectsChangedMember(t *tes
 }
 
 func TestPurposePackDomainsAreDisjoint(t *testing.T) {
-	if len(purposeOrder) != 86 || len(purposeDomains) != len(purposeOrder) {
+	if len(purposeOrder) != 92 || len(purposeDomains) != len(purposeOrder) {
 		t.Fatal("catalog ID coverage changed")
 	}
 	for _, name := range purposeOrder {
 		if len(purposeDomains[name]) == 0 {
 			t.Fatal("empty category", name)
 		}
+		if children, category := purposeChildren[name]; category {
+			total := 0
+			for _, child := range children {
+				total += len(purposeDomains[child])
+			}
+			if total != len(purposeDomains[name]) {
+				t.Fatal("category default is not exactly its children", name)
+			}
+			continue
+		}
 		for _, member := range purposeDomains[name] {
 			for otherName, otherRules := range purposeDomains {
-				if otherName == name {
+				if _, category := purposeChildren[otherName]; otherName == name || category {
 					continue
 				}
 				for _, other := range otherRules {
@@ -349,7 +359,7 @@ func TestExpandedPurposeCatalogCompilesAndMatchesActualRules(t *testing.T) {
 	}
 	for _, name := range purposeOrder {
 		domain := purposeDomains[name][0]
-		if name == "ai" { // The first AI domain has an explicit subscription REJECT rule.
+		if name == "ai" || name == "openai" { // The first AI domain has an explicit subscription REJECT rule.
 			domain = purposeDomains[name][1]
 		}
 		host := domain.host
@@ -402,5 +412,120 @@ func TestExpandedPurposePolicyAcceptsAllEscapedTargetsWithinBound(t *testing.T) 
 	got, err := decodePurposePolicy(filepath.Join(t.TempDir(), id), string(raw))
 	if err != nil || len(got.Routes) != len(purposeOrder) {
 		t.Fatalf("expanded policy rejected: %v", err)
+	}
+}
+
+// Check explicit service settings win over category defaults, but never over
+// an authored subscription security or direct rule. Removing an explicit
+// setting restores the former default without changing siblings.
+func TestGranularPurposeDefaultsAndIndependentOverrides(t *testing.T) {
+	_, cfg, fps := parsedPurposeFixture(t)
+	base := append([]C.Rule(nil), cfg.Rules...)
+	parent := PurposeRoute{Purpose: "ai", Group: "a", Fingerprint: fps["a"]}
+	child := PurposeRoute{Purpose: "claude", Group: "b", Fingerprint: fps["b"]}
+	stream := PurposeRoute{Purpose: "streaming", Group: "a", Fingerprint: fps["a"]}
+	video := PurposeRoute{Purpose: "netflix", Group: "b", Fingerprint: fps["b"]}
+	check := func(routes []PurposeRoute, additions int, wants map[string]string) []C.Rule {
+		t.Helper()
+		rules, err := buildPurposeOverlay(cfg, PurposeRoutePolicy{Routes: routes}, fps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rules) != len(base)+additions || rules[0] != base[0] || rules[1] != base[1] || rules[len(rules)-1] != base[2] {
+			t.Fatal("unexpected additions or changed authored rule identity/priority")
+		}
+		if len(cfg.Rules) != len(base) || cfg.Rules[0] != base[0] || cfg.Rules[1] != base[1] || cfg.Rules[2] != base[2] {
+			t.Fatal("original subscription rules were mutated")
+		}
+		type key struct {
+			kind    C.RuleType
+			payload string
+		}
+		seen := make(map[key]bool)
+		for _, rule := range rules[2 : len(rules)-1] {
+			k := key{rule.RuleType(), rule.Payload()}
+			if seen[k] {
+				t.Fatalf("duplicate supplement %+v", k)
+			}
+			seen[k] = true
+		}
+		for host, want := range wants {
+			got := ""
+			for _, rule := range rules {
+				if matched, target := rule.Match(&C.Metadata{Host: host}, C.RuleMatchHelper{}); matched {
+					got = target
+					break
+				}
+			}
+			if got != want {
+				t.Errorf("%q = %s, want %s", host, got, want)
+			}
+		}
+		return rules
+	}
+	want := map[string]string{
+		"api.openai.com": "REJECT", "chatgpt.com": "a", "oaistatic.com": "a", "api.anthropic.com": "b", "claude.ai": "b",
+		"gemini.google.com": "a", "foo.gemini.google.com": "DIRECT", "generativelanguage.googleapis.com": "a", "foo.generativelanguage.googleapis.com": "DIRECT",
+		"youtube.com": "a", "rr.googlevideo.com": "a", "www.netflix.com": "DIRECT", "api.netflix.com": "b", "disneyplus.com": "a",
+		"evilyoutube.com": "DIRECT", "evilclaude.ai": "DIRECT", "chatgpt.com.example.invalid": "DIRECT", "other.googleapis.com": "DIRECT", "": "DIRECT",
+	}
+	forward := check([]PurposeRoute{parent, child, stream, video}, 20, want)
+	reverse := check([]PurposeRoute{video, stream, child, parent}, 20, want)
+	for i, rule := range forward {
+		if other := reverse[i]; rule.RuleType() != other.RuleType() || rule.Payload() != other.Payload() || rule.Adapter() != other.Adapter() {
+			t.Fatalf("policy order changed effective rule %d", i)
+		}
+	}
+	check([]PurposeRoute{parent, stream}, 20, map[string]string{"claude.ai": "a", "api.netflix.com": "a"})
+	check([]PurposeRoute{child, video}, 7, map[string]string{"claude.ai": "b", "chatgpt.com": "DIRECT", "gemini.google.com": "DIRECT", "youtube.com": "DIRECT", "api.netflix.com": "b", "disneyplus.com": "DIRECT"})
+	check([]PurposeRoute{child}, 2, map[string]string{"claude.ai": "b", "chatgpt.com": "DIRECT"})
+	check(nil, 0, map[string]string{"claude.ai": "DIRECT", "api.openai.com": "REJECT", "www.netflix.com": "DIRECT"})
+	staleChild := child
+	staleChild.Fingerprint = fps["a"]
+	if _, err := buildPurposeOverlay(cfg, PurposeRoutePolicy{Routes: []PurposeRoute{parent, staleChild}}, fps); err != errPurposeReselect {
+		t.Fatalf("stale explicit child was accepted: %v", err)
+	}
+	if _, err := buildPurposeOverlay(cfg, PurposeRoutePolicy{Routes: []PurposeRoute{parent, child, child}}, fps); err != errPurposeInvalid {
+		t.Fatalf("duplicate explicit child was accepted: %v", err)
+	}
+}
+
+func TestGranularPurposeDomainPartitionExactlyMatchesLegacy(t *testing.T) {
+	leaves := map[string][]purposeDomain{
+		"openai":     {{"openai.com", true}, {"chatgpt.com", true}, {"oaistatic.com", true}, {"oaiusercontent.com", true}},
+		"claude":     {{"anthropic.com", true}, {"claude.ai", true}},
+		"gemini":     {{"gemini.google.com", false}, {"aistudio.google.com", false}, {"generativelanguage.googleapis.com", false}},
+		"youtube":    {{"youtube.com", true}, {"youtu.be", true}, {"youtube-nocookie.com", true}, {"googlevideo.com", true}, {"ytimg.com", true}},
+		"netflix":    {{"netflix.com", true}, {"nflxvideo.net", true}, {"nflximg.net", true}, {"nflxext.com", true}, {"nflxso.net", true}},
+		"disneyplus": {{"disneyplus.com", true}},
+	}
+	parents := map[string][]string{"ai": {"openai", "claude", "gemini"}, "streaming": {"youtube", "netflix", "disneyplus"}}
+	check := func(name string, want []purposeDomain) {
+		t.Helper()
+		got := purposeDomains[name]
+		if len(got) != len(want) {
+			t.Fatalf("purpose %s scope length = %d, want %d", name, len(got), len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("purpose %s domain %d = %+v, want %+v", name, i, got[i], want[i])
+			}
+		}
+	}
+	for name, domains := range leaves {
+		check(name, domains)
+	}
+	if len(purposeChildren) != len(parents) {
+		t.Fatal("additional category inheritance")
+	}
+	for name, children := range parents {
+		if strings.Join(purposeChildren[name], ",") != strings.Join(children, ",") {
+			t.Fatalf("category %s membership changed", name)
+		}
+		var legacy []purposeDomain
+		for _, child := range children {
+			legacy = append(legacy, leaves[child]...)
+		}
+		check(name, legacy)
 	}
 }

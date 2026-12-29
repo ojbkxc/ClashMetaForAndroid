@@ -98,14 +98,14 @@ internal object LocalPurposeRoutes {
         return digest.digest().hex()
     }
 
-    private fun input(context: Context, profile: Imported): Input = Input(
-        profile,
-        MessageDigest.getInstance("SHA-256").digest(
+    private fun input(context: Context, profile: Imported): Input {
+        val source = MessageDigest.getInstance("SHA-256").digest(
             "${profile.type.name}\u0000${profile.source}".toByteArray(Charsets.UTF_8)
-        ).hex(),
-        generation(context.importedDir.resolve(profile.uuid.toString()).resolve("config.yaml")),
-        read(context, profile.uuid),
-    )
+        ).hex()
+        val configGeneration = generation(context.importedDir.resolve(profile.uuid.toString()).resolve("config.yaml"))
+        return Input(profile, source, LocalPurposePolicy.bindGeneration(source, configGeneration),
+            read(context, profile.uuid))
+    }
 
     suspend fun load(context: Context, profile: Imported) {
         invalidate()
@@ -166,12 +166,12 @@ internal object LocalPurposeRoutes {
     private fun groupFingerprints(result: JsonObject?): Map<String, String> {
         if (result == null) return emptyMap()
         val fingerprints = result["groupFingerprints"] as? JsonObject ?: return emptyMap()
-        return result["availableGroups"]?.jsonArray.orEmpty().mapNotNull {
+        return (result["availableGroups"] as? JsonArray).orEmpty().mapNotNull {
             val name = (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content
                 ?: return@mapNotNull null
             if (name.isBlank() || name.length > 256 || name.toByteArray(Charsets.UTF_8).size > 512 || name.any { it.isISOControl() || it == ',' } || name == "GLOBAL")
                 return@mapNotNull null
-            val fingerprint = (fingerprints[name] as? JsonPrimitive)?.content
+            val fingerprint = (fingerprints[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
                 ?.takeIf { value -> fingerprintPattern.matches(value) }
                 ?: return@mapNotNull null
             name to fingerprint

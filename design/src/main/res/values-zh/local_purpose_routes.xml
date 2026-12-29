@@ -2,19 +2,19 @@
 <resources>
     <string name="local_purpose_entry">分流设置</string>
     <string name="local_purpose_title">分流</string>
-    <string name="local_purpose_explanation">为服务选择节点。仅在规则模式生效，订阅已有规则优先。</string>
+    <string name="local_purpose_explanation">单独设置服务；未设置则继承分类默认或订阅。仅规则模式生效，订阅规则优先。服务地区限制仍适用。</string>
     <string name="local_purpose_follow">跟随订阅</string>
     <string name="local_purpose_configured">%1$s</string>
     <string name="local_purpose_target_invalid">不可用：%1$s</string>
     <string name="local_purpose_refresh">刷新状态</string>
     <string name="local_purpose_confirm_title">保存路线</string>
-    <string name="local_purpose_confirm">%1$s 使用「%2$s」？</string>
+    <string name="local_purpose_confirm">将「%2$s」保存为「%1$s」的本地补充路线？订阅规则优先，服务地区限制仍适用。</string>
     <string name="local_purpose_saving">正在保存并验证…</string>
     <string name="local_purpose_status_unavailable">暂无活动配置或核心回执。</string>
     <string name="local_purpose_status_pending">已保存，等待核心验证。</string>
     <string name="local_purpose_status_applied">本地补充规则已载入，订阅原规则仍优先。</string>
     <string name="local_purpose_status_inactive">非规则模式下不生效。</string>
-    <string name="local_purpose_status_invalid">配置或分组已变更，请重选或恢复跟随订阅。</string>
+    <string name="local_purpose_status_invalid">配置或路线已变更，请重选或移除本地设置。</string>
     <string name="local_purpose_status_follow">未自定义分流。</string>
     <string name="local_purpose_status_conflict">配置或设置发生变化，请刷新后再修改。</string>
     <string name="local_purpose_status_failed">未能验证结果，请刷新后再修改。</string>
@@ -25,8 +25,15 @@
     <string name="local_purpose_section_collapsed">已折叠</string>
     <string name="local_purpose_search">搜索服务</string>
     <string name="local_purpose_search_empty">没有匹配的服务。</string>
-    <string name="local_purpose_service_ai">海外 AI · ChatGPT / Claude / Gemini</string>
-    <string name="local_purpose_service_streaming">海外视频 · YouTube / Netflix / Disney+</string>
+    <string name="local_purpose_service_ai">AI 默认</string>
+    <string name="local_purpose_service_streaming">流媒体默认</string>
+    <string name="local_purpose_service_openai">ChatGPT / OpenAI</string>
+    <string name="local_purpose_service_claude">Claude</string>
+    <string name="local_purpose_service_gemini">Gemini</string>
+    <string name="local_purpose_service_youtube">YouTube</string>
+    <string name="local_purpose_service_netflix">Netflix</string>
+    <string name="local_purpose_service_disneyplus">Disney+</string>
+    <string name="local_purpose_inherited">继承默认：%1$s</string>
     <string name="local_purpose_service_bilibili">B站 / Bilibili</string>
     <string name="local_purpose_service_douyin">抖音</string>
     <string name="local_purpose_service_baidu">百度</string>
@@ -41,7 +48,7 @@
     <string name="local_purpose_service_netease">网易云音乐</string>
     <string name="local_purpose_service_xiaohongshu">小红书</string>
     <string name="local_purpose_recovery_title">恢复订阅规则</string>
-    <string name="local_purpose_recovery_explanation">无需启动 VPN，即可逐项撤销本地用途补充规则。恢复后请手动重新连接。</string>
+    <string name="local_purpose_recovery_explanation">无需启动 VPN，即可逐项移除本地设置。服务可能继续继承分类默认；清除全部本地设置后才完全跟随订阅。之后请手动重连。</string>
     <string name="local_purpose_recovery_cleared">已清除本地用途补充规则，可以手动重新连接。</string>
     <string name="local_purpose_service_microsoft">Microsoft / Outlook / Office</string>
     <string name="local_purpose_service_apple">Apple / iCloud</string>
@@ -113,4 +120,17 @@
     <string name="local_purpose_service_xunlei">迅雷</string>
     <string name="local_purpose_service_huawei">华为</string>
     <string name="local_purpose_service_xiaomi">小米</string>
+    <string name="local_purpose_target_explanation">从当前配置提供的节点或分组中选择。勾选表示当前保存的路线或继承方式，不代表连接成功；订阅规则优先。</string>
+    <string name="local_purpose_target_search">搜索节点或分组</string>
+    <string name="local_purpose_target_search_empty">没有匹配的路线。</string>
+    <string name="local_purpose_target_saved_unavailable">已保存的路线不可用，请重选或移除本地设置。</string>
+    <string name="local_purpose_inherit_from">继承%1$s：%2$s</string>
+    <string name="local_purpose_inherit_detail">移除单独设置。分类状态：%1$s</string>
+    <string name="local_purpose_follow_detail">移除本地设置，跟随订阅已有规则。</string>
+    <string name="local_purpose_restore_title">移除本地路线</string>
+    <string name="local_purpose_restore_confirm">仅移除「%1$s」的本地设置？之后%2$s。其他服务的独立设置仍保留，订阅规则仍优先。</string>
+    <string name="local_purpose_target_reconfirm">同名路线仍可选择，但旧配置已无法验证。点击重新确认。</string>
+    <string name="local_purpose_reconfirm_title">重新确认路线</string>
+    <string name="local_purpose_reconfirm">为「%1$s」重新确认当前「%2$s」路线？它可能与之前保存的同名路线不同，订阅规则优先。</string>
+    <string name="local_purpose_choice_selected">当前选择</string>
 </resources>

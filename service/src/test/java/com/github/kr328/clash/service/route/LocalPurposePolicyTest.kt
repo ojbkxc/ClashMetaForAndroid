@@ -44,10 +44,10 @@ class LocalPurposePolicyTest {
         var policy = LocalPurposePolicy(id.toString())
         for (purpose in LocalPurposePolicy.purposes)
             policy = policy.edit(purpose, "same static group", source, generation, fingerprint)
-        assertEquals(86, policy.validate(id).routes.size)
+        assertEquals(92, policy.validate(id).routes.size)
         assertTrue(policy.validFor(source))
         val cleared = policy.edit("deepseek", "", source, generation)
-        assertEquals(85, cleared.routes.size)
+        assertEquals(91, cleared.routes.size)
         assertTrue(cleared.routes.any { it.purpose == "ai" })
     }
 
@@ -80,5 +80,26 @@ class LocalPurposePolicyTest {
         assertThrows(IllegalArgumentException::class.java) {
             selected.copy(routes = selected.routes + selected.routes).validate(id)
         }
+    }
+    @Test fun receiptGenerationBindsSourceAndConfigButHistoricalBindingsRemainReadable() {
+        val receipt = LocalPurposePolicy.bindGeneration(source, generation)
+        assertEquals(receipt, LocalPurposePolicy.bindGeneration(source, generation))
+        assertNotEquals(receipt, LocalPurposePolicy.bindGeneration(updated, generation))
+        assertNotEquals(receipt, LocalPurposePolicy.bindGeneration(source, updated))
+        assertNotEquals(receipt, generation)
+        val legacy = LocalPurposePolicy(id.toString())
+            .edit("ai", "group", source, generation, fingerprint)
+        assertTrue(legacy.validate(id).validFor(source))
+        assertFalse(legacy.validFor(updated))
+    }
+    @Test fun explicitChildAndParentEditsRemainIndependentAndNoOpKeepsRevision() {
+        val p = LocalPurposePolicy(id.toString())
+            .edit("ai", "legacy", source, generation, fingerprint)
+            .edit("openai", "first", source, generation, fingerprint)
+            .edit("claude", "second", source, generation, fingerprint)
+        assertEquals(p, p.edit("ai", "legacy", source, generation, fingerprint))
+        val clear = p.edit("openai", "", source, generation)
+        assertEquals(mapOf("ai" to "legacy", "claude" to "second"), clear.routes.associate { it.purpose to it.group })
+        assertEquals(listOf("claude"), clear.edit("ai", "", source, generation).routes.map { it.purpose })
     }
 }

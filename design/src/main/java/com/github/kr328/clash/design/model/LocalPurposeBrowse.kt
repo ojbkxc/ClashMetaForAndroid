@@ -17,9 +17,9 @@ enum class LocalPurposeFilter {
 
     private fun category(purpose: LocalPurposeKind): LocalPurposeFilter =
         when (purpose) {
-            LocalPurposeKind.AI, DeepSeek, HuggingFace, Perplexity, Grok, Mistral, Poe, Cursor,
+            LocalPurposeKind.AI, OpenAI, Claude, Gemini, DeepSeek, HuggingFace, Perplexity, Grok, Mistral, Poe, Cursor,
             Qwen, Kimi, Doubao, Yuanbao, Zhipu -> LocalPurposeFilter.AI
-            Streaming, Bilibili, Douyin, TencentVideo, Hongguo, Iqiyi, Youku, Migu,
+            Streaming, YouTube, Netflix, DisneyPlus, Bilibili, Douyin, TencentVideo, Hongguo, Iqiyi, Youku, Migu,
             Netease, TikTok, Spotify, Twitch, PrimeVideo, HboMax, Hulu, Kuaishou,
             MangoTV, QQMusic, Kugou, Kuwo -> LocalPurposeFilter.Media
             TencentSocial, Xiaohongshu, Telegram, WhatsApp, Facebook, Instagram, X,
@@ -41,7 +41,7 @@ enum class LocalPurposeFilter {
 
     companion object {
         // Fixed starter selection, not observed usage, ranking or automatic route.
-        private val common = setOf(Google, LocalPurposeKind.AI, Streaming, DeepSeek, TencentSocial,
+        private val common = setOf(Google, LocalPurposeKind.AI, OpenAI, Claude, Gemini, Streaming, YouTube, Netflix, DisneyPlus, DeepSeek, TencentSocial,
             Bilibili, Douyin, Telegram, TikTok, Xiaohongshu, GitHub, Steam)
     }
 }
@@ -53,6 +53,7 @@ object LocalPurposeBrowse {
     /** Search spans the entire catalog except offline recovery, which only shows saved rows. */
     fun visible(snapshot: LocalPurposeRoutes, filter: LocalPurposeFilter, query: String,
                 restoreOnly: Boolean, label: (LocalPurposeKind) -> String): List<LocalPurposeKind> {
+        if (!snapshot.hasRevision) return emptyList()
         val needle = query.trim()
         return LocalPurposeKind.values().filter {
             val configured = snapshot.group(it).isNotEmpty()
@@ -63,11 +64,13 @@ object LocalPurposeBrowse {
                 else -> filter.includes(it, configured)
             }
         }.sortedWith(compareBy<LocalPurposeKind> { it.section.ordinal }
-            .thenBy { snapshot.group(it).isEmpty() }.thenBy { it.ordinal })
+            .thenBy { snapshot.group(it).isEmpty() }
+            .thenBy { (it.defaultPurpose ?: it).ordinal }.thenBy { it.ordinal })
     }
 
     fun state(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind): LocalPurposeRouteState {
-        val group = snapshot.group(purpose)
+        if (!snapshot.hasRevision) return LocalPurposeRouteState.Unverified
+        val group = snapshot.effectiveLocalGroup(purpose)
         if (group.isEmpty()) return LocalPurposeRouteState.Follow
         return when (snapshot.status) {
             LocalPurposeStatus.Applied -> if (group in snapshot.selectableGroups)

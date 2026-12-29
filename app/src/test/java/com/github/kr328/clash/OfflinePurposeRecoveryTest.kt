@@ -20,10 +20,10 @@ class OfflinePurposeRecoveryTest {
         val domestic = setOf("bilibili", "douyin", "baidu", "tencent_video", "tencent_social", "hongguo",
             "deepseek", "alibaba", "iqiyi", "youku", "migu", "netease", "xiaohongshu")
         val all = LocalPurposeKind.values()
-        assertEquals(86, all.size)
-        assertEquals(86, all.map { it.wireName }.distinct().size)
+        assertEquals(92, all.size)
+        assertEquals(92, all.map { it.wireName }.distinct().size)
         val overseasActual = all.filter { it.section == LocalPurposeSection.Overseas }.map { it.wireName }.toSet()
-        assertEquals(41, overseasActual.size)
+        assertEquals(47, overseasActual.size)
         assertTrue(overseasActual.containsAll(overseas))
         val domesticActual = all.filter { it.section == LocalPurposeSection.Domestic }.map { it.wireName }.toSet()
         assertEquals(45, domesticActual.size)
@@ -94,5 +94,14 @@ class OfflinePurposeRecoveryTest {
         assertFalse(LocalPurposeRecovery.canClear(state, LocalPurposeKind.Google, "", offline = true))
         val refreshed = state.copy(status = LocalPurposeStatus.Invalid, revision = "revision-c")
         assertTrue(LocalPurposeRecovery.canClear(refreshed, LocalPurposeKind.Google, "", offline = true))
+    }
+    @Test fun inheritingAParentIsNotAnExplicitRecoveryRowAndConflictingReceiptIsUnconfirmed() {
+        val before = snapshot(routes = mapOf(LocalPurposeKind.AI to "old", LocalPurposeKind.Claude to "other"))
+        assertFalse(LocalPurposeRecovery.canClear(before, LocalPurposeKind.OpenAI, "", offline = true))
+        val childCleared = before.copy(routes = before.routes - LocalPurposeKind.Claude, revision = "revision-b")
+        assertEquals("old", childCleared.effectiveLocalGroup(LocalPurposeKind.Claude))
+        assertEquals(LocalPurposeRecovery.Outcome.ClearedOne, LocalPurposeRecovery.outcome(before, LocalPurposeKind.Claude, childCleared))
+        assertEquals(LocalPurposeRecovery.Outcome.Unconfirmed, LocalPurposeRecovery.outcome(before, LocalPurposeKind.Claude,
+            childCleared.copy(status = LocalPurposeStatus.FollowSubscription)))
     }
 }
