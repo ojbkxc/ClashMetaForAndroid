@@ -62,6 +62,8 @@ jobs:
           PYTHON
           test "$(git hash-object "$src/Cargo.lock")" = 2166648bc4305c0fa00ef213b46ef27d9fb71083
           echo "MEOW_CLI_SOURCE=$src" >> "$GITHUB_ENV"
+      - name: Gate unsupported system service commands only on standalone CLI checkout
+        run: python3 tools/patch_meow_cli_android.py "$MEOW_CLI_SOURCE"
       - name: Verify the explicitly limited local application proxy dependency graph
         run: |
           set -euo pipefail
@@ -128,6 +130,8 @@ jobs:
                     'ndk':os.environ['NDK_VERSION'],'ndk_source_properties_sha256':sha(ndk/'source.properties'),
                     'rust':subprocess.check_output(['rustup','run',os.environ['RUST_VERSION'],'rustc','--version'],text=True).strip(),
                     'cargo_toml_sha256':sha(src/'Cargo.toml'),'cargo_lock_sha256':sha(src/'Cargo.lock'),'profile':'android-application-proxy-cli','features':os.environ['CLI_FEATURES'].split(','),'tun':False,'transparent_proxy':False,'system_routes':False,
+                    'cli_android_service_commands':False,'cli_patch_script_sha256':sha(pathlib.Path('tools/patch_meow_cli_android.py')),
+                    'cli_patched_main_sha256':sha(src/'crates/meow-app/src/main.rs'),'cli_patched_subcommands_sha256':sha(src/'crates/meow-app/src/subcommands.rs'),
                     'executable':'meow','bytes':dest.stat().st_size,'sha256':sha(dest),'dt_needed':needed,
                     'build_only':True,'installable':False,'device_verified':False}
           (out/'source-manifest.json').write_text(json.dumps(manifest,sort_keys=True,indent=2)+'\n')
