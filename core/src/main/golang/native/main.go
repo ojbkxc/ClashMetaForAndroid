@@ -16,6 +16,7 @@ import (
 	"cfa/native/config"
 	"cfa/native/delegate"
 	"cfa/native/optimize"
+	"cfa/native/traffic"
 	"cfa/native/tunnel"
 	"github.com/metacubex/mihomo/constant"
 )
@@ -26,6 +27,7 @@ func main() {
 
 //export coreInitImportOnly
 func coreInitImportOnly(home, versionName C.c_string) {
+	traffic.SetGoConnectionDetailsEnabled(false)
 	constant.SetHomeDir(C.GoString(home))
 	app.ApplyVersionName(C.GoString(versionName))
 	config.EnableRustImportOnly()
@@ -38,6 +40,7 @@ func rustProfileCheck(path C.c_string) *C.char {
 
 //export coreInit
 func coreInit(home, versionName, gitVersion C.c_string, sdkVersion C.int) {
+	traffic.SetGoConnectionDetailsEnabled(false)
 	h := C.GoString(home)
 	v := C.GoString(versionName)
 	g := C.GoString(gitVersion)
@@ -55,6 +58,7 @@ func coreInit(home, versionName, gitVersion C.c_string, sdkVersion C.int) {
 	// Socket optimizations must be applied before any network activity
 	// (UDP buffers, TCP_NODELAY, SO_KEEPALIVE)
 	optimize.SetupSocketHook()
+	traffic.SetGoConnectionDetailsEnabled(true)
 }
 
 //export reset

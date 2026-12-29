@@ -100,6 +100,22 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeActiveTrafficSnapshot(JNIEn
     return new_string(response);
 }
 
+// Raw receipt stays in this process. No JNI exception descriptions, logs,
+// fallback traffic test, or unbounded allocation. JSON is UTF-8, not JNI MUTF-8.
+JNIEXPORT jbyteArray JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeReadGoActiveConnectionSnapshot(JNIEnv *env, jobject thiz) {
+    scoped_string response = queryActiveConnectionSnapshot();
+    const size_t limit = 8u * 1024u * 1024u;
+    if (response == NULL) return NULL;
+    size_t length = strnlen(response, limit + 1u);
+    if (length == 0 || length > limit) return NULL;
+    jbyteArray bytes = (*env)->NewByteArray(env, (jsize) length);
+    if (bytes == NULL || (*env)->ExceptionCheck(env)) return NULL;
+    (*env)->SetByteArrayRegion(env, bytes, 0, (jsize) length, (const jbyte *) response);
+    if ((*env)->ExceptionCheck(env)) return NULL;
+    return bytes;
+}
+
 JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeNotifyDnsChanged(JNIEnv *env, jobject thiz,
                                                                       jstring dns_list,

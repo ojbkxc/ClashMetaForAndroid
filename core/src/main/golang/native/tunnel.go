@@ -46,6 +46,15 @@ func queryActiveTrafficSnapshot() *C.char {
 	return C.CString(traffic.ActiveSnapshot())
 }
 
+//export queryActiveConnectionSnapshot
+func queryActiveConnectionSnapshot() *C.char {
+	raw, ok := traffic.ReadGoConnectionDetails()
+	if !ok {
+		return nil
+	}
+	return C.CString(raw)
+}
+
 //export queryGroupNames
 func queryGroupNames(excludeNotSelectable C.int) *C.char {
 	return marshalJson(tunnel.QueryProxyGroupNames(excludeNotSelectable != 0))

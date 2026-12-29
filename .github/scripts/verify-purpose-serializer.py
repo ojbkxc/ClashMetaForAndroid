@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the local-purpose storage serializers survive release APK shrinking.
+"""Verify local-purpose storage and connection IPC serializers survive release APK shrinking.
 
 Read actual DEX class_data field/method definitions, not string-pool references:
 the latter may remain when R8 has removed a class or its members.
@@ -16,6 +16,16 @@ COMPANION = PACKAGE + "LocalPurposePolicy$Companion;"
 POLICY_SERIALIZER = PACKAGE + "LocalPurposePolicy$$serializer;"
 BINDING_SERIALIZER = PACKAGE + "LocalPurposeBinding$$serializer;"
 KSERIALIZER = "Lkotlinx/serialization/KSerializer;"
+WIRE = "Lcom/github/kr328/clash/core/model/ActiveConnectionPageWire;"
+WIRE_CREATOR = WIRE[:-1] + "$CREATOR;"
+WIRE_SERIALIZER = WIRE[:-1] + "$$serializer;"
+WIRE_ROW = WIRE[:-1] + "$Row;"
+WIRE_ROW_COMPANION = WIRE_ROW[:-1] + "$Companion;"
+WIRE_ROW_SERIALIZER = WIRE_ROW[:-1] + "$$serializer;"
+PARCEL = "Landroid/os/Parcel;"
+OBJECT = "Ljava/lang/Object;"
+ENCODER = "Lkotlinx/serialization/encoding/Encoder;"
+DECODER = "Lkotlinx/serialization/encoding/Decoder;"
 
 
 class Dex:
@@ -111,8 +121,7 @@ class Dex:
             yield owner, (fields, methods)
 
 
-def verify(apk):
-    required = {POLICY, COMPANION, POLICY_SERIALIZER, BINDING_SERIALIZER}
+def read_definitions(apk, required):
     definitions = {}
     with zipfile.ZipFile(apk) as z:
         dex_names = [n for n in z.namelist() if re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", n)]
@@ -125,6 +134,12 @@ def verify(apk):
                 if klass in definitions:
                     raise ValueError("duplicate DEX class definition: " + klass)
                 definitions[klass] = definition
+    return definitions
+
+
+def verify(apk):
+    required = {POLICY, COMPANION, POLICY_SERIALIZER, BINDING_SERIALIZER}
+    definitions = read_definitions(apk, required)
     missing = sorted(required - definitions.keys())
     errors = ["missing class definition: " + klass for klass in missing]
     if POLICY in definitions and ("Companion", COMPANION) not in definitions[POLICY][0]:
@@ -148,20 +163,61 @@ def verify(apk):
     return errors
 
 
+def verify_connection_wire(apk):
+    """Typed Parcelable IPC must retain both actual serializer definitions
+    and the concrete static CREATOR that KAIDL/Android use to reconstruct it.
+    Accept covariant or generic bridge method signatures, but not references.
+    """
+    required = {WIRE, WIRE_CREATOR, WIRE_SERIALIZER, WIRE_ROW,
+                WIRE_ROW_COMPANION, WIRE_ROW_SERIALIZER}
+    definitions = read_definitions(apk, required)
+    errors = ["missing connection wire class definition: " + klass
+              for klass in sorted(required - definitions.keys())]
+    if WIRE in definitions:
+        fields, methods = definitions[WIRE]
+        if ("CREATOR", WIRE_CREATOR) not in fields:
+            errors.append("missing static ActiveConnectionPageWire.CREATOR field")
+        if ("writeToParcel", "V", (PARCEL, "I")) not in methods:
+            errors.append("missing concrete ActiveConnectionPageWire.writeToParcel")
+    if WIRE_CREATOR in definitions:
+        methods = definitions[WIRE_CREATOR][1]
+        if ("serializer", KSERIALIZER, ()) not in methods:
+            errors.append("missing concrete ActiveConnectionPageWire.CREATOR.serializer()")
+        if not any(("createFromParcel", typ, (PARCEL,)) in methods for typ in (WIRE, OBJECT)):
+            errors.append("missing concrete ActiveConnectionPageWire.CREATOR.createFromParcel")
+        if not any(("newArray", typ, ("I",)) in methods for typ in ("[" + WIRE, "[" + OBJECT)):
+            errors.append("missing concrete ActiveConnectionPageWire.CREATOR.newArray")
+    if WIRE_ROW in definitions and ("Companion", WIRE_ROW_COMPANION) not in definitions[WIRE_ROW][0]:
+        errors.append("missing static ActiveConnectionPageWire.Row.Companion field")
+    if WIRE_ROW_COMPANION in definitions and ("serializer", KSERIALIZER, ()) not in definitions[WIRE_ROW_COMPANION][1]:
+        errors.append("missing concrete ActiveConnectionPageWire.Row.Companion.serializer()")
+    for klass, value in ((WIRE_SERIALIZER, WIRE), (WIRE_ROW_SERIALIZER, WIRE_ROW)):
+        if klass not in definitions:
+            continue
+        fields, methods = definitions[klass]
+        if ("INSTANCE", klass) not in fields:
+            errors.append("missing generated connection wire serializer INSTANCE: " + klass)
+        if not any(("serialize", "V", (ENCODER, typ)) in methods for typ in (value, OBJECT)):
+            errors.append("missing concrete connection wire serializer serialize: " + klass)
+        if not any(("deserialize", typ, (DECODER,)) in methods for typ in (value, OBJECT)):
+            errors.append("missing concrete connection wire serializer deserialize: " + klass)
+    return errors
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: verify-purpose-serializer.py APK", file=sys.stderr)
         return 2
     try:
-        errors = verify(sys.argv[1])
+        errors = verify(sys.argv[1]) + verify_connection_wire(sys.argv[1])
     except (OSError, ValueError, IndexError, struct.error, zipfile.BadZipFile) as exc:
-        print(f"Purpose serializer DEX check failed: {exc}", file=sys.stderr)
+        print(f"Purpose/connection serializer DEX check failed: {exc}", file=sys.stderr)
         return 1
     if errors:
         for error in errors:
-            print("Purpose serializer DEX check failed: " + error, file=sys.stderr)
+            print("Purpose/connection serializer DEX check failed: " + error, file=sys.stderr)
         return 1
-    print("Purpose serializer DEX check passed: both generated serializers and policy companion present")
+    print("Purpose/connection serializer DEX check passed: policy and connection IPC serializers/CREATOR present")
     return 0
 
 

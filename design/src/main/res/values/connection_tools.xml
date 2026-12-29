@@ -1,0 +1,33 @@
+<resources>
+    <string name="connection_tools_title">Tools</string>
+    <string name="connection_tools_entry_summary">Inspect active connections</string>
+    <string name="connection_tools_connections">Connections</string>
+    <string name="connection_tools_summary">View observed apps, destinations, rules and proxy chains</string>
+    <string name="connection_details_idle">Connect to view active connections.</string>
+    <string name="connection_details_refresh">Refresh</string>
+    <string name="connection_details_previous">Previous</string>
+    <string name="connection_details_next">Next</string>
+    <string name="connection_details_note">Local snapshot only. The recorded route does not prove a successful connection. Refresh again for speed.</string>
+    <string name="connection_details_loading">Reading active connections…</string>
+    <string name="connection_details_partial">Observed %1$d–%2$d of %3$d connections (partial sample)</string>
+    <string name="connection_details_count">Observed %1$d–%2$d of %3$d connections</string>
+    <string name="connection_details_empty">No connections observed in this sample.</string>
+    <string name="connection_details_unknown">Unknown</string>
+    <string name="connection_details_unsupported">Not supported</string>
+    <string name="connection_details_feature_unsupported">The current engine does not provide connection details.</string>
+    <string name="connection_details_stale">The connection state changed. Refresh to view it again.</string>
+    <string name="connection_details_busy">The engine is busy. Refresh again shortly.</string>
+    <string name="connection_details_limited">The connection sample is too large. Refresh again later.</string>
+    <string name="connection_details_error">Unable to read connection details. Refresh to try again.</string>
+    <string name="connection_details_app">App: %1$s</string>
+    <string name="connection_details_rule">Matched rule: %1$s</string>
+    <string name="connection_details_chain_leaf">Recorded chain (leaf to group): %1$s</string>
+    <string name="connection_details_chain_root">Recorded chain (group to leaf): %1$s</string>
+    <string name="connection_details_chain_unknown">Recorded chain: %1$s</string>
+    <string name="connection_details_bytes">↑ %1$s · ↓ %2$s</string>
+    <string name="connection_details_rate">Speed ↑ %1$s/s · ↓ %2$s/s</string>
+    <string name="connection_details_rate_unknown">Speed: wait for another sample</string>
+    <string name="connection_details_rate_reset">Speed: counters reset</string>
+    <string name="connection_details_rate_unsupported">Speed: not supported</string>
+    <string name="connection_details_age">Snapshot age at display: %1$d s</string>
+</resources>

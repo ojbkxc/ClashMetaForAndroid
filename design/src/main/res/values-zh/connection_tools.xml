@@ -1,0 +1,33 @@
+<resources>
+    <string name="connection_tools_title">工具</string>
+    <string name="connection_tools_entry_summary">查看当前活跃连接</string>
+    <string name="connection_tools_connections">连接</string>
+    <string name="connection_tools_summary">查看应用、目标、命中规则与记录的代理链</string>
+    <string name="connection_details_idle">连接后即可查看活跃连接。</string>
+    <string name="connection_details_refresh">刷新</string>
+    <string name="connection_details_previous">上一页</string>
+    <string name="connection_details_next">下一页</string>
+    <string name="connection_details_note">仅展示本机当前观测；记录的代理链不代表连接成功。再次刷新可查看速度。</string>
+    <string name="connection_details_loading">正在读取活跃连接…</string>
+    <string name="connection_details_partial">已观测 %3$d 条连接，显示 %1$d–%2$d 条（部分样本）</string>
+    <string name="connection_details_count">已观测 %3$d 条连接，显示 %1$d–%2$d 条</string>
+    <string name="connection_details_empty">本次暂无观测连接。</string>
+    <string name="connection_details_unknown">未知</string>
+    <string name="connection_details_unsupported">暂不支持</string>
+    <string name="connection_details_feature_unsupported">当前内核暂不提供连接详情。</string>
+    <string name="connection_details_stale">连接状态已变化，请刷新。</string>
+    <string name="connection_details_busy">内核正在处理请求，请稍后刷新。</string>
+    <string name="connection_details_limited">连接样本超出上限，请稍后刷新。</string>
+    <string name="connection_details_error">未能读取连接详情，请刷新重试。</string>
+    <string name="connection_details_app">应用：%1$s</string>
+    <string name="connection_details_rule">命中规则：%1$s</string>
+    <string name="connection_details_chain_leaf">记录的代理链（节点到分组）：%1$s</string>
+    <string name="connection_details_chain_root">记录的代理链（分组到节点）：%1$s</string>
+    <string name="connection_details_chain_unknown">记录的代理链：%1$s</string>
+    <string name="connection_details_bytes">↑ %1$s · ↓ %2$s</string>
+    <string name="connection_details_rate">速度 ↑ %1$s/s · ↓ %2$s/s</string>
+    <string name="connection_details_rate_unknown">速度：等待下一次采样</string>
+    <string name="connection_details_rate_reset">速度：计数已重置</string>
+    <string name="connection_details_rate_unsupported">速度：暂不支持</string>
+    <string name="connection_details_age">显示时样本距采样：%1$d 秒</string>
+</resources>

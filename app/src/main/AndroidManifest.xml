@@ -154,6 +154,16 @@
             android:exported="false"
             android:label="@string/logcat" />
         <activity
+            android:name=".ToolsActivity"
+            android:configChanges="uiMode"
+            android:exported="false"
+            android:label="@string/connection_tools_title" />
+        <activity
+            android:name=".ConnectionsActivity"
+            android:configChanges="uiMode"
+            android:exported="false"
+            android:label="@string/connection_tools_connections" />
+        <activity
             android:name=".SettingsActivity"
             android:configChanges="uiMode"
             android:exported="false"

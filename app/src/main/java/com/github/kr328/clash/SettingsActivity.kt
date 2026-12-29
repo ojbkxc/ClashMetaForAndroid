@@ -42,6 +42,8 @@ class SettingsActivity : BaseActivity<SettingsDesign>() {
                             startActivity(OverrideSettingsActivity::class.intent)
                         SettingsDesign.Request.StartMetaFeature ->
                             startActivity(MetaFeatureSettingsActivity::class.intent)
+                        SettingsDesign.Request.OpenTools ->
+                            startActivity(ToolsActivity::class.intent)
                         SettingsDesign.Request.OpenLogs ->
                             startActivity(LogsActivity::class.intent)
                         SettingsDesign.Request.StartRoot ->

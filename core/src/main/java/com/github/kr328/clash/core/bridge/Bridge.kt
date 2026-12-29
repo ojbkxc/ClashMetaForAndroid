@@ -1,6 +1,7 @@
 package com.github.kr328.clash.core.bridge
 
 import android.os.Build
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import androidx.annotation.Keep
 import com.github.kr328.clash.common.Global
@@ -17,6 +18,16 @@ object Bridge {
     external fun nativeQueryTrafficNow(): Long
     external fun nativeQueryTrafficTotal(): Long
     external fun nativeActiveTrafficSnapshot(): String
+
+    // Service/core owner checks are still required before and after every
+    // sample. Never read Go traffic from Rust or synchronously on UI.
+    internal fun nativeActiveConnectionSnapshot(): String? = GoConnectionReceipt.read(
+        com.github.kr328.clash.core.BuildConfig.CORE_ENGINE,
+        Looper.myLooper() == Looper.getMainLooper(),
+        ::nativeReadGoActiveConnectionSnapshot,
+    )
+    @Keep
+    private external fun nativeReadGoActiveConnectionSnapshot(): ByteArray?
     external fun nativeNotifyDnsChanged(dnsList: String, resetConnections: Boolean)
     external fun nativeSetNodeProbeNetwork(callback: NodeProbeNetwork)
     external fun nativeClearNodeProbeNetwork()

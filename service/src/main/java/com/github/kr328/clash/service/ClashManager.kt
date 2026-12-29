@@ -1,6 +1,9 @@
 package com.github.kr328.clash.service
 
 import android.content.Context
+import android.os.Parcel
+import android.os.SystemClock
+import java.util.UUID
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.bridge.ClashException
@@ -81,6 +84,154 @@ class ClashManager(private val context: Context) : IClashManager,
                 activeTrafficBusy.set(false)
             }
         }
+
+    private val connectionOwner = UUID.randomUUID()
+    private val connectionViews = ActiveConnectionSessions(SystemClock::elapsedRealtime)
+    private var connectionExpiry: Pair<UUID, Job>? = null
+
+    @Synchronized private fun openConnectionLease(id: UUID, scope: ConnectionScope) {
+        connectionViews.open(id, scope)
+        connectionExpiry?.second?.cancel()
+        // Use the service manager scope, not the caller's withContext child.
+        connectionExpiry = id to this@ClashManager.launch {
+            delay(ActiveConnectionSessions.LEASE_MS)
+            connectionViews.expire(id)
+        }
+    }
+
+    @Synchronized private fun closeConnectionLease(id: UUID) {
+        connectionViews.close(id)
+        if (connectionExpiry?.first == id) {
+            connectionExpiry?.second?.cancel()
+            connectionExpiry = null
+        }
+    }
+
+    private fun connectionScope(profileId: String): ConnectionScope? {
+        val profile = parseViewId(profileId) ?: return null
+        val generation = rankingGeneration(profileId) ?: return null
+        return ConnectionScope(if (Clash.isRust) ConnectionEngine.RUST else ConnectionEngine.GO,
+            profile, connectionOwner, generation)
+    }
+
+    private fun parseViewId(value: String): UUID? =
+        if (value.length != 36) null else runCatching { UUID.fromString(value) }
+            .getOrNull()?.takeIf { it.toString() == value }
+
+    override suspend fun openActiveConnectionView(expectedProfileId: String, sessionId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val id = parseViewId(sessionId) ?: return@withContext false
+            val scope = connectionScope(expectedProfileId) ?: return@withContext false
+            openConnectionLease(id, scope)
+            currentCoroutineContext().ensureActive()
+            (connectionScope(expectedProfileId) == scope).also { if (!it) closeConnectionLease(id) }
+        }
+
+    override suspend fun closeActiveConnectionView(sessionId: String) {
+        parseViewId(sessionId)?.let(::closeConnectionLease)
+    }
+
+    override suspend fun sampleActiveConnections(expectedProfileId: String,
+        sessionId: String): ActiveConnectionPageWire = withContext(Dispatchers.IO) {
+        val id = parseViewId(sessionId) ?: return@withContext connectionFailure(ActiveConnectionPageWire.Status.STALE)
+        val scope = connectionScope(expectedProfileId)
+            ?: return@withContext connectionFailure(ActiveConnectionPageWire.Status.UNAVAILABLE)
+        // Both ranking and explicit details access the same engine tracker.
+        if (!activeTrafficBusy.compareAndSet(false, true))
+            return@withContext connectionFailure(ActiveConnectionPageWire.Status.BUSY)
+        val ticket = connectionViews.reserve(id, scope)
+        if (ticket == null) {
+            activeTrafficBusy.set(false)
+            return@withContext connectionFailure(ActiveConnectionPageWire.Status.STALE)
+        }
+        try {
+            val callContext = currentCoroutineContext()
+            val verifier = connectionApplicationVerifier()
+            val result = Clash.queryActiveConnectionDetails(scope, { connectionScope(expectedProfileId) },
+                ticket.prior, verifier, { callContext.ensureActive() })
+            callContext.ensureActive()
+            val current = connectionScope(expectedProfileId)
+            when (result) {
+                is ConnectionSnapshotResult.Available -> {
+                    if (!connectionViews.publish(ticket, current, result.snapshot))
+                        connectionFailure(ActiveConnectionPageWire.Status.STALE)
+                    else connectionPage(id, expectedProfileId, null, 0)
+                }
+                else -> {
+                    connectionViews.publish(ticket, current, null)
+                    connectionFailure(when (result) {
+                        ConnectionSnapshotResult.Unsupported -> ActiveConnectionPageWire.Status.UNSUPPORTED
+                        ConnectionSnapshotResult.Stale -> ActiveConnectionPageWire.Status.STALE
+                        ConnectionSnapshotResult.LimitExceeded -> ActiveConnectionPageWire.Status.LIMITED
+                        else -> ActiveConnectionPageWire.Status.ERROR
+                    })
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            connectionViews.cancel(ticket)
+            throw cancelled
+        } catch (_: Exception) {
+            connectionViews.cancel(ticket)
+            connectionFailure(ActiveConnectionPageWire.Status.ERROR)
+        } catch (_: LinkageError) {
+            connectionViews.cancel(ticket)
+            connectionFailure(ActiveConnectionPageWire.Status.UNSUPPORTED)
+        } finally {
+            activeTrafficBusy.set(false)
+        }
+    }
+
+    override suspend fun queryActiveConnectionPage(expectedProfileId: String, sessionId: String,
+        sampleId: String, offset: Int): ActiveConnectionPageWire = withContext(Dispatchers.IO) {
+        val id = parseViewId(sessionId) ?: return@withContext connectionFailure(ActiveConnectionPageWire.Status.STALE)
+        val sample = parseViewId(sampleId) ?: return@withContext connectionFailure(ActiveConnectionPageWire.Status.STALE)
+        connectionPage(id, expectedProfileId, sample, offset)
+    }
+
+    private fun connectionPage(session: UUID, profileId: String, sample: UUID?,
+        offset: Int): ActiveConnectionPageWire {
+        val scope = connectionScope(profileId)
+        if (scope == null) {
+            closeConnectionLease(session)
+            return connectionFailure(ActiveConnectionPageWire.Status.UNAVAILABLE)
+        }
+        val page = connectionViews.page(session, scope, sample, offset, ActiveConnectionSnapshot.MAX_PAGE_ROWS)
+        val wire = ActiveConnectionPageWire.fromPage(session.toString(), offset, page)
+        // Estimate in the pure model is intentionally conservative; check exact
+        // serialized Android Parcel before calling through Binder as well.
+        if (wire.status == ActiveConnectionPageWire.Status.AVAILABLE) {
+            val parcel = Parcel.obtain()
+            val withinLimit = try {
+                wire.writeToParcel(parcel, 0)
+                parcel.dataSize() <= ActiveConnectionPageWire.MAX_PARCEL_BYTES
+            } catch (_: Exception) { false }
+            finally { parcel.recycle() }
+            if (!withinLimit) return connectionFailure(ActiveConnectionPageWire.Status.LIMITED)
+        }
+        val current = connectionScope(profileId)
+        return if (current != scope ||
+            (page is ActiveConnectionsPage.Available && !connectionViews.acceptsPage(session, current, page.token)))
+            connectionFailure(ActiveConnectionPageWire.Status.STALE)
+        else wire
+    }
+
+    private fun connectionFailure(status: ActiveConnectionPageWire.Status) = ActiveConnectionPageWire(status)
+
+    private fun connectionApplicationVerifier(): (String, Int?) -> Boolean {
+        val pm = context.packageManager
+        val cache = HashMap<Int, String?>()
+        return verifier@{ name, uid ->
+            // Connection identity must come from the actual observed flow.
+            // A name-only legacy Go label cannot prove the owner after app
+            // uninstall/reinstall. Leave it unknown instead of guessing.
+            val candidateUid = uid?.takeIf { it > 0 } ?: return@verifier false
+            try {
+                if (!cache.containsKey(candidateUid))
+                    cache[candidateUid] = pm.getPackagesForUid(candidateUid)?.singleOrNull()
+                cache[candidateUid] == name && pm.getApplicationInfo(name, 0).uid == candidateUid
+            } catch (_: Exception) { false }
+        }
+    }
 
     override fun queryTrafficTotal(): Long {
         return Clash.queryTrafficTotal()

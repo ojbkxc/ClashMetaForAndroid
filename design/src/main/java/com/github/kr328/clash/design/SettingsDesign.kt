@@ -19,6 +19,7 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
         StartOverride,
         StartMetaFeature,
         OpenLogs,
+        OpenTools,
         StartRoot,
     }
 

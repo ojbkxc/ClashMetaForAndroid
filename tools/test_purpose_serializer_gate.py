@@ -27,7 +27,7 @@ def uleb(value):
     return result
 
 
-def fixture(omitted_class=None, omitted_field=None, omitted_method=None):
+def fixture(omitted_class=None, omitted_field=None, omitted_method=None, wire=False):
     """Small DEX-table fixture; retain all references even when definitions are omitted."""
     classes = [gate.POLICY, gate.COMPANION, gate.POLICY_SERIALIZER, gate.BINDING_SERIALIZER]
     fields = [(gate.POLICY, "Companion", gate.COMPANION)] + [
@@ -40,6 +40,26 @@ def fixture(omitted_class=None, omitted_field=None, omitted_method=None):
             ("serialize", "V", (ENCODER, OBJECT)), ("deserialize", OBJECT, (DECODER,))
         )
     ]
+    if wire:
+        classes = [gate.WIRE, gate.WIRE_CREATOR, gate.WIRE_SERIALIZER,
+                   gate.WIRE_ROW, gate.WIRE_ROW_COMPANION, gate.WIRE_ROW_SERIALIZER]
+        fields = [(gate.WIRE, "CREATOR", gate.WIRE_CREATOR),
+                  (gate.WIRE_ROW, "Companion", gate.WIRE_ROW_COMPANION),
+                  (gate.WIRE_SERIALIZER, "INSTANCE", gate.WIRE_SERIALIZER),
+                  (gate.WIRE_ROW_SERIALIZER, "INSTANCE", gate.WIRE_ROW_SERIALIZER)]
+        methods = [
+            (gate.WIRE, "writeToParcel", "V", (gate.PARCEL, "I")),
+            (gate.WIRE_CREATOR, "serializer", gate.KSERIALIZER, ()),
+            (gate.WIRE_CREATOR, "createFromParcel", gate.WIRE, (gate.PARCEL,)),
+            (gate.WIRE_CREATOR, "newArray", "[" + gate.WIRE, ("I",)),
+            (gate.WIRE_ROW_COMPANION, "serializer", gate.KSERIALIZER, ()),
+        ] + [
+            (klass, name, returned, args)
+            for klass, value in ((gate.WIRE_SERIALIZER, gate.WIRE), (gate.WIRE_ROW_SERIALIZER, gate.WIRE_ROW))
+            for name, returned, args in (
+                ("serialize", "V", (ENCODER, value)), ("deserialize", value, (DECODER,))
+            )
+        ]
     types = list(dict.fromkeys(classes + [f[2] for f in fields] +
                                [v for m in methods for v in (m[2], *m[3])]))
     strings = list(dict.fromkeys(types + [f[1] for f in fields] + [m[1] for m in methods]))
@@ -123,6 +143,55 @@ class PurposeSerializerGateTests(unittest.TestCase):
     def test_malformed_dex_rejected(self):
         with self.assertRaises(ValueError):
             self.check(b"dex\n035\0")
+
+
+class ConnectionWireSerializerGateTests(unittest.TestCase):
+    def check(self, dex):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "fixture.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("classes.dex", dex)
+            return gate.verify_connection_wire(apk)
+
+    def test_complete_wire_definition_passes(self):
+        self.assertEqual(self.check(fixture(wire=True)), [])
+
+    def test_policy_fixture_does_not_count_as_wire(self):
+        self.assertIn("missing connection wire class definition: " + gate.WIRE,
+                      self.check(fixture()))
+
+    def test_missing_wire_classes_are_not_satisfied_by_string_references(self):
+        for klass in (gate.WIRE, gate.WIRE_CREATOR, gate.WIRE_SERIALIZER, gate.WIRE_ROW,
+                      gate.WIRE_ROW_COMPANION, gate.WIRE_ROW_SERIALIZER):
+            with self.subTest(klass=klass):
+                self.assertIn("missing connection wire class definition: " + klass,
+                              self.check(fixture(wire=True, omitted_class=klass)))
+
+    def test_missing_static_creator_and_generated_fields_fail(self):
+        for owner, field, message in (
+            (gate.WIRE, "CREATOR", "missing static ActiveConnectionPageWire.CREATOR field"),
+            (gate.WIRE_ROW, "Companion", "missing static ActiveConnectionPageWire.Row.Companion field"),
+            (gate.WIRE_SERIALIZER, "INSTANCE", "missing generated connection wire serializer INSTANCE: " + gate.WIRE_SERIALIZER),
+            (gate.WIRE_ROW_SERIALIZER, "INSTANCE", "missing generated connection wire serializer INSTANCE: " + gate.WIRE_ROW_SERIALIZER),
+        ):
+            with self.subTest(owner=owner, field=field):
+                self.assertIn(message, self.check(fixture(wire=True, omitted_field=(owner, field))))
+
+    def test_removed_creator_and_serializer_methods_fail(self):
+        for owner, method, message in (
+            (gate.WIRE, "writeToParcel", "missing concrete ActiveConnectionPageWire.writeToParcel"),
+            (gate.WIRE_CREATOR, "serializer", "missing concrete ActiveConnectionPageWire.CREATOR.serializer()"),
+            (gate.WIRE_CREATOR, "createFromParcel", "missing concrete ActiveConnectionPageWire.CREATOR.createFromParcel"),
+            (gate.WIRE_CREATOR, "newArray", "missing concrete ActiveConnectionPageWire.CREATOR.newArray"),
+            (gate.WIRE_ROW_COMPANION, "serializer", "missing concrete ActiveConnectionPageWire.Row.Companion.serializer()"),
+        ):
+            with self.subTest(owner=owner, method=method):
+                self.assertIn(message, self.check(fixture(wire=True, omitted_method=(owner, method))))
+        for owner in (gate.WIRE_SERIALIZER, gate.WIRE_ROW_SERIALIZER):
+            for method in ("serialize", "deserialize"):
+                with self.subTest(owner=owner, method=method):
+                    self.assertIn("missing concrete connection wire serializer " + method + ": " + owner,
+                                  self.check(fixture(wire=True, omitted_method=(owner, method))))
 
 
 if __name__ == "__main__":

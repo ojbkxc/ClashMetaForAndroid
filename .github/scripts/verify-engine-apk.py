@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the packaged (not checkout) identity, ABI and native payload."""
 import argparse
+import importlib.util
 import os
 from collections import Counter
 from pathlib import Path
@@ -81,6 +82,12 @@ if __name__ == "__main__":
     parser.add_argument("apk")
     args = parser.parse_args()
     verify_payload(args.apk, args.engine)
+    spec = importlib.util.spec_from_file_location(
+        "connection_jni_gate", Path(__file__).with_name("verify-connection-jni.py")
+    )
+    connection_jni = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(connection_jni)
+    connection_jni.verify(args.apk)
     def dump(*args_):
         return subprocess.check_output([args.aapt, "dump", *args_], text=True)
     verify_manifest(dump("badging", args.apk), dump("xmltree", args.apk, "AndroidManifest.xml"), args.engine)

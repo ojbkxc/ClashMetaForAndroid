@@ -83,3 +83,104 @@ class EngineApk(unittest.TestCase):
             gate.verify_manifest(BADGING, meta("rust") + meta("rust"), "rust")
         with self.assertRaises(ValueError):
             gate.verify_manifest(BADGING.replace("lxseek", "else"), meta("rust"), "rust")
+
+
+class ConnectionJniGate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = spec_from_file_location("connection_jni", ROOT / ".github/scripts/verify-connection-jni.py")
+        cls.jni = module_from_spec(spec)
+        spec.loader.exec_module(cls.jni)
+
+    def dex(self, *, result="[B", access=0x102, omit=False, code=0):
+        # One real class-data definition (or dangling method reference);
+        # synthetic header/table bytes follow the shared DEX parser contract.
+        import struct
+        from test_purpose_serializer_gate import uleb
+        data = bytearray(0x70)
+        data[:8] = b"dex\n035\0"
+        struct.pack_into("<I", data, 0x28, 0x12345678)
+
+        def append(value):
+            offset = len(data)
+            data.extend(value)
+            return offset
+
+        def table(header, count, width):
+            offset = append(bytes(count * width))
+            struct.pack_into("<II", data, header, count, offset)
+            return offset
+
+        strings = [self.jni.BRIDGE, result, self.jni.MEMBER]
+        so = table(0x38, 3, 4)
+        to = table(0x40, 2, 4)
+        po = table(0x48, 1, 12)
+        mo = table(0x58, 1, 8)
+        co = table(0x60, 1, 32)
+        for i, value in enumerate(strings):
+            pos = append(uleb(len(value)) + value.encode() + b"\0")
+            struct.pack_into("<I", data, so + i * 4, pos)
+        struct.pack_into("<II", data, to, 0, 1)
+        struct.pack_into("<III", data, po, 0, 1, 0)
+        struct.pack_into("<HHI", data, mo, 0, 0, 2)
+        class_data = append(bytes([0, 0, 0 if omit else 1, 0]) +
+                            (b"" if omit else uleb(0) + uleb(access) + uleb(code)))
+        struct.pack_into("<I", data, co + 24, class_data)
+        struct.pack_into("<I", data, 0x20, len(data))
+        return data
+
+    def check_dex(self, dex, duplicate=False):
+        apk = BytesIO()
+        with ZipFile(apk, "w") as archive:
+            archive.writestr("classes.dex", dex)
+            if duplicate:
+                archive.writestr("classes2.dex", dex)
+        with ZipFile(apk) as archive:
+            self.jni.verify_dex(archive)
+
+    def test_actual_native_signature_and_not_dangling_reference(self):
+        self.check_dex(self.dex())
+        for kwargs in ({"omit": True}, {"result": "Ljava/lang/String;"},
+                       {"access": 0x02}, {"access": 0x10a}, {"code": 1}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                self.check_dex(self.dex(**kwargs))
+        with self.assertRaises(ValueError):
+            self.check_dex(self.dex(), True)
+
+    def test_exact_dynamic_symbols_and_definition(self):
+        bridge = f"  1: 00000000 8 FUNC GLOBAL DEFAULT 12 {self.jni.JNI_SYMBOL}\n" \
+                 f"  2: 00000000 0 FUNC GLOBAL DEFAULT UND {self.jni.GO_SYMBOL}\n"
+        clash = f"  3: 00000010 8 FUNC GLOBAL DEFAULT 13 {self.jni.GO_SYMBOL}\n"
+        self.jni.verify_symbols(bridge, clash)
+        for broken in (bridge.replace(self.jni.JNI_SYMBOL, self.jni.JNI_SYMBOL + "Wrong"),
+                       bridge.replace("DEFAULT 12", "DEFAULT UND"),
+                       bridge.replace("DEFAULT UND", "DEFAULT 12")):
+            with self.assertRaises(ValueError):
+                self.jni.verify_symbols(broken, clash)
+        with self.assertRaises(ValueError):
+            self.jni.verify_symbols(bridge, clash.replace("DEFAULT 13", "DEFAULT UND"))
+
+    def test_packaged_real_host_elf_exports(self):
+        # Real linked host ELF, NOT an ARM64 APK acceptance claim. The
+        # existing verify_payload gate independently checks architecture.
+        import shutil
+        import subprocess
+        if not shutil.which("cc") or not shutil.which("readelf"):
+            self.skipTest("host compiler/readelf not available")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            go = path / "go.c"
+            bridge = path / "bridge.c"
+            go.write_text(f"const char *{self.jni.GO_SYMBOL}(void) {{return 0;}}\n")
+            bridge.write_text(f"extern const char *{self.jni.GO_SYMBOL}(void);\n"
+                              f"const char *{self.jni.JNI_SYMBOL}(void) {{"
+                              f"return {self.jni.GO_SYMBOL}();}}\n")
+            subprocess.check_call(["cc", "-shared", "-fPIC", str(go), "-o", str(path / "libclash.so")])
+            subprocess.check_call(["cc", "-shared", "-fPIC", str(bridge), "-L", str(path), "-lclash",
+                                   "-o", str(path / "libbridge.so")])
+            apk = path / "fixture.apk"
+            with ZipFile(apk, "w") as archive:
+                archive.writestr("classes.dex", self.dex())
+                for lib in ("libbridge.so", "libclash.so"):
+                    archive.write(path / lib, self.jni.NATIVE + lib)
+            self.jni.verify(apk)

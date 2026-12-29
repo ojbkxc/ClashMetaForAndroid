@@ -4,6 +4,7 @@ import com.github.kr328.clash.core.bridge.*
 import com.github.kr328.clash.core.model.*
 import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.core.rust.RustControl
+import com.github.kr328.clash.core.go.GoConnectionDetailsReader
 import com.github.kr328.clash.core.rust.RustEngineRuntime
 import com.github.kr328.clash.core.rust.RustNodeShares
 import com.github.kr328.clash.core.rust.RustNodeShareRuntime
@@ -98,6 +99,27 @@ object Clash {
         if (isRust) RustControl.activeTrafficSnapshot() else Bridge.nativeActiveTrafficSnapshot(),
         profileId, generation, verifyApplication,
     )
+
+    /** Only authenticated, current, foreground service observation; no history. */
+    fun queryActiveConnectionDetails(
+        expected: ConnectionScope, currentScope: () -> ConnectionScope?,
+        previous: ActiveConnectionSnapshot?, verifyApplication: (String, Int?) -> Boolean,
+        ensureActive: () -> Unit,
+    ): ConnectionSnapshotResult {
+        ensureActive()
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+            return ConnectionSnapshotResult.Unsupported
+        if (currentScope() != expected) return ConnectionSnapshotResult.Stale
+        val elapsed = android.os.SystemClock::elapsedRealtimeNanos
+        return if (isRust) {
+            RustControl.activeConnectionDetails(expected, currentScope, previous,
+                verifyApplication, ensureActive, elapsed)
+        } else {
+            // The Go bridge also refuses import-only and unready native modes.
+            GoConnectionDetailsReader(Bridge::nativeActiveConnectionSnapshot, elapsed)
+                .read(expected, true, currentScope, previous, verifyApplication, ensureActive)
+        }
+    }
 
     fun queryTrafficTotal(): Traffic {
         if (isRust) return RustTraffic.total()

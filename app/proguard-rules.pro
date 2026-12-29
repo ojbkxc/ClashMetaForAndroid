@@ -90,3 +90,20 @@
 }
 -keep class com.github.kr328.clash.service.route.LocalAppPolicy$$serializer { *; }
 -keep class com.github.kr328.clash.service.route.LocalAppBinding$$serializer { *; }
+
+# Local typed connection-page IPC: keep the exact Parcelable creator and
+# generated serializers required by KAIDL. Verify real DEX definitions during
+# both Go/Rust release builds; do not keep all connection/core classes.
+-keep class com.github.kr328.clash.core.model.ActiveConnectionPageWire {
+    public static final com.github.kr328.clash.core.model.ActiveConnectionPageWire$CREATOR CREATOR;
+    public void writeToParcel(android.os.Parcel, int);
+}
+-keep class com.github.kr328.clash.core.model.ActiveConnectionPageWire$CREATOR { *; }
+-keep class com.github.kr328.clash.core.model.ActiveConnectionPageWire$Row {
+    public static final com.github.kr328.clash.core.model.ActiveConnectionPageWire$Row$Companion Companion;
+}
+-keep class com.github.kr328.clash.core.model.ActiveConnectionPageWire$Row$Companion {
+    public kotlinx.serialization.KSerializer serializer();
+}
+-keep class com.github.kr328.clash.core.model.ActiveConnectionPageWire$$serializer { *; }
+-keep class com.github.kr328.clash.core.model.ActiveConnectionPageWire$Row$$serializer { *; }

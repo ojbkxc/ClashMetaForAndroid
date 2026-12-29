@@ -18,6 +18,12 @@ interface RustControlApi {
     fun invalidate()
     /** Process-local reader only: return to the shared reducer, never to Binder. */
     fun activeTrafficSnapshot(): String
+    /** Explicit, ephemeral detail sample; caller holds a ready service scope. */
+    fun activeConnectionDetails(
+        expected: ConnectionScope, currentScope: () -> ConnectionScope?,
+        previous: ActiveConnectionSnapshot?, verifyApplication: (String, Int?) -> Boolean,
+        ensureActive: () -> Unit, elapsedNanos: () -> Long,
+    ): ConnectionSnapshotResult
     fun queryTunnelState(): TunnelState
     fun setMode(mode: TunnelState.Mode)
     fun queryGroupNames(excludeNotSelectable: Boolean): List<String>
@@ -84,6 +90,19 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
         val result = RustActiveTraffic.parse(snapshot, ::checkpoint)
         checkpoint()
         return result
+    }
+
+    override fun activeConnectionDetails(
+        expected: ConnectionScope, currentScope: () -> ConnectionScope?,
+        previous: ActiveConnectionSnapshot?, verifyApplication: (String, Int?) -> Boolean,
+        ensureActive: () -> Unit, elapsedNanos: () -> Long,
+    ): ConnectionSnapshotResult {
+        // The fixed Android FFI creates a tracked Tunnel, never headless.
+        // Endpoint identity, actual invalidation serial and service generation
+        // are checked throughout the authenticated controller read.
+        return RustConnectionDetailsReader(active, { generation }, elapsedNanos).read(
+            expected, active() != null, currentScope, previous, verifyApplication, ensureActive,
+        )
     }
 
     override fun setMode(mode: TunnelState.Mode) {
