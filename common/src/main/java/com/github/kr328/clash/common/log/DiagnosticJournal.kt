@@ -28,12 +28,13 @@ object DiagnosticJournal {
         TUN_STAGE,
         PROFILE_LOAD_SUPERSEDED,
         NETWORK_OBSERVE_REGISTRATION, NETWORK_PATH_OBSERVED, NETWORK_PATH_VALIDATION_STATE, NETWORK_PATH_BLOCKED_STATE,
-        PURPOSE_ROUTE_STAGE
+        PURPOSE_ROUTE_STAGE, ACCOUNT_WEBVIEW_STATUS
     }
     private fun validDetail(event: Event, value: Int): Boolean = when (event) {
         Event.UPDATE_INSTALLED_BUILD, Event.UPDATE_TARGET_BUILD -> value in 1..2_100_000_000
         Event.TUN_STAGE -> TunDiagnosticStage.fromCode(value) != null
         Event.PURPOSE_ROUTE_STAGE -> value in 1..11
+        Event.ACCOUNT_WEBVIEW_STATUS -> value in 0..8
         Event.NETWORK_PATH_TYPE -> value in 0..3
         Event.NETWORK_OBSERVE_REGISTRATION, Event.NETWORK_PATH_OBSERVED -> value in 0..1
         Event.NETWORK_PATH_VALIDATION_STATE, Event.NETWORK_PATH_BLOCKED_STATE ->

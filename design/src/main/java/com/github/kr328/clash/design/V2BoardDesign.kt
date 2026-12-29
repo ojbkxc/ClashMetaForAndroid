@@ -7,6 +7,7 @@ import android.view.View
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import com.github.kr328.clash.design.databinding.DesignV2boardWebviewBinding
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.layoutInflater
@@ -14,13 +15,14 @@ import com.github.kr328.clash.design.util.limitReadableWidth
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.util.root
 
-class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Design<V2BoardDesign.Request>(context) {
+class V2BoardDesign(context: Context, configureProfile: (WebView) -> Boolean) : Design<V2BoardDesign.Request>(context) {
     sealed class Request {
         object Close : Request()
         object Back : Request()
         object SignOut : Request()
         object Refresh : Request()
         object OpenInBrowser : Request()
+        object NativeLogin : Request()
     }
 
     private val binding = DesignV2boardWebviewBinding
@@ -32,24 +34,38 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
     override val root: View
         get() = binding.root
 
+    private var embeddedWebView: WebView? = null
+    private var embeddedWebViewReady = false
+
+    val hasWebView: Boolean
+        get() = embeddedWebView != null
+
+    val webViewOrNull: WebView?
+        get() = embeddedWebView
+
+    // Only callers that have verified hasWebView may use this accessor.
     val webView: WebView
-        get() = binding.webView
+        get() = checkNotNull(embeddedWebView) { "Account WebView unavailable" }
 
     var webViewClient: WebViewClient?
-        get() = binding.webView.webViewClient
+        get() = if (embeddedWebViewReady) embeddedWebView?.webViewClient else null
         set(value) {
-            binding.webView.webViewClient = value ?: WebViewClient()
+            if (embeddedWebViewReady) embeddedWebView?.webViewClient = value ?: WebViewClient()
         }
 
     private var signOutAvailable = false
     private var refreshAvailable = true
+    // Once embedded browsing was declined, late page callbacks must not
+    // replace the explicit fallback with a generic page error or show the WebView.
+    private var compatibilityFallbackActive = false
+    private var nativeLoginAvailable = false
+    private var nativeLoginRequestPending = false
 
     private fun updateMenuVisibility() {
         binding.btnPanelMore.visibility = if (signOutAvailable || refreshAvailable) View.VISIBLE else View.GONE
     }
 
     init {
-        configureProfile(binding.webView)
         binding.self = this
 
         binding.activityBarLayout.applyFrom(context)
@@ -86,36 +102,15 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
             // Keep the error visible until an allowed navigation actually starts.
             if (refreshAvailable) requests.trySend(Request.Refresh)
         }
-        binding.btnErrorBrowser.setOnClickListener { requests.trySend(Request.OpenInBrowser) }
-        binding.btnErrorBrowserPrimary.setOnClickListener { requests.trySend(Request.OpenInBrowser) }
-
-        binding.webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-
-        binding.webView.settings.apply {
-            @SuppressLint("SetJavaScriptEnabled")
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            allowFileAccess = false
-            allowContentAccess = false
-            setSupportZoom(true)
-            builtInZoomControls = true
-            displayZoomControls = false
-            loadWithOverviewMode = true
-            useWideViewPort = true
-            cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
-            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                isAlgorithmicDarkeningAllowed = true
-            }
-            // 配置 localStorage 和数据库的持久化路径
-            // 注意：AppCache 相关 API 已废弃，localStorage 通过 domStorageEnabled=true 自动启用
-            @Suppress("DEPRECATION")
-            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
-                val databasePath = context.applicationContext.getDir("v2board_webview", Context.MODE_PRIVATE).absolutePath
-                setDatabasePath(databasePath)
+        binding.btnNativeLogin.setOnClickListener {
+            if (compatibilityFallbackActive && nativeLoginAvailable && !nativeLoginRequestPending) {
+                nativeLoginRequestPending = true
+                binding.btnNativeLogin.isEnabled = false
+                if (requests.trySend(Request.NativeLogin).isFailure) finishNativeLoginRequest()
             }
         }
+        binding.btnErrorBrowser.setOnClickListener { requests.trySend(Request.OpenInBrowser) }
+        binding.btnErrorBrowserPrimary.setOnClickListener { requests.trySend(Request.OpenInBrowser) }
 
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(binding.scrollRoot) { v, ins ->
             val bottom = ins.getInsets(
@@ -125,24 +120,82 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
             v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, bottom)
             ins
         }
-        
-        binding.webView.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                if (binding.errorView.visibility == View.VISIBLE || binding.emptyView.visibility == View.VISIBLE) return
-                binding.progressBar.progress = newProgress
-                binding.progressBar.visibility =
-                    if (newProgress in 0..99) View.VISIBLE else View.GONE
-            }
 
-            override fun onReceivedTitle(view: WebView?, title: String?) {
-                if (!title.isNullOrBlank() && title != "about:blank") {
-                    titleView?.text = title
+        // Inflating a WebView XML tag would fail before the native recovery
+        // UI could appear on a device with a missing/broken WebView provider.
+        // Keep the layout independent of that provider and treat construction
+        // and private-profile attachment failures as unavailable.
+        embeddedWebView = createEmbeddedWebView(configureProfile)
+    }
+
+    private fun createEmbeddedWebView(configureProfile: (WebView) -> Boolean): WebView? {
+        var created: WebView? = null
+        try {
+            WebView.setWebContentsDebuggingEnabled(false)
+            val view = WebView(context)
+            created = view
+            // Profile selection must precede all page loads and WebView settings.
+            // When declined, keep the never-navigated view only for disposal and
+            // capability status. Do not attach it, enable JS, or allow navigation.
+            view.isSaveEnabled = false
+            if (!configureProfile(view)) return view
+            view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+
+            view.settings.apply {
+                @SuppressLint("SetJavaScriptEnabled")
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                setSupportZoom(true)
+                builtInZoomControls = true
+                displayZoomControls = false
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+                mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    isAlgorithmicDarkeningAllowed = true
+                }
+                // 配置 localStorage 和数据库的持久化路径
+                // 注意：AppCache 相关 API 已废弃，localStorage 通过 domStorageEnabled=true 自动启用
+                @Suppress("DEPRECATION")
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+                    val databasePath = context.applicationContext.getDir("v2board_webview", Context.MODE_PRIVATE).absolutePath
+                    setDatabasePath(databasePath)
                 }
             }
-        }
 
-        // Remote content cannot launch arbitrary native intents or downloads.
-        binding.webView.setDownloadListener { _, _, _, _, _ -> }
+            view.webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    if (binding.errorView.visibility == View.VISIBLE || binding.emptyView.visibility == View.VISIBLE) return
+                    binding.progressBar.progress = newProgress
+                    binding.progressBar.visibility =
+                        if (newProgress in 0..99) View.VISIBLE else View.GONE
+                }
+
+                override fun onReceivedTitle(view: WebView?, title: String?) {
+                    if (compatibilityFallbackActive) return
+                    if (!title.isNullOrBlank() && title != "about:blank") {
+                        titleView?.text = title
+                    }
+                }
+            }
+
+            // Remote content cannot launch arbitrary native intents or downloads.
+            view.setDownloadListener { _, _, _, _, _ -> }
+
+            binding.webViewContainer.addView(view, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            embeddedWebViewReady = true
+            return view
+        } catch (_: RuntimeException) {
+            created?.let(::disposeWebView)
+        } catch (_: LinkageError) {
+            created?.let(::disposeWebView)
+        }
+        return null
     }
 
     fun setSignOutVisible(visible: Boolean) {
@@ -151,25 +204,30 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
     }
 
     fun loadUrl(url: String) {
-        binding.webView.loadUrl(url)
+        if (embeddedWebViewReady && !compatibilityFallbackActive && refreshAvailable) embeddedWebView?.loadUrl(url)
     }
 
-    fun canGoBack(): Boolean = binding.webView.canGoBack()
+    fun canGoBack(): Boolean = embeddedWebViewReady && !compatibilityFallbackActive && embeddedWebView?.canGoBack() == true
 
     fun goBack() {
-        binding.webView.goBack()
+        if (embeddedWebViewReady && !compatibilityFallbackActive) embeddedWebView?.goBack()
     }
 
     fun reload() {
-        binding.webView.reload()
+        if (embeddedWebViewReady && !compatibilityFallbackActive && refreshAvailable) embeddedWebView?.reload()
     }
 
     fun getCurrentUrl(): String {
-        return binding.webView.url ?: ""
+        return if (embeddedWebViewReady) embeddedWebView?.url.orEmpty() else ""
     }
 
     fun showNoServerUrl() {
-        binding.webView.visibility = View.GONE
+        compatibilityFallbackActive = false
+        nativeLoginAvailable = false
+        finishNativeLoginRequest()
+        binding.btnNativeLogin.visibility = View.GONE
+        binding.compatibilityHint.visibility = View.GONE
+        binding.webViewContainer.visibility = View.GONE
         refreshAvailable = false
         updateMenuVisibility()
         binding.progressBar.visibility = View.GONE
@@ -178,19 +236,56 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
         binding.emptyView.visibility = View.VISIBLE
     }
 
-    fun showWebViewUpdateRequired() {
+    /**
+     * A capability or isolation failure is not a network or credential error.
+     * Offer a native account entry only when the Activity has authorized that
+     * fallback for its bound login flow. No credential is collected here.
+     */
+    fun showWebViewCompatibilityFallback(initializationFailed: Boolean, allowNativeLogin: Boolean) {
+        compatibilityFallbackActive = true
+        nativeLoginAvailable = allowNativeLogin
         refreshAvailable = false
         updateMenuVisibility()
-        showLoadError()
-        binding.errorTitle.setText(R.string.ph_panel_update_title)
-        binding.errorMessage.setText(R.string.panel_webview_update_required)
+        // Never load the default/non-private WebView instead of the fallback.
+        embeddedWebView?.let { view -> runCatching { view.stopLoading() } }
+        binding.webViewContainer.visibility = View.GONE
+        binding.progressBar.visibility = View.GONE
+        binding.emptyView.visibility = View.GONE
+        binding.errorView.visibility = View.VISIBLE
+
+        binding.errorTitle.setText(if (initializationFailed)
+            R.string.panel_web_compat_init_title else R.string.panel_web_compat_unsupported_title)
+        binding.errorMessage.setText(if (initializationFailed)
+            R.string.panel_web_compat_init_message else R.string.panel_web_compat_unsupported_message)
+
         binding.btnRetry.visibility = View.GONE
-        binding.btnErrorBrowser.visibility = View.GONE
-        binding.btnErrorBrowserPrimary.visibility = View.VISIBLE
+        binding.btnNativeLogin.visibility = if (allowNativeLogin) View.VISIBLE else View.GONE
+        binding.btnNativeLogin.isEnabled = allowNativeLogin && !nativeLoginRequestPending
+        binding.btnErrorBrowser.visibility = if (allowNativeLogin) View.VISIBLE else View.GONE
+        binding.btnErrorBrowserPrimary.visibility = if (allowNativeLogin) View.GONE else View.VISIBLE
+        binding.compatibilityHint.setText(if (initializationFailed)
+            R.string.panel_web_compat_browser_hint else R.string.panel_web_compat_browser_update_hint)
+        binding.compatibilityHint.visibility = View.VISIBLE
     }
 
+    /** Release the UI-side single request when the native dialog closes. */
+    fun finishNativeLoginRequest() {
+        nativeLoginRequestPending = false
+        binding.btnNativeLogin.isEnabled = compatibilityFallbackActive && nativeLoginAvailable
+    }
+
+    // Keep the former browser-only fallback available without presenting
+    // a mandatory WebView update that the app cannot enforce.
+    fun showWebViewUpdateRequired() =
+        showWebViewCompatibilityFallback(initializationFailed = false, allowNativeLogin = false)
+
     fun showLoadError() {
-        binding.webView.visibility = View.GONE
+        if (compatibilityFallbackActive) return
+        nativeLoginAvailable = false
+        finishNativeLoginRequest()
+        binding.btnNativeLogin.visibility = View.GONE
+        binding.compatibilityHint.visibility = View.GONE
+        binding.webViewContainer.visibility = View.GONE
         binding.emptyView.visibility = View.GONE
         binding.progressBar.visibility = View.GONE
         binding.errorTitle.setText(R.string.v2board_load_error_title)
@@ -202,18 +297,26 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
     }
 
     fun hideLoadError() {
+        if (compatibilityFallbackActive) return
         binding.errorView.visibility = View.GONE
         if (binding.emptyView.visibility != View.VISIBLE) {
-            binding.webView.visibility = View.VISIBLE
+            binding.webViewContainer.visibility = View.VISIBLE
         }
     }
 
     fun destroyWebView() {
-        val view = binding.webView
-        view.stopLoading()
-        view.webChromeClient = null
-        view.webViewClient = WebViewClient()
-        (view.parent as? android.view.ViewGroup)?.removeView(view)
-        view.destroy()
+        val view = embeddedWebView ?: return
+        embeddedWebView = null
+        embeddedWebViewReady = false
+        disposeWebView(view)
+    }
+
+    private fun disposeWebView(view: WebView) {
+        // Cleanup is best effort even when initialization partially failed.
+        runCatching { view.stopLoading() }
+        runCatching { view.webChromeClient = null }
+        runCatching { view.webViewClient = WebViewClient() }
+        runCatching { (view.parent as? android.view.ViewGroup)?.removeView(view) }
+        runCatching { view.destroy() }
     }
 }

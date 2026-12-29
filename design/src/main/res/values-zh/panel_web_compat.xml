@@ -1,0 +1,9 @@
+<resources>
+    <string name="panel_web_compat_unsupported_title">内置账户浏览器暂不可用</string>
+    <string name="panel_web_compat_unsupported_message">当前设备的 WebView 不支持应用内账户浏览器所需的安全功能。请选择其他方式继续。</string>
+    <string name="panel_web_compat_init_title">暂时无法打开账户浏览器</string>
+    <string name="panel_web_compat_init_message">应用未能初始化独立的账户浏览环境。请选择其他方式继续。</string>
+    <string name="panel_web_compat_native_login">使用邮箱和密码登录</string>
+    <string name="panel_web_compat_browser_hint">浏览器登录不会自动关联应用账号。你可以在浏览器中复制 HTTPS 订阅链接，回到首页手动导入。</string>
+    <string name="panel_web_compat_browser_update_hint">浏览器登录不会自动关联应用账号。请复制 HTTPS 订阅链接，回到首页手动导入。更新 Android System WebView 后可能恢复内置账户浏览器。</string>
+</resources>

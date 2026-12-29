@@ -22,6 +22,17 @@ object DiagnosticEventText {
             D.Event.SIGN_IN_STARTED -> "验证登录"
             D.Event.SIGN_IN_SUCCEEDED -> "登录验证成功"
             D.Event.SIGN_IN_FAILED -> "登录验证失败"
+            D.Event.ACCOUNT_WEBVIEW_STATUS -> when (entry.detail) {
+                1 -> "账户 WebView 安全功能可用"
+                2 -> "账户面板绑定无效"
+                3 -> "账户 WebView 不支持独立配置"
+                4 -> "账户 WebView 不支持安全消息通道"
+                5 -> "账户 WebView 隔离存储初始化失败"
+                6 -> "账户 WebView 隔离初始化失败"
+                7 -> "账户 WebView 安全消息注册失败"
+                8 -> "账户 WebView 组件不可用"
+                else -> "账户 WebView 状态未知"
+            }
             D.Event.SIGN_OUT -> "退出登录"
             D.Event.PANEL_EVENT -> "面板响应 HTTP"
             D.Event.SUBSCRIPTION_REQUEST -> "请求订阅信息"

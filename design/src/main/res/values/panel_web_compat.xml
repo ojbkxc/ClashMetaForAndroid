@@ -1,0 +1,9 @@
+<resources>
+    <string name="panel_web_compat_unsupported_title">Account browser unavailable</string>
+    <string name="panel_web_compat_unsupported_message">This device’s WebView does not support the secure in-app account browser. Choose another way to continue.</string>
+    <string name="panel_web_compat_init_title">Could not open the account browser</string>
+    <string name="panel_web_compat_init_message">The app could not initialize private account browsing. Choose another way to continue.</string>
+    <string name="panel_web_compat_native_login">Sign in with email and password</string>
+    <string name="panel_web_compat_browser_hint">Signing in in your browser does not link your app account. You can copy the HTTPS subscription link in the browser and import it from Home.</string>
+    <string name="panel_web_compat_browser_update_hint">Signing in in your browser does not link your app account. Copy the HTTPS subscription link and import it from Home. Updating Android System WebView may restore in-app browsing.</string>
+</resources>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_panel_login_title">帳戶登入</string>
+    <string name="native_panel_login_description">使用帳戶電郵和密碼登入，無需更新網頁元件。</string>
+    <string name="native_panel_login_email">電郵地址</string>
+    <string name="native_panel_login_password">密碼</string>
+    <string name="native_panel_login_submit">登入</string>
+    <string name="native_panel_login_checking">正在驗證帳戶…</string>
+    <string name="native_panel_login_error_email">請輸入有效的帳戶電郵地址。</string>
+    <string name="native_panel_login_error_password">請輸入有效的帳戶密碼。</string>
+    <string name="native_panel_login_error_credentials">登入未通過，請檢查電郵和密碼。</string>
+    <string name="native_panel_login_error_challenge">需要額外驗證。請關閉此視窗，在瀏覽器中登入。</string>
+    <string name="native_panel_login_error_rate">嘗試次數過多，請稍後重試。</string>
+    <string name="native_panel_login_error_connection">暫時無法登入。請檢查網絡，或使用瀏覽器。</string>
+    <string name="native_panel_login_error_certificate">無法驗證安全連線。請檢查網絡和裝置設定。</string>
+    <string name="native_panel_login_error_account_changed">帳戶狀態已變更，請關閉此視窗後重新登入。</string>
+    <string name="native_panel_login_error_response">無法驗證登入結果。請重試或使用瀏覽器。</string>
+    <string name="native_panel_login_error_generic">未能完成登入，請重試或使用瀏覽器。</string>
+    <string name="native_panel_login_error_rejected">登入被拒絕，請檢查帳戶狀態或使用瀏覽器登入。</string>
+    <string name="native_panel_login_error_account_mismatch">無法確認傳回的帳戶身分，請檢查電郵或使用瀏覽器。</string>
+    <string name="native_panel_login_error_storage">無法安全儲存帳戶資料，請關閉此視窗後重試。</string>
+</resources>

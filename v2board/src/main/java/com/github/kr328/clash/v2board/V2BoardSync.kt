@@ -44,6 +44,32 @@ class V2BoardSync(private val context: Context) {
             .build()
     }
 
+    // A password is dispatched only once to its selected HTTPS API. Never
+    // redirect, copy cookies, or retry against a different frontend/API pair.
+    private val nativeLoginClient by lazy {
+        httpClient.newBuilder()
+            .retryOnConnectionFailure(false)
+            .authenticator(okhttp3.Authenticator.NONE)
+            .proxyAuthenticator(okhttp3.Authenticator.NONE)
+            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val exchange = request.tag(NativePanelLogin.Exchange::class.java)
+                if (exchange == null || !exchange.claim())
+                    throw java.io.IOException("Native login exchange already dispatched")
+                val allowedPath = (request.method == "POST" && request.url.encodedPath == NativePanelLogin.PATH) ||
+                    (request.method == "GET" && request.url.encodedPath == "/api/v1/user/info")
+                if (!allowedPath || request.url.query != null || exchange.origin !in configuredOrigins() ||
+                    !PanelEndpoints.isBound(exchange.origin, exchange.apiOrigin) ||
+                    PanelOrigin.of(request.url.toString()) != exchange.apiOrigin)
+                    throw java.io.IOException("panel:browser-required")
+                chain.proceed(request)
+            }
+            .build()
+    }
+
     private val healthClient by lazy {
         httpClient.newBuilder()
             .connectTimeout(4, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS)
@@ -104,7 +130,8 @@ class V2BoardSync(private val context: Context) {
         else -> "subscription:network"
     }
 
-    private suspend fun executeAuthedGet(baseUrl: String, path: String, cleanAuth: String): Pair<Int, JSONObject?> {
+    private suspend fun executeAuthedGet(baseUrl: String, path: String, cleanAuth: String,
+                                         client: OkHttpClient = httpClient, nativeOrigin: String? = null): Pair<Int, JSONObject?> {
         // Only send credentials via Authorization header (supported by V2Board User middleware);
         // avoid query-string auth_data so tokens are not recorded in server/proxy access logs.
         val headerReq = Request.Builder()
@@ -112,23 +139,40 @@ class V2BoardSync(private val context: Context) {
             .header("Accept", "application/json")
             .header("Authorization", cleanAuth)
             .get()
+            .apply {
+                if (nativeOrigin != null) {
+                    header("Cache-Control", "no-store")
+                    tag(NativePanelLogin.Exchange::class.java, NativePanelLogin.Exchange(nativeOrigin, baseUrl))
+                }
+            }
             .build()
 
-        return executePanelHttp(httpClient, headerReq) { response ->
+        return executePanelHttp(client, headerReq) { response ->
             if (!response.isSuccessful) return@executePanelHttp response.code to null
             response.code to readDataObject(response)
         }
     }
 
     /** A stored value from the page is only a candidate until the issuing panel accepts it. */
-    suspend fun verifyLogin(origin: String, apiOrigin: String, candidate: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun verifyLogin(origin: String, apiOrigin: String, candidate: String): Result<Unit> =
+        verifyLogin(origin, apiOrigin, candidate, expectedEmail = null)
+
+    private suspend fun verifyLogin(origin: String, apiOrigin: String, candidate: String,
+                                    expectedEmail: String?): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             check(origin in configuredOrigins() && PanelEndpoints.isBound(origin, apiOrigin) && candidate.isNotBlank()) { "subscription:http:401" }
             val clean = candidate.trim().removeSurrounding("\"").removeSurrounding("'")
-            val (code, response) = executeAuthedGet(apiOrigin, "/api/v1/user/info", clean)
+            val (code, response) = executeAuthedGet(apiOrigin, "/api/v1/user/info", clean,
+                if (expectedEmail == null) httpClient else nativeLoginClient,
+                nativeOrigin = origin.takeIf { expectedEmail != null })
             currentCoroutineContext().ensureActive()
             when {
                 code !in 200..299 -> Result.failure(IllegalStateException("subscription:http:$code"))
+                expectedEmail != null -> {
+                    NativePanelLogin.requireAccount(expectedEmail, response?.opt("email"))
+                    check(origin in configuredOrigins() && PanelEndpoints.isBound(origin, apiOrigin)) { "panel:browser-required" }
+                    Result.success(Unit)
+                }
                 (response?.opt("email") as? String).isNullOrBlank() &&
                     PanelResponseKind.balance(response?.opt("balance")) == null -> Result.failure(IllegalStateException("panel:invalid"))
                 else -> Result.success(Unit)
@@ -136,8 +180,39 @@ class V2BoardSync(private val context: Context) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Result.failure(IllegalStateException(safeFailure(e)))
+            Result.failure(IllegalStateException(if (expectedEmail != null) nativeLoginFailure(e) else safeFailure(e)))
         }
+    }
+
+    // Standard first-party V2Board endpoint; no persistence or automatic retry.
+    // The owner in the UI must fence the verified candidate to its active login
+    // operation before saving the new session. Unknown/challenged APIs stay closed.
+    suspend fun nativeLogin(origin: String, apiOrigin: String, email: String, password: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val account = NativePanelLogin.email(email)
+                val request = NativePanelLogin.request(origin, apiOrigin, configuredOrigins(), account, password)
+                val candidate = NativePanelLogin.fetch(nativeLoginClient, request) { response ->
+                    readDataObject(response)?.opt("auth_data")
+                }
+                currentCoroutineContext().ensureActive()
+                verifyLogin(origin, apiOrigin, candidate, expectedEmail = account).getOrThrow()
+                currentCoroutineContext().ensureActive()
+                Result.success(candidate)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Result.failure(IllegalStateException(nativeLoginFailure(e)))
+            }
+        }
+
+    private fun nativeLoginFailure(e: Exception): String = when (e.message) {
+        "panel:credentials", "panel:browser-required", "panel:rate-limit", "panel:login-rejected",
+        "panel:account-mismatch", "panel:invalid", "panel:html", "subscription:cert", "subscription:network" -> e.message!!
+        "subscription:http:400", "subscription:http:401", "subscription:http:422" -> "panel:credentials"
+        "subscription:http:403", "subscription:http:404", "subscription:http:405" -> "panel:browser-required"
+        "subscription:http:429" -> "panel:rate-limit"
+        else -> if (e.message?.startsWith("subscription:http:") == true) "panel:login-rejected" else safeFailure(e)
     }
 
     // Authenticated requests go only to the persisted API paired with the login frontend.

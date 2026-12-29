@@ -77,8 +77,9 @@
                 android:layout_weight="1"
                 android:paddingBottom="@{self.surface.insets.bottom}">
 
-                <WebView
-                    android:id="@+id/web_view"
+                <!-- Keep layout inflation independent of WebView provider availability. -->
+                <FrameLayout
+                    android:id="@+id/web_view_container"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent" />
 
@@ -173,6 +174,17 @@
                             android:text="@string/retry" />
 
                         <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_native_login"
+                            style="@style/PeripheralGptPrimary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="16dp"
+                            android:singleLine="false"
+                            android:minHeight="48dp"
+                            android:text="@string/panel_web_compat_native_login"
+                            android:visibility="gone" />
+
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/btn_error_browser"
                             style="@style/AppButton.Text"
                             android:layout_width="match_parent"
@@ -192,6 +204,16 @@
                             android:layout_marginTop="16dp"
                             android:visibility="gone"
                             android:text="@string/pr_panel_retry_browser" />
+
+                        <TextView
+                            android:id="@+id/compatibility_hint"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:gravity="start"
+                            android:textColor="?attr/colorTextSecondary"
+                            android:textSize="13sp"
+                            android:visibility="gone" />
                     </LinearLayout>
                 </ScrollView>
 

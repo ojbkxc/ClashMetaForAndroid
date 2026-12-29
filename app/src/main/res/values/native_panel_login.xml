@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_panel_login_title">Account sign-in</string>
+    <string name="native_panel_login_description">Use your account email and password to sign in securely without the web component.</string>
+    <string name="native_panel_login_email">Email address</string>
+    <string name="native_panel_login_password">Password</string>
+    <string name="native_panel_login_submit">Sign in</string>
+    <string name="native_panel_login_checking">Verifying account…</string>
+    <string name="native_panel_login_error_email">Enter a valid account email address.</string>
+    <string name="native_panel_login_error_password">Enter your account password.</string>
+    <string name="native_panel_login_error_credentials">Sign-in was rejected. Check your email and password.</string>
+    <string name="native_panel_login_error_challenge">Additional verification is required. Close this form and use the browser to sign in.</string>
+    <string name="native_panel_login_error_rate">Too many attempts. Wait a while before trying again.</string>
+    <string name="native_panel_login_error_connection">Sign-in service is unavailable. Check your connection or use the browser.</string>
+    <string name="native_panel_login_error_certificate">The secure connection could not be verified. Check your network and device settings.</string>
+    <string name="native_panel_login_error_account_changed">The account changed. Close this form and open sign-in again.</string>
+    <string name="native_panel_login_error_response">The sign-in response could not be verified. Try again or use the browser.</string>
+    <string name="native_panel_login_error_generic">Sign-in could not be completed. Try again or use the browser.</string>
+    <string name="native_panel_login_error_rejected">Sign-in was rejected. Check your account or try the browser.</string>
+    <string name="native_panel_login_error_account_mismatch">The returned account could not be verified. Check your email or use the browser.</string>
+    <string name="native_panel_login_error_storage">Account data could not be stored securely. Close this form and try again.</string>
+</resources>

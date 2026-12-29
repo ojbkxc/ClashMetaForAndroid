@@ -10,7 +10,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.webkit.*
 import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
+import androidx.lifecycle.Lifecycle
 import com.github.kr328.clash.design.V2BoardDesign
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.service.SubscriptionFailure
@@ -19,6 +19,8 @@ import com.github.kr328.clash.v2board.PanelOrigin
 import com.github.kr328.clash.v2board.SessionIdentity
 import com.github.kr328.clash.v2board.V2BoardSync
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -30,9 +32,15 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
     private val sync by lazy { V2BoardSync.getInstance(this) }
     private var loginDetected = false
     private var destroyed = false
+    private var closing = false
+    private val loginGate = PanelLoginGate()
     private var bridgeInstalled = false
     private var panelBrowser: PanelBrowserSession? = null
     private val isLoginMode: Boolean get() = intent.getBooleanExtra(EXTRA_IS_LOGIN, false)
+
+    private fun live() = !closing && !destroyed && !isFinishing && !isDestroyed
+    private fun canAuthenticate() = live() && activityStarted &&
+        lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
     override suspend fun main() {
         val origins = sync.configuredOrigins()
@@ -50,13 +58,16 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         val origin = if (isLoginMode) {
             probe ?: PanelOrigin.of(requestedUrl)?.takeIf { it in origins } ?: origins.firstOrNull().orEmpty()
         } else sync.getActiveUrl()
-        if (isFinishing || isDestroyed) return
+        if (!live()) return
         val apiOrigin = PanelEndpoints.apiFor(origin).orEmpty()
         val browser = PanelBrowserSession(this, origin, apiOrigin)
         panelBrowser = browser
         var isolated = false
-        WebView.setWebContentsDebuggingEnabled(false)
-        val design = V2BoardDesign(this) { isolated = browser.attach(it) }
+        val design = V2BoardDesign(this) { view ->
+            isolated = browser.attach(view)
+            isolated
+        }
+        if (!design.hasWebView) isolated = false
         setContentDesign(design)
         val target = requestedUrl ?: "$origin/#/login"
         var currentPage: String? = null
@@ -69,13 +80,25 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
         fun ownsSession(): Boolean = displayedIdentity.origin == origin && displayedIdentity.apiOrigin == apiOrigin &&
             sync.session.isCurrent(displayedIdentity)
         suspend fun signOut() {
-            if (!ownsSession()) { finish(); return }
-            if (!browser.signOut(design.webView, isolated)) {
-                if (isolated && !browser.isCurrent()) { finish(); return }
+            val identity = displayedIdentity
+            val cleared = withExpectedPanelState(
+                sync.session, identity, sync.session::identity,
+                { live() && ownsSession() },
+            ) {
+                if (!browser.signOut(design.webViewOrNull, isolated)) false
+                else {
+                    sync.session.clear()
+                    true
+                }
+            }
+            if (cleared == null || (cleared == false && isolated && !browser.isCurrent())) {
+                finish()
+                return
+            }
+            if (cleared == false) {
                 design.showToast(com.github.kr328.clash.service.R.string.subscription_issue_storage, ToastDuration.Long)
                 return
             }
-            sync.session.clear()
             D.record(D.Source.ACCOUNT, D.Event.SIGN_OUT)
             loginDetected = false
             finish()
@@ -88,70 +111,177 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                 if (design.canGoBack()) design.goBack() else { isEnabled = false; finish() }
             }
         })
-        val bridgeAvailable = isolated && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
-        val loginGate = PanelLoginGate()
-        if (origin in origins && PanelEndpoints.isBound(origin, apiOrigin) && bridgeAvailable) {
-            // At most one verification is in flight and one newer candidate is retained.
-            // A delayed response may not log in an earlier account or a page already left.
+        // Do not write an unverified account, a retired session, or a late result
+        // from a page/dialog we've left. Session comparison + mutation is one monitor
+        // transaction, even if a second activity signs in or out concurrently.
+        fun commitVerified(
+            before: SessionIdentity,
+            auth: String,
+            verifiedEmail: String = "",
+            prepare: () -> Boolean = { true },
+            eligible: () -> Boolean,
+        ): SessionIdentity? {
+            if (auth.isBlank() || auth.length > 16384 || auth.any { it.code < 32 || it.code == 127 }) return null
+            return withExpectedPanelState(sync.session, before, sync.session::identity, {
+                canAuthenticate() && !loginDetected && eligible() && origin in sync.configuredOrigins() &&
+                    PanelEndpoints.isBound(origin, apiOrigin)
+            }) {
+                if (!prepare()) return@withExpectedPanelState null
+                sync.session.save(auth, "", verifiedEmail, origin, apiOrigin)
+                sync.session.identity().takeIf {
+                    it.revision != before.revision && it.auth == auth && it.origin == origin &&
+                        it.apiOrigin == apiOrigin && sync.session.isCurrent(it)
+                }
+            }
+        }
+
+        fun acceptLogin(identity: SessionIdentity) {
+            displayedIdentity = identity
+            loginDetected = true
+            D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_SUCCEEDED)
+            setResult(Activity.RESULT_OK)
+            design.setSignOutVisible(true)
+        }
+
+        suspend fun syncSignedIn(identity: SessionIdentity, openDashboard: Boolean) {
+            if (!live() || !sync.session.isCurrent(identity)) return
+            design.showToast(DesignR.string.v2board_login_success_syncing, ToastDuration.Short)
+            val result = sync.fetchSubscribeUrl(identity).fold(
+                onSuccess = { V2BoardAutoSync.sync(this@V2BoardActivity, it, identity) },
+                onFailure = { Result.failure(it) },
+            )
+            if (!live() || !sync.session.isCurrent(identity)) return
+            if (result.isSuccess) {
+                design.showToast(result.getOrNull().orEmpty(), ToastDuration.Short)
+                if (openDashboard && isolated && browser.isCurrent()) design.loadUrl("$origin/#/stage")
+            } else {
+                design.showToast(SubscriptionFailure.message(this@V2BoardActivity, result.exceptionOrNull()), ToastDuration.Long)
+            }
+            // Native login only authorizes the app; it does not inject a token
+            // into an unsupported browser. Return to the newly signed-in home.
+            if (!openDashboard) finish()
+        }
+
+        var webViewStatus = when {
+            !design.hasWebView -> PanelWebViewStatus.WEBVIEW_UNAVAILABLE
+            isLoginMode -> browser.loginStatus()
+            else -> browser.attachmentStatus
+        }
+        if (isLoginMode && origin in origins && PanelEndpoints.isBound(origin, apiOrigin) &&
+            webViewStatus == PanelWebViewStatus.READY) {
+            // One in-flight verification, one conflated latest candidate.
             data class Candidate(val ticket: Long, val auth: String, val before: SessionIdentity) {
                 override fun toString() = "Candidate(redacted)"
             }
+            val view = requireNotNull(design.webViewOrNull)
             val candidates = Channel<Candidate>(Channel.CONFLATED)
-            launch {
+            fun eligible(ticket: Long) = canAuthenticate() && !loginDetected && loginGate.isLatest(ticket) &&
+                browser.isCurrent() && allowedPage(currentPage) && allowedPage(view.url)
+
+            try {
+                WebViewCompat.addWebMessageListener(view, "ClashPanelSession", setOf(origin)) {
+                    sourceView, message, sourceOrigin, mainFrame, _ ->
+                    // The WebView supplies frame identity and origin. JS cannot assert either.
+                    if (!canAuthenticate() || !browser.isCurrent() || !mainFrame || !allowedPage(sourceOrigin.toString()) ||
+                        !allowedPage(currentPage) || !allowedPage(sourceView.url) || loginDetected ||
+                        sourceView !== view || message.type != androidx.webkit.WebMessageCompat.TYPE_STRING) return@addWebMessageListener
+                    if (message.data == "") {
+                        loginGate.invalidate()
+                        return@addWebMessageListener
+                    }
+                    val auth = message.data?.takeIf { it.isNotBlank() && it.length <= 16384 &&
+                        it.none { c -> c.code < 32 || c.code == 127 } } ?: return@addWebMessageListener
+                    // A window that predates a different account sign-in must
+                    // not claim the newly active identity to overwrite it.
+                    val before = displayedIdentity
+                    if (sync.session.identity() != before) return@addWebMessageListener
+                    candidates.trySend(Candidate(loginGate.next(), auth, before))
+                }
+                bridgeInstalled = true
+            } catch (_: RuntimeException) {
+                // A half-installed listener is never used. The isolated view
+                // remains unloaded and credential acquisition moves to the
+                // explicit native action or external browser.
+                loginGate.invalidate()
+                candidates.close()
+                runCatching { WebViewCompat.removeWebMessageListener(view, "ClashPanelSession") }
+                webViewStatus = PanelWebViewStatus.BRIDGE_INITIALIZATION_FAILED
+            }
+
+            if (bridgeInstalled) launch {
                 for (candidate in candidates) {
                     val (ticket, auth, before) = candidate
-                    if (destroyed || isFinishing || loginDetected || !loginGate.isLatest(ticket) ||
-                        !browser.isCurrent() || !allowedPage(currentPage) || !allowedPage(design.webView.url) ||
-                        sync.session.identity() != before) continue
+                    if (!eligible(ticket) || sync.session.identity() != before) continue
                     D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_STARTED)
                     val checked = sync.verifyLogin(origin, apiOrigin, auth)
-                    if (destroyed || isFinishing || !loginGate.isLatest(candidate.ticket) || !browser.isCurrent() || !allowedPage(currentPage) ||
-                        !allowedPage(design.webView.url) || sync.session.identity() != before) continue
+                    currentCoroutineContext().ensureActive()
+                    if (!eligible(ticket) || sync.session.identity() != before) continue
                     if (checked.isFailure) {
                         D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_FAILED, D.Level.WARNING)
                         design.showToast(SubscriptionFailure.message(this@V2BoardActivity, checked.exceptionOrNull()), ToastDuration.Long)
                         continue
                     }
-                    sync.session.save(auth, "", "", origin, apiOrigin)
-                    val identity = sync.session.identity()
-                    if (identity.auth != auth || identity.origin != origin || identity.apiOrigin != apiOrigin) continue
-                    displayedIdentity = identity
-                    loginDetected = true
-                    D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_SUCCEEDED)
-                    setResult(Activity.RESULT_OK)
-                    design.setSignOutVisible(true)
-                    design.showToast(DesignR.string.v2board_login_success_syncing, ToastDuration.Short)
-                    val result = sync.fetchSubscribeUrl(identity).fold(
-                        onSuccess = { V2BoardAutoSync.sync(this@V2BoardActivity, it, identity) },
-                        onFailure = { Result.failure(it) },
-                    )
-                    if (destroyed || isFinishing || !sync.session.isCurrent(identity)) continue
-                    if (result.isSuccess) {
-                        design.showToast(result.getOrNull().orEmpty(), ToastDuration.Short)
-                        design.loadUrl("$origin/#/stage")
-                    } else {
-                        design.showToast(SubscriptionFailure.message(this@V2BoardActivity, result.exceptionOrNull()), ToastDuration.Long)
+                    val identity = commitVerified(before, auth) { eligible(ticket) } ?: continue
+                    acceptLogin(identity)
+                    syncSignedIn(identity, openDashboard = true)
+                }
+            }
+        }
+        D.record(D.Source.ACCOUNT, D.Event.ACCOUNT_WEBVIEW_STATUS,
+            if (webViewStatus == PanelWebViewStatus.READY) D.Level.INFO else D.Level.WARNING,
+            webViewStatus.code)
+        val pairAllowed = allowedPage(target) && PanelEndpoints.isBound(origin, apiOrigin)
+        val nativeLoginAvailable = pairAllowed && isLoginMode && webViewStatus != PanelWebViewStatus.READY
+        suspend fun nativeLogin() {
+            // Revalidate at the actual request, never launch a password prompt
+            // just because a WebView failed or any page requested it.
+            if (!nativeLoginAvailable || !canAuthenticate() || loginDetected ||
+                origin !in sync.configuredOrigins() || !PanelEndpoints.isBound(origin, apiOrigin)) return
+            val before = displayedIdentity
+            if (sync.session.identity() != before) { finish(); return }
+
+            val completed = showNativePanelLogin(this@V2BoardActivity) { email, password ->
+                val ticket = loginGate.next()
+                fun eligible() = canAuthenticate() && loginGate.isLatest(ticket) && !loginDetected &&
+                    sync.session.identity() == before
+                if (!eligible()) return@showNativePanelLogin Result.failure(IllegalStateException("Account changed"))
+                val jar = browser.nativeLoginBrowserSnapshot() ?: run {
+                    D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_FAILED, D.Level.WARNING)
+                    return@showNativePanelLogin Result.failure(IllegalStateException("subscription:storage"))
+                }
+                D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_STARTED)
+                val checked = sync.nativeLogin(origin, apiOrigin, email, password)
+                currentCoroutineContext().ensureActive()
+                if (!eligible()) return@showNativePanelLogin Result.failure(IllegalStateException("Account changed"))
+                val auth = checked.getOrElse {
+                    D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_FAILED, D.Level.WARNING)
+                    return@showNativePanelLogin Result.failure(it)
+                }
+                // Native credentials never enter the WebView. Retire only the
+                // exact pair's old cookie jar, while the session CAS still holds,
+                // so a later browser cannot silently show a previous account.
+                var retirementFailed = false
+                val identity = commitVerified(before, auth, verifiedEmail = email.trim(), prepare = {
+                    browser.retireForNativeLogin(jar, design.webViewOrNull, isolated).also {
+                        retirementFailed = !it
                     }
+                }) { eligible() }
+                if (identity == null) {
+                    D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_FAILED, D.Level.WARNING)
+                    return@showNativePanelLogin Result.failure(IllegalStateException(
+                        if (retirementFailed) "subscription:storage" else "Account changed"))
                 }
+                acceptLogin(identity)
+                Result.success(Unit)
             }
-            WebViewCompat.addWebMessageListener(design.webView, "ClashPanelSession", setOf(origin)) {
-                view, message, sourceOrigin, mainFrame, _ ->
-                // The WebView supplies both frame identity and origin. JS cannot assert either.
-                if (destroyed || isFinishing || !browser.isCurrent() || !mainFrame || !allowedPage(sourceOrigin.toString()) ||
-                    !allowedPage(currentPage) || !allowedPage(view.url) || loginDetected ||
-                    !isLoginMode || message.type != androidx.webkit.WebMessageCompat.TYPE_STRING) return@addWebMessageListener
-                if (message.data == "") {
-                    loginGate.invalidate() // The trusted document removed its candidate while a check was in flight.
-                    return@addWebMessageListener
-                }
-                val auth = message.data?.takeIf { it.isNotBlank() && it.length <= 16384 &&
-                    it.none { c -> c.code < 32 || c.code == 127 } } ?: return@addWebMessageListener
-                candidates.trySend(Candidate(loginGate.next(), auth, sync.session.identity()))
+            loginGate.invalidate()
+            if (completed && loginDetected && live()) {
+                syncSignedIn(displayedIdentity, openDashboard = false)
             }
-            bridgeInstalled = true
         }
 
-        design.webViewClient = object : WebViewClient() {
+        if (webViewStatus == PanelWebViewStatus.READY && isolated &&
+            (!isLoginMode || bridgeInstalled)) design.webViewClient = object : WebViewClient() {
             @Deprecated("Legacy WebView callback")
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = !allowedPage(url)
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
@@ -180,6 +310,14 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 loginGate.invalidate()
                 currentPage = null
+                // A retired or superseded browser window must not display a
+                // prior account, even if it was still alive at native login.
+                if (!live() || !browser.isCurrent() || sync.session.identity() != displayedIdentity) {
+                    navigationFailed = true
+                    view?.stopLoading()
+                    if (live()) finish()
+                    return
+                }
                 navigationFailed = !allowedPage(url)
                 if (navigationFailed) { view?.stopLoading(); design.showLoadError(); return }
                 lastPage = url ?: target
@@ -243,14 +381,23 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                                 clearInterval(poll); poll = null; previous = null;
                             });
                             window.addEventListener('pageshow', resume);
+                            document.addEventListener('visibilitychange', () => {
+                                if (document.hidden) previous = null;
+                                else check();
+                            });
                             resume();
                         })();
                     """.trimIndent(), null)
                 }
             }
         }
-        if (!allowedPage(target) || !PanelEndpoints.isBound(origin, apiOrigin)) design.showNoServerUrl() else if (!isolated || (isLoginMode && !bridgeAvailable)) {
-            design.showWebViewUpdateRequired()
+        if (!pairAllowed) {
+            design.showNoServerUrl()
+        } else if (webViewStatus != PanelWebViewStatus.READY || !isolated || (isLoginMode && !bridgeInstalled)) {
+            val initializationFailed = webViewStatus !in setOf(
+                PanelWebViewStatus.MULTI_PROFILE_UNSUPPORTED, PanelWebViewStatus.WEB_MESSAGE_LISTENER_UNSUPPORTED,
+            )
+            design.showWebViewCompatibilityFallback(initializationFailed, nativeLoginAvailable)
         } else {
             design.loadUrl(target)
             if (isLoginMode && requestedUrl == null && probe == null) {
@@ -264,7 +411,13 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         V2BoardDesign.Request.SignOut -> signOut()
                         V2BoardDesign.Request.Close -> finish()
                         V2BoardDesign.Request.Back -> if (design.canGoBack()) design.goBack() else finish()
-                        V2BoardDesign.Request.Refresh -> if (isolated && browser.isCurrent() && allowedPage(lastPage)) design.loadUrl(lastPage)
+                        V2BoardDesign.Request.Refresh -> if (webViewStatus == PanelWebViewStatus.READY &&
+                            isolated && browser.isCurrent() && allowedPage(lastPage)) design.loadUrl(lastPage)
+                        V2BoardDesign.Request.NativeLogin -> try {
+                            nativeLogin()
+                        } finally {
+                            design.finishNativeLoginRequest()
+                        }
                         V2BoardDesign.Request.OpenInBrowser -> if (origin in origins) {
                             if (runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(origin))) }.isFailure) {
                                 design.showToast(DesignR.string.pr_panel_browser_failed, ToastDuration.Long)
@@ -272,12 +425,28 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         }
                     }
                 }
-                events.onReceive { /* observe current lifecycle; the web session stays origin-bound */ }
+                events.onReceive {
+                    if (it == Event.ActivityStart && (sync.session.identity() != displayedIdentity ||
+                            (webViewStatus == PanelWebViewStatus.READY && isolated && !browser.isCurrent()))) {
+                        // Another screen completed a login/logout or retired
+                        // this jar while we were away. Open a fresh account
+                        // screen instead of displaying stale account content.
+                        finish()
+                    }
+                }
             }
         }
     }
 
+    override fun onStop() {
+        // A result arriving after backgrounding must not authorize a session.
+        loginGate.invalidate()
+        super.onStop()
+    }
+
     override fun finish() {
+        closing = true // BaseActivity defers the framework finish call.
+        loginGate.invalidate()
         if (isLoginMode && !loginDetected) {
             setResult(Activity.RESULT_CANCELED)
         }
@@ -286,7 +455,10 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
 
     override fun onDestroy() {
         destroyed = true
-        if (bridgeInstalled) design?.webView?.let { WebViewCompat.removeWebMessageListener(it, "ClashPanelSession") }
+        loginGate.invalidate()
+        if (bridgeInstalled) design?.webViewOrNull?.let {
+            runCatching { WebViewCompat.removeWebMessageListener(it, "ClashPanelSession") }
+        }
         design?.destroyWebView()
         panelBrowser?.cleanupRetired()
         super.onDestroy()

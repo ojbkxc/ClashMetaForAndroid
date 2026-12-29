@@ -137,7 +137,14 @@ class V2BoardSession(context: Context) {
     @Synchronized
     fun updateSubscription(identity: SessionIdentity, data: org.json.JSONObject): Boolean {
         if (!isCurrent(identity)) return false
-        if (!data.isNull("email")) selectAccount(data.optString("email"))
+        // A verified native login may already identify its account. Do not
+        // let a stale/mismatched subscription response relabel that session
+        // or its profile mapping before applying any account metadata.
+        val responseEmail = if (data.isNull("email")) null else {
+            data.opt("email") as? String ?: return false
+        }
+        if (!PanelAccountBinding.accepts(email, responseEmail)) return false
+        responseEmail?.let(::selectAccount)
         planName = data.optJSONObject("plan")?.optString("name", "").orEmpty()
         resetDay = data.optInt("reset_day", 0)
         expiredAt = java.util.concurrent.TimeUnit.SECONDS.toMillis(data.optLong("expired_at", 0L).coerceAtLeast(0))

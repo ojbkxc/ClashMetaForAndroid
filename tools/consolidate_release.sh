@@ -3,14 +3,14 @@
 # No generic deletion path. The workflow verifies the signed APK before backup.
 set -Eeuo pipefail
 [[ "${GITHUB_REPOSITORY:-}" == ojbkxc/ClashMetaForAndroid ]]
-[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200044 ]]
+[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200045 ]]
 repo="repos/$GITHUB_REPOSITORY"
 target=$(git rev-parse HEAD)
 [[ "$target" == "$GITHUB_SHA" ]]
-old=e6e87d3aa9b543c3ba735ffa108afabcffa557f6
-old_id=501934183
-old_hash=9752837e2cbd449ea7068050e8cd49f29568e9304d5734cf7fbbbf12b104df98
-old_sidecar=2d81f0b6bd8dfbec84e1052b8e722d8a841129978000c07d07f1d1fb69a4238a
+old=669a94f9402b7dcef009140a8d1fbd714e3cd453
+old_id=502062844
+old_hash=0fb9a9b571672c50776a3fc92bdcb672856cb06b2e8b5c4945cd6d4605da0216
+old_sidecar=d60d001e4347451963193ca413744b7799669d1433e94117d4b67bc0997b22d8
 apk="cmfa-$TAG-alpha-arm64-v8a.apk"
 backup="release-backup/$TAG"
 assert_main() { [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]; }
@@ -29,7 +29,7 @@ old_metadata() {
       --arg hash "sha256:$old_hash" --arg sidecar "sha256:$old_sidecar" \
       '.id == $id and .tag_name == $tag and .target_commitish == $old and
        (.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-       (.body | contains("<!-- android-version-code: 200043 -->")) and
+       (.body | contains("<!-- android-version-code: 200044 -->")) and
        any(.assets[]; .name == $apk and .digest == $hash and .state == "uploaded") and
        any(.assets[]; .name == ($apk + ".sha256") and .digest == $sidecar and .state == "uploaded")' "$out"
 }
@@ -74,17 +74,17 @@ assert_backup_unchanged
 [[ -f "dist/$apk" && -f "dist/$apk.sha256" ]]
 (cd dist && sha256sum -c "$apk.sha256")
 cat > notes.md <<'NOTES'
-<!-- android-version-code: 200044 -->
+<!-- android-version-code: 200045 -->
 
 ## 蓝星网络 v2.0.3
-Android ARM64 · com.lxseek.alpha · 200044
+Android ARM64 · com.lxseek.alpha · 200045
 
-- 分流管理：已设置、常用、全部及分类搜索，改善保存回读、加载状态、失败反馈、规则定位与单项恢复默认；保留 92 个内置服务和 32 个自定义网站。
-- 订阅刷新：保留相同订阅的分流设置，稳定生成的 WebSocket 标识并兼容 200043 历史设置；真实节点信息变化仍需确认。
-- 订阅导入：完善常见外部配置格式和协议字段校验，导入失败提供脱敏的节点序号、协议和原因，保留上一份有效配置。
-- 全 APP 视觉精修：首页、代理 Canvas 卡片、地区筛选、独立分流页、订阅、弹窗、设置、账户、日志及深色模式；规则模式分流入口高亮。
-- 优化大量节点搜索、选择和响应式布局；保留原有两列/三列、分享、六路测速和订阅规则优先级。
-- 保持原包名、ARM64 和既有签名；支持覆盖安装。
+- 兼容旧版、缺失或初始化失败的 Android System WebView：提供原生邮箱密码登录入口，不再强制依赖 WebView 安全消息功能。
+- 原生登录仅通过已配置的第一方面板 HTTPS API；服务器认证通过后验证账户一致性，保持原有账户与订阅同步流程。服务端要求的额外验证仍需正常完成。
+- 强化登录取消、账户切换和旧浏览器会话隔离；不把原生凭据注入网页，保留外部浏览器和手动导入方案。
+- 增加 WebView 兼容性诊断和脱敏的错误反馈，支持中英文与繁体中文。
+- 保留上版分流管理、订阅转换、首页和代理 UI、六路并发测速及用户配置。
+- 原包名、ARM64 与历史签名保持不变，支持覆盖安装。
 NOTES
 
 draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -154,7 +154,7 @@ new_metadata() {
     gh api "$repo/releases/$id" > "$out"
     jq -e --argjson id "$id" --arg tag "$tag" --arg target "$target" --arg apk "$apk" --argjson draft "$is_draft" \
        '.id == $id and .draft == $draft and (.prerelease == false) and .tag_name == $tag and
-        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200044 -->")) and
+        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200045 -->")) and
         (.assets | length == 2) and
         any(.assets[]; .name == $apk and .state == "uploaded") and
         any(.assets[]; .name == ($apk + ".sha256") and .state == "uploaded")' "$out"

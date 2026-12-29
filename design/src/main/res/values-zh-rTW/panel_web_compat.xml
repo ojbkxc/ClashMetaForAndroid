@@ -1,0 +1,9 @@
+<resources>
+    <string name="panel_web_compat_unsupported_title">內建帳戶瀏覽器暫時無法使用</string>
+    <string name="panel_web_compat_unsupported_message">目前裝置的 WebView 不支援應用程式內帳戶瀏覽器所需的安全功能。請選擇其他方式繼續。</string>
+    <string name="panel_web_compat_init_title">暫時無法開啟帳戶瀏覽器</string>
+    <string name="panel_web_compat_init_message">應用程式無法初始化獨立的帳戶瀏覽環境。請選擇其他方式繼續。</string>
+    <string name="panel_web_compat_native_login">使用電子郵件和密碼登入</string>
+    <string name="panel_web_compat_browser_hint">瀏覽器登入不會自動連結應用程式帳戶。你可以在瀏覽器中複製 HTTPS 訂閱連結，返回首頁手動匯入。</string>
+    <string name="panel_web_compat_browser_update_hint">瀏覽器登入不會自動連結應用程式帳戶。請複製 HTTPS 訂閱連結，返回首頁手動匯入。更新 Android System WebView 後可能恢復內建帳戶瀏覽器。</string>
+</resources>
