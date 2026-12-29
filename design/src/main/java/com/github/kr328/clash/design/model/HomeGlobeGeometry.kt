@@ -32,8 +32,7 @@ object HomeGlobeGeometry {
     private const val DEG = PI / 180.0
 
     data class Coordinate(val latitude: Float, val longitude: Float)
-    @ConsistentCopyVisibility
-    data class Marker internal constructor(
+    data class Marker(
         val x: Float,
         val y: Float,
         /** Deterministic member ISO IDs; a cluster is a visual aggregate. */
