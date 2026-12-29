@@ -28,9 +28,12 @@ class ProxyOptionsSheetTest {
 
     @Test fun sortValueIsTrailingAndSelectionWordingMatchesGroupMember() {
         val row = source.substringAfter("fun row(").substringBefore("fun choice(")
-        assertTrue(row.contains("if (summary != null) addView(TextView(context)"))
+        assertTrue(row.contains("if (summary != null)"))
+        assertTrue(row.contains("SettingsRowGeometry.stackAccessory"))
+        assertTrue(row.contains("trailing.gravity = Gravity.START"))
         assertTrue(row.contains("gravity = Gravity.END"))
-        assertTrue(row.contains("ellipsize = TextUtils.TruncateAt.END"))
+        assertFalse(row.contains("ellipsize"))
+        assertTrue(row.contains("addView(trailing, LinearLayout.LayoutParams(-2, -2))"))
         assertTrue(row.contains("listOfNotNull(context.getString(title), summary)"))
         assertTrue(source.contains("R.string.proxy_more_locate_selection, selected, action = locateCurrent"))
         assertTrue(source.contains("listOf(ProxySort.Default, ProxySort.Title, ProxySort.Delay)"))

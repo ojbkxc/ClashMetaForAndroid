@@ -16,17 +16,19 @@ object HomeProxyCardTitle {
     fun full(prefix: String?, node: String): String =
         if (prefix.isNullOrBlank() || prefix == node) node else "$prefix$separator$node"
 
-    /** Keep the node (and its fresh latency) visible before spending width on the prefix. */
-    fun fit(prefix: String?, node: String, width: Float,
-            measure: (String) -> Float, truncate: (String, Float) -> String): String {
-        if (prefix.isNullOrBlank() || prefix == node || width <= 0f) return node
-        val full = full(prefix, node)
-        if (measure(full) <= width) return full
-        val remaining = width - measure(separator + node)
-        if (remaining <= 0f) return node
-        val shortened = truncate(prefix, remaining)
-        if (shortened.isBlank() || shortened == "…") return node
-        val combined = full(shortened, node)
-        return if (measure(combined) <= width) combined else node
+    data class Presentation(val primary: String, val secondary: String?)
+
+    /** Never truncate the node to squeeze a plan into the same line.
+     * A confirmed plan that does not fit moves below the selected node, where
+     * it can use the full available title width independently of fresh latency.
+     */
+    fun present(prefix: String?, node: String, width: Float,
+                measure: (String) -> Float): Presentation {
+        val plan = prefix?.takeUnless { it.isBlank() || it == node }
+            ?: return Presentation(node, null)
+        val combined = full(plan, node)
+        return if (width > 0f && measure(combined) <= width)
+            Presentation(combined, null)
+        else Presentation(node, plan)
     }
 }

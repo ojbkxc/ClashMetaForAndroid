@@ -48,16 +48,32 @@
                 android:textAppearance="@style/TextAppearance.MaterialComponents.Body1"
                 android:textColorHint="?attr/colorTextSecondary"
                 android:inputType="text"
-                android:hint="@string/keyword"
+                android:hint="@string/ui_app_search_hint"
                 android:singleLine="true" />
         </LinearLayout>
 
-        <com.github.kr328.clash.design.view.AppRecyclerView
-            android:id="@+id/main_list"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:clipToPadding="false"
-            android:paddingBottom="@dimen/dialog_padding" />
+            android:layout_weight="1">
+
+            <com.github.kr328.clash.design.view.AppRecyclerView
+                android:id="@+id/main_list"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingBottom="@dimen/dialog_padding" />
+
+            <TextView
+                android:id="@+id/empty_message"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:paddingHorizontal="20dp"
+                android:textColor="?attr/colorTextSecondary"
+                android:textSize="14sp"
+                android:text="@string/ui_app_search_hint" />
+        </FrameLayout>
     </LinearLayout>
 </layout>

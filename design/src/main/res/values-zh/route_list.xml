@@ -11,6 +11,6 @@
     <string name="route_test_node_latency">节点测速</string>
     <string name="route_sort_node_latency">节点延迟（直测优先）</string>
     <string name="route_latency_help_title">节点旁的 ms 是什么？</string>
-    <string name="route_latency_help_body">普通 ms 是本机到节点入口的往返延迟；↗ms 是通过节点访问测试网站的耗时，不是直连延迟。直测数值旁的 ! 表示网站测试同时失败。— 表示暂无最新测量结果。点击闪电优先直测，缺失时通过代理补测（可能涉及共享提供者的其他组）。测试失败不代表节点掉线。</string>
+    <string name="route_latency_help_body">普通 ms 是本机到节点入口的往返延迟；网站 ms（窄卡片用 ↗ms）是通过节点访问测试网站的耗时。数值旁的网站失败或 ! 表示网站测试同时失败。待测、无直测、暂不可测及 —（暂无最新结果）是不同的测量状态。点击闪电优先直测，缺失时通过代理补测（可能涉及共享提供者的其他组）。测试失败不代表节点掉线。</string>
     <string name="route_direct_mode_empty">直连模式不使用节点。如需选择节点，请在右上角菜单切换到规则或全局模式。</string>
 </resources>

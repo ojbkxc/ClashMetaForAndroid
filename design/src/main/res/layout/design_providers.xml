@@ -24,9 +24,9 @@
             android:layout_height="wrap_content"
             android:visibility="gone"
             android:gravity="center"
-            android:paddingHorizontal="24dp"
+            android:paddingHorizontal="20dp"
             android:paddingVertical="16dp"
-            android:textSize="16sp"
+            android:textSize="14sp"
             android:textColor="?attr/colorTextSecondary"
             android:text="@string/ph_empty_providers"
             android:layout_gravity="center" />

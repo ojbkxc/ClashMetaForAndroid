@@ -12,6 +12,7 @@ import androidx.core.widget.TextViewCompat
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
 import com.github.kr328.clash.design.util.resolveThemedColor
+import com.github.kr328.clash.design.util.limitReadableWidth
 import kotlin.math.roundToInt
 
 /** Simple, single-tap options; only the existing confirmed/saved index gets a check. */
@@ -27,7 +28,7 @@ internal fun showProxyChoiceSheet(
         setPaddingRelative(dp(16), dp(4), dp(16), dp(16))
         addView(TextView(context).apply {
             setText(title)
-            textSize = 22f
+            textSize = 20f
             setTextColor(primary)
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)
             setPaddingRelative(dp(6), dp(8), dp(6), dp(8))
@@ -41,6 +42,9 @@ internal fun showProxyChoiceSheet(
             minimumHeight = dp(48)
             setPaddingRelative(dp(16), dp(8), dp(16), dp(8))
             isSelected = selected == index
+            ViewCompat.setStateDescription(this, context.getString(
+                if (isSelected) R.string.home_mode_selected else R.string.home_mode_not_selected
+            ))
             if (isSelected) {
                 setBackgroundResource(R.drawable.bg_proxy_soft_pill)
                 setTypeface(Typeface.DEFAULT, Typeface.BOLD)
@@ -59,6 +63,7 @@ internal fun showProxyChoiceSheet(
             }
         })
     }
+    body.limitReadableWidth()
     dialog.setContentView(NestedScrollView(context).apply { addView(body) })
     dialog.show()
 }

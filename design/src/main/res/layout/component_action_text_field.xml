@@ -18,6 +18,7 @@
             android:id="@+id/action_view"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:minHeight="@dimen/minimum_touch_target"
             android:layout_marginEnd="@dimen/item_tailing_margin"
             android:background="?attr/selectableItemBackground">
 

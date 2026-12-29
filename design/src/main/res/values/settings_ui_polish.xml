@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="proxy_more_subscription_info">Subscription information</string>
+    <string name="log_display_paused">Display paused</string>
+    <string name="log_search_active">Search active</string>
+    <string name="log_no_match">No matching logs.</string>
+    <string name="log_connection_privacy_note">Logs may contain connection details.</string>
+</resources>

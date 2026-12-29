@@ -6,6 +6,7 @@ import android.util.AttributeSet
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.databinding.ComponentSettingsRowBinding
 import com.github.kr328.clash.design.util.layoutInflater
@@ -45,5 +46,8 @@ class SettingsRow @JvmOverloads constructor(
     fun setDisclosure(expanded: Boolean) {
         binding.chevron.setImageResource(R.drawable.ic_settings_disclosure)
         binding.chevron.rotation = if (expanded) 180f else 0f
+        ViewCompat.setStateDescription(this, context.getString(
+            if (expanded) R.string.local_purpose_section_expanded else R.string.local_purpose_section_collapsed
+        ))
     }
 }

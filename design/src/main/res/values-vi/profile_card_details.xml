@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="profile_ui_duplicate_as_local">Sao chép thành cấu hình cục bộ</string>
+    <string name="profile_ui_waiting_update">Đang chờ cập nhật…</string>
+    <string name="profile_ui_expires_soon">Sắp hết hạn · %1$s</string>
+    <string name="profile_ui_expiry_passed">Đã hết hạn · %1$s</string>
 </resources>

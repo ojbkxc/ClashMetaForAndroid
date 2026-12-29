@@ -24,7 +24,15 @@ class ProxyAdapter(
         return Holder(ProxyView(config.context, config))
     }
 
-    override fun onBindViewHolder(holder: Holder, position: Int) {
+    override fun onBindViewHolder(holder: Holder, position: Int) = bind(holder, position, layout = true)
+
+    override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
+        // The width-only card geometry never changes for new measurements or
+        // test receipts, so updated labels do not need to remeasure the grid.
+        bind(holder, position, layout = payloads.isEmpty() || payloads.any { it != ReceiptChanged })
+    }
+
+    private fun bind(holder: Holder, position: Int, layout: Boolean) {
         val current = getItem(position)
 
         holder.view.apply {
@@ -52,7 +60,7 @@ class ProxyAdapter(
 
             updateState(true)
             refreshSemantics()
-            requestLayout()
+            if (layout) requestLayout()
             invalidate()
         }
     }
@@ -65,7 +73,16 @@ class ProxyAdapter(
         submitList(newStates) { onCommitted() }
     }
 
+    private object ReceiptChanged
+
     private class ProxyDiffCallback : DiffUtil.ItemCallback<ProxyViewState>() {
+        override fun getChangePayload(oldItem: ProxyViewState, newItem: ProxyViewState): Any? {
+            return ReceiptChanged.takeIf {
+                oldItem.proxy.title == newItem.proxy.title && oldItem.proxy.subtitle == newItem.proxy.subtitle &&
+                    oldItem.proxy.isGroup == newItem.proxy.isGroup && oldItem.proxy.type == newItem.proxy.type
+            }
+        }
+
         override fun areItemsTheSame(oldItem: ProxyViewState, newItem: ProxyViewState): Boolean {
             return oldItem.proxy.name == newItem.proxy.name
         }

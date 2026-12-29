@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="proxy_more_subscription_info">Thông tin đăng ký</string>
+    <string name="log_display_paused">Đã tạm dừng hiển thị</string>
+    <string name="log_search_active">Đang lọc tìm kiếm</string>
+    <string name="log_no_match">Không có nhật ký phù hợp.</string>
+    <string name="log_connection_privacy_note">Nhật ký có thể chứa thông tin kết nối.</string>
+</resources>

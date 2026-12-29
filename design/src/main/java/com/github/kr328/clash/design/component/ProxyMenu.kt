@@ -6,7 +6,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
-import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -15,7 +14,7 @@ import android.widget.LinearLayout
 import android.widget.RadioGroup
 import androidx.core.widget.NestedScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.appcompat.widget.AppCompatRadioButton
 import androidx.core.view.ViewCompat
 import com.github.kr328.clash.core.model.ProxySort
@@ -26,6 +25,8 @@ import com.github.kr328.clash.design.model.RouteGrid
 import com.github.kr328.clash.design.model.RouteRegionPreset
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.design.util.resolveThemedColor
+import com.github.kr328.clash.design.util.limitReadableWidth
+import com.github.kr328.clash.design.model.SettingsRowGeometry
 import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlinx.coroutines.channels.Channel
 import kotlin.math.roundToInt
@@ -46,6 +47,7 @@ class ProxyMenu(
     private val canRestoreDefaultMode: () -> Boolean,
     private val canConfigurePurposes: () -> Boolean,
     private val configurePurposes: () -> Unit,
+    private val subscriptionHints: () -> List<String> = { emptyList() },
 ) {
     fun show() {
         val dialog = AppBottomSheetDialog(context)
@@ -55,6 +57,7 @@ class ProxyMenu(
             setPaddingRelative(dp(16), dp(4), dp(16), dp(12))
         }
         scroll.addView(body)
+        body.limitReadableWidth()
         val fg = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
         val secondary = context.resolveThemedColor(R.attr.colorTextSecondary)
         val config = context.resources.configuration
@@ -62,7 +65,7 @@ class ProxyMenu(
         fun heading(title: Int) {
             body.addView(TextView(context).apply {
                 setText(title)
-                textSize = 22f
+                textSize = 20f
                 setTextColor(fg)
                 setTypeface(typeface, Typeface.BOLD)
                 setPaddingRelative(dp(4), dp(2), dp(4), dp(6))
@@ -82,12 +85,12 @@ class ProxyMenu(
                 gravity = Gravity.CENTER_VERTICAL
                 setPaddingRelative(dp(8), dp(6), dp(6), dp(6))
                 minimumHeight = dp(48)
-                addView(image(icon, 21, fg))
+                addView(image(icon, 20, fg))
                 addView(TextView(context).apply {
                     setText(title)
                     textSize = 16f
                     setTextColor(fg)
-                    setPaddingRelative(dp(14), 0, dp(8), 0)
+                    setPaddingRelative(dp(12), 0, dp(8), 0)
                     if (!labelAccessible) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, LinearLayout.LayoutParams(0, -2, 1f))
             }
@@ -105,17 +108,37 @@ class ProxyMenu(
                 isFocusable = true
                 contentDescription = listOfNotNull(context.getString(title), summary).joinToString(", ")
                 setOnClickListener { if (dismiss) dialog.dismiss(); action() }
-                if (summary != null) addView(TextView(context).apply {
-                    text = summary
-                    textSize = 13f
-                    setTextColor(secondary)
-                    maxWidth = dp((config.screenWidthDp * .38f).roundToInt().coerceIn(64, 220))
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    gravity = Gravity.END
-                    setPaddingRelative(0, 0, dp(8), 0)
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, LinearLayout.LayoutParams(-2, -2))
+                if (summary != null) {
+                    val label = getChildAt(1) as TextView
+                    val trailing = TextView(context).apply {
+                        text = summary
+                        textSize = 13f
+                        setTextColor(secondary)
+                        gravity = Gravity.END
+                        setPaddingRelative(0, 0, dp(8), 0)
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                    val density = context.resources.displayMetrics.density
+                    val neededDp = (label.paint.measureText(label.text.toString()) +
+                        trailing.paint.measureText(summary) + label.paddingLeft + label.paddingRight) / density
+                    if (SettingsRowGeometry.stackAccessory(config.screenWidthDp, config.fontScale, neededDp)) {
+                        // Give long node names/translated values their own width, rather than
+                        // clipping either title or accessory in a 320dp or large-font window.
+                        removeView(label)
+                        val labels = LinearLayout(context).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(label, LinearLayout.LayoutParams(-1, -2))
+                            trailing.gravity = Gravity.START
+                            trailing.setPaddingRelative(dp(12), dp(2), dp(8), 0)
+                            addView(trailing, LinearLayout.LayoutParams(-1, -2))
+                        }
+                        addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+                    } else {
+                        trailing.maxWidth = dp((config.screenWidthDp.coerceAtMost(600) * .38f)
+                            .roundToInt().coerceIn(64, 220))
+                        addView(trailing, LinearLayout.LayoutParams(-2, -2))
+                    }
+                }
                 addView(image(R.drawable.ic_proxy_disclosure, 16, secondary))
             }
             parent.addView(r)
@@ -235,6 +258,12 @@ class ProxyMenu(
         selectedNode()?.takeIf { it.isNotBlank() }?.let { selected ->
             row(list, R.drawable.ic_baseline_search, R.string.proxy_more_locate_selection, selected, action = locateCurrent)
         }
+        if (subscriptionHints().isNotEmpty()) {
+            row(list, R.drawable.ic_outline_info, R.string.proxy_more_subscription_info) {
+                val hints = subscriptionHints()
+                if (hints.isNotEmpty()) showSubscriptionInfo(hints)
+            }
+        }
         columnChoices(list)
         val sorts = listOf(ProxySort.Default, ProxySort.Title, ProxySort.Delay)
         choice(list, R.drawable.ic_baseline_swap_vert, R.string.sort, listOf(R.string.default_, R.string.name, R.string.route_sort_node_latency),
@@ -250,7 +279,7 @@ class ProxyMenu(
             ViewCompat.setStateDescription(disclosure, context.getString(
                 if (expanded) R.string.proxy_more_open else R.string.proxy_more_closed))
         }
-        disclosure = row(body, R.drawable.ic_baseline_settings, R.string.proxy_more_advanced, dismiss = false) {
+        disclosure = row(body, R.drawable.ic_settings_adjust_line, R.string.proxy_more_advanced, dismiss = false) {
             advanced.visibility = if (advanced.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             updateDisclosure()
         }
@@ -259,22 +288,50 @@ class ProxyMenu(
         if (canConfigurePurposes()) row(advanced, R.drawable.ic_home_settings_line, R.string.local_purpose_entry, action = configurePurposes)
         row(advanced, R.drawable.ic_outline_info, R.string.proxy_more_delay) {
             val detail = listOfNotNull(context.getString(R.string.route_latency_help_body), testCoverage()).joinToString("\n\n")
-            AlertDialog.Builder(context).setTitle(R.string.proxy_more_delay)
+            MaterialAlertDialogBuilder(context).setTitle(R.string.proxy_more_delay)
                 .setMessage(detail).setPositiveButton(android.R.string.ok, null).show()
         }
         if (canRestoreDefaultMode()) row(advanced, R.drawable.ic_baseline_sync, R.string.route_follow_profile) {
-            AlertDialog.Builder(context).setTitle(R.string.route_follow_profile)
+            MaterialAlertDialogBuilder(context).setTitle(R.string.route_follow_profile)
                 .setMessage(R.string.route_restore_default_note)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ -> restoreDefaultMode() }.show()
         }
         manualOnlySwitch(advanced)
         if (canTest()) row(advanced, R.drawable.ic_baseline_sync, R.string.proxy_more_check) {
-            AlertDialog.Builder(context).setTitle(R.string.proxy_more_check)
+            MaterialAlertDialogBuilder(context).setTitle(R.string.proxy_more_check)
                 .setMessage(R.string.route_url_health_confirm).setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ -> checkRouteHealth() }.show()
         }
         dialog.setContentView(scroll)
+        dialog.show()
+    }
+
+    private fun showSubscriptionInfo(labels: List<String>) {
+        val dialog = AppBottomSheetDialog(context)
+        val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
+        val text = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPaddingRelative(dp(16), dp(4), dp(16), dp(16))
+            addView(TextView(context).apply {
+                setText(R.string.proxy_more_subscription_info)
+                textSize = 20f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(primary)
+                setPaddingRelative(dp(4), dp(6), dp(4), dp(10))
+                ViewCompat.setAccessibilityHeading(this, true)
+            })
+            for (label in labels) addView(TextView(context).apply {
+                this.text = label
+                setTextColor(primary)
+                textSize = 14f
+                setPaddingRelative(dp(12), dp(10), dp(12), dp(10))
+                minimumHeight = dp(48)
+                gravity = Gravity.CENTER_VERTICAL
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        dialog.setContentView(NestedScrollView(context).apply { addView(text) })
+        text.limitReadableWidth()
         dialog.show()
     }
 

@@ -14,14 +14,13 @@ class RouteCardLayoutTest {
         assertFalse(RouteCardLayout.stackLatency(20f, 0f, 22f, 28f))
     }
 
-    @Test fun longMeasuredValueNeverOverflowsTheAvailableBadgeWidth() {
+    @Test fun fixedBadgeSlotAndPaddingFitWithoutHorizontalScaling() {
         for (width in listOf(2f, 10f, 40f, 120f, 240f)) {
-            val padding = RouteCardLayout.horizontalPadding(width, 6f)
-            val scale = RouteCardLayout.latencyScale(width, padding, 160f)
-            assertTrue(scale > 0f && scale <= 1f)
-            assertTrue(padding + 160f * scale + padding <= width + .001f)
+            val slot = RouteCardLayout.compactBadgeSlot(width, 160f, 35f, 4f, stacked = true)
+            val padding = RouteCardLayout.horizontalPadding(slot, 6f)
+            assertTrue(slot >= 0f && slot <= width)
+            assertTrue(padding >= 0f && 2f * padding <= slot)
         }
-        assertEquals(1f, RouteCardLayout.latencyScale(220f, 6f, 160f), .001f)
     }
 
     @Test fun onlyFooterSharesWidthWithBadge() {

@@ -25,6 +25,7 @@ import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.adapter.ProxyAdapter
 import com.github.kr328.clash.design.adapter.ProxyPageAdapter
 import com.github.kr328.clash.design.component.ProxyMenu
+import com.github.kr328.clash.design.component.RouteRegionSheet
 import com.github.kr328.clash.design.component.showRoutePurposePicker
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
@@ -39,6 +40,7 @@ import com.github.kr328.clash.design.model.RouteGrid
 import com.github.kr328.clash.design.model.RouteListHint
 import com.github.kr328.clash.design.model.RouteRegionFilter
 import com.github.kr328.clash.design.model.RouteRegionPreset
+import com.github.kr328.clash.design.model.RegionSheetLayout
 import com.github.kr328.clash.design.model.RouteNodePresentation
 import com.github.kr328.clash.design.model.RouteTestContext
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
@@ -93,6 +95,9 @@ class ProxyDesign(
     private val regionChipViews = mutableListOf<Pair<String, TextView>>()
     private var lastDisplayedRegion: String? = null
     private var availableRegionPatterns: Set<String>? = null
+    private var regionNames: List<String>? = null
+    private var regionCounts: Map<String, Int> = emptyMap()
+    private var regionSheet: RouteRegionSheet? = null
     private var pendingLocate: Pair<Int, Long>? = null
     private var localPurposeSheet: LocalPurposeRouteSheet? = null
     private val nodeShare = NodeShareInteraction()
@@ -130,7 +135,7 @@ class ProxyDesign(
             changeColumns = ::changeColumns,
             actualColumns = {
                 val res = context.resources
-                RouteGrid.columns(config.proxyLine, binding.pagesView.width / res.displayMetrics.density - 16f,
+                RouteGrid.columns(config.proxyLine, binding.pagesView.width / res.displayMetrics.density - 24f,
                     res.configuration.fontScale)
             },
             canTest = { canActOnGroup(visibleGroup) && adapter.states.none { it.urlTesting } },
@@ -143,6 +148,7 @@ class ProxyDesign(
             canRestoreDefaultMode = { overrideMode != null },
             canConfigurePurposes = { effectiveMode == TunnelState.Mode.Rule },
             configurePurposes = { openLocalPurposeRoutes() },
+            subscriptionHints = { if (canBrowseGroup(visibleGroup)) adapter.subscriptionHintsAt(visibleGroup) else emptyList() },
         )
     }
 
@@ -221,17 +227,26 @@ class ProxyDesign(
         })
         fallbackCounts[position] = fallbackCount
         if (position == visibleGroup) {
-            val names = proxies.filter { !it.isGroup && !RouteNodePresentation.isSubscriptionHint(it.name, false) }
-                .map { it.name }
-            val available = RouteRegionPreset.availablePatterns(names)
-            if (availableRegionPatterns != available) {
+            val names = proxies.filter { RouteLatencyLabel.isRemote(it.isGroup, it.type) &&
+                !RouteNodePresentation.isSubscriptionHint(it.name, false) }.map { it.name }.distinct().sorted()
+            // Repeated latency refreshes do not reclassify or rebuild the region bar.
+            if (regionNames != names) {
+                val epoch = visibleEpoch
+                val counts = withContext(Dispatchers.Default) { RouteRegionPreset.counts(names) }
+                if (position != visibleGroup || epoch != visibleEpoch || !canPublish()) return
+                regionNames = names
+                regionCounts = counts
+                val available = counts.keys
+                val changed = availableRegionPatterns != available
                 availableRegionPatterns = available
                 if (uiStore.proxyRegionFilter.isNotEmpty() &&
                     !names.any(RouteRegionFilter(uiStore.proxyRegionFilter)::matches)) {
                     uiStore.proxyRegionFilter = ""
                     lastDisplayedRegion = null
                 }
-                buildRegionChips()
+                if (changed) buildRegionChips()
+                else updateRegionChipStyles()
+                regionSheet?.takeIf { it.isShowing }?.update(regionChoices(), uiStore.proxyRegionFilter)
             }
         }
         filterGroup(position)
@@ -243,8 +258,7 @@ class ProxyDesign(
         adapter.invalidateGroup(position)
         if (position == visibleGroup) {
             pendingLocate = null
-            availableRegionPatterns = null
-            updateRegionChipStyles()
+            invalidateRegionCatalog()
         }
         retryingLoads[position] = false
         failedLoads[position] = false
@@ -263,6 +277,7 @@ class ProxyDesign(
 
     fun finishUrlTest(position: Int) {
         adapter.states.getOrNull(position)?.urlTesting = false
+        adapter.setSingleNodeTesting(position, null)
         updateUrlTestButtonStatus()
     }
 
@@ -320,6 +335,23 @@ class ProxyDesign(
 
         binding.searchView.setOnClickListener {
             toggleSearchBar()
+        }
+        binding.regionFilterExpand.setOnClickListener { openRegionSheet() }
+        binding.regionFilterClear.setOnClickListener { clearRouteFilters() }
+        // Compare against the full row minus the clear target, *not* the
+        // current scrollbar width. The disclosure button cannot create
+        // its own overflow or oscillate as it becomes visible.
+        binding.regionFilterRow.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateRegionOverflow()
+        }
+        binding.regionFilterContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateRegionOverflow()
+        }
+        binding.regionFilterScroll.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) {
+                lastDisplayedRegion = null
+                revealSelectedRegion()
+            }
         }
 
         binding.searchClear.setOnClickListener {
@@ -386,7 +418,7 @@ class ProxyDesign(
             binding.searchView.visibility = View.GONE
             binding.urlTestView.visibility = View.GONE
             binding.tabLayoutView.visibility = View.GONE
-            binding.regionFilterScroll.visibility = View.GONE
+            binding.regionFilterRow.visibility = View.GONE
             binding.elevationView.visibility = View.GONE
             binding.pagesView.visibility = View.GONE
         } else {
@@ -425,8 +457,8 @@ class ProxyDesign(
                     if (position != previousPage) {
                         visibleEpoch++
                         pendingLocate = null
-                        availableRegionPatterns = null
-                        updateRegionChipStyles()
+                        adapter.setSelectionPending(null, null)
+                        invalidateRegionCatalog()
                         dismissNodeShare()
                         val old = previousPage
                         previousPage = position
@@ -464,11 +496,9 @@ class ProxyDesign(
         val density = context.resources.displayMetrics.density
         val marginEnd = (4f * density).toInt()
 
-        val presets = ProxyMenu.REGION_PRESETS.map { it.pattern to context.getString(it.labelResId) }
-        val extra = availableRegionPatterns.orEmpty().filter { pattern -> presets.none { it.first == pattern } }
-            .mapNotNull { flag -> RouteRegionPreset.flagCountry(flag)?.let { flag to it } }
         val available = availableRegionPatterns.orEmpty()
-        for ((pattern, label) in (presets + extra).filter { it.first in available }) {
+        val labels = regionChoices().map { it.pattern to it.label }
+        for ((pattern, label) in labels.filter { it.first in available }) {
             val chip = TextView(context).apply {
                 text = label
                 contentDescription = context.getString(R.string.route_region_filter_option, text)
@@ -489,19 +519,70 @@ class ProxyDesign(
                 ).apply {
                     this.marginEnd = marginEnd
                 }
-                setOnClickListener {
-                    if (uiStore.proxyRegionFilter == pattern) return@setOnClickListener
-                    binding.searchInput.removeCallbacks(refreshSearch)
-                    uiStore.proxyRegionFilter = pattern
-                    updateRegionChipStyles()
-                    requests.trySend(Request.Filter)
-                }
+                setOnClickListener { chooseRegion(pattern) }
             }
             regionChipViews.add(pattern to chip)
             container.addView(chip)
         }
 
         updateRegionChipStyles()
+    }
+
+    private fun regionChoices(): List<RouteRegionSheet.Choice> {
+        val locale = androidx.core.os.ConfigurationCompat.getLocales(context.resources.configuration)[0]
+            ?: java.util.Locale.getDefault()
+        val labels = ProxyMenu.REGION_PRESETS.associate { it.pattern to context.getString(it.labelResId) }
+        return regionCounts.mapNotNull { (pattern, count) ->
+            val label = labels[pattern] ?: RouteRegionPreset.flagCountry(pattern, locale)
+            label?.let { RouteRegionSheet.Choice(pattern, it, count) }
+        }
+    }
+
+    private fun chooseRegion(pattern: String) {
+        if (!canBrowseGroup(visibleGroup) || pattern !in availableRegionPatterns.orEmpty()) return
+        if (uiStore.proxyRegionFilter == pattern) return
+        binding.searchInput.removeCallbacks(refreshSearch)
+        uiStore.proxyRegionFilter = pattern
+        updateRegionChipStyles()
+        requests.trySend(Request.Filter)
+    }
+
+    private fun openRegionSheet() {
+        if (binding.regionFilterExpand.visibility != View.VISIBLE || !canBrowseGroup(visibleGroup) ||
+            regionSheet?.isShowing == true) return
+        val initial = regionChoices()
+        if (initial.size <= 1) return
+        val epoch = visibleEpoch
+        val index = visibleGroup
+        regionSheet = RouteRegionSheet(context) { pattern ->
+            if (index == visibleGroup && epoch == visibleEpoch) chooseRegion(pattern)
+        }.also { it.show(initial, uiStore.proxyRegionFilter) }
+    }
+
+    private fun invalidateRegionCatalog() {
+        regionSheet?.dismiss()
+        regionSheet = null
+        availableRegionPatterns = null
+        regionNames = null
+        regionCounts = emptyMap()
+        updateRegionChipStyles()
+    }
+
+    private fun updateRegionOverflow() {
+        val row = binding.regionFilterRow
+        val expand = binding.regionFilterExpand
+        val clear = binding.regionFilterClear
+        val show = row.visibility == View.VISIBLE &&
+            RegionSheetLayout.needsDisclosure(binding.regionFilterContainer.width,
+                row.width - row.paddingLeft - row.paddingRight,
+                if (clear.visibility == View.VISIBLE) (48f * context.resources.displayMetrics.density + 0.5f).toInt() else 0)
+        val desired = if (show) View.VISIBLE else View.GONE
+        if (expand.visibility != desired) {
+            expand.visibility = desired
+            lastDisplayedRegion = null
+            // Reveal against the final viewport with the disclosure installed.
+            binding.regionFilterScroll.doOnLayout { revealSelectedRegion() }
+        }
     }
 
     // Round clipped ripple for every chip: immediate touch feedback without optimistic mode changes.
@@ -552,20 +633,29 @@ class ProxyDesign(
     private fun updateRegionVisibility() {
         val show = scope.allows(groupNames.getOrNull(visibleGroup)) &&
             availableRegionPatterns?.any { it.isNotEmpty() } == true
-        binding.regionFilterScroll.visibility = if (show) View.VISIBLE else View.GONE
-        if (!show) lastDisplayedRegion = null
-        else revealSelectedRegion()
+        binding.regionFilterRow.visibility = if (show) View.VISIBLE else View.GONE
+        // All resets only the region and preserves the user's text search.
+        // The separate close target clears both filters with one tap.
+        binding.regionFilterClear.visibility = if (show && uiStore.proxyRegionFilter.isNotEmpty()) View.VISIBLE else View.GONE
+        if (!show) {
+            lastDisplayedRegion = null
+            regionSheet?.dismiss()
+            regionSheet = null
+        } else binding.regionFilterRow.doOnLayout {
+            updateRegionOverflow()
+            revealSelectedRegion()
+        }
     }
 
     private fun revealSelectedRegion() {
         val scroll = binding.regionFilterScroll
-        if (scroll.visibility != View.VISIBLE) return
+        if (binding.regionFilterRow.visibility != View.VISIBLE || scroll.width == 0) return
         val pattern = uiStore.proxyRegionFilter
         if (lastDisplayedRegion == pattern) return
         val chip = regionChipViews.firstOrNull { it.first == pattern }?.second ?: return
-        lastDisplayedRegion = pattern
         scroll.doOnLayout {
-            if (scroll.visibility != View.VISIBLE || uiStore.proxyRegionFilter != pattern) return@doOnLayout
+            if (binding.regionFilterRow.visibility != View.VISIBLE || uiStore.proxyRegionFilter != pattern || chip.parent == null) return@doOnLayout
+            lastDisplayedRegion = pattern
             val left = scroll.scrollX + scroll.paddingLeft
             val right = scroll.scrollX + scroll.width - scroll.paddingRight
             // Chip's parent is the only child of this horizontal view.
@@ -577,12 +667,13 @@ class ProxyDesign(
                 chipRight > right -> chipRight - scroll.width + scroll.paddingRight
                 else -> scroll.scrollX
             }
-            if (target != scroll.scrollX) scroll.smoothScrollTo(target.coerceAtLeast(0), 0)
+            if (target != scroll.scrollX) scroll.scrollTo(target.coerceAtLeast(0), 0)
         }
     }
 
     fun showSelectionPending(index: Int?, epoch: Long = visibleEpoch, name: String? = null) {
         pendingSelection = if (index != null && name != null) Triple(index, epoch, name) else null
+        if (groupNames.isNotEmpty()) adapter.setSelectionPending(index?.takeIf { epoch == visibleEpoch }, name)
         renderCurrentRoute()
     }
 
@@ -650,11 +741,11 @@ class ProxyDesign(
             RouteListHint.Failed -> showListHint(R.string.route_load_failed, R.string.retry)
             RouteListHint.EmptyGroup -> showListHint(R.string.route_group_empty, R.string.retry)
             RouteListHint.NoMatches -> {
-                val region = ProxyMenu.REGION_PRESETS.firstOrNull {
+                val region = regionChoices().firstOrNull {
                     it.pattern.isNotEmpty() && it.pattern == uiStore.proxyRegionFilter
                 }
                 val message = if (region != null && searchQuery.isEmpty())
-                    context.getString(R.string.route_region_no_matches, context.getString(region.labelResId)) else null
+                    context.getString(R.string.route_region_no_matches, region.label) else null
                 showListHint(R.string.proxy_filter_empty, R.string.proxy_clear_filter, message)
             }
             RouteListHint.None -> showListHint(null)
@@ -798,6 +889,8 @@ class ProxyDesign(
         canActOnGroup(index) && adapter.canSelectMember(index, name)
 
     fun dismissNodeShare() {
+        regionSheet?.dismiss()
+        regionSheet = null
         nodeShare.cancel()
         val confirmation = nodeShareConfirmation
         nodeShareConfirmation = null
@@ -930,6 +1023,7 @@ class ProxyDesign(
         }
         urlTesting = true
         if (requests.trySend(test).isFailure) urlTesting = false
+        else adapter.setSingleNodeTesting(test.index, (test as? Request.ManualTest.Direct)?.nodeId)
         updateUrlTestButtonStatus()
     }
 

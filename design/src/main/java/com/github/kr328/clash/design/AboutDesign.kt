@@ -4,7 +4,6 @@ import android.content.Context
 import android.view.View
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
 import com.github.kr328.clash.design.preference.clickable
-import com.github.kr328.clash.design.preference.tips
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.bindAppBarElevation
 import com.github.kr328.clash.design.util.layoutInflater
@@ -21,9 +20,9 @@ class AboutDesign(context: Context, versionLabel: String) : Design<AboutDesign.R
         binding.surface = surface
         binding.activityBarLayout.applyFrom(context)
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
-        val screen = groupedSettingsPage(context, R.string.about) {
+        val screen = groupedSettingsPage(context) {
             section(R.string.version)
-            tips(R.string.version) { text = versionLabel }
+            value(versionLabel)
 
             section(R.string.settings_about_legal)
             clickable(title = R.string.settings_about_privacy) {

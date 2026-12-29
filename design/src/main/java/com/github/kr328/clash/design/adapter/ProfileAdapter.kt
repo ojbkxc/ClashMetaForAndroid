@@ -3,6 +3,7 @@ package com.github.kr328.clash.design.adapter
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
+import java.util.UUID
 import androidx.recyclerview.widget.RecyclerView
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.databinding.AdapterProfileBinding
@@ -26,6 +27,17 @@ class ProfileAdapter(
     var profiles: List<Profile> = emptyList()
     val states = ProfilePageState()
 
+    /** Payloads refresh only changed subscription rows, preserving list position. */
+    fun refreshFeedback(uuids: Set<UUID>) {
+        profiles.forEachIndexed { index, profile ->
+            if (profile.uuid in uuids) notifyItemChanged(index, FEEDBACK_PAYLOAD)
+        }
+    }
+
+    private companion object {
+        const val FEEDBACK_PAYLOAD = "UpdateFeedback"
+    }
+
     fun updateElapsed() {
         currentTime.update()
     }
@@ -42,6 +54,7 @@ class ProfileAdapter(
         val current = profiles[position]
         val binding = holder.binding
 
+        binding.updateRequested = states.isRequested(current.uuid)
         if (current === binding.profile)
             return
 

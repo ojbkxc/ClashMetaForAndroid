@@ -2,4 +2,7 @@
 <resources>
     <string name="profile_ui_date_summary" translatable="false">%1$s · %2$s</string>
     <string name="profile_ui_duplicate_as_local">Duplicate as local configuration</string>
+    <string name="profile_ui_waiting_update">Update requested…</string>
+    <string name="profile_ui_expires_soon">Expires soon · %1$s</string>
+    <string name="profile_ui_expiry_passed">Expired · %1$s</string>
 </resources>

@@ -6,6 +6,7 @@ import android.text.TextUtils
 import com.github.kr328.clash.core.model.Proxy
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.ProxyState
+import com.github.kr328.clash.design.model.ProxyCardInteraction
 import com.github.kr328.clash.design.model.RouteLatencyLabel
 import com.github.kr328.clash.design.model.RouteDisplayLatency
 import com.github.kr328.clash.design.model.RouteNodePresentation
@@ -19,11 +20,15 @@ class ProxyViewState(
     private val parent: ProxyState,
     private val link: ProxyState?,
     val selectable: Boolean,
+    private val interaction: ProxyCardInteraction = ProxyCardInteraction(),
 ) {
     var title: String = ""
     var subtitle: String = ""
     var subtitleDescription: String = ""
     var delayText: String = ""
+    var compactDelayText: String = ""
+    private var measuredDelayText: String = ""
+    private var measuredCompactText: String = ""
     var delayTextColor: Int = 0
     var delayBadgeBg: Int = 0
     var background: Int = config.unselectedBackground
@@ -36,6 +41,12 @@ class ProxyViewState(
 
     val isSelected: Boolean
         get() = proxy.name == parent.now
+
+    val selectionPending: Boolean
+        get() = interaction.selecting(proxy.name, isSelected, selectable)
+
+    val testing: Boolean
+        get() = interaction.testing(proxy.nodeTestId, latency != RouteLatencyLabel.Hidden)
 
     val subscriptionHint = RouteNodePresentation.isSubscriptionHint(proxy.name, proxy.isGroup)
     private val sourceSubtitle = if (subscriptionHint)
@@ -112,9 +123,12 @@ class ProxyViewState(
         if (!delayInitialized) {
             delayInitialized = true
             val badge = RouteCardPresentation.badge(displayLatency)
-            delayText = when (badge.kind) {
+            measuredDelayText = when (badge.kind) {
                 BadgeKind.Hidden -> ""
-                BadgeKind.Empty -> "—"
+                BadgeKind.Unknown -> "—"
+                BadgeKind.Pending -> config.context.getString(R.string.route_card_untested)
+                BadgeKind.Unsupported -> config.context.getString(R.string.route_rtt_unsupported_short)
+                BadgeKind.Unavailable -> config.context.getString(R.string.route_rtt_unavailable_short)
                 BadgeKind.DirectMs -> config.context.getString(R.string.route_card_direct_ms, checkNotNull(badge.ms))
                 BadgeKind.ProxyMs -> config.context.getString(R.string.route_card_proxy_ms, checkNotNull(badge.ms))
                 BadgeKind.DirectFailed -> config.context.getString(R.string.route_rtt_failed_short)
@@ -122,11 +136,23 @@ class ProxyViewState(
                 BadgeKind.DirectMsWithWebsiteFailure -> config.context.getString(
                     R.string.route_card_direct_and_website_failed, checkNotNull(badge.ms))
             }
+            measuredCompactText = when (badge.kind) {
+                BadgeKind.ProxyMs -> config.context.getString(R.string.route_card_proxy_ms_compact, checkNotNull(badge.ms))
+                BadgeKind.DirectMsWithWebsiteFailure -> config.context.getString(
+                    R.string.route_card_direct_and_website_failed_compact, checkNotNull(badge.ms))
+                else -> measuredDelayText
+            }
         }
+        // Only an identified single-node test request owns this transient
+        // receipt. The core's ordinary Pending status means "not tested",
+        // not that the node is currently running a test.
+        delayText = if (testing) config.context.getString(R.string.route_card_testing) else measuredDelayText
+        compactDelayText = if (testing) delayText else measuredCompactText
 
         controls = if (selected) config.selectedControl else config.unselectedControl
         subtitleColor = config.unselectedSubtitleControl
         delayTextColor = when {
+            testing -> config.unselectedSubtitleControl
             displayLatency.proxyFailed || (!hasDelay && displayLatency.direct == RouteLatencyLabel.Failed) -> config.delayFailureColor
             selected && hasDelay -> config.delaySelectedTextColor
             else -> config.unselectedSubtitleControl
@@ -134,7 +160,7 @@ class ProxyViewState(
         delayBadgeBg = 0
 
         val target = if (selected) config.selectedBackground else config.unselectedBackground
-        if (snap) {
+        if (snap || (target != animTargetBg && !config.animationsEnabled())) {
             background = target
             animTargetBg = target
             animElapsedMs = ANIM_DURATION_MS

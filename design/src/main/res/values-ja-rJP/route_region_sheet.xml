@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_region_show_all">すべての地域</string>
+    <string name="route_region_clear_filters">フィルターをクリア</string>
+    <plurals name="route_region_node_count">
+        <item quantity="other">ノード %d 件</item>
+    </plurals>
+</resources>

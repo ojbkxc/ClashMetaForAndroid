@@ -25,9 +25,10 @@ class CompactRouteCardPresentationTest {
                   siteTtl: Long = 0, failed: Boolean = false, directTtl: Long = 1000) =
             RouteCardPresentation.badge(RouteDisplayLatency.from(type, direct, directTtl, site, siteTtl, failed))
 
-        for (status in listOf(RouteLatencyLabel.Unknown, RouteLatencyLabel.Pending,
-            RouteLatencyLabel.Unsupported, RouteLatencyLabel.Unavailable)) {
-            assertEquals(BadgeKind.Empty, badge(status).kind)
+        for ((status, kind) in listOf(
+            RouteLatencyLabel.Unknown to BadgeKind.Unknown, RouteLatencyLabel.Pending to BadgeKind.Pending,
+            RouteLatencyLabel.Unsupported to BadgeKind.Unsupported, RouteLatencyLabel.Unavailable to BadgeKind.Unavailable)) {
+            assertEquals(kind, badge(status).kind)
             assertEquals(BadgeKind.ProxyMs, badge(status, site = 800, siteTtl = 1000).kind)
         }
         assertEquals(BadgeKind.Hidden, badge(RouteLatencyLabel.Hidden, site = 800, siteTtl = 1000).kind)
@@ -40,19 +41,19 @@ class CompactRouteCardPresentationTest {
         assertEquals(BadgeKind.DirectMs, badge(RouteLatencyLabel.Numeric, direct = 38, failed = true).kind)
         assertEquals(BadgeKind.WebsiteFailed, badge(RouteLatencyLabel.Numeric, direct = 38,
             directTtl = 0, siteTtl = 1000, failed = true).kind)
-        assertEquals(BadgeKind.Empty, badge(RouteLatencyLabel.Numeric, direct = 38, directTtl = 0).kind)
+        assertEquals(BadgeKind.Unknown, badge(RouteLatencyLabel.Numeric, direct = 38, directTtl = 0).kind)
     }
 
     @Test fun commonWidthsReserveOneFooterRowAndProtocolBeforeBadge() {
         val protocol = 35f
         val typicalBadge = 54f
         val gap = 4f
-        assertFalse(RouteCardLayout.stackCompactFooter(92f, protocol, typicalBadge, gap))
+        assertFalse(RouteCardLayout.stackCompactFooter(96f, protocol, typicalBadge, gap))
         assertTrue(RouteCardLayout.stackCompactFooter(70f, protocol, typicalBadge, gap))
         for (badge in listOf(0f, 10f, 50f, 61f, 130f)) {
-            val slot = RouteCardLayout.compactBadgeSlot(92f, badge, protocol, gap, stacked = false)
+            val slot = RouteCardLayout.compactBadgeSlot(96f, badge, protocol, gap, stacked = false)
             assertTrue(slot >= 0f && slot <= badge)
-            assertTrue(92f - slot - gap >= protocol)
+            assertTrue(96f - slot - gap >= protocol)
             assertEquals(badge.coerceAtMost(70f), RouteCardLayout.compactBadgeSlot(
                 70f, badge, protocol, gap, stacked = true), .001f)
         }
@@ -71,11 +72,17 @@ class CompactRouteCardPresentationTest {
         assertFalse(view.contains("stackBadge(innerWidth, badgeWidth, state)"))
         assertTrue(view.contains("RouteCardLayout.compactBadgeSlot"))
         assertTrue(view.contains("row.subtitleDescription, direct, fallback"))
+        assertTrue(view.contains("RouteCardTitle.fit(state.title"))
+        assertTrue(view.contains("GridLayoutManager.LayoutParams"))
+        assertFalse(view.contains("textScaleX"))
         assertTrue(view.contains("state.isSelected || state.automaticGroup"))
         assertTrue(state.contains("val choice = link?.now.orEmpty()"))
         assertTrue(state.contains("if (choice.isBlank()) groupLabel"))
         assertTrue(state.contains("proxy.name == parent.now"))
-        assertTrue(state.contains("BadgeKind.Empty -> \"—\""))
+        assertTrue(state.contains("BadgeKind.Unknown -> \"—\""))
+        assertTrue(state.contains("BadgeKind.Pending ->"))
+        assertTrue(state.contains("BadgeKind.Unsupported ->"))
+        assertTrue(state.contains("BadgeKind.Unavailable ->"))
     }
 
     @Test fun visibleMarkersHaveMatchingHelpAndFailureLabelsInAllSupportedChineseLocales() {
@@ -88,15 +95,17 @@ class CompactRouteCardPresentationTest {
             }
         }
         val default = entries("values/route_card_compact.xml")
-        assertEquals("↗%1\$dms", default["route_card_proxy_ms"])
-        assertEquals("%1\$dms !", default["route_card_direct_and_website_failed"])
+        assertEquals("Web %1\$dms", default["route_card_proxy_ms"])
+        assertEquals("↗%1\$dms", default["route_card_proxy_ms_compact"])
+        assertEquals("%1\$dms · Web failed", default["route_card_direct_and_website_failed"])
+        assertEquals("%1\$dms !", default["route_card_direct_and_website_failed_compact"])
         for (locale in listOf("values", "values-zh", "values-zh-rHK", "values-zh-rTW")) {
             val local = entries("$locale/route_card_compact.xml")
             val help = local["route_latency_help_body"] ?: entries("$locale/route_list.xml")["route_latency_help_body"]
             assertTrue(help.orEmpty().contains("↗ms"))
             assertTrue(help.orEmpty().contains("!"))
             assertTrue(help.orEmpty().contains("—"))
-            if (locale != "values") assertEquals(if (locale == "values-zh") "测试失败" else "測試失敗", local["route_card_website_failed"])
+            if (locale != "values") assertEquals(if (locale == "values-zh") "网站失败" else "網站失敗", local["route_card_website_failed"])
         }
     }
 }

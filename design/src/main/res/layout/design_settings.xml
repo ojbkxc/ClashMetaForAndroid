@@ -34,8 +34,8 @@
                     android:id="@+id/general_heading"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="20dp"
-                    android:layout_marginBottom="8dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="6dp"
                     android:paddingStart="20dp"
                     android:paddingEnd="20dp"
                     android:text="@string/settings_category_general"
@@ -60,7 +60,7 @@
                         android:focusable="true"
                         android:foreground="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.request(Request.StartApp)}"
-                        app:icon="@drawable/ic_baseline_brightness_4"
+                        app:icon="@drawable/ic_settings_appearance_line"
                         app:text="@string/settings_simple_appearance" />
 
                     <com.github.kr328.clash.design.view.SettingsRow
@@ -70,7 +70,7 @@
                         android:focusable="true"
                         android:foreground="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.request(Request.StartNetwork)}"
-                        app:icon="@drawable/ic_baseline_dns"
+                        app:icon="@drawable/ic_settings_network_line"
                         app:text="@string/network"
                         app:subtext="@string/settings_simple_network_summary" />
 
@@ -92,7 +92,7 @@
                         android:focusable="true"
                         android:foreground="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.request(Request.OpenAbout)}"
-                        app:icon="@drawable/ic_baseline_info"
+                        app:icon="@drawable/ic_outline_info"
                         app:text="@string/about" />
                 </LinearLayout>
 
@@ -103,7 +103,7 @@
                     android:dividerPadding="0dp"
                     android:layout_marginStart="20dp"
                     android:layout_marginEnd="20dp"
-                    android:layout_marginTop="20dp"
+                    android:layout_marginTop="12dp"
                     android:orientation="vertical"
                     android:showDividers="middle">
 
@@ -115,7 +115,8 @@
                         android:focusable="true"
                         android:foreground="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.toggleAdvanced()}"
-                        app:icon="@drawable/ic_baseline_extension"
+                        app:icon="@drawable/ic_settings_adjust_line"
+                        app:subtext="@string/settings_simple_advanced_note"
                         app:text="@string/settings_simple_expand" />
                 </LinearLayout>
 
@@ -130,8 +131,8 @@
                         android:id="@+id/network_heading"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="20dp"
-                        android:layout_marginBottom="8dp"
+                        android:layout_marginTop="12dp"
+                        android:layout_marginBottom="6dp"
                         android:paddingStart="20dp"
                         android:paddingEnd="20dp"
                         android:text="@string/settings_group_network"
@@ -157,7 +158,7 @@
                             android:focusable="true"
                             android:foreground="?attr/selectableItemBackground"
                             android:onClick="@{() -> self.request(Request.StartOverride)}"
-                            app:icon="@drawable/ic_baseline_extension"
+                            app:icon="@drawable/ic_settings_adjust_line"
                             app:subtext="@string/expert_connection_summary"
                             app:text="@string/override" />
 
@@ -168,7 +169,7 @@
                             android:focusable="true"
                             android:foreground="?attr/selectableItemBackground"
                             android:onClick="@{() -> self.request(Request.StartMetaFeature)}"
-                            app:icon="@drawable/ic_baseline_dns"
+                            app:icon="@drawable/ic_settings_network_line"
                             app:subtext="@string/expert_routing_summary"
                             app:text="@string/meta_features" />
 
@@ -178,8 +179,8 @@
                         android:id="@+id/maintenance_heading"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="20dp"
-                        android:layout_marginBottom="8dp"
+                        android:layout_marginTop="12dp"
+                        android:layout_marginBottom="6dp"
                         android:paddingStart="20dp"
                         android:paddingEnd="20dp"
                         android:text="@string/settings_group_maintenance"
@@ -206,7 +207,7 @@
                             android:focusable="true"
                             android:foreground="?attr/selectableItemBackground"
                             android:onClick="@{() -> self.request(Request.StartRoot)}"
-                            app:icon="@drawable/ic_baseline_vpn_lock"
+                            app:icon="@drawable/ic_settings_shield_line"
                             app:text="@string/root_settings" />
                     </LinearLayout>
 

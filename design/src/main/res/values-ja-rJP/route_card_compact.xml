@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_card_proxy_ms">Web %1$dms</string>
+    <string name="route_card_direct_and_website_failed">%1$dms · Web失敗</string>
+    <string name="route_card_website_failed">Web失敗</string>
+    <string name="route_card_untested">未測定</string>
+    <string name="route_card_testing">測定中…</string>
+    <string name="route_card_switching">切替中</string>
+    <string name="route_card_group_choice_description">%1$s、選択中：%2$s</string>
+    <string name="route_rtt_failed_short">直測失敗</string>
+    <string name="route_rtt_unsupported_short">非対応</string>
+    <string name="route_rtt_unavailable_short">一時不可</string>
+    <string name="route_latency_help_body">通常の ms は端末からノードまでの往復遅延です。Web ms（狭いカードでは ↗ms）はプロキシ経由のサイト測定です。Web失敗または ! はサイト測定にも失敗したことを示します。未測定・非対応・一時不可・—（最新値なし）は異なる状態です。稲妻をタップしてまず直接測定し、必要な場合はプロキシ経由で補足します。共有プロバイダーの別グループが対象になることもあります。測定失敗はノードの停止を意味しません。</string>
+</resources>

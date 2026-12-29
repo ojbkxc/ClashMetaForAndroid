@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="route_card_direct_ms" formatted="true">%1$dms</string>
-    <string name="route_card_proxy_ms" formatted="true">↗%1$dms</string>
-    <string name="route_card_direct_and_website_failed" formatted="true">%1$dms !</string>
-    <string name="route_card_website_failed">Test failed</string>
+    <string name="route_card_proxy_ms" formatted="true">Web %1$dms</string>
+    <string name="route_card_proxy_ms_compact" formatted="true">↗%1$dms</string>
+    <string name="route_card_direct_and_website_failed" formatted="true">%1$dms · Web failed</string>
+    <string name="route_card_direct_and_website_failed_compact" formatted="true">%1$dms !</string>
+    <string name="route_card_website_failed">Web failed</string>
+    <string name="route_card_untested">Untested</string>
+    <string name="route_card_testing">Testing…</string>
+    <string name="route_card_switching">Selection pending</string>
     <string name="route_card_group_choice" formatted="true">→ %1$s</string>
     <string name="route_card_group_choice_description">%1$s, current choice: %2$s</string>
 </resources>

@@ -4,10 +4,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.os.Build
+import androidx.core.view.WindowInsetsCompat
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.ImageButton
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.widget.addTextChangedListener
@@ -68,7 +71,7 @@ object CustomSubscriptionDialog {
         val density = activity.resources.displayMetrics.density
         val padH = (20 * density).toInt()
         val padTop = (12 * density).toInt()
-        val gap = (10 * density).toInt()
+        val gap = (8 * density).toInt()
         fun dp(value: Int) = (value * density).toInt()
         val primary = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
         val secondary = activity.resolveThemedColor(DesignR.attr.colorTextSecondary)
@@ -76,7 +79,7 @@ object CustomSubscriptionDialog {
         val urlInput = TextInputEditText(activity).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             setHorizontallyScrolling(false)
             minLines = 1
             maxLines = 3
@@ -85,6 +88,7 @@ object CustomSubscriptionDialog {
             gravity = Gravity.CENTER_VERTICAL
             setPaddingRelative(dp(14), dp(12), dp(10), dp(12))
             isSaveEnabled = false
+            if (Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             background = null
         }
         val urlLayout = TextInputLayout(
@@ -105,6 +109,7 @@ object CustomSubscriptionDialog {
             hint = activity.getString(DesignR.string.profile_ui_import_label)
             addView(urlInput)
             endIconMode = TextInputLayout.END_ICON_CUSTOM
+            // Material 1.6.1's end icon provides a native 48dp minimum touch target.
             setEndIconDrawable(DesignR.drawable.ic_subscription_paste)
             setEndIconContentDescription(DesignR.string.custom_subscription_paste)
             setEndIconTintList(ColorStateList.valueOf(secondary))
@@ -123,12 +128,13 @@ object CustomSubscriptionDialog {
         urlInput.addTextChangedListener { urlLayout.error = null }
         val nameInput = TextInputEditText(activity).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             setSingleLine(true)
             textSize = 15f
             minHeight = dp(54)
             setPaddingRelative(dp(14), dp(12), dp(14), dp(12))
             isSaveEnabled = false
+            if (Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             background = null
         }
         val nameLayout = TextInputLayout(
@@ -140,7 +146,12 @@ object CustomSubscriptionDialog {
             val radius = 18f * density
             setBoxCornerRadii(radius, radius, radius, radius)
             boxBackgroundColor = activity.resolveThemedColor(DesignR.attr.colorSubtlePill)
-            boxStrokeColor = activity.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
+            boxStrokeColor = primary
+            setBoxStrokeColorStateList(ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                intArrayOf(primary, outline)))
+            boxStrokeWidth = dp(1)
+            boxStrokeWidthFocused = dp(1)
             hint = activity.getString(DesignR.string.custom_subscription_name_hint)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -149,6 +160,19 @@ object CustomSubscriptionDialog {
                 topMargin = gap
             }
             addView(nameInput)
+        }
+
+        val draftTitle = SubscriptionDraftTitle()
+        var fillingTitle = false
+        nameInput.addTextChangedListener {
+            if (!fillingTitle) draftTitle.onUserEdit()
+        }
+        urlInput.addTextChangedListener { value ->
+            val suggested = draftTitle.suggestedText(deriveHostFromUrl(value?.toString().orEmpty()))
+            if (suggested != null && suggested != nameInput.text?.toString()) {
+                fillingTitle = true
+                try { nameInput.setText(suggested) } finally { fillingTitle = false }
+            }
         }
 
         fun textButton() =
@@ -211,7 +235,7 @@ object CustomSubscriptionDialog {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(activity).apply {
                 setText(DesignR.string.custom_subscription_title)
-                textSize = 22f
+                textSize = 20f
                 setTextColor(primary)
                 setTypeface(Typeface.DEFAULT, Typeface.BOLD)
                 ViewCompat.setAccessibilityHeading(this, true)
@@ -239,24 +263,50 @@ object CustomSubscriptionDialog {
             addView(more, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(alternate, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
-        val container = LinearLayout(activity).apply {
+        val fields = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padH, padTop, padH, padTop)
             isFocusableInTouchMode = true
             addView(header)
             addView(urlLayout, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = gap })
             addView(extra)
+            addView(actions)
+        }
+        val scroll = NestedScrollView(activity).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            addView(fields, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padTop, padH, padTop)
+            // Header + input + advanced options may scroll in constrained space;
+            // the import action never belongs to the scrolling child.
+            addView(scroll, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(importButton, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = gap })
-            addView(actions)
         }
-
-        val scroll = NestedScrollView(activity).apply { addView(container) }
+        // The sheet is edge-to-edge on Android 11+. IME insets there do not
+        // automatically resize a decorFitsSystemWindows=false content area.
+        // The sheet already handles system bars, so only add the IME excess.
+        if (Build.VERSION.SDK_INT >= 30) {
+            ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+                val extraBottom = (keyboard.bottom - bars.bottom).coerceAtLeast(0)
+                view.setPadding(padH, padTop, padH, padTop + extraBottom)
+                insets
+            }
+        }
         val dialog = AppBottomSheetDialog(activity).apply {
-            setContentView(scroll)
+            // Subscription URLs contain credentials. This protects screenshots,
+            // screen recordings and task snapshots for the entire sheet.
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            setContentView(container)
             window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         }
@@ -322,7 +372,7 @@ object CustomSubscriptionDialog {
                     if (dialog.isShowing) {
                         setImporting(false)
                         urlLayout.error = message
-                        scroll.post { scroll.smoothScrollTo(0, 0) }
+                        scroll.post { scroll.scrollTo(0, 0) }
                     } else {
                         onError?.invoke(message)
                     }
@@ -330,17 +380,24 @@ object CustomSubscriptionDialog {
             )
         }
 
-        urlInput.setOnEditorActionListener { _, actionId, _ ->
+        val submitEditor = TextView.OnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 if (importButton.isEnabled) importButton.performClick()
                 true
             } else false
         }
-        container.requestFocus()
+        urlInput.setOnEditorActionListener(submitEditor)
+        nameInput.setOnEditorActionListener(submitEditor)
+        fields.requestFocus()
         dialog.setOnDismissListener { openDialogs.remove(activity) }
         openDialogs[activity] = Unit
         try {
             dialog.show()
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            // Ensure the mode survives BottomSheetDialog.onCreate().
+            dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            ViewCompat.requestApplyInsets(container)
         } catch (failure: Exception) {
             openDialogs.remove(activity)
             throw failure

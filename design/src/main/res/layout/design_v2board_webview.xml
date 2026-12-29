@@ -88,14 +88,14 @@
                     android:layout_height="match_parent"
                     android:fillViewport="true"
                     android:clipToPadding="false"
-                    android:paddingHorizontal="24dp"
+                    android:paddingHorizontal="20dp"
                     android:visibility="gone">
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:gravity="center_vertical"
                         android:orientation="vertical"
-                        android:paddingVertical="24dp">
+                        android:paddingVertical="20dp">
 
                         <TextView
                             android:layout_width="match_parent"
@@ -103,7 +103,7 @@
                             android:gravity="start"
                             android:text="@string/v2board_no_server_url"
                             android:textColor="?attr/colorOnSurface"
-                            android:textSize="28sp"
+                            android:textSize="22sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -121,7 +121,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:minHeight="48dp"
-                            android:layout_marginTop="24dp"
+                            android:layout_marginTop="20dp"
                             android:text="@string/ph_panel_return" />
                     </LinearLayout>
                 </ScrollView>
@@ -133,14 +133,14 @@
                     android:background="?android:windowBackground"
                     android:fillViewport="true"
                     android:clipToPadding="false"
-                    android:paddingHorizontal="24dp"
+                    android:paddingHorizontal="20dp"
                     android:visibility="gone">
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:gravity="center_vertical"
                         android:orientation="vertical"
-                        android:paddingVertical="24dp">
+                        android:paddingVertical="20dp">
 
                         <TextView
                             android:id="@+id/error_title"
@@ -149,7 +149,7 @@
                             android:gravity="start"
                             android:text="@string/v2board_load_error_title"
                             android:textColor="?attr/colorOnSurface"
-                            android:textSize="28sp"
+                            android:textSize="22sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -167,7 +167,7 @@
                             style="@style/PeripheralGptPrimary"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="24dp"
+                            android:layout_marginTop="20dp"
                             android:text="@string/retry" />
 
                         <com.google.android.material.button.MaterialButton
@@ -184,7 +184,7 @@
                             style="@style/PeripheralGptPrimary"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="24dp"
+                            android:layout_marginTop="20dp"
                             android:visibility="gone"
                             android:text="@string/pr_panel_retry_browser" />
                     </LinearLayout>

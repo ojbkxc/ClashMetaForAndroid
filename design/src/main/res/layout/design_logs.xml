@@ -11,6 +11,7 @@
     <androidx.coordinatorlayout.widget.CoordinatorLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="?android:windowBackground"
         android:paddingStart="@{self.surface.insets.start}"
         android:paddingEnd="@{self.surface.insets.end}">
 
@@ -56,21 +57,12 @@
                 </RelativeLayout>
             </com.github.kr328.clash.design.view.ActivityBarLayout>
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="20dp"
-                android:layout_marginTop="14dp"
-                android:text="@string/pg_log_local_note"
-                android:textColor="?attr/colorTextSecondary"
-                android:textSize="15sp" />
-
             <com.google.android.material.button.MaterialButton
                 style="@style/PeripheralGptPrimary"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="20dp"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="8dp"
                 android:text="@string/diag_open"
                 android:onClick="@{() -> self.requests.offer(Request.OpenDiagnostics.INSTANCE)}" />
 
@@ -78,8 +70,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="20dp"
-                android:layout_marginTop="8dp"
-                android:layout_marginBottom="12dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="2dp"
                 android:text="@string/diag_note"
                 android:textColor="?attr/colorTextSecondary"
                 android:textSize="13sp" />
@@ -87,12 +79,21 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingVertical="@dimen/item_padding_vertical"
+                android:layout_marginHorizontal="20dp"
+                android:layout_marginBottom="6dp"
+                android:text="@string/log_connection_privacy_note"
+                android:textColor="?attr/colorTextSecondary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingVertical="8dp"
                 android:paddingStart="20dp"
                 android:paddingEnd="@dimen/item_tailing_margin"
                 android:text="@string/history"
-                android:textStyle="bold"
-                android:textSize="15sp"
+                android:fontFamily="sans-serif-medium"
+                android:textSize="14sp"
                 android:textColor="?attr/colorTextSecondary" />
 
             <TextView
@@ -101,9 +102,9 @@
                 android:layout_height="wrap_content"
                 android:visibility="gone"
                 android:gravity="center"
-                android:paddingHorizontal="24dp"
+                android:paddingHorizontal="20dp"
                 android:paddingVertical="16dp"
-                android:textSize="16sp"
+                android:textSize="14sp"
                 android:textColor="?attr/colorTextSecondary"
                 android:text="@string/ph_empty_logs" />
 

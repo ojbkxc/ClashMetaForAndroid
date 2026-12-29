@@ -6,6 +6,7 @@ import android.content.Context
 import android.view.View
 import androidx.core.content.getSystemService
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.github.kr328.clash.core.model.LogMessage
 import com.github.kr328.clash.common.log.LogPrivacy
 import com.github.kr328.clash.common.log.DiagnosticJournal
@@ -60,18 +61,56 @@ class LogcatDesign(
     private var errorsOnly = false
     private var sourceFilter: DiagnosticJournal.Source? = null
 
+    private var requestedRows: List<LogMessage> = emptyList()
+    private var displaySequence = 0L
+    private var userScrollSequence = 0L
+
     private fun renderMessages() {
-        val rows = (if (paused) frozen else latest).filter {
+        val source = if (paused) frozen else latest
+        val rows = source.filter {
             (!errorsOnly || it.level == LogMessage.Level.Warning || it.level == LogMessage.Level.Error) &&
                 (search.isBlank() || it.message.contains(search, ignoreCase = true)) &&
                 (sourceFilter == null || it.message.startsWith("[${sourceFilter?.name}]"))
         }
-        binding.emptyLog.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
-        if (adapter.messages == rows) return
-        val wasAtEnd = !binding.recyclerList.canScrollVertically(1)
-        adapter.messages = rows
-        adapter.notifyDataSetChanged()
-        if (streaming && rows.isNotEmpty() && wasAtEnd) binding.recyclerList.scrollToPosition(rows.lastIndex)
+        // Expose the current view state without displaying potentially sensitive search text.
+        val badges = listOfNotNull(
+            context.getString(R.string.log_display_paused).takeIf { paused },
+            context.getString(R.string.log_search_active).takeIf { search.isNotBlank() },
+            context.getString(R.string.log_errors_only).takeIf { errorsOnly },
+            sourceFilter?.let { "${context.getString(R.string.diag_source_filter)}: ${it.name}" },
+        )
+        binding.logFilterStatus.text = badges.joinToString(" · ")
+        binding.logFilterStatus.visibility = if (badges.isEmpty()) View.GONE else View.VISIBLE
+        binding.emptyLog.setText(if (source.isEmpty()) R.string.pg_log_empty else R.string.log_no_match)
+        if (requestedRows == rows) {
+            // A state-only change may alter the empty copy without changing the visible list.
+            binding.emptyLog.visibility = if (adapter.messages.isEmpty()) View.VISIBLE else View.GONE
+            return
+        }
+        requestedRows = rows
+        val request = ++displaySequence
+        val userSequence = userScrollSequence
+        val wasAtEnd = !binding.recyclerList.canScrollVertically(1) &&
+            binding.recyclerList.scrollState == RecyclerView.SCROLL_STATE_IDLE
+        // ListAdapter computes diffs off main and cancels stale diffs. An empty submit clears
+        // immediately; no stale row can appear after a successful Clear All.
+        adapter.submitList(rows.takeIf { it.isNotEmpty() }) {
+            if (request != displaySequence) return@submitList
+            binding.emptyLog.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+            if (streaming && rows.isNotEmpty() && wasAtEnd && userSequence == userScrollSequence &&
+                binding.recyclerList.scrollState == RecyclerView.SCROLL_STATE_IDLE) {
+                binding.recyclerList.scrollToPosition(rows.lastIndex)
+            }
+        }
+    }
+
+    private fun confirmClearAll() {
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.diag_clear_all)
+            .setMessage(R.string.diag_clear_confirm)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.clear) { _, _ -> requests.trySend(Request.ClearAll) }
+            .show()
     }
 
     suspend fun patchMessages(messages: List<LogMessage>, removed: Int, appended: Int) {
@@ -95,7 +134,10 @@ class LogcatDesign(
         binding.self = this
         binding.streaming = streaming
         binding.captureStatus.visibility = if (diagnostic) View.VISIBLE else View.GONE
+        binding.diagnosticActions.visibility = if (diagnostic) View.VISIBLE else View.GONE
         if (diagnostic) setCaptureStatus(CaptureStatus.NotReady)
+        binding.exportAllLogs.setOnClickListener { requests.trySend(Request.Export) }
+        binding.clearAllLogs.setOnClickListener { confirmClearAll() }
         binding.logMore.setOnClickListener { anchor ->
             androidx.appcompat.widget.PopupMenu(context, anchor).apply {
                 if (streaming) menu.add(if (paused) R.string.log_resume else R.string.log_pause).setOnMenuItemClickListener {
@@ -156,19 +198,6 @@ class LogcatDesign(
                         requests.trySend(Request.ShareReport)
                         true
                     }
-                    menu.add(R.string.diag_export_all).setOnMenuItemClickListener {
-                        requests.trySend(Request.Export)
-                        true
-                    }
-                    menu.add(R.string.diag_clear_all).setOnMenuItemClickListener {
-                        com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
-                            .setTitle(R.string.diag_clear_all)
-                            .setMessage(R.string.diag_clear_confirm)
-                            .setNegativeButton(R.string.cancel, null)
-                            .setPositiveButton(R.string.clear) { _, _ -> requests.trySend(Request.ClearAll) }
-                            .show()
-                        true
-                    }
                     menu.add(android.R.string.cancel).setOnMenuItemClickListener {
                         requests.trySend(Request.Close)
                         true
@@ -199,6 +228,12 @@ class LogcatDesign(
 
         binding.recyclerList.layoutManager = LinearLayoutManager(context)
         binding.recyclerList.adapter = adapter
+        binding.recyclerList.itemAnimator = null
+        binding.recyclerList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState != RecyclerView.SCROLL_STATE_IDLE) userScrollSequence++
+            }
+        })
         binding.recyclerList.usePeripheralDividers()
         binding.emptyLog.visibility = View.VISIBLE
     }

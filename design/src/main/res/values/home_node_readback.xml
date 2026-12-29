@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_node_delay_ms" translatable="false">%1$d ms</string>
+    <string name="home_node_delay_description">%1$s, node endpoint latency %2$d milliseconds</string>
+</resources>

@@ -4,7 +4,7 @@
     android:layout_height="wrap_content"
     android:paddingStart="20dp"
     android:paddingEnd="20dp"
-    android:paddingTop="14dp"
-    android:paddingBottom="14dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="6dp"
     android:textColor="?attr/colorTextSecondary"
-    android:textSize="15sp" />
+    android:textSize="13sp" />

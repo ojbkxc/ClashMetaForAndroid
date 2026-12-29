@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="proxy_more_subscription_info">Информация о подписке</string>
+    <string name="log_display_paused">Отображение приостановлено</string>
+    <string name="log_search_active">Поиск включён</string>
+    <string name="log_no_match">Нет подходящих записей.</string>
+    <string name="log_connection_privacy_note">Журналы могут содержать сведения о подключении.</string>
+</resources>

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_node_delay_description">%1$s，节点入口延迟 %2$d 毫秒</string>
+</resources>

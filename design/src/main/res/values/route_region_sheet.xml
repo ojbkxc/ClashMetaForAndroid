@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_region_show_all">All regions</string>
+    <string name="route_region_clear_filters">Clear all filters</string>
+    <plurals name="route_region_node_count">
+        <item quantity="one">%d node</item>
+        <item quantity="other">%d nodes</item>
+    </plurals>
+</resources>

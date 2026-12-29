@@ -24,7 +24,7 @@
         android:layout_height="wrap_content"
         android:minHeight="@dimen/item_min_height"
         android:paddingStart="20dp"
-        android:paddingEnd="12dp">
+        android:paddingEnd="16dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -73,7 +73,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:clickable="@{!state.updating}"
             android:focusable="@{!state.updating}"
-            android:nextFocusLeft="@id/root_view"
+            android:contentDescription="@{state.updating ? @string/loading : @string/update}"
             android:onClick="@{update}">
 
             <ImageView
@@ -82,7 +82,7 @@
                 android:layout_height="24dp"
                 android:layout_gravity="center"
                 android:layout_margin="12dp"
-                android:contentDescription="@string/update"
+                android:importantForAccessibility="no"
                 android:src="@drawable/ic_baseline_sync"
                 android:visibility="@{state.updating ? View.GONE : View.VISIBLE}" />
 
@@ -91,6 +91,7 @@
                 android:layout_height="24dp"
                 android:layout_gravity="center"
                 android:layout_margin="12dp"
+                android:importantForAccessibility="no"
                 android:visibility="@{state.updating ? View.VISIBLE : View.GONE}" />
         </FrameLayout>
     </RelativeLayout>

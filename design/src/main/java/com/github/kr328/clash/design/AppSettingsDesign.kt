@@ -51,7 +51,7 @@ class AppSettingsDesign(
                     R.string.always_light,
                     R.string.always_dark
                 ),
-                icon = R.drawable.ic_baseline_brightness_4,
+                icon = R.drawable.ic_settings_appearance_line,
                 title = R.string.dark_mode
             ) {
                 listener = OnChangedListener {

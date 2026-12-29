@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="profile_ui_duplicate_as_local">ローカル設定として複製</string>
+    <string name="profile_ui_waiting_update">更新待ち…</string>
+    <string name="profile_ui_expires_soon">まもなく期限切れ · %1$s</string>
+    <string name="profile_ui_expiry_passed">期限切れ · %1$s</string>
 </resources>

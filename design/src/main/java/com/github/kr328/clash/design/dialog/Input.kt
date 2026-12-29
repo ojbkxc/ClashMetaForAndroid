@@ -1,6 +1,11 @@
 package com.github.kr328.clash.design.dialog
 
 import android.content.Context
+import android.os.Build
+import android.text.InputType
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import androidx.appcompat.app.AlertDialog
 import androidx.core.widget.doOnTextChanged
 import com.github.kr328.clash.design.R
@@ -15,9 +20,10 @@ suspend fun Context.requestModelTextInput(
     title: CharSequence,
     hint: CharSequence? = null,
     error: CharSequence? = null,
+    secure: Boolean = false,
     validator: Validator = ValidatorAcceptAll,
 ): String {
-    return this.requestModelTextInput(initial, title, null, hint, error, validator)!!
+    return this.requestModelTextInput(initial, title, null, hint, error, secure, validator)!!
 }
 
 suspend fun Context.requestModelTextInput(
@@ -26,6 +32,7 @@ suspend fun Context.requestModelTextInput(
     reset: CharSequence?,
     hint: CharSequence? = null,
     error: CharSequence? = null,
+    secure: Boolean = false,
     validator: Validator = ValidatorAcceptAll,
 ): String? {
     return suspendCancellableCoroutine {
@@ -57,12 +64,25 @@ suspend fun Context.requestModelTextInput(
         }
 
         val dialog = builder.create()
+        // Only the opt-in credential editor uses a secure window. Other
+        // settings input dialogs retain their existing behavior.
+        if (secure) {
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            binding.textField.apply {
+                isSaveEnabled = false
+                if (Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or
+                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                imeOptions = imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            }
+        }
 
         it.invokeOnCancellation {
             dialog.dismiss()
         }
 
         dialog.setOnShowListener {
+            if (secure) dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             if (hint != null)
                 binding.textLayout.hint = hint
 

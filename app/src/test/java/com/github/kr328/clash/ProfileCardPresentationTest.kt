@@ -2,6 +2,9 @@ package com.github.kr328.clash
 
 import com.github.kr328.clash.design.model.HomeAllowanceFormat
 import com.github.kr328.clash.design.model.ProfileAllowancePresentation
+import com.github.kr328.clash.design.model.ProfileExpiryPresentation
+import com.github.kr328.clash.design.model.ProfilePageState
+import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Test
 import org.w3c.dom.Element
@@ -55,6 +58,53 @@ class ProfileCardPresentationTest {
         assertEquals(ProfileAllowancePresentation.Tone.Critical, tone(850))
     }
 
+    @Test fun expiryUsesRealDateAndKeepsSoonDistinctFromExpired() {
+        val now = 1_800_000_000_000L
+        val warning = ProfileExpiryPresentation.WARNING_MS
+        assertEquals(ProfileExpiryPresentation.Unknown, ProfileExpiryPresentation.from(0, now))
+        assertEquals(ProfileExpiryPresentation.Normal, ProfileExpiryPresentation.from(now + warning + 1L, now))
+        assertEquals(ProfileExpiryPresentation.Soon, ProfileExpiryPresentation.from(now + warning, now))
+        assertEquals(ProfileExpiryPresentation.Soon, ProfileExpiryPresentation.from(now + 1L, now))
+        assertEquals(ProfileExpiryPresentation.Expired, ProfileExpiryPresentation.from(now, now))
+        assertEquals(ProfileExpiryPresentation.Expired, ProfileExpiryPresentation.from(now - 1L, now))
+        assertEquals(ProfileExpiryPresentation.Normal, ProfileExpiryPresentation.from(Long.MAX_VALUE, now))
+    }
+
+    @Test fun updateFeedbackIsPendingUntilReceiptAndIgnoresUnrelatedResult() {
+        val state = ProfilePageState()
+        val a = UUID.randomUUID()
+        val b = UUID.randomUUID()
+        state.dispatchingAll = true
+        assertTrue(state.allUpdating)
+        assertTrue(state.request(a, 1_000L))
+        assertFalse(state.request(a, 2_000L))
+        assertTrue(state.request(b, 2_000L))
+        state.dispatchingAll = false
+        assertTrue(state.allUpdating)
+        assertFalse(state.settle(UUID.randomUUID()))
+        assertTrue(state.settle(a))
+        assertFalse(state.isRequested(a))
+        assertTrue(state.isRequested(b))
+        assertTrue(state.settle(b))
+        assertFalse(state.allUpdating)
+    }
+
+    @Test fun lostObserverAndMissingRowsReleaseVisualFeedbackWithoutOutcome() {
+        val state = ProfilePageState()
+        val a = UUID.randomUUID()
+        val b = UUID.randomUUID()
+        state.request(a, 1_000L)
+        state.request(b, 1_100L)
+        assertEquals(setOf(a), state.expire(181_000L))
+        assertTrue(state.isRequested(b))
+        assertEquals(setOf(b), state.retainExisting(setOf(a)))
+        assertFalse(state.allUpdating)
+        state.dispatchingAll = true
+        state.request(a, 190_000L)
+        assertEquals(setOf(a), state.clear())
+        assertFalse(state.allUpdating)
+    }
+
     private fun elements(layout: String): List<Element> {
         val xml = repo.resolve("design/src/main/res/layout/$layout")
         val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(xml)
@@ -70,6 +120,9 @@ class ProfileCardPresentationTest {
         assertEquals("?attr/colorStatusSuccess", bar.getAttributeNS(app, "indicatorColor"))
         assertEquals("?attr/colorControlDisabled", bar.getAttributeNS(app, "trackColor"))
         assertEquals("6dp", bar.getAttributeNS(app, "trackThickness"))
+        val card = byId("root_view")
+        assertEquals("16dp", card.getAttributeNS(android, "layout_marginHorizontal"))
+        assertEquals("4dp", card.getAttributeNS(android, "layout_marginVertical"))
         val allowance = byId("profile_allowance")
         val menu = byId("menu_view")
         assertEquals("match_parent", allowance.getAttributeNS(android, "layout_width"))
@@ -83,7 +136,7 @@ class ProfileCardPresentationTest {
         assertSame(info.parentNode, percent.parentNode)
         assertEquals("end", percent.getAttributeNS(android, "gravity"))
         val dates = byId("elapsed_view")
-        assertTrue(dates.getAttributeNS(android, "text").contains("profileCardDates(profile.expire, profile.updatedAt, currentTime.value, context)"))
+        assertTrue(dates.getAttributeNS(android, "text").contains("profileCardDates(profile.expire, profile.updatedAt, currentTime.value, context, updateRequested)"))
         assertFalse(dates.hasAttributeNS(android, "maxLines"))
         val adapter = repo.resolve("design/src/main/java/com/github/kr328/clash/design/adapter/ProfileAdapter.kt").readText()
         assertTrue(adapter.contains("bindAllowance(binding, current)"))

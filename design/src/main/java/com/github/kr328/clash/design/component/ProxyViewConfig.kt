@@ -28,7 +28,7 @@ class ProxyViewConfig(val context: Context, var proxyLine: Int) {
     val layoutPadding = context.getPixels(R.dimen.proxy_layout_padding).toFloat()
     private val scaled = context.resources.displayMetrics.scaledDensity
     private val paddingByColumn = floatArrayOf(16f * density,
-        context.getPixels(R.dimen.proxy_content_padding).toFloat(),
+        12f * density,
         context.getPixels(R.dimen.proxy_content_padding_grid3).toFloat())
     private val marginByColumn = floatArrayOf(6f * density,
         context.getPixels(R.dimen.proxy_text_margin).toFloat(),
@@ -49,6 +49,15 @@ class ProxyViewConfig(val context: Context, var proxyLine: Int) {
     val textSize get() = titleByColumn[columnIndex]
     val subtitleTextSize get() = subtitleByColumn[columnIndex]
     val delayTextSize get() = if (columnIndex == 2) 10.5f * scaled else 11f * scaled
+
+    // Read the system preference as a real animation starts; never keep a
+    // decorative animator running when the device disables animations.
+    fun animationsEnabled(): Boolean = try {
+        if (android.os.Build.VERSION.SDK_INT >= 26)
+            android.animation.ValueAnimator.areAnimatorsEnabled()
+        else android.provider.Settings.Global.getFloat(context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+    } catch (_: Exception) { true }
 
     val cardRadius = 18f * density
     val badgePaddingH = 2f * density

@@ -5,8 +5,13 @@ import android.app.Dialog
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.Animation
-import android.view.animation.AnimationUtils
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.animation.LinearInterpolator
+import java.util.UUID
 import com.github.kr328.clash.design.adapter.ProfileAdapter
 import com.github.kr328.clash.design.databinding.DesignProfilesBinding
 import com.github.kr328.clash.design.databinding.DialogProfilesMenuBinding
@@ -32,12 +37,8 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
         .inflate(context.layoutInflater, context.root, false)
     private val adapter = ProfileAdapter(context, this::requestActive, this::showMenu)
 
-    private var allUpdating: Boolean
-        get() = adapter.states.allUpdating;
-        set(value) {
-            adapter.states.allUpdating = value
-        }
-    private val rotateAnimation : Animation = AnimationUtils.loadAnimation(context, R.anim.rotate_infinite)
+    private val allUpdating: Boolean get() = adapter.states.allUpdating
+    private var rotateAnimation: ObjectAnimator? = null
 
     override val root: View
         get() = binding.root
@@ -52,6 +53,10 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
         }
 
         withContext(Dispatchers.Main) {
+            adapter.refreshFeedback(adapter.states.retainExisting(
+                profiles.filter { it.imported && it.type != Profile.Type.File }.map { it.uuid }.toSet()
+            ))
+            changeUpdateAllButtonStatus()
             binding.emptyProfiles.visibility = if (profiles.isEmpty()) View.VISIBLE else View.GONE
             binding.addView.visibility = if (profiles.isEmpty()) View.GONE else View.VISIBLE
             binding.updateView.visibility = if (updatable) View.VISIBLE else View.GONE
@@ -68,16 +73,46 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
 
     fun updateElapsed() {
         adapter.updateElapsed()
+        adapter.refreshFeedback(adapter.states.expire(SystemClock.elapsedRealtime()))
+        changeUpdateAllButtonStatus()
+    }
+
+    /** A request was made; this does not assert that the asynchronous worker has started. */
+    fun markUpdateRequested(uuid: UUID): Boolean {
+        if (!adapter.states.request(uuid, SystemClock.elapsedRealtime())) return false
+        adapter.refreshFeedback(setOf(uuid))
+        changeUpdateAllButtonStatus()
+        return true
+    }
+
+    fun finishUpdateFeedback(uuid: UUID) {
+        if (adapter.states.settle(uuid)) adapter.refreshFeedback(setOf(uuid))
+        changeUpdateAllButtonStatus()
+    }
+
+    fun clearUpdateFeedback() {
+        adapter.refreshFeedback(adapter.states.clear())
+        changeUpdateAllButtonStatus()
     }
 
     init {
         binding.self = this
 
         binding.activityBarLayout.applyFrom(context)
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = changeUpdateAllButtonStatus()
+            override fun onViewDetachedFromWindow(v: View) {
+                rotateAnimation?.cancel()
+                rotateAnimation = null
+                binding.updateView.rotation = 0f
+            }
+        })
 
         binding.mainList.recyclerList.also {
             it.bindAppBarElevation(binding.activityBarLayout)
             it.applyLinearAdapter(context, adapter)
+            // Updating an allowance or status should not flash the entire card.
+            (it.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         }
     }
 
@@ -90,6 +125,7 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
         binding.master = this
         binding.self = dialog
         binding.profile = profile
+        binding.updateRequested = adapter.states.isRequested(profile.uuid)
 
         dialog.setContentView(binding.root)
         dialog.show()
@@ -97,13 +133,13 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
 
     fun requestUpdateAll() {
         if (allUpdating) return
-        allUpdating = true
+        adapter.states.dispatchingAll = true
         changeUpdateAllButtonStatus()
         if (!requests.trySend(Request.UpdateAll).isSuccess) finishUpdateAll()
     }
 
     fun finishUpdateAll() {
-        allUpdating = false;
+        adapter.states.dispatchingAll = false
         changeUpdateAllButtonStatus()
     }
 
@@ -116,8 +152,7 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
     }
 
     fun requestUpdate(dialog: Dialog, profile: Profile) {
-        requests.trySend(Request.Update(profile))
-
+        if (!adapter.states.isRequested(profile.uuid)) requests.trySend(Request.Update(profile))
         dialog.dismiss()
     }
 
@@ -144,12 +179,28 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
     }
 
     private fun changeUpdateAllButtonStatus() {
-        if (allUpdating) {
-            binding.updateView.isEnabled = false
-            binding.updateView.startAnimation(rotateAnimation)
+        binding.updateView.isEnabled = !allUpdating
+        binding.updateView.contentDescription = context.getString(
+            if (allUpdating) R.string.profile_ui_waiting_update else R.string.update_all
+        )
+        val animationsEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ValueAnimator.areAnimatorsEnabled()
         } else {
-            binding.updateView.clearAnimation()
-            binding.updateView.isEnabled = true
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        }
+        if (allUpdating && animationsEnabled && root.isAttachedToWindow && root.isShown) {
+            if (rotateAnimation == null) {
+                rotateAnimation = ObjectAnimator.ofFloat(binding.updateView, View.ROTATION, 0f, 360f).apply {
+                    duration = 1000L
+                    interpolator = LinearInterpolator()
+                    repeatCount = ValueAnimator.INFINITE
+                    start()
+                }
+            }
+        } else {
+            rotateAnimation?.cancel()
+            rotateAnimation = null
+            binding.updateView.rotation = 0f
         }
     }
 }

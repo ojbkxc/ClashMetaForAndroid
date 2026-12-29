@@ -22,7 +22,7 @@ import android.widget.ImageView
 import android.widget.ListView
 import android.widget.EditText
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.core.view.ViewCompat
 import androidx.core.widget.NestedScrollView
 import com.github.kr328.clash.design.R
@@ -36,6 +36,7 @@ import com.github.kr328.clash.design.model.LocalPurposeRoutes
 import com.github.kr328.clash.design.model.LocalPurposeStatus
 import com.github.kr328.clash.design.model.LocalPurposeSection
 import com.github.kr328.clash.design.util.resolveThemedColor
+import com.github.kr328.clash.design.util.limitReadableWidth
 import kotlin.math.roundToInt
 
 /** Configure only actual targets offered by the active profile API. Opening never mutates anything. */
@@ -109,7 +110,7 @@ internal class LocalPurposeRouteSheet(
         setFadingEdgeLength(dp(12))
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPaddingRelative(dp(6), 0, dp(6), 0)
+            setPaddingRelative(0, 0, 0, 0)
             for (kind in kinds) {
                 val chip = TextView(context).apply {
                     text = context.getString(filterLabel(kind))
@@ -246,7 +247,7 @@ internal class LocalPurposeRouteSheet(
     private val list = object : ListView(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             // Title/search/filter stay visible while ListView recycles long catalogs.
-            val cap = (resources.displayMetrics.heightPixels * .52f).roundToInt()
+            val cap = dp((resources.configuration.screenHeightDp * .52f).roundToInt().coerceAtLeast(120))
             val available = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) cap
                 else View.MeasureSpec.getSize(heightMeasureSpec).coerceAtMost(cap)
             super.onMeasure(widthMeasureSpec,
@@ -268,15 +269,18 @@ internal class LocalPurposeRouteSheet(
         body.addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(label(context.getString(if (restoreOnly) R.string.local_purpose_recovery_title
-                else R.string.local_purpose_title), 22f, primary, heading = true),
+                else R.string.local_purpose_title), 20f, primary, heading = true),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(refreshButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         })
         body.addView(label(context.getString(if (restoreOnly) R.string.local_purpose_recovery_explanation
-            else R.string.local_purpose_explanation), 12f, secondary))
-        body.addView(statusView)
+            else R.string.local_purpose_explanation), 13f, secondary))
+        statusView.setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
+        statusView.setBackgroundResource(R.drawable.bg_proxy_soft_row)
+        body.addView(statusView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(6) })
         body.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
+            ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(4), 0, dp(4)) })
         body.addView(filters)
         body.addView(emptyView)
         body.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -301,6 +305,7 @@ internal class LocalPurposeRouteSheet(
 
     fun show() {
         render()
+        body.limitReadableWidth()
         dialog.setContentView(NestedScrollView(context).apply { addView(body) })
         dialog.show()
         body.requestFocus()
@@ -483,7 +488,13 @@ internal class LocalPurposeRouteSheet(
             else -> R.string.local_purpose_status_unavailable
         }
         statusView.text = context.getString(status)
-        statusView.setTextColor(if (failed) secondary else primary)
+        // Status text remains authoritative; color is supplementary, never a substitute.
+        statusView.setTextColor(when {
+            failed || snapshot?.status == LocalPurposeStatus.Failed -> context.resolveThemedColor(R.attr.colorStatusError)
+            snapshot?.status in setOf(LocalPurposeStatus.Conflict, LocalPurposeStatus.Invalid,
+                LocalPurposeStatus.Pending) && !busy -> context.resolveThemedColor(R.attr.colorStatusWarning)
+            else -> secondary
+        })
         refreshButton.isEnabled = !busy
         refreshButton.alpha = if (busy) .55f else 1f
         val hasRows = snapshot != null && (!restoreOnly || snapshot.routes.values.any { it.isNotEmpty() })
@@ -502,7 +513,7 @@ internal class LocalPurposeRouteSheet(
             chip.isSelected = selected
             chip.isEnabled = !busy
             chip.background = chipBackground(selected, kind.isScope)
-            chip.setPaddingRelative(dp(14), dp(11), dp(14), dp(11))
+            chip.setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
             chip.setTextColor(if (selected) selectedFg else primary)
             chip.paint.isFakeBoldText = selected || kind.isScope
             ViewCompat.setStateDescription(chip, context.getString(
@@ -562,7 +573,7 @@ internal class LocalPurposeRouteSheet(
             if (!isShowing || busy || current !== snapshot || (restoreOnly && group.isNotEmpty()) ||
                 !snapshot.canChange(purpose, group)) return
             val target = group.ifEmpty { context.getString(R.string.local_purpose_follow) }
-            AlertDialog.Builder(context)
+            MaterialAlertDialogBuilder(context)
                 .setTitle(R.string.local_purpose_confirm_title)
                 .setMessage(context.getString(R.string.local_purpose_confirm, purposeLabel(purpose), target))
                 .setNegativeButton(android.R.string.cancel, null)

@@ -1,5 +1,6 @@
 package com.github.kr328.clash.design
 
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
@@ -8,11 +9,12 @@ import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.provider.Settings
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.core.view.ViewCompat
 import com.google.android.material.button.MaterialButton
 import com.github.kr328.clash.design.model.HomeModeControl
 import com.github.kr328.clash.design.model.HomeProxyCardTitle
-import android.text.TextUtils
+import androidx.core.content.ContextCompat
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.core.util.trafficDownload
 import com.github.kr328.clash.core.util.trafficUpload
@@ -112,6 +114,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private var loggedIn = false
     private var hasActiveProfile = false
     private var syncing = false
+    private var showSyncShortcut = false
+    private var syncRotation: ObjectAnimator? = null
+    private var syncFocusObserver: ViewTreeObserver? = null
+    private val syncWindowFocusListener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+        if (focused) updateSyncRotation() else stopSyncRotation()
+    }
+    private var modeCueState: Pair<Boolean, Boolean>? = null
+    private val modeCue by lazy { ContextCompat.getDrawable(context, R.drawable.ic_home_mode_swap)?.mutate() }
     private var targetRunning: Boolean? = null
     private var lastTraffic: Long? = null
     private var homeNode: String? = null
@@ -131,6 +141,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     private fun android.widget.TextView.setTextIfChanged(value: CharSequence?) {
         if (!android.text.TextUtils.equals(text, value ?: "")) text = value ?: ""
+    }
+
+    private fun View.setVisibilityIfChanged(value: Int) {
+        if (visibility != value) visibility = value
     }
 
     private fun View.setDescriptionIfChanged(value: CharSequence?) {
@@ -239,7 +253,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         )
         // Login can change while the service stays connected.
         // Refresh the quick-sync affordance independently of the hero cache.
-        binding.showQuickSync = state.showSyncShortcut(loggedIn)
+        showSyncShortcut = state.showSyncShortcut(loggedIn)
+        binding.showQuickSync = showSyncShortcut
+        updateSyncRotation()
         // The sign-in hero already opens the same screen. Keep the header for local profiles.
         binding.accountLabel.visibility = if (state == HomeConnectionState.SignIn) View.INVISIBLE else View.VISIBLE
         binding.homePurposeRecovery.visibility = if (recoveryAllowed()) View.VISIBLE else View.GONE
@@ -263,7 +279,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             binding.statusTitle.isPressed = false
             resetModeTitleAnimation()
         }
-        ViewCompat.setStateDescription(binding.statusTitle, next?.let {
+        val showModeCue = state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun &&
+                (effectiveMode == TunnelState.Mode.Rule || effectiveMode == TunnelState.Mode.Global)
+        updateModeCue(showModeCue, next != null)
+        ViewCompat.setStateDescription(binding.statusTitle, if (showModeCue && modePending) {
+            context.getString(R.string.home_mode_waiting)
+        } else next?.let {
             context.getString(R.string.home_switch_mode_hint, context.getString(
                 if (it == TunnelState.Mode.Global) R.string.route_mode_global_label else R.string.route_mode_rule_label))
         })
@@ -274,7 +295,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             (lastHeroMode == TunnelState.Mode.Rule && heroMode == TunnelState.Mode.Global) ||
             (lastHeroMode == TunnelState.Mode.Global && heroMode == TunnelState.Mode.Rule)
         )
+        val connectionTransition = lastHero?.let { it.first != state || it.third != connectionIssue } == true
         resetModeTitleAnimation()
+        resetPowerAnimation()
         lastHero = presentation
         lastHeroMode = heroMode
 
@@ -291,7 +314,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             HomeConnectionState.SignIn -> R.string.home_first_subscription
             HomeConnectionState.GetRoutes -> R.string.home_routes_title
             HomeConnectionState.Syncing -> R.string.home_syncing_routes
-            HomeConnectionState.Ready -> R.string.home_local_ready
+            HomeConnectionState.Ready -> R.string.home_tap_connect
             HomeConnectionState.Connecting -> R.string.home_connecting
             HomeConnectionState.Connected -> when (proxyScope) {
                 HomeProxyScope.Local -> R.string.home_scope_local_running
@@ -323,9 +346,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             HomeConnectionState.PrimaryAction.Connect, HomeConnectionState.PrimaryAction.Disconnect, null -> null
         }
         val icon = when (state) {
-            HomeConnectionState.SignIn -> R.drawable.ic_baseline_person
+            HomeConnectionState.SignIn -> R.drawable.ic_home_account_line
             HomeConnectionState.GetRoutes, HomeConnectionState.Syncing,
-            HomeConnectionState.Loading -> R.drawable.ic_baseline_sync
+            HomeConnectionState.Loading -> R.drawable.ic_home_sync_outline
             HomeConnectionState.Ready, HomeConnectionState.Connecting,
             HomeConnectionState.Connected, HomeConnectionState.Disconnecting -> R.drawable.ic_home_power
         }
@@ -368,7 +391,17 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             }
             statusSubtitle.text = subtitle
             statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
-            statusSubtitle.setTextColor(colorTextSecondary)
+            statusSubtitle.setTextColor(if (
+                state == HomeConnectionState.Ready && connectionIssue
+            ) colorError else colorTextSecondary)
+            // A short settling transition only when the observed state changes.
+            // Pending states remain explicitly labelled and power remains disabled.
+            if (connectionTransition && statusIcon.isShown &&
+                ViewCompat.isAttachedToWindow(statusIcon) && motionEnabled()) {
+                statusIcon.scaleX = 0.94f
+                statusIcon.scaleY = 0.94f
+                statusIcon.animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
+            }
             networkSettingsShortcut.visibility = if (HomeHeroChrome.showNetworkSettings(state, proxyScope, connectionIssue))
                 View.VISIBLE else View.GONE
             statusActionPill.visibility = if (cta == null) View.GONE else View.VISIBLE
@@ -396,6 +429,46 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 binding.trafficUpload.setDescriptionIfChanged(context.getString(R.string.home_total_sent, uploaded))
                 binding.trafficDownload.setDescriptionIfChanged(context.getString(R.string.home_total_received, downloaded))
             }
+        }
+    }
+
+    private fun updateModeCue(show: Boolean, enabled: Boolean) {
+        val state = show to enabled
+        if (modeCueState == state) return
+        modeCueState = state
+        val icon = modeCue.takeIf { show }
+        icon?.alpha = if (enabled) 180 else 95
+        binding.statusTitle.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, icon, null)
+    }
+
+    private fun resetPowerAnimation() {
+        binding.statusIcon.animate().cancel()
+        binding.statusIcon.scaleX = 1f
+        binding.statusIcon.scaleY = 1f
+    }
+
+    private fun stopSyncRotation() {
+        syncRotation?.cancel()
+        syncRotation = null
+        binding.btnQuickSync.rotation = 0f
+    }
+
+    private fun updateSyncRotation() {
+        val button = binding.btnQuickSync
+        if (!syncing || !showSyncShortcut || !ViewCompat.isAttachedToWindow(button) ||
+            !button.hasWindowFocus() || button.windowVisibility != View.VISIBLE || !motionEnabled()) {
+            if (syncRotation != null) stopSyncRotation()
+            return
+        }
+        if (syncRotation != null) return
+        // Only actual in-flight synchronization rotates the icon. Detaching or
+        // reaching either terminal outcome stops it immediately. The existing
+        // success/error message is owned by the activity.
+        syncRotation = ObjectAnimator.ofFloat(button, View.ROTATION, 0f, 360f).apply {
+            interpolator = android.view.animation.LinearInterpolator()
+            duration = 900L
+            repeatCount = ValueAnimator.INFINITE
+            start()
         }
     }
 
@@ -502,21 +575,32 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     private fun renderHomeNode() {
         val name = homeNode
-        val view = binding.homeNodeTitle
+        val title = binding.homeNodeTitle
+        val plan = binding.homeNodePlan
+        val delay = binding.homeNodeDelay
+        val directLatency = homeNodeDelay.takeIf { name != null }
+        delay.setTextIfChanged(directLatency?.let { context.getString(R.string.home_node_delay_ms, it) })
+        delay.setVisibilityIfChanged(if (directLatency == null) View.GONE else View.VISIBLE)
         if (name == null) {
-            view.setTextIfChanged(context.getString(R.string.home_choose_node))
-            view.setDescriptionIfChanged(null)
+            val label = context.getString(R.string.home_choose_node)
+            title.setTextIfChanged(label)
+            plan.setTextIfChanged(null)
+            plan.setVisibilityIfChanged(View.GONE)
+            binding.cardProxy.setDescriptionIfChanged(label)
             return
         }
-        val node = homeNodeDelay?.let { "$name · $it ms" } ?: name
-        val width = (view.width - view.compoundPaddingLeft - view.compoundPaddingRight).toFloat()
-        val title = HomeProxyCardTitle.fit(homeRoutePrefix, node, width,
-            measure = { view.paint.measureText(it) },
-            truncate = { value, available ->
-                TextUtils.ellipsize(value, view.paint, available, TextUtils.TruncateAt.END).toString()
-            })
-        view.setTextIfChanged(title)
-        view.setDescriptionIfChanged(HomeProxyCardTitle.full(homeRoutePrefix, node))
+        val width = (title.width - title.compoundPaddingLeft - title.compoundPaddingRight).toFloat()
+        val presentation = HomeProxyCardTitle.present(homeRoutePrefix, name, width, measure = { title.paint.measureText(it) })
+        // The visual title prefers the unabridged node. Middle ellipsis on its
+        // own line preserves the final route identifier on narrow windows.
+        title.setTextIfChanged(presentation.primary)
+        plan.setTextIfChanged(presentation.secondary)
+        plan.setVisibilityIfChanged(if (presentation.secondary == null) View.GONE else View.VISIBLE)
+        val fullTitle = HomeProxyCardTitle.full(homeRoutePrefix, name)
+        val description = if (directLatency != null) {
+            context.getString(R.string.home_node_delay_description, fullTitle, directLatency)
+        } else fullTitle
+        binding.cardProxy.setDescriptionIfChanged(description)
     }
 
     suspend fun setProfileCard(
@@ -542,7 +626,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             if (previous == card) return@withContext
             lastProfileCard = card
             binding.profileTitle.setTextIfChanged(card.title)
+            binding.profileTitle.setDescriptionIfChanged(card.title)
             binding.profileSubtitle.setTextIfChanged(card.detail)
+            binding.profileSubtitle.setDescriptionIfChanged(card.detail)
             binding.profileSubtitle.visibility = if (card.detail == null) View.GONE else View.VISIBLE
             binding.profileExpiry.setTextIfChanged(card.expiry)
             if (previous?.expiryColor != card.expiryColor)
@@ -629,6 +715,26 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         binding.statusTitle.setOnClickListener { onStatusModeClicked() }
         binding.homeHeader.limitReadableWidth()
         binding.homeReadableBody.limitReadableWidth()
+        binding.btnQuickSync.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                syncFocusObserver = v.viewTreeObserver.also {
+                    it.addOnWindowFocusChangeListener(syncWindowFocusListener)
+                }
+                updateSyncRotation()
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                syncFocusObserver?.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(syncWindowFocusListener)
+                syncFocusObserver = null
+                stopSyncRotation()
+            }
+        })
+        binding.statusIcon.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                resetPowerAnimation()
+                resetModeTitleAnimation()
+            }
+        })
         binding.homeNodeTitle.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
             if (right - left != oldRight - oldLeft) renderHomeNode()
         }

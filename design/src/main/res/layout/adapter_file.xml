@@ -38,6 +38,7 @@
             android:layout_marginHorizontal="16dp"
             android:background="@{file.directory ? @drawable/ic_outline_folder : @drawable/ic_outline_article}"
             android:backgroundTint="?attr/colorControlNormal"
+            android:importantForAccessibility="no"
             android:gravity="center" />
 
         <LinearLayout

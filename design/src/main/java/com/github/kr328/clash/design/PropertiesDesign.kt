@@ -114,9 +114,10 @@ class PropertiesDesign(context: Context) : Design<PropertiesDesign.Request>(cont
         launch {
             val url = context.requestModelTextInput(
                 initial = profile.source,
-                title = context.getText(R.string.url),
-                hint = context.getText(R.string.profile_url),
+                title = context.getText(R.string.profile_ui_import_label),
+                hint = context.getText(R.string.profile_ui_import_hint),
                 error = context.getText(R.string.profile_ui_invalid_link),
+                secure = true,
                 validator = ::isHttpsSubscriptionLink
             )
 

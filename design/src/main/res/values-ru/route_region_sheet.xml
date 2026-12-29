@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="route_region_show_all">Все регионы</string>
+    <string name="route_region_clear_filters">Сбросить фильтры</string>
+    <plurals name="route_region_node_count">
+        <item quantity="one">%d узел</item>
+        <item quantity="few">%d узла</item>
+        <item quantity="many">%d узлов</item>
+        <item quantity="other">%d узла</item>
+    </plurals>
+</resources>

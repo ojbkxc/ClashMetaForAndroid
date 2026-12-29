@@ -11,8 +11,10 @@ import com.github.kr328.clash.design.preference.PreferenceScreen
 import com.github.kr328.clash.design.preference.preferenceScreen
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.limitReadableWidth
+import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.view.SettingsRow
 import kotlinx.coroutines.CoroutineScope
+import kotlin.math.roundToInt
 
 /** A presentation-only container. Existing row bindings still own every value and listener. */
 internal class SettingsGroups(private val page: PreferenceScreen) : PreferenceScreen by page {
@@ -43,6 +45,19 @@ internal class SettingsGroups(private val page: PreferenceScreen) : PreferenceSc
         toggle.setOnClickListener { render(content.visibility != View.VISIBLE) }
     }
 
+    /** Plain, non-interactive information shares the same text and page gutter as settings. */
+    fun value(text: CharSequence) {
+        root.addView(TextView(context).apply {
+            this.text = text
+            textSize = 18f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setTextColor(context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface))
+            val gutter = (20 * resources.displayMetrics.density).roundToInt()
+            val spacing = (8 * resources.displayMetrics.density).roundToInt()
+            setPaddingRelative(gutter, spacing, gutter, spacing)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
     fun section(@StringRes label: Int) {
         val group = context.layoutInflater.inflate(R.layout.component_nested_settings_group, page.root, false)
         group.findViewById<TextView>(R.id.nested_section_title).apply {
@@ -56,12 +71,14 @@ internal class SettingsGroups(private val page: PreferenceScreen) : PreferenceSc
 
 internal fun CoroutineScope.groupedSettingsPage(
     context: Context,
-    @StringRes guidance: Int,
+    @StringRes guidance: Int? = null,
     configure: SettingsGroups.() -> Unit,
 ): PreferenceScreen = preferenceScreen(context) {
-    val intro = context.layoutInflater.inflate(R.layout.component_nested_settings_intro, root, false) as TextView
-    intro.setText(guidance)
-    root.addView(intro)
+    if (guidance != null) {
+        val intro = context.layoutInflater.inflate(R.layout.component_nested_settings_intro, root, false) as TextView
+        intro.setText(guidance)
+        root.addView(intro)
+    }
     SettingsGroups(this).configure()
     root.limitReadableWidth()
 }

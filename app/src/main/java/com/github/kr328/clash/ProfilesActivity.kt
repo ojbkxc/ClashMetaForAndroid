@@ -37,6 +37,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                         Event.ActivityStart, Event.ProfileChanged, Event.ProfileUpdateCompleted, Event.ProfileUpdateFailed -> {
                             design.fetch()
                         }
+                        Event.ActivityStop -> design.clearUpdateFeedback()
                         else -> Unit
                     }
                 }
@@ -66,7 +67,21 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                                 withProfile {
                                     val targets = queryAll().filter { it.imported && it.type != Profile.Type.File }
                                     check(targets.isNotEmpty()) { "subscription:changed" }
-                                    targets.forEach { profile -> update(profile.uuid) }
+                                    targets.forEach { profile ->
+                                        val requested = withContext(Dispatchers.Main) {
+                                            design.markUpdateRequested(profile.uuid)
+                                        }
+                                        if (requested) {
+                                            try {
+                                                update(profile.uuid)
+                                            } catch (failure: Exception) {
+                                                withContext(Dispatchers.Main) {
+                                                    design.finishUpdateFeedback(profile.uuid)
+                                                }
+                                                throw failure
+                                            }
+                                        }
+                                    }
                                 }
                                 design.showToast(R.string.profile_ui_update_requested, ToastDuration.Short)
                             } catch (cancelled: CancellationException) {
@@ -85,6 +100,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                         }
                         is ProfilesDesign.Request.Update -> {
                             val profile = it.profile
+                            if (!design.markUpdateRequested(profile.uuid)) return@onReceive
                             try {
                                 withProfile {
                                     check(queryByUUID(profile.uuid)?.let { it.imported && it.type != Profile.Type.File } == true) {
@@ -96,6 +112,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (failure: Exception) {
+                                design.finishUpdateFeedback(profile.uuid)
                                 design.showToast(
                                     getString(R.string.toast_profile_updated_failed, profile.name,
                                         getString(SubscriptionFailure.from(failure).messageId)),
@@ -163,9 +180,15 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
         }
     }
 
+    override fun onStop() {
+        design?.clearUpdateFeedback()
+        super.onStop()
+    }
+
     override fun onProfileUpdateCompleted(uuid: UUID?) {
         super.onProfileUpdateCompleted(uuid)
         if (uuid == null) return
+        design?.finishUpdateFeedback(uuid)
         launch {
             // The subscription may have been removed after the worker sent its result.
             val name = withProfile { queryByUUID(uuid)?.name } ?: return@launch
@@ -178,6 +201,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
     override fun onProfileUpdateFailed(uuid: UUID?, reason: String?) {
         super.onProfileUpdateFailed(uuid, reason)
         if (uuid == null) return
+        design?.finishUpdateFeedback(uuid)
         launch {
             // The subscription may have been removed after the worker sent its result.
             val name = withProfile { queryByUUID(uuid)?.name } ?: return@launch

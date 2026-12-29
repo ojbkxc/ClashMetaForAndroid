@@ -21,45 +21,99 @@
         <import type="android.view.View" />
     </data>
 
-    <LinearLayout
+    <ScrollView
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical">
-        <com.github.kr328.clash.design.view.LargeActionLabel
+        android:layout_height="wrap_content"
+        android:scrollbars="none">
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:onClick="@{() -> master.requestImport(self, file)}"
-            android:padding="@dimen/bottom_sheet_menu_items_padding"
-            android:visibility="@{!file.isDirectory &amp;&amp; (!currentInBase || configurationEditable) ? View.VISIBLE : View.GONE}"
-            app:icon="@drawable/ic_baseline_get_app"
-            app:text="@string/import_" />
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="20dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="16dp">
 
-        <com.github.kr328.clash.design.view.LargeActionLabel
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:onClick="@{() -> master.requestExport(self, file)}"
-            android:padding="@dimen/bottom_sheet_menu_items_padding"
-            android:visibility="@{!file.isDirectory &amp;&amp; file.size > 0 ? View.VISIBLE : View.GONE}"
-            app:icon="@drawable/ic_baseline_publish"
-            app:text="@string/export" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/pg_file_actions"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:textColor="?attr/colorOnSurface"
+                android:layout_marginBottom="12dp" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingVertical="12dp"
+                android:gravity="center_vertical"
+                android:text="@string/import_"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:drawableStart="@drawable/ic_baseline_get_app"
+                android:drawablePadding="14dp"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="@{!file.isDirectory &amp;&amp; (!currentInBase || configurationEditable) ? View.VISIBLE : View.GONE}"
+                android:onClick="@{() -> master.requestImport(self, file)}" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingVertical="12dp"
+                android:gravity="center_vertical"
+                android:text="@string/export"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:drawableStart="@drawable/ic_baseline_publish"
+                android:drawablePadding="14dp"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="@{!file.isDirectory &amp;&amp; file.size > 0 ? View.VISIBLE : View.GONE}"
+                android:onClick="@{() -> master.requestExport(self, file)}" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingVertical="12dp"
+                android:gravity="center_vertical"
+                android:text="@string/rename"
+                android:textSize="16sp"
+                android:textColor="?attr/colorOnSurface"
+                android:drawableStart="@drawable/ic_baseline_edit"
+                android:drawablePadding="14dp"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="@{!currentInBase ? View.VISIBLE : View.GONE}"
+                android:onClick="@{() -> master.requestRename(self, file)}" />
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginVertical="8dp"
+                android:background="?attr/colorCardStroke"
+                android:importantForAccessibility="no"
+                android:visibility="@{!currentInBase ? View.VISIBLE : View.GONE}" />
 
-        <com.github.kr328.clash.design.view.LargeActionLabel
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:onClick="@{() -> master.requestRename(self, file)}"
-            android:padding="@dimen/bottom_sheet_menu_items_padding"
-            android:visibility="@{!currentInBase ? View.VISIBLE : View.GONE}"
-            app:icon="@drawable/ic_baseline_edit"
-            app:text="@string/rename" />
-
-        <com.github.kr328.clash.design.view.LargeActionLabel
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:onClick="@{() -> master.requestDelete(self, file)}"
-            android:padding="@dimen/bottom_sheet_menu_items_padding"
-            android:theme="@style/ThemeOverlay.ControlColorError"
-            android:visibility="@{!currentInBase ? View.VISIBLE : View.GONE}"
-            app:icon="@drawable/ic_outline_delete"
-            app:text="@string/delete" />
-    </LinearLayout>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingVertical="12dp"
+                android:gravity="center_vertical"
+                android:text="@string/delete"
+                android:textSize="16sp"
+                android:textColor="?attr/colorStatusError"
+                android:drawableStart="@drawable/ic_outline_delete"
+                android:drawablePadding="14dp"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="@{!currentInBase ? View.VISIBLE : View.GONE}"
+                android:onClick="@{() -> master.requestDelete(self, file)}"
+                android:drawableTint="?attr/colorStatusError" />
+        </LinearLayout>
+    </ScrollView>
 </layout>

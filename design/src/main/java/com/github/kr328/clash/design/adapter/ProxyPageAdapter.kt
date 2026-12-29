@@ -8,6 +8,7 @@ import com.github.kr328.clash.design.component.ProxyPageFactory
 import com.github.kr328.clash.design.component.ProxyViewConfig
 import com.github.kr328.clash.design.component.ProxyViewState
 import com.github.kr328.clash.design.model.ProxyPageState
+import com.github.kr328.clash.design.model.ProxyCardInteraction
 import com.github.kr328.clash.design.model.RouteRegionFilter
 import com.github.kr328.clash.design.model.RouteNodePresentation
 import com.github.kr328.clash.design.model.ProxyState
@@ -34,6 +35,7 @@ class ProxyPageAdapter(
     private val filterVersions = IntArray(adapters.size)
     private val committedVersions = IntArray(adapters.size) { -1 }
     private val counts = IntArray(adapters.size) { -1 }
+    private val interactions = List(adapters.size) { ProxyCardInteraction() }
 
     val states = List(adapters.size) { ProxyPageState() }
 
@@ -51,7 +53,7 @@ class ProxyPageAdapter(
                 if (index % 64 == 0) ensureActive()
                 val link = if (proxy.isGroup) links[proxy.name] else null
 
-                ProxyViewState(config, proxy, parent, link, selectable)
+                ProxyViewState(config, proxy, parent, link, selectable, interactions[position])
             }
         }
 
@@ -113,6 +115,22 @@ class ProxyPageAdapter(
         adapters[position].updateStates(emptyList())
     }
 
+    fun setSelectionPending(position: Int?, name: String?) {
+        for (index in interactions.indices) {
+            if (interactions[index].selection(name.takeIf { index == position })) redrawPage(index)
+        }
+    }
+
+    fun setSingleNodeTesting(position: Int, nodeId: String?) {
+        if (interactions.getOrNull(position)?.test(nodeId) == true) redrawPage(position)
+    }
+
+    // Hint labels pass a narrow value-shaped classifier before entering a
+    // read-only summary. It is deliberately not a second source of quota data.
+    fun subscriptionHintsAt(position: Int): List<String> =
+        snapshots.getOrNull(position).orEmpty().asSequence()
+            .filter { it.subscriptionHint }.map { it.proxy.name.trim() }.distinct().toList()
+
     fun itemCountAt(position: Int): Int = counts.getOrNull(position) ?: 0
 
     fun sourceCountAt(position: Int): Int = snapshots.getOrNull(position)?.size ?: -1
@@ -163,20 +181,26 @@ class ProxyPageAdapter(
 
     fun requestRedrawVisible() {
         val pager = parent ?: return
-        for (i in 0 until pager.childCount) {
-            val list = factory.fromRoot(pager.getChildAt(i)).recyclerView
-            for (j in 0 until list.childCount) {
-                val view = list.getChildAt(j) as? com.github.kr328.clash.design.component.ProxyView ?: continue
-                view.refreshSemantics()
-                view.invalidate()
-            }
+        for (i in 0 until pager.childCount) redrawList(factory.fromRoot(pager.getChildAt(i)).recyclerView)
+    }
+
+    private fun redrawPage(position: Int) {
+        val holder = parent?.findViewHolderForAdapterPosition(position) as? ProxyPageFactory.Holder ?: return
+        redrawList(holder.recyclerView)
+    }
+
+    private fun redrawList(list: RecyclerView) {
+        for (j in 0 until list.childCount) {
+            val view = list.getChildAt(j) as? com.github.kr328.clash.design.component.ProxyView ?: continue
+            view.refreshSemantics()
+            view.invalidate()
         }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ProxyPageFactory.Holder {
         val holder = factory.newInstance()
         val density = config.context.resources.displayMetrics.density
-        val padH = (8f * density).toInt()
+        val padH = (12f * density).toInt()
         val padTop = (8f * density).toInt()
         val padBottom = (8f * density).toInt()
 

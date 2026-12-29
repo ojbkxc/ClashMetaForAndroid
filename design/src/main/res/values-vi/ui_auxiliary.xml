@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_app_search_hint">Tìm theo tên ứng dụng hoặc tên gói</string>
+    <string name="ui_app_search_no_match">Không tìm thấy ứng dụng phù hợp</string>
+</resources>

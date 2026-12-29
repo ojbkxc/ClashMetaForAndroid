@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="profile_ui_duplicate_as_local">复制为本地配置</string>
+    <string name="profile_ui_waiting_update">等待更新…</string>
+    <string name="profile_ui_expires_soon">即将到期 · %1$s</string>
+    <string name="profile_ui_expiry_passed">已过期 · %1$s</string>
 </resources>

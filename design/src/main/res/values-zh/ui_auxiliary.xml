@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_app_search_hint">搜索应用名称或包名</string>
+    <string name="ui_app_search_no_match">没有匹配的应用</string>
+</resources>

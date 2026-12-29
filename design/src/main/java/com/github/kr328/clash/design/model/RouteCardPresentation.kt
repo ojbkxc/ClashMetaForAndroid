@@ -15,7 +15,7 @@ object RouteCardPresentation {
     }
 
     enum class BadgeKind {
-        Hidden, Empty, DirectMs, ProxyMs, DirectFailed, WebsiteFailed, DirectMsWithWebsiteFailure
+        Hidden, Unknown, Pending, Unsupported, Unavailable, DirectMs, ProxyMs, DirectFailed, WebsiteFailed, DirectMsWithWebsiteFailure
     }
 
     data class Badge(val kind: BadgeKind, val ms: Int? = null)
@@ -28,8 +28,9 @@ object RouteCardPresentation {
         latency.directMs != null -> Badge(BadgeKind.DirectMs, latency.directMs)
         latency.proxyMs != null -> Badge(BadgeKind.ProxyMs, latency.proxyMs)
         latency.direct == RouteLatencyLabel.Failed -> Badge(BadgeKind.DirectFailed)
-        // Unsupported, unavailable, pending and unknown all lack a measured value.
-        // Their separate exact states remain in accessibility and the help text.
-        else -> Badge(BadgeKind.Empty)
+        latency.direct == RouteLatencyLabel.Pending -> Badge(BadgeKind.Pending)
+        latency.direct == RouteLatencyLabel.Unsupported -> Badge(BadgeKind.Unsupported)
+        latency.direct == RouteLatencyLabel.Unavailable -> Badge(BadgeKind.Unavailable)
+        else -> Badge(BadgeKind.Unknown)
     }
 }

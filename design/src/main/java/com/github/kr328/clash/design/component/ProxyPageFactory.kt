@@ -75,6 +75,18 @@ class ProxyPageFactory(private val config: ProxyViewConfig, private val changeCo
                     }
                 }
             })
+            // Avoid old/new cross-fades for every test receipt. Explicit
+            // reordering (for example latency sort) remains visible but brief.
+            if (!config.animationsEnabled()) itemAnimator = null
+            else {
+                (itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+                itemAnimator?.apply {
+                    addDuration = 180L
+                    removeDuration = 180L
+                    moveDuration = 180L
+                    changeDuration = 180L
+                }
+            }
             setRecycledViewPool(childrenPool)
 
             clipToPadding = false

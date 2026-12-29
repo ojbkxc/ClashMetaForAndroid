@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="proxy_more_subscription_info">訂閱資訊</string>
+    <string name="log_display_paused">顯示已暫停</string>
+    <string name="log_search_active">已啟用搜尋</string>
+    <string name="log_no_match">沒有相符的日誌。</string>
+    <string name="log_connection_privacy_note">日誌可能包含連線詳細資料。</string>
+</resources>

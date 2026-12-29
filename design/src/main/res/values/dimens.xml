@@ -8,10 +8,11 @@
     <!-- Dialog -->
     <dimen name="dialog_padding">20dp</dimen>
     <dimen name="dialog_button_margin">8dp</dimen>
-    <dimen name="dialog_corner_radius">24dp</dimen>
+    <dimen name="dialog_corner_radius">20dp</dimen>
     <dimen name="form_corner_radius">16dp</dimen>
     <dimen name="minimum_touch_target">48dp</dimen>
     <dimen name="toolbar_icon_padding">12dp</dimen>
+    <dimen name="editable_item_padding_vertical">6dp</dimen>
     <dimen name="dialog_menu_min_width">150dp</dimen>
 
     <!-- Surface -->
@@ -23,7 +24,7 @@
     <dimen name="toolbar_image_action_padding">5dp</dimen>
 
     <!--  Tab Layout  -->
-    <dimen name="tab_layout_height">44dp</dimen>
+    <dimen name="tab_layout_height">@dimen/minimum_touch_target</dimen>
     <dimen name="tab_layout_elevation">0dp</dimen>
 
     <!--  Bottom Sheet  -->
@@ -51,7 +52,7 @@
     <dimen name="item_midden_margin">10dp</dimen>
 
     <!-- Large Card -->
-    <dimen name="large_action_card_radius">22dp</dimen>
+    <dimen name="large_action_card_radius">20dp</dimen>
     <dimen name="large_action_card_elevation">0dp</dimen>
     <dimen name="large_action_card_min_height">88dp</dimen>
 
@@ -89,5 +90,5 @@
 
     <!-- Logcat Design -->
     <dimen name="logcat_padding_vertical">12dp</dimen>
-    <dimen name="logcat_padding_horizontal">12dp</dimen>
+    <dimen name="logcat_padding_horizontal">16dp</dimen>
 </resources>

@@ -6,5 +6,10 @@
             <solid android:color="?attr/colorSubtlePill" />
         </shape>
     </item>
-    <item android:drawable="@android:color/transparent"/>
+    <item>
+        <shape>
+            <corners android:radius="18dp" />
+            <solid android:color="?attr/colorSurface" />
+        </shape>
+    </item>
 </selector>

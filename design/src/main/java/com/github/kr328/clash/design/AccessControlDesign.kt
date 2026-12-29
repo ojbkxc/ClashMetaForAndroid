@@ -134,7 +134,7 @@ class AccessControlDesign(
             while (isActive) {
                 filter.receive()
 
-                val keyword = binding.keywordView.text?.toString() ?: ""
+                val keyword = binding.keywordView.text?.toString()?.trim().orEmpty()
 
                 val apps: List<AppInfo> = if (keyword.isEmpty()) {
                     emptyList()
@@ -147,9 +147,14 @@ class AccessControlDesign(
                     }
                 }
 
+                // A slow filter result must not overwrite a newer query.
+                if (binding.keywordView.text?.toString()?.trim().orEmpty() != keyword) continue
                 adapter.patchDataSet(adapter::apps, apps, false, AppInfo::packageName)
+                binding.emptyMessage.setText(if (keyword.isEmpty()) R.string.ui_app_search_hint
+                    else R.string.ui_app_search_no_match)
+                binding.emptyMessage.visibility = if (apps.isEmpty()) View.VISIBLE else View.GONE
 
-                delay(200)
+                delay(120)
             }
         }
     }

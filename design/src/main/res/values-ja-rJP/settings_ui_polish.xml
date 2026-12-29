@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="proxy_more_subscription_info">サブスクリプション情報</string>
+    <string name="log_display_paused">表示を一時停止中</string>
+    <string name="log_search_active">検索中</string>
+    <string name="log_no_match">一致するログはありません。</string>
+    <string name="log_connection_privacy_note">ログには接続の詳細が含まれる場合があります。</string>
+</resources>

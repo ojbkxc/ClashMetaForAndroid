@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_node_delay_description">%1$s, độ trễ tới nút %2$d mili giây</string>
+</resources>

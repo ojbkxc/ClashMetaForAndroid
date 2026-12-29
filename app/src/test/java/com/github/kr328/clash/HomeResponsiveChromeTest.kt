@@ -1,0 +1,44 @@
+package com.github.kr328.clash
+
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.*
+import org.junit.Test
+import org.w3c.dom.Element
+
+class HomeResponsiveChromeTest {
+    private val repo = generateSequence(File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
+        .first { it.resolve("settings.gradle.kts").isFile && it.resolve("design/src/main/res").isDirectory }
+    private val android = "http://schemas.android.com/apk/res/android"
+    private val nodes = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        .newDocumentBuilder().parse(repo.resolve("design/src/main/res/layout/design_main.xml")).getElementsByTagName("*")
+    private fun view(id: String): Element = (0 until nodes.length).map { nodes.item(it) as Element }
+        .single { it.getAttributeNS(android, "id") == "@+id/$id" }
+    private fun attr(id: String, name: String) = view(id).getAttributeNS(android, name)
+
+    @Test fun titleCannotTruncateFreshLatencyOrLoseRouteSuffix() {
+        val node = view("home_node_title")
+        val plan = view("home_node_plan")
+        val delay = view("home_node_delay")
+        assertEquals(node.parentNode, plan.parentNode)
+        assertEquals(node.parentNode.parentNode, delay.parentNode)
+        assertEquals("middle", attr("home_node_title", "ellipsize"))
+        assertEquals("wrap_content", attr("home_node_delay", "layout_width"))
+        assertEquals("gone", attr("home_node_delay", "visibility"))
+        assertEquals("12sp", attr("home_node_plan", "textSize"))
+        assertEquals("true", attr("card_proxy", "clickable"))
+    }
+
+    @Test fun paddedTouchTargetsAndTabularValues() {
+        assertEquals("116dp", attr("status_icon", "layout_width"))
+        assertEquals("48dp", attr("status_title", "minHeight"))
+        for (id in listOf("btn_import_subscription", "btn_quick_sync", "settings_button"))
+            assertEquals("48dp", attr(id, "layout_height"))
+        for (id in listOf("traffic_upload", "traffic_download", "home_node_delay", "profile_flow_info", "profile_flow_percent"))
+            assertEquals("tnum", attr(id, "fontFeatureSettings"))
+        for (id in listOf("home_header", "home_readable_body")) {
+            assertEquals("16dp", attr(id, "paddingStart"))
+            assertEquals("16dp", attr(id, "paddingEnd"))
+        }
+    }
+}

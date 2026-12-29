@@ -3,6 +3,8 @@ package com.github.kr328.clash.design.adapter
 import android.content.Context
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.DiffUtil
 import com.github.kr328.clash.core.model.LogMessage
 import com.github.kr328.clash.design.databinding.AdapterLogMessageBinding
 import com.github.kr328.clash.design.util.layoutInflater
@@ -11,10 +13,15 @@ class LogMessageAdapter(
     private val context: Context,
     private val copy: (LogMessage) -> Unit,
 ) :
-    RecyclerView.Adapter<LogMessageAdapter.Holder>() {
+    ListAdapter<LogMessage, LogMessageAdapter.Holder>(object : DiffUtil.ItemCallback<LogMessage>() {
+        // Logs have no unique record ID. Exact, identical records are interchangeable for display;
+        // never use timestamp alone (multiple independent messages can share it).
+        override fun areItemsTheSame(oldItem: LogMessage, newItem: LogMessage) = oldItem == newItem
+        override fun areContentsTheSame(oldItem: LogMessage, newItem: LogMessage) = oldItem == newItem
+    }) {
     class Holder(val binding: AdapterLogMessageBinding) : RecyclerView.ViewHolder(binding.root)
 
-    var messages: List<LogMessage> = emptyList()
+    val messages: List<LogMessage> get() = currentList
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         return Holder(
@@ -24,7 +31,7 @@ class LogMessageAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val current = messages[position]
+        val current = getItem(position)
 
         holder.binding.message = current
         holder.binding.root.setOnLongClickListener {
@@ -34,7 +41,4 @@ class LogMessageAdapter(
         }
     }
 
-    override fun getItemCount(): Int {
-        return messages.size
-    }
 }

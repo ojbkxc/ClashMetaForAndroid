@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="profile_ui_duplicate_as_local">로컬 구성으로 복제</string>
+    <string name="profile_ui_waiting_update">업데이트 대기…</string>
+    <string name="profile_ui_expires_soon">만료 임박 · %1$s</string>
+    <string name="profile_ui_expiry_passed">만료됨 · %1$s</string>
 </resources>
