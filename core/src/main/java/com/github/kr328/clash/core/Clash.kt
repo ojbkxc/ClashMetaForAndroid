@@ -6,6 +6,7 @@ import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.core.rust.RustControl
 import com.github.kr328.clash.core.go.GoConnectionDetailsReader
 import com.github.kr328.clash.core.rust.RustEngineRuntime
+import com.github.kr328.clash.core.rust.RustModeOverrides
 import com.github.kr328.clash.core.rust.RustPurposePrepared
 import com.github.kr328.clash.core.rust.RustPurposeLoadedReceipt
 import com.github.kr328.clash.core.rust.RustNodeShares
@@ -412,7 +413,8 @@ object Clash {
         return try {
             ConfigurationOverrideJson.decodeFromString(
                 ConfigurationOverride.serializer(),
-                Bridge.nativeReadOverride(slot.ordinal)
+                if (isRust) RustModeOverrides.store.read(slot == OverrideSlot.Persist)
+                else Bridge.nativeReadOverride(slot.ordinal)
             )
         } catch (e: Exception) {
             ConfigurationOverride()
@@ -422,12 +424,11 @@ object Clash {
     fun patchOverride(slot: OverrideSlot, configuration: ConfigurationOverride) {
         if (isRust) {
             val encoded = ConfigurationOverrideJson.encodeToString(ConfigurationOverride.serializer(), configuration)
-            RustProfile.mode() // Do not overwrite existing Go-only fields with a reduced copy.
-            RustProfile.checkedMode(encoded)
-            if (slot == OverrideSlot.Session && configuration.mode != null) {
-                RustEngineRuntime.setModeIfRunning(configuration.mode!!)
+            // Read the old mode-only settings before any write and persist
+            // only after actual Meow mode acceptance/readback for a live session.
+            return RustModeOverrides.store.patch(slot == OverrideSlot.Persist, encoded) { mode ->
+                RustEngineRuntime.setModeIfRunning(if (mode == "rule") TunnelState.Mode.Rule else TunnelState.Mode.Global)
             }
-            // This is the preferences store, not Go runtime state.
         }
         Bridge.nativeWriteOverride(
             slot.ordinal,
@@ -439,7 +440,7 @@ object Clash {
     }
 
     fun clearOverride(slot: OverrideSlot) {
-        if (isRust && slot == OverrideSlot.Persist) RustProfile.mode()
+        if (isRust) return RustModeOverrides.store.clear(slot == OverrideSlot.Persist)
         Bridge.nativeClearOverride(slot.ordinal)
     }
 

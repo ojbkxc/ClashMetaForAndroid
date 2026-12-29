@@ -2,6 +2,10 @@ package com.github.kr328.clash.design
 
 import android.content.Context
 import android.view.View
+import android.view.Gravity
+import android.widget.ImageView
+import android.widget.LinearLayout
+import kotlin.math.roundToInt
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
 import com.github.kr328.clash.design.preference.clickable
 import com.github.kr328.clash.design.util.applyFrom
@@ -39,6 +43,16 @@ class AboutDesign(context: Context, versionLabel: String) : Design<AboutDesign.R
                 clicked { requests.trySend(Request.Source) }
             }
         }
+        val density = context.resources.displayMetrics.density
+        screen.root.addView(ImageView(context).apply {
+            setImageResource(R.drawable.ic_brand_mark)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, 0, LinearLayout.LayoutParams((64 * density).roundToInt(), (64 * density).roundToInt()).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = (12 * density).roundToInt()
+            bottomMargin = (4 * density).roundToInt()
+        })
         binding.content.addView(screen.root)
     }
 }

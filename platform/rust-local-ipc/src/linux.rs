@@ -26,7 +26,7 @@ use std::{
 
 pub const SOCKET_NAME: &str = "status.sock";
 pub const MAX_SESSION_MS: u64 = 1_500;
-pub const MAX_REPLY_BYTES: usize = 16 * 1024;
+pub use crate::client_contract::MAX_REPLY_BYTES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IpcError {
@@ -582,6 +582,10 @@ fn eligible(
 }
 
 fn peer_uid(stream: &UnixStream) -> Result<u32, IpcError> {
+    Ok(peer_credentials(stream)?.uid)
+}
+
+fn peer_credentials(stream: &UnixStream) -> Result<libc::ucred, IpcError> {
     let mut credentials = libc::ucred {
         pid: 0,
         uid: 0,
@@ -601,7 +605,7 @@ fn peer_uid(stream: &UnixStream) -> Result<u32, IpcError> {
     if result != 0 || size as usize != std::mem::size_of::<libc::ucred>() || credentials.pid <= 0 {
         return Err(IpcError::Unauthorized);
     }
-    Ok(credentials.uid)
+    Ok(credentials)
 }
 fn pause() {
     std::thread::sleep(Duration::from_millis(5));
@@ -694,3 +698,6 @@ mod tests;
 
 mod broker;
 pub use broker::*;
+
+mod client;
+pub use client::*;

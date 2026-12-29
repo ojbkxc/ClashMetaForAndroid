@@ -1,0 +1,11 @@
+[package]
+name = "lxseek-rust-profile-stage"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "GPL-3.0-only"
+description = "Rust-only bounded subscription download staging and safe metadata projection"
+
+[dependencies]
+sha2 = "=0.10.9"

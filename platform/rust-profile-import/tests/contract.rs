@@ -1,0 +1,213 @@
+use base64::{engine::general_purpose, Engine as _};
+use rust_profile_import::{
+    checked_native_tree, normalize, ImportError, ImportKind, Origin, MAX_BYTES,
+};
+use serde_json::{json, Value};
+const YAML: &str = r#"# source must survive exactly
+mode: rule
+proxies:
+  - {name: 'Japan 1', type: anytls, server: example.invalid, port: 443, password: '000000', udp: true}
+proxy-groups:
+  - {name: PROXY, type: select, proxies: ['Japan 1']}
+rules: ['DOMAIN-SUFFIX,example.invalid,PROXY', 'MATCH,PROXY']
+"#;
+const HY:&str="hysteria2://fixture%3A%40%2F%E5%AF%86@[2001:db8::1]:443?alpn=h3&down=20+Mbps&sni=example.invalid&up=10+Mbps#Shared%20node";
+const ANY:&str="anytls://fixture%3A%40%2F%23%3F%E5%AF%86@example.invalid:8443?sni=example.invalid#Shared%20node";
+const VL:&str="vless://00000000-0000-4000-8000-000000000001@example.invalid:443?encryption=none&flow=xtls-rprx-vision&fp=chrome&packetEncoding=xudp&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&security=reality&sid=12&sni=example.invalid&type=tcp#Shared%20node";
+fn expected_row(kind: &str) -> Value {
+    match kind {
+        "hysteria2" => {
+            json!({"name":"Shared node","type":"hysteria2","server":"2001:db8::1","port":443,"password":"fixture:@/密","sni":"example.invalid","skip-cert-verify":false,"up":"10 Mbps","down":"20 Mbps","alpn":["h3"]})
+        }
+        _ => {
+            json!({"name":"Shared node","type":"anytls","server":"example.invalid","port":8443,"password":"fixture:@/#?密","sni":"example.invalid","skip-cert-verify":false,"udp":true})
+        }
+    }
+}
+fn share_doc(row: Value) -> Value {
+    json!({"mode":"rule","proxies":[row],"proxy-groups":[{"name":"PROXY","type":"select","proxies":["Shared node"]}],"rules":["MATCH,PROXY"]})
+}
+#[test]
+fn native_bytes_are_lossless_and_runtime_policy_only() {
+    let out = normalize(YAML.as_bytes(), Origin::Fetched).unwrap();
+    assert_eq!(out.kind(), ImportKind::Native);
+    assert_eq!(out.primary_bytes(), YAML.as_bytes());
+    let source = out.checked_tree();
+    assert!(source.get("strict").is_none());
+    assert_eq!(source["proxies"][0]["password"], "000000");
+    let mut expected = source.clone();
+    let m = expected.as_object_mut().unwrap();
+    m.insert("strict".into(), json!(true));
+    m.insert("logbook".into(), json!({"enable":false}));
+    m.insert("traffic-ledger".into(), json!({"enable":false}));
+    m.insert("connection-notes".into(), json!(false));
+    assert_eq!(
+        serde_json::from_slice::<Value>(out.runtime_bytes()).unwrap(),
+        expected
+    );
+    let json_bytes = serde_json::to_vec(source).unwrap();
+    let out = normalize(&json_bytes, Origin::LocalFile).unwrap();
+    assert_eq!(out.primary_bytes(), &json_bytes);
+    for e in [
+        &general_purpose::STANDARD,
+        &general_purpose::URL_SAFE_NO_PAD,
+    ] {
+        let encoded = e.encode(YAML.as_bytes());
+        let wrapped = format!("{}\n{}", &encoded[..12], &encoded[12..]);
+        let out = normalize(wrapped.as_bytes(), Origin::Fetched).unwrap();
+        assert_eq!(out.kind(), ImportKind::NativeBase64);
+        assert_eq!(out.primary_bytes(), YAML.as_bytes())
+    }
+}
+#[test]
+fn refuses_ambiguous_yaml_semantics() {
+    for input in [
+        YAML.replace("mode: rule", "mode: rule\nmode: global"),
+        YAML.replace("mode: rule", "mode: &unused rule"),
+        YAML.replace("'000000'", "!!str 000000"),
+        YAML.replace("'000000'", "000000"),
+        YAML.replace("port: 443", "port: +443"),
+        YAML.replace("port: 443", "port: -0"),
+        YAML.replace("port: 443", "port: 0x1bb"),
+        YAML.replace("port: 443", "port: 443.0"),
+        YAML.replace("'000000'", "2026-01-01"),
+        YAML.replace("'000000'", "null"),
+        format!("{YAML}\n---\nmode: rule\n"),
+    ] {
+        assert!(checked_native_tree(input.as_bytes()).is_err());
+        assert!(normalize(input.as_bytes(), Origin::LocalFile).is_err())
+    }
+    let alias = YAML
+        .replace("'Japan 1'", "&foo 'Japan 1'")
+        .replace("proxies: [&foo 'Japan 1']", "proxies: [*foo]");
+    assert!(checked_native_tree(alias.as_bytes()).is_err());
+}
+#[test]
+fn legacy_preview_gate_does_not_strip_options_or_rules() {
+    let extra = YAML.replace("mode: rule", "mode: rule\nproxy-providers: {}");
+    assert_eq!(
+        checked_native_tree(extra.as_bytes()).err(),
+        Some(ImportError::ProfileOptions)
+    );
+    let extra = YAML.replace("udp: true", "udp: true, dialer-proxy: another");
+    assert_eq!(
+        checked_native_tree(extra.as_bytes()).err(),
+        Some(ImportError::NodeOptions)
+    );
+    let extra = YAML.replace("password: '000000', ", "");
+    assert_eq!(
+        checked_native_tree(extra.as_bytes()).err(),
+        Some(ImportError::Credentials)
+    );
+    let extra = YAML.replace(", 'MATCH,PROXY'", "");
+    assert_eq!(
+        checked_native_tree(extra.as_bytes()).err(),
+        Some(ImportError::Rules)
+    );
+    let vn=YAML.replace("type: anytls","type: vless").replace("password: '000000', udp: true","uuid: '00000000-0000-4000-8000-000000000001', tls: true, servername: example.invalid, reality-opts: {short-id: '12'}");
+    assert_eq!(
+        checked_native_tree(vn.as_bytes()).err(),
+        Some(ImportError::Reality)
+    );
+}
+#[test]
+fn exact_legacy_local_share_fields() {
+    for (kind, uri) in [("hysteria2", HY), ("anytls", ANY)] {
+        let out = normalize(format!("{uri}\n").as_bytes(), Origin::LocalFile).unwrap();
+        assert_eq!(out.kind(), ImportKind::ExactLocalShare);
+        let expected = share_doc(expected_row(kind));
+        assert_eq!(out.checked_tree(), &expected);
+        assert_eq!(
+            serde_json::from_slice::<Value>(out.primary_bytes()).unwrap(),
+            expected
+        );
+        assert!(normalize(uri.as_bytes(), Origin::Fetched).is_err());
+    }
+    let variants = [
+        ANY.replace("#", "&extra=x#"),
+        ANY.replace("anytls://", "anytls://other:"),
+        ANY.replace("#", "&hpkp=x#"),
+        ANY.replace("#", "&insecure=1#"),
+        ANY.replace("#", "&sni=again#"),
+        ANY.replace("%3A", "%3a"),
+        ANY.replace("Shared%20node", "other"),
+        format!("{ANY}\n{ANY}"),
+        HY.replace("alpn=h3", "alpn=h2"),
+        HY.replace("#", "&obfs=salamander#"),
+        HY.replace("up=10+Mbps", "up=10%20Mbps"),
+        VL.to_owned(),
+    ];
+    for invalid in variants {
+        assert!(normalize(invalid.as_bytes(), Origin::LocalFile).is_err())
+    }
+}
+#[test]
+fn resource_bounds_and_foreign_formats_fail_closed() {
+    assert_eq!(
+        normalize(&vec![b'a'; MAX_BYTES + 1], Origin::Fetched).err(),
+        Some(ImportError::Size)
+    );
+    let nested = format!("{}x{}", "[".repeat(40), "]".repeat(40));
+    assert!(checked_native_tree(nested.as_bytes()).is_err());
+    assert!(normalize(br#"{"outbounds":[{"type":"vless"}]}"#, Origin::Fetched).is_err());
+    assert!(normalize(b"<html>temporary gateway error</html>", Origin::Fetched).is_err());
+}
+
+// Actual Go1.26.12 + baseline yaml/v3.0.5 native/config oracle (32ed047)
+// over these exact synthetic fixtures; primary and runtime semantic JSON SHA256
+// and canonical sorted legacy target map are independent evidence, not
+// self-derived assertions. No real credentials or runtime networking.
+#[test]
+fn actual_go_parser_oracle_and_legacy_targets_are_equal() {
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+    fn hash(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+    for (input, origin, primary, runtime, targets) in [
+        (
+            YAML,
+            Origin::Fetched,
+            "20aa592ba424e04d7227dad3935bfa59a1b8157dfc04ff70605fba883bf42537",
+            "240f2a3665f8dcc123ac55de2dd46399aec7600a2a714b99058dc525f9e5c589",
+            "2672a0b501630a5ea1211168b830e3cd02a441a61fad4d0eadb209a920ed17b2",
+        ),
+        (
+            HY,
+            Origin::LocalFile,
+            "b0da83b44002b169f1c1a5e547052a8c63597d9f31c385df04b50d0ddceea283",
+            "16ee3de6fb9a13d6873bc0c1717d3b95196835b1f324da348670ca17b23934da",
+            "127f3ca381280b4156d7f4968edbcefbd70ee6535331de8bc66b0410af55a411",
+        ),
+        (
+            ANY,
+            Origin::LocalFile,
+            "53b0a9a87ed7c0f2250c77db3e1d6eca63a8da7e46c81bcc54ea2cbbc25d4e68",
+            "a168b5664385f1e623df3bfcddc103cd9e5f9482069c6f68f1bad723751f1191",
+            "6ece7ad6f58d05670382ea9421af47bb958d6fb8a727e7466a95d1ed20dedbcd",
+        ),
+    ] {
+        let prepared = normalize(input.as_bytes(), origin).unwrap();
+        assert_eq!(hash(prepared.primary_bytes()), primary);
+        assert_eq!(hash(prepared.runtime_bytes()), runtime);
+        let fingerprints: BTreeMap<_, _> = prepared
+            .checked_static_targets()
+            .unwrap()
+            .into_iter()
+            .map(|(name, target)| (name, target.fingerprint))
+            .collect();
+        assert_eq!(hash(&serde_json::to_vec(&fingerprints).unwrap()), targets);
+    }
+}
+#[test]
+fn go_plain_merge_and_short_timestamp_cannot_synthesize_an_identity() {
+    for plain in ["<<", "2026-1-1", "2026-1-2T1:2:3Z", "2026-1-2 1:2:3"] {
+        let rejected = YAML.replace("'000000'", plain);
+        assert!(checked_native_tree(rejected.as_bytes()).is_err());
+        let quoted = YAML.replace("'000000'", &format!("'{plain}'"));
+        assert_eq!(
+            checked_native_tree(quoted.as_bytes()).unwrap()["proxies"][0]["password"],
+            plain
+        );
+    }
+}

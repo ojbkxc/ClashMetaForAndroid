@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
-FILES={"/","/index.html","/main.mjs","/model.mjs","/ui.mjs","/styles.css","/globe-model.mjs","/globe-view.mjs","/globe-atlas.mjs","/globe-texture.mjs","/globe-earth-texture.jpg",
+FILES={"/","/index.html","/main.mjs","/model.mjs","/ui.mjs","/styles.css","/globe-model.mjs","/globe-view.mjs","/globe-atlas.mjs","/globe-texture.mjs","/globe-earth-texture.jpg","/brand-logo.png",
        "/tests/fixtures.mjs","/tests/preview.html","/tests/preview.mjs",
        "/tests/preview-large.html","/tests/preview-large.mjs",
        "/tests/preview-global.html","/tests/preview-global.mjs","/tests/globe-preview.html","/tests/globe-preview.mjs"}
@@ -70,6 +70,9 @@ def run(output: Path|None):
             page.set_viewport_size({"width":360,"height":800})
             page.goto(url+"/?fixture=1&connected=true");page.wait_for_selector(".status-head")
             assert page.locator(".status-head").inner_text()=="无法确认状态"
+            page.wait_for_function("document.querySelector('.sidebar-brand-mark')?.complete && document.querySelector('.sidebar-brand-mark').naturalWidth === 128")
+            assert page.locator("link[rel=icon]").get_attribute("href")=="./brand-logo.png"
+            assert page.locator(".sidebar-brand-mark").get_attribute("alt")==""
             assert page.locator("nav button").count()==1
             assert page.locator(".fixture").count()==0
             page.wait_for_selector('.home-globe[data-texture="ready"]')

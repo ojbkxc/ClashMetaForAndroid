@@ -211,3 +211,84 @@ pathname socket creation; **this new pathname case was compiled only,
 not executed locally**. Existing Linux IPC CI automatically runs all
 features after review/integration; verify its actual pathname test
 receipts before marking the composition's listener path complete.
+
+## Exact one-shot local read client candidate
+
+The optional client completes the **in-process** offline read-only path.
+Only an already bound, trusted BrokerSession may mint LocalReadClient,
+once, even if mint fails. No public pathname/UID/owner constructor,
+Deserialize/Clone handle, discovery, reconnect or alternate transport.
+The client handle may be moved to a trusted peer thread of the same
+process; it rejects use from a different PID or UID. This is deliberately
+**not** a separate-process authorization scheme. The actual server PID,
+UID, verified private directory and socket device/inode, current exact
+owner/state-version, non-Ready status/operation-pending flags, original
+broker deadline and grant expiration are captured from the existing session,
+not guessed by the client or supplied in a wire request.
+
+Client verifies the actual canonical 0700 directory and 0600 socket
+identity immediately before connecting, immediately after connecting and
+before sending its fixed ReadStatus request. Kernel SO_PEERCRED must
+match the exact captured server PID and UID. It uses a single nonblocking
+AF_UNIX connect with CLOEXEC from descriptor creation. It may wait for
+that one in-progress connect within the original deadline, but does not
+retry connect, discover another socket, use a stale file or use TCP.
+The client **never** creates a listener, deletes/renames/chmods a path,
+opens a journal directly, calls lifecycle/management operations or writes
+persistent state. A normal server closes and removes its endpoint after
+delivering a one-shot reply; that expected post-reply absence is not an
+error. Private same-UID trusted host assumptions still apply, and the
+metadata/PID checks do not create protection against malicious same-UID
+or root code. Future external CLI/desktop client authorization must
+separately authenticate server identity, operator intent and grant
+exchange; do not serialize or transfer this in-process capability.
+
+The client writes only the existing typed v1 ReadStatus envelope,
+length-prefixed, and half-closes its write end. Reads are nonblocking,
+bounded by the same original absolute deadline and grant expiry. Accept
+exactly one complete 1..16384 byte JSON response and EOF. Truncated,
+oversized, malformed, trailing/multiple frames, timeout, denied endpoint
+or stale token/state do **not** return a prior result. Revocation before
+request is checked; the server independently gates every publication
+write. Bytes already sent while authorized cannot be recalled; only a
+complete result before the original expiry is accepted.
+
+The independent pure decode_local_status contract returns LocalStatusView,
+a display DTO, **not** deserialized ReadStatus, ControlState Observation,
+Grant or effect/Ready proof. Strict serde schema requires exactly v1
+offline Linux projection fields, explicitly null profile/mode, generation
+zero, canonical decimal strings, exact expected owner and state version,
+unknown access, empty read/write capabilities, a consistent stopped_clean
+and write_pending, and a non-Ready state (the DTO has no Ready variant).
+All unknown or optional runtime fields including traffic/ranking, node,
+profile and diagnostic details are rejected even when null. Duplicate
+fields, missing required keys, over-limit input or malformed JSON fail
+closed. The actual minted client additionally compares the display state
+and pending flag to its original exact reviewed broker scope. The pure
+decoder does not authenticate data on its own; call it only after the
+trusted transport/owner checks. No platform concrete transport is added
+outside supported Linux hosts.
+
+Tests use strict malformed/stale response fixtures, actual kernel Unix
+socketpairs for fixed request/reply framing, half-close, EOF, timeout,
+exact peer credential and same-token-state tests. The real all-features
+Linux CI additionally uses the actual broker pathname socket with its
+minted client over synthetic Starting→Stopping→clean Stopped receipts
+and rejects a replaced inode before any connect, without touching the
+foreign file. No real proxy/TUN, root change, external network, service
+registration or production wiring is exercised. The local sandbox still
+denies creating pathname AF_UNIX sockets, so the new actual pathname
+tests are compiled locally only and must run on the supported Linux CI
+before claiming complete path roundtrip verification.
+
+Client candidate verification on actual Linux x86_64/Rust 1.100.1:
+the default local suite passed 22/22 Debug and 22/22 Release (12 existing
+plus 10 new pure decoder/kernel-pair client tests); format, default and
+all-feature Clippy gates passed, and the all-feature suite compiled.
+The sandbox explicitly denied local pathname socket creation; the two
+new real pathname client cases are therefore **compiled only here**.
+The existing Linux all-feature CI workflow must run their actual test
+receipts in both Debug and Release on the integrated commit before
+claiming concrete client pathname roundtrip success. No new dependencies
+versions were selected; Serde/serde_json are existing pinned wire
+libraries promoted for the portable pure decoder.

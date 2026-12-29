@@ -62,3 +62,24 @@ Rule/Global 组中经过过滤的已加载叶名称标签，不代表地理出�
   测试包装器转发真实 Selector 的 EmptyFallback，不伪造默认值。
 - 仍未连通两个包的生产 owner/读取、JNI、Service 或 UI。没有新增
   provider 网络操作和定时器；未验真机，不将候选结果宣称为已上线。
+
+## D1/D2：32ed047 基线的原生候选（仍无生产注册）
+
+- D1 在实际两个配置应用路径、既有 profileLoadLock 下登记 native owner 代次；
+  新加载立刻释放旧目录引用，失败/default/错误对象不得发布。同代只发布一次；
+  默认 parser 四地址为空且 Controller 非 nil 的真实 fixture 通过。
+  upstream controller 停止异步，任何曾启用、未知或非空外部 controller 的实际
+  apply 都在本进程永久撤销动态资料资格，不强迫重启或改变 controller。
+- D2 在未注册的 Go helper 中复用实际现有 selected-leaf 读取/格式化及两次
+  验证，基于固定 Compatible GLOBAL 目录、已加载 owner、实际 provider 指针/
+  version、ready/path generation；仅变化时投影不超过4096、总名称256KiB，
+  同版本复用缓存。严格拒绝已知超限、旧回执、非真实 provider、歧义、旧 owner。
+  二次确认一次性消费回执，失败只静态回退，不更改连接或选路。
+- 实测固定源和已有诊断 patch：目标 tunnel 13/13、config 7/7，普通与 race
+  各通过；完整 config 203项、tunnel 84项通过。实际解析 InlineProvider 的
+  synthetic registry/lock fixture 在清理时恢复原 registry/mode/owner，又以
+  原正常失效函数清理测量代次。未调用 Hub.ApplyConfig、真实 controller/TUN 或外部端点。
+- 上线前仍要确认所有 real mode/registry 变更归同一锁（或真实原子快照），
+  上游数据面既有非原子 selected 变化并非本离线测试解决的问题。service
+  readiness 必须来自 StatusProvider 的真实前后确认。未注册 JNI/Binder/UI；
+  真实设备的并发/内存/耗电待验证，不称动态目录已完成生产接线。

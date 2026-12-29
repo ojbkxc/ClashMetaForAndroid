@@ -1,0 +1,12 @@
+[package]
+name = "lxseek-rust-host-autostart-observer"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "GPL-3.0-only"
+description = "Read-only evidence boundary for future Linux startup manager inspection"
+
+[dependencies]
+lxseek-rust-host-autostart = { path = "../rust-host-autostart" }
+lxseek-rust-module-lifecycle = { path = "../rust-module-lifecycle" }

@@ -1,0 +1,173 @@
+#![forbid(unsafe_code)]
+//! Pure bounded import candidate, no I/O/network/runtime startup.
+use base64::{engine::general_purpose, Engine as _};
+use serde_json::{json, Value};
+mod gate;
+mod local_share;
+mod local_targets;
+pub use local_targets::{current_target, LocalTarget, LocalTargetError};
+mod tree;
+pub const MAX_BYTES: usize = 8 << 20;
+pub const MAX_NODES: usize = 4096;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Origin {
+    LocalFile,
+    Fetched,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ImportKind {
+    Native,
+    NativeBase64,
+    ExactLocalShare,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ImportError {
+    Size,
+    Format,
+    UnsupportedFormat,
+    ProfileOptions,
+    Mode,
+    Proxies,
+    Protocol,
+    NodeOptions,
+    Credentials,
+    Reality,
+    Groups,
+    Rules,
+}
+impl ImportError {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Size => "size",
+            Self::Format => "format",
+            Self::UnsupportedFormat => "unsupported-format",
+            Self::ProfileOptions => "profile_options",
+            Self::Mode => "mode",
+            Self::Proxies => "proxies",
+            Self::Protocol => "protocol",
+            Self::NodeOptions => "node_options",
+            Self::Credentials => "credentials",
+            Self::Reality => "reality",
+            Self::Groups => "groups",
+            Self::Rules => "rules",
+        }
+    }
+}
+// Deliberately no Debug/Display: may contain credentials.
+pub struct PreparedProfile {
+    primary: Vec<u8>,
+    runtime: Vec<u8>,
+    tree: Value,
+    kind: ImportKind,
+}
+impl PreparedProfile {
+    pub fn kind(&self) -> ImportKind {
+        self.kind
+    }
+    pub fn primary_bytes(&self) -> &[u8] {
+        &self.primary
+    }
+    pub fn runtime_bytes(&self) -> &[u8] {
+        &self.runtime
+    }
+    /// Static source-proven fingerprints only; never a live runtime receipt.
+    pub fn checked_static_targets(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, LocalTarget>, LocalTargetError> {
+        local_targets::checked_static_targets(&self.tree)
+    }
+    pub fn checked_tree(&self) -> &Value {
+        &self.tree
+    }
+}
+pub fn checked_native_tree(bytes: &[u8]) -> Result<Value, ImportError> {
+    let value = tree::parse(bytes)?;
+    gate::check(&value)?;
+    Ok(value)
+}
+fn prepare(
+    primary: Vec<u8>,
+    tree: Value,
+    kind: ImportKind,
+) -> Result<PreparedProfile, ImportError> {
+    gate::check(&tree)?;
+    let mut runtime = tree.clone();
+    let map = runtime.as_object_mut().ok_or(ImportError::Format)?;
+    map.insert("strict".into(), json!(true));
+    map.insert("logbook".into(), json!({"enable":false}));
+    map.insert("traffic-ledger".into(), json!({"enable":false}));
+    map.insert("connection-notes".into(), json!(false));
+    let runtime = serde_json::to_vec(&runtime).map_err(|_| ImportError::Format)?;
+    if primary.len() > MAX_BYTES || runtime.len() > MAX_BYTES {
+        return Err(ImportError::Size);
+    }
+    Ok(PreparedProfile {
+        primary,
+        runtime,
+        tree,
+        kind,
+    })
+}
+fn native_envelope(bytes: &[u8]) -> Option<Vec<u8>> {
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+    let compact: Vec<u8> = bytes
+        .iter()
+        .copied()
+        .filter(|b| !matches!(*b, b' ' | b'\t' | b'\r' | b'\n'))
+        .collect();
+    if compact.is_empty()
+        || !compact
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'+' | b'/' | b'-' | b'_' | b'='))
+    {
+        return None;
+    }
+    for engine in [
+        &general_purpose::STANDARD,
+        &general_purpose::STANDARD_NO_PAD,
+        &general_purpose::URL_SAFE,
+        &general_purpose::URL_SAFE_NO_PAD,
+    ] {
+        if let Ok(decoded) = engine.decode(&compact) {
+            if !decoded.is_empty()
+                && decoded.len() <= MAX_BYTES
+                && std::str::from_utf8(&decoded).is_ok()
+            {
+                return Some(decoded);
+            }
+        }
+    }
+    None
+}
+/// Caller proves origin and validates exact prepared runtime bytes with pinned Meow before commit.
+pub fn normalize(bytes: &[u8], origin: Origin) -> Result<PreparedProfile, ImportError> {
+    if bytes.is_empty() || bytes.len() > MAX_BYTES {
+        return Err(ImportError::Size);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| ImportError::Format)?;
+    if text.starts_with("hysteria2://")
+        || text.starts_with("anytls://")
+        || text.starts_with("vless://")
+    {
+        if origin != Origin::LocalFile {
+            return Err(ImportError::UnsupportedFormat);
+        }
+        let tree = local_share::parse(text)?;
+        let primary = serde_json::to_vec(&tree).map_err(|_| ImportError::Format)?;
+        return prepare(primary, tree, ImportKind::ExactLocalShare);
+    }
+    match tree::parse(bytes) {
+        Ok(v) if v.is_object() => return prepare(bytes.to_vec(), v, ImportKind::Native),
+        Err(ImportError::Size) => return Err(ImportError::Size),
+        _ => {}
+    }
+    if let Some(decoded) = native_envelope(bytes) {
+        let parsed = tree::parse(&decoded)?;
+        if parsed.is_object() {
+            return prepare(decoded, parsed, ImportKind::NativeBase64);
+        }
+    }
+    Err(ImportError::UnsupportedFormat)
+}
+
+pub mod local_policy;

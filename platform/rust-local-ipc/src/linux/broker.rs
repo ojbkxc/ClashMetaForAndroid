@@ -2,6 +2,7 @@
 //! No authority to claim, persist, recover, dispatch, start/stop, register
 //! service, run a listener loop or manufacture a ControlState observation.
 use super::*;
+use crate::ClientError;
 use lxseek_rust_control::{ActorId, GrantEpoch};
 use lxseek_rust_host::offline_supervisor::{OfflineSupervisor, ProcessObservation};
 use lxseek_rust_module_lifecycle::{Child, Command, Manager, Ticket};
@@ -295,7 +296,11 @@ impl BrokerAuthorization {
             let mut session = ReadSession::bind(root, source.journal, source.lifecycle, local)?;
             session.deadline = session.deadline.min(due);
             scope.recheck_all(source, control, &session.grant, session.deadline)?;
-            Ok(BrokerSession { scope, session })
+            Ok(BrokerSession {
+                scope,
+                session,
+                client_issued: false,
+            })
         })();
         if result.is_err() {
             let _ = revoke.revoke();
@@ -307,10 +312,20 @@ impl BrokerAuthorization {
 pub struct BrokerSession {
     scope: BrokerScope,
     session: ReadSession,
+    client_issued: bool,
 }
 impl BrokerSession {
     pub fn socket_path(&self) -> &Path {
         self.session.socket_path()
+    }
+    /// Mint exactly one non-wire client handle from this actual bound session.
+    /// This does not start or serve it, nor grant management authority.
+    pub fn local_read_client(&mut self) -> Result<LocalReadClient, ClientError> {
+        if self.client_issued {
+            return Err(ClientError::Unauthorized);
+        }
+        self.client_issued = true;
+        LocalReadClient::mint(&self.session, &self.scope.status)
     }
     /// Hold the same trusted owner lock throughout this bounded operation.
     /// Each publication compares current journal/lifecycle/slot and the
@@ -320,7 +335,7 @@ impl BrokerSession {
         source: HostReadSources<'_>,
         control: &mut ControlState,
     ) -> Result<(), IpcError> {
-        let Self { scope, session } = self;
+        let Self { scope, session, .. } = self;
         let revoke = session.grant.revoke.clone();
         let owner = session.grant.owner;
         let result = (|| {

@@ -409,16 +409,23 @@ func QuerySelectedHomeProxy(groupName string) *Proxy {
 	if root == nil {
 		return nil
 	}
-	selected, group, valid := selectedHomeLeaf(root, read)
+	row, _ := querySelectedHomeProxyObserved(groupName, mode, root, read, false)
+	return row
+}
+
+// The existing formatting/validation sequence, optionally piggybacking B.
+// No new group/member read: projection may only consume the observation.
+func querySelectedHomeProxyObserved(groupName string, mode tunnel.TunnelMode, root C.Proxy, read func() map[string]C.Proxy, observe bool) (*Proxy, *homeRootMembership) {
+	selected, group, valid, observed := selectedHomeLeafObserved(root, read, observe)
 	if selected == nil || !valid() {
-		return nil
+		return nil, nil
 	}
 	scope := nodes.scopeForMember(group.Providers(), selected)
 	rows := convertProxies([]C.Proxy{selected}, nil, "", time.Now, scope)
 	if len(rows) != 1 || tunnel.Mode() != mode || read()[groupName] != root || !valid() || !nodes.nodeScopeCurrent(scope) {
-		return nil
+		return nil, nil
 	}
-	return rows[0]
+	return rows[0], observed
 }
 
 // A selector, URLTest or fallback has a single current choice. Follow exact
@@ -429,8 +436,8 @@ func selectedHomeLeaf(root C.Proxy, read func() map[string]C.Proxy) (C.Proxy, ou
 	return leaf, group, valid
 }
 
-// No caller in the production route read requests a membership observation
-// yet. Existing selection results and validation calls remain unchanged.
+// The existing registered route read keeps a nil observation. The internal
+// catalogue candidate can opt in without changing selection or validation.
 func selectedHomeLeafObserved(root C.Proxy, read func() map[string]C.Proxy, observe bool) (C.Proxy, outboundgroup.ProxyGroup, func() bool, *homeRootMembership) {
 	var observation *homeRootMembership
 	if observe {

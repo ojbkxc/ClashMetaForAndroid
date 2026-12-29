@@ -82,6 +82,8 @@ func LoadWithPurposeRoutes(path, policyJSON string) error {
 }
 
 func loadProfile(path string, policy PurposeRoutePolicy) error {
+	homeEpoch := loadedHomeCatalogue.beginLocked()
+	defer loadedHomeCatalogue.finishLocked(homeEpoch)
 	rawCfg, err := UnmarshalAndPatch(path)
 	if err != nil {
 		// YAML and adapter errors can quote entire input values. Do not send
@@ -123,6 +125,7 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 	// Cancel old endpoint measurements before swapping the live adapter instances.
 	tunnel.ConfigureNodeMeasurements(rawCfg.Proxy, cfg.Proxies, cfg.Providers, rawCfg.ProxyProvider)
 	// like hub.Parse()
+	loadedHomeCatalogue.beforeApplyLocked(homeEpoch, cfg)
 	hub.ApplyConfig(cfg)
 
 	app.ApplySubtitlePattern(rawCfg.ClashForAndroid.UiSubtitlePattern)
@@ -132,6 +135,7 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 		return errPurposeReselect
 	}
 	publishNodeShares(path, rawCfg, cfg)
+	loadedHomeCatalogue.publishLocked(homeEpoch, filepath.Base(filepath.Clean(path)), cfg)
 
 	return nil
 }
@@ -139,6 +143,8 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 func LoadDefault() {
 	profileLoadLock.Lock()
 	defer profileLoadLock.Unlock()
+	homeEpoch := loadedHomeCatalogue.beginLocked()
+	defer loadedHomeCatalogue.finishLocked(homeEpoch)
 	cfg, err := config.Parse([]byte{})
 	if err != nil {
 		panic(err.Error())
@@ -146,6 +152,7 @@ func LoadDefault() {
 
 	installMobileProfile(nil)
 	tunnel.ConfigureNodeMeasurements(nil, nil, nil, nil)
+	loadedHomeCatalogue.beforeApplyLocked(homeEpoch, cfg)
 	hub.ApplyConfig(cfg)
 	publishPurposeReceipt(PurposeRoutePolicy{Routes: []PurposeRoute{}}, nil, nil)
 	publishNodeShares("", nil, nil)

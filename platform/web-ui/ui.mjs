@@ -285,7 +285,8 @@ export function mountWorkspace(root,model,{fixture=false}={}){
  function allowed(next){return availablePages(model).includes(next)||next==="settings"||(next==="routes"&&canReadRoutes(model));}
  function updateNav(){
   nav.replaceChildren();const brand=node("div","sidebar-brand");
-  brand.append(node("h2",null,"本机网络管理"),node("p","small","统一只读界面"));nav.append(brand);
+  const mark=node("img","sidebar-brand-mark");mark.src=new URL("./brand-logo.png",import.meta.url).href;mark.alt="";mark.width=36;mark.height=36;
+  brand.append(mark,node("h2",null,"本机网络管理"),node("p","small","统一只读界面"));nav.append(brand);
   for(const id of availablePages(model)){
    const b=button(TEXT[id],"nav-btn",()=>navigate(id),id);
    if(page===id || (id==="proxies"&&page==="routes"))b.setAttribute("aria-current","page");

@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "referenceCommit": "32ed0470eed9f1113f1980deb10df9b99f11b395",
+  "purpose": "acceptance-plan-not-passing-receipt",
+  "pureStatus": "pending",
+  "requiresAllEvidence": true,
+  "cases": [
+    {
+      "id": "native-and-wrapped-import",
+      "referenceFixtures": [
+        "core/src/main/golang/native/config/subscription_import_test.go",
+        "core/src/main/golang/native/config/subscription_foreign_test.go",
+        "core/src/main/golang/native/config/subscription_text.go",
+        "app/src/test/java/com/github/kr328/clash/SubscriptionEntryLinkTest.kt",
+        "app/src/test/java/com/github/kr328/clash/SubscriptionQrReaderTest.kt"
+      ],
+      "expected": "原生 JSON/YAML及外部 URI/包装格式按实际支持验证，保持原始字节、节点顺序、参数，错误拒绝不回退。",
+      "evidenceRequired": [
+        "host-golden",
+        "android-import"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "credentials-and-protocol-fields",
+      "referenceFixtures": [
+        "core/src/main/golang/native/config/subscription_credentials_test.go",
+        "core/src/main/golang/native/config/reality_validation_test.go",
+        "core/src/main/golang/native/config/subscription_transport_import_test.go",
+        "core/src/main/golang/native/config/transport_preservation_test.go"
+      ],
+      "expected": "针对HY2/VLESS Reality/AnyTLS/SS/VMess等每协议的有效、缺失凭据、特殊字符、TLS/传输字段、未知选项；不擅改语义。",
+      "evidenceRequired": [
+        "host-golden",
+        "android-import",
+        "authorized-device-network"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "fetch-transaction-and-metadata",
+      "referenceFixtures": [
+        "core/src/main/golang/native/config/subscription_download_test.go",
+        "core/src/main/golang/native/config/fetch_subscription_test.go",
+        "service/src/test/java/com/github/kr328/clash/service/SubscriptionMetadataHeadersTest.kt",
+        "service/src/test/java/com/github/kr328/clash/service/SubscriptionNodeFailureTest.kt",
+        "app/src/test/java/com/github/kr328/clash/SubscriptionResilienceTest.kt"
+      ],
+      "expected": "同源TLS/重定向、超限、取消、错误响应、凭据脱敏、last-good原子保留，订阅 metadata/账户授权准确。",
+      "evidenceRequired": [
+        "host-golden",
+        "android-import",
+        "android-restart"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "rust-profile-and-mode",
+      "referenceFixtures": [
+        "core/src/main/golang/native/config/rust_preview_test.go",
+        "core/src/main/golang/native/config/override_test.go",
+        "core/src/test/java/com/github/kr328/clash/core/RustProfilePolicyTest.kt"
+      ],
+      "expected": "原始配置不变、Meow真实validate与加载；不支持的provider/规则/覆写显式拒绝；session与persist优先级，原设置不覆盖。",
+      "evidenceRequired": [
+        "host-golden",
+        "android-runtime"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "website-app-routing",
+      "referenceFixtures": [
+        "core/src/main/golang/native/config/purpose_routes_test.go",
+        "core/src/main/golang/native/config/rust_local_policy_candidate_test.go",
+        "core/src/main/golang/native/config/rust_local_policy_test.go",
+        "service/src/test/java/com/github/kr328/clash/service/AppPurposeIdentityTest.kt",
+        "service/src/test/java/com/github/kr328/clash/service/route/LocalPurpose200043CompatibilityTest.kt",
+        "service/src/test/java/com/github/kr328/clash/service/route/RustLocalPolicyServiceTest.kt"
+      ],
+      "expected": "订阅规则优先，站点/应用选择、恢复、身份与fingerprint/旧配置及实际回执；未接真实数据面保持unsupported，不能假作已应用。",
+      "evidenceRequired": [
+        "host-golden",
+        "android-restart",
+        "authorized-device-network"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "region-and-node-picker",
+      "referenceFixtures": [
+        "core/src/main/golang/native/config/home_region_names_test.go",
+        "app/src/test/java/com/github/kr328/clash/RouteRegionCatalogTest.kt",
+        "app/src/test/java/com/github/kr328/clash/HomeProviderRegionProjectionCandidateTest.kt",
+        "app/src/test/java/com/github/kr328/clash/RegionFilterPolishTest.kt",
+        "core/src/test/java/com/github/kr328/clash/core/model/RegionRouteTargetTest.kt"
+      ],
+      "expected": "同订阅真实地区、未知不编造、分组固定/自动区区别、歧义严格、无旧readback覆盖、无凭空切区。",
+      "evidenceRequired": [
+        "host-golden",
+        "android-runtime",
+        "device-ui"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "share-local-node",
+      "referenceFixtures": [
+        "core/src/main/golang/native/config/rust_node_import_test.go",
+        "core/src/main/golang/native/config/rust_node_share_test.go",
+        "core/src/test/java/com/github/kr328/clash/core/rust/RustNodeSharesTest.kt",
+        "app/src/test/java/com/github/kr328/clash/SubscriptionQrReaderTest.kt"
+      ],
+      "expected": "本地授权节点精确URI/二维码回导；短期票据、current profile/fingerprint匹配；不伪造组、不暴露账户或远程订阅凭据。",
+      "evidenceRequired": [
+        "host-golden",
+        "android-import",
+        "device-ui"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "runtime-ownership-and-recovery",
+      "referenceFixtures": [
+        "service/src/test/java/com/github/kr328/clash/service/ConnectionLifecycleTest.kt",
+        "service/src/test/java/com/github/kr328/clash/service/BootProfileUsableTest.kt",
+        "app/src/test/java/com/github/kr328/clash/BootRestoreGateTest.kt"
+      ],
+      "expected": "VPN授权、TUN attach/stop/重启/网络切换、单owner、IPv4/v6、真实DNS及Error，禁止Go fallback和虚报Ready。",
+      "evidenceRequired": [
+        "host-golden",
+        "authorized-device-network",
+        "android-restart"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "controller-health-and-selection",
+      "referenceFixtures": [
+        "core/src/test/java/com/github/kr328/clash/core/rust/RustControlTest.kt",
+        "core/src/main/golang/native/config/group_health_test.go"
+      ],
+      "expected": "实际group selector/readback、测速失败/未知/入口与网站测试区分、不伪造延迟，不把一次失败标离线。",
+      "evidenceRequired": [
+        "host-golden",
+        "authorized-device-network",
+        "device-ui"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "traffic-connection-privacy",
+      "referenceFixtures": [
+        "core/src/test/java/com/github/kr328/clash/core/ActiveTrafficReducerTest.kt",
+        "core/src/test/java/com/github/kr328/clash/core/rust/RustConnectionDetailsTest.kt",
+        "service/src/test/java/com/github/kr328/clash/service/ActiveConnectionSessionsTest.kt",
+        "service/src/test/java/com/github/kr328/clash/service/TrafficRankingGenerationTest.kt",
+        "app/src/test/java/com/github/kr328/clash/ExitIpHomeScopeTest.kt"
+      ],
+      "expected": "真实活跃连接/累计counter、page/owner/profile/generation、断连清除、unknown、前台IP查询不意外直连/不记录私密历史。",
+      "evidenceRequired": [
+        "host-golden",
+        "authorized-device-network",
+        "device-ui"
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "ui-and-upgrade",
+      "referenceFixtures": [
+        "app/src/test/java/com/github/kr328/clash/HomeConnectionStateTest.kt",
+        "app/src/test/java/com/github/kr328/clash/HomeGlobeTrafficPulseTest.kt",
+        "app/src/test/java/com/github/kr328/clash/DualCoreReleasePolicyTest.kt",
+        "app/src/test/java/com/github/kr328/clash/ReleasePolicyTest.kt",
+        "app/src/test/java/com/github/kr328/clash/SubscriptionManagementSurfaceTest.kt"
+      ],
+      "expected": "保留原业务UI、深浅色小屏、语义/点击/真实反馈；同包历史签名手动切换与安全回退，自动更新只同engine；旧Go保持可用。",
+      "evidenceRequired": [
+        "android-package",
+        "device-ui",
+        "device-upgrade"
+      ],
+      "status": "pending"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 package com.github.kr328.clash
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
@@ -78,5 +79,93 @@ class LocalDraftImportTransactionTest {
         assertFalse(cancelled.pending)
         assertFalse(cancelled.installed)
         assertArrayEquals(byteArrayOf(1,2,3),cancelled.original)
+    }
+
+    @Test fun cancelledWhileCreateReceiptInFlightReleasesExactNewDraftWithoutWriting() = runBlocking {
+        val allocated = CompletableDeferred<Unit>()
+        val deliverReceipt = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        var pending = false
+        val job = launch {
+            LocalDraftImportTransaction.run(
+                current = { true },
+                create = {
+                    events += "create"
+                    pending = true // remote DB already allocated UUID
+                    allocated.complete(Unit)
+                    deliverReceipt.await() // Binder reply still in flight
+                    "allocated-uuid"
+                },
+                write = { events += "credential write" },
+                commit = { events += "commit" },
+                readBack = { "never" },
+                release = { id ->
+                    assertEquals("allocated-uuid",id)
+                    events += "release"
+                    pending = false
+                }
+            )
+        }
+        allocated.await()
+        job.cancel()
+        deliverReceipt.complete(Unit)
+        job.join()
+        assertEquals(listOf("create","release"),events)
+        assertFalse(pending)
+    }
+
+    @Test fun alreadyCancelledCallerNeverCreatesDraft() = runBlocking {
+        val f = Fake()
+        launch {
+            currentCoroutineContext().cancel()
+            f.run()
+        }.join()
+        assertTrue(f.events.isEmpty())
+        assertFalse(f.pending)
+        assertFalse(f.installed)
+    }
+
+    @Test fun retiredManagerDuringCreateNeverWritesOrReleasesThroughNewOwner() = runBlocking {
+        val allocated = CompletableDeferred<Unit>()
+        val deliverReceipt = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        var originalCurrent = true
+        val job = launch {
+            LocalDraftImportTransaction.run(
+                current = { originalCurrent },
+                create = {
+                    events += "create"
+                    allocated.complete(Unit)
+                    deliverReceipt.await()
+                    "retired-exact-uuid"
+                },
+                write = { events += "credential write" },
+                commit = { events += "commit" },
+                readBack = { "never" },
+                release = { events += "release via replaced manager" }
+            )
+        }
+        allocated.await()
+        originalCurrent = false
+        job.cancel()
+        deliverReceipt.complete(Unit)
+        job.join()
+        assertEquals(listOf("create"),events)
+    }
+
+    @Test fun createFailureWithoutReceiptCannotGuessWhatToRelease() = runBlocking {
+        val events = mutableListOf<String>()
+        val result = runCatching {
+            LocalDraftImportTransaction.run<String>(
+                current = { true },
+                create = { events += "create"; error("synthetic unavailable receipt") },
+                write = { events += "credential write" },
+                commit = { events += "commit" },
+                readBack = { "never" },
+                release = { events += "release guessed ID" }
+            )
+        }
+        assertTrue(result.isFailure)
+        assertEquals(listOf("create"),events)
     }
 }

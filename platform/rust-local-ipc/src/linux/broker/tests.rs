@@ -697,3 +697,119 @@ fn same_owner_values_in_other_live_source_or_control_objects_do_not_authorize() 
         Err(IpcError::Stale)
     );
 }
+
+#[cfg(feature = "pathname-tests")]
+fn trusted_client_read(l: &mut Lab, epoch: u8, state: crate::OfflineDisplayState) {
+    let (auth, _) = l.issue(epoch).unwrap();
+    let mut session = auth
+        .bind(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+        )
+        .unwrap();
+    let client = session.local_read_client().unwrap();
+    assert_eq!(
+        session.local_read_client().err(),
+        Some(crate::ClientError::Unauthorized)
+    );
+    let before = l.journal.snapshot().unwrap();
+    let bytes = fs::read(l.journal_path.join("journal.state")).unwrap();
+    let peer = thread::spawn(move || client.read_status());
+    session
+        .serve_one(
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+        )
+        .unwrap();
+    let view = peer.join().unwrap().unwrap();
+    assert_eq!(view.state(), state);
+    assert_eq!(view.owner(), owner_epoch(l.owner).unwrap());
+    assert_eq!(view.state_version(), Counter(before.transaction));
+    assert_eq!(
+        view.stopped_clean(),
+        state == crate::OfflineDisplayState::Stopped
+    );
+    assert_eq!(l.journal.snapshot().unwrap(), before);
+    assert_eq!(
+        fs::read(l.journal_path.join("journal.state")).unwrap(),
+        bytes
+    );
+    assert!(!l.socket_root.join(SOCKET_NAME).exists());
+}
+#[cfg(feature = "pathname-tests")]
+#[test]
+fn real_pathname_minted_read_client_roundtrip_real_offline_broker_states() {
+    let mut l = Lab::new(true);
+    let ticket = l.launch(None);
+    let child = l.observe_child(ticket, 5);
+    trusted_client_read(&mut l, 70, crate::OfflineDisplayState::Starting);
+    let cleanup = l.stop(6);
+    l.wait_settled(ticket);
+    trusted_client_read(&mut l, 71, crate::OfflineDisplayState::Stopping);
+    l.cleanup(ticket, cleanup, child, 7);
+    trusted_client_read(&mut l, 72, crate::OfflineDisplayState::Stopped);
+}
+#[cfg(feature = "pathname-tests")]
+#[test]
+fn read_client_refuses_replaced_endpoint_leaves_foreign_file_untouched() {
+    let mut l = Lab::new(false);
+    let (auth, _) = l.issue(73).unwrap();
+    let mut session = auth
+        .bind(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+        )
+        .unwrap();
+    let client = session.local_read_client().unwrap();
+    let path = session.socket_path().to_path_buf();
+    fs::rename(&path, l.socket_root.join("prior.sock")).unwrap();
+    fs::write(&path, b"other fixture").unwrap();
+    assert_eq!(
+        client.read_status(),
+        Err(crate::ClientError::UnsafeEndpoint)
+    );
+    drop(session);
+    assert_eq!(fs::read(&path).unwrap(), b"other fixture");
+
+    // A rejected mint itself consumes the one client issuance; it cannot
+    // later be reused by restoring a path or waiting for some other socket.
+    fs::remove_file(&path).unwrap();
+    let (auth, _) = l.issue(74).unwrap();
+    let mut session = auth
+        .bind(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+        )
+        .unwrap();
+    fs::rename(&path, l.socket_root.join("prior2.sock")).unwrap();
+    fs::write(&path, b"mint rejected fixture").unwrap();
+    assert_eq!(
+        session.local_read_client().err(),
+        Some(crate::ClientError::UnsafeEndpoint)
+    );
+    assert_eq!(
+        session.local_read_client().err(),
+        Some(crate::ClientError::Unauthorized)
+    );
+    drop(session);
+    assert_eq!(fs::read(&path).unwrap(), b"mint rejected fixture");
+}

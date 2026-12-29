@@ -1,0 +1,94 @@
+{
+  "assets": {
+    "app/src/main/ic_launcher-playstore.png": {
+      "bytes": 215729,
+      "height": 512,
+      "sha256": "14e6fd85c5f19fa2f7c8ac6694fc00de39aaefe881acff0ed4d19853d580ecfa",
+      "translucent": 163371,
+      "transparent": 97896,
+      "width": 512
+    },
+    "app/src/main/ic_launcher-web.png": {
+      "bytes": 215729,
+      "height": 512,
+      "sha256": "14e6fd85c5f19fa2f7c8ac6694fc00de39aaefe881acff0ed4d19853d580ecfa",
+      "translucent": 163371,
+      "transparent": 97896,
+      "width": 512
+    },
+    "app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.webp": {
+      "bytes": 41994,
+      "height": 432,
+      "sha256": "34fe17a9942183d22976b24c7261a0ea9370251a5cedba65311ab4beaaed9903",
+      "translucent": 40801,
+      "transparent": 145345,
+      "width": 432
+    },
+    "app/src/main/res/mipmap-hdpi/ic_launcher.png": {
+      "bytes": 6730,
+      "height": 72,
+      "sha256": "d62dba3dc44272adf7e6467f004955795ef07060d3ec664ed40cfb1c98f2769c",
+      "translucent": 2740,
+      "transparent": 2329,
+      "width": 72
+    },
+    "app/src/main/res/mipmap-mdpi/ic_launcher.png": {
+      "bytes": 3635,
+      "height": 48,
+      "sha256": "6cfe953f59b75bdd41e840716db326fe42893fb116b0b383623ff1644f417fa1",
+      "translucent": 1215,
+      "transparent": 1011,
+      "width": 48
+    },
+    "app/src/main/res/mipmap-xhdpi/ic_banner.png": {
+      "bytes": 29237,
+      "height": 180,
+      "sha256": "b0bbb9f9efdd0745a279383abb0cf55610ed7b2491615a980c4dc47ad779a289",
+      "translucent": 15983,
+      "transparent": 41323,
+      "width": 320
+    },
+    "app/src/main/res/mipmap-xhdpi/ic_launcher.png": {
+      "bytes": 10644,
+      "height": 96,
+      "sha256": "ebea97b4916b0f415d40779870ba0e03bd1897eda7c06f74b752543c0517448a",
+      "translucent": 4848,
+      "transparent": 4201,
+      "width": 96
+    },
+    "app/src/main/res/mipmap-xxhdpi/ic_launcher.png": {
+      "bytes": 20560,
+      "height": 144,
+      "sha256": "a215e649b0f14efe0694c90b5f72a9860293eb52a54ec90249ffe861137b7eb6",
+      "translucent": 10880,
+      "transparent": 9603,
+      "width": 144
+    },
+    "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": {
+      "bytes": 32977,
+      "height": 192,
+      "sha256": "d424e2684b556124b736d6afce8295f3601072582a8598f10585c8e014bd78c0",
+      "translucent": 19335,
+      "transparent": 17193,
+      "width": 192
+    },
+    "design/src/main/res/drawable-nodpi/ic_brand_mark.webp": {
+      "bytes": 41518,
+      "height": 256,
+      "sha256": "838d7e21544b704ab0bd1553da9e2666900b672d43462e2db7d18eabffc995f4",
+      "translucent": 40801,
+      "transparent": 24257,
+      "width": 256
+    },
+    "platform/web-ui/brand-logo.png": {
+      "bytes": 19436,
+      "height": 128,
+      "sha256": "35c514fbb066ca5a08451ec4e9988f3405a56daad54b0454016a03990493646c",
+      "translucent": 10230,
+      "transparent": 5906,
+      "width": 128
+    }
+  },
+  "source": "brand/blueplanet-official.png",
+  "sourceSha256": "c0c02710183b85295179068f5cf6f899fa4de22b56caf410c8d466087dd330af"
+}

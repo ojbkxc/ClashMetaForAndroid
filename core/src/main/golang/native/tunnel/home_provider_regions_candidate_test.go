@@ -3,12 +3,9 @@ package tunnel
 import (
 	"errors"
 	"reflect"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
@@ -19,71 +16,6 @@ import (
 	MT "github.com/metacubex/mihomo/tunnel"
 )
 
-// Test-only candidate; source would have to come from the actual loaded
-// profile under service/profile-load locks and with external control disabled.
-type homeProviderScope struct {
-	profile, group                    string
-	readyGeneration, observationEpoch uint64
-	mode                              MT.TunnelMode
-	root                              C.Proxy
-	registered                        map[string]P.ProxyProvider
-	controllerSafe                    bool
-}
-type providerVersionStamp struct {
-	provider P.ProxyProvider
-	version  uint32
-}
-type homeProviderStamp struct {
-	profile, group string
-	generation     uint64
-	mode           MT.TunnelMode
-	root           C.Proxy
-	providers      []providerVersionStamp
-}
-
-func (a homeProviderStamp) equal(b homeProviderStamp) bool {
-	if a.profile != b.profile || a.group != b.group || a.generation != b.generation || a.mode != b.mode || a.root != b.root || len(a.providers) != len(b.providers) {
-		return false
-	}
-	for i, v := range a.providers {
-		if v != b.providers[i] {
-			return false
-		}
-	}
-	return true
-}
-func staticHomeProviderName(name string) bool {
-	return len(name) > 0 && len(name) <= 512 && strings.TrimSpace(name) != "" && utf8.ValidString(name) && strings.IndexFunc(name, unicode.IsControl) < 0
-}
-func observeProviderStamp(v homeProviderScope) (homeProviderStamp, outboundgroup.ProxyGroup, bool) {
-	if !v.controllerSafe || v.profile == "" || v.readyGeneration == 0 || v.root == nil || v.root.Name() != v.group || !staticHomeProviderName(v.group) ||
-		(v.mode != MT.Rule && v.mode != MT.Global) || (v.mode == MT.Global) != (v.group == "GLOBAL") {
-		return homeProviderStamp{}, nil, false
-	}
-	g, ok := v.root.Adapter().(outboundgroup.ProxyGroup)
-	if !ok || g.Name() != v.group || (g.Hidden() && v.group != "GLOBAL") {
-		return homeProviderStamp{}, nil, false
-	}
-	providers := g.Providers()
-	if len(providers) > 128 {
-		return homeProviderStamp{}, nil, false
-	}
-	stamp := homeProviderStamp{profile: v.profile, group: v.group, generation: v.readyGeneration, mode: v.mode, root: v.root}
-	seen := map[P.ProxyProvider]bool{}
-	for _, pd := range providers {
-		if pd == nil || seen[pd] || !staticHomeProviderName(pd.Name()) || v.registered[pd.Name()] != pd {
-			return homeProviderStamp{}, nil, false
-		}
-		seen[pd] = true
-		switch pd.VehicleType() {
-		case P.HTTP, P.File, P.Inline, P.Compatible:
-		default:
-			return homeProviderStamp{}, nil, false
-		}
-		stamp.providers = append(stamp.providers, providerVersionStamp{pd, pd.Version()})
-	}
-	return stamp, g, true
-}
 func collectLoadedProviderNames(stamp homeProviderStamp, g outboundgroup.ProxyGroup) ([]string, bool) {
 	// Reject known excess before upstream GroupBase can enumerate/filter it.
 	total := 0

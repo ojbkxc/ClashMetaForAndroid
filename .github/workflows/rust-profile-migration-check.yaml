@@ -1,0 +1,51 @@
+name: Rust profile migration candidates
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'platform/rust-profile-import/**'
+      - 'platform/rust-profile-stage/**'
+      - 'platform/rust-profile-install/**'
+      - 'core/src/main/golang/native/config/purpose_routes.go'
+      - 'tools/generate_rust_purpose_catalog.py'
+      - 'tools/test_pure_rust_apk.py'
+      - '.github/scripts/verify-pure-rust-apk.py'
+      - '.github/workflows/rust-profile-migration-check.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [rust-profile-import, rust-profile-stage, rust-profile-install]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install pinned compiler and verify candidate contract
+        working-directory: platform/${{ matrix.crate }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          cargo +1.100.1 fetch --locked --target x86_64-unknown-linux-gnu
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 clippy --locked --offline --all-targets -- -D warnings
+          cargo +1.100.1 test --locked --offline
+          cargo +1.100.1 test --locked --offline --release
+          cargo +1.100.1 build --locked --offline --release
+  static-apk-gate-fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify catalogue drift and synthetic rejection fixtures only
+        run: |
+          set -euo pipefail
+          python3 -B tools/generate_rust_purpose_catalog.py --check
+          python3 -B -m unittest discover -s tools -p test_pure_rust_apk.py

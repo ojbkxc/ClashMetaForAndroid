@@ -8,7 +8,7 @@ import kotlinx.coroutines.withContext
 /** One explicit, newly created local-file draft. No retry, selection, delete
  * or action against another owner. The service owns validation/installation. */
 internal object LocalDraftImportTransaction {
-    suspend fun <Id> run(
+    suspend fun <Id : Any> run(
         current: () -> Boolean,
         create: suspend () -> Id,
         write: suspend (Id) -> Unit,
@@ -16,11 +16,22 @@ internal object LocalDraftImportTransaction {
         readBack: suspend (Id) -> String?,
         release: suspend (Id) -> Unit,
     ): String {
-        currentCoroutineContext().ensureActive()
+        val caller = currentCoroutineContext()
+        caller.ensureActive()
         check(current())
-        val id = create()
+        var receipt: Id? = null
         try {
-            currentCoroutineContext().ensureActive()
+            // The remote may allocate a draft and suspend before returning
+            // its UUID. Draining only that short local create call lets us
+            // own the exact cleanup receipt even if cancellation raced it.
+            // Never put a scan's credentials, validation or commit here.
+            withContext(NonCancellable) {
+                caller.ensureActive()
+                check(current())
+                receipt = create()
+            }
+            val id = requireNotNull(receipt)
+            caller.ensureActive()
             check(current())
             write(id)
             currentCoroutineContext().ensureActive()
@@ -32,8 +43,12 @@ internal object LocalDraftImportTransaction {
             check(current())
             return name
         } finally {
-            withContext(NonCancellable) {
-                if (current()) runCatching { release(id) }
+            receipt?.let { id ->
+                withContext(NonCancellable) {
+                    // A missing receipt or retired manager is not authority
+                    // to discover/guess a UUID or release via another owner.
+                    if (current()) runCatching { release(id) }
+                }
             }
         }
     }

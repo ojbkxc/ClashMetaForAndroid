@@ -60,6 +60,7 @@ small, .small { font-size: .8125rem; line-height: 1.5; color: var(--secondary); 
 .nav-btn[aria-current="page"] { background: var(--surface); color: var(--ink); font-weight: 650; }
 .nav-btn:hover { background: var(--surface-hover); color: var(--ink); }
 .sidebar-brand { display: none; }
+.sidebar-brand-mark { display: block; width: 36px; height: 36px; object-fit: contain; }
 .card { border-radius: var(--radius); background: var(--surface); padding: 1rem; min-width: 0; display: grid; gap: .65rem; }
 .surface { display: grid; gap: var(--gap); min-width: 0; align-content: start; }
 .section-title { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }

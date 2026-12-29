@@ -107,7 +107,8 @@ switches, loads localStorage, or listens to cross-frame messages.
 Deployable file allowlist for a future authenticated host (not served by
 this candidate): index.html, styles.css, main.mjs, ui.mjs, model.mjs,
 globe-model.mjs, globe-view.mjs, globe-texture.mjs, globe-atlas.mjs,
-globe-earth-texture.jpg.
+globe-earth-texture.jpg, brand-logo.png.
+The brand PNG is an offline alpha-preserving size derivative of the approved artwork; it is not a live globe or traffic sensor.
 Serve all via a trusted local adapter HTTPS/local IPC solution only after
 security acceptance; serve modules with the appropriate JavaScript MIME.
 The offline page has a restrictive CSP with connect-src 'none'; future

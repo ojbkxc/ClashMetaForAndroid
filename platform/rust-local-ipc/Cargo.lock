@@ -134,6 +134,7 @@ dependencies = [
  "lxseek-rust-host",
  "lxseek-rust-module-lifecycle",
  "lxseek-rust-web-projection",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

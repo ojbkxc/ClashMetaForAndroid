@@ -1,0 +1,182 @@
+use crate::ImportError as E;
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, net::Ipv6Addr};
+const LIMIT: usize = 1800;
+fn hex(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        _ => None,
+    }
+}
+fn unescape(text: &str, query: bool) -> Result<String, E> {
+    let b = text.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hi = b
+                .get(i + 1)
+                .copied()
+                .and_then(hex)
+                .ok_or(E::UnsupportedFormat)?;
+            let lo = b
+                .get(i + 2)
+                .copied()
+                .and_then(hex)
+                .ok_or(E::UnsupportedFormat)?;
+            out.push(hi * 16 + lo);
+            i += 3;
+        } else {
+            out.push(if query && b[i] == b'+' { b' ' } else { b[i] });
+            i += 1
+        }
+    }
+    let value = String::from_utf8(out).map_err(|_| E::UnsupportedFormat)?;
+    if value.is_empty() || value.len() > 1024 || value.chars().any(char::is_control) {
+        return Err(E::UnsupportedFormat);
+    }
+    Ok(value)
+}
+fn escape(s: &str, query: bool) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) || (!query && b"$&+,;=".contains(&b)) {
+            out.push(char::from(b))
+        } else if query && b == b' ' {
+            out.push('+')
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[(b >> 4) as usize]));
+            out.push(char::from(HEX[(b & 15) as usize]));
+        }
+    }
+    out
+}
+fn host_port(s: &str) -> Result<(&str, u16), E> {
+    let (host, port) = if let Some(rest) = s.strip_prefix('[') {
+        let (h, p) = rest.split_once("]:").ok_or(E::UnsupportedFormat)?;
+        if h.parse::<Ipv6Addr>().is_err() {
+            return Err(E::UnsupportedFormat);
+        }
+        (h, p)
+    } else {
+        let (h, p) = s.rsplit_once(':').ok_or(E::UnsupportedFormat)?;
+        if h.is_empty()
+            || !h
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+        {
+            return Err(E::UnsupportedFormat);
+        }
+        (h, p)
+    };
+    if host.len() > 1024 {
+        return Err(E::UnsupportedFormat);
+    }
+    let n = port.parse::<u16>().map_err(|_| E::UnsupportedFormat)?;
+    if n == 0 || n.to_string() != port {
+        return Err(E::UnsupportedFormat);
+    }
+    Ok((host, n))
+}
+fn bandwidth(s: &str) -> bool {
+    let (n, unit) = s.split_once(' ').map_or((s, None), |(a, b)| (a, Some(b)));
+    !n.is_empty()
+        && n.len() <= 6
+        && n.bytes().all(|b| b.is_ascii_digit())
+        && unit.is_none_or(|u| {
+            matches!(
+                u,
+                "Bps"
+                    | "bps"
+                    | "KBps"
+                    | "Kbps"
+                    | "MBps"
+                    | "Mbps"
+                    | "GBps"
+                    | "Gbps"
+                    | "TBps"
+                    | "Tbps"
+            )
+        })
+}
+pub(super) fn parse(raw: &str) -> Result<Value, E> {
+    let raw = raw.strip_suffix('\n').unwrap_or(raw);
+    if raw.len() > LIMIT || raw.is_empty() || raw.chars().any(char::is_control) {
+        return Err(E::UnsupportedFormat);
+    }
+    let (kind, rest) = raw.split_once("://").ok_or(E::UnsupportedFormat)?;
+    if !matches!(kind, "hysteria2" | "anytls") {
+        return Err(E::UnsupportedFormat);
+    }
+    let rest = rest
+        .strip_suffix("#Shared%20node")
+        .ok_or(E::UnsupportedFormat)?;
+    let (authority, query) = if let Some((a, q)) = rest.split_once('?') {
+        (a, Some(q))
+    } else {
+        (rest, None)
+    };
+    let (user, endpoint) = authority.split_once('@').ok_or(E::UnsupportedFormat)?;
+    if user.contains(':') || endpoint.contains('@') {
+        return Err(E::UnsupportedFormat);
+    }
+    let password = unescape(user, false)?;
+    let (host, port) = host_port(endpoint)?;
+    let mut params = BTreeMap::new();
+    if let Some(query) = query {
+        if query.is_empty() {
+            return Err(E::UnsupportedFormat);
+        }
+        for pair in query.split('&') {
+            let (k, v) = pair.split_once('=').ok_or(E::UnsupportedFormat)?;
+            let key = unescape(k, true)?;
+            let value = unescape(v, true)?;
+            if key != "sni"
+                && !(kind == "hysteria2" && matches!(key.as_str(), "alpn" | "up" | "down"))
+            {
+                return Err(E::UnsupportedFormat);
+            }
+            if params.insert(key, value).is_some() {
+                return Err(E::UnsupportedFormat);
+            }
+        }
+    }
+    if params.get("alpn").is_some_and(|v| v != "h3")
+        || ["up", "down"]
+            .iter()
+            .any(|k| params.get(*k).is_some_and(|v| !bandwidth(v)))
+    {
+        return Err(E::UnsupportedFormat);
+    }
+    let endpoint = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let mut rebuilt = format!("{kind}://{}@{endpoint}", escape(&password, false));
+    for (i, (k, v)) in params.iter().enumerate() {
+        rebuilt.push(if i == 0 { '?' } else { '&' });
+        rebuilt.push_str(&escape(k, true));
+        rebuilt.push('=');
+        rebuilt.push_str(&escape(v, true));
+    }
+    rebuilt.push_str("#Shared%20node");
+    if rebuilt != raw {
+        return Err(E::UnsupportedFormat);
+    }
+    let mut row = json!({"name":"Shared node","type":kind,"server":host,"port":port,"password":password,"skip-cert-verify":false});
+    let m = row.as_object_mut().ok_or(E::Format)?;
+    if kind == "anytls" {
+        m.insert("udp".into(), json!(true));
+    }
+    for (k, v) in params {
+        m.insert(k.clone(), if k == "alpn" { json!([v]) } else { json!(v) });
+    }
+    Ok(
+        json!({"mode":"rule","proxies":[row],"proxy-groups":[{"name":"PROXY","type":"select","proxies":["Shared node"]}],"rules":["MATCH,PROXY"]}),
+    )
+}
