@@ -3,14 +3,14 @@
 # No generic deletion path. The workflow verifies the signed APK before backup.
 set -Eeuo pipefail
 [[ "${GITHUB_REPOSITORY:-}" == ojbkxc/ClashMetaForAndroid ]]
-[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200045 ]]
+[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200046 ]]
 repo="repos/$GITHUB_REPOSITORY"
 target=$(git rev-parse HEAD)
 [[ "$target" == "$GITHUB_SHA" ]]
-old=669a94f9402b7dcef009140a8d1fbd714e3cd453
-old_id=502062844
-old_hash=0fb9a9b571672c50776a3fc92bdcb672856cb06b2e8b5c4945cd6d4605da0216
-old_sidecar=d60d001e4347451963193ca413744b7799669d1433e94117d4b67bc0997b22d8
+old=d6bd02153c923ad4c6ec1033458ddded067a8509
+old_id=502343312
+old_hash=b8a65aa77b275ef910233f1a19583a9843ad043ecb7fb0c3e08ab5d29a7d39d8
+old_sidecar=31dd28e00f19390cc4c9a6443223bbdc27c1b23c3a9e47abe99f6791951ee9b8
 apk="cmfa-$TAG-alpha-arm64-v8a.apk"
 backup="release-backup/$TAG"
 assert_main() { [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]; }
@@ -29,9 +29,9 @@ old_metadata() {
       --arg hash "sha256:$old_hash" --arg sidecar "sha256:$old_sidecar" \
       '.id == $id and .tag_name == $tag and .target_commitish == $old and
        (.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-       (.body | contains("<!-- android-version-code: 200044 -->")) and
-       any(.assets[]; .name == $apk and .digest == $hash and .state == "uploaded") and
-       any(.assets[]; .name == ($apk + ".sha256") and .digest == $sidecar and .state == "uploaded")' "$out"
+       (.body | contains("<!-- android-version-code: 200045 -->")) and
+       any(.assets[]; .name == $apk and .size == 25293363 and .digest == $hash and .state == "uploaded") and
+       any(.assets[]; .name == ($apk + ".sha256") and .size == 98 and .digest == $sidecar and .state == "uploaded")' "$out"
 }
 assert_original_set() {
     assert_main
@@ -74,16 +74,14 @@ assert_backup_unchanged
 [[ -f "dist/$apk" && -f "dist/$apk.sha256" ]]
 (cd dist && sha256sum -c "$apk.sha256")
 cat > notes.md <<'NOTES'
-<!-- android-version-code: 200045 -->
+<!-- android-version-code: 200046 -->
 
 ## 蓝星网络 v2.0.3
-Android ARM64 · com.lxseek.alpha · 200045
+Android ARM64 · com.lxseek.alpha · 200046
 
-- 兼容旧版、缺失或初始化失败的 Android System WebView：提供原生邮箱密码登录入口，不再强制依赖 WebView 安全消息功能。
-- 原生登录仅通过已配置的第一方面板 HTTPS API；服务器认证通过后验证账户一致性，保持原有账户与订阅同步流程。服务端要求的额外验证仍需正常完成。
-- 强化登录取消、账户切换和旧浏览器会话隔离；不把原生凭据注入网页，保留外部浏览器和手动导入方案。
-- 增加 WebView 兼容性诊断和脱敏的错误反馈，支持中英文与繁体中文。
-- 保留上版分流管理、订阅转换、首页和代理 UI、六路并发测速及用户配置。
+- 分流服务按中国内地、香港、海外分组，可手动为内置银行及常用网站的指定域名选择线路，并使用本地图标。规则不覆盖整个银行应用。
+- 精简节点测速标签；首页节点按当前代理选择读取，不因列表排序显示其他线路。
+- 保留旧版 WebView 的原生登录备选，以及外部浏览器、手动导入方式。
 - 原包名、ARM64 与历史签名保持不变，支持覆盖安装。
 NOTES
 
@@ -154,7 +152,7 @@ new_metadata() {
     gh api "$repo/releases/$id" > "$out"
     jq -e --argjson id "$id" --arg tag "$tag" --arg target "$target" --arg apk "$apk" --argjson draft "$is_draft" \
        '.id == $id and .draft == $draft and (.prerelease == false) and .tag_name == $tag and
-        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200045 -->")) and
+        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200046 -->")) and
         (.assets | length == 2) and
         any(.assets[]; .name == $apk and .state == "uploaded") and
         any(.assets[]; .name == ($apk + ".sha256") and .state == "uploaded")' "$out"
