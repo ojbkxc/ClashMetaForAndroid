@@ -20,7 +20,7 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
     private val binding = DesignLocalPurposeBinding.inflate(context.layoutInflater, context.root, false)
     override val root: View get() = binding.root
 
-    private val panel = LocalPurposeRouteSheet(context,
+    private val panel: LocalPurposeRouteSheet = LocalPurposeRouteSheet(context,
         refresh = { if (!requests.trySend(Request.Refresh).isSuccess) showFailure() },
         save = { snapshot, purpose, group ->
             if (!requests.trySend(Request.Save(snapshot, purpose, group)).isSuccess) showFailure()
@@ -38,6 +38,6 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
         binding.pageRefresh.setOnClickListener { panel.requestRefresh() }
     }
 
-    fun update(snapshot: LocalPurposeRoutes) = panel.update(snapshot)
-    fun showFailure() = panel.showFailure()
+    fun update(snapshot: LocalPurposeRoutes): Unit { panel.update(snapshot) }
+    fun showFailure(): Unit { panel.showFailure() }
 }
