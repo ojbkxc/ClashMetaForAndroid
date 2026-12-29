@@ -69,7 +69,7 @@ class ProxyDesign(
         object Filter : Request()
         object ChoosePurpose : Request()
         object RefreshLocalPurposeRoutes : Request()
-        data class SaveLocalPurposeRoute(val snapshot: LocalPurposeRoutes, val purpose: String, val group: String) : Request()
+        data class SaveLocalPurposeRoute(val snapshot: LocalPurposeRoutes, val purpose: String, val group: String, val epoch: Long) : Request()
         object ReLaunch : Request()
         class QueryNodeShare(val session: NodeShareInteraction.Session) : Request()
         class ExportNodeShare(val session: NodeShareInteraction.Session, val ticket: String) : Request()
@@ -99,6 +99,7 @@ class ProxyDesign(
     private var regionSheet: RouteRegionSheet? = null
     private var pendingLocate: Pair<Int, Long>? = null
     private var localPurposeSheet: LocalPurposeRouteSheet? = null
+    private var localPurposeEpoch = 0L
     private val nodeShare = NodeShareInteraction()
     private var nodeActions: NodeActionsDialog? = null
     private var nodeShareConfirmation: androidx.appcompat.app.AlertDialog? = null
@@ -106,6 +107,8 @@ class ProxyDesign(
 
     val isLocalPurposeSheetOpen: Boolean get() =
         effectiveMode == TunnelState.Mode.Rule && localPurposeSheet?.isShowing == true
+
+    val localPurposeSession: Long? get() = localPurposeEpoch.takeIf { isLocalPurposeSheetOpen }
 
     fun showLocalPurposeRoutes(snapshot: LocalPurposeRoutes) {
         if (isLocalPurposeSheetOpen) localPurposeSheet?.update(snapshot)
@@ -117,13 +120,14 @@ class ProxyDesign(
 
     private fun openLocalPurposeRoutes() {
         if (effectiveMode != TunnelState.Mode.Rule || isLocalPurposeSheetOpen) return
+        val epoch = ++localPurposeEpoch
         localPurposeSheet = LocalPurposeRouteSheet(context,
-            refresh = { requests.trySend(Request.RefreshLocalPurposeRoutes) },
+            refresh = { if (!requests.trySend(Request.RefreshLocalPurposeRoutes).isSuccess) showLocalPurposeFailure() },
             save = { snapshot, purpose, group ->
-                requests.trySend(Request.SaveLocalPurposeRoute(snapshot, purpose, group))
+                if (!requests.trySend(Request.SaveLocalPurposeRoute(snapshot, purpose, group, epoch)).isSuccess) showLocalPurposeFailure()
             },
         ).also { it.show() }
-        requests.trySend(Request.RefreshLocalPurposeRoutes)
+        if (!requests.trySend(Request.RefreshLocalPurposeRoutes).isSuccess) showLocalPurposeFailure()
     }
 
     private val menu: ProxyMenu by lazy {

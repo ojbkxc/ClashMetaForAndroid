@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import com.github.kr328.clash.remote.StatusClient
+import com.github.kr328.clash.remote.Remote
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.core.content.ContextCompat
@@ -248,12 +249,21 @@ class MainActivity : BaseActivity<MainDesign>() {
                             }
                             try {
                                 val before = outgoing.snapshot
-                                val result = withTimeoutOrNull(8000L) {
-                                    withClash {
-                                        parseLocalPurposeRoutes(patchLocalPurposeRoute(
-                                            before.profileId, before.revision, before.generation,
-                                            outgoing.purpose, ""))
+                                val result = try {
+                                    withTimeoutOrNull(8000L) {
+                                        withContext(Dispatchers.IO) {
+                                            val remote = Remote.service.remote.get()
+                                            check(Remote.service.remote.isCurrent(remote))
+                                            parseLocalPurposeRoutes(remote.clash().patchLocalPurposeRoute(
+                                                before.profileId, before.revision, before.generation,
+                                                outgoing.purpose, ""))
+                                        }
                                     }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) { null } ?: withTimeoutOrNull(3500L) {
+                                    // Unknown write outcome: query only, never replay the removal.
+                                    withClash { parseLocalPurposeRoutes(queryLocalPurposeRoutes()) }
                                 }
                                 if (result == null) {
                                     design.showPurposeRecoveryFailure()

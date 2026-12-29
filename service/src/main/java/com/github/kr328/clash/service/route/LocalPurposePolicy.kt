@@ -1,6 +1,7 @@
 package com.github.kr328.clash.service.route
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.util.UUID
 import java.security.MessageDigest
 
@@ -35,6 +36,10 @@ internal data class LocalPurposePolicy(
         if (next == routes) return this
         return copy(revision = UUID.randomUUID().toString(), routes = next)
     }
+
+    /** Explicit reset of only this profile's local overlay. Never touches the subscription. */
+    fun reset(): LocalPurposePolicy =
+        if (routes.isEmpty()) this else copy(revision = UUID.randomUUID().toString(), routes = emptyList())
 
     fun validate(id: UUID): LocalPurposePolicy {
         require(profileId == id.toString())
@@ -101,5 +106,25 @@ internal data class LocalPurposePolicy(
 
         const val MAX_POLICY_BYTES = 192 * 1024
         private val digest = Regex("[0-9a-f]{64}")
+    }
+}
+
+
+/** Explicit generated serializer: stable in a shrunk release and used by the
+ * actual AtomicFile path as well as host tests. Limits are enforced both ways. */
+internal object LocalPurposePolicyCodec {
+    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = false }
+
+    fun encode(id: UUID, policy: LocalPurposePolicy): ByteArray =
+        json.encodeToString(LocalPurposePolicy.serializer(), policy.validate(id))
+            .toByteArray(Charsets.UTF_8).also {
+                require(it.size <= LocalPurposePolicy.MAX_POLICY_BYTES)
+            }
+
+    fun decode(id: UUID, bytes: ByteArray): LocalPurposePolicy {
+        require(bytes.size <= LocalPurposePolicy.MAX_POLICY_BYTES)
+        // Malformed UTF-8 must not silently change a saved route identifier.
+        val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        return json.decodeFromString(LocalPurposePolicy.serializer(), text).validate(id)
     }
 }

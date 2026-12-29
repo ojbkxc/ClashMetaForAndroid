@@ -2,6 +2,7 @@ package com.github.kr328.clash.service.route
 
 import android.content.Context
 import android.util.AtomicFile
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.service.data.Imported
@@ -9,11 +10,11 @@ import com.github.kr328.clash.service.data.ImportedDao
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.service.util.sendProfileChanged
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import com.github.kr328.clash.service.StatusProvider
 import com.github.kr328.clash.service.canApplyManualSelection
 import kotlinx.serialization.json.*
@@ -45,7 +46,7 @@ internal object LocalPurposeRoutes {
 
     private fun read(context: Context, id: UUID): LocalPurposePolicy {
         val file = atomic(context, id)
-        val text = try {
+        val bytes = try {
             file.openRead().use { input ->
                 val bytes = ByteArray(LocalPurposePolicy.MAX_POLICY_BYTES + 1)
                 var count = 0
@@ -55,21 +56,27 @@ internal object LocalPurposeRoutes {
                     count += n
                 }
                 require(count < bytes.size)
-                String(bytes, 0, count, Charsets.UTF_8)
+                bytes.copyOf(count)
             }
         } catch (missing: FileNotFoundException) {
-            if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists() ||
-                File(file.baseFile.path + ".new").exists()) throw missing
+            if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) throw missing
+            // No committed file (or recoverable legacy backup) exists. A lone
+            // .new is an interrupted first write, never an authoritative policy.
+            // All readers/writers share ProfileProcessor.edit, so no live write
+            // can own this temporary file.
+            val unfinished = File(file.baseFile.path + ".new")
+            if (unfinished.exists() && !unfinished.delete() && unfinished.exists()) throw missing
             return LocalPurposePolicy(id.toString())
         }
-        return json.decodeFromString<LocalPurposePolicy>(text).validate(id)
+        return LocalPurposePolicyCodec.decode(id, bytes)
     }
 
     private fun write(context: Context, id: UUID, policy: LocalPurposePolicy) {
         val file = atomic(context, id)
-        check(file.baseFile.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
-        val bytes = json.encodeToString(policy.validate(id)).toByteArray(Charsets.UTF_8)
-        require(bytes.size <= LocalPurposePolicy.MAX_POLICY_BYTES)
+        val parent = requireNotNull(file.baseFile.parentFile)
+        if (!parent.isDirectory) parent.mkdirs()
+        check(parent.isDirectory)
+        val bytes = LocalPurposePolicyCodec.encode(id, policy)
         val stream = file.startWrite()
         try {
             stream.write(bytes)
@@ -118,6 +125,7 @@ internal object LocalPurposeRoutes {
         // before applying, independent of unrelated raw YAML bytes.
         if (!current.policy.validFor(current.source)) {
             rejected = candidate
+            diagnostic(11, true)
             error("purpose_routes_needs_reselect")
         }
         val routes = current.policy.routes
@@ -136,10 +144,12 @@ internal object LocalPurposeRoutes {
             // JNI has no cancellation; drain the load before unlocking the profile files.
             withContext(NonCancellable) { Clash.loadWithPurposeRoutes(path, payload).await() }
             loaded = candidate
+            if (current.policy.revision != "0") diagnostic(10)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             if (routes.isNotEmpty()) rejected = candidate
+            if (current.policy.revision != "0") diagnostic(11, true)
             throw error
         }
     }
@@ -178,7 +188,7 @@ internal object LocalPurposeRoutes {
         }.toMap()
     }
 
-    private fun snapshot(context: Context, input: Input?, error: String? = null): String {
+    private fun snapshot(context: Context, input: Input?, error: String? = null, failure: Int? = null): String {
         val live = loaded
         // A native receipt validates installed rule identity and each selected
         // group, then serializes the full catalog. Read it once under this
@@ -202,6 +212,7 @@ internal object LocalPurposeRoutes {
             put("revision", input?.policy?.revision ?: "")
             put("generation", input?.generation ?: "")
             put("status", status)
+            failure?.let { put("failure", it) }
             putJsonArray("routes") { input?.policy?.routes.orEmpty().forEach { route -> addJsonObject {
                 put("purpose", route.purpose)
                 put("group", route.group)
@@ -230,31 +241,80 @@ internal object LocalPurposeRoutes {
         }
     } catch (_: Exception) { "invalid" }
 
+    private fun diagnostic(stage: Int, warning: Boolean = false) {
+        D.record(D.Source.PROFILE, D.Event.PURPOSE_ROUTE_STAGE,
+            if (warning) D.Level.WARNING else D.Level.INFO, stage)
+    }
+
     suspend fun query(context: Context): String = try {
         snapshot(context, active(context))
-    } catch (_: Exception) { snapshot(context, null, "unavailable") }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        diagnostic(1, true)
+        snapshot(context, null, "unavailable", 1)
+    }
 
     suspend fun patch(context: Context, profileId: String, revision: String, generation: String,
                       purpose: String, group: String): String {
-        val current = try { active(context) } catch (_: Exception) { null }
-            ?: return snapshot(context, null, "unavailable")
+        diagnostic(2)
+        val reset = purpose == "__reset_all__" && group.isEmpty()
+        val current = try { active(context) } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { null }
+        if (current == null) {
+            diagnostic(1, true)
+            return snapshot(context, null, "unavailable", 1)
+        }
         if (current.policy.profileId != profileId || current.policy.revision != revision ||
-            current.generation != generation) return snapshot(context, current, "conflict")
-        if (!LocalPurposePolicy.acceptsPurpose(purpose))
-            return snapshot(context, current, "failed")
+            current.generation != generation) {
+            diagnostic(3, true)
+            return snapshot(context, current, "conflict", 3)
+        }
+        if (!reset && !LocalPurposePolicy.acceptsPurpose(purpose)) {
+            diagnostic(4, true)
+            return snapshot(context, current, "failed", 4)
+        }
         val fingerprint = if (group.isEmpty()) "" else groupFingerprints(current)[group]
-            ?: return snapshot(context, current, "failed")
-        return try {
-            val next = current.policy.edit(purpose, group, current.source, current.generation, fingerprint)
-            if (next != current.policy) {
+        if (fingerprint == null) {
+            diagnostic(5, true)
+            return snapshot(context, current, "failed", 5)
+        }
+        val next = try {
+            if (reset) current.policy.reset()
+            else current.policy.edit(purpose, group, current.source, current.generation, fingerprint)
+        } catch (_: Exception) {
+            diagnostic(4, true)
+            return snapshot(context, current, "failed", 4)
+        }
+        if (next == current.policy) return snapshot(context, current)
+
+        // Once storage starts, finish the write/readback and enqueue the reload even
+        // if the calling activity leaves the screen. Never automatically retry a write.
+        currentCoroutineContext().ensureActive()
+        return withContext(NonCancellable) {
+            try {
                 write(context, current.profile.uuid, next)
+            } catch (_: Exception) {
+                // AtomicFile can report a failure after committing. Read back before
+                // deciding whether the write failed; only the exact intended policy
+                // is accepted. An unreadable record never gets overwritten.
+                val actual = runCatching { read(context, current.profile.uuid) }.getOrNull()
+                if (actual != next) {
+                    diagnostic(6, true)
+                    return@withContext snapshot(context, actual?.let { current.copy(policy = it) } ?: current, "failed", 6)
+                }
+            }
+            diagnostic(7)
+            try {
                 context.sendProfileChanged(current.profile.uuid)
+                diagnostic(8)
+            } catch (_: Exception) {
+                diagnostic(9, true)
+                // Persistence is confirmed, even if notifying the runtime fails.
+                return@withContext snapshot(context, current.copy(policy = next), "pending", 9)
             }
             snapshot(context, current.copy(policy = next))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            snapshot(context, runCatching { active(context) }.getOrNull(), "failed")
         }
     }
 }

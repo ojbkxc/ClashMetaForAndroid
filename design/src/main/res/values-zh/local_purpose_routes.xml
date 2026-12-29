@@ -2,20 +2,20 @@
 <resources>
     <string name="local_purpose_entry">分流管理</string>
     <string name="local_purpose_title">分流管理</string>
-    <string name="local_purpose_explanation">单独设置服务；未设置则继承分类默认或订阅。按已知服务域名匹配，并非整个 Android 应用。仅规则模式生效，订阅规则优先。服务地区限制仍适用。</string>
+    <string name="local_purpose_explanation">未设置服务继承默认或订阅。仅规则模式生效，订阅优先；地区限制仍适用。仅匹配服务域名，并非整个应用。</string>
     <string name="local_purpose_follow">跟随订阅</string>
     <string name="local_purpose_configured">%1$s</string>
     <string name="local_purpose_target_invalid">不可用：%1$s</string>
     <string name="local_purpose_refresh">刷新状态</string>
     <string name="local_purpose_confirm_title">保存路线</string>
-    <string name="local_purpose_confirm">将「%2$s」保存为「%1$s」的本地补充路线？订阅规则优先，服务地区限制仍适用。</string>
+    <string name="local_purpose_confirm">将「%1$s」设置为「%2$s」？订阅规则优先。</string>
     <string name="local_purpose_saving">正在保存并验证…</string>
     <string name="local_purpose_status_unavailable">暂无活动配置或核心回执。</string>
     <string name="local_purpose_status_pending">已保存，等待核心验证。</string>
     <string name="local_purpose_status_applied">本地补充规则已载入，订阅原规则仍优先。</string>
     <string name="local_purpose_status_inactive">非规则模式下不生效。</string>
     <string name="local_purpose_status_invalid">配置或路线已变更，请重选或移除本地设置。</string>
-    <string name="local_purpose_status_follow">未自定义分流。</string>
+    <string name="local_purpose_status_follow">未自定义分流</string>
     <string name="local_purpose_status_conflict">配置或设置发生变化，请刷新后再修改。</string>
     <string name="local_purpose_status_failed">未能验证结果，请刷新后再修改。</string>
     <string name="local_purpose_section_domestic">国内服务</string>
@@ -120,7 +120,7 @@
     <string name="local_purpose_service_xunlei">迅雷</string>
     <string name="local_purpose_service_huawei">华为</string>
     <string name="local_purpose_service_xiaomi">小米</string>
-    <string name="local_purpose_target_explanation">从当前配置提供的节点或分组中选择。勾选表示当前保存的路线或继承方式，不代表连接成功；订阅规则优先。</string>
+    <string name="local_purpose_target_explanation">选择当前订阅的路线，勾选表示已保存，不代表连接成功。</string>
     <string name="local_purpose_target_search">搜索节点或分组</string>
     <string name="local_purpose_target_search_empty">没有匹配的路线。</string>
     <string name="local_purpose_target_saved_unavailable">已保存的路线不可用，请重选或移除本地设置。</string>
@@ -133,9 +133,9 @@
     <string name="local_purpose_reconfirm_title">重新确认路线</string>
     <string name="local_purpose_reconfirm">为「%1$s」重新确认当前「%2$s」路线？它可能与之前保存的同名路线不同，订阅规则优先。</string>
     <string name="local_purpose_choice_selected">当前选择</string>
-    <string name="local_purpose_add">＋ 添加规则</string>
+    <string name="local_purpose_add">＋ 添加或编辑服务</string>
     <string name="local_purpose_catalog_title">服务库</string>
-    <string name="local_purpose_back_configured">返回已配置规则</string>
+    <string name="local_purpose_back_configured">查看已设置规则</string>
     <string name="local_purpose_add_website">添加自定义网站</string>
     <string name="local_purpose_website_hint">example.com</string>
     <string name="local_purpose_website_explanation">填写单个完整域名，不含网址协议、路径、IP 地址或通配符。仅匹配该域名，优先于本地服务默认，订阅规则仍优先。最多添加 32 个网站。</string>
@@ -143,7 +143,15 @@
     <string name="local_purpose_website_no_target">该网站目前没有可选择的路线。</string>
     <string name="local_purpose_select_route">选择路线</string>
     <string name="local_purpose_save_apply">保存并应用</string>
-    <string name="local_purpose_remove">清除</string>
+    <string name="local_purpose_remove">恢复默认</string>
     <string name="local_purpose_website_limit">已配置 32 个自定义网站</string>
     <string name="local_purpose_custom_websites">自定义网站</string>
+    <string name="local_purpose_reset_all">恢复全部默认</string>
+    <string name="local_purpose_reset_all_confirm">清除当前订阅的全部本地服务和网站分流？原订阅规则及其他订阅不受影响。</string>
+    <string name="local_purpose_restore_default_label">默认 · %1$s</string>
+    <string name="local_purpose_error_validation">规则设置无效，请刷新后重试。</string>
+    <string name="local_purpose_error_target">该路线已不可选，请刷新后重新选择。</string>
+    <string name="local_purpose_error_storage">未能验证本地保存，请刷新确认后重试。</string>
+    <string name="local_purpose_error_reload">已保存，但重载通知失败。请刷新或重连确认。</string>
+    <string name="local_purpose_unverified_empty">状态待确认</string>
 </resources>

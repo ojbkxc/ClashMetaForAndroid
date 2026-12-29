@@ -79,6 +79,9 @@ jobs:
       - name: Verify purpose catalog consistency
         run: python3 -m unittest discover -s tools -p test_purpose_catalog.py
 
+      - name: Test route serializer verifier
+        run: python3 -m unittest discover -s tools -p test_purpose_serializer_gate.py
+
       - name: Test Go native
         run: |
           cd $GITHUB_WORKSPACE/core/src/main/golang
@@ -86,6 +89,9 @@ jobs:
 
       - name: Build and test the unsigned arm64 package
         run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest common:testAlphaDebugUnitTest service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest app:assembleAlphaRelease
+
+      - name: Verify minified route serializer
+        run: python3 .github/scripts/verify-purpose-serializer.py app/build/outputs/apk/alpha/release/*.apk
 
       - name: Report ARM64 APK footprint
         run: python3 .github/scripts/apk-size-report.py app/build/outputs/apk/alpha/release/*.apk

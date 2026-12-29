@@ -226,7 +226,10 @@ class PurposeCatalogTest(unittest.TestCase):
         choice = CHOICE.read_text()
         self.assertIn("private var catalogOpen = false", sheet)
         self.assertIn("LocalPurposeFilter.Configured", sheet)
-        self.assertIn("if (!catalogOpen)", sheet)
+        self.assertIn("if (!catalogOpen || query.isNotBlank()", sheet)
+        self.assertIn("!hasConfigured(snapshot))", sheet)
+        self.assertIn("confirmResetAll()", sheet)
+        self.assertIn("local_purpose_restore_default_label", sheet)
         self.assertIn("snapshot.customRoutes", sheet)
         self.assertIn("showWebsiteForm()", sheet)
         self.assertIn("CustomWebsiteRoute.normalizeId", sheet)
@@ -310,7 +313,7 @@ class PurposeCatalogTest(unittest.TestCase):
             return set(re.findall(r'\bput(?:JsonArray)?\("([A-Za-z]+)"', section))
         self.assertEqual(keys(native_payload), {"profileId", "revision", "routes", "purpose", "group", "fingerprint"})
         self.assertEqual(keys(snapshot), {"profileId", "revision", "generation", "status", "routes", "purpose",
-                                          "group", "selectableGroups"})
+                                          "group", "selectableGroups", "failure"})
         self.assertIn('AtomicFile(File(context.filesDir, "local-route-policies/$id.json"))', source)
         # Raw source and config are used to derive identity digests, not to
         # expand the on-device wire schema or disclose a subscription link.
@@ -341,12 +344,19 @@ class PurposeCatalogTest(unittest.TestCase):
         sheet = SHEET.read_text()
         # A click/confirmation is the only path to saving. Filter/search/loading
         # must not mutate a persisted policy.
-        self.assertEqual(len(re.findall(r"\bsave\(snapshot, id, group\)", sheet)), 1)
+        self.assertEqual(len(re.findall(r"\bsave\(latest, id, group\)", sheet)), 1)
         confirm = sheet.split("fun confirm(group: String)", 1)[1].split("val saved = snapshot.group(id)", 1)[0]
         self.assertIn(".setPositiveButton(", confirm)
-        self.assertIn("current !== snapshot", confirm)
+        self.assertIn("current?.sameRevision(snapshot) != true", confirm)
         self.assertIn("restoreOnly && group.isNotEmpty()", confirm)
-        self.assertIn("save(snapshot, id, group)", confirm)
+        self.assertIn("submit(snapshot, id, group)", confirm)
+        submit = sheet.split("private fun submit(", 1)[1].split("private fun choose(", 1)[0]
+        self.assertIn("latest.sameRevision(before)", submit)
+        self.assertIn("latest.canChange(id, group)", submit)
+        self.assertIn("save(latest, id, group)", submit)
+        reset = sheet.split("private fun confirmResetAll()", 1)[1].split("private fun submit(", 1)[0]
+        self.assertIn(".setPositiveButton(", reset)
+        self.assertIn("submit(before, LocalPurposeRoutes.RESET_ALL, \"\")", reset)
         self.assertNotRegex(BROWSE.read_text(), r'\b(?:save|write|patchLocalPurposeRoute|startVpn|selectProxy)\s*\(')
 
 

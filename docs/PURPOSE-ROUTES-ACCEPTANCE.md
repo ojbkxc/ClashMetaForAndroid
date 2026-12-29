@@ -17,7 +17,7 @@ Run the exact candidate checkout, not an old published artifact.
   rejects overlap; checks the frozen legacy 86-ID / 156-domain scope including
   exact-versus-suffix match types; confirms unique service labels in default,
   Simplified and Traditional Chinese locales; checks receipt/explanation text
-  and privacy/confirmation source contracts. Verify the configured-first view,
+  and privacy/confirmation source contracts. Verify the configured-first or clean-profile service view,
   local-only service icons, target search, exact-host validation and custom
   website policy limits in addition to the unchanged built-in catalog. The legacy fingerprint is fixed
   from main `92666b1`; do not update it just to silence a failed test.
@@ -51,15 +51,16 @@ before/after rule list identity using authorized fixture data.
 
 1. Open Routing under Rule mode with a fixture containing manually selectable
    eligible targets. Inspect all six new service labels and the two clearly
-   named defaults by tapping Add to enter the service library. The initial view
-   shows only explicitly saved service/website routes; clean profile has an empty
-   configured state. Icons render locally and never need a network fetch. Search
+   named defaults in the service library (or tap Add/Edit from configured routes). The initial view shows configured routes when present; a clean profile opens
+   the editable common-service library directly. The configured view remains available. Icons render locally and never need a network fetch. Search
    from the library and choose an eligible target using its searchable picker.
    Press Save and apply; do not treat a picker selection as a save. A clean profile inherits the subscription. Set AI default
    to fixture group A; only its unconfigured children inherit A. Set one child
    explicitly to B; its siblings remain on A. Save requires confirmation and
    waits for revision/generation/core receipt. Clearing that child restores A;
-   clearing A does not delete any independently saved child setting.
+   clearing A does not delete any independently saved child setting. The top-level
+   Restore all defaults action confirms and clears only the active profile overlay
+   in one compare-and-set write, never the subscription or another profile.
 2. Repeat for Video default. Search by provider name and documented aliases
    across all categories, including while an unrelated chip is selected.
    Search/filter/refresh only change the displayed catalog, never selections.
@@ -72,7 +73,9 @@ before/after rule list identity using authorized fixture data.
    Confirm that no default appears in global/direct mode as an active route.
 4. Switch modes, replace the fixture config, change the profile/source or
    selection while the sheet is open, remove the target group, and interrupt
-   a save. Verify stale operations fail closed and UI reports saved/pending,
+   a save. Verify that a same-revision refresh does not invalidate a picker, but a
+   changed revision or generation does. A lost Binder result must never replay
+   the write. Verify stale operations fail closed and UI reports saved/pending,
    invalid/reselect or unverified honestly. Loaded reflects installed
    supplement readback, not evidence of a connection matching it.
 5. Disconnect and use offline recovery. Only saved records are present; each
@@ -117,3 +120,13 @@ The feature does not modify network protocol behavior, billing, traffic
 accounting, access entitlements, or region restrictions. A successful load
 does not imply a successful connection, measured latency/throughput, or
 circumvention of regional access requirements.
+
+## Save troubleshooting
+
+The profile diagnostic journal now records only bounded numeric
+`PURPOSE_ROUTE_STAGE` values: request, identity conflict, target validation,
+storage/readback, verified persistence, reload request, and runtime load.
+No domain, node name, subscription token or credential is recorded.
+A saved policy with an unconfirmed reload remains pending; it is not reported
+as an active rule. A readback failure leaves existing displayed rows read-only
+until a new verified snapshot is obtained.

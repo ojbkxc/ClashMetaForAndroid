@@ -2,20 +2,20 @@
 <resources>
     <string name="local_purpose_entry">分流管理</string>
     <string name="local_purpose_title">分流管理</string>
-    <string name="local_purpose_explanation">單獨設定服務；未設定則繼承分類預設或訂閱。按已知服務網域匹配，並非整個 Android 應用程式。僅規則模式生效，訂閱規則優先。服務地區限制仍適用。</string>
+    <string name="local_purpose_explanation">未設定服務繼承預設或訂閱。僅規則模式生效，訂閱優先；地區限制仍適用。僅匹配服務網域，並非整個應用程式。</string>
     <string name="local_purpose_follow">跟隨訂閱</string>
     <string name="local_purpose_configured">%1$s</string>
     <string name="local_purpose_target_invalid">無法使用：%1$s</string>
     <string name="local_purpose_refresh">重新整理狀態</string>
     <string name="local_purpose_confirm_title">儲存路線</string>
-    <string name="local_purpose_confirm">將「%2$s」儲存為「%1$s」的本地補充路線？訂閱規則優先，服務地區限制仍適用。</string>
+    <string name="local_purpose_confirm">將「%1$s」設定為「%2$s」？訂閱規則優先。</string>
     <string name="local_purpose_saving">正在儲存並驗證…</string>
     <string name="local_purpose_status_unavailable">暫無活動設定或核心回執。</string>
     <string name="local_purpose_status_pending">已儲存，等待核心驗證。</string>
     <string name="local_purpose_status_applied">本地補充規則已載入，訂閱原規則仍優先。</string>
     <string name="local_purpose_status_inactive">非規則模式下不生效。</string>
     <string name="local_purpose_status_invalid">設定或路線已變更，請重選或移除本地設定。</string>
-    <string name="local_purpose_status_follow">未自訂分流。</string>
+    <string name="local_purpose_status_follow">未自訂分流</string>
     <string name="local_purpose_status_conflict">設定已變更，請重新整理後再修改。</string>
     <string name="local_purpose_status_failed">未能驗證結果，請重新整理後再修改。</string>
     <string name="local_purpose_section_domestic">國內服務</string>
@@ -120,7 +120,7 @@
     <string name="local_purpose_service_xunlei">迅雷</string>
     <string name="local_purpose_service_huawei">華為</string>
     <string name="local_purpose_service_xiaomi">小米</string>
-    <string name="local_purpose_target_explanation">從目前設定提供的節點或群組中選擇。勾選表示已儲存的路線或繼承方式，並不代表連線成功；訂閱規則優先。</string>
+    <string name="local_purpose_target_explanation">選擇目前訂閱的路線，勾選表示已儲存，不代表連線成功。</string>
     <string name="local_purpose_target_search">搜尋節點或群組</string>
     <string name="local_purpose_target_search_empty">沒有相符的路線。</string>
     <string name="local_purpose_target_saved_unavailable">已儲存的路線無法使用，請重選或移除本地設定。</string>
@@ -133,9 +133,9 @@
     <string name="local_purpose_reconfirm_title">重新確認路線</string>
     <string name="local_purpose_reconfirm">為「%1$s」重新確認目前「%2$s」路線？它可能與之前儲存的同名路線不同，訂閱規則優先。</string>
     <string name="local_purpose_choice_selected">目前選擇</string>
-    <string name="local_purpose_add">＋ 新增規則</string>
+    <string name="local_purpose_add">＋ 新增或編輯服務</string>
     <string name="local_purpose_catalog_title">服務庫</string>
-    <string name="local_purpose_back_configured">返回已設定規則</string>
+    <string name="local_purpose_back_configured">查看已設定規則</string>
     <string name="local_purpose_add_website">新增自訂網站</string>
     <string name="local_purpose_website_hint">example.com</string>
     <string name="local_purpose_website_explanation">輸入單一完整網域名稱，不含網址協定、路徑、IP 位址或萬用字元。僅匹配該網域，優先於本地服務預設，訂閱規則仍優先。最多新增 32 個網站。</string>
@@ -143,7 +143,15 @@
     <string name="local_purpose_website_no_target">此網站目前沒有可選擇的路線。</string>
     <string name="local_purpose_select_route">選擇路線</string>
     <string name="local_purpose_save_apply">儲存並套用</string>
-    <string name="local_purpose_remove">清除</string>
+    <string name="local_purpose_remove">恢復預設</string>
     <string name="local_purpose_website_limit">已設定 32 個自訂網站</string>
     <string name="local_purpose_custom_websites">自訂網站</string>
+    <string name="local_purpose_reset_all">恢復全部預設</string>
+    <string name="local_purpose_reset_all_confirm">清除目前訂閱的全部本機服務和網站分流？原訂閱規則及其他訂閱不受影響。</string>
+    <string name="local_purpose_restore_default_label">預設 · %1$s</string>
+    <string name="local_purpose_error_validation">規則設定無效，請重新整理後重試。</string>
+    <string name="local_purpose_error_target">該路線已不可選，請重新整理後選擇。</string>
+    <string name="local_purpose_error_storage">未能驗證本機儲存，請重新整理確認後重試。</string>
+    <string name="local_purpose_error_reload">已儲存，但重新載入通知失敗。請重新整理或重新連線確認。</string>
+    <string name="local_purpose_unverified_empty">狀態待確認</string>
 </resources>

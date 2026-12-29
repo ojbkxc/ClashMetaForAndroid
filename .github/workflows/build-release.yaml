@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-existing:
-        description: 'Replace the sole verified v2.0.3 release with build 200042 after checks'
+        description: 'Replace the sole verified v2.0.3 release with build 200043 after checks'
         type: boolean
         default: false
 
@@ -91,6 +91,9 @@ jobs:
       - name: Verify purpose catalog consistency
         run: python3 -m unittest discover -s tools -p test_purpose_catalog.py
 
+      - name: Test route serializer verifier
+        run: python3 -m unittest discover -s tools -p test_purpose_serializer_gate.py
+
       - name: Validate release and calculate Android build number
         id: version
         env:
@@ -102,8 +105,8 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200042 ]]
-            [[ "$(git rev-parse refs/tags/v2.0.3)" == 6707c3e7de1738729b0218d7fa6518a8cb940db5 ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200043 ]]
+            [[ "$(git rev-parse refs/tags/v2.0.3)" == fc9658bbd80443c0369d100598ebe7ee5e3e95ed ]]
             if git show-ref --verify --quiet refs/tags/v2.0.4; then exit 1; fi
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
@@ -131,6 +134,9 @@ jobs:
 
       - name: Test and build the signed APK
         run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest common:testAlphaDebugUnitTest service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest app:assembleAlphaRelease
+
+      - name: Verify minified route serializer
+        run: python3 .github/scripts/verify-purpose-serializer.py app/build/outputs/apk/alpha/release/*.apk
 
       - name: Report ARM64 APK footprint
         run: python3 .github/scripts/apk-size-report.py app/build/outputs/apk/alpha/release/*.apk

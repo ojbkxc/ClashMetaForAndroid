@@ -141,25 +141,32 @@ internal class LocalPurposeRouteSheet(
     private val titleView = label("", 20f, primary, heading = true)
     private val explanationView = label("", 13f, secondary)
     private val addButton = actionButton(R.string.local_purpose_add) {
-        if (!busy && current?.canEdit == true) {
+        if (!busy && !failed && current?.hasRevision == true) {
             catalogOpen = !catalogOpen
-            filter = LocalPurposeFilter.All
+            filter = LocalPurposeFilter.Common
             search.setText("")
             render()
         }
     }
-    private val customButton = actionButton(R.string.local_purpose_add_website) { showWebsiteForm() }
+    private val customButton = actionButton(R.string.local_purpose_add_website, primaryAction = false) { showWebsiteForm() }
+    private val resetButton = actionButton(R.string.local_purpose_reset_all, primaryAction = false) { confirmResetAll() }
 
-    private fun actionButton(textRes: Int, action: () -> Unit) = TextView(context).apply {
+    private val secondaryActions = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addView(customButton, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(resetButton, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+
+    private fun actionButton(textRes: Int, primaryAction: Boolean = true, action: () -> Unit) = TextView(context).apply {
         setText(textRes)
         textSize = 14f
-        setTextColor(selectedFg)
+        setTextColor(if (primaryAction) selectedFg else primary)
         gravity = Gravity.CENTER
         minimumHeight = dp(48)
         isFocusable = true
         setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-        background = chipBackground(true, false)
-        setPaddingRelative(dp(16), dp(8), dp(16), dp(8))
+        background = chipBackground(primaryAction, !primaryAction)
+        setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
         setOnClickListener { action() }
     }
 
@@ -179,7 +186,6 @@ internal class LocalPurposeRouteSheet(
         setOnClickListener {
             if (!busy) {
                 busy = true
-                current = null
                 render()
                 refresh()
             }
@@ -287,7 +293,7 @@ internal class LocalPurposeRouteSheet(
         })
         body.addView(explanationView)
         body.addView(addButton)
-        body.addView(customButton)
+        body.addView(secondaryActions)
         statusView.setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
         statusView.setBackgroundResource(R.drawable.bg_proxy_soft_row)
         body.addView(statusView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -329,11 +335,12 @@ internal class LocalPurposeRouteSheet(
     fun dismiss() = dialog.dismiss()
 
     fun update(snapshot: LocalPurposeRoutes) {
+        if (current == null && !restoreOnly && snapshot.hasRevision && !hasConfigured(snapshot))
+            catalogOpen = true
         busy = false
         sending = false
         failed = false
         current = snapshot
-        if (!snapshot.canEdit) catalogOpen = false
         render()
     }
 
@@ -341,7 +348,8 @@ internal class LocalPurposeRouteSheet(
         busy = false
         sending = false
         failed = true
-        current = null // never use a stale snapshot for a write after a readback error
+        // Preserve last-known rows as read-only; never allow stale writes.
+        current = current?.copy(status = LocalPurposeStatus.Failed, failure = null)
         render()
     }
 
@@ -502,6 +510,10 @@ internal class LocalPurposeRouteSheet(
             failed -> R.string.local_purpose_status_failed
             snapshot != null && restoreOnly && snapshot.status == LocalPurposeStatus.FollowSubscription &&
                 !hasConfigured(snapshot) -> R.string.local_purpose_recovery_cleared
+            snapshot?.failure == 4 -> R.string.local_purpose_error_validation
+            snapshot?.failure == 5 -> R.string.local_purpose_error_target
+            snapshot?.failure == 6 -> R.string.local_purpose_error_storage
+            snapshot?.failure == 9 -> R.string.local_purpose_error_reload
             snapshot != null -> statusLabel(snapshot.status)
             else -> R.string.local_purpose_status_unavailable
         }
@@ -516,14 +528,22 @@ internal class LocalPurposeRouteSheet(
         refreshButton.isEnabled = !busy
         refreshButton.alpha = if (busy) .55f else 1f
         titleView.setText(if (restoreOnly) R.string.local_purpose_recovery_title else
-            if (catalogOpen) R.string.local_purpose_catalog_title else R.string.local_purpose_title)
+            R.string.local_purpose_title)
         explanationView.setText(if (restoreOnly) R.string.local_purpose_recovery_explanation else R.string.local_purpose_explanation)
         addButton.setText(if (catalogOpen) R.string.local_purpose_back_configured else R.string.local_purpose_add)
-        addButton.visibility = if (!restoreOnly && snapshot?.canEdit == true && !busy) View.VISIBLE else View.GONE
-        customButton.visibility = if (catalogOpen && !busy && snapshot?.canEdit == true) View.VISIBLE else View.GONE
-        customButton.isEnabled = (snapshot?.customRoutes?.size ?: 0) < CustomWebsiteRoute.MAX_ROUTES
-        customButton.setText(if (customButton.isEnabled) R.string.local_purpose_add_website else R.string.local_purpose_website_limit)
+        addButton.visibility = if (!restoreOnly && snapshot?.hasRevision == true) View.VISIBLE else View.GONE
+        addButton.isEnabled = !busy && !failed
+        addButton.alpha = if (addButton.isEnabled) 1f else .55f
+        customButton.visibility = if (!restoreOnly && catalogOpen && snapshot?.hasRevision == true) View.VISIBLE else View.GONE
+        resetButton.visibility = if (!restoreOnly && snapshot != null && hasConfigured(snapshot)) View.VISIBLE else View.GONE
+        resetButton.isEnabled = !busy && !failed && snapshot?.canResetAll == true
+        resetButton.alpha = if (resetButton.isEnabled) 1f else .55f
+        secondaryActions.visibility = if (customButton.visibility == View.VISIBLE || resetButton.visibility == View.VISIBLE)
+            View.VISIBLE else View.GONE
+        customButton.isEnabled = !busy && !failed && snapshot?.canEdit == true && snapshot.customRoutes.size < CustomWebsiteRoute.MAX_ROUTES
+        customButton.setText(if ((snapshot?.customRoutes?.size ?: 0) >= CustomWebsiteRoute.MAX_ROUTES) R.string.local_purpose_website_limit else R.string.local_purpose_add_website)
         customButton.alpha = if (customButton.isEnabled) 1f else .55f
+        statusView.visibility = if (!restoreOnly && !busy && !failed && snapshot?.status == LocalPurposeStatus.FollowSubscription && !hasConfigured(snapshot)) View.GONE else View.VISIBLE
         search.visibility = if (snapshot != null && (catalogOpen || hasConfigured(snapshot))) View.VISIBLE else View.GONE
         search.setHint(if (catalogOpen) R.string.local_purpose_search_all else R.string.local_purpose_search)
         search.isEnabled = !busy
@@ -557,18 +577,22 @@ internal class LocalPurposeRouteSheet(
                     val group = snapshot.effectiveLocalGroup(purpose)
                     val inherited = snapshot.group(purpose).isEmpty() && group.isNotEmpty()
                     val state = LocalPurposeBrowse.state(snapshot, purpose)
-                    val detail = routeDetail(state, group)
+                    val detail = if (failed || snapshot.status in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict,
+                        LocalPurposeStatus.Unavailable)) {
+                        if (group.isEmpty()) context.getString(R.string.local_purpose_unverified_empty)
+                        else routeDetail(LocalPurposeRouteState.Unverified, group)
+                    } else routeDetail(state, group)
                     // Keep the truthful receipt wording visible, not just spoken to TalkBack.
                     // Loaded means a supplementary rule was loaded, not that a site is reachable.
                     val shown = if (inherited) context.getString(R.string.local_purpose_inherit_from,
                         purposeLabel(requireNotNull(purpose.defaultPurpose)), detail) else detail
                     val spoken = shown
                     displayRows.add(DisplayRow.Service(snapshot, purpose.wireName, purpose, labels.getValue(purpose),
-                        shown, spoken, !busy && canChoose(snapshot, purpose.wireName)))
+                        shown, spoken, !busy && !failed && canChoose(snapshot, purpose.wireName)))
                 }
             }
-            if (!catalogOpen) {
-                val websites = LocalPurposeBrowse.visibleCustom(snapshot, LocalPurposeFilter.Configured, query, restoreOnly)
+            if (!catalogOpen || query.isNotBlank() || filter == LocalPurposeFilter.All) {
+                val websites = LocalPurposeBrowse.visibleCustom(snapshot, if (catalogOpen) filter else LocalPurposeFilter.Configured, query, restoreOnly)
                 if (websites.isNotEmpty()) displayRows.add(DisplayRow.Heading(null))
                 websites.forEach { id ->
                     val host = CustomWebsiteRoute.host(id) ?: return@forEach
@@ -576,7 +600,7 @@ internal class LocalPurposeRouteSheet(
                     if (group.isNotEmpty()) {
                         val detail = routeDetail(LocalPurposeBrowse.state(snapshot, id), group)
                         displayRows.add(DisplayRow.Service(snapshot, id, null, host, detail, detail,
-                            !busy && canChoose(snapshot, id)))
+                            !busy && !failed && canChoose(snapshot, id)))
                     }
                 }
             }
@@ -584,7 +608,8 @@ internal class LocalPurposeRouteSheet(
         catalogAdapter.notifyDataSetChanged()
         if (resetPosition && displayRows.isNotEmpty()) list.setSelection(0)
         list.visibility = if (displayRows.isEmpty()) View.GONE else View.VISIBLE
-        val showEmpty = snapshot != null && displayRows.isEmpty() && !busy
+        val showEmpty = snapshot?.hasRevision == true && displayRows.isEmpty() && !busy && !failed &&
+            snapshot.status !in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict, LocalPurposeStatus.Unavailable)
         emptyView.visibility = if (showEmpty) View.VISIBLE else View.GONE
         emptyView.text = context.getString(if (query.isEmpty() && !catalogOpen)
             R.string.local_purpose_configured_empty else R.string.local_purpose_search_empty)
@@ -637,7 +662,7 @@ internal class LocalPurposeRouteSheet(
 
     private fun showWebsiteForm() {
         val snapshot = current ?: return
-        if (!catalogOpen || busy || !snapshot.canEdit || snapshot.customRoutes.size >= CustomWebsiteRoute.MAX_ROUTES) return
+        if (!catalogOpen || busy || failed || !snapshot.canEdit || snapshot.customRoutes.size >= CustomWebsiteRoute.MAX_ROUTES) return
         val input = EditText(context).apply {
             hint = context.getString(R.string.local_purpose_website_hint)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI or
@@ -661,7 +686,7 @@ internal class LocalPurposeRouteSheet(
             .setPositiveButton(R.string.local_purpose_select_route, null).create()
         prompt.setOnShowListener {
             prompt.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                if (!isShowing || busy || current !== snapshot) {
+                if (!isShowing || busy || failed || current?.sameRevision(snapshot) != true) {
                     prompt.dismiss()
                     return@setOnClickListener
                 }
@@ -693,14 +718,48 @@ internal class LocalPurposeRouteSheet(
         prompt.show()
     }
 
+    private fun confirmResetAll() {
+        val before = current ?: return
+        if (!isShowing || restoreOnly || busy || failed || !before.canResetAll) return
+        MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.local_purpose_reset_all)
+            .setMessage(R.string.local_purpose_reset_all_confirm)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.local_purpose_reset_all) { _, _ ->
+                submit(before, LocalPurposeRoutes.RESET_ALL, "")
+            }.show()
+    }
+
+    private fun submit(before: LocalPurposeRoutes, id: String, group: String) {
+        val latest = current ?: return
+        if (!isShowing || busy || failed || (restoreOnly && group.isNotEmpty())) return
+        if (!latest.sameRevision(before) || !latest.canChange(id, group)) {
+            // Refresh read-only; the original selection is not silently rebased.
+            busy = true
+            render()
+            refresh()
+            return
+        }
+        busy = true
+        sending = true
+        render()
+        save(latest, id, group)
+    }
+
     private fun choose(snapshot: LocalPurposeRoutes, id: String, purpose: LocalPurposeKind?) {
-        if (!isShowing || busy || current !== snapshot || !canChoose(snapshot, id)) return
+        if (!isShowing || busy || failed || current?.sameRevision(snapshot) != true || !canChoose(snapshot, id)) return
         val title = purpose?.let(::purposeLabel) ?: CustomWebsiteRoute.host(id) ?: return
         val choices = targetChoices(snapshot, id)
         val follow = purpose?.let { followLabel(snapshot, it) } ?: context.getString(R.string.local_purpose_follow)
         fun confirm(group: String) {
-            if (!isShowing || busy || current !== snapshot || (restoreOnly && group.isNotEmpty()) ||
+            if (!isShowing || busy || failed || (restoreOnly && group.isNotEmpty()) ||
                 !snapshot.canChange(id, group)) return
+            if (current?.sameRevision(snapshot) != true) {
+                busy = true
+                render()
+                refresh()
+                return
+            }
             val target = group.ifEmpty { follow }
             val reconfirm = group.isNotEmpty() && group == snapshot.group(id) &&
                 snapshot.status == LocalPurposeStatus.Invalid
@@ -717,21 +776,17 @@ internal class LocalPurposeRouteSheet(
                 }, title, target))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(if (group.isEmpty()) R.string.local_purpose_remove else R.string.local_purpose_save_apply) { _, _ ->
-                    if (!isShowing || busy || current !== snapshot || (restoreOnly && group.isNotEmpty()) ||
-                        !snapshot.canChange(id, group)) return@setPositiveButton
-                    busy = true
-                    sending = true
-                    catalogOpen = false
-                    search.setText("")
-                    render()
-                    save(snapshot, id, group)
+                    submit(snapshot, id, group)
                 }.show()
         }
         if (choices == listOf("")) { confirm(""); return }
         val saved = snapshot.group(id)
         val missing = saved.isNotEmpty() && saved !in choices
-        val displayed = if (missing) choices + saved else choices
-        val labels = displayed.map { it.ifEmpty { follow } }
+        val displayed = (if (!restoreOnly && "" !in choices) listOf("") + choices else choices) +
+            if (missing) listOf(saved) else emptyList()
+        val labels = displayed.map { it.ifEmpty {
+            context.getString(R.string.local_purpose_restore_default_label, follow)
+        } }
         val subtitles = buildMap {
             val followIndex = displayed.indexOf("")
             if (followIndex >= 0) put(followIndex, purpose?.let { followDetail(snapshot, it) }
@@ -751,7 +806,8 @@ internal class LocalPurposeRouteSheet(
                 explanation = context.getString(R.string.local_purpose_target_explanation),
                 searchHint = R.string.local_purpose_target_search,
                 subtitles = subtitles,
-                disabled = if (missing) setOf(displayed.lastIndex) else emptySet(),
+                disabled = displayed.indices.filter { !snapshot.canChange(id, displayed[it]) || displayed[it] !in choices }.toSet(),
+                scrollToSelected = false,
             )) { index ->
                 displayed.getOrNull(index)?.takeIf { it in choices }?.let(::confirm)
             }

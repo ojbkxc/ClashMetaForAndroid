@@ -170,6 +170,7 @@ data class LocalPurposeRoutes(
     val selectableGroups: List<String>,
     val status: LocalPurposeStatus,
     val customRoutes: Map<String, String> = emptyMap(),
+    val failure: Int? = null,
 ) {
     internal val hasRevision: Boolean
         get() = profileId.isNotBlank() && revision.isNotBlank() && generation.isNotBlank() &&
@@ -185,6 +186,9 @@ data class LocalPurposeRoutes(
     // allow explicit removal via CAS, rather than leaving a stale overlay trapped.
     val canRestore: Boolean
         get() = hasRevision && (canEdit || status == LocalPurposeStatus.Pending)
+
+    val canResetAll: Boolean
+        get() = canRestore && (routes.values.any { it.isNotEmpty() } || customRoutes.isNotEmpty())
 
     fun canChoose(purpose: LocalPurposeKind): Boolean =
         canChoose(purpose.wireName)
@@ -206,7 +210,36 @@ data class LocalPurposeRoutes(
 
     fun canChange(purpose: LocalPurposeKind, group: String): Boolean = canChange(purpose.wireName, group)
 
+    /** A refreshed object with the same CAS identity is safe to use; object identity is not. */
+    fun sameRevision(other: LocalPurposeRoutes): Boolean =
+        hasRevision && other.hasRevision && profileId == other.profileId &&
+            revision == other.revision && generation == other.generation
+
+    /** Verify the acknowledged edit without assuming that a saved rule is loaded. */
+    fun acknowledges(before: LocalPurposeRoutes, purposeId: String, target: String): Boolean {
+        if (!hasRevision || profileId != before.profileId || generation != before.generation ||
+            revision == before.revision || status in setOf(LocalPurposeStatus.Conflict,
+                LocalPurposeStatus.Failed, LocalPurposeStatus.Unavailable)) return false
+        if (purposeId == RESET_ALL) return target.isEmpty() && routes.isEmpty() && customRoutes.isEmpty()
+        val oldRoutes = before.routes.filterValues { it.isNotEmpty() }
+        val newRoutes = routes.filterValues { it.isNotEmpty() }
+        val kind = LocalPurposeKind.fromWire(purposeId)
+        return if (kind != null) {
+            val expected = (oldRoutes - kind) + if (target.isEmpty()) emptyMap() else mapOf(kind to target)
+            newRoutes == expected && customRoutes == before.customRoutes
+        } else if (CustomWebsiteRoute.host(purposeId) != null) {
+            val expected = (before.customRoutes - purposeId) +
+                if (target.isEmpty()) emptyMap() else mapOf(purposeId to target)
+            newRoutes == oldRoutes && customRoutes == expected
+        } else false
+    }
+
+    companion object {
+        const val RESET_ALL = "__reset_all__"
+    }
+
     fun canChange(purposeId: String, group: String): Boolean {
+        if (purposeId == RESET_ALL) return group.isEmpty() && canResetAll
         val kind = LocalPurposeKind.fromWire(purposeId)
         if (kind == null && CustomWebsiteRoute.host(purposeId) == null) return false
         val current = this.group(purposeId)

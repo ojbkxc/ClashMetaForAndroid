@@ -70,4 +70,14 @@ class TunDiagnosticStageTest {
         assertNull(D.Entry.parse("1|TUN|INFO|TUN_STAGE|-1"))
         assertEquals("VPN 阶段未知", TS.textFor(null))
     }
+
+    @Test fun purposeStagesAreBoundedAndNeverIncludePrivateRuleDetails() {
+        for (code in 1..11) {
+            val line = D.Entry(1, D.Source.PROFILE, D.Level.INFO, D.Event.PURPOSE_ROUTE_STAGE, code).line()
+            assertEquals("1|PROFILE|INFO|PURPOSE_ROUTE_STAGE|$code", line)
+            assertEquals(code, D.Entry.parse(line)?.detail)
+        }
+        assertNull(D.Entry.parse("1|PROFILE|INFO|PURPOSE_ROUTE_STAGE|0"))
+        assertNull(D.Entry.parse("1|PROFILE|INFO|PURPOSE_ROUTE_STAGE|12"))
+    }
 }

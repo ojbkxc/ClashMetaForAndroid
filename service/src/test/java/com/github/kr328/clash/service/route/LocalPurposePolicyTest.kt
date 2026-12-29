@@ -148,4 +148,34 @@ class LocalPurposePolicyTest {
             p.copy(routes = p.routes + LocalPurposeBinding("website:another.com", group, source, generation, fingerprint)).validate(id)
         }
     }
+
+    @Test fun actualPersistenceCodecFirstSaveEditRestoreAndReset() {
+        val directory = java.nio.file.Files.createTempDirectory("local-policy-test").toFile()
+        try {
+            val file = directory.resolve("policy.json")
+            fun persist(policy: LocalPurposePolicy): LocalPurposePolicy {
+                file.writeBytes(LocalPurposePolicyCodec.encode(id, policy))
+                return LocalPurposePolicyCodec.decode(id, file.readBytes()).also { assertEquals(policy, it) }
+            }
+            val blank = LocalPurposePolicy(id.toString())
+            val first = persist(blank.edit("openai", "日本2", source, generation, fingerprint))
+            val website = persist(first.edit("website:example.com", "Node A", source, generation, fingerprint))
+            val modified = persist(website.edit("openai", "美国1", source, generation, fingerprint))
+            assertEquals(mapOf("openai" to "美国1", "website:example.com" to "Node A"),
+                modified.routes.associate { it.purpose to it.group })
+            val restored = persist(modified.edit("openai", "", source, generation))
+            assertEquals(listOf("website:example.com"), restored.routes.map { it.purpose })
+            val reset = persist(restored.reset())
+            assertTrue(reset.routes.isEmpty())
+            assertNotEquals(restored.revision, reset.revision)
+            assertNotEquals("0", reset.revision)
+            assertEquals(reset, reset.reset())
+            assertThrows(Exception::class.java) {
+                LocalPurposePolicyCodec.decode(id, byteArrayOf(0xc3.toByte(), 0x28))
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                LocalPurposePolicyCodec.decode(UUID.randomUUID(), file.readBytes())
+            }
+        } finally { directory.deleteRecursively() }
+    }
 }

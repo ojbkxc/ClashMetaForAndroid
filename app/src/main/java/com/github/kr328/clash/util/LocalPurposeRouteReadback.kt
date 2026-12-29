@@ -49,5 +49,6 @@ fun parseLocalPurposeRoutes(json: String): LocalPurposeRoutes {
         require(profileId.isNotBlank() && revision.isNotBlank() && generation.isNotBlank())
     val status = LocalPurposeStatus.fromWire(source.stringField("status")) ?: LocalPurposeStatus.Unavailable
     require(status != LocalPurposeStatus.FollowSubscription || (routes.isEmpty() && customRoutes.isEmpty()))
-    return LocalPurposeRoutes(profileId, revision, generation, routes, names, status, customRoutes)
+    val failure = if (source.has("failure")) source.getInt("failure").takeIf { it in 1..11 } else null
+    return LocalPurposeRoutes(profileId, revision, generation, routes, names, status, customRoutes, failure)
 }

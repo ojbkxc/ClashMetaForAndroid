@@ -37,6 +37,7 @@ internal data class ProxyChoiceSheetOptions(
     val noMatches: Int = R.string.local_purpose_target_search_empty,
     val subtitles: Map<Int, String> = emptyMap(),
     val disabled: Set<Int> = emptySet(),
+    val scrollToSelected: Boolean = true,
 )
 
 /** Single-tap choices; only the caller's existing saved index gets a check.
@@ -248,5 +249,5 @@ internal fun showProxyChoiceSheet(
     dialog.show()
     body.requestFocus()
     // Existing saved selection is discoverable even in very long catalogs.
-    if (selected in visible) list.setSelection(visible.indexOf(selected))
+    if (options.scrollToSelected && selected in visible) list.setSelection(visible.indexOf(selected))
 }

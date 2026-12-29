@@ -65,3 +65,17 @@
 -dontwarn okio.**
 -dontwarn javax.annotation.**
 -keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
+
+# The route policy persisted by the release APK must retain its generated
+# serializer and companion entry point. Debug JVM tests alone cannot detect
+# R8 removing the reflective entry point (as happened in build 200042).
+# Production calls the generated serializer explicitly; keep this narrow
+# contract so any future reified call is also safe.
+-keep class com.github.kr328.clash.service.route.LocalPurposePolicy {
+    public static final com.github.kr328.clash.service.route.LocalPurposePolicy$Companion Companion;
+}
+-keep class com.github.kr328.clash.service.route.LocalPurposePolicy$Companion {
+    public kotlinx.serialization.KSerializer serializer();
+}
+-keep class com.github.kr328.clash.service.route.LocalPurposePolicy$$serializer { *; }
+-keep class com.github.kr328.clash.service.route.LocalPurposeBinding$$serializer { *; }

@@ -2,20 +2,20 @@
 <resources>
     <string name="local_purpose_entry">Routing management</string>
     <string name="local_purpose_title">Routing management</string>
-    <string name="local_purpose_explanation">Set individual routes. Unset services inherit category defaults or the subscription. Matches known service hostnames, not entire Android apps. Rule mode only; subscription rules take precedence. Service region restrictions still apply.</string>
+    <string name="local_purpose_explanation">Choose routes by service; unset services inherit defaults or the subscription. Rule mode only, subscription precedence. Region restrictions still apply. Service domains only, not the entire app.</string>
     <string name="local_purpose_follow">Follow subscription</string>
     <string name="local_purpose_configured">%1$s</string>
     <string name="local_purpose_target_invalid">Unavailable: %1$s</string>
     <string name="local_purpose_refresh">Refresh status</string>
     <string name="local_purpose_confirm_title">Save route</string>
-    <string name="local_purpose_confirm">Save %2$s as the local supplementary route for %1$s? Subscription rules take precedence; region restrictions still apply.</string>
+    <string name="local_purpose_confirm">Save %2$s for %1$s? Subscription rules take precedence.</string>
     <string name="local_purpose_saving">Saving and verifying…</string>
     <string name="local_purpose_status_unavailable">No active profile or core receipt.</string>
     <string name="local_purpose_status_pending">Saved; waiting for core verification.</string>
     <string name="local_purpose_status_applied">Local supplement loaded. Subscription rules still take precedence.</string>
     <string name="local_purpose_status_inactive">Inactive outside rule mode.</string>
     <string name="local_purpose_status_invalid">Profile or route changed. Reselect or remove the local setting.</string>
-    <string name="local_purpose_status_follow">No custom routes.</string>
+    <string name="local_purpose_status_follow">No custom routes</string>
     <string name="local_purpose_status_conflict">Profile or settings changed; refresh before editing.</string>
     <string name="local_purpose_status_failed">Could not verify the result. Refresh before editing.</string>
     <string name="local_purpose_section_domestic">Domestic services</string>
@@ -120,7 +120,7 @@
     <string name="local_purpose_service_xunlei">Xunlei</string>
     <string name="local_purpose_service_huawei">Huawei</string>
     <string name="local_purpose_service_xiaomi">Xiaomi</string>
-    <string name="local_purpose_target_explanation">Choose a node or group offered by the current profile. The check marks a saved route or inheritance choice, not a successful connection. Subscription rules take precedence.</string>
+    <string name="local_purpose_target_explanation">Choose a route from this subscription. A check marks the saved choice, not connectivity.</string>
     <string name="local_purpose_target_search">Search nodes or groups</string>
     <string name="local_purpose_target_search_empty">No matching choices.</string>
     <string name="local_purpose_target_saved_unavailable">Saved choice unavailable. Select another route or remove the local setting.</string>
@@ -133,9 +133,9 @@
     <string name="local_purpose_reconfirm_title">Confirm route again</string>
     <string name="local_purpose_reconfirm">Confirm the current %2$s route for %1$s again? It may differ from the previously saved route of the same name. Subscription rules take precedence.</string>
     <string name="local_purpose_choice_selected">Current selection</string>
-    <string name="local_purpose_add">+ Add rule</string>
+    <string name="local_purpose_add">+ Edit services</string>
     <string name="local_purpose_catalog_title">Service library</string>
-    <string name="local_purpose_back_configured">Back to configured rules</string>
+    <string name="local_purpose_back_configured">View configured rules</string>
     <string name="local_purpose_add_website">Add custom website</string>
     <string name="local_purpose_website_hint">example.com</string>
     <string name="local_purpose_website_explanation">Enter a single exact hostname, without a URL, path, IP address or wildcard. Exact host only, before local service defaults; subscription rules still take precedence. Up to 32 custom websites.</string>
@@ -143,7 +143,15 @@
     <string name="local_purpose_website_no_target">No selectable route is available for this website.</string>
     <string name="local_purpose_select_route">Select route</string>
     <string name="local_purpose_save_apply">Save and apply</string>
-    <string name="local_purpose_remove">Remove</string>
+    <string name="local_purpose_remove">Restore default</string>
     <string name="local_purpose_website_limit">32 custom websites configured</string>
     <string name="local_purpose_custom_websites">Custom websites</string>
+    <string name="local_purpose_reset_all">Restore all defaults</string>
+    <string name="local_purpose_reset_all_confirm">Remove all locally configured service and website routes for this subscription? Original subscription rules and other subscriptions are unchanged.</string>
+    <string name="local_purpose_restore_default_label">Default · %1$s</string>
+    <string name="local_purpose_error_validation">Invalid route setting. Refresh and try again.</string>
+    <string name="local_purpose_error_target">This route is no longer selectable. Refresh and choose again.</string>
+    <string name="local_purpose_error_storage">Could not verify local storage. Refresh and check the saved rule before retrying.</string>
+    <string name="local_purpose_error_reload">Saved, but the reload notification failed. Refresh or reconnect to verify.</string>
+    <string name="local_purpose_unverified_empty">Not verified</string>
 </resources>

@@ -28,6 +28,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import com.github.kr328.clash.design.model.LocalPurposeRoutes
+import com.github.kr328.clash.design.model.LocalPurposeStatus
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.Job
 import com.github.kr328.clash.design.R as DesignR
@@ -290,14 +293,18 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
         }
 
         suspend fun refreshLocalPurposeRoutes() {
-            if (!design.isLocalPurposeSheetOpen) return
+            val session = design.localPurposeSession ?: return
             try {
-                val result = withClash { queryLocalPurposeRoutes() }
-                design.showLocalPurposeRoutes(parseLocalPurposeRoutes(result))
+                val result = withTimeoutOrNull(5000L) {
+                    withClash { parseLocalPurposeRoutes(queryLocalPurposeRoutes()) }
+                }
+                if (design.localPurposeSession != session) return
+                if (result != null) design.showLocalPurposeRoutes(result)
+                else design.showLocalPurposeFailure()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                design.showLocalPurposeFailure()
+                if (design.localPurposeSession == session) design.showLocalPurposeFailure()
             }
         }
 
@@ -357,19 +364,71 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         }
                         ProxyDesign.Request.RefreshLocalPurposeRoutes -> refreshLocalPurposeRoutes()
                         is ProxyDesign.Request.SaveLocalPurposeRoute -> {
-                            if (!design.isLocalPurposeSheetOpen || !it.snapshot.canChange(it.purpose, it.group))
+                            if (design.localPurposeSession != it.epoch) return@onReceive
+                            if (!it.snapshot.canChange(it.purpose, it.group)) {
+                                design.showLocalPurposeFailure()
                                 return@onReceive
-                            try {
-                                val outgoing = it
-                                val result = withClash {
-                                    patchLocalPurposeRoute(outgoing.snapshot.profileId, outgoing.snapshot.revision,
-                                        outgoing.snapshot.generation, outgoing.purpose, outgoing.group)
+                            }
+                            val outgoing = it
+                            // Pin the write to one remote instance. withClash retries
+                            // DeadObjectException, which is unsafe for an unknown write.
+                            val patched: LocalPurposeRoutes? = try {
+                                withTimeoutOrNull(8000L) {
+                                    withContext(Dispatchers.IO) {
+                                        val remote = Remote.service.remote.get()
+                                        check(Remote.service.remote.isCurrent(remote))
+                                        parseLocalPurposeRoutes(remote.clash().patchLocalPurposeRoute(
+                                            outgoing.snapshot.profileId, outgoing.snapshot.revision,
+                                            outgoing.snapshot.generation, outgoing.purpose, outgoing.group))
+                                    }
                                 }
-                                design.showLocalPurposeRoutes(parseLocalPurposeRoutes(result))
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
-                            } catch (_: Exception) {
+                            } catch (_: Exception) { null }
+                            if (design.localPurposeSession != outgoing.epoch) return@onReceive
+
+                            // Never replay a write. If its reply was lost, only an exact
+                            // persisted receipt from the same profile/generation proves it.
+                            val observed = if (patched == null) try {
+                                withTimeoutOrNull(3500L) { withClash { parseLocalPurposeRoutes(queryLocalPurposeRoutes()) } }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) { null } else patched
+                            if (design.localPurposeSession != outgoing.epoch) return@onReceive
+                            if (observed == null) {
                                 design.showLocalPurposeFailure()
+                                return@onReceive
+                            }
+                            if (observed.status in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict,
+                                    LocalPurposeStatus.Unavailable)) {
+                                design.showLocalPurposeRoutes(observed)
+                                return@onReceive
+                            }
+                            if (observed.status == LocalPurposeStatus.Invalid &&
+                                observed.sameRevision(outgoing.snapshot) && observed.routes == outgoing.snapshot.routes &&
+                                observed.customRoutes == outgoing.snapshot.customRoutes &&
+                                outgoing.group.isNotEmpty() && outgoing.snapshot.group(outgoing.purpose) == outgoing.group) {
+                                // Exact no-op reconfirmation: keep the truthful invalid state.
+                                design.showLocalPurposeRoutes(observed)
+                                return@onReceive
+                            }
+                            if (!observed.acknowledges(outgoing.snapshot, outgoing.purpose, outgoing.group)) {
+                                // An unchanged receipt after a lost reply is not a CAS
+                                // conflict or confirmation; require a verified refresh.
+                                if (patched == null && observed.sameRevision(outgoing.snapshot))
+                                    design.showLocalPurposeFailure()
+                                else design.showLocalPurposeRoutes(observed.copy(status = LocalPurposeStatus.Conflict))
+                                return@onReceive
+                            }
+                            design.showLocalPurposeRoutes(observed)
+                            // Persisted is not applied. Actual ProfileLoaded events also
+                            // refresh this screen; one bounded read covers early/lost events.
+                            if (observed.status == LocalPurposeStatus.Pending) {
+                                launch {
+                                    delay(900)
+                                    if (design.localPurposeSession == outgoing.epoch)
+                                        design.requests.trySend(ProxyDesign.Request.RefreshLocalPurposeRoutes)
+                                }
                             }
                         }
                         is ProxyDesign.Request.QueryNodeShare -> {

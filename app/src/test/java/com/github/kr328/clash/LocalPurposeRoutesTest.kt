@@ -96,4 +96,53 @@ class LocalPurposeRoutesTest {
         assertFalse(invalid.copy(status = LocalPurposeStatus.Applied).canChange(LocalPurposeKind.Google, "actual-group"))
         assertFalse(invalid.copy(status = LocalPurposeStatus.Pending).canChange(LocalPurposeKind.Google, "actual-group"))
     }
+
+    @Test fun savedReceiptMustMatchExactEditAndKeepAllOtherRules() {
+        val before = snapshot(LocalPurposeStatus.FollowSubscription).copy(
+            routes = emptyMap(), customRoutes = emptyMap())
+        val saved = before.copy(revision = "8", status = LocalPurposeStatus.Pending,
+            routes = mapOf(LocalPurposeKind.OpenAI to "actual-group"))
+        assertTrue(saved.acknowledges(before, "openai", "actual-group"))
+        assertFalse(saved.copy(profileId = "different").acknowledges(before, "openai", "actual-group"))
+        assertFalse(saved.copy(generation = "changed").acknowledges(before, "openai", "actual-group"))
+        assertFalse(saved.copy(status = LocalPurposeStatus.Conflict).acknowledges(before, "openai", "actual-group"))
+        assertFalse(saved.copy(revision = before.revision).acknowledges(before, "openai", "actual-group"))
+        assertFalse(saved.copy(customRoutes = mapOf("website:example.com" to "actual-group"))
+            .acknowledges(before, "openai", "actual-group"))
+        assertTrue(before.sameRevision(before.copy(selectableGroups = emptyList())))
+        assertFalse(before.sameRevision(saved))
+    }
+
+    @Test fun individualRestoreAndAllDefaultsAreDistinctAndScoped() {
+        val before = snapshot(LocalPurposeStatus.Applied).copy(
+            routes = mapOf(LocalPurposeKind.AI to "parent", LocalPurposeKind.OpenAI to "child"),
+            customRoutes = mapOf("website:example.com" to "actual-group"))
+        assertTrue(before.canResetAll)
+        assertTrue(before.canChange(LocalPurposeRoutes.RESET_ALL, ""))
+        assertFalse(before.canChange(LocalPurposeRoutes.RESET_ALL, "actual-group"))
+        val restored = before.copy(revision = "8", status = LocalPurposeStatus.Pending,
+            routes = mapOf(LocalPurposeKind.AI to "parent"))
+        assertTrue(restored.acknowledges(before, "openai", ""))
+        assertEquals("parent", restored.effectiveLocalGroup(LocalPurposeKind.OpenAI))
+        assertFalse(restored.acknowledges(before, LocalPurposeRoutes.RESET_ALL, ""))
+        val reset = restored.copy(revision = "9", status = LocalPurposeStatus.FollowSubscription,
+            routes = emptyMap(), customRoutes = emptyMap())
+        assertTrue(reset.acknowledges(restored, LocalPurposeRoutes.RESET_ALL, ""))
+        assertFalse(reset.canResetAll)
+        assertFalse(before.copy(status = LocalPurposeStatus.Conflict).canResetAll)
+    }
+
+    @Test fun websiteReceiptAddEditRemoveMustRetainBuiltInRules() {
+        val before = snapshot(LocalPurposeStatus.Applied, "kept")
+        val id = "website:example.com"
+        val add = before.copy(revision = "8", status = LocalPurposeStatus.Pending,
+            customRoutes = mapOf(id to "first"))
+        assertTrue(add.acknowledges(before, id, "first"))
+        assertFalse(add.copy(routes = emptyMap()).acknowledges(before, id, "first"))
+        val edit = add.copy(revision = "9", customRoutes = mapOf(id to "second"))
+        assertTrue(edit.acknowledges(add, id, "second"))
+        val clear = edit.copy(revision = "10", customRoutes = emptyMap())
+        assertTrue(clear.acknowledges(edit, id, ""))
+        assertFalse(edit.copy(status = LocalPurposeStatus.Invalid).acknowledges(edit, id, "second"))
+    }
 }
