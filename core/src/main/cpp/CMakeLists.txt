@@ -1,46 +1,60 @@
 cmake_minimum_required(VERSION 3.0)
 
-# 获取git hash
-
-message(STATUS "CMAKE_CURRENT_SOURCE_DIR= ${CMAKE_CURRENT_SOURCE_DIR}")
+# Resolve the pinned Mihomo checkout itself, not formatted output from every
+# submodule (which may be shallow and have no remote branch refs in CI).
+set(MIHOMO_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../foss/golang/clash")
+if(NOT EXISTS "${MIHOMO_SOURCE}/.git")
+  message(FATAL_ERROR "Mihomo submodule is not initialized; run git submodule update --init --recursive")
+endif()
 execute_process(
-  COMMAND git submodule foreach git log -1 --format=%H   
-  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} 
+  COMMAND git -C "${MIHOMO_SOURCE}" rev-parse --short=7 HEAD
+  RESULT_VARIABLE COMMIT_RESULT
   OUTPUT_VARIABLE COMMIT_HASH
+  OUTPUT_STRIP_TRAILING_WHITESPACE
 )
-string(REPLACE "\n" ";" COMMIT_HASH "${COMMIT_HASH}")
-list(GET COMMIT_HASH 1 COMMIT_HASH)
-string (REGEX REPLACE "[\n\t\r]" "" COMMIT_HASH ${COMMIT_HASH})
-string(SUBSTRING ${COMMIT_HASH} 0 7 COMMIT_HASH)
-message(STATUS "git hash= ${COMMIT_HASH}")
+if(NOT COMMIT_RESULT EQUAL 0 OR NOT COMMIT_HASH MATCHES "^[0-9a-f]+$")
+  message(FATAL_ERROR "Cannot resolve Mihomo HEAD")
+endif()
 
-# 获取分支名称
+# Prefer known origin refs to preserve the existing version label where possible.
+# Checking out a detached pinned revision with zero branches is entirely valid.
 execute_process(
-  COMMAND git submodule foreach git branch -r --contains ${COMMIT_HASH}
-  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} 
-  OUTPUT_VARIABLE CURRENT_BRANCH
+  COMMAND git -C "${MIHOMO_SOURCE}" for-each-ref "--contains=HEAD" "--format=%(refname:strip=3)" refs/remotes/origin/
+  RESULT_VARIABLE BRANCH_RESULT
+  OUTPUT_VARIABLE REMOTE_BRANCHES
+  OUTPUT_STRIP_TRAILING_WHITESPACE
 )
-string(REPLACE "\n" ";" CURRENT_BRANCH "${CURRENT_BRANCH}")
-list(GET CURRENT_BRANCH 1 CURRENT_BRANCH)
-string (REGEX REPLACE "origin/" "" CURRENT_BRANCH ${CURRENT_BRANCH})
-string (REGEX REPLACE "[\n\t\r]" "" CURRENT_BRANCH ${CURRENT_BRANCH})
-#string(SUBSTRING ${CURRENT_BRANCH} 0 8 CURRENT_BRANCH)
-message(STATUS "git current branch = ${CURRENT_BRANCH}")
+set(CURRENT_BRANCH "")
+if(BRANCH_RESULT EQUAL 0)
+  string(REPLACE "\n" ";" BRANCHES "${REMOTE_BRANCHES}")
+  foreach(BRANCH IN LISTS BRANCHES)
+    if(NOT BRANCH STREQUAL "" AND NOT BRANCH STREQUAL "HEAD")
+      set(CURRENT_BRANCH "${BRANCH}")
+      break()
+    endif()
+  endforeach()
+endif()
+if(CURRENT_BRANCH STREQUAL "")
+  execute_process(
+    COMMAND git -C "${MIHOMO_SOURCE}" symbolic-ref --quiet --short HEAD
+    RESULT_VARIABLE LOCAL_BRANCH_RESULT
+    OUTPUT_VARIABLE CURRENT_BRANCH
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+  )
+  if(NOT LOCAL_BRANCH_RESULT EQUAL 0 OR CURRENT_BRANCH STREQUAL "")
+    set(CURRENT_BRANCH "detached")
+  endif()
+endif()
 
-# 获取生成时间
+# The value is expanded into a C preprocessor token and then stringized, so
+# constrain characters before generating version.h; the actual SHA is unchanged.
+string(REGEX REPLACE "[^a-zA-Z0-9_.-]" "_" CURRENT_BRANCH "${CURRENT_BRANCH}")
 string(TIMESTAMP COMPILE_TIME "%y%m%d")
-string (REGEX REPLACE "[\n\t\r]" "" COMPILE_TIME ${COMPILE_TIME})
-string(REGEX REPLACE "\"" "" COMPILE_TIME ${COMPILE_TIME})
-
-# 生成版本信息
 set(GIT_VERSION "${CURRENT_BRANCH}_${COMMIT_HASH}_${COMPILE_TIME}")
+message(STATUS "git hash= ${COMMIT_HASH}")
+message(STATUS "git current branch = ${CURRENT_BRANCH}")
 message(STATUS "version info = ${GIT_VERSION}")
-
-# 去除空格
-string(REGEX REPLACE "[ ]+" "" GIT_VERSION "${GIT_VERSION}")
-
-# 保存变量到文件
-configure_file(${CMAKE_CURRENT_SOURCE_DIR}/version.h.in ${CMAKE_CURRENT_SOURCE_DIR}/version.h @ONLY)
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/version.h.in" "${CMAKE_CURRENT_SOURCE_DIR}/version.h" @ONLY)
 
 project(clash-bridge C)
 
