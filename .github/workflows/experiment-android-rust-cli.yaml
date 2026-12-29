@@ -1,0 +1,117 @@
+name: Experimental Android ARM64 Rust CLI (build only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-rust-cli-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      MEOW_REV: 5ace53975cb654b8d26b7359bbe7390cb2c7ef61
+      RUST_VERSION: '1.100.1'
+      NDK_VERSION: '29.0.14206865'
+      ANDROID_API: '21'
+      TARGET: aarch64-linux-android
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install pinned cross toolchain
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "cmake;3.22.1"
+          sudo apt-get update -qq
+          sudo apt-get install -y libclang-dev ninja-build cmake make perl pkg-config
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"
+      - name: Fetch exact upstream source and dependency lock
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/meow-cli-source"
+          git init -q "$src"
+          git -C "$src" fetch --no-tags --depth=1 https://github.com/meow-rs/meow-rs.git "$MEOW_REV"
+          git -C "$src" checkout --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$MEOW_REV"
+          test "$(git hash-object "$src/Cargo.toml")" = dee36049739ffd2a57b247b99941dcb38b15662d
+          test "$(git hash-object "$src/Cargo.lock")" = 2166648bc4305c0fa00ef213b46ef27d9fb71083
+          test "$(git hash-object "$src/rust-toolchain.toml")" = d2ab9df0051530f18bb4cf8ccaff5e8fae0d8170
+          test "$(git hash-object "$src/LICENSE")" = 260f5d699bbf76da5c90881bc49fa02f11e3c132
+          if git -C "$src" ls-tree -r HEAD | grep '^160000 ' >/dev/null; then echo 'Unexpected git submodule: review pin first'; exit 1; fi
+          (cd "$src" && rustup run "$RUST_VERSION" cargo fetch --locked --target "$TARGET")
+          echo "MEOW_CLI_SOURCE=$src" >> "$GITHUB_ENV"
+      - name: Build the standalone full-profile command (offline Cargo)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess
+          env = dict(os.environ)
+          src = pathlib.Path(env['MEOW_CLI_SOURCE'])
+          ndk = pathlib.Path(env['ANDROID_HOME']) / 'ndk' / env['NDK_VERSION']
+          if not re.search(r"^Pkg\.Revision\s*=\s*" + re.escape(env['NDK_VERSION']) + r"\s*$", (ndk / 'source.properties').read_text(), re.M):
+              raise ValueError('unexpected Android NDK')
+          tools = ndk / 'toolchains/llvm/prebuilt/linux-x86_64'
+          target = env['TARGET']; api = env['ANDROID_API']; flag = target.replace('-', '_')
+          cc = tools / 'bin' / (target + api + '-clang')
+          cxx = tools / 'bin' / (target + api + '-clang++')
+          ar = tools / 'bin/llvm-ar'; cmake = pathlib.Path(env['ANDROID_HOME']) / 'cmake/3.22.1/bin/cmake'
+          for tool in (cc, cxx, ar, cmake):
+              if not tool.is_file(): raise ValueError('missing pinned build tool')
+          wrapper = pathlib.Path(env['RUNNER_TEMP']) / 'meow-cli-android.cmake'
+          wrapper.write_text(f'set(ANDROID_ABI arm64-v8a)\nset(ANDROID_PLATFORM android-{api})\ninclude([[{ndk / "build/cmake/android.toolchain.cmake"}]])\n')
+          for k in list(env):
+              if k.startswith('CARGO_PROFILE_RELEASE_'): env.pop(k)
+          env.update({'ANDROID_NDK_HOME': str(ndk), 'CARGO_TARGET_DIR': str(pathlib.Path(env['RUNNER_TEMP']) / 'meow-cli-target'),
+                      'CMAKE': str(cmake), 'BORING_BSSL_RUST_CPPLIB': 'c++_static',
+                      'CC_'+flag: str(cc), 'CXX_'+flag: str(cxx), 'AR_'+flag: str(ar),
+                      'CFLAGS_'+flag: '-DLWIP_ERRNO_STDINCLUDE=1',
+                      'CMAKE_TOOLCHAIN_FILE_'+target: str(wrapper),
+                      'BINDGEN_EXTRA_CLANG_ARGS_'+flag: f'--target={target}{api} --sysroot="{tools / "sysroot"}" -DLWIP_ERRNO_STDINCLUDE=1',
+                      'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER': str(cc),
+                      'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS': '-C link-arg=-Wl,-z,max-page-size=16384'})
+          subprocess.run(['rustup','run',env['RUST_VERSION'],'cargo','build','--release','--locked','--offline','--target',target,'-p','meow-app','--bin','meow'],cwd=src,env=env,check=True)
+          PY
+      - name: Verify standalone ELF and stage build evidence only
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_verify_magisk_candidate.py'
+          PYTHONPATH=tools PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          import hashlib,json,os,pathlib,shutil,subprocess
+          from verify_magisk_candidate import elf, API
+          root=pathlib.Path(os.environ['RUNNER_TEMP']); src=pathlib.Path(os.environ['MEOW_CLI_SOURCE'])
+          binary=root/'meow-cli-target/aarch64-linux-android/release/meow'
+          ndk=pathlib.Path(os.environ['ANDROID_HOME'])/'ndk'/os.environ['NDK_VERSION']
+          readelf=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf'
+          want_api=int(os.environ['ANDROID_API'])
+          if want_api != API or binary.stat().st_size > 96 << 20: raise ValueError('unsupported artifact size or API')
+          needed=elf(binary.read_bytes())
+          out=pathlib.Path('cli-evidence'); out.mkdir()
+          dest=out/'meow'; shutil.copyfile(binary,dest); dest.chmod(0o755)
+          shutil.copyfile(src/'LICENSE',out/'LICENSE.meow-rs')
+          (out/'elf.txt').write_text(subprocess.check_output([str(readelf),'--wide','--file-header','--program-headers','--notes','--dynamic',str(binary)],text=True))
+          def sha(p):
+              with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+          manifest={'project_commit':os.environ['GITHUB_SHA'],'engine':'rust','core_commit':os.environ['MEOW_REV'],
+                    'core_tree':subprocess.check_output(['git','-C',str(src),'rev-parse','HEAD^{tree}'],text=True).strip(),
+                    'abi':'arm64-v8a','target':'aarch64-linux-android','android_api_target':want_api,'android_api_note':want_api,
+                    'ndk':os.environ['NDK_VERSION'],'ndk_source_properties_sha256':sha(ndk/'source.properties'),
+                    'rust':subprocess.check_output(['rustup','run',os.environ['RUST_VERSION'],'rustc','--version'],text=True).strip(),
+                    'cargo_toml_sha256':sha(src/'Cargo.toml'),'cargo_lock_sha256':sha(src/'Cargo.lock'),'features':'default (full + alloc-mimalloc)',
+                    'executable':'meow','bytes':dest.stat().st_size,'sha256':sha(dest),'dt_needed':needed,
+                    'build_only':True,'installable':False,'device_verified':False}
+          (out/'source-manifest.json').write_text(json.dumps(manifest,sort_keys=True,indent=2)+'\n')
+          print(json.dumps(manifest,sort_keys=True,indent=2))
+          PY
+          (cd cli-evidence && sha256sum meow LICENSE.meow-rs elf.txt source-manifest.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: experimental-android-arm64-rust-cli-build-only-${{ github.sha }}
+          path: cli-evidence/
+          if-no-files-found: error
+          retention-days: 7
