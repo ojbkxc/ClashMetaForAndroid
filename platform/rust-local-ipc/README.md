@@ -123,3 +123,91 @@ The full pathname suite was compiled but could not be honestly executed
 on that host. All tests use synthetic local lifecycle data and journals;
 no real proxy, actual Ready engine, different-UID/privileged account,
 shared service or network traffic was tested.
+
+## Exact-source host broker composition candidate
+
+LocalReadBroker is the next optional **in-process** composition of the
+existing transport, not another server or policy authority. A trusted host
+retains all four original authority objects at stable addresses under its
+existing owner/effect lock: claimed HostJournal, Lifecycle,
+OfflineSupervisor and actual ControlState. Construct the broker with
+those sources and control. It does not create a ControlState, claim a
+journal owner, replay/recover effects, repair storage, launch/stop a worker,
+retire a slot, or persist any intent/attempt. Only the host's existing
+authorized effect path may do those operations. Actual status reads may
+perform the existing control contract's in-memory clock bookkeeping; no
+configuration, operation, journal or proxy mutation is performed.
+
+Object identity anchors are process-local wiring checks, not credentials
+or distributed identifiers. A moved, replaced or differently borrowed
+authority object cannot continue this broker. The durable claimed owner,
+exact journal transaction, existing lifecycle and actual supervisor slot
+remain authoritative; a trusted host must never create replacement
+authorities with reused old owner IDs or instantiate competing brokers to
+reset grant history. Addresses are not serialized, logged or used to grant
+permissions. The read-only supervisor accessor observes its actual current
+owner and current slot, including Pending/Observed/Stopping/Uncertain/
+Settled; it does not alter supervision behavior.
+
+After explicit local operator authorization, call authorize with an
+existing **StatusRead-only** grant, the original sources/control and the
+verified effective UID. The same actor/grant-epoch cannot be issued twice
+within the broker's owner lease (up to 256 issued grants, then fail closed;
+no eviction). A new authorized attempt revokes the older grant. Explicit
+manager/owner/authorization changes should call revoke_active; dropping
+the broker revokes the outstanding authorization. Durable grants, operator
+authentication and globally unique epoch issuance remain the host's
+responsibility; this bounded offline candidate is not an indefinitely
+polling service or a replacement for a durable authorization registry.
+
+A non-clone BrokerAuthorization captures full current source and
+ReadStatus scope, expires within the original 1.5s deadline (which binding
+does NOT extend), and creates no listener until explicit bind. The
+bound BrokerSession consumes one connection via serve_one. Recheck
+the exact original source objects, journal bytes/transaction/intent,
+current lifecycle phase/manager/admission-blocked/unconfirmed-stop,
+actual supervisor owner/ticket/child/settlement, and authoritative typed
+ReadStatus across issue → bind → accept/read → projection/publication.
+If the background worker changes its observation during the session, the
+old frame is refused. Before each nonblocking frame write, recheck the
+sources outside the revocation mutex; a snapshot cannot guarantee that
+the underlying worker never changes immediately after an authorized write,
+and already-sent bytes cannot be recalled. Incomplete responses must be
+discarded. No generic callback or socketpair transport is public.
+
+Positive non-Ready states have additional conservative checks: Validating
+requires exactly its recorded validation attempt and no process slot;
+Starting with a current worker requires a matching durable launch attempt
+and exact observed child (an observed-but-not-recorded child is not yet
+positive evidence); Stopping needs the matching launch and cancellation/
+cleanup attempt and a non-uncertain slot; Stopped/Failed require no current
+slot, plus the original projection fence's matching durable/lifecycle
+evidence. Unknown remains possible, but mismatched positive state is
+refused, never rewritten into a plausible status. A settled actual child
+is not clean Stopped until the host retires it and records real settlement/
+cleanup. No Ready, runtime profile, traffic, ranking data or management
+permission is introduced.
+
+The existing IPC CI workflow (all features) now also discovers the
+broker's real-pathname composition test which uses **only** the synthetic
+offline validator child. Test the real child identity, durable start/stop/
+cleanup, Starting→Stopping→Stopped views, unchanged journal bytes and
+transaction, superseded/reused/expired grant, manager event without durable
+update, stale/unclaimed/other owner, wrong source object even when values
+coincide, bounded grant history, and actual watchdog settlement mid-read
+with no old frame. Local kernel-pair tests run in the current sandbox
+without bypassing its pathname socket restriction. The pathname test is
+compiled locally and must be executed on Linux CI before claiming that
+the new broker composition's actual listener path passes. There is no
+new service registration, actual proxy/TUN, root operation, TCP listener,
+or production wiring in this candidate.
+
+Candidate verification on Linux x86_64 with Rust 1.100.1: default IPC
+suite 12/12 Debug and 12/12 Release (including five new broker tests),
+host journal 8/8, offline supervisor 5/5. Formatting and both crates'
+Clippy checks passed. All-features tests compiled, including the new
+real-pathname broker test. The local sandbox still denies AF_UNIX
+pathname socket creation; **this new pathname case was compiled only,
+not executed locally**. Existing Linux IPC CI automatically runs all
+features after review/integration; verify its actual pathname test
+receipts before marking the composition's listener path complete.

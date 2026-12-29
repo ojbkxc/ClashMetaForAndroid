@@ -125,7 +125,7 @@ func FetchAndValid(
 		}
 	}
 
-	if err := normalizePrimarySubscription(configPath, previous); err != nil {
+	if err := normalizePrimarySubscriptionForEngine(configPath, rustImportOnly.Load() && !force && url == "", previous); err != nil {
 		return err
 	}
 

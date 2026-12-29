@@ -30,6 +30,20 @@ fn op(c: life::Command) -> life::Ticket {
     };
     operation
 }
+// Test-only retry after the prior fixture's journal was explicitly
+// dropped. A concurrent synthetic test fork can briefly inherit a flock
+// open description before CLOEXEC; do not weaken production Busy behavior.
+pub(super) fn reopen_after_fixture_drop(path: &std::path::Path) -> HostJournal {
+    let due = Instant::now() + Duration::from_secs(2);
+    loop {
+        match HostJournal::open(path) {
+            Err(JournalError::Busy) if Instant::now() < due => {
+                thread::sleep(Duration::from_millis(10))
+            }
+            result => return result.unwrap(),
+        }
+    }
+}
 fn uid() -> u32 {
     unsafe { libc::geteuid() }
 }
@@ -387,7 +401,7 @@ fn owner_scope_broad_grant_uid_expired_and_unclaimed_journal_denied() {
     assert_ne!(owner_epoch(next).unwrap(), owner_epoch(f.own).unwrap());
     let dir = f.journal_dir.clone();
     drop(f.journal);
-    f.journal = HostJournal::open(&dir).unwrap();
+    f.journal = reopen_after_fixture_drop(&dir);
     assert_eq!(f.journal.claimed_owner(), Err(JournalError::NotClaimed));
     let (g, _) = grant(&f, 10_000);
     assert_eq!(

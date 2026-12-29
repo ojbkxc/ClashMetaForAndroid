@@ -5,11 +5,12 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.github.kr328.clash.design.component.SubscriptionQrReader
+import com.github.kr328.clash.design.model.NodeShareImport
+import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.remote.FilesClient
 import com.github.kr328.clash.remote.Remote
 import com.github.kr328.clash.service.model.Profile
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -78,31 +79,40 @@ internal object SubscriptionDocumentImport {
             }.getOrNull()
             val name = displayName.orEmpty().substringBeforeLast('.').take(120)
                 .filterNot(Char::isISOControl).trim().ifBlank { fallbackName }
-            val resource = Remote.service.remote
-            val remote = resource.get()
-            check(resource.isCurrent(remote))
-            val manager = remote.profile()
-            // Unlike generic retrying read helpers, pin an explicit write to the current manager.
-            val uuid = manager.create(Profile.Type.File,name)
-            try {
-                currentCoroutineContext().ensureActive()
-                check(resource.isCurrent(remote))
+            importBytes(context,bytes,name)
+        } finally { bytes.fill(0) }
+    }
+
+    /** Called only after explicit confirmation of the one local node share.
+     * Never reuse a URL subscription, resolve the link, or start a node. */
+    suspend fun importNode(context: Context, node: SubscriptionQrReader.Result.Node, name: String): String =
+        withContext(Dispatchers.IO) {
+            val bytes = requireNotNull(NodeShareImport.bytes(node.source,node.protocol,Clash.isRust))
+            try { importBytes(context,bytes,name) } finally { bytes.fill(0) }
+        }
+
+    private suspend fun importBytes(context: Context, bytes: ByteArray, name: String): String {
+        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES)
+        val resource = Remote.service.remote
+        val remote = resource.get()
+        check(resource.isCurrent(remote))
+        val manager = remote.profile()
+        // Pin all writes/readback to this manager and new local UUID.
+        return LocalDraftImportTransaction.run(
+            current = { resource.isCurrent(remote) },
+            create = { manager.create(Profile.Type.File,name) },
+            write = { uuid ->
                 val target = FilesClient(context).buildDocumentUri("$uuid/config.yaml")
                 val output = context.contentResolver.openOutputStream(target,"rwt") ?: throw IOException("Draft unavailable")
                 output.use { it.write(bytes) }
-                currentCoroutineContext().ensureActive()
-                check(resource.isCurrent(remote))
-                manager.commit(uuid)
-                val confirmed = requireNotNull(manager.queryByUUID(uuid))
-                check(resource.isCurrent(remote) && confirmed.imported &&
-                    confirmed.type == Profile.Type.File && !confirmed.pending)
-                confirmed.name
-            } finally {
-                // release removes only the pending draft, not committed data.
-                withContext(NonCancellable) {
-                    if (resource.isCurrent(remote)) runCatching { manager.release(uuid) }
-                }
-            }
-        } finally { bytes.fill(0) }
+            },
+            commit = { uuid -> manager.commit(uuid) },
+            readBack = { uuid ->
+                manager.queryByUUID(uuid)?.takeIf { it.imported && it.type == Profile.Type.File &&
+                    it.source.isBlank() && !it.pending }?.name
+            },
+            // release removes only the pending draft, not a committed profile.
+            release = { uuid -> manager.release(uuid) },
+        )
     }
 }

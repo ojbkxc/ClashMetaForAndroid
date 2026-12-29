@@ -1,0 +1,13 @@
+[package]
+name = "lxseek-rust-host-autostart-journal"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "GPL-3.0-only"
+description = "Versioned pure startup extension for the authoritative host journal"
+
+[dependencies]
+lxseek-rust-host-autostart = { path = "../rust-host-autostart" }
+lxseek-rust-module-lifecycle = { path = "../rust-module-lifecycle" }
+sha2 = "=0.10.9"

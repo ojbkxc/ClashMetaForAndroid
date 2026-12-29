@@ -334,8 +334,24 @@ impl ReadSession {
         lifecycle: &Lifecycle,
         control: &mut ControlState,
     ) -> Result<(), IpcError> {
+        self.serve_one_fenced(
+            journal,
+            lifecycle,
+            control,
+            PublicationFence::plain(|| Ok(())),
+        )
+    }
+
+    fn serve_one_fenced(
+        self,
+        journal: &HostJournal,
+        lifecycle: &Lifecycle,
+        control: &mut ControlState,
+        fence: PublicationFence<'_, impl Fn() -> Result<(), IpcError>>,
+    ) -> Result<(), IpcError> {
         self.socket.check()?;
         self.grant.active(self.deadline)?;
+        (fence.check)()?;
         journal_fence(journal, lifecycle, self.grant.owner)?;
         let stream = loop {
             self.grant.active(self.deadline)?;
@@ -346,14 +362,20 @@ impl ReadSession {
                 Err(_) => return Err(IpcError::Io),
             }
         };
-        serve_connected(
+        serve_connected_fenced(
             stream,
             &self.grant,
             self.deadline,
             journal,
             lifecycle,
             control,
-            || self.socket.check(),
+            PublicationFence {
+                check: || {
+                    self.socket.check()?;
+                    (fence.check)()
+                },
+                expected_status: fence.expected_status,
+            },
         )
     }
 }
@@ -362,8 +384,22 @@ impl ReadSession {
 // public entry point first creates/accepts the private pathname listener.
 // Unit tests also exercise this processor using a kernel socketpair when
 // the CI worker's sandbox forbids filesystem AF_UNIX listening.
+struct PublicationFence<'a, F> {
+    check: F,
+    expected_status: Option<&'a ReadStatus>,
+}
+impl<F: Fn() -> Result<(), IpcError>> PublicationFence<'_, F> {
+    fn plain(check: F) -> Self {
+        Self {
+            check,
+            expected_status: None,
+        }
+    }
+}
+
+#[cfg(test)]
 fn serve_connected(
-    mut stream: UnixStream,
+    stream: UnixStream,
     grant: &LocalReadGrant,
     deadline: Instant,
     journal: &HostJournal,
@@ -371,9 +407,29 @@ fn serve_connected(
     control: &mut ControlState,
     verify_endpoint: impl Fn() -> Result<(), IpcError>,
 ) -> Result<(), IpcError> {
+    serve_connected_fenced(
+        stream,
+        grant,
+        deadline,
+        journal,
+        lifecycle,
+        control,
+        PublicationFence::plain(verify_endpoint),
+    )
+}
+
+fn serve_connected_fenced(
+    mut stream: UnixStream,
+    grant: &LocalReadGrant,
+    deadline: Instant,
+    journal: &HostJournal,
+    lifecycle: &Lifecycle,
+    control: &mut ControlState,
+    fence: PublicationFence<'_, impl Fn() -> Result<(), IpcError>>,
+) -> Result<(), IpcError> {
     grant.active(deadline)?;
     journal_fence(journal, lifecycle, grant.owner)?;
-    verify_endpoint()?;
+    (fence.check)()?;
     // Authenticate at kernel connection admission before parsing input.
     if peer_uid(&stream)? != grant.uid {
         return Err(IpcError::Unauthorized);
@@ -384,11 +440,18 @@ fn serve_connected(
         Request::ReadStatus => {}
         _ => return Err(IpcError::Unsupported),
     }
+    (fence.check)()?;
     let before_j = journal_fence(journal, lifecycle, grant.owner)?;
     let now = grant.active(deadline)?;
     let status = control
         .read_status(&grant.grant, now)
         .map_err(|_| IpcError::Unauthorized)?;
+    if fence
+        .expected_status
+        .is_some_and(|expected| expected != &status)
+    {
+        return Err(IpcError::Stale);
+    }
     let clean = eligible(&status, &before_j, lifecycle, grant.owner)?;
     let before = ReadScope::capture(
         control,
@@ -438,14 +501,14 @@ fn serve_connected(
     if payload.is_empty() || payload.len() > MAX_REPLY_BYTES {
         return Err(IpcError::Unavailable);
     }
-    verify_endpoint()?;
+    (fence.check)()?;
     if journal_fence(journal, lifecycle, grant.owner)? != after_j {
         return Err(IpcError::Stale);
     }
     let mut frame = Vec::with_capacity(4 + payload.len());
     frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
     frame.extend_from_slice(&payload);
-    write_reply(&mut stream, &frame, grant, deadline)?;
+    write_reply(&mut stream, &frame, grant, deadline, &fence.check)?;
     // Drop closes the accepted stream and listener; SocketPath deletes
     // only its own inode. No second request can be serviced.
     Ok(())
@@ -594,12 +657,14 @@ fn write_reply(
     mut bytes: &[u8],
     g: &LocalReadGrant,
     due: Instant,
+    recheck: &impl Fn() -> Result<(), IpcError>,
 ) -> Result<(), IpcError> {
     while !bytes.is_empty() {
         // Revocation linearizes with each nonblocking write. No lock covers
         // any sleep/host I/O. Bytes wholly or partly sent while authorized
         // cannot be recalled; incomplete frames must be discarded by clients.
         g.active(due)?;
+        recheck()?;
         let result = {
             let gate = g.revoke.gate.lock().map_err(|_| IpcError::Revoked)?;
             if *gate {
@@ -626,3 +691,6 @@ fn write_reply(
 
 #[cfg(test)]
 mod tests;
+
+mod broker;
+pub use broker::*;

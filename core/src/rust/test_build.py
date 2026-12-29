@@ -10,8 +10,45 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
-from build_meow_ffi import check_elf
+from build_meow_ffi import (DEFAULT_RELEASE_PROFILE, check_elf, profile_target_dir,
+                            release_profile_environment, release_profile_overrides)
 from prepare_meow_ffi import ANDROID_REV, PATCHED_LIB, digest, prepare, repository
+
+class ReleaseProfileTests(unittest.TestCase):
+    def test_default_is_exact_tested_profile(self):
+        self.assertEqual("thin-lto-strip", DEFAULT_RELEASE_PROFILE)
+        expected = {
+            "CARGO_PROFILE_RELEASE_LTO": "thin",
+            "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
+            "CARGO_PROFILE_RELEASE_STRIP": "symbols",
+        }
+        self.assertEqual(expected, release_profile_overrides(DEFAULT_RELEASE_PROFILE))
+        ambient = {"CARGO_PROFILE_RELEASE_LTO": "fat", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "z",
+                   "CARGO_PROFILE_RELEASE_PANIC": "abort", "RUSTUP_HOME": "/fixture"}
+        self.assertEqual(dict(expected, RUSTUP_HOME="/fixture"),
+                         release_profile_environment(DEFAULT_RELEASE_PROFILE, ambient))
+        self.assertEqual("fat", ambient["CARGO_PROFILE_RELEASE_LTO"])
+
+    def test_original_and_opt_size_are_isolated_experiments(self):
+        ambient = {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_STRIP": "symbols",
+                   "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1", "CARGO_HOME": "/fixture"}
+        self.assertEqual({"CARGO_HOME": "/fixture"}, release_profile_environment("original", ambient))
+        self.assertEqual({"CARGO_HOME": "/fixture", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"},
+                         release_profile_environment("opt-size", ambient))
+        p = release_profile_overrides("thin-lto-strip")
+        p.clear()
+        self.assertTrue(release_profile_overrides("thin-lto-strip"))
+        with self.assertRaisesRegex(ValueError, "unsupported Meow release profile"):
+            release_profile_environment("../x", ambient)
+
+    def test_target_cache_is_profile_scoped(self):
+        cache = Path("/fixture-cache")
+        paths = [profile_target_dir(cache, p) for p in ("original", "thin-lto-strip", "opt-size")]
+        self.assertEqual(3, len(set(paths)))
+        self.assertTrue(all(p.parent == cache for p in paths))
+        with self.assertRaisesRegex(ValueError, "unsupported Meow release profile"):
+            profile_target_dir(cache, "../x")
+
 
 class NativeBuildTests(unittest.TestCase):
     def setUp(self):

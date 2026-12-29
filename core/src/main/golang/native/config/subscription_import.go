@@ -35,6 +35,10 @@ var shareTypes = map[string]string{
 // handed to the established profile validator. Large native configurations
 // are not subjected to the share-list conversion bound.
 func normalizePrimarySubscription(file string, previous ...[]byte) error {
+	return normalizePrimarySubscriptionForEngine(file, false, previous...)
+}
+
+func normalizePrimarySubscriptionForEngine(file string, rustLocalShare bool, previous ...[]byte) error {
 	info, err := os.Stat(file)
 	if err != nil {
 		return errDownloadStorage
@@ -55,6 +59,17 @@ func normalizePrimarySubscription(file string, previous ...[]byte) error {
 	}
 	if len(previous) > 0 {
 		normalized = preserveGeneratedWebSocketUserAgents(data, normalized, previous[0])
+	}
+	// Only a new, source-less local Rust file containing one exact share
+	// from our encoder may receive the lossless compatibility normalization.
+	if rustLocalShare {
+		if _, shared := rustLocalSharedLink(data); shared != nil {
+			candidate, ok := normalizeRustLocalSharedProfile(data, normalized)
+			if !ok {
+				return rowFailure(1, shared.Scheme, "unsupported-format", nil)
+			}
+			normalized = candidate
+		}
 	}
 	// Reuse the existing atomic, private staging write. Installation still
 	// requires full core validation and ProfileProcessor's file/DB transaction.

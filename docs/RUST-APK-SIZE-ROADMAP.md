@@ -1,9 +1,10 @@
-# Rust Android APK 体积优化路线（实验提案，未发布）
+# Rust Android APK 体积优化路线（实验结果与默认构建候选，未发布）
 
 ## 结论与证据边界
 
 - 本文基于 c3a438b 初审，复核宿主 main `5e614f4a5e40413d0a29dc0cc5b6567a9a5c7500`，Mihomo gitlink `d3dadabf36a8bc9b957f3b023e2b41d47cc17cd0`、meow-android FFI `e182554db37682b81204f56c4960fec6e677ef6e`、其 Cargo.lock 锁定 meow-rs v0.34.1 `5ace53975cb654b8d26b7359bbe7390cb2c7ef61`。后续合入 Rust 本地分流、连接详情等改动应重新跑门槛。
 - `docs/RUST-PLATFORM-BOUNDARY.md` 所记 Go 24.58 MiB / Rust 41.80 MiB 是此前未签名 ARM64 测试包。更新的已完成双版 CI [c3a438b](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52553538148) 实测 Go 25,875,863 bytes（24.68 MiB）、Rust 43,937,240 bytes（41.90 MiB），均为未签名 ARM64 验收 APK。其 Go 辅助库压缩后 15,416,653 bytes；更新的同提交双版 CI [d53c8dc](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52561154381) 均成功：Go 25,952,408 bytes（24.75 MiB），Rust 44,017,673 bytes（41.98 MiB），未签名 ARM64。libclash.so 两包压缩15,445,750 B/原45,452,040 B，Rust libmeow_android_ffi.so压缩18,061,054 B/原42,734,992 B。原始 .so、APK ZIP 内压缩字节、实际安装占用与 PSS/RSS 是不同指标；此为真实基线，不是本 A/B 结果。
+- [40acbce 严格 A/B](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52581199693) 的两个构建及 compare 全部成功；相同 SHA、Cargo/Mihomo、四个 Go 输入哈希、ABI/NDK 和工具链，完整原 features：APK 44,090,177 B → 41,075,721 B（-3,014,456 B / -6.84%），Meow 原始/merged 62,393,856 B → 33,878,824 B（-45.70%），AGP stripped 42,734,992 B → 33,878,816 B（-20.72%），APK ZIP 压缩 18,060,981 B → 15,046,524 B（-16.69%）。两个实际 APK 含959个非目录成员，其中958个的解压SHA/压缩和未压缩大小完全一致，仅 Meow ELF 变化，JNI/DEX/ABI 门通过。此为未签名构建证据，不是设备性能、运行时内存或网络性能结论。
 - Rust 不是 Go 的流量后备：`Bridge.init` 在 Rust 构建只调用 `nativeInitImportOnly`。Rust 使用 Meow 的真实启动、TUN、控制器、流量、测速及状态；不启动 Mihomo 来填补 Rust 不支持的功能。但两份 APK 现在都打包整套 Go helper 的 ABI，Rust 还额外包含 Meow FFI。直接删 Go helper 将破坏实际在用的订阅功能。
 
 ## 为什么包大：真实调用链
@@ -27,16 +28,16 @@ meow-rs 固定版本 `crates/meow-config/src/provider_payload.rs` 确有 share l
 
 ## 原生编译可独立试验，不先删除协议
 
-- 固定 FFI 的 `Cargo.toml` 为 standalone cdylib，显式 full 级协议/传输/features（包含 VLESS Vision/REALITY、HY2、AnyTLS；其他常用协议和未来能力亦保留）。其没有 `[profile.release]`；meow-rs workspace 的 `lto=true,strip=true,codegen-units=1` 不会自动传播给提取的独立 FFI crate。`tools/build_meow_ffi.py` 在提取后目录调用 `cargo build --lib --locked --release --target aarch64-linux-android` 并继承环境变量，保持已有补丁、依赖 pin、NDK linker/16 KiB。
+- 固定 FFI 的 `Cargo.toml` 为 standalone cdylib，显式 full 级协议/传输/features（包含 VLESS Vision/REALITY、HY2、AnyTLS；其他常用协议和未来能力亦保留）。其没有 `[profile.release]`；meow-rs workspace 的 `lto=true,strip=true,codegen-units=1` 不会自动传播给提取的独立 FFI crate。`tools/build_meow_ffi.py` 在提取后目录调用 `cargo build --lib --locked --release --target aarch64-linux-android` 且由明确的 release-profile 映射设置 Cargo 构建环境，保持已有补丁、依赖 pin、NDK linker/16 KiB。所有 ambient CARGO_PROFILE_RELEASE_* 均不作为未记录输入；不同 profile 分别使用独立 Cargo target 与 Gradle task input。
 - 已用同一 Cargo 1.100.1 在独立无依赖 host cdylib 小样本确认：默认 rustc 参数含 `-C opt-level=3 -C embed-bitcode=no -C strip=debuginfo`；设置 `CARGO_PROFILE_RELEASE_LTO=thin`、`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`、`CARGO_PROFILE_RELEASE_STRIP=symbols` 后确实传入 `-C lto=thin -C codegen-units=1 -C strip=symbols`，并保留测试动态函数导出。此证据只验证 Cargo 选项，不是 Android 包体或 FFI 性能测试。
 - AGP 固定 8.8.0。根 `build.gradle.kts` packaging 只排除 DebugProbesKt.bin；release 有 R8/资源 shrink，但无显式 `jniLibs.keepDebugSymbols` / `doNotStrip` / `useLegacyPackaging`；Rust 生成库进入正常 jniLibs 路径。预计 merge/strip task 名为 `mergeAlphaReleaseNativeLibs` / `stripAlphaReleaseDebugSymbols`；具体 intermediates 与是否已 strip 必须用实际 CI 产物核实，不能把未 strip .so 的下降视作 APK 降幅。
 - **不能直接切上游 minimal**：固定 meow-app 的 minimal 包含 ss/ss-obfs/trojan/DNS/listener-mixed，不包含本项目必须的 HY2、VLESS 和 AnyTLS。预览 gate 暂不启用某个功能也不是删除本项目未来兼容能力的授权。保留完整 feature 图、Cargo.lock、NDK、签名身份、包名和版本。
 
-未运行完整 FFI Android A/B，也没有用 headless host 体积代替 APK。避免同时启动多份 full-feature release/LTO 编译争用磁盘；用 CI 隔离 runner 获取真实值。
+完整 FFI ARM64 A/B 已在上述 40acbce 完成，未以 headless host 体积替代 APK。默认切换候选只复用已实测的 thin LTO / 1 codegen unit / strip symbols，合入后仍需 exact-main 双 APK 验收。本候选未签名或发布，不宣称已经通过真机。
 
 ## 四个可逆阶段
 
-1. **测量与独立编译优化。** 同 SHA、相同 ABI/NDK/lock/fullfeatures 做未签名 default release vs thin LTO + codegen units=1 + strip symbols；优化等级 s/z、fat LTO 等另作单变量实验。不改变默认产品编译。记录 raw .so、AGP merged/stripped、最终 APK 真实字节、ELF 结构和 JNI。新实验 workflow 仅手动触发。
+1. **测量与独立编译优化。** 同 SHA、相同 ABI/NDK/lock/fullfeatures 做未签名 default release vs thin LTO + codegen units=1 + strip symbols；优化等级 s/z、fat LTO 等另作单变量实验。本候选依据 40acbce 实测结果将 Rust APK 默认切换至 thin-lto-strip，不影响 Go。记录 raw .so、AGP merged/stripped、最终 APK 真实字节、ELF 结构和 JNI。新实验 workflow 仅手动触发。
 2. **Go helper-only 构建边界。** 拆独立静态 conversion/probe/helper Go package 与专用 JNI，不注册、启动或依赖 Go data plane。现 config 包混合纯转换与 runtime，尤其 `nativeProfile → MC.UnmarshalRawConfig`、MC 类型签名、node-share 的 shared runtime helper、purpose catalog/fingerprint 必须解耦。优先保留已验证的原转换器，逐项差分测试替代 native 检测；如果不能等效，宁愿暂保留依赖。此步仍可包含小型 Go helper，不虚称已纯 Rust。Go 正式版不动。
 3. **替换静态职责。** 先 service 自有 mode override（相同文件与旧设置保护），再 portable Rust AST/IR + strict validator、local website/app composer、static share encoder。保留 Go 历史 fingerprint 规则：typed scalar tag/value、序列顺序、映射顺序无关、凭据变化、SHA-256 和 Go canonical JSON/转义的字节级语义；若要换算法须版本化并仅对确实等价映射迁移，不批量失效已有分流。HTTP/FD transport 移到宿主/portable adapter，保留同源 HTTPS、凭据/UA、响应边界、staging 与原子提交。
 4. **逐格式迁移并删除旧辅助。** 逐一补齐 URI、foreign JSON/text、旧 config/WS UA 等；对同一份已经获取的原字节 shadow 旧、新实现（不重复请求、不泄露真实订阅、使用合成 fixture 比较完整结果/错误）。Meow 真正校验和规则读回是最终许可。仅当 Rust helper 调用为零且矩阵验收通过，移除 Rust APK 的 libclash/libbridge（及仅用于 Go 的 DEX/JNI），对应更新按 engine 区分的 APK/ELF/DEX gate；Go APK 保留原库和能力。禁止把 Go 辅助当 Rust 网络回退机制。
@@ -59,8 +60,9 @@ meow-rs 固定版本 `crates/meow-config/src/provider_payload.rs` 确有 share l
 
 新增提案 `.github/workflows/experiment-rust-apk-size.yaml` 只 `workflow_dispatch`，main 同 SHA，两个独立 runner、无共享 native target、无发布权限和签名秘密；只输出名字明确为 experimental/unsigned 的 CI artifact，并保存源码锁/feature/NDK/编译 profile/evidence/hash。
 
-- `thin-lto-strip` 默认实验：baseline 不设 Cargo profile 覆盖；candidate 设置上面的 thin LTO、1 codegen unit、strip symbols，保持默认 opt-level=3。比较实际变化，不预报数值。
-- `opt-size` 单独实验：baseline 原样；candidate 只设 `CARGO_PROFILE_RELEASE_OPT_LEVEL=s`，不同时启用 LTO/strip 覆盖，隔离优化级别变量。后续 fat LTO 或 z 另立单变量实验，不自动采用。
+- `thin-lto-strip` 默认实验：baseline 显式 `-PcmfaRustReleaseProfile=original`（无 Cargo profile 覆盖）；candidate 显式 `-PcmfaRustReleaseProfile=thin-lto-strip`（thin LTO、1 codegen unit、strip symbols，保持默认 opt-level=3）。默认产品值改变后 baseline 仍保留原语义。
+- `opt-size` 单独实验：baseline 显式 `original`；candidate `-PcmfaRustReleaseProfile=opt-size` 只设 `CARGO_PROFILE_RELEASE_OPT_LEVEL=s`，不同时启用 LTO/strip 覆盖，隔离优化级别变量。后续 fat LTO 或 z 另立单变量实验，不自动采用。
 - 复用现有 Go native、Android JVM、Rust pin/ELF verifier；同源码单测在 baseline 运行一次，两个实验都组装 APK 并验证实际包内 ABI/manifest/serializer/native JNI。5e614f4 新 Linux offline host、Android 模块 lifecycle/control/bridge 是独立的纯领域或合成验证，不构建/嵌入 APK、不签名。实际 Rust FFI native 测试、设备验收仍需已有独立验证和真机，不能把 host fixture 当设备。
-- 对两份 artifact 的 `size-metrics.json` 核对相同 SHA、NDK、Cargo.lock、Cargo.toml、Mihomo 及 Go go.sum、Go/Java/CMake/clang、SDK build-tools 和 Gradle pin 与基线/候选参数；比较 `apk.bytes`、`apk.native` 各压缩/原字节、`native_stages` raw→merged→stripped。APK 解包 native SHA 必须与实际 AGP stripped 阶段一致；ELF 报告记录 section、LOAD、dynsym、DT_NEEDED；ABI gates 不得因为实验而跳过。若 raw .so 缩小但 AGP strip 后最终 APK 几乎不变，则不采用昂贵 profile。
-- **不自动改默认编译、不发布、不改 tag/版本/签名、不替换正式下载链接**。先有真实最新 baseline/candidate byte 对照，再决定分阶段迁移。任何 unsigned 或仅编译成功的包不等于生产兼容和设备性能验收。
+- 对两份 artifact 的 `size-metrics.json` 核对相同 SHA、NDK、Cargo.lock、Cargo.toml、Mihomo 及两组 Go go.mod/go.sum、Go/Java/CMake/clang、SDK build-tools 和 Gradle pin 与基线/候选参数；比较 `apk.bytes`、`apk.native` 各压缩/原字节、`native_stages` raw→merged→stripped。APK 解包 native SHA 必须与实际 AGP stripped 阶段一致；ELF 报告记录 section、LOAD、dynsym、DT_NEEDED、notes/build ID（如有）；ABI gates 不得因为实验而跳过。若 raw .so 缩小但 AGP strip 后最终 APK 几乎不变，则不采用昂贵 profile。
+- **不发布、不改 tag/版本/签名、不替换正式下载链接**。默认候选只选择已通过严格 A/B 的 profile，保留 `original` 回退选项。任何 unsigned 或仅编译成功的包不等于生产兼容和设备性能验收。
+- `strip=symbols` 在 Rust 原生库进入 AGP 之前删除符号表及调试信息；动态 JNI 导出仍验收。构建记录精确 profile、原生 SHA-256、ELF build ID（如存在）、锁和源 SHA，保留 A/B JSON/比较报告与 ELF 证据。未制作匹配候选机器码的未剥离符号包；不宣称可恢复完整 native 崩溃符号。`original` 是诊断重建选择，不可把它的符号地址冒充 optimized APK。

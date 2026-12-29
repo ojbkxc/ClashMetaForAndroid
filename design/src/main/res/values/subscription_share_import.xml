@@ -6,7 +6,13 @@
     <string name="subscription_import_file">Import configuration file</string>
     <string name="subscription_import_image_qr">Read QR from photo</string>
     <string name="subscription_image_failed">No usable subscription QR code was found in this image.</string>
-    <string name="subscription_node_qr_unsupported">This version does not yet import individual node QR codes.</string>
+    <string name="subscription_node_qr_unsupported">This node QR format is not supported. Use a configuration file instead.</string>
+    <string name="subscription_node_qr_core_unsupported">This engine does not support the options in this node QR code. No profile was changed.</string>
+    <string name="subscription_node_qr_title">Import shared node</string>
+    <string name="subscription_node_qr_confirm">Import this %1$s node as a new local configuration? Continue only if you are authorized to use it. Your current subscription and connection will not be changed.</string>
+    <string name="subscription_node_qr_action">Import node</string>
+    <string name="subscription_node_qr_name">Shared node</string>
+    <string name="subscription_node_qr_import_failed">%1$s. No existing subscription was replaced.</string>
     <string name="subscription_file_failed">Could not verify the import. Refresh the list; no existing subscription was replaced.</string>
     <string name="subscription_file_name">Local configuration</string>
     <string name="subscription_config_view">View downloaded configuration</string>

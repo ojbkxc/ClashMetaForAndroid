@@ -103,8 +103,13 @@ if (providers.gradleProperty("cmfaEngine").orNull == "rust") {
     // Optional existing clone, read as verified Git objects by the native builder.
     val meowSource = providers.environmentVariable("MEOW_ANDROID_SOURCE")
     val buildOffline = gradle.startParameter.isOffline
+    val meowReleaseProfile = providers.gradleProperty("cmfaRustReleaseProfile").orElse("thin-lto-strip").get()
+    require(meowReleaseProfile in setOf("original", "thin-lto-strip", "opt-size")) {
+        "cmfaRustReleaseProfile must be original, thin-lto-strip or opt-size"
+    }
     val buildMeow = tasks.register<Exec>("buildMeowArm64") {
         inputs.files(buildScript, rootProject.file("tools/prepare_meow_ffi.py"))
+        inputs.property("meowReleaseProfile", meowReleaseProfile)
         inputs.files(fileTree("src/rust") { exclude("**/__pycache__/**") })
         inputs.file(ndkRoot.map { it.file("source.properties") })
         outputs.file(meowLibrary)
@@ -113,7 +118,8 @@ if (providers.gradleProperty("cmfaEngine").orNull == "rust") {
         doFirst {
             val arguments = mutableListOf(buildScript.absolutePath,
                 "--cache", rootProject.file("build-rust/native-cache").absolutePath,
-                "--ndk", ndkRoot.get().asFile.absolutePath, "--output", meowLibrary.get().asFile.absolutePath)
+                "--ndk", ndkRoot.get().asFile.absolutePath, "--output", meowLibrary.get().asFile.absolutePath,
+                "--release-profile", meowReleaseProfile)
             meowSource.orNull?.let { arguments.addAll(listOf("--source", it)) }
             if (buildOffline) arguments.add("--offline")
             setArgs(arguments)

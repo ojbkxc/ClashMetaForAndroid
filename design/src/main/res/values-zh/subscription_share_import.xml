@@ -6,7 +6,13 @@
     <string name="subscription_import_file">从文件导入配置</string>
     <string name="subscription_import_image_qr">从相册识别二维码</string>
     <string name="subscription_image_failed">图片中未识别到可用的订阅二维码。</string>
-    <string name="subscription_node_qr_unsupported">此版本暂不支持单节点二维码导入。</string>
+    <string name="subscription_node_qr_unsupported">暂不支持此单节点二维码格式，请使用配置文件。</string>
+    <string name="subscription_node_qr_core_unsupported">当前内核不支持此节点二维码中的选项，未更改任何配置。</string>
+    <string name="subscription_node_qr_title">导入共享节点</string>
+    <string name="subscription_node_qr_confirm">将此 %1$s 节点导入为新的本地配置？请确认你有权使用此节点。不会更改当前订阅或连接。</string>
+    <string name="subscription_node_qr_action">导入节点</string>
+    <string name="subscription_node_qr_name">共享节点</string>
+    <string name="subscription_node_qr_import_failed">%1$s。原有订阅未被替换。</string>
     <string name="subscription_file_failed">未能确认导入结果，请刷新列表；原有订阅没有被替换。</string>
     <string name="subscription_file_name">本地配置</string>
     <string name="subscription_config_view">查看已下载配置</string>

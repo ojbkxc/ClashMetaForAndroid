@@ -16,6 +16,8 @@ import com.github.kr328.clash.design.component.SubscriptionQrReader
 import com.github.kr328.clash.design.component.NodeShareQrEncoder
 import com.github.kr328.clash.design.dialog.withModelProgressBar
 import com.github.kr328.clash.design.model.ProfileAllowancePresentation
+import com.github.kr328.clash.design.model.NodeShareImport
+import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.design.model.HomeAllowanceFormat
 import com.github.kr328.clash.remote.FilesClient
 import java.text.DateFormat
@@ -33,6 +35,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.util.*
 import java.util.concurrent.TimeUnit
 import com.github.kr328.clash.design.R
@@ -124,6 +128,26 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                                 catch (_: Exception) { result = SubscriptionQrReader.Result.Invalid }
                                 when (val decoded = result) {
                                     is SubscriptionQrReader.Result.Subscription -> showImport(decoded.source)
+                                    is SubscriptionQrReader.Result.Node -> {
+                                        if (!NodeShareImport.supports(decoded.source,decoded.protocol,Clash.isRust)) {
+                                            design.showToast(R.string.subscription_node_qr_core_unsupported,ToastDuration.Long)
+                                        } else if (confirmNodeImport(decoded.protocol) && activityStarted) {
+                                            try {
+                                                var name: String? = null
+                                                withModelProgressBar {
+                                                    configure { isIndeterminate = true; text = getString(R.string.custom_subscription_importing) }
+                                                    name = SubscriptionDocumentImport.importNode(this@ProfilesActivity,decoded,
+                                                        getString(R.string.subscription_node_qr_name))
+                                                }
+                                                design.fetch()
+                                                name?.let { design.showToast(getString(R.string.custom_subscription_success,it),ToastDuration.Short) }
+                                            } catch (cancelled: CancellationException) { throw cancelled }
+                                            catch (error: Exception) {
+                                                design.showToast(getString(R.string.subscription_node_qr_import_failed,
+                                                    SubscriptionFailure.message(this@ProfilesActivity,error)),ToastDuration.Long)
+                                            }
+                                        }
+                                    }
                                     SubscriptionQrReader.Result.NodeUnsupported -> design.showToast(R.string.subscription_node_qr_unsupported,ToastDuration.Long)
                                     SubscriptionQrReader.Result.Invalid -> design.showToast(R.string.subscription_image_failed,ToastDuration.Long)
                                 }
@@ -279,6 +303,38 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                     }
                 }
             }
+        }
+    }
+
+    /** Display only a fixed protocol name; the URI/credentials never enter
+     * dialog text, extras, state restoration, keyboard, clipboard or logs. */
+    private suspend fun confirmNodeImport(protocol: NodeShareImport.Protocol): Boolean {
+        if (!activityStarted || isFinishing || isDestroyed) return false
+        val label = when (protocol) {
+            NodeShareImport.Protocol.Hy2 -> "HY2"
+            NodeShareImport.Protocol.AnyTls -> "AnyTLS"
+            NodeShareImport.Protocol.Vless -> "VLESS"
+        }
+        return suspendCancellableCoroutine { cont ->
+            val dialog = MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.subscription_node_qr_title)
+                .setMessage(getString(R.string.subscription_node_qr_confirm,label))
+                .setPositiveButton(R.string.subscription_node_qr_action) { _, _ ->
+                    if (cont.isActive) cont.resume(activityStarted && !isFinishing && !isDestroyed)
+                }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> if (cont.isActive) cont.resume(false) }
+                .create()
+            val observer = object : DefaultLifecycleObserver {
+                override fun onStop(owner: LifecycleOwner) { dialog.dismiss() }
+            }
+            dialog.setOnDismissListener {
+                lifecycle.removeObserver(observer)
+                if (cont.isActive) cont.resume(false)
+            }
+            lifecycle.addObserver(observer)
+            cont.invokeOnCancellation { runOnUiThread { dialog.dismiss(); lifecycle.removeObserver(observer) } }
+            dialog.show()
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 

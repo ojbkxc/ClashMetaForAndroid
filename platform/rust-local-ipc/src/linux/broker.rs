@@ -1,0 +1,346 @@
+//! Trusted single-owner composition of existing offline domain evidence.
+//! No authority to claim, persist, recover, dispatch, start/stop, register
+//! service, run a listener loop or manufacture a ControlState observation.
+use super::*;
+use lxseek_rust_control::{ActorId, GrantEpoch};
+use lxseek_rust_host::offline_supervisor::{OfflineSupervisor, ProcessObservation};
+use lxseek_rust_module_lifecycle::{Child, Command, Manager, Ticket};
+
+pub const MAX_BROKER_GRANTS: usize = 256;
+
+/// The trusted host's existing objects, borrowed under its owner/effect
+/// lock. The broker never owns or replaces any of these authorities.
+#[derive(Clone, Copy)]
+pub struct HostReadSources<'a> {
+    pub journal: &'a HostJournal,
+    pub lifecycle: &'a Lifecycle,
+    pub supervisor: &'a OfflineSupervisor,
+}
+/// Process-local wiring check, not a secret/authorization ID. The host
+/// keeps the authoritative objects at stable addresses for the owner lease;
+/// the actual journal lock, full owner and transaction remain authoritative.
+/// No address is exposed in Debug or serialized.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ObjectId(usize);
+impl ObjectId {
+    fn of<T>(value: &T) -> Self {
+        Self(std::ptr::from_ref(value).addr())
+    }
+}
+impl std::fmt::Debug for ObjectId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HostObject(opaque)")
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SourceIds {
+    journal: ObjectId,
+    lifecycle: ObjectId,
+    supervisor: ObjectId,
+}
+impl SourceIds {
+    fn from(source: HostReadSources<'_>) -> Self {
+        Self {
+            journal: ObjectId::of(source.journal),
+            lifecycle: ObjectId::of(source.lifecycle),
+            supervisor: ObjectId::of(source.supervisor),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SourceStamp {
+    ids: SourceIds,
+    journal: JournalSnapshot,
+    phase: Phase,
+    manager: Manager,
+    blocked: bool,
+    stop_unconfirmed: bool,
+    slot: Option<(Ticket, ProcessObservation)>,
+}
+impl SourceStamp {
+    fn capture(source: HostReadSources<'_>, owner: Owner) -> Result<Self, IpcError> {
+        let journal = journal_fence(source.journal, source.lifecycle, owner)?;
+        let (actual, slot) = source
+            .supervisor
+            .host_observation()
+            .map_err(|_| IpcError::Unavailable)?;
+        if actual != owner || slot.is_some_and(|(t, _)| t.owner != owner) {
+            return Err(IpcError::Stale);
+        }
+        Ok(Self {
+            ids: SourceIds::from(source),
+            journal,
+            phase: source.lifecycle.phase(),
+            manager: source.lifecycle.observed_manager(),
+            blocked: source.lifecycle.admission_blocked(),
+            stop_unconfirmed: source.lifecycle.durable_stop_unconfirmed(),
+            slot,
+        })
+    }
+    fn recheck(&self, source: HostReadSources<'_>, owner: Owner) -> Result<(), IpcError> {
+        if self.ids != SourceIds::from(source) || *self != Self::capture(source, owner)? {
+            return Err(IpcError::Stale);
+        }
+        Ok(())
+    }
+
+    /// Additional conservative constraints on actual supervisor evidence.
+    /// We do not construct an observation here. Unknown stays Unknown;
+    /// a mismatched positive state is refused, not rewritten.
+    fn verify_status(&self, status: &ReadStatus) -> Result<(), IpcError> {
+        use EngineState::*;
+        if status.state == Unknown {
+            return Ok(());
+        }
+        if self.journal.recovery_required
+            || self.stop_unconfirmed
+            || self.manager != self.journal.intent.manager
+            || !self.journal.retired_owners.is_empty()
+        {
+            return Err(IpcError::Stale);
+        }
+        let launch_matches = |ticket: Ticket, observed: Option<Child>| {
+            self.journal.pending.iter().any(|a| {
+                matches!(a.command,Command::Launch{operation,..} if operation==ticket)
+                    && a.observed == observed
+            })
+        };
+        let stop_command = |ticket: Ticket| {
+            self.journal.pending.iter().any(|a| {
+                matches!(a.command,
+                Command::CancelLaunch{launch,..} if launch==ticket)
+                    || matches!(a.command,Command::Cleanup{child,..} if child.launch==ticket)
+            })
+        };
+        let slot_child = |o: ProcessObservation| match o {
+            ProcessObservation::Observed(c) => Some(c),
+            ProcessObservation::Stopping(c) | ProcessObservation::Uncertain(c) => c,
+            ProcessObservation::Settled(r) => r.observed_child,
+            ProcessObservation::Pending => None,
+        };
+        let valid = match status.state {
+            Stopped | Failed => self.slot.is_none(),
+            Validating => {
+                !self.blocked
+                    && self.slot.is_none()
+                    && self.journal.pending.len() == 1
+                    && self
+                        .journal
+                        .pending
+                        .iter()
+                        .all(|a| matches!(a.command, Command::Validate { .. }))
+            }
+            Starting if self.phase == Phase::WaitingBoot => {
+                !self.blocked && self.slot.is_none() && self.journal.pending.is_empty()
+            }
+            Starting => {
+                !self.blocked
+                    && self.slot.is_some_and(|(ticket, o)| {
+                        matches!(
+                            o,
+                            ProcessObservation::Pending | ProcessObservation::Observed(_)
+                        ) && launch_matches(ticket, slot_child(o))
+                    })
+            }
+            Stopping => self.slot.is_some_and(|(ticket, o)| {
+                !matches!(o, ProcessObservation::Uncertain(_))
+                    && launch_matches(ticket, slot_child(o))
+                    && stop_command(ticket)
+            }),
+            Ready | Unknown => false,
+        };
+        if !valid {
+            return Err(IpcError::Stale);
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BrokerScope {
+    source: SourceStamp,
+    control: ObjectId,
+    status: ReadStatus,
+}
+impl BrokerScope {
+    fn capture(
+        source: HostReadSources<'_>,
+        control: &mut ControlState,
+        grant: &LocalReadGrant,
+        due: Instant,
+    ) -> Result<Self, IpcError> {
+        let before = SourceStamp::capture(source, grant.owner)?;
+        let status = control
+            .read_status(&grant.grant, grant.active(due)?)
+            .map_err(|_| IpcError::Unauthorized)?;
+        eligible(&status, &before.journal, source.lifecycle, grant.owner)?;
+        before.verify_status(&status)?;
+        before.recheck(source, grant.owner)?;
+        grant.active(due)?;
+        Ok(Self {
+            source: before,
+            control: ObjectId::of(control),
+            status,
+        })
+    }
+    fn recheck_all(
+        &self,
+        source: HostReadSources<'_>,
+        control: &mut ControlState,
+        grant: &LocalReadGrant,
+        due: Instant,
+    ) -> Result<(), IpcError> {
+        if self.source.ids != SourceIds::from(source)
+            || self.control != ObjectId::of(control)
+            || *self != Self::capture(source, control, grant, due)?
+        {
+            return Err(IpcError::Stale);
+        }
+        Ok(())
+    }
+}
+
+/// One trusted broker per already-claimed owner lease. Caller authenticates
+/// operator intent before supplying a grant, under the actual owner lock.
+/// This is a bounded in-memory one-session replay fence, not a durable grant
+/// store or second owner authority. Never instantiate competing brokers to
+/// reset the one-use fence within the same owner; no client can call this API.
+pub struct LocalReadBroker {
+    owner: Owner,
+    used: BTreeSet<(ActorId, GrantEpoch)>,
+    source_ids: SourceIds,
+    control_id: ObjectId,
+    active: Option<Revocation>,
+}
+impl LocalReadBroker {
+    pub fn new(source: HostReadSources<'_>, control: &ControlState) -> Result<Self, IpcError> {
+        let owner = source
+            .journal
+            .claimed_owner()
+            .map_err(|_| IpcError::Unavailable)?;
+        let original = SourceStamp::capture(source, owner)?;
+        Ok(Self {
+            owner,
+            used: BTreeSet::new(),
+            source_ids: original.ids,
+            control_id: ObjectId::of(control),
+            active: None,
+        })
+    }
+    /// Explicit trusted host revocation on authorization, manager, owner or
+    /// revision change. Existing session rechecks exact captured sources even
+    /// when the host omitted this notification.
+    pub fn revoke_active(&mut self) -> Result<(), IpcError> {
+        if let Some(revoke) = self.active.take() {
+            revoke.revoke()?;
+        }
+        Ok(())
+    }
+    /// Issue one short-lived, exact local StatusRead authorization. A newer
+    /// host authorization revokes the previous one. Retain all issued grant
+    /// IDs for this owner rather than evicting and resurrecting old grants.
+    pub fn authorize(
+        &mut self,
+        source: HostReadSources<'_>,
+        control: &mut ControlState,
+        expected_uid: u32,
+        grant: Grant,
+    ) -> Result<(BrokerAuthorization, Revocation), IpcError> {
+        self.revoke_active()?;
+        let key = (grant.actor, grant.epoch);
+        if self.used.contains(&key) {
+            return Err(IpcError::Unauthorized);
+        }
+        if self.used.len() >= MAX_BROKER_GRANTS {
+            return Err(IpcError::Unavailable);
+        }
+        if self.source_ids != SourceIds::from(source) || self.control_id != ObjectId::of(control) {
+            return Err(IpcError::Stale);
+        }
+        let due = Instant::now() + Duration::from_millis(MAX_SESSION_MS);
+        let (local, revoke) =
+            LocalReadGrant::from_host_authorized(self.owner, expected_uid, grant)?;
+        let scope = BrokerScope::capture(source, control, &local, due)?;
+        if self.source_ids != scope.source.ids || self.control_id != scope.control {
+            return Err(IpcError::Stale);
+        }
+        self.used.insert(key);
+        self.active = Some(revoke.clone());
+        Ok((BrokerAuthorization { scope, local, due }, revoke))
+    }
+}
+impl Drop for LocalReadBroker {
+    fn drop(&mut self) {
+        let _ = self.revoke_active();
+    }
+}
+
+/// Non-clone, non-wire one-use authorization. No socket exists on issue.
+/// Only an explicit trusted local host bind creates the one-shot endpoint.
+pub struct BrokerAuthorization {
+    scope: BrokerScope,
+    local: LocalReadGrant,
+    due: Instant,
+}
+impl BrokerAuthorization {
+    pub fn bind(
+        self,
+        root: &Path,
+        source: HostReadSources<'_>,
+        control: &mut ControlState,
+    ) -> Result<BrokerSession, IpcError> {
+        let Self { scope, local, due } = self;
+        let revoke = local.revoke.clone();
+        let result = (|| {
+            scope.recheck_all(source, control, &local, due)?;
+            let mut session = ReadSession::bind(root, source.journal, source.lifecycle, local)?;
+            session.deadline = session.deadline.min(due);
+            scope.recheck_all(source, control, &session.grant, session.deadline)?;
+            Ok(BrokerSession { scope, session })
+        })();
+        if result.is_err() {
+            let _ = revoke.revoke();
+        }
+        result
+    }
+}
+
+pub struct BrokerSession {
+    scope: BrokerScope,
+    session: ReadSession,
+}
+impl BrokerSession {
+    pub fn socket_path(&self) -> &Path {
+        self.session.socket_path()
+    }
+    /// Hold the same trusted owner lock throughout this bounded operation.
+    /// Each publication compares current journal/lifecycle/slot and the
+    /// actual read status to the exact reviewed scope. No effect occurs.
+    pub fn serve_one(
+        self,
+        source: HostReadSources<'_>,
+        control: &mut ControlState,
+    ) -> Result<(), IpcError> {
+        let Self { scope, session } = self;
+        let revoke = session.grant.revoke.clone();
+        let owner = session.grant.owner;
+        let result = (|| {
+            scope.recheck_all(source, control, &session.grant, session.deadline)?;
+            session.serve_one_fenced(
+                source.journal,
+                source.lifecycle,
+                control,
+                PublicationFence {
+                    check: || scope.source.recheck(source, owner),
+                    expected_status: Some(&scope.status),
+                },
+            )
+        })();
+        // A successful or failed one-shot session is retired. Revocation
+        // cannot recall bytes already delivered while authorized.
+        let _ = revoke.revoke();
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests;

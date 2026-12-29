@@ -47,3 +47,18 @@ Rule/Global 组中经过过滤的已加载叶名称标签，不代表地理出�
 
 后续必须完成固定上游真实并发测试、JNI/service scope 与容量测试、两版 ARM64
 及真机弱网、订阅切换、主题/屏幕和耗电验收；在此之前不得宣称运行时支持。
+
+## B/C 候选验收记录（40acbce 基线）
+
+- B：原成员读取的可选观察器默认不启用。与真实固定 Selector 及既有
+  readback 的调用计数逐项比较，两次原有确认合计均为3次 Proxies、6次
+  Unwrap，0次 Touch；同名兄弟节点替换、无效/超限/null 成员只撤销
+  观察，不改变原有效选中叶。目标测试普通/race 各10/10，完整
+  tunnel 套件通过（3.110s）。
+- C：真实现有 profileLoadLock 的安装代次候选2/2，包含四种外部 controller
+  拒绝、繁忙锁、相同UUID重载、一次性失败代次撤销；组合观察候选
+  将 B 的已读成员与 A 的实际 provider 版本检查组合，目标
+  tunnel 测试普通/race 各12/12，config 测试普通/race 各2/2。
+  测试包装器转发真实 Selector 的 EmptyFallback，不伪造默认值。
+- 仍未连通两个包的生产 owner/读取、JNI、Service 或 UI。没有新增
+  provider 网络操作和定时器；未验真机，不将候选结果宣称为已上线。

@@ -93,6 +93,7 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_engine_apk.py'
           python3 -m unittest discover -s tools -p test_purpose_serializer_gate.py
           python3 -m unittest discover -s tools -p test_app_policy_serializer_gate.py
+          python3 -m unittest discover -s tools -p test_home_globe_apk.py
           python3 -m unittest discover -s tools -p test_purpose_catalog.py
           # Dependency-package tests may add checksums to go.sum with -mod=mod.
           # Keep their dependency graph separate while preserving the module
@@ -124,23 +125,18 @@ jobs:
           done < <(compgen -e | grep '^CARGO_PROFILE_RELEASE_' || true)
 
           case "$SIZE_CASE:$SIZE_EXPERIMENT" in
-            baseline:thin-lto-strip|baseline:opt-size) ;;
-            candidate:thin-lto-strip)
-              export CARGO_PROFILE_RELEASE_LTO=thin
-              export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
-              export CARGO_PROFILE_RELEASE_STRIP=symbols
-              ;;
-            candidate:opt-size)
-              # Separate experiment: change only opt-level, not LTO/strip.
-              export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
-              ;;
+            baseline:thin-lto-strip|baseline:opt-size) export SIZE_RELEASE_PROFILE=original ;;
+            candidate:thin-lto-strip) export SIZE_RELEASE_PROFILE=thin-lto-strip ;;
+            candidate:opt-size) export SIZE_RELEASE_PROFILE=opt-size ;;
             *) exit 2 ;;
           esac
           mkdir -p experiment-evidence
-          python3 - <<'PY'
+          PYTHONPATH=tools python3 -B - <<'PY'
           import json, os
           from pathlib import Path
-          profile = {k: v for k, v in os.environ.items() if k.startswith("CARGO_PROFILE_RELEASE_")}
+          from build_meow_ffi import release_profile_overrides
+          selected = os.environ["SIZE_RELEASE_PROFILE"]
+          profile = {"name": selected, "overrides": release_profile_overrides(selected)}
           Path("experiment-evidence/profile.json").write_text(json.dumps(profile, sort_keys=True) + "\n")
           PY
           # Native preBuild may already compile release-profile Rust even
@@ -151,7 +147,7 @@ jobs:
             tasks=(app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest
                    service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest "${tasks[@]}")
           fi
-          ./gradlew --no-daemon --stacktrace -PcmfaEngine=rust "${tasks[@]}"
+          ./gradlew --no-daemon --stacktrace -PcmfaEngine=rust "-PcmfaRustReleaseProfile=$SIZE_RELEASE_PROFILE" "${tasks[@]}"
           sha256sum --check --strict "$RUNNER_TEMP/size-go-inputs.sha256"
           [[ ! -e signing.properties && ! -e release.keystore ]]
       - name: Validate actual APK and collect post-AGP size evidence
@@ -174,6 +170,7 @@ jobs:
             [[ "$status" == 1 ]] || { echo "Unexpected apksigner status" >&2; exit 1; }
           fi
           python3 .github/scripts/verify-engine-apk.py --require-purpose-policy --engine rust --aapt "$bt/aapt" "$apk"
+          python3 .github/scripts/verify-home-globe-apk.py --aapt2 "$bt/aapt2" "$apk"
           python3 .github/scripts/verify-purpose-serializer.py "$apk"
           python3 .github/scripts/verify-app-policy-serializer.py "$apk"
 
@@ -204,7 +201,7 @@ jobs:
 
           def evidence_elf(path, label):
               output = subprocess.check_output([str(readelf), "--wide", "--sections",
-                  "--program-headers", "--dyn-syms", "--dynamic", str(path)], text=True)
+                  "--program-headers", "--dyn-syms", "--dynamic", "--notes", str(path)], text=True)
               (evidence / (label + ".elf.txt")).write_text(output)
               return {"bytes": path.stat().st_size, "sha256": sha(path),
                       "relative_path": str(path.relative_to(root))}
@@ -242,7 +239,8 @@ jobs:
                   "gradle_catalog": sha(root / "gradle/libs.versions.toml"),
               },
               "case": os.environ["SIZE_CASE"], "experiment": os.environ["SIZE_EXPERIMENT"],
-              "profile": json.loads((evidence / "profile.json").read_text()),
+              "profile": json.loads((evidence / "profile.json").read_text())["overrides"],
+              "profile_name": json.loads((evidence / "profile.json").read_text())["name"],
               "apk": {"bytes": apk.stat().st_size, "sha256": sha(apk), "native": {}, "groups": {}},
               "native_stages": {}
           }
@@ -345,8 +343,10 @@ jobs:
               raise ValueError("Incorrect experiment identity")
           if set(a["apk"]["native"]) != set(b["apk"]["native"]) or set(a["native_stages"]) != set(b["native_stages"]) or any(set(a["native_stages"][k]) != set(b["native_stages"][k]) for k in a["native_stages"]):
               raise ValueError("Incomplete or differing measured native inventory")
-          if a["profile"]:
+          if a["profile"] or a["profile_name"] != "original":
               raise ValueError("Baseline has unexpected release profile overrides")
+          if b["profile_name"] != b["experiment"]:
+              raise ValueError("Unexpected candidate profile name")
           expected = ({"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
                        "CARGO_PROFILE_RELEASE_STRIP": "symbols"} if b["experiment"] == "thin-lto-strip"
                       else {"CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"})

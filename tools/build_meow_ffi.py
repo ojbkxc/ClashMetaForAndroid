@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build only the pinned Rust/Meow Android arm64 shared library."""
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -16,6 +18,40 @@ TRIPLE = "aarch64-linux-android"
 API = 21
 NDK = "29.0.14206865"
 SO = "libmeow_android_ffi.so"
+
+# Adopt exactly the verified full-feature ARM64 size experiment. Keep explicit
+# original/opt-size modes for controlled experiments and diagnostic rebuilds.
+DEFAULT_RELEASE_PROFILE = "thin-lto-strip"
+RELEASE_PROFILES = {
+    "original": {},
+    "thin-lto-strip": {
+        "CARGO_PROFILE_RELEASE_LTO": "thin",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
+        "CARGO_PROFILE_RELEASE_STRIP": "symbols",
+    },
+    "opt-size": {"CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"},
+}
+
+def release_profile_overrides(name):
+    if name not in RELEASE_PROFILES:
+        raise ValueError("unsupported Meow release profile")
+    return dict(RELEASE_PROFILES[name])
+
+def release_profile_environment(name, environ):
+    env = {k: v for k, v in environ.items() if not k.startswith("CARGO_PROFILE_RELEASE_")}
+    env.update(release_profile_overrides(name))
+    return env
+
+def profile_target_dir(cache, name):
+    release_profile_overrides(name)
+    return cache / f"target-{TOOLCHAIN}-{NDK}-api{API}-{name}"
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
 
 def check_elf(so, readelf):
     # Require a real little-endian AArch64 ELF64 shared library, and 16 KiB LOAD alignment.
@@ -85,7 +121,7 @@ def build(args):
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     repo = repository(args.source, cache, args.offline)
-    target = cache / f"target-{TOOLCHAIN}-{NDK}-api{API}"
+    target = profile_target_dir(cache, args.release_profile)
     with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as tmp:
         tmp = Path(tmp)
         crate = tmp / "crate"
@@ -96,8 +132,11 @@ def build(args):
         flag = TRIPLE.replace("-", "_")
         # Match upstream's BoringSSL, bindgen and lwIP NDK configuration.
         # Invoke the Android linker driver directly instead of the upstream Gradle Rust plugin.
-        env = dict(os.environ, ANDROID_NDK_HOME=str(ndk), CARGO_TARGET_DIR=str(target),
+        env = release_profile_environment(args.release_profile, os.environ)
+        env.update(ANDROID_NDK_HOME=str(ndk), CARGO_TARGET_DIR=str(target),
                    CMAKE=str(cmake), BORING_BSSL_RUST_CPPLIB="c++_static")
+        print("Meow release profile: " + json.dumps({"name": args.release_profile,
+              "overrides": release_profile_overrides(args.release_profile)}, sort_keys=True), flush=True)
         env.update({
             "CC_" + flag: str(cc), "CXX_" + flag: str(cxx), "AR_" + flag: str(ar),
             "CFLAGS_" + flag: "-DLWIP_ERRNO_STDINCLUDE=1",
@@ -124,6 +163,10 @@ def build(args):
         finally:
             path.unlink(missing_ok=True)
     print(f"Verified Rust JNI library: {output}")
+    notes = subprocess.check_output([readelf, "--wide", "--notes", output], text=True)
+    ids = re.findall(r"Build ID:\s*([0-9a-fA-F]+)", notes)
+    print(f"Meow JNI profile={args.release_profile} SHA-256={file_sha256(output)} "
+          f"build-id={','.join(ids) if ids else 'unavailable'}")
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -132,6 +175,7 @@ def main():
     p.add_argument("--source", type=Path, help="existing meow-android Git repository (read only)")
     p.add_argument("--offline", action="store_true", help="disallow upstream and Cargo downloads")
     p.add_argument("--cache", type=Path, default=ROOT / "build/meow-native")
+    p.add_argument("--release-profile", choices=tuple(RELEASE_PROFILES), default=DEFAULT_RELEASE_PROFILE)
     build(p.parse_args())
 
 if __name__ == "__main__":

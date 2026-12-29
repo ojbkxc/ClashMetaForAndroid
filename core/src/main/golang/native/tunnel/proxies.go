@@ -326,17 +326,75 @@ func confirmedGroupSelection(group outboundgroup.ProxyGroup) string {
 // bind the old choice to the new leaf's history. Verify the actual unwrapped
 // instance is the unique current member, not merely a matching name.
 func confirmedGroupMember(group outboundgroup.ProxyGroup) C.Proxy {
+	return confirmedGroupMemberObserved(group, nil)
+}
+
+// An optional observer sees only the exact membership that the existing
+// choice verification already acquired. Never read the group again for it.
+func confirmedGroupMemberObserved(group outboundgroup.ProxyGroup, observe func([]C.Proxy)) C.Proxy {
 	switch group.Type() {
 	case C.Selector, C.URLTest, C.Fallback:
 	default:
 		return nil
 	}
 	selected := group.Unwrap(nil, false)
-	if selected == nil || exactHomeMember(group.Proxies(), selected.Name()) != selected ||
+	if selected == nil {
+		return nil
+	}
+	members := group.Proxies()
+	if exactHomeMember(members, selected.Name()) != selected ||
 		group.Unwrap(nil, false) != selected {
 		return nil
 	}
+	if observe != nil {
+		observe(members)
+	}
 	return selected
+}
+
+// Optional display-only root observation; scope, provider versions and
+// generation must still be verified by the future owner before publishing.
+// This is not a route selection or live provider receipt.
+type homeRootMembership struct {
+	root                C.Proxy
+	members             []C.Proxy
+	confirmed, rejected bool
+}
+
+const maxObservedHomeMembers = 4096
+
+func (o *homeRootMembership) reject() {
+	o.members = nil
+	o.confirmed = false
+	o.rejected = true
+}
+
+func (o *homeRootMembership) record(members []C.Proxy) {
+	if o.rejected {
+		return
+	}
+	if len(members) == 0 || len(members) > maxObservedHomeMembers {
+		o.reject()
+		return
+	}
+	for _, member := range members {
+		if member == nil {
+			o.reject()
+			return
+		}
+	}
+	if o.members == nil {
+		o.members = append([]C.Proxy(nil), members...)
+	} else if !sameProxyMembers(o.members, members) {
+		o.reject()
+	}
+}
+
+func (o *homeRootMembership) snapshot(expectedRoot C.Proxy) ([]C.Proxy, bool) {
+	if o == nil || expectedRoot == nil || o.root != expectedRoot || !o.confirmed || o.rejected {
+		return nil, false
+	}
+	return append([]C.Proxy(nil), o.members...), true
 }
 
 // QuerySelectedHomeProxy reads one exact selected leaf, never a universal route
@@ -367,6 +425,17 @@ func QuerySelectedHomeProxy(groupName string) *Proxy {
 // group memberships to a leaf; never guess for load balancing, cycles, relay,
 // or concurrent profile replacement. Readback must still match after formatting.
 func selectedHomeLeaf(root C.Proxy, read func() map[string]C.Proxy) (C.Proxy, outboundgroup.ProxyGroup, func() bool) {
+	leaf, group, valid, _ := selectedHomeLeafObserved(root, read, false)
+	return leaf, group, valid
+}
+
+// No caller in the production route read requests a membership observation
+// yet. Existing selection results and validation calls remain unchanged.
+func selectedHomeLeafObserved(root C.Proxy, read func() map[string]C.Proxy, observe bool) (C.Proxy, outboundgroup.ProxyGroup, func() bool, *homeRootMembership) {
+	var observation *homeRootMembership
+	if observe {
+		observation = &homeRootMembership{root: root}
+	}
 	type edge struct {
 		group outboundgroup.ProxyGroup
 		child C.Proxy
@@ -386,21 +455,42 @@ func selectedHomeLeaf(root C.Proxy, read func() map[string]C.Proxy) (C.Proxy, ou
 		switch group.Type() {
 		case C.Selector, C.URLTest, C.Fallback:
 		default:
-			return nil, nil, func() bool { return false }
+			if observation != nil {
+				observation.reject()
+			}
+			return nil, nil, func() bool { return false }, observation
 		}
-		next := confirmedGroupMember(group)
+		var record func([]C.Proxy)
+		if observation != nil && len(chain) == 0 {
+			record = observation.record
+		}
+		next := confirmedGroupMemberObserved(group, record)
 		if next == nil {
 			break
 		}
 		chain = append(chain, edge{group, next})
 		if _, isGroup := next.Adapter().(outboundgroup.ProxyGroup); !isGroup {
 			// Dynamic provider leaf nodes need not appear in the root map.
-			return next, group, func() bool {
+			return next, group, func() (valid bool) {
+				if observation != nil {
+					observation.confirmed = false
+					defer func() {
+						if !valid {
+							observation.reject()
+							return
+						}
+						observation.confirmed = !observation.rejected && observation.members != nil
+					}()
+				}
 				if read()[root.Name()] != root {
 					return false
 				}
-				for _, e := range chain {
-					if confirmedGroupMember(e.group) != e.child {
+				for i, e := range chain {
+					var record func([]C.Proxy)
+					if observation != nil && i == 0 {
+						record = observation.record
+					}
+					if confirmedGroupMemberObserved(e.group, record) != e.child {
 						return false
 					}
 					if _, isGroup := e.child.Adapter().(outboundgroup.ProxyGroup); isGroup && read()[e.child.Name()] != e.child {
@@ -408,11 +498,14 @@ func selectedHomeLeaf(root C.Proxy, read func() map[string]C.Proxy) (C.Proxy, ou
 					}
 				}
 				return true
-			}
+			}, observation
 		}
 		current = next
 	}
-	return nil, nil, func() bool { return false }
+	if observation != nil {
+		observation.reject()
+	}
+	return nil, nil, func() bool { return false }, observation
 }
 
 func exactHomeMember(members []C.Proxy, name string) C.Proxy {

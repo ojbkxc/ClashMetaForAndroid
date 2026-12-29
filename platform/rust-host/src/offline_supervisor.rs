@@ -299,6 +299,21 @@ impl OfflineSupervisor {
         Ok(state)
     }
 
+    /// Read-only host-local scope: the actual owner and current slot, if
+    /// present. Does not admit, retire or otherwise change any attempt.
+    /// A background worker may change this observation after capture; the
+    /// trusted read broker must compare it again before publication.
+    pub fn host_observation(
+        &self,
+    ) -> Result<(Owner, Option<(Ticket, ProcessObservation)>), SupervisorError> {
+        let slot = self
+            .slot
+            .as_ref()
+            .map(|s| self.snapshot(s.launch).map(|o| (s.launch, o)))
+            .transpose()?;
+        Ok((self.owner, slot))
+    }
+
     /// Forget only a definitively settled slot. The authoritative lifecycle is
     /// still responsible for cleanup/launch receipts and generation changes.
     pub fn retire(&mut self, launch: Ticket) -> Result<Settlement, SupervisorError> {

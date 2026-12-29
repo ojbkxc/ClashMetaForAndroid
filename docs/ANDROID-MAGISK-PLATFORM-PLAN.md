@@ -108,6 +108,36 @@ P0 可以开发及合成测试包格式、拒绝条件、状态机、独立 CLI�
 - `.github/workflows/build-dual-core.yaml` 当前仅 manual、read-only 权限、产 ARM64 Go/Rust **unsigned** artifacts。`.github/workflows/build-release.yaml`、`tools/consolidate_release.sh` 当前稳定流程对唯一 v2.0.3 的 Go APK＋SHA256 **精确两资产**、原 release 元数据/old hash、tag/main lease、备份与恢复有硬约束。不能把第 3 种 ZIP 或 Rust APK 直接加到 dist 后沿用旧脚本，不能把所有资产 wildcard 当发布合同。P0 新工作流应独立、manual/contents:read、不含发布密钥和写 tag 权限、可验证 artifact 名及 SHA。后续多资产发布必须显式升级清单、备份/回滚全覆盖、保留旧版本链接，在用户授权及真实验收后单独实施。
 - `app/.../ReleasePolicy.kt:45–60` 精确匹配同 engine 目标 APK 和对应 sha；`matchesEngine` 根据签名 manifest marker、原生库 inventory 判断 Go/Rust，旧 Go 限制在 legacy build≤200046。`UpdateChecker.kt:387–423` 验证 sha、archive 版本、签名、engine。保持现有 updater 不读模块资产、不装 ZIP、不自动跨核心升级；Rust 与 Go 即使同包名，也必须主动选择迁移，既存用户配置继续兼容。初版无 module 自动更新，不能让 APK updater 或远程控制自动 Root 安装。
 
+### P0 构建证据封套（非安装包）
+
+`tools/verify_magisk_build_evidence.py` 是与旧 API21 `verify_magisk_candidate.py`
+合成形状测试分开的构建证据工具，不提供安装器。已有真实 standalone CLI 是 Android ARM64/API24
+的应用级代理构建，不含 TUN、透明代理、系统路由及 Android 服务命令；API24 是该 CLI 的最低目标，
+不能当成 Magisk/KernelSU 支持版本。旧合成形状即使通过，也不得直接装入 Manager。
+
+- 计划正式名称仍保留为 `Android-Magisk-vX.Y.Z-arm64-v8a.zip`；当前证据只能命名
+  `Android-Magisk-vX.Y.Z-arm64-v8a-build-only-<实际CLI源提交前12位>.zip`。
+  外层固定三个成员：`README-BUILD-ONLY.txt`、`manifest.json`、
+  `evidence/standalone-cli-artifact.zip`。没有顶层 `module.prop`、安装入口、脚本、服务或
+  执行权限，内部原始 CI ZIP 保持逐字节一致，**只作为证据，禁止刷入**。
+- 先从受信 GitHub CI 元数据读取 run/asset ID、完整 source commit 和外层 SHA-256，
+  从该确切 source commit 的项目版本读取 versionName/versionCode；不要从待验证包自取这些期待值。
+  工具再核对原始 ZIP 的 digest、成员安全路径和尺寸、CRC、严格 SHA 清单、source manifest
+  的 Rust pin/lock/feature/no-TUN 边界及真实 ELF 结构/API24/PIE/Android linker64/ABI/依赖。
+  元数据和二进制不执行、不解压到设备；外层采用确定性编码并逐字节复核，只允许规定的无执行权成员，
+  拒绝额外条目、路径歧义、前后缀、重复清单、权限变更及不实能力标志。
+  工具不认证签名来源，摘要不是签名，版本号由独立已核实的源码输入；没有 Root 或设备验收收据。
+- 示例已核实的证据源是 [run 52567738740](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52567738740)，
+  artifact 18164926126，实际源码 `adb29afdf832818378e2deb18bd32d2e0934db96`，
+  2.0.3 / 200046，外层 SHA-256 `b6204c3ed5486eef460983817fbecf32cc2753d3174f615b3d6ddda5ec2b2957`；
+  内部 meow 14,627,264 字节，SHA-256 `80bec57bb2a95de498a42e634c3241f0f01968fad0b4cec36e6dd997a0291a12`，
+  ELF 只需 libc/libdl/libm；这不是当前 main 重新编译的正式模块。后续换核心 pin、API、锁或 features 必须审核并重新验证；
+  不能把两端 APK 或其他模块的构建替作该证据。
+- 正式安装前仍需在独立已获授权的 Magisk 与 KernelSU 真机逐项核对真实宿主版本、SELinux enforcing、
+  bionic loader、模块/配置独立归属、安装/升级/禁用/移除、启动与关闭回执、冲突与资源恢复；
+  任何后续网络范围扩展必须独立审批和验证。P0 不开启实际服务、无需 Root、不改系统状态、
+  不影响现有 APK、签名及更新渠道；正式短名、发布签名及多资产发布流程保持未启用。
+
 ## 8. Manager 兼容与系统安全
 
 依据官方 [Magisk 模块开发指南](https://github.com/topjohnwu/Magisk/blob/master/docs/guides.md) 及 [KernelSU 与 Magisk 模块差异](https://github.com/tiann/KernelSU/blob/main/website/docs/guide/difference-with-magisk.md)，二者均有 module 元数据及阶段性脚本，但安装场景、挂载体系与启动阶段不同；KernelSU 不能以 Recovery 安装作为兼容路径，并且系统目录挂载可能涉及 metamodule。不能因为 ZIP 同名就认定 Magisk、KernelSU 可同样运行。P0 不指定未经验证的最低 Manager 版本；预检应实际读取已授权环境的能力和版本，在未知 Root / Manager / Android 时明确拒绝。初版不需要系统文件 overlay、Zygisk、注入、隐藏或任何安全策略修改，不把 Root 可用性冒充授权。
