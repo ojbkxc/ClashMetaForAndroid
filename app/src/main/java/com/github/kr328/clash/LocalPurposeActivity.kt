@@ -5,6 +5,7 @@ import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.LocalPurposeDesign
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
+import com.github.kr328.clash.design.model.LocalAppRoutes
 import com.github.kr328.clash.design.model.LocalPurposeStatus
 import com.github.kr328.clash.remote.Remote
 import com.github.kr328.clash.util.PurposePendingReads
@@ -195,6 +196,103 @@ class LocalPurposeActivity : BaseActivity<LocalPurposeDesign>() {
             schedulePolling()
         }
 
+        var latestApps: LocalAppRoutes? = null
+        var appPoll: Job? = null
+        var remainingAppPolls = 0
+        val appPolls = Channel<Unit>(Channel.CONFLATED)
+
+        fun stopAppPolling() {
+            appPoll?.cancel()
+            appPoll = null
+            appPolls.tryReceive()
+        }
+
+        suspend fun readApps(): LocalAppRoutes? = try {
+            withTimeoutOrNull(5000L) {
+                withContext(Dispatchers.IO) {
+                    val resource = Remote.service.remote
+                    val remote = resource.get()
+                    try {
+                        if (!resource.isCurrent(remote)) return@withContext null
+                        val manager = remote.clash()
+                        if (manager.queryTunnelState().mode != TunnelState.Mode.Rule) return@withContext null
+                        val snapshot = parseLocalAppRoutes(manager.queryLocalAppRoutes())
+                        snapshot.takeIf { resource.isCurrent(remote) && manager.queryTunnelState().mode == TunnelState.Mode.Rule }
+                    } catch (dead: DeadObjectException) {
+                        resource.reset(remote)
+                        null
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { null }
+
+        fun scheduleAppPolling() {
+            stopAppPolling()
+            if (page.isAppTab && activityStarted && latestApps?.status == "pending" && remainingAppPolls > 0) {
+                remainingAppPolls--
+                appPoll = launch { delay(2000); appPolls.trySend(Unit) }
+            }
+        }
+
+        suspend fun refreshApps(reloadCatalog: Boolean) {
+            if (!activityStarted || !alive() || !page.isAppTab) return
+            val catalog = if (reloadCatalog) try { installedRouteApps(this@LocalPurposeActivity) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null } else null
+            val snapshot = readApps()
+            if (!alive() || !activityStarted || !page.isAppTab) return
+            latestApps = snapshot
+            page.updateApps(snapshot, catalog, failed = snapshot == null || reloadCatalog && catalog == null)
+            scheduleAppPolling()
+        }
+
+        suspend fun saveApp(outgoing: LocalPurposeDesign.Request.AppSave) {
+            stopAppPolling()
+            val basis = latestApps
+            if (!activityStarted || !alive() || !page.isAppTab ||
+                basis == null || !basis.sameVersion(outgoing.snapshot) ||
+                (if (outgoing.reset || outgoing.group.isEmpty()) !basis.canRestore
+                    else !basis.canEdit || outgoing.group !in basis.selectableGroups)) {
+                latestApps = null
+                page.updateApps(null, failed = true)
+                return
+            }
+            val patched = try {
+                withTimeoutOrNull(8000L) {
+                    withContext(Dispatchers.IO) {
+                        val resource = Remote.service.remote
+                        val remote = resource.get()
+                        try {
+                            if (!resource.isCurrent(remote)) return@withContext null
+                            val manager = remote.clash()
+                            if (manager.queryTunnelState().mode != TunnelState.Mode.Rule || !resource.isCurrent(remote))
+                                return@withContext null
+                            val snapshot = parseLocalAppRoutes(manager.patchLocalAppRoute(
+                                basis.profileId, basis.revision, basis.generation, outgoing.packageName,
+                                outgoing.group, outgoing.reset))
+                            snapshot.takeIf { resource.isCurrent(remote) && manager.queryTunnelState().mode == TunnelState.Mode.Rule }
+                        } catch (dead: DeadObjectException) {
+                            resource.reset(remote)
+                            null
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { null }
+            // A lost response is not authorization to replay a mutation.
+            val observed = patched ?: readApps()
+            if (!alive() || !activityStarted || !page.isAppTab) return
+            val verified = observed != null && basis.verifiesEdit(observed, outgoing.packageName, outgoing.group, outgoing.reset)
+            latestApps = observed.takeIf { verified }
+            page.updateApps(latestApps, failed = !verified,
+                highlight = outgoing.packageName.takeIf { verified && !outgoing.reset && outgoing.group.isNotEmpty() })
+            remainingAppPolls = 8
+            scheduleAppPolling()
+        }
+
         try {
             // BaseActivity always enqueues ActivityStart, including if it arrived
             // before the content view was attached. Read once from that event.
@@ -211,9 +309,16 @@ class LocalPurposeActivity : BaseActivity<LocalPurposeDesign>() {
                                 }
                             }
                             LocalPurposeDesign.Request.Refresh -> {
+                                stopAppPolling()
                                 stopPolling(reset = true)
                                 refresh(forcePresentation = true)
                             }
+                            LocalPurposeDesign.Request.AppTab, LocalPurposeDesign.Request.AppRefresh -> {
+                                stopPolling(reset = true)
+                                remainingAppPolls = 8
+                                refreshApps(reloadCatalog = true)
+                            }
+                            is LocalPurposeDesign.Request.AppSave -> saveApp(it)
                             is LocalPurposeDesign.Request.Save -> save(it)
                         }
                     }
@@ -229,7 +334,12 @@ class LocalPurposeActivity : BaseActivity<LocalPurposeDesign>() {
                                     stopPolling(reset = true)
                                     refreshNeeded = true
                                 }
-                                Event.ActivityStop -> stopPolling(reset = true)
+                                Event.ActivityStop -> {
+                                    stopPolling(reset = true)
+                                    stopAppPolling()
+                                    page.invalidateApps()
+                                    latestApps = null
+                                }
                                 Event.ProfileChanged, Event.ProfileLoaded,
                                 Event.ProfileUpdateCompleted, Event.ProfileUpdateFailed,
                                 Event.ServiceRecreated, Event.ClashStart, Event.ClashStop -> refreshNeeded = true
@@ -238,7 +348,16 @@ class LocalPurposeActivity : BaseActivity<LocalPurposeDesign>() {
                             if (index == 63) break
                             event = events.tryReceive().getOrNull() ?: break
                         }
-                        if (refreshNeeded && activityStarted) refresh()
+                        if (refreshNeeded && activityStarted) {
+                            if (page.isAppTab) {
+                                remainingAppPolls = 8
+                                refreshApps(reloadCatalog = true)
+                            } else refresh()
+                        }
+                    }
+                    appPolls.onReceive {
+                        appPoll = null
+                        if (page.isAppTab && activityStarted) refreshApps(reloadCatalog = false)
                     }
                     polls.onReceive {
                         if (scheduled == it) {
@@ -252,6 +371,8 @@ class LocalPurposeActivity : BaseActivity<LocalPurposeDesign>() {
         } finally {
             stopPolling(reset = true)
             polls.close()
+            stopAppPolling()
+            appPolls.close()
         }
     }
 }

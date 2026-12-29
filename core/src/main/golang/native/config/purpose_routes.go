@@ -34,10 +34,12 @@ type PurposeRoutePolicy struct {
 	ProfileID string `json:"profileId"`
 	Revision string `json:"revision"`
 	Routes []PurposeRoute `json:"routes"`
+	AppPolicy *AppPurposePolicy `json:"appPolicy,omitempty"`
 }
 
 type PurposeRouteReceipt struct {
 	PurposeRoutePolicy
+	AppPolicy *AppPurposeReceipt `json:"appPolicy,omitempty"`
 	Status string `json:"status"`
 	AvailableGroups []string `json:"availableGroups"`
 	GroupFingerprints map[string]string `json:"groupFingerprints"`
@@ -258,18 +260,37 @@ func validatePurposeIDs(routes []PurposeRoute) ([]string, error) {
 
 func decodePurposePolicy(path, content string) (PurposeRoutePolicy, error) {
 	var policy PurposeRoutePolicy
-	if len(content) == 0 || len(content) > 192*1024 {
+	if len(content) == 0 || len(content) > 384*1024 {
 		return policy, errPurposeInvalid
+	}
+	// Decode the legacy website policy strictly, but isolate the optional
+	// app policy. A malformed local app overlay cannot invalidate websites
+	// or stop a previously valid VPN profile.
+	var wire struct {
+		ProfileID string `json:"profileId"`
+		Revision string `json:"revision"`
+		Routes []PurposeRoute `json:"routes"`
+		AppPolicy json.RawMessage `json:"appPolicy"`
 	}
 	dec := json.NewDecoder(strings.NewReader(content))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&policy); err != nil || !profileIDPattern.MatchString(policy.ProfileID) ||
+	if err := dec.Decode(&wire); err != nil {
+		return PurposeRoutePolicy{}, errPurposeInvalid
+	}
+	policy = PurposeRoutePolicy{
+		ProfileID: wire.ProfileID, Revision: wire.Revision, Routes: wire.Routes,
+		AppPolicy: decodeAppPurposePolicy(wire.AppPolicy),
+	}
+	if !profileIDPattern.MatchString(policy.ProfileID) ||
 		policy.ProfileID != filepath.Base(filepath.Clean(path)) || !revisionPattern.MatchString(policy.Revision) ||
 		policy.Routes == nil || len(policy.Routes) > len(purposeOrder)+maxPurposeWebsites {
 		return PurposeRoutePolicy{}, errPurposeInvalid
 	}
 	var rest any
 	if dec.Decode(&rest) != io.EOF {
+		return PurposeRoutePolicy{}, errPurposeInvalid
+	}
+	if len(wire.AppPolicy) == 0 && len(content) > 192*1024 {
 		return PurposeRoutePolicy{}, errPurposeInvalid
 	}
 	if _, err := validatePurposeIDs(policy.Routes); err != nil {
@@ -566,7 +587,11 @@ var currentPurposeReceipt = PurposeRouteReceipt{
 	GroupFingerprints: map[string]string{},
 }
 
-func publishPurposeReceipt(policy PurposeRoutePolicy, fingerprints map[string]string, cfg *config.Config) {
+func publishPurposeReceipt(policy PurposeRoutePolicy, fingerprints map[string]string, cfg *config.Config, appReceipts ...*AppPurposeReceipt) {
+	var appReceipt *AppPurposeReceipt
+	if len(appReceipts) > 0 {
+		appReceipt = appReceipts[0]
+	}
 	if policy.Routes == nil {
 		policy.Routes = []PurposeRoute{}
 	}
@@ -581,10 +606,10 @@ func publishPurposeReceipt(policy PurposeRoutePolicy, fingerprints map[string]st
 	purposeReceiptLock.Lock()
 	defer purposeReceiptLock.Unlock()
 	currentPurposeConfig = nil
-	if len(policy.Routes) > 0 {
+	if cfg != nil && (len(policy.Routes) > 0 || appReceipt != nil) {
 		currentPurposeConfig = &config.Config{Rules: cfg.Rules, Proxies: cfg.Proxies, Providers: cfg.Providers}
 	}
-	currentPurposeReceipt = PurposeRouteReceipt{PurposeRoutePolicy: policy, Status: status, AvailableGroups: groups, GroupFingerprints: fingerprints}
+	currentPurposeReceipt = PurposeRouteReceipt{PurposeRoutePolicy: policy, AppPolicy: appReceipt, Status: status, AvailableGroups: groups, GroupFingerprints: fingerprints}
 }
 
 func QueryPurposeRoutes() string {
@@ -602,6 +627,7 @@ func QueryPurposeRoutes() string {
 			receipt.Status = "inactive"
 		}
 	}
+	receipt.AppPolicy = verifiedAppPurposeReceipt(currentPurposeConfig, receipt.AppPolicy, receipt.GroupFingerprints)
 	content, _ := json.Marshal(receipt)
 	return string(content)
 }

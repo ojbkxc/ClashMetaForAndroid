@@ -46,6 +46,7 @@ object Remote {
                 broadcasts.register()
                 service.bind()
             } else {
+                com.github.kr328.clash.ExitIpHomeMemory.clear()
                 backgroundCleanup = Global.launch(Dispatchers.Main.immediate) {
                     delay(BACKGROUND_GRACE_MS)
                     Log.d("App becomes invisible")

@@ -20,7 +20,10 @@ internal class RustControllerEndpoint(val port: Int, val token: String)
 
 /** JNI looks up these methods by exact JVM name on its global reference. */
 @Keep
-private class RustVpnCallbacks(private val vpn: VpnService) {
+private class RustVpnCallbacks(
+    private val vpn: VpnService,
+    private val verifyPurposePackage: (Int, String, String) -> String?,
+) {
     fun protect(fd: Int): Boolean = try {
         vpn.protect(fd)
     } catch (_: Exception) { false }
@@ -36,6 +39,10 @@ private class RustVpnCallbacks(private val vpn: VpnService) {
             )
         } catch (_: Exception) { -1 }
     }
+
+    // Native purpose lookup must never fall through to generic process labels.
+    fun purposePackageForUid(uid: Int, profileId: String, revision: String): String? =
+        try { verifyPurposePackage(uid, profileId, revision) } catch (_: Exception) { null }
 
     fun packageForUid(uid: Int): String? = try {
         vpn.packageManager.getPackagesForUid(uid)?.firstOrNull()
@@ -152,13 +159,14 @@ object RustEngineRuntime {
 
     /** fd is borrowed: caller closes its descriptor, and this runtime closes only its own dup. */
     @Synchronized
-    fun attachTun(vpnService: VpnService, fd: Int) {
+    fun attachTun(vpnService: VpnService, fd: Int,
+                  verifyPurposePackage: (Int, String, String) -> String? = { _, _, _ -> null }) {
         check(endpoint != null) { "Rust 配置未就绪，请重新连接" }
         check(ownedTun == null) { "Rust 隧道已连接" }
         try {
             val duplicate = ParcelFileDescriptor.fromFd(fd)
             ownedTun = duplicate
-            check(MeowCore.nativeStartTun2Socks(RustVpnCallbacks(vpnService), duplicate.fd, 1053) == 0) {
+            check(MeowCore.nativeStartTun2Socks(RustVpnCallbacks(vpnService, verifyPurposePackage), duplicate.fd, 1053) == 0) {
                 "Rust 隧道未能启动，请重新连接"
             }
         } catch (e: Throwable) {

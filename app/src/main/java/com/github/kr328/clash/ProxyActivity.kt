@@ -265,6 +265,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         !design.canSelect(index, ticket.name)) continue
                     if (states[index].now == ticket.name) continue
                     selectionWriting = ticket
+                    ExitIpHomeMemory.clear()
                     val accepted = withClash { patchSelector(names[index], ticket.name) }
                     if (!inSelectionScope(ticket)) {
                         // An already dispatched write cannot be undone. If the user is
@@ -543,6 +544,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             }
                         }
                         is ProxyDesign.Request.PatchMode -> {
+                            ExitIpHomeMemory.clear()
                             cancelManualTest()
                             invalidateSelections()
                             design.invalidateManualTestContext()

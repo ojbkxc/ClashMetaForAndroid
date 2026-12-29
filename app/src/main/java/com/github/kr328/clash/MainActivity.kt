@@ -105,6 +105,8 @@ class MainActivity : BaseActivity<MainDesign>() {
         updatePath.invalidateForRetry(now, reason, serviceBoundary)
         checkedWithVpn = false
         stopTrafficRanking()
+        if (reason != 2) ExitIpHomeMemory.clear()
+        design?.clearHomeExitIp()
         // The bootstrap and foreground ticker share this same quiet period.
         nextForegroundUpdateAttempt = now + updatePath.settleRemaining(now)
         if (updateMetadataInFlight) updateCheckJob?.cancel()
@@ -235,6 +237,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                             }
                             if (pendingMode != null) return@onReceive
                             stopTrafficRanking(transitioning = true)
+                            ExitIpHomeMemory.clear()
+                            design.clearHomeExitIp()
                             pendingMode = desired
                             pendingModeUntil = android.os.SystemClock.elapsedRealtime() + 6_000L
                             design.setModePending(true)
@@ -381,6 +385,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                 }
                 if (activityStarted && clashRunning) {
                     ticker.onReceive {
+                        if (!ExitIpHomeMemory.hasConfirmedObservation()) design.clearHomeExitIp()
                         design.scheduleTrafficRanking()
                         design.fetchTraffic()
                         if (android.os.SystemClock.elapsedRealtime() >= nextModeRead) {
@@ -404,6 +409,8 @@ class MainActivity : BaseActivity<MainDesign>() {
             return false
         }
         stopTrafficRanking(transitioning = true)
+        ExitIpHomeMemory.clear()
+        clearHomeExitIp()
         setConnectionTarget(targetRunning)
         val dispatched = try {
             if (targetRunning) startClash(automaticForUpdate) else {
@@ -786,9 +793,14 @@ class MainActivity : BaseActivity<MainDesign>() {
                     ) == RouteLatencyLabel.Numeric
                 }
             }
+            val observedIp = if (confirmed && snapshot != null && mode != null && pendingMode == null && node != null)
+                ExitIpHomeMemory.displayFor(this@MainActivity, BuildConfig.CORE_ENGINE,
+                    snapshot.profileId, mode.name, node.name) else null
+            // A lifecycle/profile event can race the optional local status read.
+            if (!activityStarted || ticket != null && !homeReadback.accepts(ticket, snapshot?.profileId ?: ticket.profileId)) return
             applyHomeRoute(mode, node?.name, delay,
                 (snapshot?.sampledAtMs ?: 0L) + (node?.nodeFreshForMs ?: 0L).coerceIn(0L, 60_000L),
-                pending = pendingMode != null)
+                pending = pendingMode != null, observedIp = observedIp?.let(::compactHomeIp))
         }
         // Only pending/busy refresh needs the fast cadence.
         nextModeRead = now + if (pendingMode != null || busy || !confirmed) 1_000L else 5_000L
@@ -813,18 +825,21 @@ class MainActivity : BaseActivity<MainDesign>() {
     private fun formatBytes(bytes: Long): String = HomeAllowanceFormat.bytes(bytes)
 
     override fun onProfileChanged() {
+        design?.clearHomeExitIp()
         stopTrafficRanking()
         homeReadback.invalidate()
         super.onProfileChanged()
     }
 
     override fun onProfileLoaded() {
+        design?.clearHomeExitIp()
         stopTrafficRanking()
         homeReadback.invalidate()
         super.onProfileLoaded()
     }
 
     override fun onServiceRecreated() {
+        design?.clearHomeExitIp()
         stopTrafficRanking()
         homeServiceBoundary = true
         homeReadback.invalidate()
@@ -832,6 +847,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onStarted() {
+        design?.clearHomeExitIp()
         stopTrafficRanking()
         homeServiceBoundary = true
         homeReadback.invalidate()
@@ -839,6 +855,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onStopped(cause: String?) {
+        design?.clearHomeExitIp()
         stopTrafficRanking()
         homeServiceBoundary = true
         homeReadback.invalidate()
@@ -852,6 +869,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onStop() {
+        design?.clearHomeExitIp()
         stopTrafficRanking()
         unregisterReceiver(updateNetworkChanged)
         if (updateMetadataInFlight) {

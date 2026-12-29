@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.core.content.getSystemService
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.util.parseInetSocketAddress
+import com.github.kr328.clash.service.route.AppPurposeIdentity
 import java.net.InetSocketAddress
 import java.security.SecureRandom
 
@@ -21,6 +22,7 @@ class TunModule(private val vpn: VpnService) {
     )
 
     private val connectivity = vpn.getSystemService<ConnectivityManager>()!!
+    init { AppPurposeIdentity.bindVpn(vpn) }
 
     private fun queryUid(
         protocol: Int,
@@ -43,7 +45,9 @@ class TunModule(private val vpn: VpnService) {
     }
 
     fun attach(device: TunDevice) {
-        if (Clash.isRust) return com.github.kr328.clash.core.rust.RustEngineRuntime.attachTun(vpn, device.fd)
+        if (Clash.isRust) return com.github.kr328.clash.core.rust.RustEngineRuntime.attachTun(vpn, device.fd) {
+            uid, profile, revision -> AppPurposeIdentity.packageForVerifiedUid(vpn, uid, profile, revision)
+        }
         Clash.startTun(
             fd = device.fd,
             stack = device.stack,
@@ -51,13 +55,19 @@ class TunModule(private val vpn: VpnService) {
             portal = device.portal,
             dns = device.dns,
             markSocket = vpn::protect,
-            querySocketUid = this::queryUid
+            querySocketUid = this::queryUid,
+            queryVerifiedAppOwnerUid = { protocol, source, target, profile, revision ->
+                AppPurposeIdentity.verifiedOwnerUid(vpn, protocol, source, target, profile, revision) {
+                    queryUid(protocol, source, target)
+                }
+            }
         )
     }
 
     fun close() {
         // Stop both listeners even if one teardown throws. Called in the
         // runtime's NonCancellable finalizer; no second teardown coroutine.
+        AppPurposeIdentity.unbindVpn(vpn)
         try {
             Clash.stopHttp()
         } finally {

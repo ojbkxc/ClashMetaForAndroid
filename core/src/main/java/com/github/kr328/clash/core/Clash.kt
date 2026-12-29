@@ -147,7 +147,8 @@ object Clash {
         portal: String,
         dns: String,
         markSocket: (Int) -> Boolean,
-        querySocketUid: (protocol: Int, source: InetSocketAddress, target: InetSocketAddress) -> Int
+        querySocketUid: (protocol: Int, source: InetSocketAddress, target: InetSocketAddress) -> Int,
+        queryVerifiedAppOwnerUid: (Int, InetSocketAddress, InetSocketAddress, String, String) -> Int = { _, _, _, _, _ -> -1 }
     ) {
         if (isRust) unsupported("Go TUN")
         val protect = markSocket
@@ -161,6 +162,13 @@ object Clash {
                 val src = parseNumericSocketAddress(source, InetAddresses::parseNumericAddress) ?: return -1
                 val dst = parseNumericSocketAddress(target, InetAddresses::parseNumericAddress) ?: return -1
                 return querySocketUid(protocol, src, dst)
+            }
+
+            override fun verifiedAppOwnerUid(protocol: Int, source: String, target: String, profileId: String, revision: String): Int {
+                if (Build.VERSION.SDK_INT < 29) return -1
+                val src = parseNumericSocketAddress(source, InetAddresses::parseNumericAddress) ?: return -1
+                val dst = parseNumericSocketAddress(target, InetAddresses::parseNumericAddress) ?: return -1
+                return queryVerifiedAppOwnerUid(protocol, src, dst, profileId, revision)
             }
         })
         check(status == 0) { "Unable to start VPN tunnel" }

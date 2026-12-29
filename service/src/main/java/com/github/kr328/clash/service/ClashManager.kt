@@ -12,6 +12,7 @@ import com.github.kr328.clash.service.remote.IClashManager
 import com.github.kr328.clash.service.remote.ILogObserver
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.route.LocalPurposeRoutes
+import com.github.kr328.clash.service.route.LocalAppRoutes
 import com.github.kr328.clash.service.clash.module.AppListCacheModule
 import com.github.kr328.clash.service.util.sendOverrideChanged
 import kotlinx.coroutines.*
@@ -103,6 +104,15 @@ class ClashManager(private val context: Context) : IClashManager,
         expectedGeneration: String, purpose: String, group: String): String = ProfileProcessor.edit {
         LocalPurposeRoutes.patch(context, expectedProfileId, expectedRevision, expectedGeneration, purpose, group)
     }
+
+    override suspend fun queryLocalAppRoutes(): String =
+        ProfileProcessor.edit { LocalAppRoutes.query(context) }
+
+    override suspend fun patchLocalAppRoute(expectedProfileId: String, expectedRevision: String,
+        expectedGeneration: String, packageName: String, group: String, reset: Boolean): String =
+        ProfileProcessor.edit {
+            LocalAppRoutes.patch(context, expectedProfileId, expectedRevision, expectedGeneration, packageName, group, reset)
+        }
 
     override fun querySelectedHomeProxy(group: String): Proxy? = Clash.querySelectedHomeProxy(group)
 

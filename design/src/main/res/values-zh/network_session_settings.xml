@@ -3,7 +3,7 @@
     <string name="settings_exit_ip_entry">显示出口 IP</string>
     <string name="settings_exit_ip_entry_summary">按需检测当前公网 IP</string>
     <string name="settings_boot_restart">开机自启动</string>
-    <string name="settings_boot_restart_summary">仅恢复此前运行且已授权的 VPN。受系统限制时需手动连接。</string>
+    <string name="settings_boot_restart_summary">默认开启，仅恢复此前运行且已授权的 VPN；受系统限制时需手动连接。</string>
     <string name="settings_ipv6_disconnected_summary">让 IPv6 流量进入 VPN，不代表公网 IPv6 一定可用。</string>
     <string name="settings_ipv6_attached_summary">当前 VPN 已接入 IPv6，公网连通性未验证。</string>
     <string name="settings_ipv6_disabled_summary">当前 VPN 会话未启用 IPv6。</string>

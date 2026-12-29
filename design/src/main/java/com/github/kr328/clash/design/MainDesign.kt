@@ -125,6 +125,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private var lastTraffic: Long? = null
     private var homeNode: String? = null
     private var homeNodeDelay: Int? = null
+    private var homeNodeIp: String? = null
     private var homeRoutePrefix: String? = null
     private var nodeDeadline = 0L
     private var effectiveMode: TunnelState.Mode? = null
@@ -553,7 +554,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     // A changed core mode and selected leaf are painted together. No
     // transient “Choose node” frame while only the mode is being refreshed.
     suspend fun applyHomeRoute(mode: TunnelState.Mode?, name: String?, ms: Int?, deadline: Long,
-                               pending: Boolean) = withContext(Dispatchers.Main) {
+                               pending: Boolean, observedIp: String? = null) = withContext(Dispatchers.Main) {
         val confirmedMode = mode.takeIf { running }
         val readable = confirmedMode != null
         val rerender = effectiveMode != confirmedMode || routeReadable != readable || modePending != pending
@@ -564,6 +565,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             resetHomeNode()
         } else {
             homeNode = name
+            homeNodeIp = observedIp.takeIf { !pending }
             val fresh = ms != null && android.os.SystemClock.elapsedRealtime() < deadline
             nodeDeadline = if (fresh) deadline else 0L
             homeNodeDelay = ms.takeIf { fresh }
@@ -578,6 +580,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     // A busy profile lock or activity resume does not establish a new mode.
     // Keep the last confirmed display for the same UUID, but lock mode taps.
     suspend fun markHomeRouteUnconfirmed(pending: Boolean = modePending) = withContext(Dispatchers.Main) {
+        clearHomeExitIp()
         if (routeReadable || modePending != pending) {
             routeReadable = false
             modePending = pending
@@ -592,7 +595,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private fun resetHomeNode() {
         homeNode = null
         homeNodeDelay = null
+        homeNodeIp = null
         nodeDeadline = 0L
+        renderHomeNode()
+    }
+
+    fun clearHomeExitIp() {
+        if (homeNodeIp == null) return
+        homeNodeIp = null
         renderHomeNode()
     }
 
@@ -601,6 +611,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val title = binding.homeNodeTitle
         val plan = binding.homeNodePlan
         val delay = binding.homeNodeDelay
+        val ip = binding.homeNodeIp
+        val ipLabel = homeNodeIp?.takeIf { name != null }?.let { context.getString(R.string.home_observed_ip, it) }
+        ip.setTextIfChanged(ipLabel)
+        ip.setVisibilityIfChanged(if (ipLabel == null) View.GONE else View.VISIBLE)
         val directLatency = homeNodeDelay.takeIf { name != null }
         delay.setTextIfChanged(directLatency?.let { context.getString(R.string.home_node_delay_ms, it) })
         delay.setVisibilityIfChanged(if (directLatency == null) View.GONE else View.VISIBLE)
@@ -623,7 +637,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val description = if (directLatency != null) {
             context.getString(R.string.home_node_delay_description, fullTitle, directLatency)
         } else fullTitle
-        binding.cardProxy.setDescriptionIfChanged(description)
+        binding.cardProxy.setDescriptionIfChanged(listOfNotNull(description, ipLabel).joinToString(" · "))
     }
 
     suspend fun setProfileCard(

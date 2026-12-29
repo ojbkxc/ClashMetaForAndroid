@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.UserManager
 import com.github.kr328.clash.common.Global
@@ -31,10 +30,11 @@ class RestartReceiver : BroadcastReceiver() {
             // Never access credential-encrypted settings before the user unlocks.
             if (Build.VERSION.SDK_INT >= 24 &&
                 app.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return false
-            val explicitlyEnabled = app.packageManager.getComponentEnabledSetting(
+            val state = app.packageManager.getComponentEnabledSetting(
                 ComponentName(app, RestartReceiver::class.java)
-            ) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            return explicitlyEnabled && StatusProvider.shouldStartClashOnBoot && !StatusProvider.hasServiceOwner
+            )
+            return isBootRestoreEnabled(state) &&
+                StatusProvider.shouldStartClashOnBoot && !StatusProvider.hasServiceOwner
         }
 
         val pending = goAsync()

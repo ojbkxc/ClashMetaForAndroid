@@ -62,6 +62,7 @@ jobs:
       - name: Test verifier and build minified APK
         run: |
           python3 -m unittest discover -s tools -p 'test_engine_apk.py'
+          python3 -m unittest discover -s tools -p test_app_policy_serializer_gate.py
           ./gradlew --no-daemon --stacktrace "-PcmfaEngine=$ENGINE" \
             app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest \
             service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest :app:assembleAlphaRelease
@@ -78,6 +79,7 @@ jobs:
           bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           python3 .github/scripts/verify-engine-apk.py --engine "$ENGINE" --aapt "$bt/aapt" "$apk"
           python3 .github/scripts/verify-purpose-serializer.py "$apk"
+          python3 .github/scripts/verify-app-policy-serializer.py "$apk"
           if [[ "$ENGINE" == go ]]; then python3 .github/scripts/apk-size-report.py "$apk"; fi
           version="$(jq -er '.elements[0].versionName' "$root/outputs/apk/alpha/release/output-metadata.json")"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]

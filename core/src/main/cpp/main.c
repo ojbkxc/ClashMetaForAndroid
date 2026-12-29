@@ -428,6 +428,7 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeSubscribeLogcat(JNIEnv *env
 static jmethodID m_node_probe_bind_socket;
 static jmethodID m_tun_interface_mark_socket;
 static jmethodID m_tun_interface_query_socket_uid;
+static jmethodID m_tun_interface_verified_app_owner_uid;
 static jmethodID m_completable_complete;
 static jmethodID m_completable_complete_exceptionally;
 static jmethodID m_logcat_interface_received;
@@ -504,6 +505,33 @@ static int call_tun_interface_query_socket_uid_impl(void *tun_interface, int pro
     // A thread already attached to the JVM may not detach on scope exit.
     if (src != NULL) (*env)->DeleteLocalRef(env, src);
     if (dst != NULL) (*env)->DeleteLocalRef(env, dst);
+    return uid;
+}
+
+static int call_tun_interface_verified_app_owner_uid_impl(void *tun_interface, int protocol,
+        const char *source, const char *target, const char *profile_id, const char *revision) {
+    ATTACH_JNI();
+    // Every value is bounded; identity strings are ASCII UUID/revision fields.
+    // Retire all local references even on an already attached worker thread.
+    if ((*env)->PushLocalFrame(env, 8) != JNI_OK) {
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        return -1;
+    }
+    jint uid = -1;
+    jstring src = new_socket_address(env, source);
+    jstring dst = NULL, profile = NULL, rev = NULL;
+    if (src != NULL && !(*env)->ExceptionCheck(env)) dst = new_socket_address(env, target);
+    if (dst != NULL && !(*env)->ExceptionCheck(env)) profile = (*env)->NewStringUTF(env, profile_id);
+    if (profile != NULL && !(*env)->ExceptionCheck(env)) rev = (*env)->NewStringUTF(env, revision);
+    if (rev != NULL && !(*env)->ExceptionCheck(env) && m_tun_interface_verified_app_owner_uid != NULL) {
+        uid = (*env)->CallIntMethod(env, (jobject) tun_interface,
+            m_tun_interface_verified_app_owner_uid, (jint) protocol, src, dst, profile, rev);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        uid = -1;
+    }
+    (*env)->PopLocalFrame(env, NULL);
     return uid;
 }
 
@@ -644,6 +672,8 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
                                               "(I)Z");
     m_tun_interface_query_socket_uid = find_method(c_tun_interface, "querySocketUid",
                                                    "(ILjava/lang/String;Ljava/lang/String;)I");
+    m_tun_interface_verified_app_owner_uid = find_method(c_tun_interface, "verifiedAppOwnerUid",
+            "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I");
     m_completable_complete = find_method(c_completable, "complete",
                                          "(Ljava/lang/Object;)Z");
     m_fetch_callback_report = find_method(c_fetch_callback, "report",
@@ -672,6 +702,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
     bind_node_probe_socket_func = &call_node_probe_bind_socket_impl;
     mark_socket_func = &call_tun_interface_mark_socket_impl;
     query_socket_uid_func = &call_tun_interface_query_socket_uid_impl;
+    verified_app_owner_uid_func = &call_tun_interface_verified_app_owner_uid_impl;
     complete_func = &call_completable_complete_impl;
     fetch_report_func = &call_fetch_callback_report_impl;
     fetch_complete_func = &call_fetch_callback_complete_impl;

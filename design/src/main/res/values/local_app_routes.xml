@@ -1,0 +1,24 @@
+<resources>
+    <string name="local_app_websites">Websites</string>
+    <string name="local_app_tab">Apps</string>
+    <string name="local_app_policy_help">Rule mode only. Existing subscription and website rules take priority. Apps outside the VPN are not affected.</string>
+    <string name="local_app_search">Search apps, packages or routes</string>
+    <string name="local_app_saved">Configured</string>
+    <string name="local_app_all">All</string>
+    <string name="local_app_follow">Follow existing rules</string>
+    <string name="local_app_saving">Saving application route…</string>
+    <string name="local_app_read_failed">Could not verify app routes. Refresh and try again.</string>
+    <string name="local_app_unsupported">App routes are not supported by this engine.</string>
+    <string name="local_app_inactive">Inactive in the current configuration</string>
+    <string name="local_app_pending">Saved, waiting to load</string>
+    <string name="local_app_reselect">Needs a new selection</string>
+    <string name="local_app_loading">Loading installed apps and routes…</string>
+    <string name="local_app_empty">No matching apps</string>
+    <string name="local_app_uninstalled">Not installed</string>
+    <string name="local_app_unverified">App identity unavailable</string>
+    <string name="local_app_applied">Loaded</string>
+    <string name="local_app_confirm_title">Save app route</string>
+    <string name="local_app_confirm">Use %2$s as the supplemental route for %1$s?</string>
+    <string name="local_app_reset">Restore all app defaults</string>
+    <string name="local_app_reset_confirm">Remove this subscription’s app route customizations? Website rules and VPN app scope stay unchanged.</string>
+</resources>

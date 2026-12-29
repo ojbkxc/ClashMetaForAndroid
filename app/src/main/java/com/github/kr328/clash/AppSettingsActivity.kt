@@ -60,7 +60,7 @@ class AppSettingsActivity : BaseActivity<AppSettingsDesign>(), Behavior {
                 RestartReceiver::class.componentName
             )
 
-            return status == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            return isBootRestoreEnabled(status)
         }
         set(value) {
             val status = if (value)

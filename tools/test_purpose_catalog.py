@@ -397,7 +397,20 @@ class PurposeCatalogTest(unittest.TestCase):
         snapshot = source.split("private fun snapshot(", 1)[1].split("private fun receiptStatus(", 1)[0]
         def keys(section):
             return set(re.findall(r'\bput(?:JsonArray)?\("([A-Za-z]+)"', section))
-        self.assertEqual(keys(native_payload), {"profileId", "revision", "routes", "purpose", "group", "fingerprint"})
+        self.assertEqual(keys(native_payload), {"profileId", "revision", "routes", "purpose", "group", "fingerprint", "appPolicy"})
+        self.assertIn('put("appPolicy", it.payload())', native_payload)
+        # The app overlay has a separate, bounded native-only envelope. Rule
+        # match identity is checked by Android; signer and source digests stay
+        # in host persistence, and the UI receipt has no UID or fingerprint.
+        app_source = SERVICE.with_name("LocalAppRoutes.kt").read_text()
+        app_native = app_source.split("fun payload(): JsonObject = buildJsonObject", 1)[1].split(
+            "@Volatile private var loaded", 1)[0]
+        app_snapshot = app_source.split("private fun snapshot(", 1)[1].split("suspend fun query(", 1)[0]
+        self.assertEqual(keys(app_native), {"revision", "routes", "packageName", "uid", "group", "fingerprint"})
+        self.assertEqual(keys(app_snapshot), {"profileId", "revision", "generation", "status", "canEdit",
+                                             "canRestore", "routes", "packageName", "group", "selectableGroups"})
+        self.assertNotRegex(app_native + app_snapshot,
+                            r'\bput(?:JsonArray)?\([^\n]+(?:signingSha256|profile\.source|config\.yaml|token|password|credential)')
         self.assertEqual(keys(snapshot), {"profileId", "revision", "generation", "status", "routes", "purpose",
                                           "group", "selectableGroups", "failure"})
         self.assertIn('AtomicFile(File(context.filesDir, "local-route-policies/$id.json"))', source)

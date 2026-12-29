@@ -12,9 +12,11 @@ class StatusProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         return when (method) {
             METHOD_CURRENT_PROFILE -> {
-                readiness.readySnapshot()?.let { (owner, name, tunIpv6) ->
+                readiness.readySnapshot()?.let { snapshot ->
+                    val (owner, name, tunIpv6) = snapshot
                     Bundle().apply {
                         putString("name", name)
+                        putLong(KEY_READY_GENERATION, snapshot.generation)
                         // Profile readiness for TunService follows successful VPN establish
                         // and native attachment; an ordinary ClashService never owns a TUN.
                         when (owner) {
@@ -76,6 +78,7 @@ class StatusProvider : ContentProvider() {
         const val METHOD_CURRENT_PROFILE = "currentProfile"
         const val KEY_TUN = "tun"
         const val KEY_TUN_IPV6 = "tunIpv6"
+        const val KEY_READY_GENERATION = "readyGeneration"
         const val METHOD_CLEAR_NETWORK_DIAGNOSTICS = "clearNetworkDiagnostics"
         const val KEY_CLEARED = "cleared"
 

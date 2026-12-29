@@ -13,6 +13,7 @@ int bind_node_probe_socket(void *callback, int fd) {
 int (*mark_socket_func)(void *tun_interface, int fd);
 
 int (*query_socket_uid_func)(void *tun_interface, int protocol, const char *source, const char *target);
+int (*verified_app_owner_uid_func)(void *tun_interface, int protocol, const char *source, const char *target, const char *profile_id, const char *revision);
 
 void (*complete_func)(void *completable, const char *exception);
 
@@ -40,6 +41,18 @@ int query_socket_uid(void *interface, int protocol, char *source, char *target) 
     free(source);
     free(target);
 
+    return result;
+}
+
+int verified_app_owner_uid(void *interface, int protocol, char *source, char *target, char *profile_id, char *revision) {
+    int result = -1;
+    if (interface != NULL && verified_app_owner_uid_func != NULL) {
+        result = verified_app_owner_uid_func(interface, protocol, source, target, profile_id, revision);
+    }
+    free(source);
+    free(target);
+    free(profile_id);
+    free(revision);
     return result;
 }
 

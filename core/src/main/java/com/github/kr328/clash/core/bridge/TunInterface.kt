@@ -6,4 +6,5 @@ import androidx.annotation.Keep
 interface TunInterface {
     fun markSocket(fd: Int): Boolean
     fun querySocketUid(protocol: Int, source: String, target: String): Int
+    fun verifiedAppOwnerUid(protocol: Int, source: String, target: String, profileId: String, revision: String): Int
 }

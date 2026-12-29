@@ -34,7 +34,7 @@ internal object LocalPurposeRoutes {
     @Volatile private var loaded: Loaded? = null
     @Volatile private var rejected: Loaded? = null
 
-    fun invalidate() { loaded = null }
+    fun invalidate() { loaded = null; LocalAppRoutes.invalidate() }
 
     // Called under ProfileProcessor.edit. An active preference alone is not
     // proof that the core has loaded that profile.
@@ -88,7 +88,10 @@ internal object LocalPurposeRoutes {
         check(read(context, id) == policy) // AtomicFile finishWrite does not expose all I/O failures.
     }
 
-    fun delete(context: Context, id: UUID) { atomic(context, id).delete() }
+    fun delete(context: Context, id: UUID) {
+        atomic(context, id).delete()
+        LocalAppRoutes.delete(context, id)
+    }
 
     private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it.toInt() and 255) }
 
@@ -129,7 +132,9 @@ internal object LocalPurposeRoutes {
             error("purpose_routes_needs_reselect")
         }
         val routes = current.policy.routes
+        val appPlan = LocalAppRoutes.prepare(context, profile.uuid, current.source, current.generation)
         val payload = buildJsonObject {
+            appPlan?.let { put("appPolicy", it.payload()) }
             put("profileId", current.policy.profileId)
             put("revision", current.policy.revision)
             putJsonArray("routes") {
@@ -149,10 +154,13 @@ internal object LocalPurposeRoutes {
                 } else Clash.loadWithPurposeRoutes(path, payload).await()
             }
             loaded = candidate
+            LocalAppRoutes.markLoaded(appPlan)
             if (current.policy.revision != "0") diagnostic(10)
         } catch (cancelled: CancellationException) {
+            LocalAppRoutes.invalidate()
             throw cancelled
         } catch (error: Exception) {
+            LocalAppRoutes.invalidate()
             if (routes.isNotEmpty()) rejected = candidate
             if (current.policy.revision != "0") diagnostic(11, true)
             throw error
@@ -178,7 +186,7 @@ internal object LocalPurposeRoutes {
 
     private fun groupFingerprints(input: Input): Map<String, String> = groupFingerprints(receipt(input))
 
-    private fun groupFingerprints(result: JsonObject?): Map<String, String> {
+    internal fun groupFingerprints(result: JsonObject?): Map<String, String> {
         if (result == null) return emptyMap()
         val fingerprints = result["groupFingerprints"] as? JsonObject ?: return emptyMap()
         return (result["availableGroups"] as? JsonArray).orEmpty().mapNotNull {

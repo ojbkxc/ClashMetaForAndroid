@@ -80,7 +80,9 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_purpose_catalog.py
 
       - name: Test route serializer verifier
-        run: python3 -m unittest discover -s tools -p test_purpose_serializer_gate.py
+        run: |
+          python3 -m unittest discover -s tools -p test_purpose_serializer_gate.py
+          python3 -m unittest discover -s tools -p test_app_policy_serializer_gate.py
 
       - name: Test Go native
         run: |
@@ -88,7 +90,7 @@ jobs:
           go test -mod=mod -v -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/... github.com/metacubex/mihomo/dns github.com/metacubex/mihomo/transport/anytls/session github.com/metacubex/mihomo/adapter/outboundgroup
 
       - name: Build and test the unsigned arm64 package
-        run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest common:testAlphaDebugUnitTest service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest app:assembleAlphaRelease
+        run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest app:assembleAlphaRelease
 
       - name: Verify default engine (without a Rust toolchain)
         run: |
@@ -96,7 +98,9 @@ jobs:
           python3 .github/scripts/verify-engine-apk.py --engine go --aapt "$bt/aapt" app/build/outputs/apk/alpha/release/*.apk
 
       - name: Verify minified route serializer
-        run: python3 .github/scripts/verify-purpose-serializer.py app/build/outputs/apk/alpha/release/*.apk
+        run: |
+          python3 .github/scripts/verify-purpose-serializer.py app/build/outputs/apk/alpha/release/*.apk
+          python3 .github/scripts/verify-app-policy-serializer.py app/build/outputs/apk/alpha/release/*.apk
 
       - name: Report ARM64 APK footprint
         run: python3 .github/scripts/apk-size-report.py app/build/outputs/apk/alpha/release/*.apk

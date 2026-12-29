@@ -233,7 +233,7 @@
 
         <receiver
             android:name=".RestartReceiver"
-            android:enabled="false"
+            android:enabled="true"
             android:directBootAware="false"
             android:exported="false"
             android:process=":background">

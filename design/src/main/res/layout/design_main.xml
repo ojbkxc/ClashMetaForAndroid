@@ -346,6 +346,16 @@
                                     android:text="@string/home_choose_node" />
 
                                 <TextView
+                                    android:id="@+id/home_node_ip"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:textColor="?attr/colorTextSecondary"
+                                    android:textSize="12sp"
+                                    android:fontFeatureSettings="tnum"
+                                    android:visibility="gone" />
+
+                                <TextView
                                     android:id="@+id/home_node_plan"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"

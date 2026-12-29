@@ -15,6 +15,7 @@ extern int bind_node_probe_socket(void *callback, int fd);
 extern int (*mark_socket_func)(void *tun_interface, int fd);
 
 extern int (*query_socket_uid_func)(void *tun_interface, int protocol, const char *source, const char *target);
+extern int (*verified_app_owner_uid_func)(void *tun_interface, int protocol, const char *source, const char *target, const char *profile_id, const char *revision);
 
 extern void (*complete_func)(void *completable, const char *exception);
 
@@ -32,6 +33,7 @@ extern int (*open_content_func)(const char *url, char *error, int error_length);
 extern int mark_socket(void *interface, int fd);
 
 extern int query_socket_uid(void *interface, int protocol, char *source, char *target);
+extern int verified_app_owner_uid(void *interface, int protocol, char *source, char *target, char *profile_id, char *revision);
 
 extern void complete(void *obj, char *error);
 

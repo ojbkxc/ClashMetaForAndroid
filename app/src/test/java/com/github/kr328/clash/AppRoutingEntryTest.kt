@@ -13,14 +13,38 @@ class AppRoutingEntryTest {
     @Test fun appRoutingEntriesDoNotRequireWebsiteRulesOrAnAlreadyFilteredMode() {
         val app = "app/src/main/java/com/github/kr328/clash/"
         val design = "design/src/main/java/com/github/kr328/clash/design/"
-        assertTrue(read(design + "LocalPurposeDesign.kt").contains("binding.pageAppRouting.setOnClickListener"))
+        val routingDesign = read(design + "LocalPurposeDesign.kt")
+        // The VPN inclusion/exclusion action moved to the overflow menu. It is
+        // distinct from the new per-app node-rule tab.
+        assertTrue(Regex("""menu\.add\(R\.string\.app_vpn_scope_title\)\.setOnMenuItemClickListener\s*\{\s*requests\.trySend\(Request\.AppRouting\)""")
+            .containsMatchIn(routingDesign))
+        assertTrue(routingDesign.contains("binding.pageApps.setOnClickListener { selectAppTab(true) }"))
+        assertTrue(routingDesign.contains("binding.pageWebsites.setOnClickListener { selectAppTab(false) }"))
+        assertFalse(routingDesign.contains("binding.pageAppRouting"))
         assertTrue(read(app + "LocalPurposeActivity.kt").contains("startActivity(AccessControlActivity::class.intent)"))
         assertTrue(read(design + "component/ProxyMenu.kt").contains("requests.trySend(ProxyDesign.Request.OpenAppRouting)"))
         assertTrue(read(app + "ProxyActivity.kt").contains("ProxyDesign.Request.OpenAppRouting ->"))
         val network = read(app + "NetworkSettingsActivity.kt")
         assertFalse(network.contains("AcceptAll"))
         assertTrue(network.contains("startActivity(AccessControlActivity::class.intent)"))
-        assertTrue(read(design + "ProxyDesign.kt").contains("val showRouting = effectiveMode == TunnelState.Mode.Rule"))
+        val proxyDesign = read(design + "ProxyDesign.kt")
+        assertTrue(proxyDesign.contains("val showRouting = effectiveMode == TunnelState.Mode.Rule"))
+        assertTrue(proxyDesign.contains("binding.localPurposeQuick.visibility = if (showRouting) View.VISIBLE else View.GONE"))
+
+        // Scope settings apply in rule or global mode. In contrast, actual
+        // per-site/per-app node rules must be entered only in rule mode.
+        val proxyActivity = read(app + "ProxyActivity.kt")
+        val scopeAction = proxyActivity.substringAfter("ProxyDesign.Request.OpenAppRouting ->")
+            .substringBefore("is ProxyDesign.Request.OpenLocalPurposeRoutes ->")
+        assertTrue(scopeAction.contains("startActivity(AccessControlActivity::class.intent)"))
+        assertFalse(scopeAction.contains("TunnelState.Mode.Rule"))
+        val purposeAction = proxyActivity.substringAfter("is ProxyDesign.Request.OpenLocalPurposeRoutes ->")
+            .substringBefore("startActivity(LocalPurposeActivity::class.intent)")
+        assertTrue(purposeAction.contains("mode == TunnelState.Mode.Rule"))
+        val routingActivity = read(app + "LocalPurposeActivity.kt")
+        val editApp = routingActivity.substringAfter("suspend fun saveApp(")
+            .substringBefore("manager.patchLocalAppRoute(")
+        assertTrue(editApp.contains("manager.queryTunnelState().mode != TunnelState.Mode.Rule"))
     }
 
     @Test fun savedChangesReconnectOnlyWhenEffectiveVpnScopeChanges() {

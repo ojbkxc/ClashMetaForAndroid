@@ -1,0 +1,24 @@
+<resources>
+    <string name="local_app_websites">网站</string>
+    <string name="local_app_tab">应用</string>
+    <string name="local_app_policy_help">仅规则模式生效。订阅及网站规则优先；未纳入 VPN 的应用不受影响。</string>
+    <string name="local_app_search">搜索应用、包名或线路</string>
+    <string name="local_app_saved">已设置</string>
+    <string name="local_app_all">全部</string>
+    <string name="local_app_follow">跟随现有规则</string>
+    <string name="local_app_saving">正在保存应用线路…</string>
+    <string name="local_app_read_failed">未能验证应用设置，请刷新后重试。</string>
+    <string name="local_app_unsupported">当前内核暂不支持应用专属分流。</string>
+    <string name="local_app_inactive">在当前配置中未生效</string>
+    <string name="local_app_pending">已保存，等待载入</string>
+    <string name="local_app_reselect">需要重新选择</string>
+    <string name="local_app_loading">正在读取已安装应用和线路…</string>
+    <string name="local_app_empty">暂无匹配的应用</string>
+    <string name="local_app_uninstalled">未安装</string>
+    <string name="local_app_unverified">无法确认应用身份</string>
+    <string name="local_app_applied">已载入</string>
+    <string name="local_app_confirm_title">保存应用线路</string>
+    <string name="local_app_confirm">将“%2$s”设为“%1$s”的补充线路？</string>
+    <string name="local_app_reset">恢复全部应用默认</string>
+    <string name="local_app_reset_confirm">清除当前订阅的自定义应用线路？网站规则和 VPN 应用范围保持不变。</string>
+</resources>

@@ -39,6 +39,12 @@ func (t *remoteTun) querySocketUid(protocol int, source, target string) int {
 	})
 }
 
+func (t *remoteTun) verifiedAppOwnerUid(protocol int, source, target, profileID, revision string) int {
+	return t.gate.QueryUID(func() int {
+		return int(C.verified_app_owner_uid(t.callback, C.int(protocol), C.CString(source), C.CString(target), C.CString(profileID), C.CString(revision)))
+	})
+}
+
 func (t *remoteTun) close() {
 	// Refuse new protection/UID callbacks and drain active JNI invocations
 	// before stopping the underlying interface or deleting the global ref.
@@ -74,7 +80,7 @@ func startTun(fd C.int, stack, gateway, portal, dns C.c_string, callback unsafe.
 
 	remote := &remoteTun{callback: callback, gate: app.NewTunCallbackGate()}
 
-	app.ApplyTunContext(remote.markSocket, remote.querySocketUid)
+	app.ApplyTunContext(remote.markSocket, remote.querySocketUid, remote.verifiedAppOwnerUid)
 	tunnel.InvalidateNodeDelays()
 
 	closer, err := tun.Start(f, s, g, p, d)

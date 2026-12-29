@@ -79,3 +79,14 @@
 }
 -keep class com.github.kr328.clash.service.route.LocalPurposePolicy$$serializer { *; }
 -keep class com.github.kr328.clash.service.route.LocalPurposeBinding$$serializer { *; }
+
+# Keep only the persisted local app policy's generated entry points. These
+# files may outlive an engine switch; debug-only roundtrips cannot prove R8 safety.
+-keep class com.github.kr328.clash.service.route.LocalAppPolicy {
+    public static final com.github.kr328.clash.service.route.LocalAppPolicy$Companion Companion;
+}
+-keep class com.github.kr328.clash.service.route.LocalAppPolicy$Companion {
+    public kotlinx.serialization.KSerializer serializer();
+}
+-keep class com.github.kr328.clash.service.route.LocalAppPolicy$$serializer { *; }
+-keep class com.github.kr328.clash.service.route.LocalAppBinding$$serializer { *; }

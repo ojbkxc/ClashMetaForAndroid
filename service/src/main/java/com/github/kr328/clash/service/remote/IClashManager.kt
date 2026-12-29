@@ -34,4 +34,7 @@ interface IClashManager {
     fun queryHomeRoute(expectedProfileId: String, excludeNotSelectable: Boolean, savedRuleGroup: String): HomeRouteReadback
     suspend fun tryQuickTest(group: String): Boolean
     suspend fun queryActiveTrafficRanking(expectedProfileId: String): ActiveTrafficRanking?
+    suspend fun queryLocalAppRoutes(): String
+    suspend fun patchLocalAppRoute(expectedProfileId: String, expectedRevision: String, expectedGeneration: String,
+        packageName: String, group: String, reset: Boolean): String
 }

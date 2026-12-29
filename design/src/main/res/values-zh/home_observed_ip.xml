@@ -1,0 +1,3 @@
+<resources>
+    <string name="home_observed_ip">检测出口 IP：%1$s</string>
+</resources>

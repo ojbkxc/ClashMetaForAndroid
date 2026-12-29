@@ -12,8 +12,6 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.github.kr328.clash.remote.StatusClient
-import com.github.kr328.clash.remote.Remote
-import com.github.kr328.clash.remote.Broadcasts
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.service.model.HomeRouteReadback
 import com.github.kr328.clash.util.withClash
@@ -34,8 +32,6 @@ import java.net.Proxy
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.TimeUnit
 
 /** A one-shot, explicitly confirmed observation; no saved IP, background refresh or direct fallback. */
@@ -77,36 +73,29 @@ internal object ExitIpDialog {
             route.node?.name)
     }
 
-    private data class PathScope(val network: Network, val route: RouteScope, val generation: Long)
-    private data class Observed(val value: ExitIpResult, val generation: Long)
-    private suspend fun lookup(context: Context, generation: AtomicLong): Observed? = withContext(Dispatchers.IO) {
-        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { generation.incrementAndGet() }
-            override fun onLost(network: Network) { generation.incrementAndGet() }
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                generation.incrementAndGet()
-            }
-        }
-        if (Build.VERSION.SDK_INT < 30) return@withContext null
-        manager.registerDefaultNetworkCallback(callback)
-        try {
-            kotlinx.coroutines.delay(200)
-            var observedGeneration = -1L
-            val value = observeExitIp(snapshot = snapshot@{
-                val before = generation.get()
-                val network = currentVpn(context, manager) ?: return@snapshot null
-                val route = routeScope(context) ?: return@snapshot null
-                if (before == generation.get() && currentVpn(context, manager) == network)
-                    PathScope(network, route, before) else null
-            }, fetch = { scope ->
-                observedGeneration = scope.generation
-                if (generation.get() == scope.generation) fetch(scope.network) else null
-            })
-            value?.takeIf { observedGeneration == generation.get() }?.let { Observed(it, observedGeneration) }
-        } finally {
-            manager.unregisterNetworkCallback(callback)
-        }
+    private data class PathScope(val network: Network, val scope: ExitIpHomeScope, val generation: Long)
+    private data class Observed(val value: ExitIpResult, val scope: ExitIpHomeScope, val generation: Long)
+    private suspend fun lookup(context: Context, watch: ExitIpHomeMemory.Watch): Observed? = withContext(Dispatchers.IO) {
+        val manager = watch.manager
+        val generation = watch.generation
+        kotlinx.coroutines.delay(200)
+        var observedScope: PathScope? = null
+        val value = observeExitIp(snapshot = snapshot@{
+            val before = generation.get()
+            val network = currentVpn(context, manager) ?: return@snapshot null
+            val route = routeScope(context) ?: return@snapshot null
+            val session = StatusClient(context).currentStatus()?.takeIf { it.tun == true }?.generation
+                ?: return@snapshot null
+            if (before == generation.get() && currentVpn(context, manager) == network)
+                PathScope(network, ExitIpHomeScope(route.engine, route.profile, route.mode, route.node,
+                    session, network.networkHandle), before) else null
+        }, fetch = { scope ->
+            observedScope = scope
+            if (generation.get() == scope.generation) fetch(scope.network) else null
+        })
+        val confirmed = observedScope
+        if (confirmed != null && value != null && confirmed.generation == generation.get())
+            Observed(value, confirmed.scope, confirmed.generation) else null
     }
 
     private suspend fun fetch(network: Network): ExitIpResult? {
@@ -150,22 +139,13 @@ internal object ExitIpDialog {
         if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val progress = MaterialAlertDialogBuilder(activity).setTitle(R.string.exit_ip_title)
             .setMessage(R.string.exit_ip_checking).setNegativeButton(android.R.string.cancel, null).create()
-        val generation = AtomicLong()
-        val broadcasts = object : Broadcasts.Observer {
-            override fun onServiceRecreated() { generation.incrementAndGet() }
-            override fun onStarted() { generation.incrementAndGet() }
-            override fun onStopped(cause: String?) { generation.incrementAndGet() }
-            override fun onProfileChanged() { generation.incrementAndGet() }
-            override fun onProfileLoaded() { generation.incrementAndGet() }
-            override fun onProfileUpdateCompleted(uuid: UUID?) { generation.incrementAndGet() }
-            override fun onProfileUpdateFailed(uuid: UUID?, reason: String?) { generation.incrementAndGet() }
-        }
+        val watch = ExitIpHomeMemory.begin(activity.applicationContext)
         val observer = object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) { progress.dismiss() }
         }
         val job = activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val observed = try {
-                lookup(activity.applicationContext, generation)
+                watch?.let { lookup(activity.applicationContext, it) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -173,10 +153,14 @@ internal object ExitIpDialog {
             }
             if (!progress.isShowing || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
             activity.lifecycle.removeObserver(observer)
-            Remote.broadcasts.removeObserver(broadcasts)
             progress.setOnDismissListener(null)
             progress.dismiss()
-            val result = observed?.takeIf { it.generation == generation.get() }?.value
+            val result = observed?.takeIf { it.generation == watch?.generation?.get() }?.value
+            if (watch != null) {
+                if (result == null || observed == null ||
+                    !ExitIpHomeMemory.publish(watch, observed.scope, observed.generation, result))
+                    ExitIpHomeMemory.clear(watch)
+            }
             val message = if (result == null) activity.getString(R.string.exit_ip_unknown) else {
                 val region = result.country?.let { Locale("", it).displayCountry }
                     ?: activity.getString(R.string.exit_ip_region_unknown)
@@ -195,10 +179,9 @@ internal object ExitIpDialog {
         }
         // Cancel actual HTTP call if the operation or activity closes.
         activity.lifecycle.addObserver(observer)
-        Remote.broadcasts.addObserver(broadcasts)
         progress.setOnDismissListener {
             activity.lifecycle.removeObserver(observer)
-            Remote.broadcasts.removeObserver(broadcasts)
+            if (watch != null) ExitIpHomeMemory.clear(watch)
             job.cancel()
         }
         progress.show()

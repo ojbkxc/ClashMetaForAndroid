@@ -9,8 +9,9 @@ import (
 )
 
 type tunCallbacks struct {
-	mark  func(int) bool
-	query func(int, string, string) int
+	mark          func(int) bool
+	query         func(int, string, string) int
+	verifiedOwner func(int, string, string, string, string) int
 }
 
 var activeTun atomic.Pointer[tunCallbacks]
@@ -56,11 +57,46 @@ func QuerySocketUid(source, target net.Addr) int {
 	return t.query(protocol, source.String(), target.String())
 }
 
-func ApplyTunContext(markSocket func(fd int) bool, querySocketUid func(int, string, string) int) {
+// Dedicated application route identity. No procfs fallback or shared-label
+// interpretation; a retired or missing Android guard always fails closed.
+func VerifiedAppOwnerAvailable() bool {
+	t := activeTun.Load()
+	return PlatformVersion() >= 29 && t != nil && t.verifiedOwner != nil
+}
+
+func QueryVerifiedAppOwnerUid(source, target net.Addr, profileID, revision string) int {
+	if source == nil || target == nil || PlatformVersion() < 29 {
+		return -1
+	}
+	var protocol int
+	switch source.Network() {
+	case "udp", "udp4", "udp6":
+		protocol = syscall.IPPROTO_UDP
+	case "tcp", "tcp4", "tcp6":
+		protocol = syscall.IPPROTO_TCP
+	default:
+		return -1
+	}
+	t := activeTun.Load()
+	if t == nil || t.verifiedOwner == nil {
+		return -1
+	}
+	uid := t.verifiedOwner(protocol, source.String(), target.String(), profileID, revision)
+	if activeTun.Load() != t || uid <= 0 {
+		return -1
+	}
+	return uid
+}
+
+func ApplyTunContext(markSocket func(fd int) bool, querySocketUid func(int, string, string) int, verified ...func(int, string, string, string, string) int) {
 	probePathGeneration.Add(1)
 	if markSocket == nil {
 		activeTun.Store(nil)
 		return
 	}
-	activeTun.Store(&tunCallbacks{mark: markSocket, query: querySocketUid})
+	var owner func(int, string, string, string, string) int
+	if len(verified) > 0 {
+		owner = verified[0]
+	}
+	activeTun.Store(&tunCallbacks{mark: markSocket, query: querySocketUid, verifiedOwner: owner})
 }

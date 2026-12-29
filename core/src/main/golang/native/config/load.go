@@ -113,6 +113,8 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 		return err
 	}
 	cfg.Rules = rules
+	appRules, appReceipt := buildAppPurposeOverlay(cfg, policy, fingerprints)
+	cfg.Rules = appRules
 
 	// Install guards before any provider checks or application dials can
 	// observe these adapters. Validation-only parses never register clients.
@@ -124,7 +126,7 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 	hub.ApplyConfig(cfg)
 
 	app.ApplySubtitlePattern(rawCfg.ClashForAndroid.UiSubtitlePattern)
-	publishPurposeReceipt(policy, fingerprints, cfg)
+	publishPurposeReceipt(policy, fingerprints, cfg, appReceipt)
 	if !purposeOverlayInstalled(cfg, policy) {
 		publishNodeShares("", nil, nil)
 		return errPurposeReselect
