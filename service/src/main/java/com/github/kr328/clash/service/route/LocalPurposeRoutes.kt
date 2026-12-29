@@ -142,7 +142,12 @@ internal object LocalPurposeRoutes {
         }.toString()
         try {
             // JNI has no cancellation; drain the load before unlocking the profile files.
-            withContext(NonCancellable) { Clash.loadWithPurposeRoutes(path, payload).await() }
+            withContext(NonCancellable) {
+                if (Clash.isRust) {
+                    check(routes.isEmpty()) { "Rust 版暂不支持本地补充分流；原分流未修改，请使用原内核" }
+                    Clash.startRustProfile(path, ServiceStore(context).allowIpv6)
+                } else Clash.loadWithPurposeRoutes(path, payload).await()
+            }
             loaded = candidate
             if (current.policy.revision != "0") diagnostic(10)
         } catch (cancelled: CancellationException) {
@@ -257,6 +262,7 @@ internal object LocalPurposeRoutes {
 
     suspend fun patch(context: Context, profileId: String, revision: String, generation: String,
                       purpose: String, group: String): String {
+        if (Clash.isRust) throw IllegalStateException("Rust 版暂不支持修改本地补充分流，原设置未变更")
         diagnostic(2)
         val reset = purpose == "__reset_all__" && group.isEmpty()
         val current = try { active(context) } catch (cancelled: CancellationException) {

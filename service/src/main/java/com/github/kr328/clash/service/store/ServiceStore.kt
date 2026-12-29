@@ -43,7 +43,9 @@ class ServiceStore(context: Context) {
 
     var systemProxy by store.boolean(
         key = "system_proxy",
-        defaultValue = true
+        // The Rust VpnService does not create an HTTP listener. Honor any
+        // explicitly stored preference; never advertise a nonexistent proxy.
+        defaultValue = com.github.kr328.clash.service.BuildConfig.CORE_ENGINE != "rust"
     )
 
     var allowBypass by store.boolean(

@@ -1,0 +1,31 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -384,8 +384,15 @@
+-    if let Some(addr) = external_controller {
+-        config.api.external_controller = addr.parse().ok();
+-    }
+-    config.api.secret = engine::api_secret(config.api.secret.take(), secret);
++    // The private in-app controller must not inherit subscription credentials.
++    let addr: std::net::SocketAddr = external_controller.as_deref()
++        .and_then(|s| s.parse().ok())
++        .filter(|a: &std::net::SocketAddr| a.ip().is_loopback() && a.port() != 0)
++        .ok_or_else(|| anyhow::anyhow!("invalid app controller address"))?;
++    let session_secret = secret.filter(|s| s.len() >= 32)
++        .ok_or_else(|| anyhow::anyhow!("missing app controller session credential"))?;
++    // Reserve the endpoint before reporting success or spawning any tasks.
++    let api_listener = tokio::net::TcpListener::bind(addr).await?;
++    config.api.external_controller = Some(addr);
++    config.api.secret = Some(session_secret);
+     let api_secret = config.api.secret.clone().unwrap_or_default();
+     let tun_ipv6 = engine::tun_ipv6(config.raw.ipv6);
+     // The app's route-mode picker outlives a session, so its pick replaces
+     // the profile's `mode:`. `raw` is what `GET /configs` echoes back.
+@@ -543,7 +550,7 @@
+             Arc::clone(&config.listeners.lan_acl_slot),
+         );
+         handles.push(tokio::spawn(async move {
+-            if let Err(e) = api_server.run().await {
++            if let Err(e) = api_server.run_on(api_listener).await {
+                 tracing::error!("API server error: {}", e);
+             }
+         }));

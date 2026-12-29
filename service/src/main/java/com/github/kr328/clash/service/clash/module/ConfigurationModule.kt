@@ -21,7 +21,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.select
 import java.util.*
 
-class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadException>(service) {
+class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)? = null) : Module<ConfigurationModule.LoadException>(service) {
     class LoadException(
         val message: String,
         private val attempted: UUID?,
@@ -90,6 +90,10 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
                     val profile = ImportedDao().queryByUUID(current)
                         ?: throw NullPointerException("No profile selected")
                     service.ensureBundledGeo()
+                    if (Clash.isRust) {
+                        checkNotNull(attachRust) { "Rust 版需要使用 VPN 模式" }
+                        check(loaded == null) { "Rust 配置已变更，请重新连接以载入" }
+                    }
                     LocalPurposeRoutes.load(service, profile)
 
                     // Restore saved selections while still owning the same edit
@@ -98,7 +102,13 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
                     val remove = SelectionDao().querySelections(profile.uuid)
                         .filterNot { Clash.patchSelector(it.proxy, it.selected) }
                         .map { it.proxy }
-                    if (remove.isNotEmpty()) SelectionDao().removeSelections(profile.uuid, remove)
+                    if (remove.isNotEmpty()) {
+                        // Never delete valid Go selections just because this engine lacks a group.
+                        check(!Clash.isRust) { "Rust 版无法恢复已保存的线路，请使用原内核" }
+                        SelectionDao().removeSelections(profile.uuid, remove)
+                    }
+
+                    if (Clash.isRust) attachRust!!.invoke()
 
                     StatusProvider.profileLoaded(service, profile.name) { first ->
                         if (first) {
@@ -128,6 +138,9 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
                 // Native failures can occur after applying a partial config;
                 // do not claim the old profile is still ready during recovery.
                 StatusProvider.profileInvalidated(service)
+                // A newer profile must not carry packets with the previous Rust
+                // rules while the coordinator decides whether to reconnect.
+                if (Clash.isRust) Clash.stopTun()
                 D.recordServiceException(D.Source.PROFILE, e)
                 val failure = LoadException(e.message ?: "Unknown", attempted, identityKnown)
                 enqueueEvent(failure)

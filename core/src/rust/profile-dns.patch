@@ -1,0 +1,83 @@
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -916,12 +916,8 @@
+     pub upstreams: DnsUpstreams,
+ }
+ 
+-/// Strip `yaml` and hand it to `load`: first with the profile's DNS
+-/// upstreams, then — when that fails and the profile's `dns:` block made a
+-/// difference — with the built-in pool. Upstreams are set up while the
+-/// config loads, so a DoT hostname the bootstrap servers cannot resolve
+-/// would otherwise keep the engine from starting at all. When both loads
+-/// fail, the first error is returned: it is the one the profile caused.
++/// Load the profile with its own DNS exactly once. Both validation and startup
++/// use this path. Only a caller's explicit built-in-DNS selection can override it.
+ pub async fn load_with_dns_fallback<T, F, Fut>(yaml: &str, ipv6: bool, load: F) -> Result<Loaded<T>>
+ where
+     F: Fn(String) -> Fut,
+@@ -942,16 +938,9 @@
+     Fut: std::future::Future<Output = Result<T>>,
+ {
+     let (profile, profile_dns) = strip(yaml, DnsUpstreams::Profile, ipv6, captive_portal)?;
+-    let builtin = strip_and_inject_with_policy(yaml, DnsUpstreams::Builtin, ipv6, captive_portal)?;
+-    let fallback = profile != builtin;
+-    let (config, upstreams) = match load(profile).await {
+-        Ok(config) => (config, DnsUpstreams::Profile),
+-        Err(e) if fallback => {
+-            tracing::warn!("config: the profile's DNS failed ({e:#}); using the built-in DNS");
+-            (load(builtin).await.map_err(|_| e)?, DnsUpstreams::Builtin)
+-        }
+-        Err(e) => return Err(e),
+-    };
++    // A failed profile resolver must not silently divert DNS to a different one.
++    let config = load(profile).await?;
++    let upstreams = DnsUpstreams::Profile;
+     Ok(Loaded {
+         config,
+         profile_dns,
+@@ -1269,29 +1258,17 @@
+     }
+ 
+     #[tokio::test]
+-    async fn profile_dns_that_cannot_be_set_up_falls_back_to_builtin() {
++    async fn failing_profile_dns_is_not_replaced() {
+         let calls = AtomicUsize::new(0);
+-        let loaded = load_with_dns_fallback(PROFILE, false, |stripped| {
++        let loaded: Result<Loaded<()>> = load_with_dns_fallback(PROFILE, false, |stripped| {
+             calls.fetch_add(1, Ordering::SeqCst);
+             async move {
+-                if stripped.contains("dns.alidns.com") {
+-                    anyhow::bail!("cannot resolve 'dns.alidns.com' via bootstrap nameserver");
+-                }
+-                Ok(stripped)
++                assert!(stripped.contains("dns.alidns.com"));
++                anyhow::bail!("resolver unavailable")
+             }
+-        })
+-        .await
+-        .unwrap();
+-        let dns = dns_of(&loaded.config);
+-        assert_eq!(dns["nameserver"], list(BUILTIN_NAMESERVERS));
+-        // Profile's own `*.local` is dropped on fallback while built-in
+-        // captive-portal exemptions stay active.
+-        assert_eq!(dns["fake-ip-filter"], list(&captive_portal_patterns()));
+-        assert_eq!(loaded.upstreams, DnsUpstreams::Builtin);
+-        // Kept for a later switch back to it.
+-        let profile_dns = loaded.profile_dns.expect("the profile's dns block");
+-        assert_eq!(profile_dns["nameserver"], list(&["tls://dns.alidns.com"]));
+-        assert_eq!(calls.load(Ordering::SeqCst), 2);
++        }).await;
++        assert_eq!(loaded.unwrap_err().to_string(), "resolver unavailable");
++        assert_eq!(calls.load(Ordering::SeqCst), 1);
+     }
+ 
+     #[tokio::test]
+@@ -1308,7 +1285,7 @@
+         })
+         .await;
+         assert_eq!(loaded.unwrap_err().to_string(), "profile error");
+-        assert_eq!(calls.load(Ordering::SeqCst), 2);
++        assert_eq!(calls.load(Ordering::SeqCst), 1);
+     }
+ 
+     #[tokio::test]

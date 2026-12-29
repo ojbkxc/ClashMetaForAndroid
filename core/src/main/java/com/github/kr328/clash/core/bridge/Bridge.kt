@@ -61,6 +61,9 @@ object Bridge {
     external fun nativeSubscribeLogcat(callback: LogcatInterface)
     external fun nativeCoreVersion(): String
 
+    external fun nativeRustProfileCheck(path: String): String
+    private external fun nativeInitImportOnly(home: String, versionName: String)
+
     private external fun nativeInit(home: String, versionName: String, sdkVersion: Int)
 
     init {
@@ -68,8 +71,10 @@ object Bridge {
 
         val ctx = Global.application
 
-        ParcelFileDescriptor.open(File(ctx.packageCodePath), ParcelFileDescriptor.MODE_READ_ONLY)
-            .detachFd()
+        if (com.github.kr328.clash.core.BuildConfig.CORE_ENGINE != "rust") {
+            ParcelFileDescriptor.open(File(ctx.packageCodePath), ParcelFileDescriptor.MODE_READ_ONLY)
+                .detachFd()
+        }
 
         val home = ctx.filesDir.resolve("clash").apply { mkdirs() }.absolutePath
         val versionName = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "unknown"
@@ -77,6 +82,8 @@ object Bridge {
 
         Log.d("Home = $home")
 
-        nativeInit(home, versionName, sdkVersion)
+        if (com.github.kr328.clash.core.BuildConfig.CORE_ENGINE == "rust")
+            nativeInitImportOnly(home, versionName)
+        else nativeInit(home, versionName, sdkVersion)
     }
 }

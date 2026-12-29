@@ -31,12 +31,14 @@ func openUrl(ctx context.Context, url string) (io.ReadCloser, subscriptionMetada
 	}
 	req.Header.Set("User-Agent", "ClashMetaForAndroid/"+app.VersionName())
 	tr := subscriptionTransport()
-	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if c, e := inner.HandleTcp(inner.GetTunnel(), addr, ""); e == nil {
-			return c, nil
+	if !rustImportOnly.Load() {
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if c, e := inner.HandleTcp(inner.GetTunnel(), addr, ""); e == nil {
+				return c, nil
+			}
+			return dialer.DialContext(ctx, network, addr)
 		}
-		return dialer.DialContext(ctx, network, addr)
-	}
+	} // Rust: normal OS sockets, never enter the Mihomo tunnel.
 	response, err := requestSubscription(tr, req)
 	if err != nil {
 		return nil, subscriptionMetadata{}, classifyDownloadError(err)
@@ -127,6 +129,16 @@ func FetchAndValid(
 		return err
 	}
 
+	if rustImportOnly.Load() {
+		// No Mihomo parser, providers, sockets or live config are activated here.
+		// Kotlin validates the staged payload with Meow before install/rename.
+		reportStatus(`{"action":"Verifying","args":[],"progress":65535,"max":65535}`)
+		if metadata.present {
+			data, _ := json.Marshal(&Status{Action: "SubscriptionMetadata", Args: []string{metadata.userInfo, metadata.interval}, Progress: 65535, MaxProgress: 65535})
+			reportStatus(string(data))
+		}
+		return nil
+	}
 	rawCfg, err := UnmarshalAndPatch(path)
 	if err != nil {
 		return safeSubscriptionError(err)

@@ -84,6 +84,7 @@ object ProfileProcessor {
                     }
                 }
             }.await()
+            if (Clash.isRust) Clash.validateRustProfile(context.processingDir)
         }
         currentCoroutineContext().ensureActive()
         if (draft.type == Profile.Type.Url) {

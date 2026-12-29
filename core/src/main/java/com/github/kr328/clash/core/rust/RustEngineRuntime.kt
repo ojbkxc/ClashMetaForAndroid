@@ -1,0 +1,200 @@
+package com.github.kr328.clash.core.rust
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import androidx.annotation.Keep
+import io.github.madeye.meow.core.MeowCore
+import java.io.File
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.SecureRandom
+
+/** Never serialize, persist, or log a Bearer token. The service is its only consumer. */
+internal class RustControllerEndpoint(val port: Int, val token: String)
+
+/** JNI looks up these methods by exact JVM name on its global reference. */
+@Keep
+private class RustVpnCallbacks(private val vpn: VpnService) {
+    fun protect(fd: Int): Boolean = try {
+        vpn.protect(fd)
+    } catch (_: Exception) { false }
+
+    fun connectionOwnerUid(protocol: Int, local: ByteArray, lp: Int, remote: ByteArray, rp: Int): Int {
+        if (Build.VERSION.SDK_INT < 29) return -1
+        return try {
+            val manager = vpn.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            manager.getConnectionOwnerUid(
+                protocol,
+                InetSocketAddress(InetAddress.getByAddress(local), lp),
+                InetSocketAddress(InetAddress.getByAddress(remote), rp),
+            )
+        } catch (_: Exception) { -1 }
+    }
+
+    fun packageForUid(uid: Int): String? = try {
+        vpn.packageManager.getPackagesForUid(uid)?.firstOrNull()
+    } catch (_: Exception) { null }
+}
+
+/**
+ * One service process owns one engine. Blocking lifecycle methods must run on a worker.
+ * Ready controller != connected VPN: callers publish VPN-ready only after attachTun succeeds.
+ * No reference to the Go bridge (including in error handling).
+ */
+object RustEngineRuntime {
+    private val localhost = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+    private val random = SecureRandom()
+    private const val MAX_CONFIG = 8 * 1024 * 1024
+    @Volatile private var endpoint: RustControllerEndpoint? = null
+    private var ownedTun: ParcelFileDescriptor? = null
+    private var ownsNative = false
+    private var lastNetwork: String? = null
+    private var dns = emptyList<String>()
+
+    internal fun controller(): RustControllerEndpoint? = endpoint
+
+    /** home must be an app-private, per-subscription *runtime* directory, not the user's profile. */
+    @Synchronized
+    fun start(home: File, yaml: String, mode: String = "", ipv6: Boolean = false) {
+        check(!ownsNative) { "Rust 内核已启动，请勿重复连接" }
+        require(mode in setOf("", "rule", "global", "direct")) { "Rust 内核运行模式无效" }
+        require(yaml.isNotBlank() && yaml.length <= MAX_CONFIG) { "Rust 配置为空或过大" }
+        val bytes = yaml.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_CONFIG) { "Rust 配置过大" }
+        check(home.isDirectory || home.mkdirs()) { "无法准备 Rust 内核的私有运行目录" }
+
+        // Rust reads this conventional filename during startup and retains the parsed configuration.
+        // The controller token is never written here. A temp+rename prevents native fallback to a partial file.
+        val config = File(home, "config.yaml")
+        val temporary = File.createTempFile(".runtime-", ".yaml", home)
+        var failure = "无法暂存 Rust 配置，原订阅未修改"
+        try {
+            temporary.outputStream().use { it.write(bytes) }
+            check(temporary.renameTo(config)) { "无法暂存 Rust 配置，原订阅未修改" }
+            failure = "Rust 内核初始化失败"
+            val core = MeowCore
+            core.nativeSetHomeDir(home.absolutePath)
+            core.nativeSetSystemDns(dns.toTypedArray())
+            val port = ServerSocket(0, 1, localhost).use { it.localPort }
+            val secret = ByteArray(32).also(random::nextBytes).joinToString("") {
+                (it.toInt() and 255).toString(16).padStart(2, '0')
+            }
+            // The pinned FFI must bind synchronously before it accepts this address. A port race
+            // fails the start, instead of presenting our credential to an unrelated listener.
+            ownsNative = true
+            failure = "Rust 内核无法载入配置或开启本地控制端口，请重新连接"
+            check(core.nativeStartEngine("127.0.0.1:$port", secret, mode, false, ipv6, false, emptyArray()) == 0) {
+                "Rust 内核无法载入配置或开启本地控制端口，请重新连接"
+            }
+            failure = "Rust 内核本地鉴权失败，已停止连接"
+            check(core.nativeIsRunning() && core.nativeApiSecret() == secret) { "Rust 内核本地鉴权未就绪" }
+            val candidate = RustControllerEndpoint(port, secret)
+            check(status(candidate, false) == 401 && status(candidate, true) == 200) {
+                "Rust 内核未能验证本地控制接口"
+            }
+            endpoint = candidate
+        } catch (e: Throwable) {
+            stop()
+            if (e is Error && e !is LinkageError) throw e
+            // Foreign error messages may contain complete node URLs and credentials.
+            throw IllegalStateException(if (e is LinkageError) "Rust 内核组件未能载入，请检查安装包" else failure)
+        } finally {
+            // The pinned FFI passes None for the controller config path, loads into
+            // owned Rust structs, and deletes config.android-stripped.yaml after parsing.
+            // File/remote providers are excluded by the preview compatibility gate.
+            // config.yaml here is only our temporary private copy, never the original.
+            temporary.delete()
+            config.delete()
+        }
+    }
+
+    /** Validate with the Rust parser, not the Go parser. No raw parser error leaves this process. */
+    @Synchronized
+    fun validate(yaml: String): Boolean {
+        if (yaml.isBlank() || yaml.length > MAX_CONFIG || yaml.toByteArray(Charsets.UTF_8).size > MAX_CONFIG) return false
+        return try { MeowCore.nativeValidateConfig(yaml) == 0 }
+        catch (_: LinkageError) { throw IllegalStateException("Rust 内核组件未能载入，请检查安装包") }
+    }
+
+    // Numeric loopback, no DNS, redirects, proxies, cookies, or HTTP response payload logging.
+    private fun status(target: RustControllerEndpoint, authenticated: Boolean): Int =
+        Socket(Proxy.NO_PROXY).use { socket ->
+            socket.soTimeout = 1800
+            socket.connect(InetSocketAddress(localhost, target.port), 1800)
+            val auth = if (authenticated) "Authorization: Bearer ${target.token}\r\n" else ""
+            socket.getOutputStream().write(
+                ("GET /version HTTP/1.1\r\nHost: 127.0.0.1:${target.port}\r\n" +
+                    auth + "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+            )
+            val input = socket.getInputStream().buffered()
+            val first = StringBuilder()
+            while (first.length < 128) {
+                val c = input.read()
+                if (c == -1 || c == 10) break
+                first.append(c.toChar())
+            }
+            first.toString().split(' ').getOrNull(1)?.toIntOrNull() ?: -1
+        }
+
+    /** fd is borrowed: caller closes its descriptor, and this runtime closes only its own dup. */
+    @Synchronized
+    fun attachTun(vpnService: VpnService, fd: Int) {
+        check(endpoint != null) { "Rust 配置未就绪，请重新连接" }
+        check(ownedTun == null) { "Rust 隧道已连接" }
+        try {
+            val duplicate = ParcelFileDescriptor.fromFd(fd)
+            ownedTun = duplicate
+            check(MeowCore.nativeStartTun2Socks(RustVpnCallbacks(vpnService), duplicate.fd, 1053) == 0) {
+                "Rust 隧道未能启动，请重新连接"
+            }
+        } catch (e: Throwable) {
+            stop()
+            if (e is Error && e !is LinkageError) throw e
+            throw IllegalStateException("Rust 隧道未能启动，请重新连接")
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        endpoint = null
+        RustControl.invalidate()
+        if (!ownsNative) return
+        try {
+            // Request shutdown before closing our dup. The pinned FFI additionally owns a
+            // native dup across both tasks in case its bounded shutdown wait times out.
+            MeowCore.nativeStopEngine()
+        } finally {
+            val fd = ownedTun
+            ownedTun = null
+            ownsNative = false
+            lastNetwork = null
+            fd?.close()
+        }
+    }
+
+    @Synchronized fun isRunning(): Boolean = endpoint != null && MeowCore.nativeIsRunning()
+    @Synchronized fun trafficTotals(): Pair<Long, Long> = if (endpoint == null) 0L to 0L else
+        MeowCore.nativeGetUploadTraffic() to MeowCore.nativeGetDownloadTraffic()
+    fun version(): String = MeowCore.nativeVersion()
+
+    /** Call with literal DHCP server addresses from LinkProperties, never a subscription host. */
+    @Synchronized fun setSystemDns(servers: List<String>) {
+        val current = servers.toList()
+        if (current == dns) return
+        dns = current
+        if (ownsNative) MeowCore.nativeSetSystemDns(current.toTypedArray())
+    }
+
+    /** Label is an opaque transport/network ID, not the SSID or the user's network name. */
+    @Synchronized fun networkChanged(label: String) {
+        if (label == lastNetwork) return
+        lastNetwork = label
+        if (ownsNative) MeowCore.nativeResetOutbound("Network changed")
+    }
+}

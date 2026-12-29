@@ -15,7 +15,12 @@ import com.github.kr328.clash.design.R as DesignR
 
 class AboutActivity : BaseActivity<AboutDesign>() {
     override suspend fun main() {
-        val design = AboutDesign(this, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        val engineLabel = when (ReleasePolicy.Engine.fromId(BuildConfig.CORE_ENGINE)) {
+            ReleasePolicy.Engine.GO -> "Mihomo · Go"
+            ReleasePolicy.Engine.RUST -> "Meow · Rust"
+            null -> BuildConfig.CORE_ENGINE
+        }
+        val design = AboutDesign(this, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · $engineLabel")
         setContentDesign(design)
         while (isActive) {
             select<Unit> {

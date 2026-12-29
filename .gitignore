@@ -1,4 +1,6 @@
 .gradle
+/build-rust/
+.cxx-rust
 build/
 /app/foss/release
 /app/premium/release
@@ -64,3 +66,7 @@ google-services.json
 
 # MacOS
 .DS_Store
+
+# Local Python fixture bytecode and staged dual-engine CI artifacts
+__pycache__/
+/ci-dist/

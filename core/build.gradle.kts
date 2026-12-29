@@ -40,11 +40,15 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
+            if (providers.gradleProperty("cmfaEngine").orNull == "rust") {
+                buildStagingDirectory = file(".cxx-rust")
+            }
         }
     }
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(project(":common"))
 
     implementation(libs.androidx.core)
@@ -84,4 +88,45 @@ androidComponents.onVariants { variant ->
             }
         }
     }
+}
+
+// Mihomo remains a configuration helper in the Rust variant, not a fallback
+// tunnel. Meow is never resolved, built or linked for the default Go build.
+if (providers.gradleProperty("cmfaEngine").orNull == "rust") {
+    val jniRoot = layout.buildDirectory.dir("generated/meow/jniLibs")
+    val meowLibrary = jniRoot.map { it.file("arm64-v8a/libmeow_android_ffi.so") }
+    val buildScript = rootProject.file("tools/build_meow_ffi.py")
+    val ndkRoot = androidComponents.sdkComponents.ndkDirectory
+    val python = providers.environmentVariable("PYTHON").orElse(
+        if (System.getProperty("os.name").startsWith("Windows", true)) "python" else "python3"
+    )
+    // Optional existing clone, read as verified Git objects by the native builder.
+    val meowSource = providers.environmentVariable("MEOW_ANDROID_SOURCE")
+    val buildOffline = gradle.startParameter.isOffline
+    val buildMeow = tasks.register<Exec>("buildMeowArm64") {
+        inputs.files(buildScript, rootProject.file("tools/prepare_meow_ffi.py"))
+        inputs.files(fileTree("src/rust") { exclude("**/__pycache__/**") })
+        inputs.file(ndkRoot.map { it.file("source.properties") })
+        outputs.file(meowLibrary)
+        executable(python.get())
+        workingDir(rootProject.projectDir)
+        doFirst {
+            val arguments = mutableListOf(buildScript.absolutePath,
+                "--cache", rootProject.file("build-rust/native-cache").absolutePath,
+                "--ndk", ndkRoot.get().asFile.absolutePath, "--output", meowLibrary.get().asFile.absolutePath)
+            meowSource.orNull?.let { arguments.addAll(listOf("--source", it)) }
+            if (buildOffline) arguments.add("--offline")
+            setArgs(arguments)
+        }
+    }
+    val noticeAssets = layout.buildDirectory.dir("generated/meow/assets")
+    val notices = tasks.register<Sync>("stageMeowNotices") {
+        from(file("src/rust")) { include("LICENSE.meow-*"); into("licenses") }
+        into(noticeAssets)
+    }
+    android.sourceSets.getByName("main").apply {
+        jniLibs.srcDir(jniRoot)
+        assets.srcDir(noticeAssets)
+    }
+    tasks.named("preBuild") { dependsOn(buildMeow, notices) }
 }

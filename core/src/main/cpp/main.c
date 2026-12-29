@@ -26,6 +26,21 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeInit(JNIEnv *env, jobject t
 }
 
 JNIEXPORT void JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeInitImportOnly(JNIEnv *env, jobject thiz,
+    jstring home, jstring version) {
+    scoped_string dir = get_string(home);
+    scoped_string ver = get_string(version);
+    coreInitImportOnly(dir, ver);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeRustProfileCheck(JNIEnv *env, jobject thiz, jstring path) {
+    scoped_string dir = get_string(path);
+    scoped_string response = rustProfileCheck(dir);
+    return new_string(response);
+}
+
+JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeReset(JNIEnv *env, jobject thiz) {
     TRACE_METHOD();
 

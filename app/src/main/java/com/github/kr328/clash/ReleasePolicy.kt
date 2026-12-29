@@ -4,10 +4,23 @@ package com.github.kr328.clash
 internal object ReleasePolicy {
     const val REPOSITORY = "ojbkxc/ClashMetaForAndroid"
     private val stable = Regex("""v[1-9]\d{0,8}(?:\.(?:0|[1-9]\d{0,8})){2,3}""")
-    private val build = Regex("""<!-- android-version-code: ([1-9]\d{0,9}) -->""")
     private val numeric = Regex("""\d+(?:\.\d+)+""")
 
-    private const val CODE_MARKER = "<!-- android-version-code:"
+    enum class Engine(val id: String, val artifactPrefix: String, val codeMarker: String) {
+        GO("go", "", "android-version-code"),
+        RUST("rust", "rust-", "android-rust-version-code");
+
+        val marker = "<!-- $codeMarker:"
+        val build = Regex("""<!-- $codeMarker: ([1-9]\d{0,9}) -->""")
+
+        companion object {
+            fun fromId(id: String?) = values().firstOrNull { it.id == id }
+        }
+    }
+
+    // Legacy signed Go APKs did not declare an engine. No Rust release predates this marker.
+    private const val LAST_LEGACY_GO_BUILD = 200046L
+    const val ENGINE_METADATA = "com.lxseek.alpha.CORE_ENGINE"
     private val digest = Regex("""[0-9a-fA-F]{64}""")
 
     // Accept exactly the sha256sum sidecar produced by our release workflow.
@@ -30,18 +43,32 @@ internal object ReleasePolicy {
         }
     }
 
-    fun parse(tag: String, notes: String, urls: List<String>): Release? {
+    fun parse(tag: String, notes: String, urls: List<String>, engine: Engine): Release? {
         if (!stable.matches(tag)) return null
-        val name = "cmfa-$tag-alpha-arm64-v8a.apk"
+        val name = "cmfa-$tag-${engine.artifactPrefix}alpha-arm64-v8a.apk"
         val url = "https://github.com/$REPOSITORY/releases/download/$tag/$name"
         if (urls.count { it == url } != 1 || urls.count { it == "$url.sha256" } != 1) return null
         // A markerless historical release may upgrade by tag. An invalid or conflicting
         // marker is not a historical release and must never trigger a mandatory prompt.
-        val code = if (CODE_MARKER in notes) {
-            if (notes.indexOf(CODE_MARKER) != notes.lastIndexOf(CODE_MARKER)) return null
-            build.find(notes)?.groupValues?.get(1)?.toIntOrNull() ?: return null
-        } else null
+        val marker = engine.marker
+        val code = if (marker in notes) {
+            if (notes.indexOf(marker) != notes.lastIndexOf(marker)) return null
+            engine.build.find(notes)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        } else if (engine == Engine.GO) null else return null
         return Release(tag, code, name, url)
+    }
+
+    // Called only for a hash-verified APK, in addition to exact signer, package and version
+    // checks. The Rust build also carries Go helper libraries; their presence alone is
+    // not an engine discriminator. Check the signed manifest AND native inventory.
+    fun matchesEngine(engine: Engine, archiveId: String?, code: Long,
+                      hasGoHelpers: Boolean, hasRust: Boolean): Boolean {
+        if (!hasGoHelpers) return false
+        return when (engine) {
+            Engine.GO -> !hasRust && (archiveId == engine.id ||
+                (archiveId == null && code in 1L..LAST_LEGACY_GO_BUILD))
+            Engine.RUST -> hasRust && archiveId == engine.id
+        }
     }
 
     fun compare(left: String, right: String): Int {

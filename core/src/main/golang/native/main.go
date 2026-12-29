@@ -12,14 +12,28 @@ import "C"
 import (
 	"runtime/debug"
 
+	"cfa/native/app"
 	"cfa/native/config"
 	"cfa/native/delegate"
 	"cfa/native/optimize"
 	"cfa/native/tunnel"
+	"github.com/metacubex/mihomo/constant"
 )
 
 func main() {
 	panic("Stub!")
+}
+
+//export coreInitImportOnly
+func coreInitImportOnly(home, versionName C.c_string) {
+	constant.SetHomeDir(C.GoString(home))
+	app.ApplyVersionName(C.GoString(versionName))
+	config.EnableRustImportOnly()
+}
+
+//export rustProfileCheck
+func rustProfileCheck(path C.c_string) *C.char {
+	return C.CString(config.RustProfileCheck(C.GoString(path)))
 }
 
 //export coreInit

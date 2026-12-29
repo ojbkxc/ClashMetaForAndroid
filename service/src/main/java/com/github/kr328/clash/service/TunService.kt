@@ -20,6 +20,7 @@ import com.github.kr328.clash.common.constants.Components
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.constants.Permissions
 import com.github.kr328.clash.common.log.Log
+import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.service.clash.clashRuntime
 import com.github.kr328.clash.service.clash.module.*
 import com.github.kr328.clash.service.model.AccessControlMode
@@ -49,6 +50,11 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     private val runtime = clashRuntime(onFinished = ::onRuntimeFinished) {
         TS.RUNTIME_ENTERED.record()
         val store = ServiceStore(self)
+        if (Clash.isRust) {
+            check(store.dnsHijacking) { "Rust 版目前需要启用 DNS 接管，请使用原内核或调整网络设置" }
+            check(!store.systemProxy) { "Rust 版暂不支持系统 HTTP 代理，请关闭该选项或使用原内核" }
+            check(store.tunStackMode == "system") { "Rust 版暂不支持自定义 TUN 栈，原设置未修改" }
+        }
 
         // Native resources belong to this parent even if an asynchronous child
         // never reaches its first instruction before cancellation.
@@ -66,15 +72,19 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
             else
                 install(StaticNotificationModule(self))
 
-            install(AppListCacheModule(self))
-            install(TimeZoneModule(self))
-            install(SuspendModule(self))
+            if (!Clash.isRust) {
+                // Meow resolves app owners on demand through the VpnService callback;
+                // do not build a Go UID cache or claim the Go screen-suspend behavior.
+                install(AppListCacheModule(self))
+                install(TimeZoneModule(self))
+                install(SuspendModule(self))
+            }
 
             currentCoroutineContext().ensureActive()
-            tun.open()
+            if (!Clash.isRust) tun.open()
             currentCoroutineContext().ensureActive()
             // Native TUN must have accepted the socket before a profile can signal ready.
-            val config = install(ConfigurationModule(self))
+            val config = install(ConfigurationModule(self, attachRust = { tun.open() }))
 
             while (isActive) {
                 val quit = select<Boolean> {
@@ -244,7 +254,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
             setBlocking(false)
 
             // Mtu
-            setMtu(TUN_MTU)
+            setMtu(if (Clash.isRust) 1500 else TUN_MTU)
 
             // Session Name
             setSession("Clash")

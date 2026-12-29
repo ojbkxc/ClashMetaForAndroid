@@ -118,7 +118,9 @@ class ClashManager(private val context: Context) : IClashManager,
     override fun patchOverride(slot: Clash.OverrideSlot, configuration: ConfigurationOverride) {
         Clash.patchOverride(slot, configuration)
 
-        context.sendOverrideChanged()
+        if (!Clash.isRust || slot != Clash.OverrideSlot.Session || configuration.mode == null) {
+            context.sendOverrideChanged()
+        }
     }
 
     override fun clearOverride(slot: Clash.OverrideSlot) {
@@ -126,6 +128,9 @@ class ClashManager(private val context: Context) : IClashManager,
     }
 
     override suspend fun healthCheck(group: String) {
+        if (Clash.isRust) {
+            return runInterruptible(Dispatchers.IO) { com.github.kr328.clash.core.rust.RustControl.healthCheck(group) }
+        }
         return Clash.healthCheck(group).await()
     }
 

@@ -90,6 +90,11 @@ jobs:
       - name: Build and test the unsigned arm64 package
         run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest common:testAlphaDebugUnitTest service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest app:assembleAlphaRelease
 
+      - name: Verify default engine (without a Rust toolchain)
+        run: |
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          python3 .github/scripts/verify-engine-apk.py --engine go --aapt "$bt/aapt" app/build/outputs/apk/alpha/release/*.apk
+
       - name: Verify minified route serializer
         run: python3 .github/scripts/verify-purpose-serializer.py app/build/outputs/apk/alpha/release/*.apk
 

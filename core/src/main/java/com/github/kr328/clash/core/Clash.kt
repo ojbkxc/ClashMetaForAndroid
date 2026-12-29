@@ -2,6 +2,9 @@ package com.github.kr328.clash.core
 
 import com.github.kr328.clash.core.bridge.*
 import com.github.kr328.clash.core.model.*
+import com.github.kr328.clash.common.Global
+import com.github.kr328.clash.core.rust.RustControl
+import com.github.kr328.clash.core.rust.RustEngineRuntime
 import android.net.InetAddresses
 import android.os.Build
 import com.github.kr328.clash.core.util.parseNumericSocketAddress
@@ -16,6 +19,24 @@ import java.io.File
 import java.net.InetSocketAddress
 
 object Clash {
+    val isRust: Boolean get() = BuildConfig.CORE_ENGINE == "rust"
+    private fun unsupported(feature: String): Nothing =
+        throw ClashException("Rust 版暂不支持：$feature")
+    private inline fun result(block: () -> Unit) = CompletableDeferred<Unit>().apply {
+        try { block(); complete(Unit) } catch (e: Exception) { completeExceptionally(e) }
+    }
+
+    /** Validating a staging folder does not expose its prepared credentials to callers. */
+    fun validateRustProfile(path: File) {
+        RustProfile.read(path)
+    }
+    fun startRustProfile(path: File, ipv6: Boolean) {
+        val yaml = RustProfile.read(path)
+        val mode = RustProfile.mode()
+        val home = Global.application.noBackupFilesDir.resolve("rust-runtime").resolve(path.name).resolve("meow")
+        RustEngineRuntime.start(home, yaml, mode, ipv6)
+    }
+
     enum class OverrideSlot {
         Persist, Session
     }
@@ -26,34 +47,44 @@ object Clash {
     }
 
     fun reset() {
+        if (isRust) {
+            RustTraffic.reset()
+            return RustEngineRuntime.stop()
+        }
         Bridge.nativeReset()
     }
 
     fun forceGc() {
+        if (isRust) return
         Bridge.nativeForceGc()
     }
 
     fun suspendCore(suspended: Boolean) {
+        if (isRust) return
         Bridge.nativeSuspend(suspended)
     }
 
     fun queryTunnelState(): TunnelState {
+        if (isRust) return RustControl.queryTunnelState()
         val json = Bridge.nativeQueryTunnelState()
 
         return Json.decodeFromString(TunnelState.serializer(), json)
     }
 
     fun queryTrafficNow(): Traffic {
+        if (isRust) return RustTraffic.now()
         return Bridge.nativeQueryTrafficNow()
     }
 
     fun queryTrafficTotal(): Traffic {
+        if (isRust) return RustTraffic.total()
         return Bridge.nativeQueryTrafficTotal()
     }
 
     // A DNS change accompanying a physical handoff must update the
     // resolver and reset the old path in one synchronous native call.
     fun notifyDnsChanged(dns: List<String>, resetConnections: Boolean = false) {
+        if (isRust) { RustEngineRuntime.setSystemDns(dns); if (resetConnections) rustNetworkChanged(); return }
         Bridge.nativeNotifyDnsChanged(dns.toSet().joinToString(separator = ","), resetConnections)
     }
 
@@ -62,6 +93,7 @@ object Clash {
 
     @Synchronized
     fun claimNodeProbeNetwork(owner: Any) {
+        if (isRust) return
         nodeProbeOwner = owner
         Bridge.nativeClearNodeProbeNetwork()
     }
@@ -80,15 +112,20 @@ object Clash {
         Bridge.nativeClearNodeProbeNetwork()
     }
 
+    private val networkSerial = java.util.concurrent.atomic.AtomicLong()
+    private fun rustNetworkChanged() = RustEngineRuntime.networkChanged("network-" + networkSerial.incrementAndGet())
     fun notifyNetworkChanged() {
+        if (isRust) return rustNetworkChanged()
         Bridge.nativeNotifyNetworkChanged()
     }
 
     fun notifyTimeZoneChanged(name: String, offset: Int) {
+        if (isRust) return
         Bridge.nativeNotifyTimeZoneChanged(name, offset)
     }
 
     fun notifyInstalledAppsChanged(uids: List<Pair<Int, String>>) {
+        if (isRust) return
         val uidList = uids.joinToString(separator = ",") { "${it.first}:${it.second}" }
 
         Bridge.nativeNotifyInstalledAppChanged(uidList)
@@ -104,6 +141,7 @@ object Clash {
         markSocket: (Int) -> Boolean,
         querySocketUid: (protocol: Int, source: InetSocketAddress, target: InetSocketAddress) -> Int
     ) {
+        if (isRust) unsupported("Go TUN")
         val protect = markSocket
         val status = Bridge.nativeStartTun(fd, stack, gateway, portal, dns, object : TunInterface {
             override fun markSocket(fd: Int): Boolean = protect(fd)
@@ -121,18 +159,22 @@ object Clash {
     }
 
     fun stopTun() {
+        if (isRust) return RustEngineRuntime.stop()
         Bridge.nativeStopTun()
     }
 
     fun startHttp(listenAt: String): String? {
+        if (isRust) unsupported("系统 HTTP 代理，请在网络设置中关闭后重试")
         return Bridge.nativeStartHttp(listenAt)
     }
 
     fun stopHttp() {
+        if (isRust) return
         Bridge.nativeStopHttp()
     }
 
     fun queryGroupNames(excludeNotSelectable: Boolean): List<String> {
+        if (isRust) return RustControl.queryGroupNames(excludeNotSelectable)
         val names = Json.Default.decodeFromString(
             JsonArray.serializer(),
             Bridge.nativeQueryGroupNames(excludeNotSelectable)
@@ -146,12 +188,14 @@ object Clash {
     }
 
     fun queryGroup(name: String, sort: ProxySort): ProxyGroup {
+        if (isRust) return RustControl.queryGroup(name, sort)
         return Bridge.nativeQueryGroup(name, sort.name)
             ?.let { Json.Default.decodeFromString(ProxyGroup.serializer(), it) }
             ?: ProxyGroup("Unknown", emptyList(), "")
     }
 
     fun queryProxyGroupSelections(parent: String, names: List<String>): List<String> {
+        if (isRust) return RustControl.queryProxyGroupSelections(parent, names)
         if (names.isEmpty()) return emptyList()
         val response = Json.Default.decodeFromString(
             JsonArray.serializer(),
@@ -165,23 +209,26 @@ object Clash {
     }
 
     fun querySelectedHomeProxy(group: String): Proxy? =
-        Bridge.nativeQuerySelectedHomeProxy(group)
+        if (isRust) RustControl.querySelectedHomeProxy(group) else Bridge.nativeQuerySelectedHomeProxy(group)
             ?.let { Json.Default.decodeFromString(Proxy.serializer(), it) }
 
     fun healthCheck(name: String): CompletableDeferred<Unit> {
+        if (isRust) return result { RustControl.healthCheck(name) }
         return CompletableDeferred<Unit>().apply {
             Bridge.nativeHealthCheck(this, name)
         }
     }
 
     fun retestNode(name: String, id: String, combined: Boolean = false): CompletableDeferred<Unit> =
-        CompletableDeferred<Unit>().apply { Bridge.nativeRetestNode(this, name, id, combined) }
+        if (isRust) result { unsupported("节点入口测速") } else CompletableDeferred<Unit>().apply { Bridge.nativeRetestNode(this, name, id, combined) }
 
     fun healthCheckAll() {
+        if (isRust) return RustControl.healthCheckAll()
         Bridge.nativeHealthCheckAll()
     }
 
     fun patchSelector(selector: String, name: String): Boolean {
+        if (isRust) return RustControl.patchSelector(selector, name)
         return Bridge.nativePatchSelector(selector, name)
     }
 
@@ -218,23 +265,25 @@ object Clash {
     }
 
     fun load(path: File): CompletableDeferred<Unit> {
+        if (isRust) return result { unsupported("直接载入 Go 配置") }
         return CompletableDeferred<Unit>().apply {
             Bridge.nativeLoad(this, path.absolutePath)
         }
     }
 
     fun loadWithPurposeRoutes(path: File, policyJSON: String): CompletableDeferred<Unit> =
-        CompletableDeferred<Unit>().apply {
+        if (isRust) result { unsupported("本地补充分流") } else CompletableDeferred<Unit>().apply {
             Bridge.nativeLoadPurposeRoutes(this, path.absolutePath, policyJSON)
         }
 
-    fun queryPurposeRoutes(): String = Bridge.nativeQueryPurposeRoutes()
+    fun queryPurposeRoutes(): String = if (isRust) unsupported("本地补充分流") else Bridge.nativeQueryPurposeRoutes()
     fun queryNodeShare(path: File, group: String, id: String): String =
-        Bridge.nativeQueryNodeShare(path.absolutePath, group, id)
+        if (isRust) unsupported("节点分享") else Bridge.nativeQueryNodeShare(path.absolutePath, group, id)
     fun exportNodeShare(path: File, group: String, id: String, ticket: String): String =
-        Bridge.nativeExportNodeShare(path.absolutePath, group, id, ticket)
+        if (isRust) unsupported("节点分享") else Bridge.nativeExportNodeShare(path.absolutePath, group, id, ticket)
 
     fun queryProviders(): List<Provider> {
+        if (isRust) return RustControl.queryProviders()
         val providers =
             Json.Default.decodeFromString(JsonArray.serializer(), Bridge.nativeQueryProviders())
 
@@ -244,6 +293,7 @@ object Clash {
     }
 
     fun updateProvider(type: Provider.Type, name: String): CompletableDeferred<Unit> {
+        if (isRust) return result { RustControl.updateProvider(type, name) }
         return CompletableDeferred<Unit>().apply {
             Bridge.nativeUpdateProvider(this, type.toString(), name)
         }
@@ -261,6 +311,15 @@ object Clash {
     }
 
     fun patchOverride(slot: OverrideSlot, configuration: ConfigurationOverride) {
+        if (isRust) {
+            val encoded = ConfigurationOverrideJson.encodeToString(ConfigurationOverride.serializer(), configuration)
+            RustProfile.mode() // Do not overwrite existing Go-only fields with a reduced copy.
+            RustProfile.checkedMode(encoded)
+            if (slot == OverrideSlot.Session && configuration.mode != null && RustEngineRuntime.isRunning()) {
+                RustControl.setMode(configuration.mode!!)
+            }
+            // This is the preferences store, not Go runtime state.
+        }
         Bridge.nativeWriteOverride(
             slot.ordinal,
             ConfigurationOverrideJson.encodeToString(
@@ -271,19 +330,25 @@ object Clash {
     }
 
     fun clearOverride(slot: OverrideSlot) {
+        if (isRust && slot == OverrideSlot.Persist) RustProfile.mode()
         Bridge.nativeClearOverride(slot.ordinal)
     }
 
     fun queryConfiguration(): UiConfiguration {
+        if (isRust) unsupported("Go 界面配置快照")
         return Json.Default.decodeFromString(
             UiConfiguration.serializer(),
             Bridge.nativeQueryConfiguration()
         )
     }
 
-    fun clearNetworkDiagnostics() = Bridge.nativeClearNetworkDiagnostics()
+    fun clearNetworkDiagnostics() {
+        if (isRust) unsupported("Rust 内核诊断缓存清理")
+        Bridge.nativeClearNetworkDiagnostics()
+    }
 
     fun subscribeLogcat(): ReceiveChannel<LogMessage> {
+        if (isRust) unsupported("内核日志捕获")
         return Channel<LogMessage>(32).apply {
             Bridge.nativeSubscribeLogcat(object : LogcatInterface {
                 override fun received(jsonPayload: String): Int {

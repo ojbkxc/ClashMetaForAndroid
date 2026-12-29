@@ -20,7 +20,16 @@ buildscript {
     }
 }
 
+// Compile exactly one data plane into the runtime dispatch. Keeping the Go
+// default also keeps existing callers and the stable-release job unchanged.
+val cmfaEngine = providers.gradleProperty("cmfaEngine").orElse("go").get()
+require(cmfaEngine in setOf("go", "rust")) { "cmfaEngine must be go or rust" }
+if (cmfaEngine == "rust") layout.buildDirectory.set(layout.projectDirectory.dir("build-rust"))
+
 subprojects {
+    if (cmfaEngine == "rust") {
+        layout.buildDirectory.set(rootProject.layout.projectDirectory.dir("build-rust/" + path.removePrefix(":").replace(':', '/')))
+    }
     repositories {
         mavenCentral()
         google()
@@ -37,12 +46,15 @@ subprojects {
         defaultConfig {
             if (isApp) {
                 applicationId = "com.lxseek.alpha"
+                manifestPlaceholders["cmfaCoreEngine"] = cmfaEngine
             }
 
             project.name.let { name ->
                 namespace = if (name == "app") "com.github.kr328.clash"
                 else "com.github.kr328.clash.$name"
             }
+
+            buildConfigField("String", "CORE_ENGINE", "\"$cmfaEngine\"")
 
             minSdk = 21
             targetSdk = 35
@@ -66,7 +78,7 @@ subprojects {
             if (!isApp) {
                 consumerProguardFiles("consumer-rules.pro")
             } else {
-                setProperty("archivesBaseName", "cmfa-$versionName")
+                setProperty("archivesBaseName", if (cmfaEngine == "rust") "cmfa-$versionName-rust" else "cmfa-$versionName")
             }
 
             // V2Board configuration (from v2board.properties)

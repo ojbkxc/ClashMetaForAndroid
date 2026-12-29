@@ -35,6 +35,9 @@
         tools:ignore="GoogleAppIndexingWarning"
         tools:targetApi="N">
         <meta-data
+            android:name="com.lxseek.alpha.CORE_ENGINE"
+            android:value="${cmfaCoreEngine}" />
+        <meta-data
             android:name="releaseName"
             android:value="@string/release_name" />
         <meta-data

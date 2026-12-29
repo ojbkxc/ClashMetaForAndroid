@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Build only the pinned Rust/Meow Android arm64 shared library."""
+import argparse
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+
+from prepare_meow_ffi import PINS, ROOT, TOOLCHAIN, prepare, repository
+
+TRIPLE = "aarch64-linux-android"
+API = 21
+NDK = "29.0.14206865"
+SO = "libmeow_android_ffi.so"
+
+def check_elf(so, readelf):
+    # Require a real little-endian AArch64 ELF64 shared library, and 16 KiB LOAD alignment.
+    with so.open("rb") as f:
+        header = f.read(64)
+        if (len(header) != 64 or header[:7] != b'\x7fELF\x02\x01\x01'
+                or struct.unpack_from("<HH", header, 16) != (3, 183)):
+            raise ValueError("not an Android arm64 ELF64 shared library")
+        offset = struct.unpack_from("<Q", header, 32)[0]
+        size, count = struct.unpack_from("<HH", header, 54)
+        if size != 56 or not (1 <= count <= 1024):
+            raise ValueError("invalid ELF program headers")
+        f.seek(offset)
+        load = 0
+        for _ in range(count):
+            ph = f.read(size)
+            if len(ph) != size:
+                raise ValueError("truncated program headers")
+            typ, _, off, virt, _, _, _, align = struct.unpack("<IIQQQQQQ", ph)
+            if typ == 1:
+                load += 1
+                if align < 16384 or align & (align - 1) or (virt - off) % 16384:
+                    raise ValueError("ELF PT_LOAD incompatible with Android 16 KiB pages")
+        if not load:
+            raise ValueError("shared library has no PT_LOAD segments")
+    syms = subprocess.check_output([readelf, "--wide", "--dyn-syms", so], text=True)
+    exports = {c[7] for line in syms.splitlines() if len(c := line.split()) >= 8
+               and c[3:6] == ["FUNC", "GLOBAL", "DEFAULT"] and c[6] != "UND"}
+    missing = set((PINS / "jni.exports").read_text().splitlines()) - exports
+    if missing:
+        raise ValueError(f"missing JNI exports ({len(missing)}), first: {min(missing)}")
+    dyn = subprocess.check_output([readelf, "--wide", "--dynamic", so], text=True)
+    needed = set(re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", dyn))
+    allowed = {"libc.so", "libdl.so", "libm.so", "liblog.so", "libandroid.so", "libz.so"}
+    if "libc.so" not in needed or not needed <= allowed or "(TEXTREL)" in dyn:
+        raise ValueError(f"unexpected Android ELF dynamic dependencies: {sorted(needed)}")
+
+def build(args):
+    output = args.output.resolve()
+    if output.name != SO:
+        raise ValueError(f"expected output file named {SO}")
+    if not args.ndk:
+        raise ValueError(f"pass --ndk <Android NDK {NDK} root> or set ANDROID_NDK_HOME")
+    ndk = Path(args.ndk).resolve()
+    if not re.search(r"^Pkg\.Revision\s*=\s*" + re.escape(NDK) + r"\s*$",
+                     (ndk / "source.properties").read_text(), re.M):
+        raise ValueError(f"requires Android NDK {NDK} (the application's pinned NDK)")
+    host = {"Linux": "linux-x86_64", "Darwin": "darwin-x86_64"}.get(platform.system())
+    if not host:
+        raise ValueError("use a Linux or macOS Android NDK build host")
+    tools = ndk / "toolchains/llvm/prebuilt" / host
+    cc = tools / "bin" / f"{TRIPLE}{API}-clang"
+    cxx = tools / "bin" / f"{TRIPLE}{API}-clang++"
+    ar = tools / "bin/llvm-ar"
+    readelf = tools / "bin/llvm-readelf"
+    cmake_toolchain = ndk / "build/cmake/android.toolchain.cmake"
+    for dep in [cc, cxx, ar, readelf, cmake_toolchain]:
+        if not dep.is_file():
+            raise ValueError(f"NDK component missing: {dep.name}")
+    cmake = os.environ.get("CMAKE") or shutil.which("cmake")
+    if not cmake or not re.search(r"cmake version 3\.", subprocess.check_output(
+            [cmake, "--version"], text=True)):
+        raise ValueError("CMake 3.x required: set CMAKE to the SDK CMake executable")
+    rustup = shutil.which("rustup")
+    if not rustup:
+        raise ValueError(f"rustup and Rust {TOOLCHAIN} + {TRIPLE} required")
+    cache = args.cache.resolve()
+    cache.mkdir(parents=True, exist_ok=True)
+    repo = repository(args.source, cache, args.offline)
+    target = cache / f"target-{TOOLCHAIN}-{NDK}-api{API}"
+    with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as tmp:
+        tmp = Path(tmp)
+        crate = tmp / "crate"
+        prepare(repo, crate)
+        wrapper = tmp / "arm64.cmake"
+        wrapper.write_text(f'set(ANDROID_ABI arm64-v8a)\nset(ANDROID_PLATFORM android-{API})\n'
+                           f'include([[{cmake_toolchain.as_posix()}]])\n')
+        flag = TRIPLE.replace("-", "_")
+        # Match upstream's BoringSSL, bindgen and lwIP NDK configuration.
+        # Invoke the Android linker driver directly instead of the upstream Gradle Rust plugin.
+        env = dict(os.environ, ANDROID_NDK_HOME=str(ndk), CARGO_TARGET_DIR=str(target),
+                   CMAKE=str(cmake), BORING_BSSL_RUST_CPPLIB="c++_static")
+        env.update({
+            "CC_" + flag: str(cc), "CXX_" + flag: str(cxx), "AR_" + flag: str(ar),
+            "CFLAGS_" + flag: "-DLWIP_ERRNO_STDINCLUDE=1",
+            "CMAKE_TOOLCHAIN_FILE_" + TRIPLE: str(wrapper),
+            "BINDGEN_EXTRA_CLANG_ARGS_" + flag:
+                f'--target={TRIPLE}{API} --sysroot="{tools / "sysroot"}" -DLWIP_ERRNO_STDINCLUDE=1',
+            "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER": str(cc),
+            "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS": "-C link-arg=-Wl,-z,max-page-size=16384",
+        })
+        args_build = [rustup, "run", TOOLCHAIN, "cargo", "build", "--lib", "--locked",
+                      "--release", "--target", TRIPLE]
+        if args.offline:
+            args_build.append("--offline")
+        subprocess.run(args_build, cwd=crate, env=env, check=True)
+        built = target / TRIPLE / "release" / SO
+        check_elf(built, readelf)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".meow-", delete=False) as staging:
+            path = Path(staging.name)
+        try:
+            shutil.copyfile(built, path)
+            path.chmod(0o644)
+            os.replace(path, output)
+        finally:
+            path.unlink(missing_ok=True)
+    print(f"Verified Rust JNI library: {output}")
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", required=True, type=Path)
+    p.add_argument("--ndk", default=os.environ.get("ANDROID_NDK_HOME"))
+    p.add_argument("--source", type=Path, help="existing meow-android Git repository (read only)")
+    p.add_argument("--offline", action="store_true", help="disallow upstream and Cargo downloads")
+    p.add_argument("--cache", type=Path, default=ROOT / "build/meow-native")
+    build(p.parse_args())
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        raise SystemExit(str(e))

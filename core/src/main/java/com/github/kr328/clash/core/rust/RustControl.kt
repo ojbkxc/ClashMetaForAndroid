@@ -1,0 +1,320 @@
+package com.github.kr328.clash.core.rust
+
+import com.github.kr328.clash.core.model.*
+import kotlinx.serialization.json.*
+import java.net.URI
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+
+interface RustControlApi {
+    fun invalidate()
+    fun queryTunnelState(): TunnelState
+    fun setMode(mode: TunnelState.Mode)
+    fun queryGroupNames(excludeNotSelectable: Boolean): List<String>
+    fun queryGroup(name: String, sort: ProxySort): ProxyGroup
+    fun queryProxyGroupSelections(parent: String, names: List<String>): List<String>
+    fun querySelectedHomeProxy(group: String): Proxy?
+    fun patchSelector(selector: String, name: String): Boolean
+    fun queryProviders(): List<Provider>
+    fun updateProvider(type: Provider.Type, name: String)
+    fun healthCheck(name: String)
+    fun healthCheckAll()
+}
+
+object RustControl : RustControlApi by RustControlClient(RustEngineRuntime::controller)
+
+private fun JsonObject.str(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+private fun JsonObject.obj(key: String): JsonObject = this[key] as? JsonObject ?: controlError("invalid_snapshot")
+private fun JsonElement.obj(): JsonObject = this as? JsonObject ?: controlError("invalid_snapshot")
+private fun JsonObject.members(): List<String>? = when (val list = get("all")) {
+    null -> null
+    is JsonArray -> {
+        if (list.size > 16384) controlError("group_too_large")
+        list.map { (it as? JsonPrimitive)?.takeIf { v -> v.isString }?.content ?: controlError("invalid_member") }
+    }
+    else -> controlError("invalid_group")
+}
+private fun JsonObject.choice(members: List<String>): String? = str("now")?.takeIf { n ->
+    str("type") in setOf("Selector", "URLTest", "Fallback") && n.isNotEmpty() && members.count { it == n } == 1
+}
+private fun JsonObject.testUrl(): String? = str("testUrl")?.takeIf {
+    if (it.length > 2048) return@takeIf false
+    try {
+        val uri = URI(it)
+        uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.fragment == null
+    } catch (_: java.net.URISyntaxException) { false }
+}
+private fun Provider.Type.path() = if (this == Provider.Type.Proxy) "proxies" else "rules"
+private fun modeOf(value: String?): TunnelState.Mode = when (value?.lowercase(Locale.ROOT)) {
+    "rule" -> TunnelState.Mode.Rule
+    "global" -> TunnelState.Mode.Global
+    "direct" -> TunnelState.Mode.Direct
+    else -> controlError("unsupported_mode")
+}
+
+/** Blocking methods; invoke from service I/O workers, not Android's main looper. */
+internal class RustControlClient(private val active: () -> RustControllerEndpoint?) : RustControlApi {
+    private val http = RustControlHttp(active)
+    private fun endpoint() = active() ?: controlError("offline")
+    private fun mode(ep: RustControllerEndpoint) = modeOf(http.request(ep, "GET", "/configs").str("mode"))
+    override fun queryTunnelState() = TunnelState(mode(endpoint()))
+    override fun setMode(mode: TunnelState.Mode) {
+        if (mode == TunnelState.Mode.Script) controlError("unsupported_mode")
+        val ep = endpoint()
+        http.request(ep, "PATCH", "/configs", buildJsonObject { put("mode", mode.name.lowercase(Locale.ROOT)) })
+        if (mode(ep) != mode) controlError("mode_not_applied")
+    }
+    private fun routes(ep: RustControllerEndpoint) = http.request(ep, "GET", "/proxies").obj("proxies")
+    override fun queryGroupNames(excludeNotSelectable: Boolean): List<String> {
+        val ep = endpoint()
+        val m = mode(ep)
+        if (m == TunnelState.Mode.Direct) return emptyList()
+        val index = routes(ep)
+        val global = index["GLOBAL"]?.obj()
+        val order = LinkedHashSet<String>()
+        if (m == TunnelState.Mode.Global && global?.members() != null) order.add("GLOBAL")
+        // GET /proxies is a Rust HashMap: use actual GLOBAL membership then a stable fallback.
+        global?.members()?.let { order.addAll(it) }
+        order.addAll(index.keys.sorted())
+        return order.filter { n ->
+            val p = index[n] as? JsonObject
+            p != null && p["all"] is JsonArray &&
+                p["hidden"] != JsonPrimitive(true) && (n != "GLOBAL" || m == TunnelState.Mode.Global) &&
+                (!excludeNotSelectable || p.str("type") == "Selector")
+        }
+    }
+
+    // One provider catalogue per read, never one request per member. A group lists names, not
+    // identity handles. Refuse ambiguous matches instead of controlling the wrong provider.
+    private fun memberIndex(ep: RustControllerEndpoint, inline: JsonObject, wanted: Set<String>): Map<String, JsonObject> {
+        if (wanted.isEmpty()) return emptyMap()
+        val found = HashMap<String, JsonObject>()
+        for (name in wanted) inline[name]?.obj()?.let { found[name] = it }
+        val providers = http.request(ep, "GET", "/providers/proxies").obj("providers")
+        for ((_, item) in providers) for (p in item.obj()["proxies"] as? JsonArray ?: controlError("invalid_provider")) {
+            val row = p.obj()
+            val n = row.str("name") ?: controlError("invalid_member")
+            if (n in wanted && found.put(n, row) != null) controlError("ambiguous_member")
+        }
+        if (found.size != wanted.size) controlError("membership_changed")
+        return found
+    }
+    private data class Target(val group: String, val url: String, val expected: String)
+    private data class Reading(val delay: Int?, val nanos: Long)
+    private class Batch(val ep: RustControllerEndpoint, val target: Target) {
+        val values = ConcurrentHashMap<String, Reading>()
+        val canceled = AtomicBoolean(false)
+    }
+    private val batches = LinkedHashMap<String, Batch>()
+    @Volatile private var generation = 0L
+    private val checkLock = ReentrantLock()
+    private val probeSlots = Semaphore(6, true)
+    private fun target(name: String, group: JsonObject): Target? =
+        group.testUrl()?.let { Target(name, it, group.str("expectedStatus").orEmpty()) }
+
+    private fun currentBatch(ep: RustControllerEndpoint, name: String, target: Target?) = synchronized(batches) {
+        batches[name]?.takeIf { !it.canceled.get() && it.ep === ep && it.target == target }
+    }
+    private fun row(p: JsonObject, batch: Batch? = null): Proxy {
+        val name = p.str("name") ?: controlError("invalid_member")
+        val reading = batch?.values?.get(name)
+        val remaining = reading?.let { (60_000 - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it.nanos)).coerceIn(0, 60_000) } ?: 0L
+        // Generic Meow history doesn't identify the tested URL; only exact-target receipts qualify.
+        return Proxy(name, name, "", p.str("type") ?: controlError("invalid_member"),
+            reading?.delay?.takeIf { remaining > 0 } ?: 0xffff, p["all"] is JsonArray,
+            routeFreshForMs = remaining, routeTestFailed = reading != null && remaining > 0 && reading.delay == null)
+    }
+    override fun queryGroup(name: String, sort: ProxySort): ProxyGroup {
+        val ep = endpoint()
+        val routes = routes(ep)
+        val group = routes[name]?.obj() ?: controlError("group_missing")
+        val members = group.members() ?: controlError("not_group")
+        val unique = members.toSet()
+        if (unique.size != members.size) controlError("ambiguous_member")
+        val items = memberIndex(ep, routes, unique)
+        val test = target(name, group)
+        val batch = currentBatch(ep, name, test)
+        val data = members.map { row(items.getValue(it), batch) }
+        return ProxyGroup(group.str("type") ?: controlError("invalid_group"), when (sort) {
+            ProxySort.Default -> data
+            ProxySort.Title -> data.sortedBy { it.title }
+            ProxySort.Delay -> data.sortedBy { it.delay }
+        }, group.choice(members).orEmpty(), test != null && data.isNotEmpty())
+    }
+    override fun queryProxyGroupSelections(parent: String, names: List<String>): List<String> {
+        if (names.isEmpty()) return emptyList()
+        val index = routes(endpoint())
+        val members = index[parent]?.obj()?.members().orEmpty().groupingBy { it }.eachCount()
+        return names.map { n ->
+            val child = index[n] as? JsonObject
+            if (members[n] == 1 && child != null) child.members()?.let(child::choice).orEmpty() else ""
+        }
+    }
+    override fun querySelectedHomeProxy(group: String): Proxy? {
+        val ep = endpoint()
+        val mode = mode(ep)
+        if (mode == TunnelState.Mode.Direct || (mode == TunnelState.Mode.Global) != (group == "GLOBAL")) return null
+        val index = routes(ep)
+        var current = index[group]?.obj() ?: return null
+        val visited = HashSet<String>()
+        var lastBatch: Batch? = null
+        repeat(32) {
+            val name = current.str("name") ?: return null
+            if (!visited.add(name)) return null
+            val m = current.members() ?: return if (visited.size > 1 && active() === ep) row(current, lastBatch) else null
+            val next = current.choice(m) ?: return null
+            lastBatch = currentBatch(ep, name, target(name, current))
+            val inline = index[next] as? JsonObject
+            // Groups are identified in the route snapshot, but leaves may live in a provider.
+            current = if (inline != null && inline["all"] is JsonArray) inline
+                else memberIndex(ep, index, setOf(next)).getValue(next)
+        }
+        return null
+    }
+    override fun patchSelector(selector: String, name: String): Boolean {
+        val ep = endpoint()
+        val path = "/proxies/" + controlSegment(selector)
+        val group = http.request(ep, "GET", path)
+        val members = group.members() ?: return false
+        if (group.str("type") != "Selector" || members.count { it == name } != 1) return false
+        http.request(ep, "PUT", path, buildJsonObject { put("name", name) })
+        val result = http.request(ep, "GET", path)
+        return result.str("type") == "Selector" && result.members()?.let(result::choice) == name
+    }
+    override fun queryProviders(): List<Provider> {
+        val ep = endpoint()
+        return Provider.Type.values().flatMap { type ->
+            http.request(ep, "GET", "/providers/" + type.path()).obj("providers").map { (name, v) ->
+                val p = v.obj()
+                if (p.str("name") != name || p.str("type") != type.name) controlError("invalid_provider")
+                val vehicle = Provider.VehicleType.values().firstOrNull { it.name.equals(p.str("vehicleType"), true) }
+                    ?: controlError("unsupported_provider")
+                Provider(name, type, vehicle, isoMillis(p.str("updatedAt")))
+            }
+        }.sorted()
+    }
+    override fun invalidate() {
+        synchronized(batches) { generation++; batches.values.forEach { it.canceled.set(true) }; batches.clear() }
+    }
+    override fun updateProvider(type: Provider.Type, name: String) {
+        http.request(endpoint(), "PUT", "/providers/" + type.path() + "/" + controlSegment(name))
+        invalidate()
+    }
+
+    override fun healthCheck(name: String) {
+        if (!checkLock.tryLock()) controlError("probe_busy")
+        try { checkGroup(endpoint(), name, deadline()) } finally { checkLock.unlock() }
+    }
+    override fun healthCheckAll() {
+        if (!checkLock.tryLock()) controlError("probe_busy")
+        try {
+            val ep = endpoint()
+            val eligible = routes(ep).filterValues { it.obj().testUrl() != null && it.obj()["all"] is JsonArray }
+            if (eligible.isEmpty()) controlError("no_probe_target")
+            if (eligible.size > 128) controlError("too_many_groups")
+            val deadline = deadline()
+            var firstError: RustControlException? = null
+            for (name in eligible.keys.sorted()) {
+                try { checkGroup(ep, name, deadline) } catch (e: RustControlException) {
+                    if (e.code != "no_successful_probe") throw e
+                    firstError = e
+                }
+            }
+            firstError?.let { throw it }
+        } finally { checkLock.unlock() }
+    }
+    private fun deadline() = System.nanoTime() + TimeUnit.MINUTES.toNanos(3)
+    private fun checkGroup(ep: RustControllerEndpoint, name: String, deadline: Long) {
+        val expectedGeneration = generation
+        if (System.nanoTime() >= deadline) controlError("batch_timeout")
+        val index = routes(ep)
+        val group = index[name]?.obj() ?: controlError("group_missing")
+        val target = target(name, group) ?: controlError("no_probe_target")
+        val members = group.members() ?: controlError("not_group")
+        val unique = members.toSet()
+        if (unique.size != members.size || unique.size > 4096) controlError("invalid_group")
+        val nodes = memberIndex(ep, index, unique).values.filter {
+            it["all"] !is JsonArray && it.str("type") !in setOf("Direct", "Reject", "RejectDrop", "Compatible", "Pass", "Dns")
+        }
+        if (nodes.isEmpty()) controlError("no_probe_target")
+        val batch = Batch(ep, target)
+        synchronized(batches) {
+            if (generation != expectedGeneration || active() !== ep) controlError("engine_changed")
+            if (batches.values.firstOrNull()?.ep !== ep) batches.clear()
+            batches.remove(name)
+            if (batches.size >= 32) batches.remove(batches.keys.first())
+            batches[name] = batch
+        }
+        // The upstream group-delay endpoint clears automatic pins and runs up to 16 probes.
+        // Use individual URL tests instead; no selector mutation and at most six requests.
+        val workers = minOf(6, nodes.size)
+        val pool = Executors.newFixedThreadPool(workers)
+        val cursor = AtomicInteger()
+        val query = "?timeout=5000&url=" + controlEncode(target.url) +
+            if (target.expected.isEmpty()) "" else "&expected=" + controlEncode(target.expected)
+        var completed = false
+        try {
+            val futures = List(workers) { pool.submit {
+                while (!Thread.currentThread().isInterrupted) {
+                    val i = cursor.getAndIncrement()
+                    if (i >= nodes.size) break
+                    if (System.nanoTime() >= deadline) controlError("batch_timeout")
+                    if (batch.canceled.get() || active() !== ep) controlError("engine_changed")
+                    val item = nodes[i]
+                    val node = item.str("name") ?: controlError("invalid_member")
+                    val escaped = controlSegment(node)
+                    val provider = item.str("provider-name").orEmpty()
+                    val path = if (provider.isEmpty()) "/proxies/$escaped/delay" else
+                        "/providers/proxies/" + controlSegment(provider) + "/$escaped/healthcheck"
+                    probeSlots.acquire()
+                    val delay = try {
+                        if (batch.canceled.get()) controlError("probe_interrupted")
+                        val result = http.request(ep, "GET", path + query)
+                        (result["delay"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+                            ?.takeIf { it in 1 until 65535 } ?: controlError("invalid_delay")
+                    } catch (e: RustControlException) {
+                        if (e.status == 503 || e.status == 504) null else throw e
+                    } finally { probeSlots.release() }
+                    batch.values[node] = Reading(delay, System.nanoTime())
+                }
+            } }
+            futures.forEach { it.get() }
+            if (batch.canceled.get() || active() !== ep) controlError("engine_changed")
+            completed = true
+        } catch (e: ExecutionException) {
+            throw (e.cause as? RustControlException ?: RustControlException("probe_error"))
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            controlError("probe_interrupted")
+        } finally {
+            if (!completed) synchronized(batches) {
+                batch.canceled.set(true)
+                if (batches[name] === batch) batches.remove(name)
+            }
+            pool.shutdownNow()
+        }
+        if (batch.values.values.none { it.delay != null }) controlError("no_successful_probe")
+    }
+    // Upstream emits RFC3339 UTC and omits unknown timestamps. Support API 21 without java.time.
+    private fun isoMillis(s: String?): Long {
+        if (s.isNullOrEmpty()) return 0L
+        val match = TIMESTAMP.matchEntire(s) ?: controlError("invalid_provider_date")
+        val text = match.groupValues[1] + "." + match.groupValues[2].padEnd(3, '0').take(3) +
+            match.groupValues[3].replace("Z", "+0000").replace(":", "")
+        val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US).apply { isLenient = false }
+        return try { format.parse(text)?.time ?: controlError("invalid_provider_date") }
+        catch (_: java.text.ParseException) { controlError("invalid_provider_date") }
+    }
+    companion object {
+        private val TIMESTAMP = Regex("""(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})""")
+    }
+}

@@ -43,6 +43,7 @@ class TunModule(private val vpn: VpnService) {
     }
 
     fun attach(device: TunDevice) {
+        if (Clash.isRust) return com.github.kr328.clash.core.rust.RustEngineRuntime.attachTun(vpn, device.fd)
         Clash.startTun(
             fd = device.fd,
             stack = device.stack,

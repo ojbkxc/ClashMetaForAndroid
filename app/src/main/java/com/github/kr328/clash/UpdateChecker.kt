@@ -29,6 +29,7 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONArray
 import java.io.File
+import java.util.zip.ZipFile
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import com.github.kr328.clash.design.R as DesignR
@@ -38,6 +39,7 @@ internal object UpdateChecker {
     private const val GITHUB_API_CDN = "https://cdn.lxseek.com/https://api.github.com/repos/$GITHUB_REPO/releases"
     private const val GITHUB_API_DIRECT = "https://api.github.com/repos/$GITHUB_REPO/releases"
     private const val GITHUB_API_LATEST = "$GITHUB_API_DIRECT/latest"
+    private val engine = ReleasePolicy.Engine.fromId(BuildConfig.CORE_ENGINE)
     private val checkLock = Mutex()
     private val installLock = Mutex()
     private val startupConnectionClaim = StartupConnectionClaim()
@@ -67,7 +69,7 @@ internal object UpdateChecker {
         .build()
 
     private fun supported(context: Context): Boolean =
-        context.packageName == "com.lxseek.alpha" && "arm64-v8a" in Build.SUPPORTED_ABIS
+        engine != null && context.packageName == "com.lxseek.alpha" && "arm64-v8a" in Build.SUPPORTED_ABIS
 
     // Once per app process, only for an actual update check that needs fresh
     // metadata or a known newer build. Do not reconnect after a manual stop.
@@ -208,7 +210,7 @@ internal object UpdateChecker {
                 val urls = (0 until assets.length()).mapNotNull {
                     assets.optJSONObject(it)?.optString("browser_download_url")
                 }
-                val candidate = ReleasePolicy.parse(tag, json.optString("body"), urls) ?: continue
+                val candidate = ReleasePolicy.parse(tag, json.optString("body"), urls, engine ?: continue) ?: continue
                 if (latest == null || ReleasePolicy.compare(candidate.tag, latest.tag) > 0) latest = candidate
             }
             MetadataAttempt(latest)
@@ -399,7 +401,8 @@ internal object UpdateChecker {
                     @Suppress("DEPRECATION")
                     val installed = activity.packageManager.getPackageInfo(activity.packageName, PackageManager.GET_SIGNATURES)
                     @Suppress("DEPRECATION")
-                    val candidate = activity.packageManager.getPackageArchiveInfo(apkFile.path, PackageManager.GET_SIGNATURES)
+                    val candidate = activity.packageManager.getPackageArchiveInfo(apkFile.path,
+                        PackageManager.GET_SIGNATURES or PackageManager.GET_META_DATA)
                     @Suppress("DEPRECATION")
                     if (candidate == null || candidate.packageName != installed.packageName ||
                         !release.matchesArchive(candidate.versionName, candidate.versionCodeCompat, installed.versionCodeCompat) ||
@@ -408,6 +411,16 @@ internal object UpdateChecker {
                     ) {
                         throw SecurityException("Incompatible update")
                     }
+                    val archiveId = candidate.applicationInfo?.metaData?.get(ReleasePolicy.ENGINE_METADATA)
+                    val matches = ZipFile(apkFile).use { zip ->
+                        fun has(name: String) = zip.getEntry("lib/arm64-v8a/$name")?.let {
+                            !it.isDirectory && it.size > 0
+                        } == true
+                        ReleasePolicy.matchesEngine(engine ?: throw SecurityException("Unknown engine"),
+                            archiveId?.toString(), candidate.versionCodeCompat,
+                            has("libbridge.so") && has("libclash.so"), has("libmeow_android_ffi.so"))
+                    }
+                    if (!matches) throw SecurityException("Incompatible update engine")
                     apkFile
                 })
             } catch (cancelled: CancellationException) {

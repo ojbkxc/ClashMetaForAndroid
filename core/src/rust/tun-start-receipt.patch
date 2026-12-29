@@ -1,0 +1,154 @@
+--- a/src/tun2socks.rs
++++ b/src/tun2socks.rs
+@@ -56,6 +56,17 @@
+ // Handle of the running session's top-level task, so `stop()` can wait for
+ // it to finish touching the TUN fd before Kotlin closes it.
+ static TUN2SOCKS_TASK: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
++static TUN2SOCKS_LIFECYCLE: Mutex<()> = Mutex::new(());
++const TUN2SOCKS_START_TIMEOUT: Duration = Duration::from_secs(3);
++
++// An AsyncFd must keep the underlying descriptor alive until deregistration.
++struct SharedTunFd(Arc<OwnedFd>);
++
++impl AsRawFd for SharedTunFd {
++    fn as_raw_fd(&self) -> RawFd {
++        self.0.as_raw_fd()
++    }
++}
+ const TUN2SOCKS_STOP_TIMEOUT: Duration = Duration::from_secs(3);
+ 
+ const DNS_BURST_CAP: usize = 256;
+@@ -106,6 +117,12 @@
+ }
+ 
+ pub fn start(fd: i32, _dns_port: u16) -> Result<(), String> {
++    // Native start is called from a JVM thread. A worker must not block on
++    // initialization scheduled onto its own Tokio runtime.
++    if tokio::runtime::Handle::try_current().is_ok() {
++        return Err("TUN startup requires a non-runtime caller".into());
++    }
++    let _gate = TUN2SOCKS_LIFECYCLE.lock();
+     if TUN2SOCKS_ACTIVE
+         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+         .is_err()
+@@ -131,9 +148,12 @@
+         return Err(error.to_string());
+     }
+ 
++    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+     let rt = crate::get_runtime();
+     let handle = rt.spawn(async move {
+-        if let Err(e) = run_tun2socks(Arc::new(owned)).await {
++        if let Err(e) = run_tun2socks(Arc::new(owned), ready_tx.clone()).await {
++            // Non-blocking even if a startup receipt was already delivered.
++            let _ = ready_tx.try_send(Err(e.to_string()));
+             logging::bridge_log(&format!("tun2socks error: {}", e));
+         }
+         TUN2SOCKS_STOP_REQUESTED.store(false, Ordering::SeqCst);
+@@ -142,7 +162,19 @@
+     });
+     *TUN2SOCKS_TASK.lock() = Some(handle);
+ 
+-    Ok(())
++    match ready_rx.recv_timeout(TUN2SOCKS_START_TIMEOUT) {
++        Ok(Ok(())) => Ok(()),
++        other => {
++            // Stop any in-flight setup. Drop the receiver first: late
++            // initialization cannot proceed without an accepted receipt.
++            drop(ready_rx);
++            stop_locked();
++            match other {
++                Ok(Err(e)) => Err(e),
++                _ => Err("TUN initialization not acknowledged".into()),
++            }
++        }
++    }
+ }
+ 
+ // Establish the reader/writer precondition before publishing a session. Keep
+@@ -158,6 +190,11 @@
+ /// Request shutdown and block until the session's reader/writer tasks have
+ /// stopped using the TUN fd (bounded by `TUN2SOCKS_STOP_TIMEOUT`).
+ pub fn stop() {
++    let _gate = TUN2SOCKS_LIFECYCLE.lock();
++    stop_locked();
++}
++
++fn stop_locked() {
+     TUN2SOCKS_STOP_REQUESTED.store(true, Ordering::SeqCst);
+     TUN2SOCKS_STOP_NOTIFY.notify_waiters();
+     let Some(handle) = TUN2SOCKS_TASK.lock().take() else {
+@@ -185,7 +222,13 @@
+ // Main tun2socks loop
+ // ---------------------------------------------------------------------------
+ 
+-async fn run_tun2socks(owned: Arc<OwnedFd>) -> io::Result<()> {
++async fn run_tun2socks(
++    owned: Arc<OwnedFd>,
++    ready: std::sync::mpsc::SyncSender<Result<(), String>>,
++) -> io::Result<()> {
++    // Fail before creating background tasks if the descriptor cannot be
++    // registered (fcntl success alone does not imply epoll can poll it).
++    let tun = AsyncFd::with_interest(SharedTunFd(Arc::clone(&owned)), Interest::READABLE)?;
+     logging::bridge_log("tun2socks: building lwip netstack");
+ 
+     let (mut stack, mut tcp_listener, udp_socket) =
+@@ -216,6 +259,10 @@
+     // mutate Rust queues and wakers through raw pointers. Keep all wrapper
+     // polling and UDP writes on one task; detached tasks only own accepted
+     // streams or proxy-side work.
++    if TUN2SOCKS_STOP_REQUESTED.load(Ordering::SeqCst) || ready.send(Ok(())).is_err() {
++        return Err(io::Error::other("TUN initialization cancelled"));
++    }
++
+     let lwip_handle = tokio::spawn(async move {
+         loop {
+             tokio::select! {
+@@ -303,7 +350,7 @@
+     // epoll until the fd is readable: an idle VPN must not keep waking the
+     // CPU, as polling the fd every 200 µs did (~750 wakeups a second).
+     let tun_reader_handle = tokio::spawn(async move {
+-        let fd = owned.as_raw_fd();
++        let fd = tun.get_ref().as_raw_fd();
+         // Taken before the flag is read: notify_waiters() reaches a Notified
+         // from the moment it exists, so a stop() in between is not lost.
+         let stopped = TUN2SOCKS_STOP_NOTIFY.notified();
+@@ -311,15 +358,6 @@
+         if TUN2SOCKS_STOP_REQUESTED.load(Ordering::SeqCst) {
+             return;
+         }
+-        // SAFETY: the task owns its Arc<OwnedFd> until after the AsyncFd is
+-        // dropped, even if stop() timed out and Kotlin closed its own fd.
+-        let tun = match unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) } {
+-            Ok(tun) => tun,
+-            Err(e) => {
+-                logging::bridge_log(&format!("tun2socks: cannot poll the TUN fd: {}", e));
+-                return;
+-            }
+-        };
+         let mut read_buf = vec![0u8; 65535];
+ 
+         loop {
+@@ -1041,6 +1079,22 @@
+     }
+ 
+     #[test]
++    fn nonpollable_tun_fd_is_not_acknowledged() {
++        use std::os::fd::AsRawFd;
++        let _serial = SERIAL.lock();
++        stop();
++        let file = std::fs::File::open("/dev/null").unwrap();
++        assert!(set_nonblocking(file.as_raw_fd()).is_ok(), "fcntl precondition");
++        let result = start(file.as_raw_fd(), 1053);
++        if result.is_ok() {
++            stop();
++        }
++        assert!(result.is_err(), "epoll registration failure must reject startup");
++        assert!(TUN2SOCKS_TASK.lock().is_none());
++        assert!(!TUN2SOCKS_ACTIVE.load(Ordering::SeqCst));
++    }
++
++    #[test]
+     fn invalid_tun_fd_is_reported_before_session_publication() {
+         let _serial = SERIAL.lock();
+         let result = start(-1, 1053);
