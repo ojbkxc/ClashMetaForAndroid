@@ -6,7 +6,7 @@ import struct
 import unittest
 import warnings
 import zipfile
-from verify_magisk_candidate import ABI, API, MODULE_ID, MODES, Expected, Invalid, verify
+from verify_magisk_candidate import ABI, API, MODULE_ID, MODES, Expected, Invalid, verify, elf
 
 E = Expected("2.0.3", 200123, "a"*40, "b"*40)
 
@@ -110,6 +110,23 @@ class CandidateTest(unittest.TestCase):
         self.invalid(archive(p,m))
         p,m=fixtures(changes={"LICENSE":b"x"*262145})
         self.invalid(archive(p,m))
+
+    def test_standalone_cli_api24_does_not_change_review_only_archive(self):
+        self.assertEqual(elf(fake_elf(android=24), expected_api=24), ["libc.so"])
+        for actual in (21, 23, 25):
+            with self.assertRaises(Invalid):
+                elf(fake_elf(android=actual), expected_api=24)
+        for expected in (True, 0, 20, 25):
+            with self.assertRaises(Invalid):
+                elf(fake_elf(android=24), expected_api=expected)
+        p,m=fixtures(fake_elf(android=24))
+        self.invalid(archive(p,m))
+        m["minAndroidApi"]=24
+        self.invalid(archive(p,m))
+        self.assertTrue(verify(archive(), E))
+        for dep in (b"libc++_shared.so",b"libstdc++.so"):
+            with self.assertRaises(Invalid):
+                elf(fake_elf(android=24,dep=dep), expected_api=24)
 
     def test_elf_arch_exec_linker_note_dependencies_and_permissions(self):
         for kwargs in ({"machine":62},{"typ":2},{"entry":0},{"entry":0x700},{"load_flags":7},{"load_align":4096},{"interp":b"/lib64/ld-linux-aarch64.so.1\x00"},{"android":28},{"pie":False},{"dep":b"libforeign.so"},{"stack_flags":7},{"textrel":True},{"runpath":True}):

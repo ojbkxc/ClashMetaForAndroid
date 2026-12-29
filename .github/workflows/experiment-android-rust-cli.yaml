@@ -15,7 +15,7 @@ jobs:
       MEOW_REV: 5ace53975cb654b8d26b7359bbe7390cb2c7ef61
       RUST_VERSION: '1.100.1'
       NDK_VERSION: '29.0.14206865'
-      ANDROID_API: '21'
+      ANDROID_API: '24' # standalone CLI-only; Android bionic getifaddrs/freeifaddrs API24
       TARGET: aarch64-linux-android
       CLI_FEATURES: alloc-mimalloc,ss,ss-obfs,ss-v2ray-plugin,trojan,vless,vless-vision,vless-encryption,vmess,snell,hysteria2,tuic,anytls,wireguard,masque,tailscale,ech-tls-tunnel,mux,kcptun,shadow-tls,restls,jls,gost-plugin,dns-server,dns-encrypted,dns-doh-h2,dns-quic,listener-http,listener-socks5,listener-mixed,api-tls,public-suffix
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -89,6 +89,13 @@ jobs:
           ar = tools / 'bin/llvm-ar'; cmake = pathlib.Path(env['ANDROID_HOME']) / 'cmake/3.22.1/bin/cmake'
           for tool in (cc, cxx, ar, cmake):
               if not tool.is_file(): raise ValueError('missing pinned build tool')
+          if api != '24': raise ValueError('standalone Android CLI requires exact API 24 profile')
+          abi_path = pathlib.Path(subprocess.check_output([str(cc), '-print-file-name=libc++abi.a'], text=True).strip()).resolve()
+          if not abi_path.is_file() or not abi_path.is_relative_to(tools.resolve()):
+              raise ValueError('pinned static libc++ ABI runtime missing')
+          nm = tools / 'bin/llvm-nm'
+          abi_symbols = subprocess.check_output([str(nm), '--defined-only', str(abi_path)], text=True)
+          if not re.search(r'\b__cxa_throw\s*$', abi_symbols, re.M): raise ValueError('pinned libc++ ABI archive missing exception runtime')
           wrapper = pathlib.Path(env['RUNNER_TEMP']) / 'meow-cli-android.cmake'
           wrapper.write_text(f'set(ANDROID_ABI arm64-v8a)\nset(ANDROID_PLATFORM android-{api})\ninclude([[{ndk / "build/cmake/android.toolchain.cmake"}]])\n')
           for k in list(env):
@@ -100,7 +107,7 @@ jobs:
                       'CMAKE_TOOLCHAIN_FILE_'+target: str(wrapper),
                       'BINDGEN_EXTRA_CLANG_ARGS_'+flag: f'--target={target}{api} --sysroot="{tools / "sysroot"}" -DLWIP_ERRNO_STDINCLUDE=1',
                       'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER': str(cc),
-                      'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS': '-C link-arg=-Wl,-z,max-page-size=16384'})
+                      'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS': '-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-l:libc++abi.a'})
           subprocess.run(['rustup','run',env['RUST_VERSION'],'cargo','build','--release','--locked','--offline','--target',target,'-p','meow-app','--bin','meow','--no-default-features','--features',env['CLI_FEATURES']],cwd=src,env=env,check=True)
           PY
       - name: Verify standalone ELF and stage build evidence only
@@ -109,14 +116,14 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_verify_magisk_candidate.py'
           PYTHONPATH=tools PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
           import hashlib,json,os,pathlib,shutil,subprocess
-          from verify_magisk_candidate import elf, API
+          from verify_magisk_candidate import elf
           root=pathlib.Path(os.environ['RUNNER_TEMP']); src=pathlib.Path(os.environ['MEOW_CLI_SOURCE'])
           binary=root/'meow-cli-target/aarch64-linux-android/release/meow'
           ndk=pathlib.Path(os.environ['ANDROID_HOME'])/'ndk'/os.environ['NDK_VERSION']
           readelf=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf'
           want_api=int(os.environ['ANDROID_API'])
-          if want_api != API or binary.stat().st_size > 96 << 20: raise ValueError('unsupported artifact size or API')
-          needed=elf(binary.read_bytes())
+          if want_api != 24 or binary.stat().st_size > 96 << 20: raise ValueError('unsupported artifact size or API')
+          needed=elf(binary.read_bytes(), expected_api=want_api)
           out=pathlib.Path('cli-evidence'); out.mkdir()
           dest=out/'meow'; shutil.copyfile(binary,dest); dest.chmod(0o755)
           shutil.copyfile(src/'LICENSE',out/'LICENSE.meow-rs')
@@ -126,7 +133,7 @@ jobs:
               with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
           manifest={'project_commit':os.environ['GITHUB_SHA'],'engine':'rust','core_commit':os.environ['MEOW_REV'],
                     'core_tree':subprocess.check_output(['git','-C',str(src),'rev-parse','HEAD^{tree}'],text=True).strip(),
-                    'abi':'arm64-v8a','target':'aarch64-linux-android','android_api_target':want_api,'android_api_note':want_api,
+                    'abi':'arm64-v8a','target':'aarch64-linux-android','android_api_target':want_api,'android_api_note':want_api,'minimum_android_api':want_api,
                     'ndk':os.environ['NDK_VERSION'],'ndk_source_properties_sha256':sha(ndk/'source.properties'),
                     'rust':subprocess.check_output(['rustup','run',os.environ['RUST_VERSION'],'rustc','--version'],text=True).strip(),
                     'cargo_toml_sha256':sha(src/'Cargo.toml'),'cargo_lock_sha256':sha(src/'Cargo.lock'),'profile':'android-application-proxy-cli','features':os.environ['CLI_FEATURES'].split(','),'tun':False,'transparent_proxy':False,'system_routes':False,

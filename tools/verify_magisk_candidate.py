@@ -148,7 +148,8 @@ def member(fp, info, start):
     check(len(out) == info.file_size and (zlib.crc32(out) & 0xffffffff) == info.CRC, "zip_crc_or_size")
     return out
 
-def elf(data):
+def elf(data, *, expected_api=API):
+    check(type(expected_api) is int and expected_api in (API, 24), "elf_expected_api")
     check(len(data) >= 64, "elf_header")
     ident, typ, machine, ver, entry, phoff, _shoff, _flags, ehsize, phsize, phnum, *_ = struct.unpack_from("<16sHHIQQQIHHHHHH", data)
     check(ident[:7] == b"\x7fELF\x02\x01\x01" and ident[7] in (0, 3) and typ == 3 and machine == 183 and ver == 1 and ehsize == 64 and phsize == 56 and 1 <= phnum <= 128 and entry > 0 and phoff >= 64 and phoff + 56 * phnum <= len(data), "elf_header")
@@ -182,7 +183,7 @@ def elf(data):
                 check(ds >= 4, "elf_android_note")
                 versions.append(struct.unpack_from("<I", data, desc)[0])
             off = nxt
-    check(versions == [API], "elf_android_api")
+    check(versions == [expected_api], "elf_android_api")
     dyn = [p for p in segments if p[0] == 2]
     check(len(dyn) == 1 and 16 <= dyn[0][4] <= 65536 and dyn[0][4] % 16 == 0, "elf_dynamic")
     _, _, off, addr, size, _, _ = dyn[0]
