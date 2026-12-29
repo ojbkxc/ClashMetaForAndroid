@@ -17,6 +17,7 @@ class NetworkSettingsDesign(
     context: Context,
     srvStore: ServiceStore,
     running: Boolean,
+    tunIpv6: Boolean? = null,
 ) : Design<NetworkSettingsDesign.Request>(context) {
     enum class Request {
         StartAccessControlList
@@ -50,6 +51,20 @@ class NetworkSettingsDesign(
                 clicked { requests.trySend(Request.StartAccessControlList) }
             }
 
+            section(R.string.settings_connection_section)
+
+            switch(
+                value = srvStore::allowIpv6,
+                title = R.string.allow_ipv6,
+                summary = when {
+                    !running -> R.string.settings_ipv6_disconnected_summary
+                    tunIpv6 == true -> R.string.settings_ipv6_attached_summary
+                    tunIpv6 == false -> R.string.settings_ipv6_disabled_summary
+                    else -> R.string.settings_ipv6_unknown_summary
+                },
+                configure = vpnDependencies::add,
+            )
+
             advanced {
                 section(R.string.vpn_service_options)
 
@@ -74,12 +89,6 @@ class NetworkSettingsDesign(
                     configure = vpnDependencies::add,
                 )
 
-                switch(
-                    value = srvStore::allowIpv6,
-                    title = R.string.allow_ipv6,
-                    summary = R.string.allow_ipv6_summary,
-                    configure = vpnDependencies::add,
-                )
 
                 if (Build.VERSION.SDK_INT >= 29) {
                     switch(

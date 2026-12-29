@@ -15,6 +15,7 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
         StartApp,
         OpenAbout,
         StartNetwork,
+        OpenExitIp,
         StartOverride,
         StartMetaFeature,
         OpenLogs,

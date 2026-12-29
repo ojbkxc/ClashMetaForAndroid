@@ -39,5 +39,8 @@ fun Context.startClashService(): Intent? {
 
 fun Context.stopClashService() {
     D.record(D.Source.PROXY, D.Event.STOP_REQUEST)
+    // Also clear a previous-session restore request when no service owns the
+    // stop receiver yet (e.g. the user stops a pending startup).
+    com.github.kr328.clash.service.StatusProvider.shouldStartClashOnBoot = false
     sendBroadcastSelf(Intent(Intents.ACTION_CLASH_REQUEST_STOP))
 }

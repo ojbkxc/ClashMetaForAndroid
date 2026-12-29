@@ -234,7 +234,9 @@
         <receiver
             android:name=".RestartReceiver"
             android:enabled="false"
-            android:exported="true">
+            android:directBootAware="false"
+            android:exported="false"
+            android:process=":background">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

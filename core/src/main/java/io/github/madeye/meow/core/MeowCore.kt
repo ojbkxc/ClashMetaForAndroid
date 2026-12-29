@@ -44,6 +44,7 @@ internal object MeowCore {
     ): Int
     external fun nativeValidateConfig(yaml: String): Int
     external fun nativeApiSecret(): String?
+    external fun nativeTunIpv6(): Boolean
     external fun nativeStartTun2Socks(vpnService: Any, fd: Int, dnsPort: Int): Int
     external fun nativeStopEngine()
     external fun nativeIsRunning(): Boolean

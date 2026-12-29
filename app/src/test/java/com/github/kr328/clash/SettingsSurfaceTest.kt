@@ -21,7 +21,7 @@ class SettingsSurfaceTest {
                 "http://schemas.android.com/apk/res/android", "onClick",
             ))?.groupValues?.get(1)
         }
-        assertEquals(listOf("StartApp", "StartNetwork", "OpenLogs", "OpenAbout",
+        assertEquals(listOf("StartApp", "StartNetwork", "OpenExitIp", "OpenLogs", "OpenAbout",
             "StartOverride", "StartMetaFeature", "StartRoot"), actions)
         val appSettings = repo.resolve("design/src/main/java/com/github/kr328/clash/design/AppSettingsDesign.kt").readText()
         assertFalse(appSettings.contains("Request.CheckUpdate"))
@@ -42,6 +42,50 @@ class SettingsSurfaceTest {
         val home = repo.resolve("design/src/main/java/com/github/kr328/clash/design/MainDesign.kt").readText()
         assertTrue(home.contains("HomeConnectionState.Ready -> Request.Connect"))
         assertTrue(home.contains("HomeConnectionState.Connected -> Request.Disconnect"))
+    }
+
+    @Test fun newSessionSettingsAreVisibleAndDoNotDuplicateExistingControls() {
+        val design = repo.resolve("design/src/main/java/com/github/kr328/clash/design")
+        val net = design.resolve("NetworkSettingsDesign.kt").readText()
+        val app = design.resolve("AppSettingsDesign.kt").readText()
+        val settings = repo.resolve("design/src/main/res/layout/design_settings.xml").readText()
+        val settingsActivity = repo.resolve("app/src/main/java/com/github/kr328/clash/SettingsActivity.kt").readText()
+        assertEquals(1, Regex("Request.OpenExitIp").findAll(settings).count())
+        assertTrue(settingsActivity.contains("ExitIpDialog.show(this@SettingsActivity)"))
+        assertEquals(1, Regex("value = srvStore::allowIpv6").findAll(net).count())
+        assertTrue(net.indexOf("value = srvStore::allowIpv6") in 0 until net.indexOf("advanced {"))
+        assertTrue(net.contains("configure = vpnDependencies::add"))
+        assertTrue(net.contains("tunIpv6 == true ->"))
+        assertTrue(net.contains("tunIpv6 == false ->"))
+        assertTrue(net.contains("else -> R.string.settings_ipv6_unknown_summary"))
+        assertEquals(1, Regex("value = behavior::autoRestart").findAll(app).count())
+        assertTrue(app.indexOf("value = behavior::autoRestart") in 0 until app.indexOf("advanced {"))
+        assertTrue(settings.contains("@string/settings_application_entry_summary"))
+    }
+
+    @Test fun sessionSettingTranslationsAndSharedRowsStayResponsive() {
+        val res = repo.resolve("design/src/main/res")
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val ns = "http://schemas.android.com/apk/res/android"
+        val names = listOf("values", "values-zh", "values-zh-rHK", "values-zh-rTW").map { locale ->
+            val doc = factory.newDocumentBuilder().parse(res.resolve("$locale/network_session_settings.xml"))
+            val nodes = doc.getElementsByTagName("string")
+            (0 until nodes.length).map { (nodes.item(it) as Element).getAttribute("name") }.toSet()
+        }
+        assertEquals(11, names.first().size)
+        assertTrue(names.all { it == names.first() })
+        for (layout in listOf("component_settings_row.xml", "preference_switch.xml")) {
+            val xml = factory.newDocumentBuilder().parse(res.resolve("layout/$layout"))
+            val containers = xml.getElementsByTagName("LinearLayout")
+            assertEquals("52dp", (containers.item(0) as Element).getAttributeNS(ns, "minHeight"))
+            val texts = xml.getElementsByTagName("TextView")
+            for (i in 0 until texts.length) {
+                val text = texts.item(i) as Element
+                assertEquals("wrap_content", text.getAttributeNS(ns, "layout_height"))
+                assertFalse(text.hasAttributeNS(ns, "maxLines"))
+                assertTrue(text.getAttributeNS(ns, "textColor").startsWith("?attr/"))
+            }
+        }
     }
 
     @Test fun aboutContainsNoManualUpdateEntry() {

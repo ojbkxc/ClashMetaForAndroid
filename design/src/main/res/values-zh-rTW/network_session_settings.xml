@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_exit_ip_entry">顯示出口 IP</string>
+    <string name="settings_exit_ip_entry_summary">按需檢測目前公網 IP</string>
+    <string name="settings_boot_restart">開機自動啟動</string>
+    <string name="settings_boot_restart_summary">僅恢復之前執行且已授權的 VPN。受系統限制時需手動連線。</string>
+    <string name="settings_ipv6_disconnected_summary">讓 IPv6 流量進入 VPN，不代表公網 IPv6 一定可用。</string>
+    <string name="settings_ipv6_attached_summary">目前 VPN 已接入 IPv6，公網連通性未驗證。</string>
+    <string name="settings_ipv6_disabled_summary">目前 VPN 工作階段未啟用 IPv6。</string>
+    <string name="settings_ipv6_unknown_summary">目前 VPN IPv6 狀態未知，斷開後可修改。</string>
+    <string name="settings_application_entry">應用程式設定</string>
+    <string name="settings_application_entry_summary">主題、語言與開機自動啟動</string>
+    <string name="settings_connection_section">連線設定</string>
+</resources>

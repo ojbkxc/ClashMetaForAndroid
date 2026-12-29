@@ -1,0 +1,9 @@
+<resources>
+    <string name="exit_ip_title">Exit IP</string>
+    <string name="exit_ip_detect">Check</string>
+    <string name="exit_ip_consent">Make a single HTTPS request to api.ip.sb through this app’s verified VPN network? The service will see that request’s public IP. The rules may select a direct route; the result is not proof of a proxy or the exit used by other apps. No request is sent if the VPN network cannot be verified.</string>
+    <string name="exit_ip_checking">Checking via this app’s VPN network…</string>
+    <string name="exit_ip_unknown">Unknown. Connect to this app’s VPN first. The VPN path, OS support or network response could not be verified. No direct fallback is used.</string>
+    <string name="exit_ip_region_unknown">Unknown</string>
+    <string name="exit_ip_result">%1$s (%2$s)\nRegion: %3$s\nObserved by api.ip.sb at %4$s\n\nOnly this request’s observed exit; other destinations may use different routes.</string>
+</resources>

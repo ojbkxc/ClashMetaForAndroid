@@ -67,16 +67,16 @@ class AppSettingsDesign(
                 clicked { requests.trySend(Request.OpenLanguageSettings) }
             }
 
+            section(R.string.behavior)
+
+            switch(
+                value = behavior::autoRestart,
+                icon = R.drawable.ic_baseline_restore,
+                title = R.string.settings_boot_restart,
+                summary = R.string.settings_boot_restart_summary,
+            )
+
             advanced {
-                section(R.string.behavior)
-
-                switch(
-                    value = behavior::autoRestart,
-                    icon = R.drawable.ic_baseline_restore,
-                    title = R.string.auto_restart,
-                    summary = R.string.allow_clash_auto_restart,
-                )
-
                 section(R.string.interface_)
 
                 switch(

@@ -1,6 +1,9 @@
 package com.github.kr328.clash
 
 import com.github.kr328.clash.common.util.intent
+import com.github.kr328.clash.remote.StatusClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.github.kr328.clash.design.NetworkSettingsDesign
 import com.github.kr328.clash.service.store.ServiceStore
 import kotlinx.coroutines.isActive
@@ -8,10 +11,16 @@ import kotlinx.coroutines.selects.select
 
 class NetworkSettingsActivity : BaseActivity<NetworkSettingsDesign>() {
     override suspend fun main() {
+        val running = clashRunning
+        val tunIpv6 = if (running) withContext(Dispatchers.IO) {
+            StatusClient(this@NetworkSettingsActivity).currentStatus()?.tunIpv6
+        } else null
+
         val design = NetworkSettingsDesign(
             this,
             ServiceStore(this),
-            clashRunning,
+            running,
+            tunIpv6,
         )
 
         setContentDesign(design)

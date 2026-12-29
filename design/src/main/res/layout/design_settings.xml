@@ -61,8 +61,8 @@
                         android:foreground="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.request(Request.StartApp)}"
                         app:icon="@drawable/ic_settings_appearance_line"
-                        app:text="@string/settings_simple_appearance"
-                        app:subtext="@string/settings_simple_appearance_summary" />
+                        app:text="@string/settings_application_entry"
+                        app:subtext="@string/settings_application_entry_summary" />
 
                     <com.github.kr328.clash.design.view.SettingsRow
                         android:layout_width="match_parent"
@@ -74,6 +74,17 @@
                         app:icon="@drawable/ic_settings_network_line"
                         app:text="@string/network"
                         app:subtext="@string/settings_simple_network_summary" />
+
+                    <com.github.kr328.clash.design.view.SettingsRow
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:onClick="@{() -> self.request(Request.OpenExitIp)}"
+                        app:icon="@drawable/ic_settings_globe_line"
+                        app:text="@string/settings_exit_ip_entry"
+                        app:subtext="@string/settings_exit_ip_entry_summary" />
 
                 </LinearLayout>
 

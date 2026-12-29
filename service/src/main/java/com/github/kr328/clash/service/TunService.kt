@@ -138,13 +138,15 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Preserve Android's normal service restart behavior; all failed
+        // runtime starts explicitly stopSelf(), including boot restoration.
         return super.onStartCommand(intent, flags, startId)
     }
 
     private fun onRuntimeFinished(failure: Exception?) {
         // The owner may have been released while native teardown ran. A
         // stale completion must not withdraw the replacement's readiness.
-        if (!StatusProvider.quiesce(this)) return
+        if (!StatusProvider.quiesce(this, clearRestartPreference = failure != null || reason != null)) return
         try {
             if (failure != null) {
                 reason = reason ?: failure.message ?: "VPN runtime failed"
@@ -181,7 +183,10 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         // A losing or stale service instance can be destroyed without
         // stopping the active VPN. Keep the journal and stop broadcast on
         // the same owner-checked release transition.
-        StatusProvider.release(this) {
+        // An ordinary system service teardown does not revoke the opt-in
+        // restore intent. Explicit stops/revocations already clear it; failures
+        // also clear it, including configuration or TUN startup failures.
+        StatusProvider.release(this, clearRestartPreference = reason != null) {
             D.record(D.Source.TUN, D.Event.SERVICE_STOPPED, if (reason == null) D.Level.INFO else D.Level.WARNING)
             sendClashStopped(reason)
         }
@@ -204,11 +209,18 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
 
     private fun TunModule.open() {
         val store = ServiceStore(self)
+        // One startup snapshot, even if the preference changes mid-establish.
+        val enabled = if (Clash.isRust) {
+            checkNotNull(com.github.kr328.clash.core.rust.RustEngineRuntime.configuredTunIpv6()) {
+                "Rust 内核 IPv6 配置未就绪，请重新连接"
+            }
+        } else store.allowIpv6
+        val ipv6 = VpnIpv6Plan.create(enabled, Clash.isRust)
 
         with(Builder()) {
             // Interface address
             addAddress(TUN_GATEWAY, TUN_SUBNET_PREFIX)
-            if (store.allowIpv6) {
+            if (ipv6.enabled) {
                 addAddress(TUN_GATEWAY6, TUN_SUBNET_PREFIX6)
             }
 
@@ -217,7 +229,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
                 resources.getStringArray(R.array.bypass_private_route).map(::parseCIDR).forEach {
                     addRoute(it.ip, it.prefix)
                 }
-                if (store.allowIpv6) {
+                if (ipv6.enabled) {
                     resources.getStringArray(R.array.bypass_private_route6).map(::parseCIDR).forEach {
                         addRoute(it.ip, it.prefix)
                     }
@@ -225,12 +237,12 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
 
                 // Route of virtual DNS
                 addRoute(TUN_DNS, 32)
-                if (store.allowIpv6) {
+                if (ipv6.advertiseIpv6Dns) {
                     addRoute(TUN_DNS6, 128)
                 }
             } else {
                 addRoute(NET_ANY, 0)
-                if (store.allowIpv6) {
+                if (ipv6.enabled) {
                     addRoute(NET_ANY6, 0)
                 }
             }
@@ -266,7 +278,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
 
             // Virtual Dns Server
             addDnsServer(TUN_DNS)
-            if (store.allowIpv6) {
+            if (ipv6.advertiseIpv6Dns) {
                 addDnsServer(TUN_DNS6)
             }
 
@@ -313,13 +325,14 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
                 val device = TunModule.TunDevice(
                     fd = pfd.fd,
                     stack = store.tunStackMode,
-                    gateway = "$TUN_GATEWAY/$TUN_SUBNET_PREFIX" + if (store.allowIpv6) ",$TUN_GATEWAY6/$TUN_SUBNET_PREFIX6" else "",
-                    portal = TUN_PORTAL + if (store.allowIpv6) ",$TUN_PORTAL6" else "",
-                    dns = if (store.dnsHijacking) NET_ANY else (TUN_DNS + if (store.allowIpv6) ",$TUN_DNS6" else ""),
+                    gateway = "$TUN_GATEWAY/$TUN_SUBNET_PREFIX" + if (ipv6.enabled) ",$TUN_GATEWAY6/$TUN_SUBNET_PREFIX6" else "",
+                    portal = TUN_PORTAL + if (ipv6.enabled) ",$TUN_PORTAL6" else "",
+                    dns = if (store.dnsHijacking) NET_ANY else (TUN_DNS + if (ipv6.advertiseIpv6Dns) ",$TUN_DNS6" else ""),
                 )
                 traceTunOperation(TS.ATTACH_STARTED, TS.ATTACH_RETURNED, TS.ATTACH_EXCEPTION) {
                     attach(device)
                 }
+                StatusProvider.tunAttached(self, ipv6.enabled)
             }
         }
     }

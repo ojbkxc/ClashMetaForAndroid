@@ -10,6 +10,9 @@ internal class ServiceReadiness {
     private var owner: Any? = null
     private var profile: String? = null
     private var stopping = false
+    private var tunIpv6: Boolean? = null
+
+    data class ReadySnapshot(val owner: Any, val name: String, val tunIpv6: Boolean?)
 
     @Synchronized fun begin(session: Any, onBegin: () -> Unit): Boolean {
         if (owner != null) return false
@@ -17,7 +20,12 @@ internal class ServiceReadiness {
         owner = session
         stopping = false
         profile = null
+        tunIpv6 = null
         return true
+    }
+
+    @Synchronized fun tunAttached(session: Any, ipv6: Boolean) {
+        if (session === owner && !stopping) tunIpv6 = ipv6
     }
 
     @Synchronized fun loaded(session: Any, name: String, emit: (first: Boolean) -> Unit) {
@@ -29,14 +37,18 @@ internal class ServiceReadiness {
 
     /** A load failure may have changed native routing. Keep the owner, but
      * withhold readiness until that same live owner confirms a successful load. */
-    @Synchronized fun invalidateProfile(session: Any) {
-        if (session === owner) profile = null
+    @Synchronized fun invalidateProfile(session: Any, onInvalidated: () -> Unit = {}) {
+        if (session === owner) {
+            profile = null
+            onInvalidated()
+        }
     }
 
     @Synchronized fun quiesce(session: Any, onQuiesce: () -> Unit = {}): Boolean {
         if (session !== owner) return false
         stopping = true
         profile = null
+        tunIpv6 = null
         onQuiesce()
         return true
     }
@@ -45,6 +57,7 @@ internal class ServiceReadiness {
         if (session !== owner) return false
         owner = null
         profile = null
+        tunIpv6 = null
         onEnd()
         return true
     }
@@ -55,6 +68,14 @@ internal class ServiceReadiness {
         val name = profile ?: return null
         return session to name
     }
+
+    @Synchronized fun readySnapshot(): ReadySnapshot? {
+        val session = owner ?: return null
+        val name = profile ?: return null
+        return ReadySnapshot(session, name, tunIpv6)
+    }
+
+    @Synchronized fun hasOwner(): Boolean = owner != null
 
     @Synchronized fun currentProfile(): String? = profile
 }

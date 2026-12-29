@@ -1,0 +1,40 @@
+# Rust 内核多平台边界（路线规划，不代表已发布）
+
+## 范围与来源
+
+- 老 Go/Mihomo 只维护 Android ARM64 APK，不延伸桌面或服务端，不改变现有配置及升级兼容性。
+- 新 Rust/Meow 目标：Android、Windows、macOS、Linux 桌面、Linux 无桌面服务与 Web 管理。当前仅 Android Rust 预览集成；未验证任何本项目桌面/服务器构建，不得称已支持。
+- 3c21d2e4 基线：`core/src/rust/README.md`、`tools/{prepare,build}_meow_ffi.py` 从 meow-android e182554db37682b81204f56c4960fec6e677ef6e 提取 FFI，Cargo.lock 锁定 meow-rs v0.34.1#5ace53975cb654b8d26b7359bbe7390cb2c7ef61。
+- 上游已分离 meow-common/config/dns/proxy/transport/tunnel/rules/api/app/cli。README 已介绍 Linux systemd、Windows SCM、macOS launchd，以及 `http://127.0.0.1:9090/ui` Web 管理、同用户受保护 secret 的 CLI。优先审核、复用已有入口，不复制 Android，也不假定本项目已经验证这些功能。
+
+## 共享层与平台边界
+
+| 共享 Rust 层 | 平台宿主职责 |
+|---|---|
+| 固定版本引擎、订阅/配置数据模型、严格解析、策略选择读回、受控测速、DNS 与连接快照、无密钥版本信息和有界错误 | Android APK 的 VpnService/TUN fd、JNI、socket protect、UID/package、网络适配、开机接收器、设置/通知/权限/存储 |
+| 生命周期协议：验证、原子加载、真实就绪回执；失败回滚、显式停止；各会话独立能力与配置 | Windows SCM/桌面启动、支持的 Wintun 与路由适配、IPC/ACL、签名和驱动许可；macOS utun/NetworkExtension 选型、entitlement、签名公证、launchd；Linux TUN、路由与 DNS 恢复、systemd/桌面集成、权限分离 |
+| 有界、版本化、认证控制 API，跨平台 JSON schema/错误码、只读快照及显式能力探测，合成配置测试 | 不把 Android Java 类、Binder/PFD、Gradle/NDK 或 Android 专用补丁作为桌面依赖。UI 通过适配层展示同一能力；未支持的能力明确不可用，不调用旧 Go 或模拟结果 |
+
+现有 Android 专用隔离点：`RustEngineRuntime.kt` 持有 VpnService callbacks/fd/本地鉴权；`MeowCore.kt` 保留 JNI ABI；`core/src/rust/` 提取、控制器、隐私、TUN 收据以及 NDK/jni exports 只作用于 Android 构建；`TunService.kt`、`ConfigurationModule.kt`、`TunModule.kt` 确认真实 Android 状态；`RustControl{,Http}.kt` 是 Android REST consumer，不是公共 Rust 库。后续抽取共享 API 合约及 fixtures，不要求桌面 JVM 或 Android SDK。跨平台保持安全修正语义，独立构建产物和 ABI。
+
+## Linux headless 服务 / Web 管理
+
+优先以原生 Rust meow-app/CLI 验证无需 Android SDK/JNI/GUI 的独立 daemon，审核已有 /ui 和 CLI。systemd 使用专用非 root 用户、独立凭据与配置目录权限 0700/0600，最小权限；不默认 root、不继承用户代理配置或环境秘密，不无条件覆盖系统 DNS、路由、防火墙；退出或崩溃恢复原状态，限制重启循环。CLI 提供受控 validate/status/start/stop/reload，结果真实。单二进制嵌入静态 Web 资源或独立静态包是后续评估选项，需验证许可证、大小、缓存、更新完整性。
+
+Web 管理默认数值 loopback、本机访问、非空强随机独立凭据，绑定与鉴权成功后才就绪。静态 UI 与 API 同源优先；校验 Origin/Host、CORS、CSRF，拒绝无鉴权请求、查询参数 token、凭据日志及订阅中的 Dashboard/API 覆写。远程管理默认关闭；管理员明确开启后才配置 TLS、认证、最小权限、访问地址限制、会话撤销、限流、脱敏审计。不得默认公开无认证管理端口，不把远程配置当可执行脚本。默认不启用可执行模块/脚本或额外敏感控制功能，不借复用恢复 Android 已去除的功能。
+
+Windows 上游构建会下载并内嵌 Wintun DLL 0.14.1，须固定来源并核验签名、校验和、许可；服务二进制应放管理员控制目录，ProgramData 日志/配置应收紧 ACL，不能原样照搬安装脚本。macOS 权限、签名、公证，以及 Linux 发行版和服务限制均需独立验证。
+
+## 验收路线
+
+1. 优先完成 Android 双 APK 的独立 native 构建、ABI、签名、配置兼容、六并发测速、真实 TUN、IPv4/IPv6、DNS、权限、网络切换、boot。IPv6 TUN 配置不等于出口 IPv6；DNS 传输族与返回 AAAA 不同；出口 IP 只主动检测，区分地址族和实际请求路径，禁止失败回落直连、禁止敏感日志。明确真机未验收项。
+2. Rust 公共 API/schema 合约测试：真实读回、鉴权、字段兼容、凭据/Unicode、超限/取消、状态机、失败回滚、恶意配置与断网；保持 Android 行为不变。
+3. Linux headless 独立构建、CLI/服务测试（最小权限、端口冲突、崩溃、DNS/路由恢复、管理面安全）；同一 API 验证静态 Web 管理。必要时独立验证 opt-in 远程 TLS、鉴权及 CSRF。随后 Linux 桌面与 Windows/macOS，逐平台验证 x64/ARM64、权限/驱动与签名公证、安装卸载、升级回滚、性能/内存、电量；未实际验证不可宣称支持。
+4. 每平台独立产物及发布审查，保留 Meow 两套 MIT 署名、依赖和第三方驱动许可，记录版本、来源、签名、校验和、真实测试报告。现有 Android arm64-v8a、包名及发布流程不变。不为了桌面路线提前加入未经测试的依赖。
+
+## 资源预算与复用
+
+- 只维护一套通用 Rust 核心和控制面；平台层仅实现系统网络、权限、服务管理和 UI 对接，避免并行运行同功能的多个核心。Android 预览仍使用既有 Go 导入辅助库，后续验证等价迁移后才考虑移除，不能为了减小包体破坏现有兼容性。
+- 服务就绪和状态采用事件/有界快照；管理界面不可见或断开时停止界面轮询。默认不后台探测出口、不记录敏感历史、不持续绘制或刷新 UI。
+- 有界缓存、队列、连接观察及任务并发；按需采集和分页，空闲无无意义定时醒来。网络必要保活、DNS/TUN 与真实连接不能牺牲正确性换取低占用。
+- 每平台比较空闲、正常使用、大连接数、测速、切网及长期运行的 CPU、RSS/PSS、线程/FD、唤醒、网络流量和（设备可用时）电耗；记录基线和可重复测试方法。包体与运行时内存分开测量。未测数据不要声称已优化。

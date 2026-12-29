@@ -12,13 +12,16 @@ class StatusProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         return when (method) {
             METHOD_CURRENT_PROFILE -> {
-                readiness.readySession()?.let { (owner, name) ->
+                readiness.readySnapshot()?.let { (owner, name, tunIpv6) ->
                     Bundle().apply {
                         putString("name", name)
                         // Profile readiness for TunService follows successful VPN establish
                         // and native attachment; an ordinary ClashService never owns a TUN.
                         when (owner) {
-                            is TunService -> putBoolean(KEY_TUN, true)
+                            is TunService -> {
+                                putBoolean(KEY_TUN, true)
+                                tunIpv6?.let { putBoolean(KEY_TUN_IPV6, it) }
+                            }
                             is ClashService -> putBoolean(KEY_TUN, false)
                             else -> Unit
                         }
@@ -72,6 +75,7 @@ class StatusProvider : ContentProvider() {
     companion object {
         const val METHOD_CURRENT_PROFILE = "currentProfile"
         const val KEY_TUN = "tun"
+        const val KEY_TUN_IPV6 = "tunIpv6"
         const val METHOD_CLEAR_NETWORK_DIAGNOSTICS = "clearNetworkDiagnostics"
         const val KEY_CLEARED = "cleared"
 
@@ -80,20 +84,33 @@ class StatusProvider : ContentProvider() {
         private val readiness = ServiceReadiness()
 
         internal fun claim(owner: Any): Boolean =
-            readiness.begin(owner) { shouldStartClashOnBoot = true }
+            readiness.begin(owner) { shouldStartClashOnBoot = false }
+
+        internal fun tunAttached(owner: TunService, ipv6: Boolean) =
+            readiness.tunAttached(owner, ipv6)
 
         internal fun profileLoaded(owner: Any, name: String, notify: (first: Boolean) -> Unit) =
-            readiness.loaded(owner, name, notify)
+            readiness.loaded(owner, name) { first ->
+                // A mere startup claim does not prove VPN readiness. Restore
+                // only a previously successful, not explicitly stopped session.
+                if (owner is TunService) shouldStartClashOnBoot = true
+                notify(first)
+            }
 
-        internal fun profileInvalidated(owner: Any) = readiness.invalidateProfile(owner)
+        internal fun profileInvalidated(owner: Any) =
+            readiness.invalidateProfile(owner) { shouldStartClashOnBoot = false }
 
         internal fun quiesce(owner: Any, clearRestartPreference: Boolean = false) =
             readiness.quiesce(owner) {
                 if (clearRestartPreference) shouldStartClashOnBoot = false
             }
 
-        internal fun release(owner: Any, notify: () -> Unit): Boolean = readiness.end(owner) {
-            shouldStartClashOnBoot = false
+        internal fun release(
+            owner: Any,
+            clearRestartPreference: Boolean = true,
+            notify: () -> Unit,
+        ): Boolean = readiness.end(owner) {
+            if (clearRestartPreference) shouldStartClashOnBoot = false
             notify()
         }
 
@@ -107,6 +124,8 @@ class StatusProvider : ContentProvider() {
                         delete()
                 }
             }
+        // Read from the :background process, including startup/teardown owners.
+        val hasServiceOwner: Boolean get() = readiness.hasOwner()
         val currentProfile: String? get() = readiness.currentProfile()
     }
 }

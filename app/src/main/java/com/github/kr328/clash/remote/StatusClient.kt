@@ -15,7 +15,7 @@ class StatusClient(private val context: Context) {
                 .build()
         }
 
-    data class ReadyStatus(val name: String, val tun: Boolean?)
+    data class ReadyStatus(val name: String, val tun: Boolean?, val tunIpv6: Boolean? = null)
 
     fun currentProfile(): String? = currentStatus()?.name
 
@@ -34,8 +34,10 @@ class StatusClient(private val context: Context) {
             )
 
             result?.getString("name")?.let { name ->
-                ReadyStatus(name, result?.takeIf { it.containsKey(StatusProvider.KEY_TUN) }
-                    ?.getBoolean(StatusProvider.KEY_TUN))
+                val tun = result.takeIf { it.containsKey(StatusProvider.KEY_TUN) }
+                    ?.getBoolean(StatusProvider.KEY_TUN)
+                ReadyStatus(name, tun, result.takeIf { tun == true && it.containsKey(StatusProvider.KEY_TUN_IPV6) }
+                    ?.getBoolean(StatusProvider.KEY_TUN_IPV6))
             }
         } catch (e: Exception) {
             Log.w("Query current profile: $e", e)

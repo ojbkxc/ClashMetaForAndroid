@@ -29,13 +29,25 @@ class ProfileReceiver : BroadcastReceiver() {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_TIME_CHANGED -> {
+                val bootOrUpdate = intent.action == Intent.ACTION_BOOT_COMPLETED ||
+                    intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
                 Global.launch {
                     reset()
 
                     val service = Intent(Intents.ACTION_PROFILE_SCHEDULE_UPDATES)
                         .setComponent(ProfileWorker::class.componentName)
 
-                    context.startForegroundServiceCompat(service)
+                    try {
+                        context.startForegroundServiceCompat(service)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (restricted: IllegalStateException) {
+                        if (!bootOrUpdate) throw restricted
+                        Log.w("Boot profile scheduling unavailable")
+                    } catch (restricted: SecurityException) {
+                        if (!bootOrUpdate) throw restricted
+                        Log.w("Boot profile scheduling unavailable")
+                    }
                 }
             }
             Intents.ACTION_PROFILE_REQUEST_UPDATE -> {

@@ -36,6 +36,8 @@ class SettingsActivity : BaseActivity<SettingsDesign>() {
                             startActivity(AboutActivity::class.intent)
                         SettingsDesign.Request.StartNetwork ->
                             startActivity(NetworkSettingsActivity::class.intent)
+                        SettingsDesign.Request.OpenExitIp ->
+                            ExitIpDialog.show(this@SettingsActivity)
                         SettingsDesign.Request.StartOverride ->
                             startActivity(OverrideSettingsActivity::class.intent)
                         SettingsDesign.Request.StartMetaFeature ->

@@ -54,6 +54,7 @@ object RustEngineRuntime {
     @Volatile private var endpoint: RustControllerEndpoint? = null
     private var ownedTun: ParcelFileDescriptor? = null
     private var ownsNative = false
+    private var tunIpv6: Boolean? = null
     private var lastNetwork: String? = null
     private var dns = emptyList<String>()
 
@@ -94,10 +95,17 @@ object RustEngineRuntime {
             }
             failure = "Rust 内核本地鉴权失败，已停止连接"
             check(core.nativeIsRunning() && core.nativeApiSecret() == secret) { "Rust 内核本地鉴权未就绪" }
+            // The actual engine mode must match the VPN builder; never advertise a family
+            // the engine did not enable. This confirms configuration, not public reachability.
+            failure = "Rust 内核 IPv6 配置不一致，已停止连接"
+            val actualIpv6 = core.nativeTunIpv6()
+            check(actualIpv6 == ipv6) { "Rust 内核 IPv6 配置不一致" }
+            failure = "Rust 内核本地鉴权失败，已停止连接"
             val candidate = RustControllerEndpoint(port, secret)
             check(status(candidate, false) == 401 && status(candidate, true) == 200) {
                 "Rust 内核未能验证本地控制接口"
             }
+            tunIpv6 = actualIpv6
             endpoint = candidate
         } catch (e: Throwable) {
             stop()
@@ -163,6 +171,7 @@ object RustEngineRuntime {
     @Synchronized
     fun stop() {
         endpoint = null
+        tunIpv6 = null
         RustControl.invalidate()
         if (!ownsNative) return
         try {
@@ -177,6 +186,8 @@ object RustEngineRuntime {
             fd?.close()
         }
     }
+
+    @Synchronized fun configuredTunIpv6(): Boolean? = if (endpoint != null) tunIpv6 else null
 
     @Synchronized fun isRunning(): Boolean = endpoint != null && MeowCore.nativeIsRunning()
     @Synchronized fun trafficTotals(): Pair<Long, Long> = if (endpoint == null) 0L to 0L else

@@ -1,0 +1,9 @@
+<resources>
+    <string name="exit_ip_title">出口 IP</string>
+    <string name="exit_ip_detect">检测</string>
+    <string name="exit_ip_consent">通过本应用已确认的 VPN 网络向 api.ip.sb 发起一次 HTTPS 请求？该服务将看到此次请求的公网 IP。分流规则仍可能选择直连，此结果不能证明代理生效或代表其他应用的出口。无法确认 VPN 网络时不发起请求。</string>
+    <string name="exit_ip_checking">正在检测本应用的 VPN 网络…</string>
+    <string name="exit_ip_unknown">未知。请先连接本应用的 VPN。当前无法确认 VPN 路径、系统支持或网络响应；不会改用直连检测。</string>
+    <string name="exit_ip_region_unknown">未知</string>
+    <string name="exit_ip_result">%1$s（%2$s）\n地区：%3$s\napi.ip.sb 检测时间：%4$s\n\n仅代表此次请求所观察到的出口，其他目标可能使用不同线路。</string>
+</resources>
