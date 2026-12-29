@@ -3,24 +3,41 @@ package com.github.kr328.clash.design.view
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RadialGradient
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.AttributeSet
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.appcompat.widget.AppCompatImageButton
+import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.HomeGlobeGeometry
+import com.github.kr328.clash.design.model.HomeGlobeRasterGate
+import com.github.kr328.clash.design.model.HomeGlobeSphere
+import com.github.kr328.clash.design.model.HomeGlobeTextureOverlay
+import com.github.kr328.clash.design.model.HomeGlobeTextureRenderer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.math.min
 
-/** The original power button, with a cached stylized map when applicable.
+/** The original single power button, with a cached offline textured Earth.
  * All lines are schematic region links; positive aggregate byte movement is
  * only an activity cue, never a claim of traffic to individual countries. */
 class HomeGlobeButton @JvmOverloads constructor(
@@ -30,28 +47,49 @@ class HomeGlobeButton @JvmOverloads constructor(
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val visibleRect = Rect()
     private val dial = RectF()
-    private val glyph = RectF()
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private var globe = false
     private var active = false
     private var regions = emptyList<String>()
     private var current: String? = null
     private var scene: HomeGlobeGeometry.Scene? = null
-    private var staticBitmap: Bitmap? = null
-    private var dirty = true
+    private var overlay: HomeGlobeTextureOverlay.Overlay? = null
+    private var arcs = emptyList<Path>()
     private var particles = FloatArray(0)
+
+    // One raster rebuild only for camera/size/actual running state changes.
+    // Camera/size keys do not change on traffic samples or equal catalogue reads.
+    private val rasterGate = HomeGlobeRasterGate()
+    private val rasterLock = Mutex()
+    private var renderScope: CoroutineScope? = null
+    private var renderJob: Job? = null
+    private var texture: HomeGlobeTextureRenderer.Texture? = null
+    private var staticBitmap: Bitmap? = null
+    private var renderedKey: HomeGlobeRasterGate.Key? = null
+    private data class Raster(val texture: HomeGlobeTextureRenderer.Texture,val bitmap: Bitmap)
+    private var scrollObserver: ViewTreeObserver? = null
+    private val scrollListener = ViewTreeObserver.OnScrollChangedListener {
+        if (globe) onGlobalVisibilityChanged()
+    }
+
     private var trafficUntil = 0L
     private var transitionUntil = 0L
     private var framePosted = false
     private var lastMotionAllowed = false
+    private var lastMotionCheck = 0L
     private var frameTime = 0L
     private val frame = Runnable {
         framePosted = false
+        // Check dynamic power saver / platform animator switches during
+        // actual bounded animation, not through an idle polling task.
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastMotionCheck >= 250L) refreshMotionPolicy(now)
         if (!canDrawAnimation()) {
             stopAnimation()
+            invalidate()
             return@Runnable
         }
-        frameTime = SystemClock.elapsedRealtime()
+        frameTime = now
         invalidate()
         scheduleFrame()
     }
@@ -62,32 +100,112 @@ class HomeGlobeButton @JvmOverloads constructor(
         val nextRegions = regionIds.distinct().sorted()
         val nextActive = running && enabled
         if (globe == enabled && active == nextActive && regions == nextRegions && current == selected) return
-        val changedRegion = current != selected || regions != nextRegions
         globe = enabled
         active = nextActive
         regions = nextRegions
         current = selected
         stopAnimation()
-        scene = if (globe) HomeGlobeGeometry.build(current, regions) else null
-        particles = FloatArray((scene?.particleCount ?: 0) * 2)
-        dirty = true
-        lastMotionAllowed = systemMotionAllowed()
-        if (active && changedRegion && canDrawAnimation()) {
-            frameTime = SystemClock.elapsedRealtime()
-            transitionUntil = frameTime + 160L
-            scheduleFrame()
+        scene = if (globe) HomeGlobeGeometry.build(current, regions, includeLegacySurface = false) else null
+        overlay = scene?.let(HomeGlobeTextureOverlay::build)
+        particles = FloatArray((overlay?.particleCount ?: 0) * 2)
+        arcs = overlay?.arcs.orEmpty().map { a ->
+            Path().apply { moveTo(a.x0,a.y0); quadTo(a.cx,a.cy,a.x1,a.y1) }
         }
+        if (!globe) texture = null
+        updateRasterKey()
         invalidate()
     }
 
+    private fun rasterVisible(): Boolean = globe && isAttachedToWindow && isShown &&
+        windowVisibility == View.VISIBLE && hasWindowFocus() && getGlobalVisibleRect(visibleRect)
+
+    private fun updateRasterKey() {
+        val center = scene?.center
+        val size = min(min(width,height),HomeGlobeSphere.maxSize)
+        val key = if (globe && center != null && size > 0)
+            HomeGlobeRasterGate.Key(size,center.latitude.toDouble(),center.longitude.toDouble(),active) else null
+        if (rasterGate.update(key)) {
+            renderJob?.cancel()
+            renderJob=null
+            staticBitmap=null
+            renderedKey=null
+            stopAnimation()
+        }
+        ensureRaster()
+    }
+
+    private fun decodeTexture(): HomeGlobeTextureRenderer.Texture {
+        val options=BitmapFactory.Options().apply {
+            inScaled=false
+            inPreferredConfig=Bitmap.Config.ARGB_8888
+        }
+        val source=requireNotNull(BitmapFactory.decodeResource(resources,R.drawable.home_globe_earth_texture,options))
+        try {
+            require(source.width==512 && source.height==256)
+            val pixels=IntArray(source.width*source.height)
+            source.getPixels(pixels,0,source.width,0,0,source.width,source.height)
+            return HomeGlobeTextureRenderer.Texture(source.width,source.height,pixels)
+        } finally { source.recycle() }
+    }
+
+    private fun ensureRaster() {
+        val scope=renderScope?:return
+        val ticket=rasterGate.begin(rasterVisible())?:return
+        val previousTexture=texture
+        renderJob=scope.launch {
+            val result=try {
+                withContext(Dispatchers.Default) {
+                    rasterLock.withLock {
+                        ensureActive()
+                        val source=previousTexture?:decodeTexture()
+                        ensureActive()
+                        val key=ticket.key
+                        val pixels=HomeGlobeTextureRenderer.render(key.size,source,
+                            HomeGlobeSphere.Camera(key.latitude,key.longitude),key.running,
+                            checkCancelled={ensureActive()})
+                        ensureActive()
+                        Raster(source,Bitmap.createBitmap(pixels,key.size,key.size,Bitmap.Config.ARGB_8888))
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null } // neutral fallback, no misleading old texture or retry loop
+            if (!rasterGate.finish(ticket,rasterVisible())) return@launch
+            if (result != null) {
+                texture=result.texture
+                staticBitmap=result.bitmap
+                renderedKey=ticket.key
+                refreshMotionPolicy(SystemClock.elapsedRealtime())
+                if (active && canDrawAnimation()) {
+                    frameTime=SystemClock.elapsedRealtime()
+                    transitionUntil=frameTime+160L
+                    scheduleFrame()
+                }
+            }
+            invalidate()
+        }
+    }
+
+    private fun cancelRasterPending() {
+        rasterGate.cancelPending()
+        renderJob?.cancel()
+        renderJob=null
+    }
+
+    private fun onGlobalVisibilityChanged() {
+        if (!rasterVisible()) {
+            cancelRasterPending()
+            clearTraffic()
+        } else ensureRaster()
+    }
+
     fun acceptsTrafficSamples(): Boolean {
-        lastMotionAllowed = systemMotionAllowed()
-        return current != null && scene != null && canDrawAnimation()
+        refreshMotionPolicy(SystemClock.elapsedRealtime())
+        return current != null && scene?.centerRegion != null && canDrawAnimation()
     }
 
     fun observeTraffic(moving: Boolean) {
-        lastMotionAllowed = systemMotionAllowed()
-        if (!moving || !active || current == null || scene == null || !canDrawAnimation()) {
+        refreshMotionPolicy(SystemClock.elapsedRealtime())
+        if (!moving || !active || current == null || scene?.centerRegion == null || !canDrawAnimation()) {
             val wasMoving = trafficUntil != 0L
             trafficUntil = 0L
             if (transitionUntil == 0L) stopAnimation()
@@ -106,6 +224,14 @@ class HomeGlobeButton @JvmOverloads constructor(
         if (wasAnimated) invalidate()
     }
 
+    private fun refreshMotionPolicy(now: Long) {
+        // Avoid polling the PowerManager / system settings every animation
+        // frame; check on real samples and at most four times/second in motion.
+        if (now - lastMotionCheck < 250L && lastMotionCheck != 0L) return
+        lastMotionCheck = now
+        lastMotionAllowed = systemMotionAllowed()
+    }
+
     private fun systemMotionAllowed(): Boolean {
         if (powerManager?.isPowerSaveMode == true) return false
         return if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled() else runCatching {
@@ -113,8 +239,8 @@ class HomeGlobeButton @JvmOverloads constructor(
         }.getOrDefault(false)
     }
 
-    private fun canDrawAnimation(): Boolean = globe && active && lastMotionAllowed && isAttachedToWindow &&
-        isShown && windowVisibility == View.VISIBLE && hasWindowFocus() && getGlobalVisibleRect(visibleRect)
+    private fun canDrawAnimation(): Boolean = active && lastMotionAllowed && rasterVisible() &&
+        staticBitmap != null && renderedKey == rasterGate.desired
 
     private fun scheduleFrame() {
         val now = SystemClock.elapsedRealtime()
@@ -136,131 +262,127 @@ class HomeGlobeButton @JvmOverloads constructor(
         transitionUntil = 0L
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        renderScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+        scrollObserver=viewTreeObserver.also{it.addOnScrollChangedListener(scrollListener)}
+        updateRasterKey()
+    }
+
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (!hasWindowFocus) clearTraffic()
+        if (globe) onGlobalVisibilityChanged()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (globe) onGlobalVisibilityChanged()
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (visibility != View.VISIBLE && globe) clearTraffic()
+        if (globe) onGlobalVisibilityChanged()
     }
 
     override fun onDetachedFromWindow() {
+        scrollObserver?.takeIf{it.isAlive}?.removeOnScrollChangedListener(scrollListener)
+        scrollObserver=null
         stopAnimation()
-        staticBitmap = null
-        dirty = true
+        cancelRasterPending()
+        rasterGate.update(null)
+        renderScope?.cancel()
+        renderScope=null
+        staticBitmap=null
+        renderedKey=null
+        texture=null
         super.onDetachedFromWindow()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        dirty = true
-        staticBitmap = null
+        super.onSizeChanged(w,h,oldw,oldh)
+        if (globe) updateRasterKey()
     }
 
-    private fun line(canvas: Canvas, points: FloatArray, color: Int, width: Float) {
-        if (points.isEmpty()) return
-        paint.color = color
-        paint.strokeWidth = width
-        paint.strokeCap = Paint.Cap.ROUND
-        canvas.drawLines(points, paint)
-    }
-
-    private fun drawStatic(canvas: Canvas, size: Float) {
-        // Render once per geometry/size change. Cache at max 600x600 pixels;
-        // even XXXHDPI has at most ~1.4 MiB of static ARGB backing memory.
-        val r = size * 0.5f
-        paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(r * 0.77f, r * 0.67f, r * 1.62f,
-            if (active) intArrayOf(0xff234a69.toInt(), 0xff142f4f.toInt(), 0xff0b1d35.toInt())
-            else intArrayOf(0xff677481.toInt(), 0xff495661.toInt(), 0xff2c3744.toInt()),
-            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawCircle(r, r, r - 1f, paint)
-        paint.shader = null
-        canvas.save()
-        canvas.translate(r, r)
-        canvas.scale(r * 0.91f, r * 0.91f)
-        val model = scene
-        if (model != null) {
-            line(canvas, model.gridSegments, if (active) 0x3b7cbdd4 else 0x399ba9b7, 0.008f)
-            paint.color = if (active) 0x9b86cad7.toInt() else 0x7596a6b3
-            paint.strokeWidth = 0.012f
-            paint.strokeCap = Paint.Cap.ROUND
-            canvas.drawPoints(model.landPoints, paint)
-            // Faint schematic arcs, not per-region connectivity evidence.
-            if (active) line(canvas, model.arcSegments, 0x7872d6ee, 0.012f)
-            for (marker in model.markers) {
-                if (marker.isCurrent && active) {
-                    paint.color = 0x4486e3ff
-                    canvas.drawCircle(marker.x, marker.y, 0.092f, paint)
-                    paint.color = 0xffd7faff.toInt()
-                    canvas.drawCircle(marker.x, marker.y, 0.040f, paint)
-                } else {
-                    paint.color = if (marker.isRear) 0x657baab7 else if (active) 0x9e91e5f5.toInt() else 0x9cc4cdd3.toInt()
-                    val radius = if (marker.count > 1) 0.033f else 0.024f
-                    if (marker.isRear) { paint.style = Paint.Style.STROKE; paint.strokeWidth = 0.009f }
-                    canvas.drawCircle(marker.x, marker.y, radius, paint)
-                    paint.style = Paint.Style.FILL
+    private fun drawOverlay(canvas:Canvas) {
+        val view=overlay?:return
+        paint.style=Paint.Style.STROKE
+        paint.strokeCap=Paint.Cap.ROUND
+        paint.strokeWidth=.010f
+        if (active) {
+            paint.color=0x7087d7f2
+            for (path in arcs) canvas.drawPath(path,paint)
+        }
+        paint.style=Paint.Style.FILL
+        for(marker in view.markers) {
+            if(marker.isCurrent && active) {
+                paint.color=0x3587d8ff
+                canvas.drawCircle(marker.x,marker.y,.071f,paint)
+                paint.color=0xffe2f8ff.toInt()
+                canvas.drawCircle(marker.x,marker.y,.033f,paint)
+            } else {
+                paint.color=if(!active) 0x83b1bfcd.toInt()
+                    else if(marker.isRear) 0x637baac3 else 0x9697d6ed.toInt()
+                val radius=if(marker.count>1).033f else .022f
+                if(marker.isRear || marker.count>1) {
+                    // A hollow ring explicitly represents a rear direction or
+                    // an aggregate of actual labels, not a fabricated point.
+                    paint.style=Paint.Style.STROKE
+                    paint.strokeWidth=.010f
                 }
+                canvas.drawCircle(marker.x,marker.y,radius,paint)
+                paint.style=Paint.Style.FILL
             }
         }
-        // Small power glyph preserves discoverability without hiding the map.
-        paint.color = if (active) 0xffd7faff.toInt() else 0xffe9eef1.toInt()
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 0.026f
-        paint.strokeCap = Paint.Cap.ROUND
-        glyph.set(-0.112f, 0.72f, 0.112f, 0.944f)
-        canvas.drawArc(glyph, -137f, -266f, false, paint)
-        canvas.drawLine(0f, 0.682f, 0f, 0.824f, paint)
-        paint.style = Paint.Style.FILL
-        canvas.restore()
     }
 
     override fun onDraw(canvas: Canvas) {
         if (!globe) { super.onDraw(canvas); return }
-        val size = min(width, height)
-        if (size <= 0) return
-        val cachedSize = min(size, 600)
-        if (dirty || staticBitmap == null) {
-            val target = Bitmap.createBitmap(cachedSize, cachedSize, Bitmap.Config.ARGB_8888)
-            drawStatic(Canvas(target), cachedSize.toFloat())
-            staticBitmap = target
-            dirty = false
-        }
-        val left = (width - size) * 0.5f
-        val top = (height - size) * 0.5f
-        dial.set(left, top, left + size, top + size)
-        val now = SystemClock.elapsedRealtime()
-        bitmapPaint.alpha = if (transitionUntil > now) (230 + 25 * (1f - (transitionUntil-now)/160f)).toInt().coerceIn(230, 255) else 255
-        staticBitmap?.let { canvas.drawBitmap(it, null, dial, bitmapPaint) }
-        val model = scene
-        if (trafficUntil > now && model != null && canDrawAnimation()) {
-            val count = model.writeParticlePositions((frameTime % 1800L) / 1800f, particles)
+        val size=min(width,height)
+        if(size<=0)return
+        val radius=(size*HomeGlobeSphere.diameterFraction*.5).toFloat()
+        val left=(width-size)*.5f
+        val top=(height-size)*.5f
+        dial.set(left,top,left+size,top+size)
+        val bitmap=staticBitmap.takeIf{renderedKey==rasterGate.desired}
+        val now=SystemClock.elapsedRealtime()
+        if(bitmap==null) {
+            // No stale continent or selected label while rebuilding / detached.
+            paint.style=Paint.Style.FILL
+            paint.color=if(active) 0xff18304b.toInt() else 0xff3b4958.toInt()
+            canvas.drawCircle(width*.5f,height*.5f,radius,paint)
+            ensureRaster()
+        } else {
+            bitmapPaint.alpha=if(transitionUntil>now)
+                (235+20*(1f-(transitionUntil-now)/160f)).toInt().coerceIn(235,255) else 255
+            canvas.drawBitmap(bitmap,null,dial,bitmapPaint)
             canvas.save()
-            canvas.translate(width * 0.5f, height * 0.5f)
-            canvas.scale(size * 0.455f, size * 0.455f)
-            paint.color = Color.WHITE
-            // Geometry writes normalized x/y pairs into an existing buffer.
-            for (i in 0 until count) canvas.drawCircle(particles[i*2], particles[i*2+1], 0.021f, paint)
-            // A one-region catalogue has no schematic links; use a single
-            // gentle pulse on the verified selected region instead.
-            if (count == 0 && model.centerRegion != null) {
-                val phase = (frameTime % 1000L) / 1000f
-                paint.color = ((120 * (1f-phase)).toInt() shl 24) or 0x86e3ff
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 0.012f
-                canvas.drawCircle(0f, 0f, 0.06f + phase*0.07f, paint)
-                paint.style = Paint.Style.FILL
+            canvas.translate(width*.5f,height*.5f)
+            canvas.scale(radius,radius)
+            drawOverlay(canvas)
+            val view=overlay
+            if(trafficUntil>now && view!=null && canDrawAnimation()) {
+                val count=view.writeParticles((frameTime%1800L)/1800f,particles)
+                paint.color=Color.WHITE
+                for(i in 0 until count)canvas.drawCircle(particles[i*2],particles[i*2+1],.017f,paint)
+                if(count==0 && scene?.centerRegion!=null) {
+                    val phase=(frameTime%1000L)/1000f
+                    paint.color=((100*(1f-phase)).toInt() shl 24) or 0x87d8ff
+                    paint.style=Paint.Style.STROKE
+                    paint.strokeWidth=.010f
+                    canvas.drawCircle(0f,0f,.06f+phase*.055f,paint)
+                    paint.style=Paint.Style.FILL
+                }
             }
             canvas.restore()
         }
+        // The whole globe remains the single ImageButton; no second small
+        // power glyph or hit target. Existing click text/TalkBack is unchanged.
         if (isPressed || isFocused) {
-            paint.color = 0x80ffffff.toInt()
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2f * resources.displayMetrics.density
-            canvas.drawCircle(width * 0.5f, height * 0.5f, size * 0.47f, paint)
-            paint.style = Paint.Style.FILL
+            paint.color=0x80ffffff.toInt()
+            paint.style=Paint.Style.STROKE
+            paint.strokeWidth=2f*resources.displayMetrics.density
+            canvas.drawCircle(width*.5f,height*.5f,radius+size*.006f,paint)
+            paint.style=Paint.Style.FILL
         }
     }
 }

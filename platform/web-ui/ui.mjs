@@ -1,5 +1,6 @@
 import { availablePages, canReadRoutes, filterProxies, formatBytes, PAGE_SIZE,
          statusText, usagePercent } from "./model.mjs";
+import {createHomeGlobe} from "./globe-view.mjs";
 
 const TEXT={home:"概览",proxies:"代理",profiles:"订阅",tools:"工具",routes:"分流管理",settings:"界面设置"};
 const HOST={linux_headless:"Linux 本机服务",linux_desktop:"Linux 桌面宿主",windows_desktop:"Windows 桌面宿主",macos_desktop:"macOS 桌面宿主",android_module:"Android 模块宿主"};
@@ -68,9 +69,10 @@ function home(model, navigate) {
  const left=node("div","surface"), right=node("div","surface");
  const status=statusText(model),card=node("section","card status-card");
  card.append(node("p","eyebrow",model.connected?HOST[model.host]:"本机管理 · 只读界面"));
- const layout=node("div","status-layout"),glyph=node("span","status-glyph "+status.tone),body=node("div","status-body");
- glyph.append(icon("power"));body.append(node("h2","status-head",status.label),node("p","small",status.description));
- layout.append(glyph,body);card.append(layout);
+ const layout=node("div","status-layout"),globe=createHomeGlobe(model),body=node("div","status-body");
+ body.append(node("h2","status-head",status.label),node("p","small",status.description),
+   node("p","small globe-disclaimer","地区标签示意 · 不代表实际出口"));
+ layout.append(globe.element,body);card.append(layout);
  if(model.status?.writePending)card.append(node("p","notice","宿主操作尚未确认。"));
  if(!model.connected)card.append(node("p","notice","当前不能启动、停止或修改配置。接入受支持的本机管理服务后才会提供真实信息。"));
  else card.append(node("p","small","此界面仅展示宿主回执，不提供启动、停止或修改操作。"));
@@ -100,7 +102,7 @@ function home(model, navigate) {
   p.append(button("查看订阅","btn",()=>navigate("profiles"),"arrow"));right.append(p);
  }
  if(!right.children.length)right.append(empty("暂无可验证数据","没有可用的节点、订阅或流量快照。未知状态不会显示为已连接或零流量。"));
- out.append(left,right);return out;
+ out.append(left,right);return {element:out,dispose:globe.dispose};
 }
 function appendUsage(container,usage) {
  const {label,bar}=usagePercent(usage),line=node("div","progress-line");
@@ -222,12 +224,12 @@ function settings(theme,setTheme){
  card.append(choices);out.append(card);render();return out;
 }
 /**
- * This local renderer has no I/O. Tests import it from a separate fixture
+ * This local renderer uses only static local artwork, no host I/O. Tests import it from a separate fixture
  * entry. Production calls it only with OFFLINE and never exposes a global
  * bridge, query switch or programmable command.
  */
 export function mountWorkspace(root,model,{fixture=false}={}){
- let page="home",parent="home",theme="system";
+ let page="home",parent="home",theme="system",releasePage=()=>{};
  const shell=node("div","shell"),header=node("header","toolbar"),main=node("main","main");
  main.id="main-content";main.tabIndex=-1;
  const nav=node("nav","nav");nav.setAttribute("aria-label","页面导航");
@@ -252,9 +254,10 @@ export function mountWorkspace(root,model,{fixture=false}={}){
  function setTheme(id){theme=id;if(id==="system")delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme=id;}
  function paint(){
+  releasePage();releasePage=()=>{};
   title.textContent=TEXT[page];back.hidden=!["settings","routes"].includes(page);config.hidden=page==="settings";
   switch(page){
-   case "home":content.replaceChildren(home(model,navigate));break;
+   case "home":{const rendered=home(model,navigate);content.replaceChildren(rendered.element);releasePage=rendered.dispose;break;}
    case "proxies":content.replaceChildren(proxies(model,navigate));break;
    case "profiles":content.replaceChildren(profiles(model));break;
    case "routes":content.replaceChildren(routes(model));break;
@@ -270,4 +273,5 @@ export function mountWorkspace(root,model,{fixture=false}={}){
   page=next;paint();main.scrollTop=0;main.focus({preventScroll:true});
  }
  paint();
+ return ()=>{releasePage();releasePage=()=>{};};
 }

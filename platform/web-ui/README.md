@@ -8,7 +8,7 @@ Android engine APKs are untouched.
 The visual tokens follow [UI-DESIGN-SYSTEM](../../docs/UI-DESIGN-SYSTEM.md)
 and the [three-layer Android/Magisk design](../../docs/ANDROID-MAGISK-UX-AND-CONTROL.md):
 neutral light/dark surfaces, 16–20px page gutter, 18px cards, 48px hit
-targets, original line icons and no ongoing animations. Actual viewport
+targets, original line icons, a shared decorative Earth, and no ongoing animations. Actual viewport
 controls layout: <600px single-column overview and 2-column node cards;
 600–899px adaptive 2-column overview / 3-column nodes; >=900px a sidebar
 with the same components. The main region scrolls independently to preserve
@@ -21,7 +21,10 @@ no traffic values and no unsupported navigation. Only local appearance can
 be changed. There is no daemon address, fetch, web socket, bridge to an
 external application, root operation, secret, filesystem API, configuration
 mutation, network API, automatic polling, or background tracking. The page
-works without external fonts, image requests or JS frameworks.
+works without external fonts/images or JS frameworks. The Earth artwork
+is a packaged local, historical texture, not a network map service. See
+[GLOBE-MODEL-CANDIDATE](GLOBE-MODEL-CANDIDATE.md) for provenance and
+strict region/aggregate activity gates.
 
 The model validates the same fields and bounds of rust-control's v1
 ReadStatus (platform/rust-control/src/model.rs), including canonical
@@ -83,14 +86,16 @@ features the host cannot report.
 
 ## Preview, verification and deployment scope
 
-The deliberately separate tests/preview*.html pages import only synthetic
+The deliberately separate tests/preview*.html and tests/globe-preview.html pages import only synthetic
 fixtures and have a visible persistent banner. They are visual/test source,
 not real host statuses, and must never be included in any production static
 bundle. The actual production entry never imports fixtures, accepts URL query
 switches, loads localStorage, or listens to cross-frame messages.
 
 Deployable file allowlist for a future authenticated host (not served by
-this candidate): index.html, styles.css, main.mjs, ui.mjs, model.mjs.
+this candidate): index.html, styles.css, main.mjs, ui.mjs, model.mjs,
+globe-model.mjs, globe-view.mjs, globe-texture.mjs, globe-atlas.mjs,
+globe-earth-texture.jpg.
 Serve all via a trusted local adapter HTTPS/local IPC solution only after
 security acceptance; serve modules with the appropriate JavaScript MIME.
 The offline page has a restrictive CSP with connect-src 'none'; future
@@ -104,7 +109,7 @@ of a service. The HTML fallback still states unknown, without real activity.
 
 Run:
 
-    node --test tests/model.test.mjs tests/static.test.mjs
+    node --test tests/model.test.mjs tests/static.test.mjs tests/globe-model.test.mjs tests/globe-texture.test.mjs
     # Install Playwright + Chromium in isolated test tooling if not available.
     python tests/browser_test.py --screenshots /optional/output/directory
 

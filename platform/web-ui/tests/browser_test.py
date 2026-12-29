@@ -11,14 +11,15 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from time import monotonic
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
-FILES={"/","/index.html","/main.mjs","/model.mjs","/ui.mjs","/styles.css",
+FILES={"/","/index.html","/main.mjs","/model.mjs","/ui.mjs","/styles.css","/globe-model.mjs","/globe-view.mjs","/globe-atlas.mjs","/globe-texture.mjs","/globe-earth-texture.jpg",
        "/tests/fixtures.mjs","/tests/preview.html","/tests/preview.mjs",
        "/tests/preview-large.html","/tests/preview-large.mjs",
-       "/tests/preview-global.html","/tests/preview-global.mjs"}
+       "/tests/preview-global.html","/tests/preview-global.mjs","/tests/globe-preview.html","/tests/globe-preview.mjs"}
 class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if urlsplit(self.path).path not in FILES:
@@ -71,11 +72,17 @@ def run(output: Path|None):
             assert page.locator(".status-head").inner_text()=="无法确认状态"
             assert page.locator("nav button").count()==1
             assert page.locator(".fixture").count()==0
+            page.wait_for_selector('.home-globe[data-texture="ready"]')
+            assert page.locator(".home-globe").get_attribute("data-regions")=="0"
+            assert page.locator(".home-globe").get_attribute("data-current")=="no"
+            assert page.locator(".home-globe").get_attribute("data-moving")=="false"
+            assert page.locator("button.home-globe").count()==0
             assert not page.get_by_role("button",name="分流",exact=True).count()
             assert page.get_by_text("当前不能启动、停止或修改配置。",exact=False).count()==1
             click("界面设置");click("深色");assert page.locator("html").get_attribute("data-theme")=="dark"
             click("返回");assert page.locator(".status-head").inner_text()=="无法确认状态"
             geometry();passed+=1
+            page.wait_for_selector('.home-globe[data-texture="ready"]')
             if output: page.screenshot(path=str(output/"production-offline.png"))
 
             for width,height in [(320,720),(360,800),(393,852),(412,915),
@@ -89,6 +96,10 @@ def run(output: Path|None):
                         result=geometry();assert abs(float(result["font"].removesuffix("px"))-16*font)<.3,result
                         assert page.locator(".fixture").inner_text().startswith("合成设计预览")
                         assert page.locator(".status-head").inner_text()=="核心与接入已验证"
+                        page.wait_for_selector('.home-globe[data-texture="ready"]')
+                        assert page.locator(".home-globe").get_attribute("data-regions")=="4"
+                        assert page.locator(".home-globe").get_attribute("data-current")=="yes"
+                        assert page.locator(".home-globe").get_attribute("data-moving")=="false"
                         # Theme, navigation and card layout are the real document.
                         click("代理");geometry()
                         if width>=600:assert page.locator(".node-grid").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==3
@@ -115,7 +126,7 @@ def run(output: Path|None):
                         assert page.evaluate("document.getAnimations().length")==0
                         passed+=1
                         if output and font==1 and (width,scheme) in ((320,"light"),(393,"dark"),(1280,"light"),(844,"dark")):
-                            click("返回");click("概览");geometry();page.screenshot(path=str(output/f"home-{width}-{scheme}.png"))
+                            click("返回");click("概览");geometry();page.wait_for_selector('.home-globe[data-texture="ready"]');page.screenshot(path=str(output/f"home-{width}-{scheme}.png"))
                             click("代理");geometry();page.screenshot(path=str(output/f"proxies-{width}-{scheme}.png"))
             # Physical keyboard interaction / focus, zoomed short viewport.
             page.set_viewport_size({"width":360,"height":300})
@@ -141,6 +152,76 @@ def run(output: Path|None):
             assert page.locator(".node-card").count()==1
             assert page.locator(".node-card h3").inner_text().endswith("4096")
             geometry();passed+=1
+            # Actual local texture and bounded canvas activity, using a
+            # separately watermarked synthetic owner/session projection.
+            page.set_viewport_size({"width":360,"height":720})
+            page.emulate_media(color_scheme="light",reduced_motion="no-preference")
+            page.goto(url+"/tests/globe-preview.html")
+            page.wait_for_selector('.home-globe[data-texture="ready"]')
+            info=lambda:page.evaluate("syntheticGlobe.inspect()")
+            def wait_globe(predicate):
+                # Poll data through direct Playwright evaluation, without
+                # wait_for_function's internal JavaScript eval under CSP.
+                deadline=monotonic()+4
+                while not predicate(info()):
+                    if monotonic()>=deadline: raise AssertionError(info())
+                    page.wait_for_timeout(20)
+            wait_globe(lambda s:s["intersecting"])
+            assert info()["frames"]==0 and info()["rasterBuilds"]==1
+            assert info()["arcCount"]==2 and info()["regionCount"]==7
+            pixels=page.locator(".globe-map").evaluate("""e=>{
+              const c=e.getContext("2d"),w=e.width,h=e.height;
+              const corner=c.getImageData(0,0,1,1).data;
+              const middle=c.getImageData(Math.floor(w/2),Math.floor(h/2),1,1).data;
+              return {corner:corner[3],center:middle[3],w,h};
+            }""")
+            assert pixels["corner"]==0 and pixels["center"]==255 and pixels["w"]<=264
+            page.evaluate("syntheticGlobe.sample(0,0)");page.wait_for_timeout(60)
+            page.evaluate("syntheticGlobe.sample(0,0)");page.wait_for_timeout(100)
+            assert info()["frames"]==0 and not info()["moving"] and info()["rasterBuilds"]==1
+            if output:page.locator(".home-globe").screenshot(path=str(output/"synthetic-cold-blue-texture.png"))
+            page.evaluate("syntheticGlobe.sample(5,1)")
+            wait_globe(lambda s:s["moving"])
+            page.wait_for_timeout(1150);count=info()["frames"]
+            assert 1<=count<=25 and not info()["moving"] and info()["rasterBuilds"]==1,info()
+            page.wait_for_timeout(150);assert info()["frames"]==count
+            passed+=1
+            # Reduced motion stops a running event and suppresses new events.
+            page.evaluate("syntheticGlobe.sample(1,0)")
+            wait_globe(lambda s:s["moving"])
+            page.emulate_media(reduced_motion="reduce")
+            wait_globe(lambda s:not s["moving"])
+            count=info()["frames"]
+            page.evaluate("syntheticGlobe.sample(10,0)");page.wait_for_timeout(100)
+            page.evaluate("syntheticGlobe.sample(10,0)");page.wait_for_timeout(120)
+            assert info()["frames"]==count and not info()["moving"]
+            passed+=1
+            # Actual viewport visibility cancels motion and does not auto-resume.
+            page.emulate_media(reduced_motion="no-preference")
+            page.evaluate("syntheticGlobe.sample(0,0)");page.wait_for_timeout(60)
+            page.evaluate("syntheticGlobe.sample(0,2)")
+            wait_globe(lambda s:s["moving"])
+            page.evaluate("window.scrollTo(0,document.body.scrollHeight)")
+            wait_globe(lambda s:not s["intersecting"] and not s["moving"])
+            count=info()["frames"];page.wait_for_timeout(150);assert info()["frames"]==count
+            page.evaluate("window.scrollTo(0,0)")
+            wait_globe(lambda s:s["intersecting"])
+            page.wait_for_timeout(100);assert info()["frames"]==count
+            # Single-region actual delta may pulse its own current center,
+            # never fabricate a second location/line/particle.
+            page.evaluate("syntheticGlobe.single()")
+            assert info()["arcCount"]==0 and info()["regionCount"]==1
+            page.evaluate("syntheticGlobe.sample(0,0)");page.wait_for_timeout(60)
+            page.evaluate("syntheticGlobe.sample(2,0)")
+            wait_globe(lambda s:s["moving"])
+            assert info()["frames"]>count
+            # Offline clears selected geography and cancels future activity.
+            page.evaluate("syntheticGlobe.offline()")
+            page.wait_for_selector('.home-globe[data-state="neutral"][data-regions="0"]')
+            assert not info()["moving"] and info()["markerCount"]==0 and info()["arcCount"]==0
+            page.evaluate("syntheticGlobe.dispose()")
+            assert info()["disposed"] and not info()["moving"]
+            passed+=1
             assert not external, external
             assert not writes, writes
             assert not errors, errors

@@ -81,3 +81,50 @@ input order, 10,000 particle-buffer writes, and count/immutability bounds.
 This is host geometry validation, not Android Canvas rendering, frame
 rate or battery measurement. Real UI/device acceptance belongs to the
 view/integration lane.
+
+## Textured Earth button (cold-blue cinematic candidate)
+
+The Android button uses a real, fixed, offline equirectangular RGB surface
+texture rather than the legacy land dots/grid. The existing atlas still
+classifies labels and preserves all known subscription region IDs through
+front markers and explicitly hollow rear direction/cluster indicators.
+Region markers are approximate illustrations from subscription labels, not
+observed IP geolocation. At most two front-hemisphere schematic arcs and
+one particle per arc illustrate only measured aggregate movement. No
+network requests, cloud simulation, new permissions or location services
+are involved. Unknown/empty catalogs cannot invent markers or activity.
+
+Texture credit: NASA Earth Observatory / Blue Marble Next Generation,
+R. Stöckli, E. Vermote, N. Saleous, R. Simmon, D. Herring (2005);
+[July 2004 topography and bathymetry](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/).
+[Dataset manual (WGS84 Plate Carrée, global extent -180,+90 to +180,-90)](https://eoimages.gsfc.nasa.gov/images/imagerecords/74000/74343/readme.pdf).
+The selected monthly historical composite is not real-time weather; no
+artificial cloud layer or altered geographic content is used.
+[NASA Earth Science reuse guidance](https://science.nasa.gov/earth/faq/)
+and [NASA image/media guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/)
+allow reuse of unmarked NASA imagery with credit and no implied endorsement.
+No NASA logo, emblem or endorsement is included. The verified official
+[source JPEG](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography-bathymetry/july/world.topo.bathy.200407.3x5400x2700.jpg)
+has 5400×2700 RGB pixels and SHA-256
+`4f4240673a3a1b173d61b92ca4b07bac5fd17059ea5f725ba6da5a9c5386b7ba`.
+The supplied 512×256 drawable JPG is 33,753 bytes, SHA-256
+`5703db162a3da480e75d184bd28dbb2c6d46dd4bb0893f40e4e85cfc881f18c2`.
+Resize with the offline generator (Pillow 13.0.0, LANCZOS, quality88,
+4:2:0 chroma):
+```sh
+python tools/globe-atlas/generate_home_globe_texture.py world.topo.bathy.200407.3x5400x2700.jpg design/src/main/res/drawable-nodpi/home_globe_earth_texture.jpg
+```
+A 1024×512 comparison asset (109,810 bytes) was evaluated, but is not shipped
+in this candidate. 512 is enough for the preferred 132dp control with a
+small app-size footprint. The pure Kotlin renderer uses shared projection
+basis, bilinear texture sampling with wrapped longitude, shadow/soft cool
+light and a subdued limb. Cache rebuilds when actual globe camera, running
+state or pixel size change, capped at 384px, cooperatively cancellable off
+the main thread. An epoch fence rejects results for retired keys or
+invisible views. Surface content isn't regenerated for idle/traffic frames
+or unchanged catalog membership. The old small power glyph is removed
+from the globe: the entire existing button remains the only power control
+and existing label/accessibility/pressed feedback stays in place.
+
+Android visual/device/power/frame performance still requires device
+acceptance; pure JVM geometry and rendering tests do not imply this.

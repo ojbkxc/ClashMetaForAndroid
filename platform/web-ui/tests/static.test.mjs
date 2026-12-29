@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const root=new URL("../",import.meta.url);
 const read=name=>readFileSync(new URL(name,root),"utf8");
-const files=["index.html","styles.css","main.mjs","ui.mjs","model.mjs"];
+const files=["index.html","styles.css","main.mjs","ui.mjs","model.mjs","globe-model.mjs","globe-view.mjs","globe-atlas.mjs","globe-texture.mjs"];
 test("production entry statically mounts OFFLINE only, no fixture imports",()=>{
  const main=read("main.mjs").replace(/\/\/[^\n]*/g,"").split("\n").map(x=>x.trim()).filter(Boolean).join("\n");
  assert.equal(main,'import { mountWorkspace } from "./ui.mjs";\nimport { OFFLINE } from "./model.mjs";\n\nmountWorkspace(document.getElementById("app"), OFFLINE);'.replace("\n\n","\n").trim());

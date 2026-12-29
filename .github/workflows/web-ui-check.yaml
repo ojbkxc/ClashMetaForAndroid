@@ -4,6 +4,10 @@ on:
     branches: [main]
     paths:
       - 'platform/web-ui/**'
+      - 'tools/globe-atlas/**'
+      - 'design/src/main/res/drawable-nodpi/home_globe_earth_texture.jpg'
+      - 'design/src/main/java/com/github/kr328/clash/design/model/HomeGlobeAtlas.kt'
+      - 'design/src/main/java/com/github/kr328/clash/design/model/HomeGlobeTextureRenderer.kt'
       - 'platform/rust-control/**' # shared ReadStatus contract and state fences
       - 'platform/rust-web-projection/**'
       - '.github/workflows/web-ui-check.yaml'
@@ -21,9 +25,13 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: Verify exact shared globe assets
+        run: |
+          python3 tools/globe-atlas/export_web_globe_atlas.py --check
+          python3 tools/globe-atlas/export_web_globe_texture.py --check
       - name: Verify offline model and static safety
         working-directory: platform/web-ui
-        run: node --test tests/model.test.mjs tests/static.test.mjs
+        run: node --test tests/model.test.mjs tests/static.test.mjs tests/globe-model.test.mjs tests/globe-texture.test.mjs
   projection:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

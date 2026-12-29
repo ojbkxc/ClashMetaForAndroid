@@ -327,7 +327,8 @@ object HomeGlobeGeometry {
      * No current/unknown region input produces no "active" indicator or
      * connection arcs: the overview remains purely decorative.
      */
-    fun build(currentRegion: String?, regionIds: Collection<String>, showAllRegions: Boolean = true): Scene {
+    fun build(currentRegion: String?, regionIds: Collection<String>, showAllRegions: Boolean = true,
+              includeLegacySurface: Boolean = true): Scene {
         val current = normalized(currentRegion)
         // Bounded by the exact ISO code universe rather than allocating a
         // second list for every node/alias supplied by the caller.
@@ -341,8 +342,10 @@ object HomeGlobeGeometry {
         val center = current?.let { regionCoordinates[codeIndex.getValue(it)] } ?: neutralCenter(ids)
         val projection = Projection(center)
         val markers = placeMarkers(ids, current, projection, showAllRegions)
-        val arcs = arcs(current, markers)
-        return Scene(current, center, ids.size, land(projection), grid(projection), markers,
+        val arcs = if (includeLegacySurface) arcs(current, markers) else Arcs(FloatArray(0), FloatArray(0), 0)
+        return Scene(current, center, ids.size,
+            if (includeLegacySurface) land(projection) else FloatArray(0),
+            if (includeLegacySurface) grid(projection) else FloatArray(0), markers,
             arcs.segments, arcs.points, arcs.count)
     }
 }
