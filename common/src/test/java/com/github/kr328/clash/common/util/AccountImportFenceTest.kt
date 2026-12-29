@@ -100,7 +100,12 @@ class AccountImportFenceTest {
         val actual=runCatching {
             AccountImportFence.commitIfCurrent(root,proof,source) { throw expected }
         }.exceptionOrNull()
-        assertSame(expected,actual)
+        // Coroutines may copy recoverable exceptions to stitch stack traces
+        // when JVM assertions/debug recovery are enabled. Require the original
+        // failure to be preserved, not a reference identity across dispatchers.
+        assertTrue(actual is IllegalStateException)
+        assertEquals(expected.message, actual?.message)
+        assertTrue(generateSequence(actual) { it.cause }.any { it === expected })
         assertTrue(AccountImportFence.revoke(root))
     }
 }
