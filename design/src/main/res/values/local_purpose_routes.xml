@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="local_purpose_entry">Routing management</string>
+    <string name="local_purpose_quick">Routing</string>
     <string name="local_purpose_title">Routing management</string>
     <string name="local_purpose_explanation">Choose routes by service; unset services inherit defaults or the subscription. Rule mode only, subscription precedence. Region restrictions still apply. Service domains only, not the entire app.</string>
     <string name="local_purpose_follow">Follow subscription</string>

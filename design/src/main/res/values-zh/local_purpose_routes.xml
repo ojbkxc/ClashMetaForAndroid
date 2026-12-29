@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="local_purpose_entry">分流管理</string>
+    <string name="local_purpose_quick">分流</string>
     <string name="local_purpose_title">分流管理</string>
     <string name="local_purpose_explanation">未设置服务继承默认或订阅。仅规则模式生效，订阅优先；地区限制仍适用。仅匹配服务域名，并非整个应用。</string>
     <string name="local_purpose_follow">跟随订阅</string>

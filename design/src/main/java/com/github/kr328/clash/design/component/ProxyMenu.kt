@@ -45,8 +45,6 @@ class ProxyMenu(
     private val testCoverage: () -> String?,
     private val restoreDefaultMode: () -> Unit,
     private val canRestoreDefaultMode: () -> Boolean,
-    private val canConfigurePurposes: () -> Boolean,
-    private val configurePurposes: () -> Unit,
     private val subscriptionHints: () -> List<String> = { emptyList() },
 ) {
     fun show() {
@@ -268,8 +266,6 @@ class ProxyMenu(
         val sorts = listOf(ProxySort.Default, ProxySort.Title, ProxySort.Delay)
         choice(list, R.drawable.ic_baseline_swap_vert, R.string.sort, listOf(R.string.default_, R.string.name, R.string.route_sort_node_latency),
             sorts.indexOf(uiStore.proxySort)) { uiStore.proxySort = sorts[it]; requests.trySend(ProxyDesign.Request.ReloadAll) }
-        // Frequently used, user-configured routing belongs at the first menu level.
-        if (canConfigurePurposes()) row(list, R.drawable.ic_home_settings_line, R.string.local_purpose_entry, action = configurePurposes)
         val advanced = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE

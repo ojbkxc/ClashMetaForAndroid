@@ -149,8 +149,6 @@ class ProxyDesign(
             testCoverage = { coverageDetail() },
             restoreDefaultMode = { requestMode(null) },
             canRestoreDefaultMode = { overrideMode != null },
-            canConfigurePurposes = { effectiveMode == TunnelState.Mode.Rule },
-            configurePurposes = { openLocalPurposeRoutes() },
             subscriptionHints = { if (canBrowseGroup(visibleGroup)) adapter.subscriptionHintsAt(visibleGroup) else emptyList() },
         )
     }
@@ -341,8 +339,17 @@ class ProxyDesign(
         }
         binding.regionFilterExpand.setOnClickListener { openRegionSheet() }
         binding.regionFilterClear.setOnClickListener { clearRouteFilters() }
-        // Compare against the full row minus the clear target, *not* the
-        // current scrollbar width. The disclosure button cannot create
+        binding.localPurposeQuick.apply {
+            val density = context.resources.displayMetrics.density
+            val inset = (8f * density).toInt()
+            background = InsetDrawable(routeChipBackground(false, neutralFill = true, radiusDp = 16f), 0, inset, 0, inset)
+            setPaddingRelative((12f * density).toInt(), (8f * density).toInt(),
+                (12f * density).toInt(), (8f * density).toInt())
+            setOnClickListener { openLocalPurposeRoutes() }
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateRegionOverflow() }
+        }
+        // Compare against the full row minus fixed clear/routing targets,
+        // *not* the current scrollbar width. The disclosure cannot create
         // its own overflow or oscillate as it becomes visible.
         binding.regionFilterRow.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             updateRegionOverflow()
@@ -352,6 +359,7 @@ class ProxyDesign(
         }
         binding.regionFilterScroll.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
             if (right - left != oldRight - oldLeft) {
+                updateRegionOverflow()
                 lastDisplayedRegion = null
                 revealSelectedRegion()
             }
@@ -575,10 +583,16 @@ class ProxyDesign(
         val row = binding.regionFilterRow
         val expand = binding.regionFilterExpand
         val clear = binding.regionFilterClear
-        val show = row.visibility == View.VISIBLE &&
+        val routing = binding.localPurposeQuick
+        fun occupied(view: View): Int {
+            if (view.visibility != View.VISIBLE) return 0
+            val margins = view.layoutParams as? LinearLayout.LayoutParams
+            return maxOf(view.measuredWidth, view.minimumWidth, margins?.width?.coerceAtLeast(0) ?: 0) +
+                (margins?.marginStart ?: 0) + (margins?.marginEnd ?: 0)
+        }
+        val show = row.visibility == View.VISIBLE && binding.regionFilterScroll.visibility == View.VISIBLE &&
             RegionSheetLayout.needsDisclosure(binding.regionFilterContainer.width,
-                row.width - row.paddingLeft - row.paddingRight,
-                if (clear.visibility == View.VISIBLE) (48f * context.resources.displayMetrics.density + 0.5f).toInt() else 0)
+                row.width - row.paddingLeft - row.paddingRight, occupied(clear) + occupied(routing))
         val desired = if (show) View.VISIBLE else View.GONE
         if (expand.visibility != desired) {
             expand.visibility = desired
@@ -636,7 +650,13 @@ class ProxyDesign(
     private fun updateRegionVisibility() {
         val show = scope.allows(groupNames.getOrNull(visibleGroup)) &&
             availableRegionPatterns?.any { it.isNotEmpty() } == true
-        binding.regionFilterRow.visibility = if (show) View.VISIBLE else View.GONE
+        val showRouting = effectiveMode == TunnelState.Mode.Rule
+        binding.localPurposeQuick.visibility = if (showRouting) View.VISIBLE else View.GONE
+        binding.localPurposeQuick.isEnabled = showRouting
+        // A subscription without named regions still has a rule-management entry.
+        // INVISIBLE retains the weighted spacer so the entry stays at the end.
+        binding.regionFilterScroll.visibility = if (show) View.VISIBLE else View.INVISIBLE
+        binding.regionFilterRow.visibility = if (show || showRouting) View.VISIBLE else View.GONE
         // All resets only the region and preserves the user's text search.
         // The separate close target clears both filters with one tap.
         binding.regionFilterClear.visibility = if (show && uiStore.proxyRegionFilter.isNotEmpty()) View.VISIBLE else View.GONE
@@ -644,6 +664,7 @@ class ProxyDesign(
             lastDisplayedRegion = null
             regionSheet?.dismiss()
             regionSheet = null
+            binding.regionFilterExpand.visibility = View.GONE
         } else binding.regionFilterRow.doOnLayout {
             updateRegionOverflow()
             revealSelectedRegion()

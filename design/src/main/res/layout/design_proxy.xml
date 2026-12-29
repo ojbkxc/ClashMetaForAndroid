@@ -233,7 +233,7 @@
 
                         </LinearLayout>
 
-                        <!-- Scrollable region pills; disclosure and clear stay fixed at the trailing edge. -->
+                        <!-- Scrollable region pills; disclosure, clear and rule-only routing stay fixed at the trailing edge. -->
                         <LinearLayout
                             android:id="@+id/region_filter_row"
                             android:layout_width="match_parent"
@@ -286,6 +286,26 @@
                                 android:padding="14dp"
                                 android:src="@drawable/ic_baseline_close"
                                 android:tint="?attr/colorOnSurface"
+                                android:visibility="gone" />
+
+                            <TextView
+                                android:id="@+id/local_purpose_quick"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:minWidth="56dp"
+                                android:minHeight="48dp"
+                                android:layout_marginStart="4dp"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:paddingHorizontal="12dp"
+                                android:paddingVertical="8dp"
+                                android:text="@string/local_purpose_quick"
+                                android:contentDescription="@string/local_purpose_entry"
+                                android:textColor="?attr/colorOnSurface"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold"
                                 android:visibility="gone" />
                         </LinearLayout>
 

@@ -45,6 +45,12 @@ class RegionFilterPolishTest {
         assertTrue(RegionSheetLayout.needsDisclosure(281, 280, 0))
         assertTrue(RegionSheetLayout.needsDisclosure(280, 280, 48))
         assertFalse(RegionSheetLayout.needsDisclosure(232, 280, 48))
+        // The fixed rule-routing button consumes measured trailing space but
+        // disclosure itself is deliberately excluded, avoiding oscillation.
+        assertFalse(RegionSheetLayout.needsDisclosure(216, 280, 64))
+        assertTrue(RegionSheetLayout.needsDisclosure(217, 280, 64))
+        assertFalse(RegionSheetLayout.needsDisclosure(168, 280, 64 + 48))
+        assertTrue(RegionSheetLayout.needsDisclosure(169, 280, 64 + 48))
     }
 
     @Test fun measuredGridAdaptsAcrossWidthsAndLargeFontsWithoutClippingCells() {

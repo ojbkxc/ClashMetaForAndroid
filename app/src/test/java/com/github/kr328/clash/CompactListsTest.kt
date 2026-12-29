@@ -23,17 +23,30 @@ class CompactListsTest {
         assertTrue(row.getAttributeNS(android, "text").contains("profile.type == Type.Url ? @string/profile_ui_unsaved"))
     }
 
-    @Test fun purposeSettingsLiveOnlyInMoreAndEmptySelectionCardIsHidden() {
+    @Test fun purposeSettingsLiveAtFixedRegionRowEndAndEmptySelectionCardIsHidden() {
         val doc = layout("design_proxy.xml")
         val nodes = doc.getElementsByTagName("*")
         assertFalse((0 until nodes.length).map { nodes.item(it) as Element }
             .any { it.getAttributeNS(android, "id") == "@+id/local_purpose_settings" })
         val source = repo.resolve("design/src/main/java/com/github/kr328/clash/design/ProxyDesign.kt").readText()
         assertTrue(source.contains("binding.chooseRoutePurpose.visibility == View.VISIBLE"))
-        assertTrue(source.contains("configurePurposes = { openLocalPurposeRoutes() }"))
+        val row = (0 until nodes.length).map { nodes.item(it) as Element }.single {
+            it.getAttributeNS(android, "id") == "@+id/region_filter_row"
+        }
+        val quick = (0 until nodes.length).map { nodes.item(it) as Element }.single {
+            it.getAttributeNS(android, "id") == "@+id/local_purpose_quick"
+        }
+        assertEquals(row, quick.parentNode)
+        assertEquals(quick, (0 until row.childNodes.length).map { row.childNodes.item(it) }
+            .filterIsInstance<Element>().last())
+        assertEquals("48dp", quick.getAttributeNS(android, "minHeight"))
+        assertTrue(source.contains("setOnClickListener { openLocalPurposeRoutes() }"))
+        assertTrue(source.contains("val showRouting = effectiveMode == TunnelState.Mode.Rule"))
+        assertTrue(source.contains("binding.localPurposeQuick.visibility = if (showRouting) View.VISIBLE else View.GONE"))
+        assertTrue(source.contains("occupied(clear) + occupied(routing)"))
         val menu = repo.resolve("design/src/main/java/com/github/kr328/clash/design/component/ProxyMenu.kt").readText()
-        assertTrue(menu.substringBefore("val advanced = LinearLayout(context)").contains("if (canConfigurePurposes()) row(list"))
-        assertFalse(menu.contains("if (canConfigurePurposes()) row(advanced"))
+        assertFalse(menu.contains("R.string.local_purpose_entry"))
+        assertFalse(menu.contains("configurePurposes"))
     }
 
     @Test fun homeUsesCompactSubscriptionActionsAndNoInlineModeButtons() {

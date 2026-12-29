@@ -56,8 +56,8 @@ class ProxyOptionsSheetTest {
     @Test fun advancedRemainsCollapsedAndPreservesOptionalActions() {
         val advanced = source.substringAfter("val advanced = LinearLayout(context)")
         assertTrue(advanced.contains("visibility = View.GONE"))
-        assertTrue(source.substringBefore("val advanced = LinearLayout(context)").contains("if (canConfigurePurposes()) row(list"))
-        assertFalse(advanced.contains("if (canConfigurePurposes()) row(advanced"))
+        assertFalse(source.contains("R.string.local_purpose_entry"))
+        assertFalse(source.contains("canConfigurePurposes"))
         assertTrue(advanced.contains("if (canRestoreDefaultMode()) row(advanced"))
         assertTrue(advanced.contains("if (canTest()) row(advanced"))
         assertTrue(advanced.contains("route_latency_help_body"))
