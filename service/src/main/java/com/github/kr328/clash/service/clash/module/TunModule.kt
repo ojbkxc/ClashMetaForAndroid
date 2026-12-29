@@ -45,9 +45,15 @@ class TunModule(private val vpn: VpnService) {
     }
 
     fun attach(device: TunDevice) {
-        if (Clash.isRust) return com.github.kr328.clash.core.rust.RustEngineRuntime.attachTun(vpn, device.fd) {
-            uid, profile, revision -> AppPurposeIdentity.packageForVerifiedUid(vpn, uid, profile, revision)
-        }
+        if (Clash.isRust) return com.github.kr328.clash.core.rust.RustEngineRuntime.attachTun(
+            vpn, device.fd,
+            verifyPurposeBinding = { uid, profile, revision, pkg ->
+                AppPurposeIdentity.verifyPublishedBinding(vpn, uid, profile, revision, pkg)
+            },
+            verifyPurposePackage = { uid, profile, revision ->
+                AppPurposeIdentity.packageForVerifiedUid(vpn, uid, profile, revision)
+            },
+        )
         Clash.startTun(
             fd = device.fd,
             stack = device.stack,

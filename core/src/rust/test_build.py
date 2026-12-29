@@ -63,7 +63,7 @@ class NativeBuildTests(unittest.TestCase):
                         "--source", str(local), "--dest", str(out), "--offline"], check=True)
         self.assertEqual(PATCHED_LIB, digest((out / "src/lib.rs").read_bytes()))
         self.assertEqual("uncommitted input must be ignored", path.read_text())
-        self.assertEqual(28, len((ROOT / "core/src/rust/jni.exports").read_text().splitlines()))
+        self.assertEqual(29, len((ROOT / "core/src/rust/jni.exports").read_text().splitlines()))
 
 if __name__ == "__main__":
     unittest.main()

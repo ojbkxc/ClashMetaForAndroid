@@ -46,6 +46,8 @@ internal object MeowCore {
     external fun nativeApiSecret(): String?
     external fun nativeTunIpv6(): Boolean
     external fun nativeStartTun2Socks(vpnService: Any, fd: Int, dnsPort: Int): Int
+    // Inert native candidate. No service code registers app-purpose guards yet.
+    external fun nativeStartTunWithPurpose(vpnService: Any, fd: Int, dnsPort: Int, guard: String): Int
     external fun nativeStopEngine()
     external fun nativeIsRunning(): Boolean
     external fun nativeGetUploadTraffic(): Long

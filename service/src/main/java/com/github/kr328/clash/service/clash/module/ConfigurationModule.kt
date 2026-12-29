@@ -108,7 +108,10 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
                         SelectionDao().removeSelections(profile.uuid, remove)
                     }
 
-                    if (Clash.isRust) attachRust!!.invoke()
+                    if (Clash.isRust) {
+                        attachRust!!.invoke()
+                        LocalPurposeRoutes.assertRustAttached(service, current)
+                    }
 
                     StatusProvider.profileLoaded(service, profile.name) { first ->
                         if (first) {

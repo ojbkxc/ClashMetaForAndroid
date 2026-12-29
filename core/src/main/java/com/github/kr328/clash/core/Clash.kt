@@ -6,6 +6,8 @@ import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.core.rust.RustControl
 import com.github.kr328.clash.core.go.GoConnectionDetailsReader
 import com.github.kr328.clash.core.rust.RustEngineRuntime
+import com.github.kr328.clash.core.rust.RustPurposePrepared
+import com.github.kr328.clash.core.rust.RustPurposeLoadedReceipt
 import com.github.kr328.clash.core.rust.RustNodeShares
 import com.github.kr328.clash.core.rust.RustNodeShareRuntime
 import android.net.InetAddresses
@@ -23,6 +25,11 @@ import java.net.InetSocketAddress
 
 object Clash {
     val isRust: Boolean get() = BuildConfig.CORE_ENGINE == "rust"
+    // Candidate integration only. This is deliberately NOT a live capability
+    // receipt. Enable solely after the authorized service transaction, ARM64
+    // JNI/R8 tests and real Android identity/TUN verification are complete.
+    private const val RUST_PURPOSE_WIRING_ENABLED = false
+    val rustPurposeWiringEnabled: Boolean get() = isRust && RUST_PURPOSE_WIRING_ENABLED
     private fun unsupported(feature: String): Nothing =
         throw ClashException("Rust 版暂不支持：$feature")
     private inline fun result(block: () -> Unit) = CompletableDeferred<Unit>().apply {
@@ -50,6 +57,45 @@ object Clash {
             // Startup proved the actual staged bytes before native readiness;
             // the private credential-bearing copy has already been deleted.
             RustNodeShareRuntime.shares.bind(startup, path, before, expectedPreparedDigest)
+        }
+    }
+
+    /** Internal service-only candidate path; currently unused by the normal
+     * loader. It never bypasses source/profile binding or the original share
+     * permission. Call under ProfileProcessor.edit with a trusted compiler result. */
+    fun startRustProfileWithPurpose(
+        path: File, ipv6: Boolean, prepared: RustPurposePrepared, shareLocalFile: Boolean = false,
+    ) {
+        check(rustPurposeWiringEnabled && !RustEngineRuntime.isRunning()) { "Rust 分流候选尚未启用或内核状态无法验证" }
+        val canonical = path.canonicalFile
+        check(canonical.name == prepared.profileId && canonical.resolve("config.yaml").canonicalFile ==
+            canonical.resolve("config.yaml") &&
+            RustNodeShares.digestFile(canonical.resolve("config.yaml")) == prepared.sourceDigest) {
+            "Rust 分流订阅已变更，请重新选择"
+        }
+        RustNodeShareRuntime.shares.clear()
+        val mode = RustProfile.mode().ifEmpty { prepared.plan.mode }
+        val home = Global.application.noBackupFilesDir.resolve("rust-runtime").resolve(canonical.name).resolve("meow")
+        val startup = RustEngineRuntime.startWithPurpose(home, prepared, mode, ipv6)
+        try {
+            check(RustNodeShares.digestFile(canonical.resolve("config.yaml")) == prepared.sourceDigest) {
+                "Rust 分流订阅已变更，请重新连接"
+            }
+            if (shareLocalFile) {
+                RustNodeShareRuntime.shares.bind(startup, canonical, prepared.sourceDigest, prepared.plan.runtimeDigest)
+            }
+        } catch (_: Exception) {
+            RustEngineRuntime.stop()
+            throw IllegalStateException("Rust 分流订阅无法验证，连接已停止")
+        }
+    }
+
+    /** Query only the currently attached verified candidate. A changed
+     * source/profile/revision cannot borrow an older engine's receipt. */
+    fun queryRustPurposeReceipt(path: File, revision: String, sourceDigest: String): RustPurposeLoadedReceipt? {
+        if (!rustPurposeWiringEnabled || RustNodeShares.digestFile(path.resolve("config.yaml")) != sourceDigest) return null
+        return RustEngineRuntime.purposeReceipt(path.name, revision, sourceDigest)?.takeIf {
+            RustNodeShares.digestFile(path.resolve("config.yaml")) == sourceDigest
         }
     }
 
@@ -368,8 +414,8 @@ object Clash {
             val encoded = ConfigurationOverrideJson.encodeToString(ConfigurationOverride.serializer(), configuration)
             RustProfile.mode() // Do not overwrite existing Go-only fields with a reduced copy.
             RustProfile.checkedMode(encoded)
-            if (slot == OverrideSlot.Session && configuration.mode != null && RustEngineRuntime.isRunning()) {
-                RustControl.setMode(configuration.mode!!)
+            if (slot == OverrideSlot.Session && configuration.mode != null) {
+                RustEngineRuntime.setModeIfRunning(configuration.mode!!)
             }
             // This is the preferences store, not Go runtime state.
         }

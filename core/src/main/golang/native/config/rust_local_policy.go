@@ -187,6 +187,10 @@ func rustExpectedAuthoredRule(raw string) rustExpectedRule {
 // check nativeValidateConfig, and read back the exact sequence from an
 // authenticated live /rules AFTER successful attach. Keep original untouched.
 func rustPrepareLocalPolicy(data []byte, websites []PurposeRoute, apps []rustVerifiedAppBinding) (rustPreparedLocalPolicy, string) {
+	return rustPrepareLocalPolicyFiltered(data, websites, apps, nil)
+}
+
+func rustPrepareLocalPolicyFiltered(data []byte, websites []PurposeRoute, apps []rustVerifiedAppBinding, blockedChildren map[string]bool) (rustPreparedLocalPolicy, string) {
 	var empty rustPreparedLocalPolicy
 	doc, top, reason := rustCheckedLocalDocument(data)
 	if reason != "" {
@@ -240,7 +244,7 @@ func rustPrepareLocalPolicy(data []byte, websites []PurposeRoute, apps []rustVer
 	for parent, children := range purposeChildren {
 		if target, ok := targets[parent]; ok {
 			for _, child := range children {
-				if _, explicit := targets[child]; !explicit {
+				if _, explicit := targets[child]; !explicit && !blockedChildren[child] {
 					targets[child] = target
 				}
 			}
@@ -275,6 +279,9 @@ func rustPrepareLocalPolicy(data []byte, websites []PurposeRoute, apps []rustVer
 	last := seq.Content[len(seq.Content)-1]
 	merged = append(merged, last)
 	prepared.Expected = append(prepared.Expected, rustExpectedAuthoredRule(rustPreviewScalarString(last)))
+	if len(merged) > 16384 {
+		return empty, "purpose_routes_too_large"
+	}
 	seq.Content = merged
 	// Strict/private runtime fields identical to RustProfileCheck. No external
 	// PROCESS/AND admission changes; this path alone generates trusted rules.

@@ -6,6 +6,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.annotation.Keep
+import com.github.kr328.clash.core.model.TunnelState
 import io.github.madeye.meow.core.MeowCore
 import java.io.File
 import java.net.InetAddress
@@ -64,6 +65,19 @@ object RustEngineRuntime {
     private var tunIpv6: Boolean? = null
     private var lastNetwork: String? = null
     private var dns = emptyList<String>()
+    // Only an explicitly prepared trusted policy can arm a guard. Never retain
+    // the credential-bearing prepared YAML or publish a receipt before attach.
+    private var purposeStagedDigest: String? = null
+    private var purposeSession: PurposeSession? = null
+    private val purposeReadback = RustPurposeReadback(::controller)
+
+    private class PurposeSession(
+        val endpoint: RustControllerEndpoint,
+        val plan: RustPurposePlan,
+        val startMode: String,
+    ) {
+        var verifier: ((Int, String, String, String) -> Boolean)? = null
+    }
 
     internal fun controller(): RustControllerEndpoint? = endpoint
 
@@ -87,6 +101,7 @@ object RustEngineRuntime {
             temporary.outputStream().use { it.write(bytes) }
             check(temporary.renameTo(config)) { "无法暂存 Rust 配置，原订阅未修改" }
             check(RustNodeShares.digestFile(config) == preparedDigest) { "Rust 配置暂存校验失败" }
+            purposeStagedDigest?.let { check(it == preparedDigest) { "Rust 分流暂存配置不一致" } }
             failure = "Rust 内核初始化失败"
             val core = MeowCore
             core.nativeSetHomeDir(home.absolutePath)
@@ -101,6 +116,12 @@ object RustEngineRuntime {
             failure = "Rust 内核无法载入配置或开启本地控制端口，请重新连接"
             check(core.nativeStartEngine("127.0.0.1:$port", secret, mode, false, ipv6, false, emptyArray()) == 0) {
                 "Rust 内核无法载入配置或开启本地控制端口，请重新连接"
+            }
+            // The native engine synchronously loaded this private staged file.
+            // Recheck its exact bytes before deleting it. The source/profile
+            // generation is separately checked by the authorized caller.
+            purposeStagedDigest?.let {
+                check(RustNodeShares.digestFile(config) == it) { "Rust 分流配置已变更" }
             }
             failure = "Rust 内核本地鉴权失败，已停止连接"
             check(core.nativeIsRunning() && core.nativeApiSecret() == secret) { "Rust 内核本地鉴权未就绪" }
@@ -130,6 +151,83 @@ object RustEngineRuntime {
             bytes.fill(0)
             temporary.delete()
             config.delete()
+        }
+    }
+
+    /** Dormant until the service explicitly passes a trusted compiled policy.
+     * Keep the same startup receipt used by ordinary local File node sharing. */
+    @Synchronized
+    internal fun startWithPurpose(
+        home: File, prepared: RustPurposePrepared, mode: String, ipv6: Boolean,
+    ): RustStartedConfigReceipt {
+        check(!ownsNative && purposeSession == null && purposeStagedDigest == null) {
+            "Rust 内核已启动，请勿重复连接"
+        }
+        require(mode in setOf("rule", "global")) { "Rust 分流运行模式无效" }
+        val plan = prepared.plan
+        check(plan.apps.isEmpty() || Build.VERSION.SDK_INT >= 29) { "当前设备无法验证应用分流" }
+        check(validate(prepared.yaml)) { "Rust 内核未通过分流配置校验，原配置未修改" }
+        purposeStagedDigest = plan.runtimeDigest
+        try {
+            val startup = start(home, prepared.yaml, mode, ipv6)
+            check(startup.digest == plan.runtimeDigest && controller() === startup.endpoint) {
+                "Rust 分流启动配置不一致"
+            }
+            val session = PurposeSession(startup.endpoint, plan, mode)
+            verifyPurposeEngine(session, mode)
+            purposeSession = session
+            return startup
+        } catch (e: Throwable) {
+            stop()
+            if (e is Error && e !is LinkageError) throw e
+            throw IllegalStateException("Rust 分流规则未能验证，连接已停止；原配置未修改")
+        } finally {
+            purposeStagedDigest = null
+        }
+    }
+
+    private fun verifyPurposeEngine(session: PurposeSession, expectedMode: String? = null): String {
+        val ep = session.endpoint
+        check(controller() === ep && MeowCore.nativeIsRunning() && MeowCore.nativeApiSecret() == ep.token)
+        val actualMode = purposeReadback.verify(ep, session.plan, expectedMode)
+        check(controller() === ep && MeowCore.nativeIsRunning() && MeowCore.nativeApiSecret() == ep.token)
+        return actualMode
+    }
+
+    /** The callback is the existing Android AppPurposeIdentity fence: it
+     * revalidates package/signing/UID and VPN scope for this revision. No
+     * generic owner lookup/cache is ever substituted for a failed binding. */
+    private fun verifiedOwners(
+        plan: RustPurposePlan, verify: (Int, String, String, String) -> Boolean,
+    ): List<RustPurposeAppBinding> {
+        if (Build.VERSION.SDK_INT < 29) return emptyList()
+        return plan.apps.filter { binding ->
+            try { verify(binding.uid, plan.profileId, plan.revision, binding.packageName) }
+            catch (_: Exception) { false }
+        }
+    }
+
+    /** No disk write or IPC projection here. A retired/other profile receives
+     * no receipt; post-attach reads compare the actual active native state.
+     * A single changed app identity is absent from verifiedApps (native AND
+     * no longer matches it), without misreporting valid siblings. */
+    @Synchronized
+    internal fun purposeReceipt(profileId: String, revision: String, sourceDigest: String): RustPurposeLoadedReceipt? {
+        val session = purposeSession ?: return null
+        val plan = session.plan
+        val verify = session.verifier ?: return null
+        if (ownedTun == null || plan.profileId != profileId || plan.revision != revision ||
+            plan.sourceDigest != sourceDigest || controller() !== session.endpoint) return null
+        try {
+            val actualMode = verifyPurposeEngine(session)
+            val apps = verifiedOwners(plan, verify)
+            return RustPurposeLoadedReceipt(plan.profileId, plan.revision, plan.sourceDigest, plan.runtimeDigest,
+                actualMode, plan.targets.mapValues { it.value.fingerprint }, plan.websiteStatus.toList(),
+                plan.appStatus.toList(), plan.apps.toList(), apps)
+        } catch (e: Throwable) {
+            stop()
+            if (e is Error && e !is LinkageError) throw e
+            throw IllegalStateException("Rust 分流实时规则不一致，连接已停止")
         }
     }
 
@@ -164,14 +262,31 @@ object RustEngineRuntime {
     /** fd is borrowed: caller closes its descriptor, and this runtime closes only its own dup. */
     @Synchronized
     fun attachTun(vpnService: VpnService, fd: Int,
+                  verifyPurposeBinding: (Int, String, String, String) -> Boolean = { _, _, _, _ -> false },
                   verifyPurposePackage: (Int, String, String) -> String? = { _, _, _ -> null }) {
         check(endpoint != null) { "Rust 配置未就绪，请重新连接" }
         check(ownedTun == null) { "Rust 隧道已连接" }
         try {
+            val purpose = purposeSession
+            if (purpose != null) {
+                check(purpose.verifier == null && verifiedOwners(purpose.plan, verifyPurposeBinding).size == purpose.plan.apps.size)
+                verifyPurposeEngine(purpose, purpose.startMode)
+            }
             val duplicate = ParcelFileDescriptor.fromFd(fd)
             ownedTun = duplicate
-            check(MeowCore.nativeStartTun2Socks(RustVpnCallbacks(vpnService, verifyPurposePackage), duplicate.fd, 1053) == 0) {
-                "Rust 隧道未能启动，请重新连接"
+            val callbacks = RustVpnCallbacks(vpnService, verifyPurposePackage)
+            val result = if (purpose != null && purpose.plan.apps.isNotEmpty()) {
+                val frame = purpose.plan.guardFrame()
+                check(frame.toByteArray(Charsets.UTF_8).size <= 64 * 1024)
+                MeowCore.nativeStartTunWithPurpose(callbacks, duplicate.fd, 1053, frame)
+            } else MeowCore.nativeStartTun2Socks(callbacks, duplicate.fd, 1053)
+            check(result == 0) { "Rust 隧道未能启动，请重新连接" }
+            if (purpose != null) {
+                // Still under the existing synchronized lifecycle/profile-edit
+                // gate, before ConfigurationModule publishes service ready.
+                verifyPurposeEngine(purpose, purpose.startMode)
+                check(verifiedOwners(purpose.plan, verifyPurposeBinding).size == purpose.plan.apps.size)
+                purpose.verifier = verifyPurposeBinding
             }
         } catch (e: Throwable) {
             stop()
@@ -182,6 +297,8 @@ object RustEngineRuntime {
 
     @Synchronized
     fun stop() {
+        purposeSession = null
+        purposeStagedDigest = null
         endpoint = null
         tunIpv6 = null
         RustControl.invalidate()
@@ -197,6 +314,16 @@ object RustEngineRuntime {
             lastNetwork = null
             fd?.close()
         }
+    }
+
+    /** Serialize mode writes with the actual purpose readback/attach gates.
+     * A normal Rule/Global toggle cannot race the same controller observation;
+     * no mode write is made against a candidate not yet attached. */
+    @Synchronized
+    internal fun setModeIfRunning(mode: TunnelState.Mode) {
+        if (!isRunning()) return
+        check(purposeSession?.let { it.verifier != null } != false) { "Rust 分流配置尚未就绪" }
+        RustControl.setMode(mode)
     }
 
     @Synchronized fun configuredTunIpv6(): Boolean? = if (endpoint != null) tunIpv6 else null

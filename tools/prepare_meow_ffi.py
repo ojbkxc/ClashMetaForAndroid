@@ -15,7 +15,7 @@ CORE_REV = "5ace53975cb654b8d26b7359bbe7390cb2c7ef61"
 CRATE = "core/src/main/rust/meow-android-ffi"
 TREE = "014500f0e447047732c1468d9363f92853fd8b24"
 LOCK = "d901f5d71ffd31bbe0b70f7e1e375090156dbabc9a25472b0b253b935bb21465"
-PATCHED_LIB = "dc5de8b9206f7ac481eae9c7e73f96770e2863a0e929694c24f6c0c5f07a6a7c"
+PATCHED_LIB = "8cfcf89931673b9a536206a6f372ece100cb576350426805902405f6db685b27"
 TOOLCHAIN = "1.100.1"
 
 def digest(data):
@@ -45,7 +45,7 @@ def prepare(repo, dest):
             f'meow-rs.git?tag=v0.34.1#{CORE_REV}"'.encode() not in lock):
         raise ValueError("unexpected Cargo.lock")
     # Do not let git apply discover or modify a parent application checkout.
-    for patch in ("controller.patch", "android-privacy.patch", "tun-fd.patch", "tun-start-receipt.patch", "profile-dns.patch", "app-policy-tests.patch"):
+    for patch in ("controller.patch", "android-privacy.patch", "tun-fd.patch", "tun-start-receipt.patch", "profile-dns.patch", "app-policy-tests.patch", "purpose-owner.patch"):
         subprocess.run(["git", "apply", "--whitespace=error", str(PINS / patch)],
                        cwd=dest, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(dest.parent.resolve())),
                        check=True)
@@ -53,7 +53,7 @@ def prepare(repo, dest):
             digest((dest / "src/logging.rs").read_bytes()) !=
             "97ecfc19cecf1810167f3dfa8960a1bc4fe850d43adf3851f81143b31c87114f"):
         raise ValueError("application controller/privacy patch not applied exactly")
-    if digest((dest / "src/tun2socks.rs").read_bytes()) != "e9cdd76673369e5760226ba1b914aa7f5c9bf61fd1b94fb556dc0cae3ce9b4dd":
+    if digest((dest / "src/tun2socks.rs").read_bytes()) != "5389bc3823045f0c923bf2623b1f054554d9c5233ba4999b799530e43a607353":
         raise ValueError("TUN ownership patch not applied exactly")
     if digest((dest / "src/engine.rs").read_bytes()) != "97a33bf79796ff934db15f29db6c923177e3735e0373ff9a131469f76391d941":
         raise ValueError("profile DNS patch not applied exactly")
@@ -61,6 +61,9 @@ def prepare(repo, dest):
         raise ValueError("upstream policy-aligned fixture patch not applied exactly")
     if digest((dest / "src/outbound.rs").read_bytes()) != "d8ac370acafb7469baee3a692b6ba9e29559fb739b8872f464635d7844fd7638":
         raise ValueError("upstream policy-aligned fixture patch not applied exactly")
+    if (digest((dest / "src/owner.rs").read_bytes()) != "a0d0d5c1c3270d42ec3c5d0cc71ad9e77ff4d40f3aa49122e2e15a86a75781df" or
+            digest((dest / "src/purpose_owner.rs").read_bytes()) != "1596921a207a9aa349701b958a258b36b1301c677ff2877918ffdf31512eeaca"):
+        raise ValueError("purpose owner candidate patch not applied exactly")
 
 def repository(source, cache, offline=False):
     if source:

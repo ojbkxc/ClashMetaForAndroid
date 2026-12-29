@@ -18,12 +18,16 @@ BRIDGE = "Lcom/github/kr328/clash/core/bridge/Bridge;"
 MEMBER = "nativeReadGoActiveConnectionSnapshot"
 JNI_SYMBOL = "Java_com_github_kr328_clash_core_bridge_Bridge_" + MEMBER
 GO_SYMBOL = "queryActiveConnectionSnapshot"
+PURPOSE_MEMBER = "nativePrepareRustLocalPolicyBytes"
+PURPOSE_JNI = "Java_com_github_kr328_clash_core_bridge_Bridge_" + PURPOSE_MEMBER
+PURPOSE_GO = "prepareRustLocalPolicy"
+PURPOSE_MEOW = "Java_io_github_madeye_meow_core_MeowCore_nativeStartTunWithPurpose"
 NATIVE = "lib/arm64-v8a/"
 
 
 class NativeDex(_dex.Dex):
     """Require the actual private, non-static native method definition ()[B."""
-    def bridge_methods(self):
+    def bridge_methods(self, member_name=MEMBER):
         for index in range(self.u32(0x60)):
             off = self.item(0x60, index, 32)
             if self.type(self.u32(off)) != BRIDGE:
@@ -49,27 +53,28 @@ class NativeDex(_dex.Dex):
                         owner, name, result, args = self.method(member)
                         if owner != BRIDGE:
                             raise ValueError("connection JNI DEX method owner mismatch")
-                        if name == MEMBER:
+                        if name == member_name:
                             native.append((result, args, access, code))
             yield native
 
 
-def verify_dex(archive):
+def verify_dex(archive, member_name=MEMBER, expected_args=()):
     dex_names = [n for n in archive.namelist()
                  if re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", n)]
     if not dex_names or len(dex_names) != len(set(dex_names)):
         raise ValueError("missing/duplicate DEX for connection JNI")
     definitions = [definition for name in dex_names
-                   for definition in NativeDex(archive.read(name)).bridge_methods()]
+                   for definition in NativeDex(archive.read(name)).bridge_methods(member_name)]
     if len(definitions) != 1:
         raise ValueError("connection JNI Bridge definition missing or duplicated")
     entries = definitions[0]
     if len(entries) != 1:
         raise ValueError("connection JNI method missing or overloaded")
     result, args, access, code = entries[0]
-    if (result != "[B" or args or code != 0 or not access & 0x100
-            or not access & 0x02 or access & 0x08):
-        raise ValueError("connection JNI descriptor/flags must be private non-static native ()[B")
+    # Require private, non-static, non-abstract native definition without a
+    # code item. Other visibility bits must not be set.
+    if result != "[B" or args != expected_args or code != 0 or access & 0x50f != 0x102:
+        raise ValueError(f"JNI descriptor/flags mismatch: {member_name}")
 
 
 def contains_symbol(output, name, defined):
@@ -88,23 +93,29 @@ def contains_symbol(output, name, defined):
     return False
 
 
-def verify_symbols(bridge, clash):
-    if not contains_symbol(bridge, JNI_SYMBOL, True):
+def verify_symbols(bridge, clash, jni_symbol=JNI_SYMBOL, go_symbol=GO_SYMBOL):
+    if not contains_symbol(bridge, jni_symbol, True):
         raise ValueError("connection JNI entry not exported by libbridge.so")
-    if not contains_symbol(bridge, GO_SYMBOL, False):
+    if not contains_symbol(bridge, go_symbol, False):
         raise ValueError("connection JNI bridge does not link the Go export")
-    if not contains_symbol(clash, GO_SYMBOL, True):
+    if not contains_symbol(clash, go_symbol, True):
         raise ValueError("connection Go entry not exported by libclash.so")
 
 
-def verify(apk):
+def verify(apk, engine=None, require_purpose=False):
     # Inspect the actual packaged shared libraries, not checkout strings.
     # Both engine variants carry the config helper, but Rust cannot query
     # these data-plane details because the native/Kotlin gates reject it.
     with ZipFile(apk) as archive, tempfile.TemporaryDirectory() as directory:
         verify_dex(archive)
+        if require_purpose:
+            if engine not in ("go", "rust"):
+                raise ValueError("purpose policy verification needs explicit engine")
+            verify_dex(archive, PURPOSE_MEMBER, ("[B", "[B"))
         symbols = {}
-        for lib in ("libbridge.so", "libclash.so"):
+        libs = ("libbridge.so", "libclash.so") + (("libmeow_android_ffi.so",)
+                if require_purpose and engine == "rust" else ())
+        for lib in libs:
             member = NATIVE + lib
             if archive.namelist().count(member) != 1:
                 raise ValueError("missing/duplicate connection JNI library")
@@ -115,3 +126,7 @@ def verify(apk):
                 ["readelf", "--wide", "--dyn-syms", str(path)], text=True
             )
         verify_symbols(symbols["libbridge.so"], symbols["libclash.so"])
+        if require_purpose:
+            verify_symbols(symbols["libbridge.so"], symbols["libclash.so"], PURPOSE_JNI, PURPOSE_GO)
+            if engine == "rust" and not contains_symbol(symbols["libmeow_android_ffi.so"], PURPOSE_MEOW, True):
+                raise ValueError("Rust purpose JNI entry missing")

@@ -4,6 +4,10 @@ import android.content.Context
 import android.util.AtomicFile
 import com.github.kr328.clash.common.log.DiagnosticJournal as D
 import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.core.bridge.Bridge
+import com.github.kr328.clash.core.rust.RustPurposeAppBinding
+import com.github.kr328.clash.core.rust.RustPurposePrepared
+import com.github.kr328.clash.core.rust.RustPurposeLoadedReceipt
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.service.data.Imported
 import com.github.kr328.clash.service.data.ImportedDao
@@ -30,23 +34,26 @@ import java.util.UUID
 internal object LocalPurposeRoutes {
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = false }
     private val fingerprintPattern = Regex("[0-9a-f]{64}")
-    private data class Input(val profile: Imported, val source: String, val generation: String, val policy: LocalPurposePolicy)
+    private data class Input(val profile: Imported, val source: String, val sourceDigest: String, val generation: String, val policy: LocalPurposePolicy)
     private data class Loaded(val profileId: String, val generation: String, val revision: String)
+    private data class RustLoad(val loaded: Loaded, val sourceDigest: String, val runtimeRevision: String)
+    @Volatile private var rustLoaded: RustLoad? = null
     @Volatile private var loaded: Loaded? = null
     @Volatile private var rejected: Loaded? = null
 
-    fun invalidate() { loaded = null; LocalAppRoutes.invalidate() }
+    fun invalidate() { loaded = null; rustLoaded = null; LocalAppRoutes.invalidate() }
 
     // Called under ProfileProcessor.edit. An active preference alone is not
     // proof that the core has loaded that profile.
     fun isLoadedProfile(id: UUID): Boolean =
         canApplyManualSelection(id.toString(), loaded?.profileId, StatusProvider.currentProfile != null)
 
-    private fun atomic(context: Context, id: UUID): AtomicFile =
-        AtomicFile(File(context.filesDir, "local-route-policies/$id.json"))
+    private fun atomic(context: Context, id: UUID, rust: Boolean = Clash.isRust): AtomicFile =
+        AtomicFile(File(context.filesDir, if (rust) "rust-local-route-policies/$id.json"
+            else "local-route-policies/$id.json"))
 
-    private fun read(context: Context, id: UUID): LocalPurposePolicy {
-        val file = atomic(context, id)
+    private fun read(context: Context, id: UUID, rust: Boolean = Clash.isRust): LocalPurposePolicy {
+        val file = atomic(context, id, rust)
         val bytes = try {
             file.openRead().use { input ->
                 val bytes = ByteArray(LocalPurposePolicy.MAX_POLICY_BYTES + 1)
@@ -67,7 +74,8 @@ internal object LocalPurposeRoutes {
             // can own this temporary file.
             val unfinished = File(file.baseFile.path + ".new")
             if (unfinished.exists() && !unfinished.delete() && unfinished.exists()) throw missing
-            return LocalPurposePolicy(id.toString())
+            return if (rust) RustLocalPolicyService.projectWebsites(read(context, id, false))
+                else LocalPurposePolicy(id.toString())
         }
         return LocalPurposePolicyCodec.decode(id, bytes)
     }
@@ -96,13 +104,26 @@ internal object LocalPurposeRoutes {
 
     private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it.toInt() and 255) }
 
+    fun configDigest(context: Context, id: UUID): String =
+        generation(context.importedDir.resolve(id.toString()).resolve("config.yaml"))
+
     private fun generation(path: File): String {
+        val limit = 8L * 1024 * 1024
+        if (Clash.isRust) check(path.canonicalFile == path.parentFile?.canonicalFile?.resolve("config.yaml") &&
+            path.isFile && path.length() in 1..limit) {
+            "Rust 订阅文件无法验证"
+        }
+        var total = 0L
         val digest = MessageDigest.getInstance("SHA-256")
         path.inputStream().use { input ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 val size = input.read(buffer)
                 if (size < 0) break
+                if (Clash.isRust) {
+                    total += size
+                    check(total <= limit) { "Rust 订阅文件过大" }
+                }
                 digest.update(buffer, 0, size)
             }
         }
@@ -113,8 +134,8 @@ internal object LocalPurposeRoutes {
         val source = MessageDigest.getInstance("SHA-256").digest(
             "${profile.type.name}\u0000${profile.source}".toByteArray(Charsets.UTF_8)
         ).hex()
-        val configGeneration = generation(context.importedDir.resolve(profile.uuid.toString()).resolve("config.yaml"))
-        return Input(profile, source, LocalPurposePolicy.bindGeneration(source, configGeneration),
+        val configGeneration = configDigest(context, profile.uuid)
+        return Input(profile, source, configGeneration, LocalPurposePolicy.bindGeneration(source, configGeneration),
             read(context, profile.uuid))
     }
 
@@ -127,13 +148,14 @@ internal object LocalPurposeRoutes {
         // Source identity cannot inherit a previous choice. For a normal refresh of
         // the same source, native validates the saved exact static group fingerprint
         // before applying, independent of unrelated raw YAML bytes.
-        if (!current.policy.validFor(current.source)) {
+        if (!Clash.isRust && !current.policy.validFor(current.source)) {
             rejected = candidate
             diagnostic(11, true)
             error("purpose_routes_needs_reselect")
         }
         val routes = current.policy.routes
-        val appPlan = LocalAppRoutes.prepare(context, profile.uuid, current.source, current.generation)
+        val runtimeRevision = UUID.randomUUID().toString()
+        val appPlan = LocalAppRoutes.prepare(context, profile.uuid, current.source, current.generation, runtimeRevision)
         val payload = buildJsonObject {
             appPlan?.let { put("appPolicy", it.payload()) }
             put("profileId", current.policy.profileId)
@@ -150,18 +172,37 @@ internal object LocalPurposeRoutes {
             // JNI has no cancellation; drain the load before unlocking the profile files.
             withContext(NonCancellable) {
                 if (Clash.isRust) {
-                    check(routes.isEmpty()) { "Rust 版暂不支持本地补充分流；原分流未修改，请使用原内核" }
-                    Clash.startRustProfile(path, ServiceStore(context).allowIpv6,
-                        shareLocalFile = isLocalNodeShareProfile(profile.type, profile.source))
+                    val share = isLocalNodeShareProfile(profile.type, profile.source)
+                    if (Clash.rustPurposeWiringEnabled) {
+                        checkNotNull(appPlan) { "Rust 应用分流无法验证" }
+                        val apps = appPlan.attempted.map {
+                            RustPurposeAppBinding(it.binding.packageName, it.uid, it.binding.group, it.binding.fingerprint)
+                        }
+                        val request = RustLocalPolicyService.request(profile.uuid.toString(), runtimeRevision,
+                            current.sourceDigest, current.source, routes, apps)
+                        val wire = Bridge.nativePrepareRustLocalPolicy(path.path, request)
+                            ?: error("Rust 分流准备失败，原配置未修改")
+                        val prepared = RustPurposePrepared.decode(wire, profile.uuid.toString(), runtimeRevision,
+                            current.sourceDigest, apps, routes.size)
+                        Clash.startRustProfileWithPurpose(path, ServiceStore(context).allowIpv6, prepared, share)
+                        rustLoaded = RustLoad(candidate, current.sourceDigest, runtimeRevision)
+                    } else {
+                        check(routes.isEmpty()) {
+                            "Rust 版暂不支持本地补充分流；原分流未修改，请使用原内核"
+                        }
+                        Clash.startRustProfile(path, ServiceStore(context).allowIpv6, shareLocalFile = share)
+                    }
                 } else Clash.loadWithPurposeRoutes(path, payload).await()
             }
             loaded = candidate
             LocalAppRoutes.markLoaded(appPlan)
             if (current.policy.revision != "0") diagnostic(10)
         } catch (cancelled: CancellationException) {
+            rustLoaded = null
             LocalAppRoutes.invalidate()
             throw cancelled
         } catch (error: Exception) {
+            rustLoaded = null
             LocalAppRoutes.invalidate()
             if (routes.isNotEmpty()) rejected = candidate
             if (current.policy.revision != "0") diagnostic(11, true)
@@ -174,7 +215,39 @@ internal object LocalPurposeRoutes {
         return ImportedDao().queryByUUID(id)?.let { input(context, it) }
     }
 
+    /** Only queries the exact prepared+attached generation. The first load
+     * is validated after attach and before Android publishes readiness. */
+    fun assertRustAttached(context: Context, id: UUID) {
+        if (!Clash.rustPurposeWiringEnabled) return
+        val session = checkNotNull(rustLoaded)
+        check(session.loaded.profileId == id.toString())
+        checkNotNull(Clash.queryRustPurposeReceipt(context.importedDir.resolve(id.toString()),
+            session.runtimeRevision, session.sourceDigest)) { "Rust 分流未能验证，连接已停止" }
+    }
+
+    fun rustReceipt(context: Context, id: UUID, generation: String, revision: String): RustPurposeLoadedReceipt? {
+        val session = rustLoaded ?: return null
+        if (!Clash.rustPurposeWiringEnabled || !isLoadedProfile(id) || session.loaded.generation != generation ||
+            session.loaded.profileId != id.toString() || session.runtimeRevision != revision) return null
+        return try {
+            Clash.queryRustPurposeReceipt(context.importedDir.resolve(id.toString()), revision, session.sourceDigest)
+        } catch (_: Exception) {
+            // Runtime verifier has stopped on mismatched actual rules; withdraw
+            // the service through the existing reload/failure path, never retry.
+            invalidate()
+            runCatching { context.sendProfileChanged(id) }
+            null
+        }
+    }
+
+    private fun rustReceipt(context: Context, input: Input): RustPurposeLoadedReceipt? {
+        val session = rustLoaded ?: return null
+        if (session.loaded.revision != input.policy.revision || session.sourceDigest != input.sourceDigest) return null
+        return rustReceipt(context, input.profile.uuid, input.generation, session.runtimeRevision)
+    }
+
     private fun receipt(input: Input): JsonObject? {
+        if (Clash.isRust) return null
         val live = loaded ?: return null
         if (StatusProvider.currentProfile == null || live.profileId != input.policy.profileId ||
             live.generation != input.generation) return null
@@ -186,7 +259,10 @@ internal object LocalPurposeRoutes {
         } catch (_: Exception) { null }
     }
 
-    private fun groupFingerprints(input: Input): Map<String, String> = groupFingerprints(receipt(input))
+    private fun groupFingerprints(context: Context, input: Input): Map<String, String> = if (Clash.isRust)
+        rustReceipt(context, input)?.takeIf { it.mode == "rule" }?.sourceTargetFingerprints.orEmpty()
+            .filterKeys { LocalAppPolicy.validGroup(it) }
+        else groupFingerprints(receipt(input))
 
     internal fun groupFingerprints(result: JsonObject?): Map<String, String> {
         if (result == null) return emptyMap()
@@ -204,6 +280,7 @@ internal object LocalPurposeRoutes {
     }
 
     private fun snapshot(context: Context, input: Input?, error: String? = null, failure: Int? = null): String {
+        if (Clash.isRust) return rustSnapshot(context, input, error, failure)
         val live = loaded
         // A native receipt validates installed rule identity and each selected
         // group, then serializes the full catalog. Read it once under this
@@ -235,6 +312,46 @@ internal object LocalPurposeRoutes {
             } } }
             putJsonArray("selectableGroups") { groupFingerprints(result).keys.forEach { add(JsonPrimitive(it)) } }
         }.toString()
+    }
+
+    private fun rustSnapshot(context: Context, input: Input?, error: String?, failure: Int?): String {
+        val live = input?.let { rustReceipt(context, it) }
+        val rows = input?.policy?.routes.orEmpty()
+        val statuses = rows.mapIndexed { i, row ->
+            when {
+                input == null || row.source != input.source || row.fingerprint.isEmpty() ||
+                    row.fingerprint == RustLocalPolicyService.STALE -> "invalid"
+                !Clash.rustPurposeWiringEnabled -> "inactive"
+                live == null -> "pending"
+                else -> RustLocalPolicyService.websiteStatus(live, rows, i)
+            }
+        }
+        val status = error ?: when {
+            input == null -> "unavailable"
+            !Clash.rustPurposeWiringEnabled -> if (rows.isEmpty()) "follow_subscription" else "invalid"
+            statuses.any { it == "invalid" } -> "invalid"
+            rows.isEmpty() -> "follow_subscription"
+            live == null -> "pending"
+            live.mode != "rule" -> "inactive"
+            statuses.all { it == "applied" } -> "applied"
+            else -> "pending"
+        }
+        val targets = live?.takeIf { it.mode == "rule" }?.sourceTargetFingerprints.orEmpty().keys
+            .filter { LocalAppPolicy.validGroup(it) }
+        fun build(includeTargets: Boolean) = buildJsonObject {
+            put("profileId", input?.policy?.profileId.orEmpty()); put("revision", input?.policy?.revision.orEmpty())
+            put("generation", input?.generation.orEmpty())
+            put("status", if (includeTargets) status else "unavailable")
+            failure?.let { put("failure", it) }
+            putJsonArray("routes") { rows.forEachIndexed { i, route -> addJsonObject {
+                put("purpose", route.purpose); put("group", route.group); put("status", statuses[i])
+                if (statuses[i] == "invalid") put("reason", "needs_reselect")
+            } } }
+            putJsonArray("selectableGroups") { if (includeTargets) targets.forEach { add(JsonPrimitive(it)) } }
+        }.toString()
+        val payload = build(true)
+        return if (payload.length <= 192 * 1024 && payload.toByteArray(Charsets.UTF_8).size <= 256 * 1024)
+            payload else build(false)
     }
 
     private fun receiptStatus(input: Input, result: JsonObject?): String = try {
@@ -272,7 +389,8 @@ internal object LocalPurposeRoutes {
 
     suspend fun patch(context: Context, profileId: String, revision: String, generation: String,
                       purpose: String, group: String): String {
-        if (Clash.isRust) throw IllegalStateException("Rust 版暂不支持修改本地补充分流，原设置未变更")
+        if (Clash.isRust && !Clash.rustPurposeWiringEnabled)
+            throw IllegalStateException("Rust 版暂不支持修改本地补充分流，原设置未变更")
         diagnostic(2)
         val reset = purpose == "__reset_all__" && group.isEmpty()
         val current = try { active(context) } catch (cancelled: CancellationException) {
@@ -289,7 +407,8 @@ internal object LocalPurposeRoutes {
         }
         // Assignments are a rule-mode feature; an offline clear remains
         // permitted for recovery. Recheck under the same profile lock.
-        if (group.isNotEmpty() && Clash.queryTunnelState().mode != TunnelState.Mode.Rule) {
+        if ((Clash.isRust && rustReceipt(context, current)?.mode != "rule") ||
+            (!Clash.isRust && group.isNotEmpty() && Clash.queryTunnelState().mode != TunnelState.Mode.Rule)) {
             diagnostic(3, true)
             return snapshot(context, current, "conflict", 3)
         }
@@ -297,7 +416,7 @@ internal object LocalPurposeRoutes {
             diagnostic(4, true)
             return snapshot(context, current, "failed", 4)
         }
-        val fingerprint = if (group.isEmpty()) "" else groupFingerprints(current)[group]
+        val fingerprint = if (group.isEmpty()) "" else groupFingerprints(context, current)[group]
         if (fingerprint == null) {
             diagnostic(5, true)
             return snapshot(context, current, "failed", 5)

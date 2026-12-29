@@ -408,12 +408,26 @@ class PurposeCatalogTest(unittest.TestCase):
         app_snapshot = app_source.split("private fun snapshot(", 1)[1].split("suspend fun query(", 1)[0]
         self.assertEqual(keys(app_native), {"revision", "routes", "packageName", "uid", "group", "fingerprint"})
         self.assertEqual(keys(app_snapshot), {"profileId", "revision", "generation", "status", "canEdit",
-                                             "canRestore", "routes", "packageName", "group", "selectableGroups"})
+                                             "canRestore", "routes", "packageName", "group", "selectableGroups", "reason"})
         self.assertNotRegex(app_native + app_snapshot,
                             r'\bput(?:JsonArray)?\([^\n]+(?:signingSha256|profile\.source|config\.yaml|token|password|credential)')
         self.assertEqual(keys(snapshot), {"profileId", "revision", "generation", "status", "routes", "purpose",
-                                          "group", "selectableGroups", "failure"})
-        self.assertIn('AtomicFile(File(context.filesDir, "local-route-policies/$id.json"))', source)
+                                          "group", "selectableGroups", "failure", "reason"})
+        for fixed in ("local-route-policies/$id.json", "rust-local-route-policies/$id.json"):
+            self.assertIn('"' + fixed + '"', source)
+        for fixed in ("local-app-route-policies/$id.json", "rust-local-app-route-policies/$id.json"):
+            self.assertIn('"' + fixed + '"', app_source)
+        for section in (app_snapshot, snapshot):
+            self.assertNotRegex(section, r'\bput(?:JsonArray)?\("(?:sourceDigest|fingerprint|uid)"')
+            reasons = re.findall(r'\bput\("reason",\s*([^)]*)\)', section)
+            self.assertEqual(reasons, ['"needs_reselect"'])
+        rust_source = SERVICE.with_name("RustLocalPolicyService.kt").read_text()
+        rust_request = rust_source.split("fun request(", 1)[1].split("}.toString()", 1)[0]
+        self.assertEqual(keys(rust_request), {"profileId", "revision", "sourceDigest", "websites",
+                                              "purpose", "group", "fingerprint", "apps", "packageName",
+                                              "uid", "target"})
+        self.assertNotRegex(rust_request,
+                            r'\bput(?:JsonArray)?\([^\n]+(?:signingSha256|profile\.source|config\.yaml|token|password|credential)')
         # Raw source and config are used to derive identity digests, not to
         # expand the on-device wire schema or disclose a subscription link.
         self.assertRegex(source, r'MessageDigest\.getInstance\("SHA-256"\)\.digest\(\s*"\$\{profile\.type\.name\}\\u0000\$\{profile\.source\}"[^\n]+\s*\)\.hex\(\)')

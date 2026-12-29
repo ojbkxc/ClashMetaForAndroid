@@ -75,6 +75,35 @@ object Bridge {
     external fun nativeSubscribeLogcat(callback: LogcatInterface)
     external fun nativeCoreVersion(): String
 
+    // Private in-process wire containing a staged runtime document. Do not
+    // return this from an IPC/service API or include it in logs and exceptions.
+    private external fun nativePrepareRustLocalPolicyBytes(path: ByteArray, request: ByteArray): ByteArray?
+
+    fun nativePrepareRustLocalPolicy(path: String, policyJson: String): String? {
+        if (com.github.kr328.clash.core.BuildConfig.CORE_ENGINE != "rust" ||
+            android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return null
+        if (path.length > 4096 || policyJson.length > 384 * 1024) return null
+        val pathBytes = path.toByteArray(Charsets.UTF_8)
+        val requestBytes = policyJson.toByteArray(Charsets.UTF_8)
+        try {
+            if (pathBytes.isEmpty() || pathBytes.size > 4096 ||
+                requestBytes.isEmpty() || requestBytes.size > 384 * 1024) return null
+            val response = nativePrepareRustLocalPolicyBytes(pathBytes, requestBytes) ?: return null
+            try {
+                if (response.size > 16 * 1024 * 1024) return null
+                return Charsets.UTF_8.newDecoder()
+                    .decode(java.nio.ByteBuffer.wrap(response)).toString()
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                return null
+            } finally {
+                response.fill(0)
+            }
+        } finally {
+            pathBytes.fill(0)
+            requestBytes.fill(0)
+        }
+    }
+
     external fun nativeRustProfileCheck(path: String): String
     private external fun nativeInitImportOnly(home: String, versionName: String)
 

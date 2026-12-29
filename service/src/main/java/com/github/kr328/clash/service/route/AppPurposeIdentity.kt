@@ -166,6 +166,24 @@ internal object AppPurposeIdentity {
         finally { permits.release() }
     }
 
+    /** Configuration-only receipt, not a socket owner lookup. Verify that
+     * this exact published binding still has a unique installed identity
+     * and is in the VPN scope before/after native attach (and on UI readback).
+     * No synthetic flow UID is sent to the packet-time callback. */
+    fun verifyPublishedBinding(vpn: VpnService, uid: Int, profileId: String,
+                               revision: String, packageName: String): Boolean {
+        if (Build.VERSION.SDK_INT < 29) return false
+        val state = fence.snapshot(vpn, profileId, revision) ?: return false
+        if (state.policy?.byUid?.get(uid)?.packageName != packageName || !permits.tryAcquire()) return false
+        return try {
+            if (!isInVpnScope(vpn, packageName)) {
+                fence.revokeIfCurrent(state, uid)
+                false
+            } else verify(vpn, state, uid) == packageName
+        } catch (_: Exception) { false }
+        finally { permits.release() }
+    }
+
     /** Called only with a real ConnectionOwnerUid receipt from the Rust VPN
      * adapter. The Rust rule path must not fall back to the generic process
      * name if this guard returns null for a candidate app. */

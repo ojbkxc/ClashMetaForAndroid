@@ -79,6 +79,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", choices=("go", "rust"), required=True)
     parser.add_argument("--aapt", required=True)
+    parser.add_argument("--require-purpose-policy", action="store_true")
     parser.add_argument("apk")
     args = parser.parse_args()
     verify_payload(args.apk, args.engine)
@@ -87,7 +88,7 @@ if __name__ == "__main__":
     )
     connection_jni = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(connection_jni)
-    connection_jni.verify(args.apk)
+    connection_jni.verify(args.apk, args.engine, args.require_purpose_policy)
     def dump(*args_):
         return subprocess.check_output([args.aapt, "dump", *args_], text=True)
     verify_manifest(dump("badging", args.apk), dump("xmltree", args.apk, "AndroidManifest.xml"), args.engine)

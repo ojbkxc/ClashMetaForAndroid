@@ -1,0 +1,487 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 3cae182..395bfd5 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -23,6 +23,7 @@ mod outbound;
+ mod owner;
+ mod probe;
+ mod protect;
++mod purpose_owner;
+ mod system_dns;
+ #[cfg(test)]
+ mod test_support;
+@@ -749,39 +750,52 @@ fn stop_engine() {
+
+ #[no_mangle]
+ pub extern "system" fn Java_io_github_madeye_meow_core_MeowCore_nativeStartTun2Socks(
+-    mut env: JNIEnv,
+-    _class: JClass,
+-    vpn_service: JObject,
+-    fd: jint,
+-    dns_port: jint,
++    mut env: JNIEnv, _class: JClass, vpn_service: JObject, fd: jint, dns_port: jint,
+ ) -> jint {
+-    logging::bridge_log(&format!(
+-        "nativeStartTun2Socks: fd={}, dns={}",
+-        fd, dns_port
+-    ));
++    start_checked_tun(&mut env, &vpn_service, fd, dns_port, None)
++}
+
+-    if fd < 0 {
+-        set_error("invalid file descriptor".to_string());
++#[no_mangle]
++pub extern "system" fn Java_io_github_madeye_meow_core_MeowCore_nativeStartTunWithPurpose(
++    mut env: JNIEnv, _class: JClass, vpn_service: JObject, fd: jint, dns_port: jint, guard: JString,
++) -> jint {
++    let raw: String = match env.get_string(&guard) {
++        Ok(v) => v.into(),
++        Err(_) => { let _ = env.exception_clear(); set_error("invalid purpose guard".into()); return -1; }
++    };
++    let guard = match purpose_owner::Guard::parse(&raw) {
++        Ok(v) => Arc::new(v),
++        Err(e) => { set_error(e.into()); return -1; }
++    };
++    start_checked_tun(&mut env, &vpn_service, fd, dns_port, Some(guard))
++}
++
++fn start_checked_tun(
++    env: &mut JNIEnv, vpn_service: &JObject, fd: jint, dns_port: jint,
++    guard: Option<Arc<purpose_owner::Guard>>,
++) -> jint {
++    if fd < 0 || !(0..=65535).contains(&dns_port) || tun2socks::is_active() {
++        set_error("invalid or active TUN".into());
+         return -1;
+     }
+-
+-    // Install the global SocketProtector — every outbound TCP/UDP fd
+-    // meow-rs opens (proxy adapters + the DNS resolver's default
+-    // SocketFactory) will fire VpnService.protect() before connect/bind.
+-    protect::install(&env, &vpn_service);
+-    // Lets tun2socks tag each connection with the app that opened it.
+-    owner::install(&mut env, &vpn_service);
+-
++    let route = match ENGINE.lock().as_ref() {
++        Some(state) => state.tunnel.route_snapshot(),
++        None => { set_error("engine not running".into()); return -1; }
++    };
++    if !purpose_owner::matches_rules(guard.as_deref(), route.rules.as_ref())
++        || (guard.is_some() && route.rules.iter().enumerate().any(|(i, _)| route.rule_stats.view(i).disabled))
++    {
++        set_error("purpose rule identity mismatch".into());
++        return -1;
++    }
++    if !owner::install(env, vpn_service, guard) {
++        set_error("purpose owner unavailable".into());
++        return -1;
++    }
++    protect::install(env, vpn_service);
+     match tun2socks::start(fd, dns_port as u16) {
+-        Ok(()) => {
+-            logging::bridge_log("nativeStartTun2Socks: started successfully");
+-            0
+-        }
+-        Err(e) => {
+-            logging::bridge_log(&format!("nativeStartTun2Socks: ERROR: {}", e));
+-            set_error(e);
+-            -1
+-        }
++        Ok(()) => 0,
++        Err(_) => { owner::clear(); protect::clear(); set_error("TUN initialization failed".into()); -1 }
+     }
+ }
+
+diff --git a/src/owner.rs b/src/owner.rs
+index efaec0a..574c122 100644
+--- a/src/owner.rs
++++ b/src/owner.rs
+@@ -51,8 +51,12 @@ pub async fn lookup(protocol: i32, local: SocketAddr, remote: SocketAddr) -> Opt
+
+ /// Register the running `VpnService`. Called from `nativeStartTun2Socks`;
+ /// safe to call again across VPN restarts.
+-pub fn install(env: &mut jni::JNIEnv, service: &jni::objects::JObject) {
+-    inner::install(env, service);
++pub fn install(
++    env: &mut jni::JNIEnv,
++    service: &jni::objects::JObject,
++    guard: Option<Arc<crate::purpose_owner::Guard>>,
++) -> bool {
++    inner::install(env, service, guard)
+ }
+
+ /// Drop the service reference and the package cache on VPN tear-down.
+@@ -126,6 +130,7 @@ mod inner {
+         jvm: JavaVM,
+         service: GlobalRef,
+         packages: PackageCache,
++        guard: Option<Arc<crate::purpose_owner::Guard>>,
+     }
+
+     static LOOKUP: RwLock<Option<Arc<OwnerLookup>>> = RwLock::new(None);
+@@ -134,38 +139,35 @@ mod inner {
+         LOOKUP.read().is_some()
+     }
+
+-    pub(super) fn install(env: &mut JNIEnv, service: &JObject) {
++    pub(super) fn install(
++        env: &mut JNIEnv,
++        service: &JObject,
++        guard: Option<Arc<crate::purpose_owner::Guard>>,
++    ) -> bool {
+         *LOOKUP.write() = None;
+-        let sdk = match env
+-            .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
+-            .and_then(|v| v.i())
+-        {
+-            Ok(sdk) => sdk,
+-            Err(e) => {
+-                clear_pending_exception(env);
+-                crate::logging::bridge_log(&format!("owner: reading SDK_INT failed: {e}"));
+-                return;
+-            }
++        let guarded = guard.is_some();
++        let sdk = match env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I").and_then(|v| v.i()) {
++            Ok(v) => v,
++            Err(_) => { clear_pending_exception(env); return !guarded; }
+         };
+         if sdk < API_Q {
+-            crate::logging::bridge_log(&format!(
+-                "owner: API {sdk} has no getConnectionOwnerUid; lookup disabled"
++            return !guarded;
++        }
++        if guarded {
++            let found = env.get_object_class(service).and_then(|class| env.get_method_id(
++                class, "purposePackageForUid", "(ILjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+             ));
+-            return;
++            if found.is_err() {
++                clear_pending_exception(env);
++                return false;
++            }
+         }
+         let lookup = match (env.get_java_vm(), env.new_global_ref(service)) {
+-            (Ok(jvm), Ok(service)) => OwnerLookup {
+-                jvm,
+-                service,
+-                packages: PackageCache::default(),
+-            },
+-            (Err(e), _) | (_, Err(e)) => {
+-                crate::logging::bridge_log(&format!("owner: install failed: {e}"));
+-                return;
+-            }
++            (Ok(jvm), Ok(service)) => OwnerLookup { jvm, service, packages: PackageCache::default(), guard },
++            _ => { clear_pending_exception(env); return !guarded; }
+         };
+         *LOOKUP.write() = Some(Arc::new(lookup));
+-        crate::logging::bridge_log("owner: connection owner lookup installed");
++        true
+     }
+
+     pub(super) fn clear() {
+@@ -177,22 +179,33 @@ mod inner {
+         let mut env = lookup.jvm.attach_current_thread().ok()?;
+         // The frame frees every local reference made here even when this
+         // thread was already attached and the guard does not detach it.
+-        let result = env.with_local_frame(8, |env| -> jni::errors::Result<Option<Owner>> {
++        let result = env.with_local_frame(16, |env| -> jni::errors::Result<Option<Owner>> {
+             let Some(uid) =
+                 uid_from_jint(owner_uid(env, &lookup.service, protocol, local, remote)?)
+             else {
+                 return Ok(None);
+             };
+-            let package = lookup
+-                .packages
+-                .get_or_resolve(uid, |uid| package_for_uid(env, &lookup.service, uid))?;
++            let guarded = match &lookup.guard {
++                Some(g) => g.resolve(uid, |u, p, r| verified_package_for_uid(env, &lookup.service, u, p, r))?,
++                None => None,
++            };
++            let package = match guarded {
++                Some(result) => result, // including Some(None): NO generic cache fallback
++                None => lookup.packages.get_or_resolve(uid, |u| package_for_uid(env, &lookup.service, u))?,
++            };
+             Ok(Some(Owner { uid, package }))
+         });
++        if !LOOKUP.read().as_ref().is_some_and(|current| Arc::ptr_eq(current, &lookup)) {
++            clear_pending_exception(&mut env);
++            return None;
++        }
+         match result {
+             Ok(owner) => owner,
+             Err(e) => {
+                 clear_pending_exception(&mut env);
+-                tracing::debug!("owner: lookup {local} -> {remote} failed: {e}");
++                if lookup.guard.is_none() {
++                    tracing::debug!("owner: lookup {local} -> {remote} failed: {e}");
++                }
+                 None
+             }
+         }
+@@ -222,6 +235,25 @@ mod inner {
+         .i()
+     }
+
++    fn verified_package_for_uid(
++        env: &mut JNIEnv,
++        service: &GlobalRef,
++        uid: u32,
++        profile: &str,
++        revision: &str,
++    ) -> jni::errors::Result<Option<String>> {
++        let Ok(uid) = i32::try_from(uid) else { return Ok(None); };
++        let profile = env.new_string(profile)?;
++        let revision = env.new_string(revision)?;
++        let package = env.call_method(service, "purposePackageForUid",
++            "(ILjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
++            &[JValue::Int(uid), JValue::Object(&profile), JValue::Object(&revision)])?.l()?;
++        if package.is_null() { return Ok(None); }
++        let package = JString::from(package);
++        let value: String = env.get_string(&package)?.into();
++        Ok(Some(value))
++    }
++
+     fn package_for_uid(
+         env: &mut JNIEnv,
+         service: &GlobalRef,
+@@ -273,7 +305,13 @@ mod inner {
+         false
+     }
+
+-    pub(super) fn install(_env: &mut jni::JNIEnv, _service: &jni::objects::JObject) {}
++    pub(super) fn install(
++        _env: &mut jni::JNIEnv,
++        _service: &jni::objects::JObject,
++        guard: Option<std::sync::Arc<crate::purpose_owner::Guard>>,
++    ) -> bool {
++        guard.is_none()
++    }
+
+     pub(super) fn clear() {}
+
+diff --git a/src/purpose_owner.rs b/src/purpose_owner.rs
+new file mode 100644
+index 0000000..a7fc6b5
+--- /dev/null
++++ b/src/purpose_owner.rs
+@@ -0,0 +1,206 @@
++//! Inert preparation for a future service-issued, per-session Android owner
++//! guard. No production caller registers this guard in the current preview.
++use meow_common::{Rule, RuleType};
++use serde::Deserialize;
++use std::collections::{HashMap, HashSet};
++use std::sync::Arc;
++
++const MAX_BINDINGS: usize = 64; // same as current pure Rust composer
++
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct WireGuard {
++    profile_id: String,
++    revision: String,
++    bindings: Vec<WireBinding>,
++}
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct WireBinding {
++    uid: u32,
++    package_name: String,
++    target: String,
++}
++struct Binding {
++    package: Arc<str>,
++    target: String,
++}
++pub(crate) struct Guard {
++    profile_id: String,
++    revision: String,
++    bound: HashMap<u32, Binding>,
++}
++impl Guard {
++    pub(crate) fn parse(raw: &str) -> Result<Self, &'static str> {
++        if raw.len() > 64 * 1024 {
++            return Err("purpose guard too large");
++        }
++        let wire: WireGuard = serde_json::from_str(raw).map_err(|_| "invalid purpose guard")?;
++        let canonical_profile = wire.profile_id.len() == 36
++            && wire.profile_id.bytes().enumerate().all(|(i, b)| {
++                if matches!(i, 8 | 13 | 18 | 23) {
++                    b == b'-'
++                } else {
++                    b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
++                }
++            });
++        if !canonical_profile
++            || wire.revision.is_empty()
++            || wire.revision.len() > 128
++            || !wire.revision.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
++            || wire.bindings.is_empty()
++            || wire.bindings.len() > MAX_BINDINGS
++        {
++            return Err("invalid purpose guard");
++        }
++        let mut bound = HashMap::new();
++        let mut names = HashSet::new();
++        for b in wire.bindings {
++            let valid_package = b.package_name.len() <= 255
++                && b.package_name.contains('.')
++                && b.package_name.split('.').all(|part| {
++                    !part.is_empty()
++                        && part.as_bytes()[0].is_ascii_alphabetic()
++                        && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
++                });
++            if !valid_package
++                || b.uid < 10_000
++                || b.uid > i32::MAX as u32
++                || bound.contains_key(&b.uid)
++                || !names.insert(b.package_name.to_ascii_lowercase())
++                || b.target.is_empty()
++                || b.target.len() > 512
++                || b.target.trim() != b.target
++                || b.target.chars().any(|c| c.is_control() || matches!(c, ',' | '(' | ')'))
++            {
++                return Err("invalid purpose guard binding");
++            }
++            bound.insert(b.uid, Binding { package: b.package_name.into(), target: b.target });
++        }
++        Ok(Self { profile_id: wire.profile_id, revision: wire.revision, bound })
++    }
++
++    /// Outer None means unbound (ordinary labels permitted). Some(None) means
++    /// bound but unverified: never consult the ordinary UID/package cache.
++    pub(crate) fn resolve<E>(
++        &self,
++        uid: u32,
++        verify: impl FnOnce(u32, &str, &str) -> Result<Option<String>, E>,
++    ) -> Result<Option<Option<Arc<str>>>, E> {
++        let Some(binding) = self.bound.get(&uid) else { return Ok(None); };
++        let package = verify(uid, &self.profile_id, &self.revision)?;
++        Ok(Some(package.filter(|s| s.as_str() == binding.package.as_ref())
++            .map(|_| Arc::clone(&binding.package))))
++    }
++}
++
++/// App-issued compound rules must correspond one-for-one to the frame's
++/// verified bindings; external PROCESS/UID and all other AND rules remain
++/// unsupported by current preview. This is *not* a full runtime receipt;
++/// the service still needs the complete live rules/disabled state readback.
++pub(crate) fn matches_rules(guard: Option<&Guard>, rules: &[Box<dyn Rule>]) -> bool {
++    if !rules.last().is_some_and(|r| r.rule_type() == RuleType::Match) {
++        return false;
++    }
++    let mut expected = HashMap::new();
++    if let Some(g) = guard {
++        for (&uid, b) in &g.bound {
++            expected.insert(format!("((Uid,{uid}) && (ProcessName,{}))", b.package), b.target.as_str());
++        }
++    }
++    let mut seen_app = false;
++    for (i, rule) in rules.iter().enumerate() {
++        match rule.rule_type() {
++            RuleType::And => {
++                seen_app = true;
++                if expected.remove(rule.payload()) != Some(rule.adapter()) {
++                    return false;
++                }
++            }
++            RuleType::Domain | RuleType::DomainSuffix | RuleType::DomainKeyword if !seen_app => {},
++            RuleType::Match if i + 1 == rules.len() => {},
++            _ => return false,
++        }
++    }
++    expected.is_empty()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    const FIXTURE: &str = r#"{"profileId":"00000000-0000-0000-0000-000000000001","revision":"r1","bindings":[{"uid":10001,"packageName":"com.example.app","target":"REJECT"}]}"#;
++
++    #[test]
++    fn per_connection_guard_never_caches_or_falls_back() {
++        let guard = Guard::parse(FIXTURE).unwrap();
++        let mut calls = 0;
++        assert_eq!(guard.resolve(10001, |uid, profile, revision| {
++            calls += 1;
++            assert_eq!(uid,10001);
++            assert!(profile.ends_with('1'));
++            assert_eq!(revision,"r1");
++            Ok::<_, ()>(Some("com.example.app".into()))
++        }).unwrap().unwrap().as_deref(), Some("com.example.app"));
++        assert_eq!(guard.resolve(10001, |_, _, _| {
++            calls += 1;
++            Ok::<_, ()>(None)
++        }).unwrap(), Some(None));
++        assert_eq!(guard.resolve(10001, |_, _, _| {
++            calls += 1;
++            Ok::<_, ()>(Some("com.example.other".into()))
++        }).unwrap(), Some(None));
++        assert_eq!(guard.resolve(10002, |_, _, _| -> Result<Option<String>, ()> {
++            panic!("unbound UID must not invoke guard")
++        }).unwrap(), None);
++        assert_eq!(calls, 3);
++        assert_eq!(guard.resolve(10001, |_, _, _| Err::<Option<String>, _>("owner lookup failed")), Err("owner lookup failed"));
++        assert!(Guard::parse(&FIXTURE.replace("10001","1")).is_err());
++        assert!(Guard::parse(&FIXTURE.replace("com.example.app","com.example.*")).is_err());
++    }
++
++    // Actual locked meow-config parser and compiled rule matching, using
++    // synthetic data only. No server/node credential or DNS query required.
++    #[test]
++    fn pinned_parser_and_compiled_rules_match_only_verified_owner() {
++        use meow_common::{Metadata, TargetCheck, TargetProbe};
++        use meow_tunnel::rule_ir::CompiledRuleSet;
++        struct Live;
++        impl TargetProbe for Live {
++            fn check(&self, _: &str) -> TargetCheck { TargetCheck::Usable }
++        }
++        let _serial = crate::test_support::SERIAL.lock();
++        meow_common::process_lookup::enable_inbound_process_info();
++        let cfg = crate::get_runtime().block_on(meow_config::load_config_from_str(
++            "strict: true\nrules:\n - DOMAIN,authored.example,DIRECT\n - AND,((UID,10001),(PROCESS-NAME,com.example.app)),REJECT\n - MATCH,DIRECT\n"
++        )).unwrap();
++        let guard = Guard::parse(FIXTURE).unwrap();
++        assert!(matches_rules(Some(&guard), &cfg.rules));
++        assert!(!matches_rules(None, &cfg.rules));
++        let plan = CompiledRuleSet::build(&cfg.rules);
++        let mut md = Metadata { uid: Some(10001), process: "com.example.app".into(), ..Default::default() };
++        assert_eq!(plan.match_rules(&md, &cfg.rules, &Live).unwrap().adapter_name, "REJECT");
++        md.host = "authored.example".into();
++        assert_eq!(plan.match_rules(&md, &cfg.rules, &Live).unwrap().adapter_name, "DIRECT");
++        md.host = "other.example".into();
++        md.process = "".into();
++        assert_eq!(plan.match_rules(&md, &cfg.rules, &Live).unwrap().adapter_name, "DIRECT");
++        md.process = "com.example.app".into();
++        md.uid = Some(10002);
++        assert_eq!(plan.match_rules(&md, &cfg.rules, &Live).unwrap().adapter_name, "DIRECT");
++        let unsupported = crate::get_runtime().block_on(meow_config::load_config_from_str(
++            "strict: true\nrules:\n - OR,((UID,10001),(PROCESS-NAME,com.example.app)),REJECT\n - MATCH,DIRECT\n"
++        )).unwrap();
++        assert!(!matches_rules(None, &unsupported.rules));
++        assert!(!matches_rules(Some(&guard), &unsupported.rules));
++        // The exact target, one-to-one binding and author-before-app order
++        // matter, not merely the presence of any AND rule.
++        for invalid in [
++            "strict: true\nrules:\n - AND,((UID,10001),(PROCESS-NAME,com.example.app)),DIRECT\n - MATCH,DIRECT\n",
++            "strict: true\nrules:\n - AND,((UID,10001),(PROCESS-NAME,com.example.app)),REJECT\n - DOMAIN,authored.example,DIRECT\n - MATCH,DIRECT\n",
++            "strict: true\nrules:\n - DOMAIN,authored.example,DIRECT\n - MATCH,DIRECT\n",
++        ] {
++            let cfg = crate::get_runtime().block_on(meow_config::load_config_from_str(invalid)).unwrap();
++            assert!(!matches_rules(Some(&guard), &cfg.rules));
++        }
++    }
++}
+diff --git a/src/tun2socks.rs b/src/tun2socks.rs
+index 124756b..35d688d 100644
+--- a/src/tun2socks.rs
++++ b/src/tun2socks.rs
+@@ -116,6 +116,10 @@ fn warn_capped(slot: &AtomicU64, msg: &str) {
+     }
+ }
+
++pub(crate) fn is_active() -> bool {
++    TUN2SOCKS_ACTIVE.load(Ordering::SeqCst)
++}
++
+ pub fn start(fd: i32, _dns_port: u16) -> Result<(), String> {
+     // Native start is called from a JVM thread. A worker must not block on
+     // initialization scheduled onto its own Tokio runtime.

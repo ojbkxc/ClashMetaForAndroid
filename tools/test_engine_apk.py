@@ -92,7 +92,7 @@ class ConnectionJniGate(unittest.TestCase):
         cls.jni = module_from_spec(spec)
         spec.loader.exec_module(cls.jni)
 
-    def dex(self, *, result="[B", access=0x102, omit=False, code=0):
+    def dex(self, *, result="[B", access=0x102, omit=False, code=0, member=None, args=()):
         # One real class-data definition (or dangling method reference);
         # synthetic header/table bytes follow the shared DEX parser contract.
         import struct
@@ -111,32 +111,37 @@ class ConnectionJniGate(unittest.TestCase):
             struct.pack_into("<II", data, header, count, offset)
             return offset
 
-        strings = [self.jni.BRIDGE, result, self.jni.MEMBER]
-        so = table(0x38, 3, 4)
-        to = table(0x40, 2, 4)
+        member = member or self.jni.MEMBER
+        types = list(dict.fromkeys([self.jni.BRIDGE, result, *args]))
+        strings = types + [member]
+        so = table(0x38, len(strings), 4)
+        to = table(0x40, len(types), 4)
         po = table(0x48, 1, 12)
         mo = table(0x58, 1, 8)
         co = table(0x60, 1, 32)
         for i, value in enumerate(strings):
             pos = append(uleb(len(value)) + value.encode() + b"\0")
             struct.pack_into("<I", data, so + i * 4, pos)
-        struct.pack_into("<II", data, to, 0, 1)
-        struct.pack_into("<III", data, po, 0, 1, 0)
-        struct.pack_into("<HHI", data, mo, 0, 0, 2)
+        for i, typ in enumerate(types):
+            struct.pack_into("<I", data, to + i * 4, strings.index(typ))
+        params = append(struct.pack("<I" + "H" * len(args), len(args),
+                     *(types.index(t) for t in args))) if args else 0
+        struct.pack_into("<III", data, po, 0, types.index(result), params)
+        struct.pack_into("<HHI", data, mo, 0, 0, strings.index(member))
         class_data = append(bytes([0, 0, 0 if omit else 1, 0]) +
                             (b"" if omit else uleb(0) + uleb(access) + uleb(code)))
         struct.pack_into("<I", data, co + 24, class_data)
         struct.pack_into("<I", data, 0x20, len(data))
         return data
 
-    def check_dex(self, dex, duplicate=False):
+    def check_dex(self, dex, duplicate=False, member_name=None, expected_args=()):
         apk = BytesIO()
         with ZipFile(apk, "w") as archive:
             archive.writestr("classes.dex", dex)
             if duplicate:
                 archive.writestr("classes2.dex", dex)
         with ZipFile(apk) as archive:
-            self.jni.verify_dex(archive)
+            self.jni.verify_dex(archive, member_name or self.jni.MEMBER, expected_args)
 
     def test_actual_native_signature_and_not_dangling_reference(self):
         self.check_dex(self.dex())
@@ -159,6 +164,39 @@ class ConnectionJniGate(unittest.TestCase):
                 self.jni.verify_symbols(broken, clash)
         with self.assertRaises(ValueError):
             self.jni.verify_symbols(bridge, clash.replace("DEFAULT 13", "DEFAULT UND"))
+
+    def test_purpose_native_signature(self):
+        member = self.jni.PURPOSE_MEMBER
+        args = ("[B", "[B")
+        good = dict(member=member, args=args)
+        self.check_dex(self.dex(**good), member_name=member, expected_args=args)
+        invalid = ({"omit": True}, {"args": ("[B",)}, {"args": ("[B","[B","[B")},
+                   {"args": ("Ljava/lang/String;", "[B")}, {"result": "Ljava/lang/String;"},
+                   {"access": 0x101}, {"access": 0x10a}, {"access": 0x502},
+                   {"access": 0x02}, {"code": 1})
+        for overrides in invalid:
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                self.check_dex(self.dex(**(good | overrides)), member_name=member, expected_args=args)
+        with self.assertRaises(ValueError):
+            self.check_dex(self.dex(**good), True, member_name=member, expected_args=args)
+        with self.assertRaises(ValueError):
+            self.check_dex(self.dex(), member_name=member, expected_args=args)
+
+    def test_purpose_dynamic_symbol_exactness(self):
+        j, g, m = self.jni.PURPOSE_JNI, self.jni.PURPOSE_GO, self.jni.PURPOSE_MEOW
+        bridge = f" 1: 00000000 8 FUNC GLOBAL DEFAULT 12 {j}\n 2: 00000000 0 FUNC GLOBAL DEFAULT UND {g}\n"
+        clash = f" 3: 00000010 8 FUNC GLOBAL DEFAULT 13 {g}\n"
+        meow = f" 4: 00000010 8 FUNC GLOBAL DEFAULT 14 {m}\n"
+        self.jni.verify_symbols(bridge, clash, j, g)
+        self.assertTrue(self.jni.contains_symbol(meow, m, True))
+        for bad in (bridge.replace(j, j+"Wrong"), bridge.replace("DEFAULT 12","DEFAULT UND"),
+                    bridge.replace("DEFAULT UND", "DEFAULT 12"), bridge.replace("GLOBAL", "WEAK")):
+            with self.assertRaises(ValueError):
+                self.jni.verify_symbols(bad, clash, j, g)
+        with self.assertRaises(ValueError):
+            self.jni.verify_symbols(bridge, clash.replace("DEFAULT 13","DEFAULT UND"), j, g)
+        for bad in (meow.replace(m,m+"Wrong"),meow.replace("DEFAULT 14","DEFAULT UND"),meow.replace("GLOBAL","WEAK")):
+            self.assertFalse(self.jni.contains_symbol(bad,m,True))
 
     def test_packaged_real_host_elf_exports(self):
         # Real linked host ELF, NOT an ARM64 APK acceptance claim. The

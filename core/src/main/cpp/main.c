@@ -33,6 +33,40 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeInitImportOnly(JNIEnv *env,
     coreInitImportOnly(dir, ver);
 }
 
+// Private same-process Rust preparation, not a binder-facing API. Byte arrays
+// avoid JNI modified UTF-8 corrupting subscription node names or the JSON wire.
+JNIEXPORT jbyteArray JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativePrepareRustLocalPolicyBytes(
+        JNIEnv *env, jobject thiz, jbyteArray path, jbyteArray request) {
+    if (!path || !request) return NULL;
+    jsize path_len = (*env)->GetArrayLength(env, path);
+    jsize request_len = (*env)->GetArrayLength(env, request);
+    if (path_len <= 0 || path_len > 4096 || request_len <= 0 || request_len > (384 << 10))
+        return NULL;
+    jbyte *p = (*env)->GetByteArrayElements(env, path, NULL);
+    if (!p) return NULL;
+    jbyte *q = (*env)->GetByteArrayElements(env, request, NULL);
+    if (!q) {
+        (*env)->ReleaseByteArrayElements(env, path, p, JNI_ABORT);
+        return NULL;
+    }
+    char *response = prepareRustLocalPolicy(p, path_len, q, request_len);
+    (*env)->ReleaseByteArrayElements(env, request, q, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, path, p, JNI_ABORT);
+    if (!response) return NULL;
+    const size_t cap = (16u << 20);
+    size_t len = strnlen(response, cap + 1);
+    jbyteArray result = NULL;
+    if (len <= cap) {
+        result = (*env)->NewByteArray(env, (jsize)len);
+        if (result) (*env)->SetByteArrayRegion(env, result, 0, (jsize)len, (const jbyte *)response);
+    }
+    volatile char *clear = response;
+    for (size_t i = 0; i < len; i++) clear[i] = 0;
+    free(response);
+    return (*env)->ExceptionCheck(env) ? NULL : result;
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeRustProfileCheck(JNIEnv *env, jobject thiz, jstring path) {
     scoped_string dir = get_string(path);
