@@ -90,7 +90,7 @@ func TestAnyTLSRefusalIsTypedAndNoAdditionalAdapterRetry(t *testing.T) {
 		}
 	}
 	rows := setupFailures.Load().snapshot()
-	if len(rows) != 1 || !strings.Contains(rows[0], "protocol=anytls phase=tcp_setup result=refused count=2 ") ||
+	if len(rows) != 2 || !strings.Contains(rows[1], "protocol=anytls phase=connect result=refused count=2 ") || !strings.Contains(rows[0], "protocol=anytls phase=tcp_setup result=refused count=2 ") ||
 		strings.Contains(rows[0], "fixture") {
 		t.Fatal("refusal not reported as two fixed diagnostic attempts")
 	}
@@ -167,7 +167,7 @@ func TestVlessTypedFailuresReachTransportDiagnostics(t *testing.T) {
 					t.Fatal("typed failure did not reach protocol-specific diagnostics")
 				}
 			}
-			if len(rows) != 2 || strings.Contains(got, "fixture") || strings.Contains(got, "destination") {
+			if len(rows) != 3 || !strings.Contains(got, "protocol=vless phase=connect result="+tc.label+" count=2 ") || strings.Contains(got, "fixture") || strings.Contains(got, "destination") {
 				t.Fatal("diagnostic counter leaked identifiers or misattributed failure")
 			}
 		})

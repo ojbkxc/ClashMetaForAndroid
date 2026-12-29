@@ -9,8 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cfa/native/common"
+
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
+	"github.com/metacubex/mihomo/common/mobiletrace"
 	"github.com/metacubex/mihomo/common/structure"
 	C "github.com/metacubex/mihomo/constant"
 	MT "github.com/metacubex/mihomo/tunnel"
@@ -27,6 +30,7 @@ type mobileTransport struct {
 	reopen         func() (outbound.ProxyAdapter, error)
 	closed         bool
 	guardQUICOpen  bool
+	skipVerify     bool          // explicit unverified static node, excluding display aliases
 	diagnosticKind C.AdapterType // immutable logical protocol identity
 }
 
@@ -34,7 +38,7 @@ type pathClient struct {
 	adapter outbound.ProxyAdapter
 	pending map[*pathDial]struct{} // nil until the first request
 	dispose bool                   // close after the last dial releases it
-	opening chan struct{}          // token until first successful QUIC open
+	opening chan struct{}          // per-client setup token, never held by a live stream
 }
 
 type pathDial struct {
@@ -93,18 +97,13 @@ func (p *mobileTransport) start(ctx context.Context) (*pathDial, context.Context
 	return d, child, nil
 }
 
-func (p *mobileTransport) finish(d *pathDial, holder, opened bool) bool {
+func (p *mobileTransport) finish(d *pathDial, holder bool) bool {
 	d.cancel()
 	p.mu.Lock()
 	c := d.client
 	delete(c.pending, d)
 	if holder {
-		if opened {
-			close(c.opening)
-			c.opening = nil
-		} else {
-			c.opening <- struct{}{}
-		}
+		c.opening <- struct{}{}
 	}
 	current := p.current == c
 	dispose := c.dispose && len(c.pending) == 0
@@ -130,21 +129,36 @@ func dialOnPath[T io.Closer](p *mobileTransport, ctx context.Context, metadata *
 	// ResolveUDP can fill DstIP on the caller's metadata. A core retry
 	// reuses that pointer, so discard old-path resolution with the dial.
 	before := metadata.DstIP
-	// Without a separate handshake timeout the pinned Hy2 client holds a
-	// mutex across its first QUIC dial. Let queued callers abandon that wait
-	// on cancellation. Do not serialize destination DNS or established streams.
+	// The upstream client takes the same mutex for initial and replacement
+	// QUIC sessions. Guard only session/stream acquisition, never stream I/O.
+	// Resolve the UDP destination outside the gate using the same adapter.
 	holder := false
-	if d.opening != nil && (op == setupTCP || before.IsValid()) {
-		select {
-		case _, holder = <-d.opening:
-		case <-child.Done():
+	if d.opening != nil {
+		if op == setupUDP && !metadata.Resolved() {
+			err = d.client.adapter.ResolveUDP(child, metadata)
+		}
+		if err == nil {
+			wait := time.Now()
+			select {
+			case <-d.opening:
+				holder = true
+			case <-child.Done():
+			}
+			diagnostics.record(p.diagnosticKind, setupWait, child.Err(), time.Since(wait))
 		}
 	}
 	var conn T
-	if err = child.Err(); err == nil {
-		conn, err = open(d.client.adapter, child, metadata)
+	if err == nil {
+		err = child.Err()
 	}
-	current := p.finish(d, holder, err == nil && any(conn) != nil)
+	if err == nil {
+		startOpen := time.Now()
+		conn, err = open(d.client.adapter, mobiletrace.Bind(child, diagnostics), metadata)
+		if p.diagnosticKind == C.Hysteria2 {
+			diagnostics.record(p.diagnosticKind, setupOpen, err, time.Since(startOpen))
+		}
+	}
+	current := p.finish(d, holder)
 	// finish cancels the child itself; inspect the original caller context.
 	// An adapter may return a late success despite the caller's timeout, even
 	// without a physical path change. Do not give that connection to the core.
@@ -270,6 +284,7 @@ func prepareMobileTransports(rows []map[string]any, parsed map[string]C.Proxy) m
 			if decoder.Decode(row, &opts) != nil || opts.Certificate != "" || opts.PrivateKey != "" {
 				continue
 			}
+			p.skipVerify = opts.SkipCertVerify && !common.IsSubscriptionHint(name)
 			p.reopen = transportFactory(opts, outbound.NewAnyTLS)
 		case C.Hysteria2:
 			if !canonicalTransportOptions(row) {
@@ -279,6 +294,7 @@ func prepareMobileTransports(rows []map[string]any, parsed map[string]C.Proxy) m
 			if decoder.Decode(row, &opts) != nil || opts.Certificate != "" || opts.PrivateKey != "" || opts.RealmOpts.Enable {
 				continue
 			}
+			p.skipVerify = opts.SkipCertVerify && !common.IsSubscriptionHint(name)
 			p.guardQUICOpen = opts.HandshakeTimeout <= 0
 			p.reopen = transportFactory(opts, outbound.NewHysteria2)
 		case C.Vless:

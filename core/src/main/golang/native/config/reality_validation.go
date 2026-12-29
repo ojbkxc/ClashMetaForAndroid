@@ -2,8 +2,10 @@ package config
 
 import (
 	"errors"
+	"net/netip"
 	"reflect"
 	"strings"
+	"unicode"
 
 	"github.com/metacubex/mihomo/config"
 )
@@ -70,24 +72,55 @@ func realityMissingPublicKey(proxy map[string]any) bool {
 	return false
 }
 
+var errRealityServerName = errors.New("invalid VLESS Reality server name")
+var errRealityTLSDisabled = errors.New("VLESS Reality requires TLS")
+
+func validateRealityRow(proxy map[string]any) error {
+	if realityMissingPublicKey(proxy) {
+		return errRealityMissingPublicKey
+	}
+	if proxy["type"] != "vless" || !hasRealityPublicKey(proxy) {
+		return nil
+	}
+	if enabled, ok := proxy["tls"].(bool); ok && !enabled {
+		return errRealityTLSDisabled
+	}
+	// Preserve an absent name (upstream host fallback), international names and
+	// literal IPs. A URL or host:port in the SNI field cannot be repaired by
+	// guessing another server. Keep names out of exported errors.
+	name, ok := proxy["servername"].(string)
+	if !ok || name == "" {
+		return nil
+	}
+	if _, err := netip.ParseAddr(name); err == nil {
+		return nil
+	}
+	if strings.ContainsAny(name, "/:?#@\\") || strings.IndexFunc(name, func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) }) >= 0 {
+		return errRealityServerName
+	}
+	return nil
+}
+
 func validateRealityOptions(cfg *config.RawConfig, _ string) error {
 	for _, proxy := range cfg.Proxy {
-		if realityMissingPublicKey(proxy) {
-			return errRealityMissingPublicKey
+		if err := validateRealityRow(proxy); err != nil {
+			return err
 		}
 	}
 	for _, provider := range cfg.ProxyProvider {
 		switch payload := provider["payload"].(type) {
 		case []map[string]any:
 			for _, proxy := range payload {
-				if realityMissingPublicKey(proxy) {
-					return errRealityMissingPublicKey
+				if err := validateRealityRow(proxy); err != nil {
+					return err
 				}
 			}
 		case []any:
 			for _, item := range payload {
-				if proxy, ok := item.(map[string]any); ok && realityMissingPublicKey(proxy) {
-					return errRealityMissingPublicKey
+				if proxy, ok := item.(map[string]any); ok {
+					if err := validateRealityRow(proxy); err != nil {
+						return err
+					}
 				}
 			}
 		}

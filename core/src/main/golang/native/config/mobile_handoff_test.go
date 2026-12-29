@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,10 +77,20 @@ func TestHy2ColdQueueHonorsIndividualDeadlines(t *testing.T) {
 			t.Fatal("lost original failure")
 		}
 		c, err := dialOnPath(transport, context.Background(), &C.Metadata{}, setupTCP, open)
-		if err != nil || c == nil || calls.Load() != 2 || transport.current.opening != nil {
-			t.Fatal("cold gate was not retired on first success")
+		if err != nil || c == nil || calls.Load() != 2 || len(transport.current.opening) != 1 {
+			t.Fatal("first success did not return the QUIC token")
 		}
 		_ = c.Close()
+		// A session can expire long after the first successful stream.
+		// Hold the next offer, then cancel a second waiter on that same path.
+		<-transport.current.opening
+		retryCtx, retryCancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+		_, retryErr := dialOnPath(transport, retryCtx, &C.Metadata{}, setupTCP, open)
+		retryCancel()
+		transport.current.opening <- struct{}{}
+		if !errors.Is(retryErr, context.DeadlineExceeded) || calls.Load() != 2 {
+			t.Fatal("reconnect waiter entered the adapter")
+		}
 	}
 }
 
@@ -95,6 +106,9 @@ func (d *stalledTLSDialer) DialContext(context.Context, string, string) (net.Con
 // The local peer reads the ClientHello, but never responds. Exercise the
 // actual subscription-style TLS clients without sending data off the host.
 func TestHandoffCancelsStalledMobileTLS(t *testing.T) {
+	previous := setupFailures.Load()
+	defer setupFailures.Store(previous)
+	ClearMobileTransportDiagnostics()
 	for _, kind := range []string{"anytls", "vless"} {
 		t.Run(kind, func(t *testing.T) {
 			row := map[string]any{"name": "fixture", "type": kind, "server": "fixture.invalid", "port": 443, "client-fingerprint": "chrome", "udp": true}
@@ -141,6 +155,14 @@ func TestHandoffCancelsStalledMobileTLS(t *testing.T) {
 			case err := <-done:
 				if !errors.Is(err, errPathChanged) || ctx.Err() != nil {
 					t.Fatal("handoff did not cancel the old TLS setup", err)
+				}
+				phase := "tls"
+				if kind == "vless" {
+					phase = "reality"
+				}
+				report := strings.Join(setupFailures.Load().snapshot(), " ")
+				if !strings.Contains(report, "protocol="+kind+" phase="+phase+" result=") || strings.Contains(report, "fixture.invalid") {
+					t.Fatal("stage missing or identifier logged")
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatal("stale setup waited for original deadline")

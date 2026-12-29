@@ -193,6 +193,24 @@ class DiagnosticNetworkSummaryTest {
         assertTrue(report.contains("Unrecognized structured probe records: 1"))
     }
 
+    @Test fun transportStagesAndCertificateCoverageRemainSeparate() {
+        val summary = DiagnosticNetworkSummary(emptyList())
+        for ((protocol, phases) in mapOf(
+            "anytls" to listOf("connect", "tls", "reuse", "reopen"),
+            "vless" to listOf("connect", "reality", "stream"),
+            "hy2" to listOf("quic_wait", "quic_dial", "hy_open")
+        )) for (phase in phases) {
+            summary.observeCore("[APP] NETDIAG v1 kind=transport protocol=$protocol phase=$phase result=timeout count=1 elapsed_ms=50")
+        }
+        summary.observeCore("[APP] NETDIAG v1 kind=transport protocol=hy2 phase=coverage result=skip_verify count=11 elapsed_ms=0")
+        val report = summary.coreLines().joinToString("\n")
+        assertTrue(report.contains("protocol=vless phase=reality result=timeout"))
+        assertTrue(report.contains("protocol=anytls phase=reuse result=timeout"))
+        assertTrue(report.contains("protocol=hy2 phase=quic_wait result=timeout"))
+        assertTrue(report.contains("phase=coverage result=skip_verify observations=1"))
+        assertTrue(report.contains("Unrecognized structured probe records: 0"))
+    }
+
     @Test fun wrapperGaugeReportsLatestIncludingZeroRatherThanHistoricalMaximum() {
         val summary = DiagnosticNetworkSummary(emptyList())
         val prefix = "[APP] NETDIAG v1 kind=transport protocol=vless phase=coverage result=wrapped_static "

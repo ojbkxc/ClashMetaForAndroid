@@ -119,7 +119,7 @@ func TestTransportCoverageGaugeIncludingDefaultAndClear(t *testing.T) {
 	clients := mobileTransports{
 		&mobileTransport{diagnosticKind: C.Vless},
 		&mobileTransport{diagnosticKind: C.Vless},
-		&mobileTransport{diagnosticKind: C.Hysteria2},
+		&mobileTransport{diagnosticKind: C.Hysteria2, skipVerify: true},
 	}
 	installedTransports.Store(&mobileProfile{clients: clients})
 	ClearMobileTransportDiagnostics()
@@ -127,11 +127,12 @@ func TestTransportCoverageGaugeIncludingDefaultAndClear(t *testing.T) {
 		t.Helper()
 		rows := SnapshotMobileTransportDiagnostics()
 		got := strings.Join(rows, "\n")
-		if len(rows) != 3 {
-			t.Fatal("coverage gauge must include one row for each supported protocol")
+		if len(rows) != 5 {
+			t.Fatal("coverage must include wrappers and certificate settings")
 		}
 		for _, want := range []string{
 			"protocol=anytls phase=coverage result=wrapped_static count=0 elapsed_ms=0",
+			"protocol=hy2 phase=coverage result=skip_verify count="+hy2+" elapsed_ms=0",
 			"protocol=hy2 phase=coverage result=wrapped_static count=" + hy2 + " elapsed_ms=0",
 			"protocol=vless phase=coverage result=wrapped_static count=" + vless + " elapsed_ms=0",
 		} {

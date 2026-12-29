@@ -1,0 +1,496 @@
+diff --git a/adapter/outbound/hysteria2.go b/adapter/outbound/hysteria2.go
+index 4731611..501a4a6 100644
+--- a/adapter/outbound/hysteria2.go
++++ b/adapter/outbound/hysteria2.go
+@@ -9,6 +9,7 @@ import (
+ 	"strconv"
+ 	"time"
+ 
++	"github.com/metacubex/mihomo/common/mobiletrace"
+ 	N "github.com/metacubex/mihomo/common/net"
+ 	"github.com/metacubex/mihomo/common/utils"
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -226,7 +227,11 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
+ 			if err != nil {
+ 				return nil, nil, err
+ 			}
+-			return common.DialQuic(ctx, addr, outbound.DialOptions(), dialer, tlsCfg, cfg, common.DialQuicOption{Early: early})
++			started := time.Now()
++			pc, conn, err := common.DialQuic(ctx, addr, outbound.DialOptions(), dialer, tlsCfg, cfg, common.DialQuicOption{Early: early})
++			// Early QUIC returns may precede authentication.
++			mobiletrace.Record(ctx, mobiletrace.Hy2Dial, started, err)
++			return pc, conn, err
+ 		}),
+ 		SetBBRCongestion: func(quicConn *quic.Conn) {
+ 			common.SetCongestionController(quicConn, "bbr", option.CWND, option.BBRProfile)
+diff --git a/transport/anytls/client.go b/transport/anytls/client.go
+index fce4d4a..1942c0a 100644
+--- a/transport/anytls/client.go
++++ b/transport/anytls/client.go
+@@ -9,6 +9,8 @@ import (
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/buf"
++	"github.com/metacubex/mihomo/common/mobiletrace"
++	MN "github.com/metacubex/mihomo/common/net"
+ 	"github.com/metacubex/mihomo/transport/anytls/padding"
+ 	"github.com/metacubex/mihomo/transport/anytls/session"
+ 	"github.com/metacubex/mihomo/transport/vmess"
+@@ -66,7 +68,9 @@ func (c *Client) CreateProxy(ctx context.Context, destination M.Socksaddr) (net.
+ }
+ 
+ func (c *Client) createOutboundTLSConnection(ctx context.Context) (net.Conn, error) {
++	started := time.Now()
+ 	conn, err := c.dialer.DialContext(ctx, N.NetworkTCP, c.server)
++	mobiletrace.Record(ctx, mobiletrace.AnyConnect, started, err)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -84,13 +88,18 @@ func (c *Client) createOutboundTLSConnection(ctx context.Context) (net.Conn, err
+ 		b.WriteZeroN(paddingLen)
+ 	}
+ 
++	started = time.Now()
+ 	tlsConn, err := vmess.StreamTLSConn(ctx, conn, c.tlsConfig)
++	mobiletrace.Record(ctx, mobiletrace.AnyTLS, started, err)
+ 	if err != nil {
+ 		conn.Close()
+ 		return nil, err
+ 	}
+ 
++	// Stop a blocked initial settings write when its owner times out.
++	stop := MN.SetupContextForConn(ctx, tlsConn)
+ 	_, err = b.WriteTo(tlsConn)
++	stop(&err)
+ 	if err != nil {
+ 		tlsConn.Close()
+ 		return nil, err
+diff --git a/transport/anytls/session/client.go b/transport/anytls/session/client.go
+index e3626bf..586b3d5 100644
+--- a/transport/anytls/session/client.go
++++ b/transport/anytls/session/client.go
+@@ -2,14 +2,17 @@ package session
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"fmt"
+ 	"io"
+ 	"math"
+ 	"net"
+ 	"sync"
+ 	"sync/atomic"
++	"syscall"
+ 	"time"
+ 
++	"github.com/metacubex/mihomo/common/mobiletrace"
+ 	"github.com/metacubex/mihomo/transport/anytls/padding"
+ 	"github.com/metacubex/mihomo/transport/anytls/skiplist"
+ 	"github.com/metacubex/mihomo/transport/anytls/util"
+@@ -25,6 +28,8 @@ type Client struct {
+ 
+ 	idleSession     *skiplist.SkipList[uint64, *Session]
+ 	idleSessionLock sync.Mutex
++	cleanupInterval time.Duration
++	cleanupTimer    *time.Timer
+ 
+ 	sessions     map[uint64]*Session
+ 	sessionsLock sync.Mutex
+@@ -55,9 +60,7 @@ func NewClient(ctx context.Context, dialOut util.DialOutFunc, _padding *atomic.P
+ 	}
+ 	c.die, c.dieCancel = context.WithCancel(ctx)
+ 	c.idleSession = skiplist.NewSkipList[uint64, *Session]()
+-	if !c.disableReuse {
+-		util.StartRoutine(c.die, idleSessionCheckInterval, c.idleCleanup)
+-	}
++	c.cleanupInterval = idleSessionCheckInterval
+ 	return c
+ }
+ 
+@@ -68,58 +71,107 @@ func (c *Client) CreateStream(ctx context.Context) (net.Conn, error) {
+ 	default:
+ 	}
+ 
+-	var session *Session
+-	var stream *Stream
+-	var err error
+-
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
+ 	if !c.disableReuse {
+-		session = c.getIdleSession()
++		if idle := c.getIdleSession(); idle != nil {
++			started := time.Now()
++			stream, err := c.open(ctx, idle)
++			mobiletrace.Record(ctx, mobiletrace.AnyReuse, started, err)
++			if err == nil {
++				return stream, nil
++			}
++			// OpenStream has only sent a control frame. No destination or
++			// application bytes have been submitted. Never retry fresh dials.
++			if !staleSession(err) || ctx.Err() != nil || c.die.Err() != nil {
++				return nil, err
++			}
++			started = time.Now()
++			stream, err = c.fresh(ctx)
++			mobiletrace.Record(ctx, mobiletrace.AnyReopen, started, err)
++			return stream, err
++		}
++	}
++	return c.fresh(ctx)
++}
++
++func staleSession(err error) bool {
++	return errors.Is(err, io.ErrClosedPipe) || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
++}
++
++func (c *Client) fresh(ctx context.Context) (net.Conn, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, err
+ 	}
+-	if session == nil {
+-		session, err = c.createSession(ctx)
++	if c.die.Err() != nil {
++		return nil, io.ErrClosedPipe
+ 	}
+-	if session == nil {
++	session, err := c.createSession(ctx)
++	if err != nil {
+ 		return nil, fmt.Errorf("failed to create session: %w", err)
+ 	}
+-	stream, err = session.OpenStream()
++	return c.open(ctx, session)
++}
++
++func (c *Client) open(ctx context.Context, session *Session) (net.Conn, error) {
++	if err := ctx.Err(); err != nil {
++		session.Close()
++		return nil, err
++	}
++	stop := context.AfterFunc(ctx, func() { session.Close() })
++	stream, err := session.openStream(func() {
++		if c.disableReuse {
++			session.Close()
++			return
++		}
++		c.idleSessionLock.Lock()
++		if !session.IsClosed() && c.die.Err() == nil {
++			session.idleSince = time.Now()
++			c.idleSession.Insert(math.MaxUint64-session.seq, session)
++			c.scheduleCleanupLocked()
++			c.idleSessionLock.Unlock()
++			return
++		}
++		c.idleSessionLock.Unlock()
++		session.Close()
++	})
++	if !stop() || ctx.Err() != nil {
++		session.Close()
++		return nil, ctx.Err()
++	}
+ 	if err != nil {
+ 		session.Close()
+ 		return nil, fmt.Errorf("failed to create stream: %w", err)
+ 	}
++	return stream, nil
++}
+ 
+-	stream.dieHook = func() {
+-		// If Session is not closed, put this Stream to pool
+-		if !session.IsClosed() {
+-			if c.disableReuse {
+-				session.Close()
+-				return
+-			}
+-
+-			select {
+-			case <-c.die.Done():
+-				// Now client has been closed
+-				session.Close()
+-			default:
+-				c.idleSessionLock.Lock()
+-				session.idleSince = time.Now()
+-				c.idleSession.Insert(math.MaxUint64-session.seq, session)
+-				c.idleSessionLock.Unlock()
+-			}
+-		}
++// A phone may have dozens of unused nodes. One timer per nonempty pool,
++// with no goroutine or periodic wakeups for never-used or drained pools.
++func (c *Client) scheduleCleanupLocked() {
++	if c.cleanupTimer == nil && !c.idleSession.IsEmpty() && c.die.Err() == nil {
++		c.cleanupTimer = time.AfterFunc(c.cleanupInterval, c.idleCleanup)
+ 	}
+-
+-	return stream, nil
+ }
+ 
+-func (c *Client) getIdleSession() (idle *Session) {
+-	c.idleSessionLock.Lock()
+-	if !c.idleSession.IsEmpty() {
++func (c *Client) getIdleSession() *Session {
++	for {
++		c.idleSessionLock.Lock()
++		if c.idleSession.IsEmpty() {
++			c.idleSessionLock.Unlock()
++			return nil
++		}
+ 		it := c.idleSession.Iterate()
+-		idle = it.Value()
++		idle := it.Value()
++		expired := c.idleSession.Len() > c.minIdleSession && time.Since(idle.idleSince) >= c.idleSessionTimeout
+ 		c.idleSession.Remove(it.Key())
++		c.idleSessionLock.Unlock()
++		if !expired && !idle.IsClosed() {
++			return idle
++		}
++		idle.Close()
+ 	}
+-	c.idleSessionLock.Unlock()
+-	return
+ }
+ 
+ func (c *Client) createSession(ctx context.Context) (*Session, error) {
+@@ -143,6 +195,14 @@ func (c *Client) createSession(ctx context.Context) (*Session, error) {
+ 	}
+ 
+ 	c.sessionsLock.Lock()
++	if c.die.Err() != nil || ctx.Err() != nil {
++		c.sessionsLock.Unlock()
++		session.Close()
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
++		return nil, io.ErrClosedPipe
++	}
+ 	c.sessions[session.seq] = session
+ 	c.sessionsLock.Unlock()
+ 
+@@ -152,6 +212,12 @@ func (c *Client) createSession(ctx context.Context) (*Session, error) {
+ 
+ func (c *Client) Close() error {
+ 	c.dieCancel()
++	c.idleSessionLock.Lock()
++	if c.cleanupTimer != nil {
++		c.cleanupTimer.Stop()
++		c.cleanupTimer = nil
++	}
++	c.idleSessionLock.Unlock()
+ 
+ 	c.sessionsLock.Lock()
+ 	sessionToClose := make([]*Session, 0, len(c.sessions))
+@@ -170,6 +236,10 @@ func (c *Client) Close() error {
+ 
+ func (c *Client) idleCleanup() {
+ 	c.idleCleanupExpTime(time.Now().Add(-c.idleSessionTimeout))
++	c.idleSessionLock.Lock()
++	c.cleanupTimer = nil
++	c.scheduleCleanupLocked()
++	c.idleSessionLock.Unlock()
+ }
+ 
+ func (c *Client) idleCleanupExpTime(expTime time.Time) {
+diff --git a/transport/anytls/session/session.go b/transport/anytls/session/session.go
+index f2b3b19..36843c7 100644
+--- a/transport/anytls/session/session.go
++++ b/transport/anytls/session/session.go
+@@ -39,7 +39,7 @@ type Session struct {
+ 	idleSince time.Time
+ 	padding   *atomic.Pointer[padding.PaddingFactory]
+ 
+-	peerVersion byte
++	peerVersion atomic.Uint32
+ 
+ 	// client
+ 	isClient       bool
+@@ -132,7 +132,9 @@ func (s *Session) Close() error {
+ }
+ 
+ // OpenStream is used to create a new stream for CLIENT
+-func (s *Session) OpenStream() (*Stream, error) {
++func (s *Session) OpenStream() (*Stream, error) { return s.openStream(nil) }
++
++func (s *Session) openStream(recycle func()) (*Stream, error) {
+ 	if s.IsClosed() {
+ 		return nil, io.ErrClosedPipe
+ 	}
+@@ -140,7 +142,7 @@ func (s *Session) OpenStream() (*Stream, error) {
+ 	sid := s.streamId.Add(1)
+ 	stream := newStream(sid, s)
+ 
+-	if sid >= 2 && s.peerVersion >= 2 {
++	if sid >= 2 && s.peerVersion.Load() >= 2 {
+ 		s.synDoneLock.Lock()
+ 		if s.synDone != nil {
+ 			s.synDone()
+@@ -163,6 +165,9 @@ func (s *Session) OpenStream() (*Stream, error) {
+ 	case <-s.die:
+ 		return nil, io.ErrClosedPipe
+ 	default:
++		// Publish the hook with the stream so a simultaneous FIN cannot
++		// race the caller attaching it after OpenStream has returned.
++		stream.dieHook = recycle
+ 		s.streams[sid] = stream
+ 		return stream, nil
+ 	}
+@@ -284,7 +289,7 @@ func (s *Session) recvLoop() error {
+ 						}
+ 						// check client's version
+ 						if v, err := strconv.Atoi(m["v"]); err == nil && v >= 2 {
+-							s.peerVersion = byte(v)
++							s.peerVersion.Store(uint32(byte(v)))
+ 							// send cmdServerSettings
+ 							f := newFrame(cmdServerSettings, 0)
+ 							f.data = util.StringMap{
+@@ -345,7 +350,7 @@ func (s *Session) recvLoop() error {
+ 						// check server's version
+ 						m := util.StringMapFromBytes(buffer)
+ 						if v, err := strconv.Atoi(m["v"]); err == nil {
+-							s.peerVersion = byte(v)
++							s.peerVersion.Store(uint32(byte(v)))
+ 						}
+ 					}
+ 					pool.Put(buffer)
+diff --git a/transport/anytls/session/stream.go b/transport/anytls/session/stream.go
+index b661fad..0d8e627 100644
+--- a/transport/anytls/session/stream.go
++++ b/transport/anytls/session/stream.go
+@@ -140,7 +140,7 @@ func (s *Stream) HandshakeFailure(err error) error {
+ 	s.reportOnce.Do(func() {
+ 		once = true
+ 	})
+-	if once && err != nil && s.sess.peerVersion >= 2 {
++	if once && err != nil && s.sess.peerVersion.Load() >= 2 {
+ 		f := newFrame(cmdSYNACK, s.id)
+ 		f.data = []byte(err.Error())
+ 		if _, err := s.sess.writeControlFrame(f); err != nil {
+@@ -156,7 +156,7 @@ func (s *Stream) HandshakeSuccess() error {
+ 	s.reportOnce.Do(func() {
+ 		once = true
+ 	})
+-	if once && s.sess.peerVersion >= 2 {
++	if once && s.sess.peerVersion.Load() >= 2 {
+ 		if _, err := s.sess.writeControlFrame(newFrame(cmdSYNACK, s.id)); err != nil {
+ 			return err
+ 		}
+diff --git a/common/mobiletrace/trace.go b/common/mobiletrace/trace.go
+new file mode 100644
+index 0000000..79e6bf2
+--- /dev/null
++++ b/common/mobiletrace/trace.go
+@@ -0,0 +1,36 @@
++// Package mobiletrace times setup stages only for opted-in Android clients.
++// The observer never receives connection identifiers, destinations or options.
++package mobiletrace
++
++import (
++	"context"
++	"time"
++)
++
++type Stage uint8
++
++const (
++	Hy2Dial Stage = iota
++	AnyConnect
++	AnyTLS
++	AnyReuse
++	AnyReopen
++	VlessConnect
++	VlessTLS
++	VlessReality
++	VlessStream
++)
++
++type Observer interface {
++	ObserveStage(Stage, time.Duration, error)
++}
++type key struct{}
++
++func Bind(ctx context.Context, observer Observer) context.Context {
++	return context.WithValue(ctx, key{}, observer)
++}
++func Record(ctx context.Context, stage Stage, start time.Time, err error) {
++	if o, ok := ctx.Value(key{}).(Observer); ok {
++		o.ObserveStage(stage, time.Since(start), err)
++	}
++}
+diff --git a/transport/anytls/session/mobile_idle_test.go b/transport/anytls/session/mobile_idle_test.go
+new file mode 100644
+index 0000000..b002730
+--- /dev/null
++++ b/transport/anytls/session/mobile_idle_test.go
+@@ -0,0 +1,73 @@
++package session
++
++import (
++	"context"
++	"errors"
++	"io"
++	"math"
++	"net"
++	"sync/atomic"
++	"syscall"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/transport/anytls/padding"
++)
++
++func idleFixture(t *testing.T, min int, age time.Duration) (*Client, *Session, net.Conn, *atomic.Int32) {
++	t.Helper()
++	var count atomic.Int32
++	var pads atomic.Pointer[padding.PaddingFactory]
++	pads.Store(padding.NewPaddingFactory(padding.DefaultPaddingScheme))
++	c := NewClient(context.Background(), func(context.Context) (net.Conn, error) {
++		count.Add(1)
++		return nil, syscall.ECONNREFUSED
++	}, &pads, "fixture", time.Minute, time.Minute, min, false)
++	local, peer := net.Pipe()
++	idle := NewClientSession(local, &pads, "fixture")
++	idle.idleSince = time.Now().Add(-age)
++	c.idleSession.Insert(math.MaxUint64, idle)
++	t.Cleanup(func() { peer.Close(); idle.Close(); c.Close() })
++	return c, idle, peer, &count
++}
++
++func TestMobilePoolCheckout(t *testing.T) {
++	c, expired, _, calls := idleFixture(t, 0, 2*time.Minute)
++	if c.cleanupTimer != nil {
++		t.Fatal("unused pool started maintenance")
++	}
++	if c.getIdleSession() != nil || !expired.IsClosed() || calls.Load() != 0 {
++		t.Fatal("expired session reused")
++	}
++	retained, keep, _, _ := idleFixture(t, 1, 2*time.Minute)
++	if retained.getIdleSession() != keep {
++		t.Fatal("explicit minimum lost")
++	}
++	closed, stale, _, _ := idleFixture(t, 1, 0)
++	stale.Close()
++	if closed.getIdleSession() != nil {
++		t.Fatal("closed session reused")
++	}
++}
++func TestMobileOnlyStaleControlFrameCanReopen(t *testing.T) {
++	c, _, peer, n := idleFixture(t, 0, 0)
++	peer.Close()
++	if _, err := c.CreateStream(context.Background()); !errors.Is(err, syscall.ECONNREFUSED) || n.Load() != 1 {
++		t.Fatal("expected exactly one fresh open", err, n.Load())
++	}
++	if _, err := c.CreateStream(context.Background()); !errors.Is(err, syscall.ECONNREFUSED) || n.Load() != 2 {
++		t.Fatal("fresh dial was repeated")
++	}
++	if staleSession(context.DeadlineExceeded) || staleSession(syscall.ECONNREFUSED) || !staleSession(io.ErrClosedPipe) {
++		t.Fatal("unrelated failure retried")
++	}
++}
++func TestMobileCanceledIdleWrite(t *testing.T) {
++	c, s, _, n := idleFixture(t, 0, 0)
++	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
++	defer cancel()
++	start := time.Now()
++	if _, err := c.CreateStream(ctx); !errors.Is(err, context.DeadlineExceeded) || n.Load() != 0 || !s.IsClosed() || time.Since(start) > time.Second {
++		t.Fatal("waiter did not honor original budget", err)
++	}
++}

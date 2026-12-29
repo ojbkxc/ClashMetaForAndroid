@@ -1,7 +1,55 @@
 diff --git a/adapter/outbound/vless.go b/adapter/outbound/vless.go
+index 6baddf6..715667a 100644
 --- a/adapter/outbound/vless.go
 +++ b/adapter/outbound/vless.go
-@@ -354,7 +354,7 @@
+@@ -11,6 +11,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/convert"
++	"github.com/metacubex/mihomo/common/mobiletrace"
+ 	N "github.com/metacubex/mihomo/common/net"
+ 	"github.com/metacubex/mihomo/common/utils"
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -267,7 +268,10 @@ func (v *Vless) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
+ 		return nil, err
+ 	}
+ 
+-	return v.streamConnContext(ctx, c, metadata)
++	started := time.Now()
++	conn, err := v.streamConnContext(ctx, c, metadata)
++	mobiletrace.Record(ctx, mobiletrace.VlessStream, started, err)
++	return conn, err
+ }
+ 
+ func (v *Vless) streamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata) (conn net.Conn, err error) {
+@@ -333,7 +337,14 @@ func (v *Vless) streamTLSConn(ctx context.Context, conn net.Conn, isH2 bool) (ne
+ 			tlsOpts.Host = v.option.ServerName
+ 		}
+ 
+-		return vmess.StreamTLSConn(ctx, conn, &tlsOpts)
++		stage := mobiletrace.VlessTLS
++		if v.realityConfig != nil {
++			stage = mobiletrace.VlessReality
++		}
++		started := time.Now()
++		secured, err := vmess.StreamTLSConn(ctx, conn, &tlsOpts)
++		mobiletrace.Record(ctx, stage, started, err)
++		return secured, err
+ 	}
+ 
+ 	return conn, nil
+@@ -347,14 +358,17 @@ func (v *Vless) dialContext(ctx context.Context) (c net.Conn, err error) {
+ 		return v.xhttpClient.Dial(ctx)
+ 	default:
+ 	}
+-	return v.dialer.DialContext(ctx, "tcp", v.addr)
++	started := time.Now()
++	conn, err := v.dialer.DialContext(ctx, "tcp", v.addr)
++	mobiletrace.Record(ctx, mobiletrace.VlessConnect, started, err)
++	return conn, err
+ }
+ 
+ // DialContext implements C.ProxyAdapter
  func (v *Vless) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
  	c, err := v.dialContext(ctx)
  	if err != nil {
@@ -10,7 +58,7 @@ diff --git a/adapter/outbound/vless.go b/adapter/outbound/vless.go
  	}
  	defer func(c net.Conn) {
  		safeConnClose(c, err)
-@@ -362,7 +362,7 @@
+@@ -362,7 +376,7 @@ func (v *Vless) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn
  
  	c, err = v.StreamConnContext(ctx, c, metadata)
  	if err != nil {
@@ -19,7 +67,7 @@ diff --git a/adapter/outbound/vless.go b/adapter/outbound/vless.go
  	}
  	return NewConn(c, v), err
  }
-@@ -375,7 +375,7 @@
+@@ -375,7 +389,7 @@ func (v *Vless) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (
  
  	c, err := v.dialContext(ctx)
  	if err != nil {
@@ -28,7 +76,7 @@ diff --git a/adapter/outbound/vless.go b/adapter/outbound/vless.go
  	}
  	defer func(c net.Conn) {
  		safeConnClose(c, err)
-@@ -383,7 +383,7 @@
+@@ -383,7 +397,7 @@ func (v *Vless) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (
  
  	c, err = v.StreamConnContext(ctx, c, metadata)
  	if err != nil {
@@ -37,12 +85,3 @@ diff --git a/adapter/outbound/vless.go b/adapter/outbound/vless.go
  	}
  
  	if v.option.XUDP {
-@@ -568,7 +568,7 @@
- 		dialFn := func(ctx context.Context, network, addr string) (net.Conn, error) {
- 			c, err := v.dialer.DialContext(ctx, "tcp", v.addr)
- 			if err != nil {
--				return nil, fmt.Errorf("%s connect error: %s", v.addr, err.Error())
-+				return nil, fmt.Errorf("%s connect error: %w", v.addr, err)
- 			}
- 			return c, nil
- 		}

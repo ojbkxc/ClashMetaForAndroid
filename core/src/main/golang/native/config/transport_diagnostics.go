@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/metacubex/mihomo/common/mobiletrace"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
@@ -25,6 +26,15 @@ type setupOperation int
 const (
 	setupTCP setupOperation = iota
 	setupUDP
+	setupWait
+	setupOpen
+	setupQuic
+	setupConnect
+	setupTLS
+	setupReuse
+	setupReopen
+	setupReality
+	setupStream
 	setupOperationCount
 )
 
@@ -48,7 +58,7 @@ const (
 	setupReasonCount
 )
 
-var operationNames = [...]string{"tcp_setup", "udp_setup"}
+var operationNames = [...]string{"tcp_setup", "udp_setup", "quic_wait", "hy_open", "quic_dial", "connect", "tls", "reuse", "reopen", "reality", "stream"}
 var reasonNames = [...]string{"handoff", "reopen_failed", "cancelled", "timeout", "certificate", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown", "ok", "tls_alert"}
 var protocolNames = [...]string{"anytls", "hy2", "vless"}
 
@@ -157,6 +167,31 @@ func setupProtocol(kind C.AdapterType) int {
 	}
 }
 
+// Stage measurements are sub-operations of a dial. They must not be
+// added to the outer setup totals. No raw error or endpoint is retained.
+func (d *transportDiagnostics) ObserveStage(stage mobiletrace.Stage, elapsed time.Duration, err error) {
+	switch stage {
+	case mobiletrace.Hy2Dial:
+		d.record(C.Hysteria2, setupQuic, err, elapsed)
+	case mobiletrace.AnyConnect:
+		d.record(C.AnyTLS, setupConnect, err, elapsed)
+	case mobiletrace.AnyTLS:
+		d.record(C.AnyTLS, setupTLS, err, elapsed)
+	case mobiletrace.AnyReuse:
+		d.record(C.AnyTLS, setupReuse, err, elapsed)
+	case mobiletrace.AnyReopen:
+		d.record(C.AnyTLS, setupReopen, err, elapsed)
+	case mobiletrace.VlessConnect:
+		d.record(C.Vless, setupConnect, err, elapsed)
+	case mobiletrace.VlessTLS:
+		d.record(C.Vless, setupTLS, err, elapsed)
+	case mobiletrace.VlessReality:
+		d.record(C.Vless, setupReality, err, elapsed)
+	case mobiletrace.VlessStream:
+		d.record(C.Vless, setupStream, err, elapsed)
+	}
+}
+
 const maxDiagnosticNumber uint64 = 999999
 
 func diagnosticNumber(n uint64) uint64 {
@@ -199,7 +234,7 @@ func SnapshotMobileTransportDiagnostics() []string {
 }
 
 func snapshotTransportCoverage(profile *mobileProfile) []string {
-	var counts [len(protocolNames)]uint64
+	var counts, skipped [len(protocolNames)]uint64
 	if profile != nil {
 		for _, client := range profile.clients {
 			if client == nil {
@@ -207,6 +242,7 @@ func snapshotTransportCoverage(profile *mobileProfile) []string {
 			}
 			if protocol := setupProtocol(client.diagnosticKind); protocol >= 0 {
 				counts[protocol]++
+				if client.skipVerify { skipped[protocol]++ }
 			}
 		}
 	}
@@ -217,6 +253,10 @@ func snapshotTransportCoverage(profile *mobileProfile) []string {
 	for i, protocol := range protocolNames {
 		lines = append(lines, fmt.Sprintf("[APP] NETDIAG v1 kind=transport protocol=%s phase=coverage result=wrapped_static count=%d elapsed_ms=0",
 			protocol, diagnosticNumber(counts[i])))
+		if protocol == "anytls" || protocol == "hy2" {
+			lines = append(lines, fmt.Sprintf("[APP] NETDIAG v1 kind=transport protocol=%s phase=coverage result=skip_verify count=%d elapsed_ms=0",
+				protocol, diagnosticNumber(skipped[i])))
+		}
 	}
 	return lines
 }

@@ -430,11 +430,12 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
             .forEach { (key, value) ->
                 lines.add("# NETDIAG kind=transport protocol=${key.protocol} phase=${key.phase} result=${key.result} snapshots=${value.records} max_observed_count=${value.count} max_observed_setup_ms=${value.maxBatchMs} ${value.latestText()}")
             }
+        lines.add("# Stage counts overlap the outer setup totals. QUIC dial can return before authentication. skip_verify counts explicit static Hy2 and AnyTLS nodes excluding subscription hints.")
         lines.add("# Transport setup maxima may span different processes; handoff or successful adapter return is not application-level reachability (lazy handshakes may occur later). Values capped at 999999.")
         lines.add("# Static wrapper coverage / 静态连接观察覆盖 (latest live gauge only; not number of available nodes)")
         if (transportCoverage.isEmpty()) lines.add("# Static wrapper coverage unavailable: unknown (no recognized gauge)")
         transportCoverage.entries.sortedBy { it.key.protocol }.forEach { (key, value) ->
-            lines.add("# NETDIAG kind=transport protocol=${key.protocol} phase=coverage result=wrapped_static observations=${value.records} ${value.latestText()}")
+            lines.add("# NETDIAG kind=transport protocol=${key.protocol} phase=coverage result=${key.result} observations=${value.records} ${value.latestText()}")
         }
         lines.add("# NETDIAG_REPLAY: exact_cross_file_candidates_excluded=$replayCandidates tracking_limited=$replayTrackingLimited (same original timestamp and fixed fields including opaque IDs when present; not a unique attempt ID; raw records retained)")
         lines.add("# Latest counts use original timestamps, not capture file order; equal-time conflicting values are unknown. Transport latest is not a delta.")
@@ -501,7 +502,10 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         val dnsResults = mapOf("system_update" to setOf("returned"), "reset" to setOf("dispatched"))
         val transportProtocols = setOf("anytls", "hy2", "vless")
         val setupResults = setOf("handoff", "reopen_failed", "cancelled", "timeout", "certificate", "tls_alert", "ok", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown")
-        val transportResults = mapOf("tcp_setup" to setupResults, "udp_setup" to setupResults, "coverage" to setOf("wrapped_static"))
+        val transportResults = listOf(
+            "tcp_setup", "udp_setup", "quic_wait", "hy_open", "quic_dial",
+            "connect", "tls", "reuse", "reopen", "reality", "stream"
+        ).associateWith { setupResults } + ("coverage" to setOf("wrapped_static", "skip_verify"))
         val websiteFailureResults = setOf("timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error", "dns", "dns_timeout", "dns_no_address", "ip_policy", "quic_reset", "quic_transport", "tls_alert")
         val websiteAttemptResults = mapOf(
             "website_prepare" to websiteFailureResults,

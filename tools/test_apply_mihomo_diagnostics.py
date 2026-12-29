@@ -18,9 +18,10 @@ class MihomoPatchTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.core = Path(self.temp.name)
-        self.sources = ("adapter", "common/queue", "dns")
+        self.sources = ("adapter", "common/queue", "common/mobiletrace", "dns", "transport/anytls")
         for source in self.sources:
-            shutil.copytree(CORE / source, self.core / source)
+            if (CORE / source).is_dir():
+                shutil.copytree(CORE / source, self.core / source)
         subprocess.run(["git", "init", "-q", self.core], check=True)
         apply(self.core, PATCHES, revert=True)
 
@@ -45,6 +46,8 @@ class MihomoPatchTest(unittest.TestCase):
         self.assertIn(b"nodeLookupClients", instrumented[Path("dns/resolver.go")])
         self.assertIn(b"nodeLookupClient", instrumented[Path("dns/node_lookup.go")])
         self.assertIn(b"mobileDNS.invalidate()", instrumented[Path("dns/patch_android.go")])
+        self.assertIn(b"staleSession", instrumented[Path("transport/anytls/session/client.go")])
+        self.assertIn(b"VlessReality", instrumented[Path("adapter/outbound/vless.go")])
         self.assertNotEqual(original[Path("common/queue/queue.go")],
                             instrumented[Path("common/queue/queue.go")])
         apply(self.core, PATCHES)

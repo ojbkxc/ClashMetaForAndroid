@@ -72,3 +72,26 @@ func TestRealityOptionGuardDoesNotChangeOtherTransportSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestRealityContradictoryTLSAndMalformedNames(t *testing.T) {
+	for _, name := range []string{"", "fixture.invalid", "例子.invalid", "2001:db8::1"} {
+		row := map[string]any{"type": "vless", "servername": name, "reality-opts": map[string]any{"public-key": "fixture"}}
+		if err := validateRealityRow(row); err != nil {
+			t.Fatal(err)
+		}
+		row["tls"] = false
+		if !errors.Is(validateRealityRow(row), errRealityTLSDisabled) {
+			t.Fatal("disabled TLS was not flagged")
+		}
+	}
+	for _, name := range []string{"https://fixture.invalid", "fixture.invalid:443", "fixture invalid", "fixture.invalid\x00"} {
+		row := map[string]any{"type": "vless", "sni": name, "reality-opts": map[string]any{"public-key": "fixture"}}
+		patchProxyMap(row, "")
+		if !errors.Is(validateRealityRow(row), errRealityServerName) {
+			t.Fatal("invalid server name accepted")
+		}
+		if row["servername"] != name {
+			t.Fatal("provider name overwritten")
+		}
+	}
+}
