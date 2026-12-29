@@ -77,6 +77,7 @@ fn main() {
                 },
             )),
         ),
+        ("active_rank", parse(rank_frame())),
         (
             "max_token",
             parse(frame(

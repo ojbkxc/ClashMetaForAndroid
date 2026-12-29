@@ -77,6 +77,7 @@ def run(output: Path|None):
             assert page.locator(".home-globe").get_attribute("data-current")=="no"
             assert page.locator(".home-globe").get_attribute("data-moving")=="false"
             assert page.locator("button.home-globe").count()==0
+            assert page.locator(".traffic-rank").count()==0
             assert not page.get_by_role("button",name="分流",exact=True).count()
             assert page.get_by_text("当前不能启动、停止或修改配置。",exact=False).count()==1
             click("界面设置");click("深色");assert page.locator("html").get_attribute("data-theme")=="dark"
@@ -100,6 +101,13 @@ def run(output: Path|None):
                         assert page.locator(".home-globe").get_attribute("data-regions")=="4"
                         assert page.locator(".home-globe").get_attribute("data-current")=="yes"
                         assert page.locator(".home-globe").get_attribute("data-moving")=="false"
+                        # Active ranking is below the profile, with only positive values.
+                        rank=page.locator(".traffic-rank")
+                        assert rank.count()==1 and rank.locator(".rank-row").count()==3
+                        assert rank.get_by_text("活跃连接快照 · 非累计流量").count()==1
+                        assert rank.get_by_text("仅显示部分已观测数据").count()==1
+                        assert rank.locator("progress").first.get_attribute("value")=="1000"
+                        assert rank.get_by_text("未知或未公开",exact=True).count()==1
                         # Theme, navigation and card layout are the real document.
                         click("代理");geometry()
                         if width>=600:assert page.locator(".node-grid").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==3
@@ -128,6 +136,32 @@ def run(output: Path|None):
                         if output and font==1 and (width,scheme) in ((320,"light"),(393,"dark"),(1280,"light"),(844,"dark")):
                             click("返回");click("概览");geometry();page.wait_for_selector('.home-globe[data-texture="ready"]');page.screenshot(path=str(output/f"home-{width}-{scheme}.png"))
                             click("代理");geometry();page.screenshot(path=str(output/f"proxies-{width}-{scheme}.png"))
+            # Actual rank tabs, local expansion, long names and empty category.
+            for width,height,scheme in [(320,720,"light"),(393,852,"dark"),(1280,800,"light")]:
+                page.set_viewport_size({"width":width,"height":height})
+                page.emulate_media(color_scheme=scheme,reduced_motion="reduce")
+                page.goto(url+"/tests/preview.html");page.wait_for_selector(".traffic-rank")
+                rank=page.locator(".traffic-rank");geometry()
+                rank.get_by_role("button",name="查看更多",exact=True).click()
+                assert rank.locator(".rank-row").count()==5
+                long_label=rank.locator(".rank-heading h3").last
+                assert long_label.get_attribute("title")==long_label.inner_text()
+                assert long_label.evaluate("e=>e.getBoundingClientRect().height<=2*parseFloat(getComputedStyle(e).lineHeight)+1")
+                geometry()
+                if output:rank.screenshot(path=str(output/f"ranking-{width}-{scheme}.png"))
+                rank.get_by_role("button",name="收起",exact=True).click()
+                assert rank.locator(".rank-row").count()==3
+                rank.get_by_role("button",name="网站",exact=True).click()
+                assert rank.locator(".rank-row").count()==1
+                assert rank.get_by_text("合成网站 A",exact=True).count()==1
+                rank.get_by_role("button",name="节点",exact=True).click()
+                assert rank.locator(".rank-row").count()==0
+                assert rank.get_by_text("该类别暂无可验证流量",exact=True).count()==1
+                assert rank.get_by_role("button",name="查看更多",exact=True).count()==0
+                geometry()
+                click("代理");assert page.locator(".traffic-rank").count()==0
+                click("概览");assert page.locator(".rank-row").count()==3
+                passed+=1
             # Physical keyboard interaction / focus, zoomed short viewport.
             page.set_viewport_size({"width":360,"height":300})
             page.goto(url+"/tests/preview.html");page.wait_for_selector(".fixture");click("代理")
@@ -137,7 +171,9 @@ def run(output: Path|None):
             geometry();passed+=1
             # Global mode cannot navigate to a route page; platform menus differ.
             page.set_viewport_size({"width":412,"height":820})
-            page.goto(url+"/tests/preview-global.html");page.wait_for_selector(".fixture");click("代理")
+            page.goto(url+"/tests/preview-global.html");page.wait_for_selector(".fixture")
+            assert page.locator(".traffic-rank").count()==0
+            click("代理")
             assert page.get_by_text("当前模式：全局",exact=True).count()==1
             assert page.get_by_role("button",name="分流",exact=True).count()==0
             click("工具");assert page.get_by_text("系统代理",exact=True).count()==0

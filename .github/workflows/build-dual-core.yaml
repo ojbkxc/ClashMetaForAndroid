@@ -71,6 +71,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tools -p 'test_engine_apk.py'
           python3 -m unittest discover -s tools -p test_app_policy_serializer_gate.py
+          python3 -m unittest discover -s tools -p test_home_globe_apk.py
           ./gradlew --no-daemon --stacktrace "-PcmfaEngine=$ENGINE" \
             app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest \
             service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest :app:assembleAlphaRelease
@@ -86,6 +87,7 @@ jobs:
           apk="${apks[0]}"
           bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           python3 .github/scripts/verify-engine-apk.py --require-purpose-policy --engine "$ENGINE" --aapt "$bt/aapt" "$apk"
+          python3 .github/scripts/verify-home-globe-apk.py --aapt2 "$bt/aapt2" "$apk"
           python3 .github/scripts/verify-purpose-serializer.py "$apk"
           python3 .github/scripts/verify-app-policy-serializer.py "$apk"
           if [[ "$ENGINE" == go ]]; then python3 .github/scripts/apk-size-report.py "$apk"; fi

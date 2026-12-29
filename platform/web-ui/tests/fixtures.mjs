@@ -35,3 +35,23 @@ export function stoppedProjection({clean=false}={}) {
   status:{version:1,token:{owner:id(1),profile:null,generation:"0",state_version:"1"},
    state:"stopped",mode:null,capabilities:[],write_pending:false},read_capabilities:[]};
 }
+
+// Synthetic active connection aggregate: independent dimensions, positive
+// real-shaped values, no package ID, host string, IP or real node identity.
+export function rankingProjection({zero=false,unknown=false}={}) {
+ const raw=projection();
+ raw.read_capabilities.push("active_traffic_ranking");
+ raw.traffic_ranking={scope:"active",complete:false,
+  applications:[
+   {name:"合成应用 主要",upload:"18446744073709551615",download:"18446744073709551615"},
+   {name:"合成应用 2",upload:"7340032",download:"8388608"},
+   {name:null,upload:"2000000",download:"3000000"},
+   {name:"合成应用 4",upload:"1000000",download:"1000000"},
+   {name:"很长的合成应用名".repeat(9),upload:"1",download:"1"},
+  ],
+  websites:[{name:"合成网站 A",upload:"1024",download:"2048"}],
+  nodes:[]};
+ if(unknown)delete raw.traffic_ranking;
+ else if(zero)raw.traffic_ranking={scope:"active",complete:true,applications:[{name:null,upload:"0",download:"0"}],websites:[],nodes:[]};
+ return raw;
+}

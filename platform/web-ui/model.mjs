@@ -6,7 +6,7 @@
  */
 export const READ_CAPABILITIES = Object.freeze([
   "proxy_catalog", "profiles", "purpose_routes", "diagnostics",
-  "system_proxy_status", "module_status", "traffic_totals",
+  "system_proxy_status", "module_status", "traffic_totals", "active_traffic_ranking",
 ]);
 const HOSTS = ["linux_headless", "linux_desktop", "windows_desktop", "macos_desktop", "android_module"];
 const STATES = ["stopped", "validating", "starting", "ready", "stopping", "failed", "unknown"];
@@ -146,10 +146,45 @@ function readDiagnostics(raw, caps, host) {
       state: enumValue(r.state, ["verified", "pending", "failed", "unknown", "unavailable"]) };
   }), "kind");
 }
+/** Redacted local rank names are never raw connection metadata. The
+ * authenticated host must grant dedicated disclosure authority; this
+ * validator is only a defensive shape/pattern check, not authorization. */
+function rankName(value) {
+  if (value === null) return null;
+  const v=label(value);
+  valid(v.length <= 128 && !/[@/\\=?#:]|bearer\s|-----BEGIN /i.test(v) &&
+    !/^\d+\.\d+\.\d+\.\d+$/.test(v));
+  return v;
+}
+export function rankTotal(row) { return BigInt(row.upload)+BigInt(row.download); }
+function readTrafficRanking(raw,status,access) {
+  valid(status.state === "ready" && !status.writePending && access !== "unknown");
+  const v=object(raw,["scope","complete","applications","websites","nodes"]);
+  valid(v.scope === "active");
+  const rank=rows=>{
+    const parsed=unique(list(rows,20,raw=>{
+      const r=object(raw,["name","upload","download"]);
+      return {name:rankName(r.name),upload:counter(r.upload),download:counter(r.download)};
+    }),"name").filter(r=>rankTotal(r)>0n);
+    // The actual serializer sorts exact 65-bit sums; do not accept a
+    // differently ranked projection or round to Number before comparison.
+    valid(parsed.every((r,i)=>i===0||rankTotal(parsed[i-1])>=rankTotal(r)));
+    return parsed;
+  };
+  const observed={complete:bool(v.complete),applications:rank(v.applications),
+    websites:rank(v.websites),nodes:rank(v.nodes)};
+  return Object.values(observed).some(x=>Array.isArray(x)&&x.length) ? observed : null;
+}
+/** Relative to the largest row only, never a percent of all usage. */
+export function rankingProgress(row,top) {
+  const total=rankTotal(row),largest=rankTotal(top);
+  if(largest<=0n)return 0;
+  return Number(total>=largest?1000n:(total*1000n+largest/2n)/largest);
+}
 export function normalizeProjection(raw) {
   try {
     const v = object(raw, ["version","host","status","access","stopped_clean","read_capabilities"],
-      ["proxies","profiles","routes","diagnostics","traffic"]);
+      ["proxies","profiles","routes","diagnostics","traffic","traffic_ranking"]);
     valid(v.version === 1);
     const host = enumValue(v.host, HOSTS), status = readStatus(v.status);
     const access = enumValue(v.access, ACCESS), stoppedClean = bool(v.stopped_clean);
@@ -171,6 +206,8 @@ export function normalizeProjection(raw) {
       const t = object(v.traffic,["upload","download"]);
       return {upload: counter(t.upload), download: counter(t.download)};
     })() : null;
+    const ranking=present("traffic_ranking","active_traffic_ranking")
+      ? readTrafficRanking(v.traffic_ranking,status,access) : null;
     // A stopped core is not proof of cleanup. Contradictory explicit
     // cleanup diagnostics cannot coexist with a stopped-clean receipt.
     const cleanup = diagnostics?.find(r => r.kind === "cleanup");
@@ -182,10 +219,12 @@ export function normalizeProjection(raw) {
     const effectiveCaps = caps.filter(cap => {
       if (["proxy_catalog", "traffic_totals", "purpose_routes"].includes(cap) && status.state !== "ready") return false;
       if (cap === "purpose_routes" && status.mode !== "rule") return false;
+      if (cap === "active_traffic_ranking" &&
+          (status.state !== "ready" || status.writePending || access === "unknown")) return false;
       return true;
     });
     return freeze({ connected:true, host, status, access, stoppedClean,
-      capabilities:effectiveCaps, proxies, profiles, routes, diagnostics, traffic });
+      capabilities:effectiveCaps, proxies, profiles, routes, diagnostics, traffic, ranking });
   } catch {
     // Reject the entire inconsistent/stale/unknown shape, without reflecting
     // values or validating partial data as real observations.

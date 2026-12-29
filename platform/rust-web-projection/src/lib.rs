@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 use lxseek_rust_control::{
     ActorId, Capability, ControlState, Counter, EngineState, ErrorCode, Grant, GrantEpoch, Mode,
-    OwnerEpoch, ProfileId, ReadStatus, SnapshotToken, TargetId, CONTRACT_VERSION,
+    OwnerEpoch, Permission, ProfileId, ReadStatus, SnapshotToken, TargetId, CONTRACT_VERSION,
     MAX_GROUP_MEMBERS, MAX_PROFILE_REVISIONS,
 };
 use serde::Serialize;
@@ -21,6 +21,8 @@ pub const MAX_REGIONS: usize = 128;
 pub const MAX_REGION_MEMBERSHIPS: usize = 16_384;
 pub const MAX_PROFILES: usize = 256;
 pub const MAX_ROUTES: usize = 160;
+pub const MAX_RANK_ROWS: usize = 20;
+pub const MAX_RANK_LABEL_UTF16: usize = 128;
 pub const MAX_PROJECTION_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +76,7 @@ pub enum ReadCapability {
     SystemProxyStatus,
     ModuleStatus,
     TrafficTotals,
+    ActiveTrafficRanking,
 }
 
 /// A reviewed local presentation label, not a generic credential stripper.
@@ -413,6 +416,121 @@ pub struct TrafficTotals {
     pub download: Counter,
 }
 
+/// Reviewed local display-only rank label. The host must independently
+/// authorize the specific disclosure and redact private/raw addresses,
+/// paths, identifiers, and arbitrary strings. Unknown or unapproved data
+/// is represented by None, not an inferred application/site/route.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct ReviewedRankLabel(ReviewedLabel);
+impl fmt::Debug for ReviewedRankLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ReviewedRankLabel(redacted)")
+    }
+}
+impl ReviewedRankLabel {
+    pub fn from_host_reviewed(value: &str) -> Result<Self> {
+        if value.encode_utf16().count() > MAX_RANK_LABEL_UTF16
+            || value.contains(['/', '\\', '=', '?', '#', ':'])
+            || {
+                let pieces: Vec<_> = value.split('.').collect();
+                pieces.len() == 4
+                    && pieces
+                        .iter()
+                        .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            }
+        {
+            return Err(ProjectionError::InvalidData);
+        }
+        ReviewedLabel::from_host_reviewed(value).map(Self)
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct TrafficRankRow {
+    name: Option<ReviewedRankLabel>,
+    upload: Counter,
+    download: Counter,
+}
+impl TrafficRankRow {
+    pub fn new(name: Option<ReviewedRankLabel>, upload: Counter, download: Counter) -> Self {
+        Self {
+            name,
+            upload,
+            download,
+        }
+    }
+    fn total(&self) -> u128 {
+        u128::from(self.upload.0) + u128::from(self.download.0)
+    }
+}
+/// Only currently active connections, not all-time/session totals, usage
+/// history or bills; complete=false is a bounded partial observation.
+/// All three dimensions are independent views of the same sampled traffic;
+/// their totals must never be added together. Source identity is private
+/// proof metadata checked against the exact owner/profile/revision/generation
+/// and state version. It is not duplicated in the wire frame.
+#[derive(Clone, Serialize)]
+pub struct ActiveTrafficRanking {
+    #[serde(skip)]
+    source: SnapshotToken,
+    scope: &'static str,
+    complete: bool,
+    applications: Vec<TrafficRankRow>,
+    websites: Vec<TrafficRankRow>,
+    nodes: Vec<TrafficRankRow>,
+}
+impl ActiveTrafficRanking {
+    /// The trusted host must use the token that actually owned the live sample
+    /// and aggregate once per connection in each dimension (not every chain hop).
+    /// Labels and counts must already be verified/redacted and deduplicated,
+    /// including all unknowns. No raw connections cross this boundary.
+    pub fn from_host_sample(
+        source: SnapshotToken,
+        complete: bool,
+        applications: Vec<TrafficRankRow>,
+        websites: Vec<TrafficRankRow>,
+        nodes: Vec<TrafficRankRow>,
+    ) -> Result<Self> {
+        fn rank(mut rows: Vec<TrafficRankRow>) -> Result<Vec<TrafficRankRow>> {
+            if rows.len() > MAX_RANK_ROWS {
+                return Err(ProjectionError::Capacity);
+            }
+            let mut names = BTreeSet::new();
+            // Null is an actual unknown/redacted bucket, never a guessed identity.
+            for row in &rows {
+                if !names.insert(row.name.as_ref().map(|l| l.0 .0.as_str())) {
+                    return Err(ProjectionError::InvalidData);
+                }
+            }
+            rows.retain(|row| row.total() > 0);
+            rows.sort_by(|a, b| {
+                b.total().cmp(&a.total()).then_with(|| {
+                    a.name
+                        .as_ref()
+                        .map(|l| l.0 .0.as_str())
+                        .cmp(&b.name.as_ref().map(|l| l.0 .0.as_str()))
+                })
+            });
+            Ok(rows)
+        }
+        if source.profile.is_none() || source.generation.0 == 0 || source.state_version.0 == 0 {
+            return Err(ProjectionError::InvalidScope);
+        }
+        Ok(Self {
+            source,
+            scope: "active",
+            complete,
+            applications: rank(applications)?,
+            websites: rank(websites)?,
+            nodes: rank(nodes)?,
+        })
+    }
+    fn is_empty(&self) -> bool {
+        self.applications.is_empty() && self.websites.is_empty() && self.nodes.is_empty()
+    }
+}
+
 /// Internal, authenticated host scope had at capture time. No Serialize nor
 /// Deserialize; never put a Grant, its actor, or its epoch into the WebUI JSON.
 #[derive(Clone, PartialEq, Eq)]
@@ -448,6 +566,16 @@ impl ReadScope {
             return Err(ProjectionError::Unsupported);
         }
         let status = control.read_status(grant, now)?;
+        // StatusRead alone is not authorization to disclose browsing or
+        // application activity. The future authenticated local broker must
+        // issue/revoke this narrower permission explicitly.
+        if capabilities.contains(&ActiveTrafficRanking)
+            && !grant
+                .permissions
+                .contains(&Permission::ActiveTrafficRankRead)
+        {
+            return Err(ProjectionError::Control(ErrorCode::Unauthorized));
+        }
         if status.version != CONTRACT_VERSION
             || status.token.state_version.0 == 0
             || status.token.profile.is_some_and(|p| p.revision.0 == 0)
@@ -511,6 +639,7 @@ pub struct ReadData {
     pub routes: Option<Scoped<Vec<PurposeRoute>>>,
     pub diagnostics: Option<Scoped<Vec<Diagnostic>>>,
     pub traffic: Option<Scoped<TrafficTotals>>,
+    pub traffic_ranking: Option<Scoped<ActiveTrafficRanking>>,
 }
 
 /// Private wire frame. Deliberately contains neither permission capability
@@ -533,6 +662,8 @@ struct Frame {
     diagnostics: Option<Vec<Diagnostic>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     traffic: Option<TrafficTotals>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    traffic_ranking: Option<ActiveTrafficRanking>,
 }
 
 /// Per-authenticated-view projection fence, not a second lifecycle owner or
@@ -763,6 +894,24 @@ impl ProjectionSession {
                 d.within(before, after)
             })
             .transpose()?;
+        let traffic_ranking = data
+            .traffic_ranking
+            .map(|d| -> Result<_> {
+                sample(ReadCapability::ActiveTrafficRanking)?;
+                if status.state != EngineState::Ready
+                    || status.write_pending
+                    || access == AccessState::Unknown
+                {
+                    return Err(ProjectionError::InvalidData);
+                }
+                let value = d.within(before, after)?;
+                if value.source != status.token {
+                    return Err(ProjectionError::Stale);
+                }
+                Ok(value)
+            })
+            .transpose()?
+            .filter(|v| !v.is_empty());
         let mut safe_status = status.clone();
         // Never advertise underlying mode/selector write authority in a read projection.
         safe_status.capabilities.clear();
@@ -773,6 +922,12 @@ impl ProjectionSession {
             display_caps.remove(&TrafficTotals);
         } else if status.mode != Some(Mode::Rule) {
             display_caps.remove(&PurposeRoutes);
+        }
+        if status.state != EngineState::Ready
+            || status.write_pending
+            || access == AccessState::Unknown
+        {
+            display_caps.remove(&ReadCapability::ActiveTrafficRanking);
         }
         let frame = Frame {
             version: PROJECTION_VERSION,
@@ -786,6 +941,7 @@ impl ProjectionSession {
             routes,
             diagnostics,
             traffic,
+            traffic_ranking,
         };
         let bytes = encode(&frame)?;
         self.last_emitted_version = Some(before.token().state_version);

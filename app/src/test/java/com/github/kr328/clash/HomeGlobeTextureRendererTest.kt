@@ -4,37 +4,79 @@ import com.github.kr328.clash.design.model.HomeGlobeTextureRenderer
 import com.github.kr328.clash.design.model.HomeGlobeTextureRenderer.Grade
 import com.github.kr328.clash.design.model.HomeGlobeTextureRenderer.Texture
 import java.io.File
-import javax.imageio.ImageIO
-import kotlin.math.PI
+import java.security.MessageDigest
 import org.junit.Assert.*
 import org.junit.Test
 class HomeGlobeTextureRendererTest {
     private val renderer=HomeGlobeTextureRenderer
     private val tex by lazy {
-        val root=generateSequence(File(System.getProperty("user.dir")).canonicalFile){it.parentFile}
-            .first{it.resolve("design/src/main/res/drawable-nodpi/home_globe_earth_texture.jpg").isFile}
-        val im=ImageIO.read(root.resolve("design/src/main/res/drawable-nodpi/home_globe_earth_texture.jpg"))
-        assertEquals(512,im.width);assertEquals(256,im.height)
-        Texture(im.width,im.height,im.getRGB(0,0,im.width,im.height,null,0,im.width))
+        val asset = "design/src/main/res/drawable-nodpi/home_globe_earth_texture.jpg"
+        val file = generateSequence(File(requireNotNull(System.getProperty("user.dir"))).canonicalFile) { it.parentFile }
+            .map { it.resolve(asset) }.first { it.isFile }
+        val digest = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        assertEquals("5703db162a3da480e75d184bd28dbb2c6d46dd4bb0893f40e4e85cfc881f18c2", digest)
+
+        // This is an app local JVM unit test, not device instrumentation.
+        // AGP compiles its sources against Android's boot classpath, which
+        // lacks java.desktop, even though the test runs on the host JDK.
+        // Keep desktop symbols out of compiled signatures; decode the real
+        // pinned resource with the host's JPEG reader at execution time.
+        // Missing decoder or unreadable content fails the test, not a skip.
+        val imageIo = Class.forName("javax.imageio.ImageIO")
+        val bufferedImage = Class.forName("java.awt.image.BufferedImage")
+        val image = requireNotNull(imageIo.getMethod("read", File::class.java).invoke(null, file))
+        require(bufferedImage.isInstance(image))
+        val width = bufferedImage.getMethod("getWidth").invoke(image) as Int
+        val height = bufferedImage.getMethod("getHeight").invoke(image) as Int
+        assertEquals(512, width)
+        assertEquals(256, height)
+        val intType = Int::class.javaPrimitiveType!!
+        val pixels = bufferedImage.getMethod(
+            "getRGB", intType, intType, intType, intType, IntArray::class.java, intType, intType
+        ).invoke(image, 0, 0, width, height, null, 0, width) as IntArray
+        Texture(width, height, pixels)
     }
-    @Test fun projectionSamplesRealSaharaAndPacificNotFakeMap(){
-        fun sample(lat:Double,lon:Double)=tex.sample(lat*PI/180,lon*PI/180)
-        val sand=sample(20.0,15.0)
-        val sea=sample(0.0,-145.0)
-        assertTrue((sand ushr 16 and 255) > (sea ushr 16 and 255)+80)
-        assertTrue((sand ushr 8 and 255) > (sea ushr 8 and 255)+50)
-        assertEquals(tex.sample(0.3, -PI),tex.sample(0.3, PI))
+
+    // Rendering one pixel puts the sampled camera center exactly at
+    // x=y=0,z=1. Natural grade gives the same deterministic color response
+    // for every camera; compare to a constant texture of the expected RGB.
+    // Exercise the public render path rather than reaching into an internal
+    // sampler from another Gradle module; do not widen production visibility.
+    private fun center(texture: Texture, latitude: Double, longitude: Double): Int =
+        renderer.render(1, texture, HomeGlobeSphere.Camera(latitude, longitude), true, Grade.Natural).single()
+
+    private fun reference(rgb: Int): Int =
+        center(Texture(512, 256, IntArray(512 * 256) { rgb or 0xff000000.toInt() }), 0.0, 0.0)
+
+    @Test fun projectionSamplesRealSaharaAndPacificNotFakeMap() {
+        val sand = center(tex, 20.0, 15.0)
+        val sea = center(tex, 0.0, -145.0)
+        assertTrue((sand ushr 16 and 255) > (sea ushr 16 and 255) + 80)
+        assertTrue((sand ushr 8 and 255) > (sea ushr 8 and 255) + 50)
+        val seamLatitude = Math.toDegrees(0.3)
+        assertEquals(center(tex, seamLatitude, -180.0), center(tex, seamLatitude, 180.0))
     }
-    @Test fun gridCellCentersWrapDatelineAndClampPoleAndDefensiveCopy(){
-        val pix=IntArray(512*256){0xff000000.toInt()}
-        pix[0]=0xffff0000.toInt();pix[511]=0xff0000ff.toInt()
-        val t=Texture(512,256,pix)
-        assertEquals(0xff0000,t.sample(PI/2,-PI+PI/512))
-        assertEquals(0x0000ff,t.sample(PI/2,PI-PI/512))
-        assertEquals(0x800080,t.sample(PI/2,-PI))
-        assertEquals(t.sample(PI/2,-PI),t.sample(PI/2,PI))
-        pix.fill(0)
-        assertEquals(0xff0000,t.sample(PI/2,-PI+PI/512))
+
+    @Test fun gridCellCentersWrapDatelineAndClampPoleAndDefensiveCopy() {
+        val pixels = IntArray(512 * 256) { 0xff000000.toInt() }
+        pixels[0] = 0xffff0000.toInt()
+        pixels[511] = 0xff0000ff.toInt()
+        val texture = Texture(512, 256, pixels)
+        val firstCenter = -180.0 + 180.0 / 512
+        val lastCenter = 180.0 - 180.0 / 512
+        val red = reference(0xff0000)
+        val blue = reference(0x0000ff)
+        val blend = reference(0x800080)
+        assertNotEquals(red, blue)
+        assertNotEquals(red, blend)
+        assertNotEquals(blue, blend)
+        assertEquals(red, center(texture, 90.0, firstCenter))
+        assertEquals(blue, center(texture, 90.0, lastCenter))
+        assertEquals(blend, center(texture, 90.0, -180.0))
+        assertEquals(center(texture, 90.0, -180.0), center(texture, 90.0, 180.0))
+        pixels.fill(0)
+        assertEquals(red, center(texture, 90.0, firstCenter))
     }
     @Test fun textureDimensionsAndRasterSizeBounded(){
         try{Texture(513,256,IntArray(1));fail()}catch(_:IllegalArgumentException){}

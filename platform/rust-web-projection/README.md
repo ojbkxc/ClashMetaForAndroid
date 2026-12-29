@@ -70,7 +70,7 @@ diagnostic text is included.
   CleanupEvidence::VerifiedClean requires independent owned cleanup
   evidence. Neither is inferred from core state. Contradictory explicit
   cleanup diagnostics fail the frame.
-- Runtime-only capabilities (proxy catalog, traffic, purpose routes) are
+- Runtime-only capabilities (proxy catalog, traffic, active traffic ranking, purpose routes) are
   removed from the non-ready public frame; corresponding supplied data
   is rejected. Purpose routes are removed outside Rule. Profiles and
   bounded diagnostics are distinct read capabilities. Desktop system
@@ -96,6 +96,37 @@ diagnostic text is included.
   subscription URLs, account names/emails, key material, logs or arbitrary
   remote strings into this label constructor. Debug and errors reveal no
   caller string. All browser labels remain text, not HTML.
+- **Active traffic ranking** is an optional separately authorized read
+  projection, aligned with Android's ActiveTrafficRanking and
+  ActiveTrafficReducer semantics. Grant's internal ActiveTrafficRankRead
+  permission must be explicitly authorized by the trusted local user/broker;
+  ordinary StatusRead does not reveal application, site or node activity.
+  Captures also require the distinct read capability active_traffic_ranking,
+  Ready state with actual verified/not-applicable access, no unresolved write,
+  and source SnapshotToken exactly matching the current scoped capture,
+  including owner, profile revision, generation and state version. As with
+  all disclosures, reauthenticate and recheck the grant before publication.
+  Keep the original source token internally; do not manufacture or relabel
+  it. Zero/no sample is omitted. All samples are ephemeral active connections
+  only, never billing, interface/session totals, today's traffic or history.
+  The three independent dimensions each have at most 20 already aggregated
+  reviewed names (<=128 UTF-16 units) or a single null unknown/redacted
+  bucket. A source adapter must aggregate each connection once per dimension,
+  verify the package/process identity, destination host and actual leaf
+  identity where support exists, and use null rather than guessing. No
+  raw package identifiers, process IDs, IP addresses, URLs, credentials,
+  private hostnames, raw connection rows or path/query data are transmitted
+  through this projection. Use only viewer-authorized reviewed labels
+  (e.g. a safe service alias), aggregate merged redactions before taking
+  top 20, and omit unauthorized/unavailable category names. Preserve true
+  upload/download u64 counters and use u128/BigInt exact sums for ordering;
+  incomplete observations retain explicit complete=false. Repeated samples
+  are not accumulated. A future local host must only collect on demand
+  while the view is visible and authorized; no polling or real broker is
+  implemented here. Missing/revoked permission or stale data must clear the
+  display. Existing projection session versions are monotonic; fresh data
+  from the same engine run needs an authoritative newer state version
+  rather than a fabricated counter or reused frame.
 - Caps: 4096 catalog rows, 128 regions, at most 16384 region memberships,
   256 profiles, 160 local rule rows, 6 enumerated diagnostic kinds,
   160 UTF-16 code units per reviewed label, and 4 MiB bounded final JSON.

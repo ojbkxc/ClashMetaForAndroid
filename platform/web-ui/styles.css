@@ -155,3 +155,17 @@ progress::-moz-progress-bar { background: var(--strong); border-radius: 99px; }
   .status-layout { flex-direction: column; text-align: center; gap: .65rem; }
   .status-body { flex: 0 1 auto; }
 }
+
+/* Active-connection rank: compact local presentation, no history/links. */
+.traffic-rank { min-width: 0; }
+.rank-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
+.rank-tabs .chip-hit { min-width: 0; width: 100%; }
+.rank-tabs .chip { width: 100%; justify-content: center; }
+.rank-list { display: grid; gap: 10px; min-width: 0; }
+.rank-row { display: grid; gap: 4px; min-width: 0; }
+.rank-heading { min-width: 0; overflow-wrap: anywhere; }
+.rank-heading h3 { font-weight: 500; line-height: 1.35; display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.rank-bytes { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rank-row progress { height: 4px; }
+.rank-more { width: 100%; justify-content: center; }

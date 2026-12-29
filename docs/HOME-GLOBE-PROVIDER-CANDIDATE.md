@@ -1,0 +1,49 @@
+# 数字地球：已加载 provider 目录候选（未接生产）
+
+## 状态与证据
+
+基线 main `c442f6bd4a4a7cb2f147dba22f5d3b9907d51186`，固定 Mihomo
+`d3dadabf36a8bc9b957f3b023e2b41d47cc17cd0` 加项目已有诊断补丁。本候选
+只编入 `_test.go` 和 JVM 测试，不注册 JNI/Binder、不加载配置、不触发 provider
+初始化、更新、Touch、健康检查或真实网络活动。
+
+验证官方 Go 1.26.12 摘要后，以离线依赖运行四项固定源测试，普通 4/4（0.011s），
+race 4/4（1.051s）；使用真实 Common 地区分类器的 Kotlin 投影测试 1/1。
+覆盖实际 Selector/Proxy/Base、内存 InlineProvider、已加载 provider 版本变化、
+同版本缓存、歧义回退、已知超大目录拒绝。不是 Android 运行接线、真机耗电或
+完整 provider 功能验收。
+
+## 数据边界
+
+首页继续显示真实静态订阅标签与已确认当前叶。Go 动态标记只表示当前实际
+Rule/Global 组中经过过滤的已加载叶名称标签，不代表地理出口、可达性、连接路径、
+在线状态或完整订阅目录。不得查询 provider URL、未授权磁盘数据、凭据、公共网络；
+不触发更新、测速或选路。Rust Android 当前严格配置门禁不支持
+`proxy-providers/use`，继续静态与已确认叶，绝不为地球放开门禁。
+
+固定 Mihomo `GroupBase.GetProxies(false)` 缓存未命中时会先计算所有成员，
+前置 Count 不构成竞争期间硬限。生产只能复用已发生的成员读取，便宜版本确认，
+新增投影本身有界；如需严格限制任意组读，须另审只读
+`TryPeekCachedMembers(max)` 及原 mutex 下有界 provider 版本+成员快照，
+未实现，不变更选路或健康任务。
+
+## 后续实施（未接生产）
+
+1. 在已有 `profileLoadLock` 保存私有 profile UUID、load epoch、controller 安全状态、
+   root/provider 实例注册表。新加载/默认/失败作废，只有实际 ApplyConfig 和已有
+   overlay 验收成功、四种外部 controller 均禁用时发布。
+2. 用非阻塞原锁、原 `QuerySelectedHomeProxy` 读取窗口观察确切 root/group/owner、
+   版本向量和既有 `g.Proxies()` 返回成员，不增加 group 枚举；超过4096、竞争、
+   歧义、无法确认对象归属、无已确认叶时 unavailable。复用原 selected leaf
+   语义，版本一致才缓存。非网络只读。
+3. 服务先在 `ProfileProcessor.tryRead` 中确认 loaded profile、readyGeneration、
+   mode/group，再调用组合读取；名单只留服务内部，最多4096、每名称512字节和总预算。
+   分类后复核原生版本 token（无成员枚举）、active/loaded/ready generation。
+   Binder 仅限唯一 ISO IDs（最多249）、available、ready generation、无凭据的
+   opaque scope；失败不影响合法原节点回执。真实 R8/serializer 门禁。
+4. UI 动态与静态目录分离，只叠加同确认 scope；切 profile/mode/group、Busy、
+   连接/断开、离开前台或超时清动态。原有刷新只校验廉价版本，新版本一次分类。
+   不加后台计时器。能明确确认时展示，不能时保留现有静态回退。
+
+后续必须完成固定上游真实并发测试、JNI/service scope 与容量测试、两版 ARM64
+及真机弱网、订阅切换、主题/屏幕和耗电验收；在此之前不得宣称运行时支持。

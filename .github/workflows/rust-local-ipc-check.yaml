@@ -1,0 +1,49 @@
+name: Rust local read-only IPC
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'platform/rust-local-ipc/**'
+      - 'platform/rust-host/**'
+      - 'platform/rust-module-lifecycle/**'
+      - 'platform/rust-control/**'
+      - 'platform/rust-web-projection/**'
+      - '.github/workflows/rust-local-ipc-check.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-pathname:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: platform/rust-local-ipc
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust and fetch locked build dependencies
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          cargo +1.100.1 fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Format and lint all IPC features
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 clippy --locked --offline --all-targets --all-features -- -D warnings
+      - name: Real Linux private pathname and connected-session tests
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          # The explicit pathname-tests feature requires actual AF_UNIX
+          # bind/accept and 0600 inode checks. A worker denying socket()
+          # fails this gate rather than silently substituting socketpairs.
+          # All fixtures are local synthetic journal/Unix socket data only.
+          cargo +1.100.1 test --locked --offline --all-features -- --nocapture
+          cargo +1.100.1 test --locked --offline --release --all-features -- --nocapture

@@ -1,0 +1,29 @@
+name: Rust host startup descriptor contract
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'platform/rust-host-autostart/**'
+      - 'platform/rust-module-lifecycle/**'
+      - '.github/workflows/rust-host-autostart-check.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  descriptor-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify pure host startup contracts (no service registration)
+        working-directory: platform/rust-host-autostart
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 clippy --locked --offline --all-targets -- -D warnings
+          cargo +1.100.1 test --locked --offline
+          cargo +1.100.1 test --locked --offline --release
+          cargo +1.100.1 build --locked --offline --release

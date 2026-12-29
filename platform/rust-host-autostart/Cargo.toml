@@ -1,0 +1,11 @@
+[package]
+name = "lxseek-rust-host-autostart"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "GPL-3.0-only"
+description = "Pure host-local startup registration descriptors and admission/readback contract"
+
+[dependencies]
+lxseek-rust-module-lifecycle = { path = "../rust-module-lifecycle" }

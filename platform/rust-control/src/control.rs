@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Permission {
     StatusRead,
+    /// Separate host-authorized access to ephemeral active traffic
+    /// aggregates containing reviewed application/site/node identities.
+    ActiveTrafficRankRead,
     ReceiptRead,
     ModePlan,
     ModeApply,

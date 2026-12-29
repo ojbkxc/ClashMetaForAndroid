@@ -1,5 +1,5 @@
 import { availablePages, canReadRoutes, filterProxies, formatBytes, PAGE_SIZE,
-         statusText, usagePercent } from "./model.mjs";
+         statusText, usagePercent, rankingProgress } from "./model.mjs";
 import {createHomeGlobe} from "./globe-view.mjs";
 
 const TEXT={home:"概览",proxies:"代理",profiles:"订阅",tools:"工具",routes:"分流管理",settings:"界面设置"};
@@ -101,8 +101,49 @@ function home(model, navigate) {
   if(active?.usage)appendUsage(p,active.usage);
   p.append(button("查看订阅","btn",()=>navigate("profiles"),"arrow"));right.append(p);
  }
+ if(model.ranking)right.append(trafficRanking(model.ranking));
  if(!right.children.length)right.append(empty("暂无可验证数据","没有可用的节点、订阅或流量快照。未知状态不会显示为已连接或零流量。"));
  out.append(left,right);return {element:out,dispose:globe.dispose};
+}
+function trafficRanking(ranking) {
+ const categories=[["applications","应用"],["websites","网站"],["nodes","节点"]];
+ let category=categories.find(([key])=>ranking[key].length)?.[0],expanded=false;
+ const card=node("section","card traffic-rank");
+ card.append(node("h2",null,"流量排行"),node("p","small","活跃连接快照 · 非累计流量"));
+ if(!ranking.complete)card.append(node("p","small","仅显示部分已观测数据"));
+ const tabs=node("div","rank-tabs");tabs.setAttribute("role","group");tabs.setAttribute("aria-label","排行分类");
+ const list=node("div","rank-list"),more=button("查看更多","btn rank-more",()=>{
+   expanded=!expanded;renderRows();
+ });
+ const moreCaption=more.querySelector("span");more.setAttribute("aria-expanded","false");
+ function renderTabs(){
+  tabs.replaceChildren();
+  for(const [key,caption] of categories)tabs.append(chip(caption,category===key,()=>{
+   category=key;expanded=false;renderTabs();renderRows();
+   [...tabs.children].find(b=>b.getAttribute("aria-pressed")==="true")?.focus();
+  }));
+ }
+ function renderRows(){
+  list.replaceChildren();
+  const rows=ranking[category];
+  if(!rows.length)list.append(node("p","small","该类别暂无可验证流量"));
+  for(const r of rows.slice(0,expanded?20:3)){
+   const row=node("div","rank-row"),top=node("div","rank-heading");
+   const heading=node("h3",null,r.name??"未知或未公开");
+   // Preserve the full text for assistive technology and desktop hover
+   // while visually limiting an unusually long reviewed label.
+   if(r.name!==null)heading.title=r.name;
+   top.append(heading);
+   const bytes=node("span","small rank-bytes","↑ "+formatBytes(r.upload)+"　↓ "+formatBytes(r.download));
+   bytes.setAttribute("aria-label","上传 "+formatBytes(r.upload)+"，下载 "+formatBytes(r.download));
+   const bar=node("progress");bar.max=1000;bar.value=rankingProgress(r,rows[0]);
+   bar.setAttribute("aria-label","相对于本类别最大记录");
+   row.append(top,bytes,bar);list.append(row);
+  }
+  more.hidden=rows.length<=3;moreCaption.textContent=expanded?"收起":"查看更多";
+  more.setAttribute("aria-expanded",String(expanded));
+ }
+ card.append(tabs,list,more);renderTabs();renderRows();return card;
 }
 function appendUsage(container,usage) {
  const {label,bar}=usagePercent(usage),line=node("div","progress-line");

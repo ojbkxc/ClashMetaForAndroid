@@ -250,3 +250,67 @@ impl ProjectSynthetic for ProjectionSession {
         self.project_at(before, data, after, after.observed_at())
     }
 }
+
+/// Synthetic authorization only. The production host has no rank broker yet.
+pub fn rank_authority(o: &Observation) -> Grant {
+    let mut g = grant(o);
+    g.permissions.insert(Permission::ActiveTrafficRankRead);
+    g
+}
+pub fn rank_capabilities(host: HostKind) -> BTreeSet<ReadCapability> {
+    let mut caps = caps_for(host);
+    caps.insert(ReadCapability::ActiveTrafficRanking);
+    caps
+}
+pub fn rank_row(name: Option<&str>, upload: u64, download: u64) -> TrafficRankRow {
+    TrafficRankRow::new(
+        name.map(|s| ReviewedRankLabel::from_host_reviewed(s).unwrap()),
+        Counter(upload),
+        Counter(download),
+    )
+}
+pub fn sample_rank(token: SnapshotToken) -> ActiveTrafficRanking {
+    ActiveTrafficRanking::from_host_sample(
+        token,
+        false,
+        vec![
+            rank_row(Some("合成应用 A"), u64::MAX, 0),
+            rank_row(Some("合成应用 B"), u64::MAX, 1),
+            rank_row(None, 22, 11),
+            rank_row(Some("合成应用 C"), 0, 0),
+            rank_row(Some("合成应用 D"), 1, 0),
+        ],
+        vec![rank_row(Some("合成网站 A"), 99, 1)],
+        vec![rank_row(None, 0, 10)],
+    )
+    .unwrap()
+}
+pub fn rank_frame() -> Vec<u8> {
+    let o = ready();
+    let mut ctl = ControlState::new(o.clone(), Counter(1)).unwrap();
+    let auth = rank_authority(&o);
+    let before = ReadScope::capture(
+        &mut ctl,
+        &auth,
+        Counter(10),
+        HostKind::LinuxDesktop,
+        rank_capabilities(HostKind::LinuxDesktop),
+    )
+    .unwrap();
+    let after = ReadScope::capture(
+        &mut ctl,
+        &auth,
+        Counter(11),
+        HostKind::LinuxDesktop,
+        rank_capabilities(HostKind::LinuxDesktop),
+    )
+    .unwrap();
+    let mut data = complete(&before, HostKind::LinuxDesktop, 3);
+    data.traffic_ranking = Some(Scoped::from_host_capture(
+        &before,
+        sample_rank(before.token()),
+    ));
+    ProjectionSession::new(&before)
+        .project(&before, data, &after)
+        .unwrap()
+}

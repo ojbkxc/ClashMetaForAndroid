@@ -4,13 +4,13 @@ import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {normalizeProjection,OFFLINE,availablePages,canReadRoutes,filterProxies,
-        statusText,formatBytes,usagePercent,isNewerSnapshot} from "../../web-ui/model.mjs";
+        statusText,formatBytes,usagePercent,isNewerSnapshot,rankTotal,rankingProgress} from "../../web-ui/model.mjs";
 
 const path=process.argv[2] || process.env.RUST_PROJECTION_GOLDEN;
 assert(path,"Provide freshly generated Rust fixture JSON path");
 const bundle=JSON.parse(readFileSync(path,"utf8"));
 assert.equal(bundle.synthetic,true);
-assert.equal(bundle.frames.length,8);
+assert.equal(bundle.frames.length,9);
 const frames=new Map(bundle.frames.map(x=>[x.name,x.projection]));
 const read=name=>{
   const raw=frames.get(name);
@@ -88,4 +88,18 @@ test("actual stopped and prior ready projections cannot update in reverse",()=>{
   // Different platform host may be an additional rejection in the strengthened
   // model; reverse state version is always rejected regardless.
   assert(!isNewerSnapshot(b,a));
+});
+
+test("real Rust active ranking preserves both u64 values, orders by exact sum and excludes zeros",()=>{
+  const {raw,decoded:m}=read("active_rank"),r=m.ranking;
+  assert.equal(raw.traffic_ranking.scope,"active");assert.equal(r.complete,false);
+  assert(!Object.hasOwn(raw.traffic_ranking,"source"));
+  assert.equal(r.applications.length,4);
+  assert.equal(r.applications[0].name,"合成应用 B");
+  assert.equal(rankTotal(r.applications[0]),18446744073709551616n);
+  assert.equal(r.applications[2].name,null);
+  assert.equal(r.nodes[0].name,null);
+  assert.equal(rankingProgress(r.applications[0],r.applications[0]),1000);
+  assert.equal(rankingProgress(r.applications[2],r.applications[0]),0);
+  assert.equal(read("desktop").decoded.ranking,null);
 });

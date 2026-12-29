@@ -124,6 +124,12 @@ impl HostJournal {
         })
     }
 
+    /// Current open handle's actual claimed owner, not a cached prior owner's
+    /// identity from snapshot(). Read-only local broker fence.
+    pub fn claimed_owner(&self) -> Result<Owner, JournalError> {
+        self.require_claim()
+    }
+
     pub fn snapshot(&self) -> Result<JournalSnapshot, JournalError> {
         self.check()?;
         Ok(self.record.snapshot(self.claimed))

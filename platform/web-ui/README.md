@@ -44,12 +44,13 @@ advertised network endpoint:
 | status | Existing Rust ReadStatus, never a browser-created state. |
 | access | verified/unknown/not_applicable; core-ready does not itself prove attachment. |
 | stopped_clean | true only after owned lifecycle/cleanup checks; a stopped core alone is not a stopped-clean host. |
-| read_capabilities | Exact read-only flags: proxy_catalog, profiles, purpose_routes, diagnostics, traffic_totals, supported desktop system_proxy_status or Android module_status. Separate from write capabilities. |
+| read_capabilities | Exact read-only flags: proxy_catalog, profiles, purpose_routes, diagnostics, traffic_totals, explicitly authorized active_traffic_ranking, supported desktop system_proxy_status or Android module_status. Separate from write capabilities. |
 | proxies | Current visible group catalog only, cap 4096 rows; opaque IDs, redacted labels, exact leaf/group type, explicit classifier region IDs, one actual selection, fresh measured entrance/website latency or null. No URLs or credentials. |
 | profiles | Cap 256 redacted records, plan only when confirmed; validated catalog and current loaded profile agree with the same ready token. Usage optional. No import metadata or subscription URLs. |
 | routes | Rule-mode only, cap 160 records, redacted website/application presentation, target and verified status. “已载入” is not actual rule hit. |
 | diagnostics | Bounded enumerated facts and statuses, no raw logs or paths. Desktop system proxy and Android module diagnostics require explicit platform-appropriate read capability. |
 | traffic | Optional true cumulative counters from current ready owner; unknown absent, zero only actual zero. |
+| traffic_ranking | Optional current active-connection aggregate, separate local authorization and same exact source token; scope=active, complete flag, up to 20 reviewed labels/null per applications/websites/nodes with independent decimal upload/download counters. Not history, billing or cumulative totals. |
 
 Optional data without the corresponding declared read capability, unexpected
 fields, malformed counters, inconsistent ready/stop, wrong platform flags,
@@ -80,7 +81,18 @@ Navigation exposes only current read capabilities. Proxy search and same
 host-classified regions combine; missing regions are hidden. The list renders
 up to 60 DOM node cards per page and keeps measured numeric latency distinct
 via accessible labels; missing latency is blank. Rule-only routing opens a
-separate read-only page, not available in Global. Local appearance is always
+separate read-only page, not available in Global. The overview may show a compact active-connection ranking directly below
+the subscription, only if a positive current observation is authorized.
+Applications/websites/nodes use three local category buttons, three
+initial rows with a local expand option to at most twenty, upload/down
+values and bars relative to that category's largest row (not percentage
+of all traffic). Unknown names are explicit and partial observations
+marked. Zero, missing, pending, nonready or unauthorized data hides the
+whole card, and each valid empty category has an honest empty state. No
+rank names or values enter URLs, persistent storage, logs or outbound
+requests; the disclosure is host-reviewed and separately permitted.
+The browser never requests an actual sample and production OFFLINE
+never displays fixture data. Local appearance is always
 available with session-local theme only. Tools never expose platform-specific
 features the host cannot report.
 
