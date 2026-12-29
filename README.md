@@ -1,29 +1,43 @@
 # 蓝星网络 (LanXing Network)
 
-基于 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid) 定制的 V2Board 订阅客户端，集成了 V2Board 账号登录、订阅自动同步、多域名回退、多账号管理等功能，同时完整保留原版 Clash Meta 的代理能力。
+蓝星网络是一款集成 V2Board 账户与订阅管理的网络代理客户端，源自 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid)。项目采用双内核路线：原 Go/Mihomo 继续稳定维护 Android ARM64 版本；新 Rust/[Meow](https://github.com/meow-rs/meow-rs) 以共享后台服务、版本化控制 API 和管理页面为基础，逐步扩展至多平台。现有 Android 用户配置、订阅与升级兼容性仍是优先保障事项。
 
-**当前版本 v2.0.3** · [下载正式版](https://github.com/ojbkxc/ClashMetaForAndroid/releases/latest) · Android ARM64
+**当前版本 v2.0.3** · [下载正式版](https://github.com/ojbkxc/ClashMetaForAndroid/releases/latest) · Android ARM64 正式版
+
+## 产品路线与当前进度
+
+| 版本 / 平台 | 当前状态与方向 |
+|---|---|
+| Android（Go/Mihomo） | 稳定维护，64 位 `arm64-v8a`；继续完善现有功能和兼容性，不新增 Go 桌面/服务端产品。 |
+| Android（Rust/Meow） | 独立 ARM64 预览 APK；双版本均已完成测试构建，尚缺真机全量验收，Rust 与 Go 功能不完全等同。 |
+| Linux（Rust/Meow） | 优先完成无桌面的独立后台服务、CLI 与 Web 管理；再扩展桌面。计划分别构建 amd64/arm64。 |
+| Windows、macOS（Rust/Meow） | 计划分别构建 amd64/arm64 原生版本，验证系统服务、网络权限、驱动和签名。 |
+| 其他形态 | Docker/NAS/OpenWrt、Android TV、iOS/iPadOS、HarmonyOS NEXT 为未来独立适配方向，须分别验证系统能力、许可、平台授权与真实构建，尚未发布。 |
+
+- 仅面向现代 64 位系统，不支持 32 位或过老系统；各未来平台的最低系统版本以独立构建和验收结果为准。Android 保持当前声明的 SDK/ABI 要求及升级兼容性。
+- 各平台采用一套 Rust 通用服务、API 和管理页面，系统网络、权限、开机自启由平台原生适配。开机自启目标默认开启并可关闭，保留用户已有明确选择；只在具备有效配置、系统授权及应恢复的服务状态时启动，不绕过权限。
+- 目标是高性能、低资源消耗、精简 Rust 服务与依赖。当前 Android Rust 预览仍使用既有 Go 导入辅助库；近期 ARM64 **未签名测试 APK** 体积约为 Go 24.58 MiB、Rust 41.80 MiB，Rust 现阶段并不更小，运行时资源与桌面产物尚待实测。
+- 持续完善共享 V2Board、订阅管理、单节点链接/二维码、按应用及网站分流、流量排行与主动出口 IP 检测。Go 应用分流已通过最新编译验收；Rust 本地应用规则还未接通生产，待身份校验、原生匹配与生效回执验收。订阅及二维码等新功能按各版本真实能力逐项交付；内置 DNS 等高级工具独立评估，默认尊重订阅配置。
+
+详细的共享服务设计、各平台边界、资源目标与验收要求见 [Rust 多平台路线](docs/RUST-PLATFORM-BOUNDARY.md)。
 
 ## 功能特性
 
 ### V2Board 集成
 
-- **账号登录** — 首次使用可从首页进入 V2Board 登录页，登录状态持久化（基于 localStorage），无需重复登录
-- **多账号管理** — 支持多个 V2Board 账号，通过邮箱自动识别：
-  - 同一邮箱 → 自动更新对应订阅配置
-  - 不同邮箱 → 自动创建新订阅（蓝星、蓝星1、蓝星2...）并激活
-- **订阅自动同步** — 支持自定义同步间隔，后台静默完成
-- **多域名自动回退** — 内置域名不可用时自动探测备用域名，保障可用性
-- **账户信息展示** — 主页卡片实时显示：
-  - 运行状态 + 上下行流量（简写格式：↑1.2M ↓3.4G）
-  - 代理模式（Rule/Direct/Global）
-  - 套餐名称、到期时间、余额
-- **帮助/知识库** — 内置 V2Board 知识库与关于页面
+- **账户登录** — 从首页进入 V2Board 登录页，使用 Android Keystore 保护本地会话；按前端与 API 的实际来源绑定验证，来源变更重新登录，不向其他域名转移旧凭据。
+- **多账户与订阅** — 以已验证的面板来源、账户及订阅身份管理对应配置；优先使用已绑定订阅 UUID，否则精确匹配订阅地址。不同面板的同名账号不视为同一账户。
+- **订阅同步** — 支持手动和按用户设置的定时同步，验证新配置后更新，失败保留上一份有效配置；同步过程中若用户手动切换订阅，不自动撤销该选择。
+- **多域名可用性** — 登录前核对已配置的前端/API 地址；登录后请求保持已验证的来源范围，不依赖未经验证的跨域回退或重定向。
+- **账户和订阅信息** — 首页展示当前连接状态、实际线路、流量和经验证的套餐/到期/余额信息；未知套餐不以域名、邮箱或配置名称代替，未验证余额不显示为真实金额。
+- **用户中心** — 保留现有 V2Board 账户页面和帮助资料；两内核的共享账户/订阅交互持续验证与完善。
 
 ### 代理核心能力
 
+以下为原 Go 版既有功能；Rust 版按预览兼容范围逐项验证。
+
 - 支持 Shadowsocks、VMess、VLESS、Trojan、Hysteria2、TUIC、WireGuard 等主流协议
-- 基于 mihomo 内核，兼容 Clash Meta 配置格式
+- Go 版基于 mihomo，兼容 Clash Meta 配置格式；Rust 版基于 Meow，兼容性按实际已验证协议、配置项和导入结果为准。
 - TUN 模式全局代理（需 VPN 权限）
 - 规则路由、DNS 覆盖、Fake-IP 等高级功能
 - 支持 GeoIP / GeoSite 数据库进行地域分流
@@ -263,12 +277,14 @@ v2board.server.api_map=https://jc.lxseek.com=https://cdn.lxseek.link
 
 ### V2Board 登录流程
 
+以下为业务流程示意，实际以已验证域名来源、Android Keystore 会话、当前账户及订阅 UUID/精确URL匹配为准，不会仅凭邮箱跨面板合并，也不会撤销同步期间的用户手动切换。
+
 ```
 首次安装
   → 启动 App → 首页选择账号登录或手动导入订阅
   → 打开 V2Board 登录页（WebView）
   → 用户登录 → JS Bridge 捕获 auth_data
-  → 保存到 SharedPreferences → hasEverLoggedIn = true
+  → 验证面板会话并由 Android Keystore 保护凭据
   → 自动同步订阅 → 进入主页
 
 再次启动
@@ -283,18 +299,20 @@ WebView 加载时
 
 ### 多账号订阅管理
 
+以下为业务流程示意，实际以已验证域名来源、Android Keystore 会话、当前账户及订阅 UUID/精确URL匹配为准，不会仅凭邮箱跨面板合并，也不会撤销同步期间的用户手动切换。
+
 ```
 用户 A (user@example.com) 首次登录
   → 创建订阅配置：蓝星
-  → 自动激活
+  → 当前选择未改变时尝试激活
 
 用户 B (other@test.com) 登录
   → 检测到邮箱不同 → 创建订阅配置：蓝星1
-  → 自动激活为当前配置
+  → 当前选择未改变时尝试激活
 
 用户 A 再次登录（切换回）
   → 检测到邮箱相同 → 更新订阅配置：蓝星
-  → 自动激活
+  → 当前选择未改变时尝试激活
 ```
 
 > **注意**：订阅命名基于 `v2board.properties` 中的 `v2board.app.name` 配置，默认为"蓝星"。
@@ -333,7 +351,9 @@ WebView 加载时
 
 ## 安装与升级
 
-只构建 `alpha`，应用包名固定为 `com.lxseek.alpha`，支持 `arm64-v8a`。正式版只提供一个 APK。
+Android 仅构建 `alpha`，包名固定为 `com.lxseek.alpha`，支持 `arm64-v8a`。当前正式下载链接以发布页为准；Go 与 Rust 是独立编译的替代 APK，而不是同一运行进程并行双内核。Rust 测试产物不等于正式签名发布，覆盖升级前保留现有订阅并核实对应版本。
+
+以下为历史升级兼容说明：
 
 v2.0.3（内部版本号 200042）沿用 `com.lxseek.alpha` 包名和原签名，可覆盖同包名的旧 v2.0.3 和 v2.0.4（200032）安装。旧 v2.0.4 按版本名称判断更新，需要先从正式发布页手动覆盖安装一次。早期不同包名的安装需单独安装，确认订阅迁移成功后再处理旧应用。
 
