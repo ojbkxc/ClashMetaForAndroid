@@ -164,11 +164,18 @@ class MainActivity : BaseActivity<MainDesign>() {
                 }
             }
             if (!current()) return@launch
-            val ids = value?.takeIf { it.isNotEmpty() }?.let { json ->
+            // This small, private Binder projection needs no additional JSON
+            // library in the app module. Reject non-string, oversized or
+            // malformed IDs rather than retaining the preceding catalogue.
+            val ids = value?.takeIf { it.isNotEmpty() && it.length <= 2000 }?.let { json ->
                 runCatching {
-                    (kotlinx.serialization.json.Json.parseToJsonElement(json) as kotlinx.serialization.json.JsonArray)
-                        .map { (it as kotlinx.serialization.json.JsonPrimitive).content }
-                        .takeIf { it.size <= 249 } ?: emptyList()
+                    val array = org.json.JSONArray(json)
+                    require(array.length() <= 249)
+                    List(array.length()) { index ->
+                        (array.get(index) as String).also { id ->
+                            require(id.length == 2 && id.all { it in 'A'..'Z' })
+                        }
+                    }
                 }.getOrNull()
             }.orEmpty()
             setHomeGlobeRegions(ids)
