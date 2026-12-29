@@ -1,0 +1,12 @@
+# Subscription import formats
+
+Primary profiles downloaded via HTTPS or imported as local files are detected locally, before the existing staging validator and atomic profile installation. No conversion service is contacted and the original subscription source URL remains the refresh identity. Existing HTTPS restrictions, same-origin redirect policy, certificate validation, profile/provider validation and metadata handling are unchanged.
+
+- **Native Clash/Mihomo YAML or JSON**: preserve the exact original bytes, including rules, proxy groups, DNS settings and provider declarations. Native encrypted profiles still use the existing core parser.
+- **Base64-encoded native YAML/JSON**: unwrap standard or URL-safe Base64 and preserve the decoded configuration exactly.
+- **Plain share-link lists, or standard/URL-safe Base64 share-link lists**: recognize known schemes, including SS, SSR, VMess, VLESS, Trojan, Hysteria, Hysteria2 (hy2), AnyTLS and TUIC, using the pinned Mihomo converter. SSR nested encoded fields are validated and canonicalized without altering their decoded credentials. A node-only list has no supplied routing policy; the generated profile has a single manual PROXY selector and terminal rule. Labels are kept where valid/unique, or deterministically disambiguated.
+- **Pasted installer links**: the add-subscription panel accepts clash://install-config?url=..., clashmeta://install-config?url=... and flclash://install-config?url=... with one encoded HTTPS subscription URL. Wrapper display/interval data is not trusted; this does not register the FlClash scheme or open another app. HTTP, file URLs and nested wrappers are not accepted by this input.
+
+Share-list conversion is bounded to 8 MiB and 4096 nodes; ordinary native configuration parsing keeps its existing behavior. A mixed unsupported, malformed or partial list is rejected, not silently shortened. Full foreign configuration schemas (e.g. arbitrary Xray or sing-box JSON), provider-specific extensions and advanced transport options not representable by the embedded converter are not promised to work. SSR uses the existing core adapter; this does not alter its protocol behavior or guarantee server reachability.
+
+The tests use synthetic share links and credentials, verify exact staging, preservation, reserved-name handling, malformed/duplicate cases and real core adapter construction without connecting to proxy servers. Subscription tokens and downloaded node credentials are not included in documentation, tests or new diagnostic messages.

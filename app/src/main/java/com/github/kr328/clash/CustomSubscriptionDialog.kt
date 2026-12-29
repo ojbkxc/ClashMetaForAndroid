@@ -23,6 +23,7 @@ import com.google.android.material.button.MaterialButton
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.github.kr328.clash.common.util.isHttpsSubscriptionLink
+import com.github.kr328.clash.common.util.normalizePastedSubscriptionLink
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.withProfile
@@ -55,9 +56,9 @@ object CustomSubscriptionDialog {
     internal fun isValidSubscriptionUrl(url: String) = isHttpsSubscriptionLink(url)
 
     internal fun deriveHostFromUrl(url: String): String? {
-        if (!isValidSubscriptionUrl(url)) return null
-        return PanelEndpoints.subscriptionPanelHost(url)
-            ?: runCatching { URI(url.trim()).host?.removePrefix("www.")?.takeIf { it.isNotBlank() } }.getOrNull()
+        val source = normalizePastedSubscriptionLink(url) ?: return null
+        return PanelEndpoints.subscriptionPanelHost(source)
+            ?: runCatching { URI(source).host?.removePrefix("www.")?.takeIf { it.isNotBlank() } }.getOrNull()
     }
 
     fun show(
@@ -339,7 +340,8 @@ object CustomSubscriptionDialog {
         importButton.setOnClickListener {
             if (!importButton.isEnabled) return@setOnClickListener
             val rawUrl = urlInput.text?.toString()?.trim().orEmpty()
-            if (!isValidSubscriptionUrl(rawUrl)) {
+            val importUrl = normalizePastedSubscriptionLink(rawUrl)
+            if (importUrl == null) {
                 urlInput.requestFocus()
                 urlLayout.error = activity.getString(if (rawUrl.startsWith("http://", true))
                     com.github.kr328.clash.service.R.string.subscription_issue_https else DesignR.string.profile_ui_invalid_link)
@@ -347,7 +349,7 @@ object CustomSubscriptionDialog {
             }
             urlLayout.error = null
             val rawName = nameInput.text?.toString()?.trim().orEmpty()
-            val finalName = rawName.ifBlank { deriveNameFromUrl(activity, rawUrl) }
+            val finalName = rawName.ifBlank { deriveNameFromUrl(activity, importUrl) }
             val intervalMs = INTERVAL_OPTIONS[selectedIntervalIndex].second
             setImporting(true)
             // Hide the keyboard so the disabled progress action remains visible.
@@ -358,7 +360,7 @@ object CustomSubscriptionDialog {
             importCustomSubscription(
                 activity = activity,
                 name = finalName,
-                url = rawUrl,
+                url = importUrl,
                 intervalMs = intervalMs,
                 onImported = { name ->
                     dialog.dismiss()
@@ -472,11 +474,7 @@ object CustomSubscriptionDialog {
             // A copied HTTPS URI can be used verbatim, but never dereference arbitrary
             // clipboard URIs via coerceToText/contentResolver.
             val text = (item?.text?.toString() ?: item?.uri?.toString())?.trim()
-            if (!text.isNullOrBlank() && isValidSubscriptionUrl(text)) {
-                text
-            } else {
-                null
-            }
+            text?.let(::normalizePastedSubscriptionLink)
         } catch (_: Exception) {
             null
         }

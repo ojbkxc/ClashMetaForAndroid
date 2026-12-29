@@ -18,7 +18,7 @@ class MihomoPatchTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.core = Path(self.temp.name)
-        self.sources = ("adapter", "common/queue", "common/mobiletrace", "component/tls", "dns", "transport/anytls")
+        self.sources = ("adapter", "common/queue", "common/mobiletrace", "common/convert", "component/tls", "dns", "transport/anytls")
         for source in self.sources:
             if (CORE / source).is_dir():
                 shutil.copytree(CORE / source, self.core / source)
@@ -52,6 +52,12 @@ class MihomoPatchTest(unittest.TestCase):
         self.assertIn(b"InvalidateMobileChoice", instrumented[Path("adapter/outboundgroup/urltest.go")])
         self.assertNotEqual(original[Path("common/queue/queue.go")],
                             instrumented[Path("common/queue/queue.go")])
+        converter = instrumented[Path("common/convert/converter.go")]
+        pinned_converter = subprocess.check_output(
+            ["git", "-C", CORE, "show", "HEAD:common/convert/converter.go"])
+        self.assertEqual(original[Path("common/convert/converter.go")], pinned_converter)
+        self.assertEqual(converter.count(b'log.Warnln("Invalid VMess/VLESS subscription entry")'), 2)
+        self.assertNotIn(b'log.Warnln("error:%s line:%s"', converter)
         apply(self.core, PATCHES)
         self.assertEqual(self.snapshot(), instrumented)
         apply(self.core, PATCHES, revert=True)

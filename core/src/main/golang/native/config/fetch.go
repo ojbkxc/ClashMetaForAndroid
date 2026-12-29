@@ -117,6 +117,10 @@ func FetchAndValid(
 		}
 	}
 
+	if err := normalizePrimarySubscription(configPath); err != nil {
+		return err
+	}
+
 	rawCfg, err := UnmarshalAndPatch(path)
 	if err != nil {
 		return errDownloadInvalid
