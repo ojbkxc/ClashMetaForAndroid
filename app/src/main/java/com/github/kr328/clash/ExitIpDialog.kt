@@ -113,7 +113,10 @@ internal object ExitIpDialog {
         // Bind both DNS and sockets to the verified network. No default-network fallback
         // on VPN loss; new connection only; follow no redirects or authentication requests.
         val client = OkHttpClient.Builder()
-            .dns(Dns { hostname -> network.getAllByName(hostname).toList() })
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> =
+                    network.getAllByName(hostname).toList()
+            })
             .socketFactory(network.socketFactory)
             .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
             .proxy(Proxy.NO_PROXY)
