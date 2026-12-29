@@ -57,6 +57,55 @@ class PurposeServiceIconContractTest {
         assertTrue(attribution.contains("LobeHub"))
     }
 
+    /**
+     * SVG permits adjacent arc flags (e.g. 0 01.476), but Android's
+     * path parser can consume them as one number and receive six instead of
+     * seven arc arguments. Brand vectors use explicit whitespace-separated
+     * commands and every individual numeric argument to avoid this ambiguity.
+     */
+    @Test fun everyBrandPathUsesUnambiguousAndroidCommandArity() {
+        val arity = mapOf('M' to 2, 'L' to 2, 'H' to 1, 'V' to 1, 'C' to 6,
+            'S' to 4, 'Q' to 4, 'T' to 2, 'A' to 7, 'Z' to 0)
+        val parser = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        for (brand in brands) {
+            val name = "ic_purpose_brand_${brand.lowercase(java.util.Locale.ROOT)}"
+            val paths = parser.newDocumentBuilder().parse(res.resolve("drawable/$name.xml"))
+                .getElementsByTagName("path")
+            for (i in 0 until paths.length) {
+                val data = (paths.item(i) as org.w3c.dom.Element).getAttributeNS(androidNamespace, "pathData")
+                var command: Char? = null
+                val args = mutableListOf<String>()
+                fun checkSegment() {
+                    val cmd = command ?: return
+                    val count = arity.getValue(cmd)
+                    val valid = if (count == 0) args.isEmpty() else args.isNotEmpty() && args.size % count == 0
+                    assertTrue("$name command $cmd has ${args.size} arguments", valid)
+                    if (cmd == 'A') {
+                        args.chunked(7).forEach { arc ->
+                            assertTrue("$name ambiguous arc flags", arc[3] in setOf("0", "1") &&
+                                arc[4] in setOf("0", "1"))
+                        }
+                    }
+                }
+                val tokens = data.trim().split(Regex("""\s+"""))
+                assertTrue("$name must begin with a move", tokens.first().uppercase() == "M")
+                for (token in tokens) {
+                    val cmd = token.singleOrNull()?.uppercaseChar()?.takeIf { it in arity }
+                    if (cmd != null) {
+                        checkSegment()
+                        args.clear()
+                        command = cmd
+                    } else {
+                        assertTrue("$name invalid numeric token $token", command != null &&
+                            token.toDoubleOrNull()?.isFinite() == true)
+                        args += token
+                    }
+                }
+                checkSegment()
+            }
+        }
+    }
+
     @Test fun linePictogramsAreLocalVectorsAndGithubUsesTheExistingAsset() {
         val parser = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
         val names = listOf("ic_purpose_ai", "ic_purpose_video", "ic_purpose_website", "ic_github")
