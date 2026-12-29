@@ -25,7 +25,7 @@
 
 - **已合入 main：** 基线 [d53c8dc](https://github.com/ojbkxc/ClashMetaForAndroid/commit/d53c8dce795039f745b96f80fbc16d415548bd19) 已完善双内核共享订阅管理、V2Board 绑定、工具/连接详情与真实活跃流量排行，并隐藏无真实正流量时的首页排行。Go 本地网站/应用分流及部分控制能力已进入代码和编译验收；Rust 本地分流目前仍有生产启用门槛，不因候选代码存在而宣称全部可用。相关功能以实际版本能力为准。
 - **已验证与进行中：** 上述基线的 Go CI 核对成功；[双 APK 验证工作流 52561154381](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52561154381) 已成功完成。该同一提交的未签名 ARM64 测试 APK 实测 Go 24.75 MiB、Rust 41.98 MiB；Rust 预览仍含 Go 导入辅助库，不能宣称比 Go 更小或纯 Rust。真实装机、整体协议/分流、网络切换、电量等设备验证另行记录。
-- **最新开发：** 数字延迟卡片 [b0b01be](https://github.com/ojbkxc/ClashMetaForAndroid/commit/b0b01be534ba14d307db0edabe50a8462cdc6b3f) 已合入 main 并通过 Go CI；无有效测量时留空，详情保留真实诊断。共享国家/地区分类及同地区故障转移仍在独立候选，真实内核未接线。Linux 离线验证 host、Android Magisk 生命周期/控制/桥接纯模型已完成独立实现与合成验证，尚未连接实际 Root 宿主，也未验证真机。Android standalone CLI 实验明确限定于本机应用代理而非 TUN/透明代理/系统服务；未经实际交叉编译和设备验证不得列为可安装产物。
+- **最新开发：** 数字延迟卡片 [b0b01be](https://github.com/ojbkxc/ClashMetaForAndroid/commit/b0b01be534ba14d307db0edabe50a8462cdc6b3f) 已合入 main 并通过 Go CI；无有效测量时留空，详情保留真实诊断。共享国家/地区分类、严格同地区成员与健康证据、分流选择展示模型和 Rust 私有路由合同已完成候选代码及 47 项联合主机测试；原浏览筛选语义保留，真实内核路由仍未接线，生产用户不可使用未验证的地区自动故障转移。Linux 离线验证 host、Android Magisk 生命周期/控制/桥接纯模型已完成独立实现与合成验证，尚未连接实际 Root 宿主，也未验证真机。Android standalone CLI 实验明确限定于本机应用代理而非 TUN/透明代理/系统服务；未经实际交叉编译和设备验证不得列为可安装产物。
 - **发布边界：** 保留现有版本号、tag、包名、签名及升级逻辑；本轮文档/候选验证不触发正式发布。后续只有实际 ARM64 构建、完整性/身份验收和相应设备测试完成，才评审新增发布资产。Android Magisk ZIP 不由 APK 更新器安装。
 
 ### 整体架构与实现方案

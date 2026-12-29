@@ -1,0 +1,25 @@
+<resources>
+    <string name="purpose_route_region_failover">%1$s · 同地區故障轉移</string>
+    <string name="purpose_route_fixed_node">固定節點 · 不自動切換</string>
+    <string name="purpose_route_existing_group">現有分組 · 依其設定策略</string>
+    <string name="purpose_route_restore_subscription">恢復預設 · 跟隨訂閱</string>
+    <string name="purpose_route_restore_category">恢復預設 · 跟隨分類預設</string>
+    <string name="purpose_route_saved_target">已儲存：%1$s</string>
+    <string name="purpose_route_unknown_target">未知目標</string>
+    <string name="purpose_route_region_candidate_count">%1$d 個符合條件 / %2$d 個地區節點</string>
+    <string name="purpose_route_pending">已儲存，等待載入</string>
+    <string name="purpose_route_loaded">已載入，不代表連線成功</string>
+    <string name="purpose_route_inactive">目前模式下未生效</string>
+    <string name="purpose_route_reconfirm">候選已變更，需重新確認</string>
+    <string name="purpose_route_no_candidates">此地區暫無已確認且符合條件的候選節點</string>
+    <string name="purpose_route_no_available">同地區候選均暫不可用，等待恢復</string>
+    <string name="purpose_route_unavailable">目標暫不可用</string>
+    <string name="purpose_route_unsupported">目前核心或設定暫不支援</string>
+    <string name="purpose_route_failed">未能驗證路線</string>
+    <string name="purpose_route_active_leaf">目前記錄的節點：%1$s</string>
+    <string name="purpose_route_region_picker_help">地區篩選與代理頁一致，依節點名稱分類；如需自動換線，請單獨選擇同地區故障轉移。名稱不代表已驗證的實際出口地區。</string>
+    <string name="purpose_route_region_confirm">將 %1$s 設為 %2$s？故障時僅在同地區已確認候選中切換；全部不可用時等待該地區恢復。原訂閱規則優先順序不變。</string>
+    <string name="purpose_route_fixed_confirm">將 %1$s 固定為 %2$s？節點失敗時不自動切換。原訂閱規則優先順序不變。</string>
+    <string name="purpose_route_single_candidate">僅有 1 個已確認候選，暫無備用節點</string>
+    <string name="purpose_route_blocked">本地路線暫受規則限制</string>
+</resources>

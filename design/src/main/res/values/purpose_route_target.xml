@@ -1,0 +1,25 @@
+<resources>
+    <string name="purpose_route_region_failover">%1$s · Same-region failover</string>
+    <string name="purpose_route_fixed_node">Fixed node · Does not switch automatically</string>
+    <string name="purpose_route_existing_group">Existing group · Uses its configured policy</string>
+    <string name="purpose_route_restore_subscription">Restore default · Follow subscription</string>
+    <string name="purpose_route_restore_category">Restore default · Follow category</string>
+    <string name="purpose_route_saved_target">Saved: %1$s</string>
+    <string name="purpose_route_unknown_target">Unknown target</string>
+    <string name="purpose_route_region_candidate_count">%1$d eligible / %2$d named nodes</string>
+    <string name="purpose_route_pending">Saved, waiting to load</string>
+    <string name="purpose_route_loaded">Loaded, not a connection test</string>
+    <string name="purpose_route_inactive">Inactive in current mode</string>
+    <string name="purpose_route_reconfirm">Candidates changed; confirm again</string>
+    <string name="purpose_route_no_candidates">No approved eligible nodes in this region</string>
+    <string name="purpose_route_no_available">All same-region candidates unavailable; waiting for recovery</string>
+    <string name="purpose_route_unavailable">Target currently unavailable</string>
+    <string name="purpose_route_unsupported">Not supported by this engine or configuration</string>
+    <string name="purpose_route_failed">Could not verify the route</string>
+    <string name="purpose_route_active_leaf">Recorded current node: %1$s</string>
+    <string name="purpose_route_region_picker_help">Region chips filter nodes by the same labels shown on the proxy page. To save automatic switch-over, choose the separate same-region failover target. Labels do not verify actual exit locations.</string>
+    <string name="purpose_route_region_confirm">Save %1$s as %2$s? On failure, only approved candidates in this region may replace it. If none are available, wait for this region to recover. Subscription rule priority is unchanged.</string>
+    <string name="purpose_route_fixed_confirm">Save %1$s as the fixed node %2$s? It will not automatically change to another node. Subscription rule priority is unchanged.</string>
+    <string name="purpose_route_single_candidate">Only one approved candidate; no alternate node</string>
+    <string name="purpose_route_blocked">Temporarily blocked by local policy</string>
+</resources>
