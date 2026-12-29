@@ -64,7 +64,7 @@ func RustProfileCheck(dir string) string {
 	}
 	return "ok:" + string(ready)
 }
-func fields(n *yaml.Node, allow string) (map[string]*yaml.Node, bool) {
+func rustPreviewFieldsMap(n *yaml.Node, allow string) (map[string]*yaml.Node, bool) {
 	if n == nil || n.Kind != yaml.MappingNode || n.ShortTag() != "!!map" {
 		return nil, false
 	}
@@ -79,21 +79,21 @@ func fields(n *yaml.Node, allow string) (map[string]*yaml.Node, bool) {
 	}
 	return out, true
 }
-func str(v *yaml.Node) string {
+func rustPreviewScalarString(v *yaml.Node) string {
 	if v == nil || v.Kind != yaml.ScalarNode || v.ShortTag() != "!!str" {
 		return ""
 	}
 	return v.Value
 }
-func seq(v *yaml.Node) bool {
+func rustPreviewIsSequence(v *yaml.Node) bool {
 	return v != nil && v.Kind == yaml.SequenceNode && v.ShortTag() == "!!seq"
 }
-func noAlias(n *yaml.Node, depth int) bool {
+func rustPreviewNoAlias(n *yaml.Node, depth int) bool {
 	if depth > 32 || n.Kind == yaml.AliasNode || n.Anchor != "" || n.Style&yaml.TaggedStyle != 0 {
 		return false
 	}
 	for _, child := range n.Content {
-		if !noAlias(child, depth+1) {
+		if !rustPreviewNoAlias(child, depth+1) {
 			return false
 		}
 	}
@@ -102,19 +102,19 @@ func noAlias(n *yaml.Node, depth int) bool {
 func rustProfileFields(data []byte) string {
 	var doc, extra yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(data))
-	if dec.Decode(&doc) != nil || len(doc.Content) != 1 || dec.Decode(&extra) != io.EOF || !noAlias(&doc, 0) {
+	if dec.Decode(&doc) != nil || len(doc.Content) != 1 || dec.Decode(&extra) != io.EOF || !rustPreviewNoAlias(&doc, 0) {
 		return "format"
 	}
-	top, ok := fields(doc.Content[0], "mode log-level proxies proxy-groups rules")
+	top, ok := rustPreviewFieldsMap(doc.Content[0], "mode log-level proxies proxy-groups rules")
 	if !ok {
 		return "profile_options"
 	}
-	if mode := top["mode"]; mode != nil && str(mode) != "rule" && str(mode) != "global" {
+	if mode := top["mode"]; mode != nil && rustPreviewScalarString(mode) != "rule" && rustPreviewScalarString(mode) != "global" {
 		return "mode"
 	}
 	names := map[string]bool{"DIRECT": true, "REJECT": true, "GLOBAL": true}
 	ps := top["proxies"]
-	if !seq(ps) || len(ps.Content) == 0 || len(ps.Content) > 4096 {
+	if !rustPreviewIsSequence(ps) || len(ps.Content) == 0 || len(ps.Content) > 4096 {
 		return "proxies"
 	}
 	opts := map[string]string{
@@ -131,35 +131,35 @@ func rustProfileFields(data []byte) string {
 		t := ""
 		for i := 0; i < len(p.Content); i += 2 {
 			if p.Content[i].Value == "type" {
-				t = str(p.Content[i+1])
+				t = rustPreviewScalarString(p.Content[i+1])
 			}
 		}
 		spec, ok := opts[t]
 		if !ok {
 			return "protocol"
 		}
-		m, ok := fields(p, "name type server port "+spec)
+		m, ok := rustPreviewFieldsMap(p, "name type server port "+spec)
 		if !ok {
 			return "node_options"
 		}
-		name := str(m["name"])
-		if name == "" || names[name] || strings.Contains(name, ",") || str(m["server"]) == "" || m["port"] == nil || m["port"].ShortTag() != "!!int" {
+		name := rustPreviewScalarString(m["name"])
+		if name == "" || names[name] || strings.Contains(name, ",") || rustPreviewScalarString(m["server"]) == "" || m["port"] == nil || m["port"].ShortTag() != "!!int" {
 			return "proxies"
 		}
 		names[name] = true
-		if (t == "anytls" || t == "hysteria2") && str(m["password"]) == "" {
+		if (t == "anytls" || t == "hysteria2") && rustPreviewScalarString(m["password"]) == "" {
 			return "credentials"
 		}
 		if t == "vless" {
-			if str(m["uuid"]) == "" {
+			if rustPreviewScalarString(m["uuid"]) == "" {
 				return "credentials"
 			}
-			if net := m["network"]; net != nil && str(net) != "tcp" {
+			if net := m["network"]; net != nil && rustPreviewScalarString(net) != "tcp" {
 				return "node_options"
 			}
 			if r := m["reality-opts"]; r != nil {
-				vals, ok := fields(r, "public-key short-id")
-				if !ok || str(vals["public-key"]) == "" || str(m["servername"]) == "" || m["tls"] == nil || m["tls"].Value != "true" {
+				vals, ok := rustPreviewFieldsMap(r, "public-key short-id")
+				if !ok || rustPreviewScalarString(vals["public-key"]) == "" || rustPreviewScalarString(m["servername"]) == "" || m["tls"] == nil || m["tls"].Value != "true" {
 					return "reality"
 				}
 			}
@@ -170,16 +170,16 @@ func rustProfileFields(data []byte) string {
 			}
 		}
 		for _, key := range []string{"password", "username", "sni", "servername", "flow", "client-fingerprint", "uuid"} {
-			if v := m[key]; v != nil && str(v) == "" {
+			if v := m[key]; v != nil && rustPreviewScalarString(v) == "" {
 				return "credentials"
 			}
 		}
 		if a := m["alpn"]; a != nil {
-			if !seq(a) {
+			if !rustPreviewIsSequence(a) {
 				return "node_options"
 			}
 			for _, v := range a.Content {
-				if str(v) == "" {
+				if rustPreviewScalarString(v) == "" {
 					return "node_options"
 				}
 			}
@@ -187,23 +187,23 @@ func rustProfileFields(data []byte) string {
 	}
 	groups := top["proxy-groups"]
 	if groups != nil {
-		if !seq(groups) {
+		if !rustPreviewIsSequence(groups) {
 			return "groups"
 		}
 		var members []string
 		for _, g := range groups.Content {
-			m, ok := fields(g, "name type proxies url interval tolerance lazy")
+			m, ok := rustPreviewFieldsMap(g, "name type proxies url interval tolerance lazy")
 			if !ok {
 				return "groups"
 			}
-			name := str(m["name"])
-			t := str(m["type"])
-			if name == "" || names[name] || strings.Contains(name, ",") || (t != "select" && t != "url-test" && t != "fallback") || !seq(m["proxies"]) || len(m["proxies"].Content) == 0 {
+			name := rustPreviewScalarString(m["name"])
+			t := rustPreviewScalarString(m["type"])
+			if name == "" || names[name] || strings.Contains(name, ",") || (t != "select" && t != "url-test" && t != "fallback") || !rustPreviewIsSequence(m["proxies"]) || len(m["proxies"].Content) == 0 {
 				return "groups"
 			}
 			names[name] = true
 			for _, v := range m["proxies"].Content {
-				members = append(members, str(v))
+				members = append(members, rustPreviewScalarString(v))
 			}
 		}
 		for _, v := range members {
@@ -213,11 +213,11 @@ func rustProfileFields(data []byte) string {
 		}
 	}
 	rules := top["rules"]
-	if !seq(rules) || len(rules.Content) == 0 {
+	if !rustPreviewIsSequence(rules) || len(rules.Content) == 0 {
 		return "rules"
 	}
 	for i, v := range rules.Content {
-		args := strings.Split(str(v), ",")
+		args := strings.Split(rustPreviewScalarString(v), ",")
 		for j := range args {
 			args[j] = strings.TrimSpace(args[j])
 		}
