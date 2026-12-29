@@ -324,11 +324,45 @@ class PurposeCatalogTest(unittest.TestCase):
 
     def test_icons_are_local_only_and_do_not_resolve_hostnames(self):
         self.assertTrue(ICONS.is_file())
-        source = ICONS.read_text()
+        source = ICONS.read_text() + MODEL.with_name("PurposeIconCatalog.kt").read_text()
         sheet = SHEET.read_text()
-        self.assertIn("purposeServiceIcon(", source)
-        self.assertIn("purposeServiceIcon(", sheet)
+        self.assertIn("class PurposeServiceIcon(", source)
+        self.assertIn("CustomWebsiteRoute.host(routeId)", source)
+        self.assertIn("PurposeServiceIcon(context)", sheet)
+        self.assertIn("icon.bind(row.purpose, row.id)", sheet)
         self.assertNotRegex(source, r'(?i)(https?://|okhttp|httpurlconnection|webview|inetaddress|\b(?:glide|coil|picasso)\b)')
+
+    def test_catalog_uses_distinct_packaged_service_and_site_artwork(self):
+        source = MODEL.with_name("PurposeIconCatalog.kt").read_text()
+        rows = re.findall(r'LocalPurposeKind\.(\w+) -> (mono|tile|logo)\(R\.drawable\.(\w+)\)', source)
+        self.assertEqual(len(rows), len(self.model))
+        self.assertEqual({kind for kind, _, _ in rows}, set(self.model))
+        categories = {"AI": "ic_purpose_ai", "Streaming": "ic_purpose_video"}
+        for kind, style, resource in rows:
+            self.assertEqual(kind in categories, style == "mono")
+            self.assertEqual(categories.get(kind, "ic_purpose_" + self.model[kind]), resource)
+        products = re.findall(r'put\("([^"]+)", (?:tile|logo)\(R\.drawable\.(\w+)\)\)', source)
+        domains = MODEL.with_name("LocalPurposeDomains.kt").read_text()
+        self.assertEqual(len(products), 12)
+        for pattern, _ in products:
+            self.assertIn('"' + pattern + '"', domains)
+        packaged = {p.stem: p for p in (RES / "drawable-nodpi").glob("ic_purpose_*.webp")}
+        expected = [asset for _, style, asset in rows if style != "mono"] + [asset for _, asset in products]
+        self.assertCountEqual(expected, packaged.keys())
+        seen = set()
+        credits = (RES.parent / "assets/licenses/purpose-service-icons.txt").read_text()
+        for name, path in packaged.items():
+            data = path.read_bytes()
+            self.assertEqual(data[:4], b"RIFF", name)
+            self.assertEqual(data[8:16], b"WEBPVP8L", name)
+            self.assertEqual(data[20], 0x2f, name)
+            size = int.from_bytes(data[21:25], "little")
+            width, height = (size & 0x3fff) + 1, ((size >> 14) & 0x3fff) + 1
+            self.assertEqual(width, height, name)
+            self.assertIn(width, (96, 128), name)
+            self.assertFalse(data in seen, name)
+            seen.add(data)
+            self.assertIn(name + ".webp  https://", credits)
 
     def test_policy_receipts_and_native_payload_do_not_serialize_subscription_source(self):
         source = SERVICE.read_text()

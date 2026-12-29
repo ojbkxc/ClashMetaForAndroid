@@ -347,11 +347,7 @@ internal class LocalPurposeRouteSheet(
 
     /** Fixed icon and chevron; the name and saved receipt wrap at large font scales. */
     private inner class ServiceRow : LinearLayout(context) {
-        private val icon = android.widget.FrameLayout(context).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        }
-        private var iconBound = false
-        private var boundIconPurpose: LocalPurposeKind? = null
+        private val icon = PurposeServiceIcon(context)
         private val title = label("", 15f, primary).apply {
             setPaddingRelative(0, 0, 0, 0)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -371,7 +367,10 @@ internal class LocalPurposeRouteSheet(
             minimumHeight = dp(56)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             setPaddingRelative(dp(6), dp(6), dp(6), dp(6))
-            addView(icon, LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) })
+            addView(icon, LayoutParams(dp(32), dp(32)).apply {
+                marginStart = dp(2)
+                marginEnd = dp(12)
+            })
             addView(LinearLayout(context).apply {
                 orientation = VERTICAL
                 addView(title, LayoutParams(-1, -2))
@@ -380,12 +379,7 @@ internal class LocalPurposeRouteSheet(
             addView(chevron, LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) })
         }
         fun bind(row: DisplayRow.Service) {
-            if (!iconBound || boundIconPurpose != row.purpose) {
-                icon.removeAllViews()
-                icon.addView(purposeServiceIcon(context, row.purpose, 36))
-                boundIconPurpose = row.purpose
-                iconBound = true
-            }
+            icon.bind(row.purpose, row.id)
             title.text = row.title
             title.typeface = if (row.highlighted) Typeface.DEFAULT_BOLD
                 else Typeface.create("sans-serif-medium", Typeface.NORMAL)

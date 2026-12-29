@@ -49,3 +49,117 @@ SOFTWARE.
 
 
 Brand names and marks belong to their owners; these assets identify supported services, not endorsement. Paths adapted from SVG to monochrome Android vectors.
+
+Full-color routing icons
+-------------------------
+
+The following app icons and website marks identify their respective services.
+All marks belong to their respective owners. No endorsement is implied.
+The licenses above apply to their stated vector assets only.
+
+Source images are from publisher listings and service websites. The app
+bundles square lossless WebP copies at 96 or 128 pixels. It never contacts
+these sources to load icons.
+
+ic_purpose_alibaba.webp  https://play.google.com/store/apps/details?id=com.alibaba.intl.android.apps.poseidon
+ic_purpose_alicloud_drive.webp  https://img.alicdn.com/imgextra/i2/O1CN01DOYcs71v3B6bOemVM_!!6000000006116-2-tps-512-512.png
+ic_purpose_alipay.webp  https://sj.qq.com/appdetail/com.eg.android.AlipayGphone
+ic_purpose_amap.webp  https://sj.qq.com/appdetail/com.autonavi.minimap
+ic_purpose_amazon.webp  https://play.google.com/store/apps/details?id=com.amazon.mShop.android.shopping
+ic_purpose_apple.webp  https://www.apple.com/apple-touch-icon.png
+ic_purpose_baidu.webp  https://sj.qq.com/appdetail/com.baidu.searchbox
+ic_purpose_bilibili.webp  https://www.bilibili.com/favicon.ico
+ic_purpose_claude.webp  https://play.google.com/store/apps/details?id=com.anthropic.claude
+ic_purpose_ctrip.webp  https://sj.qq.com/appdetail/ctrip.android.view
+ic_purpose_cursor.webp  https://cursor.com/marketing-static/icon-192x192-light.png
+ic_purpose_deepseek.webp  https://sj.qq.com/appdetail/com.deepseek.chat
+ic_purpose_dianping.webp  https://sj.qq.com/appdetail/com.dianping.v1
+ic_purpose_didi.webp  https://sj.qq.com/appdetail/com.sdu.didi.psnger
+ic_purpose_dingtalk.webp  https://sj.qq.com/appdetail/com.alibaba.android.rimet
+ic_purpose_discord.webp  https://play.google.com/store/apps/details?id=com.discord
+ic_purpose_disneyplus.webp  https://play.google.com/store/apps/details?id=com.disney.disneyplus
+ic_purpose_douban.webp  https://sj.qq.com/appdetail/com.douban.frodo
+ic_purpose_doubao.webp  https://sj.qq.com/appdetail/com.larus.nova
+ic_purpose_douyin.webp  https://sj.qq.com/appdetail/com.ss.android.ugc.aweme
+ic_purpose_drive.webp  https://play.google.com/store/apps/details?id=com.google.android.apps.docs
+ic_purpose_dropbox.webp  https://play.google.com/store/apps/details?id=com.dropbox.android
+ic_purpose_ebay.webp  https://play.google.com/store/apps/details?id=com.ebay.mobile
+ic_purpose_eleme.webp  https://sj.qq.com/appdetail/me.ele
+ic_purpose_epic.webp  https://store.epicgames.com/favicon.ico
+ic_purpose_facebook.webp  https://play.google.com/store/apps/details?id=com.facebook.katana
+ic_purpose_feishu.webp  https://sj.qq.com/appdetail/com.ss.android.lark
+ic_purpose_fliggy.webp  https://sj.qq.com/appdetail/com.taobao.trip
+ic_purpose_gemini.webp  https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png
+ic_purpose_github.webp  https://play.google.com/store/apps/details?id=com.github.android
+ic_purpose_gitlab.webp  https://about.gitlab.com/images/ico/favicon-192x192.png
+ic_purpose_gmail.webp  https://play.google.com/store/apps/details?id=com.google.android.gm
+ic_purpose_google.webp  https://play.google.com/store/apps/details?id=com.google.android.googlequicksearchbox
+ic_purpose_grok.webp  https://play.google.com/store/apps/details?id=ai.x.grok
+ic_purpose_hbo_max.webp  https://play.google.com/store/apps/details?id=com.wbd.stream
+ic_purpose_hongguo.webp  https://lf-fe.fqnovelstatic.com/obj/novel-fanqie-fe/growth/incentive-h5-monorepo/apps/hongguo/app-logo.png
+ic_purpose_huawei.webp  https://www.huawei.com/-/media/htemplate-home/1.0.1.20251205144752/components/assets/img/apple-touch-icon-precomposed-180.png
+ic_purpose_huggingface.webp  https://huggingface.co/front/assets/huggingface_logo-noborder.svg
+ic_purpose_hulu.webp  https://play.google.com/store/apps/details?id=com.hulu.plus
+ic_purpose_icloud.webp  https://www.icloud.com/favicon.ico
+ic_purpose_instagram.webp  https://play.google.com/store/apps/details?id=com.instagram.android
+ic_purpose_iqiyi.webp  https://sj.qq.com/appdetail/com.qiyi.video
+ic_purpose_jd.webp  https://storage.360buyimg.com/retail-mall/mall-common-component/favicon.ico
+ic_purpose_kimi.webp  https://play.google.com/store/apps/details?id=com.moonshot.kimichat
+ic_purpose_kuaishou.webp  https://sj.qq.com/appdetail/com.smile.gifmaker
+ic_purpose_kugou.webp  https://sj.qq.com/appdetail/com.kugou.android
+ic_purpose_kuwo.webp  https://sj.qq.com/appdetail/cn.kuwo.player
+ic_purpose_linkedin.webp  https://play.google.com/store/apps/details?id=com.linkedin.android
+ic_purpose_mango_tv.webp  https://www.mgtv.com/favicon.ico
+ic_purpose_maps.webp  https://play.google.com/store/apps/details?id=com.google.android.apps.maps
+ic_purpose_market_1688.webp  https://sj.qq.com/appdetail/com.alibaba.wireless
+ic_purpose_meituan.webp  https://sj.qq.com/appdetail/com.sankuai.meituan
+ic_purpose_microsoft.webp  https://www.microsoft.com/favicon.ico?v2
+ic_purpose_migu.webp  https://www.miguvideo.com/favicon.ico
+ic_purpose_mistral.webp  https://play.google.com/store/apps/details?id=ai.mistral.chat
+ic_purpose_netease.webp  https://sj.qq.com/appdetail/com.netease.cloudmusic
+ic_purpose_netflix.webp  https://play.google.com/store/apps/details?id=com.netflix.mediaclient
+ic_purpose_nintendo.webp  https://www.nintendo.com/jp/apple-touch-icon-precomposed.png
+ic_purpose_notion.webp  https://play.google.com/store/apps/details?id=notion.id
+ic_purpose_openai.webp  https://play.google.com/store/apps/details?id=com.openai.chatgpt
+ic_purpose_outlook.webp  https://play.google.com/store/apps/details?id=com.microsoft.office.outlook
+ic_purpose_paypal.webp  https://play.google.com/store/apps/details?id=com.paypal.android.p2pmobile
+ic_purpose_perplexity.webp  https://play.google.com/store/apps/details?id=ai.perplexity.app.android
+ic_purpose_pinduoduo.webp  https://sj.qq.com/appdetail/com.xunmeng.pinduoduo
+ic_purpose_play.webp  https://www.gstatic.com/android/market_images/web/favicon_v3.ico
+ic_purpose_playstation.webp  https://play.google.com/store/apps/details?id=com.scee.psxandroid
+ic_purpose_poe.webp  https://play.google.com/store/apps/details?id=com.poe.android
+ic_purpose_prime_video.webp  https://play.google.com/store/apps/details?id=com.amazon.avod.thirdpartyclient
+ic_purpose_qq.webp  https://sj.qq.com/appdetail/com.tencent.mobileqq
+ic_purpose_qq_music.webp  https://sj.qq.com/appdetail/com.tencent.qqmusic
+ic_purpose_quark.webp  https://sj.qq.com/appdetail/com.quark.browser
+ic_purpose_qwen.webp  https://sj.qq.com/appdetail/com.aliyun.tongyi
+ic_purpose_qzone.webp  https://sj.qq.com/appdetail/com.qzone
+ic_purpose_railway_12306.webp  https://sj.qq.com/appdetail/com.MobileTicket
+ic_purpose_reddit.webp  https://play.google.com/store/apps/details?id=com.reddit.frontpage
+ic_purpose_signal.webp  https://play.google.com/store/apps/details?id=org.thoughtcrime.securesms
+ic_purpose_slack.webp  https://play.google.com/store/apps/details?id=com.Slack
+ic_purpose_spotify.webp  https://play.google.com/store/apps/details?id=com.spotify.music
+ic_purpose_steam.webp  https://play.google.com/store/apps/details?id=com.valvesoftware.android.steam.community
+ic_purpose_taobao.webp  https://img.alicdn.com/tps/i3/T1OjaVFl4dXXa.JOZB-114-114.png
+ic_purpose_telegram.webp  https://play.google.com/store/apps/details?id=org.telegram.messenger
+ic_purpose_tencent_meeting.webp  https://cdn.meeting.tencent.com/assets/next-website/logo128.png
+ic_purpose_tencent_social.webp  https://sj.qq.com/appdetail/com.tencent.mm
+ic_purpose_tencent_video.webp  https://vfiles.gtimg.cn/wuji_dashboard/xy/starter/4ea79867.png
+ic_purpose_tiktok.webp  https://play.google.com/store/apps/details?id=com.zhiliaoapp.musically
+ic_purpose_tmall.webp  https://img.alicdn.com/tfs/TB1XlF3RpXXXXc6XXXXXXXXXXXX-16-16.png
+ic_purpose_twitch.webp  https://play.google.com/store/apps/details?id=tv.twitch.android.app
+ic_purpose_weibo.webp  https://sj.qq.com/appdetail/com.sina.weibo
+ic_purpose_whatsapp.webp  https://play.google.com/store/apps/details?id=com.whatsapp
+ic_purpose_wikipedia.webp  https://www.wikipedia.org/static/apple-touch/wikipedia.png
+ic_purpose_wps.webp  https://sj.qq.com/appdetail/cn.wps.moffice_eng
+ic_purpose_x_twitter.webp  https://play.google.com/store/apps/details?id=com.twitter.android
+ic_purpose_xbox.webp  https://play.google.com/store/apps/details?id=com.microsoft.xboxone.smartglass
+ic_purpose_xiaohongshu.webp  https://sj.qq.com/appdetail/com.xingin.xhs
+ic_purpose_xiaomi.webp  https://i02.appmifile.com/i18n/scm/favicon.png
+ic_purpose_xunlei.webp  https://www.xunlei.com/apple-touch-icon.png
+ic_purpose_youku.webp  https://sj.qq.com/appdetail/com.youku.phone
+ic_purpose_youtube.webp  https://play.google.com/store/apps/details?id=com.google.android.youtube
+ic_purpose_yuanbao.webp  https://sj.qq.com/appdetail/com.tencent.hunyuan.app.chat
+ic_purpose_zhihu.webp  https://static.zhihu.com/heifetz/assets/apple-touch-icon-152.81060cab.png
+ic_purpose_zhipu.webp  https://chatglm.cn/favicon.ico
+ic_purpose_zoom.webp  https://play.google.com/store/apps/details?id=us.zoom.videomeetings

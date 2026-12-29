@@ -1,6 +1,7 @@
 package com.github.kr328.clash
 
 import com.github.kr328.clash.design.model.LocalPurposeKind
+import com.github.kr328.clash.design.model.PurposeIconCatalog
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
@@ -16,28 +17,60 @@ class PurposeServiceIconContractTest {
         .readText()
     private val androidNamespace = "http://schemas.android.com/apk/res/android"
 
+    private fun service(kind: LocalPurposeKind) = PurposeIconCatalog.resolve(kind, kind.wireName)
+    private fun site(host: String) = PurposeIconCatalog.resolve(null, "website:$host")
+
     @Test fun everyServiceAndDefaultHasOneStableOfflineIcon() {
-        val mappings = Regex("""LocalPurposeKind\.(\w+)\s*->\s*(badge|glyph)\(([^)]+)\)""")
-            .findAll(source).map { it.groupValues.drop(1) }.toList()
-        val kinds = LocalPurposeKind.values().map { it.name }.toSet()
-        assertEquals(92, kinds.size)
-        assertEquals(kinds, mappings.map { it[0] }.toSet())
-        assertEquals(kinds.size, mappings.size)
-        val badges = mappings.filter { it[1] == "badge" }.map { it[2].trim('"') }
-        assertEquals(badges.size, badges.toSet().size)
-        assertTrue(badges.all { it.matches(Regex("[A-Z0-9+]{1,3}")) })
-        val glyphs = mappings.filter { it[1] == "glyph" }.associate { it[0] to it[2] }
-        val expected = mapOf("AI" to "R.drawable.ic_purpose_ai",
-            "Streaming" to "R.drawable.ic_purpose_video", "GitHub" to "R.drawable.ic_github") +
-            brands.associateWith { "R.drawable.ic_purpose_brand_${it.lowercase(java.util.Locale.ROOT)}" }
-        assertEquals(expected, glyphs)
-        assertTrue(source.contains("null -> glyph(R.drawable.ic_purpose_website)"))
+        val kinds = LocalPurposeKind.values()
+        val icons = kinds.map(::service)
+        assertEquals(92, icons.size)
+        assertEquals(92, icons.toSet().size)
+        for (kind in kinds) {
+            val icon = service(kind)
+            assertSame(icon, PurposeIconCatalog.resolve(kind, "website:unrelated.org"))
+            assertEquals(kind in listOf(LocalPurposeKind.AI, LocalPurposeKind.Streaming),
+                icon.style == PurposeIconCatalog.Style.Mono)
+        }
         assertTrue(source.contains("View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS"))
         assertTrue(source.contains("isClickable = false"))
         assertTrue(source.contains("isFocusable = false"))
         val imports = source.lineSequence().filter { it.startsWith("import ") }.toList()
         assertFalse(imports.any { it.contains("java.net.") || it.contains("okhttp") ||
             it.contains("android.content.pm.") || it.contains("android.webkit.") })
+    }
+
+    @Test fun websiteIconsUseOnlyCanonicalHostsAndDeclaredSuffixes() {
+        assertSame(service(LocalPurposeKind.Google), site("google.com"))
+        assertSame(service(LocalPurposeKind.Gemini), site("gemini.google.com"))
+        assertSame(service(LocalPurposeKind.OpenAI), site("chatgpt.com"))
+        assertSame(service(LocalPurposeKind.OpenAI), site("api.openai.com"))
+        assertSame(service(LocalPurposeKind.DeepSeek), site("chat.deepseek.com"))
+        assertSame(service(LocalPurposeKind.TencentVideo), site("v.qq.com"))
+        assertSame(service(LocalPurposeKind.QQMusic), site("y.qq.com"))
+        assertSame(service(LocalPurposeKind.TencentSocial), site("mp.weixin.qq.com"))
+        val unknown = site("example.org")
+        for (host in listOf("qq.com", "mail.qq.com", "163.com", "notopenai.com",
+            "google.com.example.org", "test.gemini.google.com", "unknown.google.com",
+            "github.com.", "x.com/path", "GITHUB.COM", "evil@github.com")) {
+            assertSame(host, unknown, site(host))
+        }
+        assertSame(unknown, PurposeIconCatalog.resolve(null, "github.com"))
+        assertSame(unknown, PurposeIconCatalog.resolve(null, ""))
+        assertEquals(PurposeIconCatalog.Style.Mono, unknown.style)
+    }
+
+    @Test fun productSitesKeepTheirOwnArtworkWhenRowsAreReused() {
+        val products = listOf("mail.google.com", "maps.google.com", "drive.google.com",
+            "play.google.com", "outlook.com", "icloud.com", "im.qq.com", "qzone.qq.com",
+            "taobao.com", "tmall.com", "1688.com", "dianping.com")
+        val icons = products.map(::site)
+        assertEquals(products.size, icons.toSet().size)
+        assertTrue(icons.none { it in LocalPurposeKind.values().map(::service) })
+        assertSame(site("tmall.com"), site("shop.tmall.com"))
+        assertSame(site("im.qq.com"), site("download.im.qq.com"))
+        assertNotSame(site("mail.google.com"), site("other.mail.google.com"))
+        assertNotSame(site("example.org"), site("qqmusic.y.qq.com"))
+        assertTrue(source.contains("imageTintList = if (artwork.style == Style.Mono) ink else null"))
     }
 
     private val brands = listOf("Baidu", "Claude", "DeepSeek", "Gemini", "Grok", "OpenAI", "Qwen", "Zhipu")
@@ -151,6 +184,6 @@ class PurposeServiceIconContractTest {
         }
         assertTrue(source.contains("com.google.android.material.R.attr.colorOnSurface"))
         assertTrue(source.contains("R.attr.colorSubtlePill"))
-        assertTrue(source.contains("setTextSize(TypedValue.COMPLEX_UNIT_DIP"))
+        assertTrue(source.contains("R.color.color_light_subtle_pill"))
     }
 }

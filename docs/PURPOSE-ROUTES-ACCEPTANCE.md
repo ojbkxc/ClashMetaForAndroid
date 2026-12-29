@@ -67,9 +67,12 @@ before/after rule list identity using authorized fixture data.
    eligible targets. Inspect all six new service labels and the two clearly
    named defaults in the service library (or tap Add/Edit from configured routes). The initial view shows configured routes when present; a clean profile opens
    the editable Common tab directly; Configured and All remain available on the
-   same page. Icons render locally and never need a network fetch; available
-   exact offline brand vectors have attribution, other services use honest
-   monograms. Search
+   same page. Check both themes offline. Scroll between app logos and the
+   AI and streaming defaults. Check that no tint carries over after recycling.
+   Verify different icons for Gemini and Google, and for QQ Music and WeChat.
+   Saved sites such as mail.google.com and maps.google.com have product icons.
+   An unknown site or a lookalike such as google.com.example.org gets the
+   generic website icon. Search
    from the library and choose an eligible target using its searchable picker.
    Press Save and apply; do not treat a picker selection as a save. A clean profile inherits the subscription. Set AI default
    to fixture group A; only its unconfigured children inherit A. Set one child

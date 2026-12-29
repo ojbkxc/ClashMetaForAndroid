@@ -96,10 +96,10 @@ Compile resources and the arm64 release package; preserve functional tests. Revi
 - Restore all is in the top-right more menu, with confirmation; single-service
   restore remains at the top of its target choices. A short on-page note retains
   subscription-first/Rule-only semantics, while the full explanation is in Help.
-- Use offline, identity-specific brand marks only when provenance is recorded.
-  Eight monochrome source-geometry vectors (Baidu, Claude, DeepSeek, Gemini,
-  Grok, OpenAI, Qwen and Zhipu) accompany the existing GitHub mark. Their MIT
-  attribution is included in `design/src/main/assets/licenses/purpose-service-icons.txt`.
-  Other services retain honest neutral abbreviations; custom websites use a
-  generic line icon rather than fetching favicons. Every row keeps actual names
-  authoritative for accessibility and remains usable without loaded artwork.
+- Routing rows use a 32dp decorative icon. App and website icons keep their
+  original colors in both themes. Category defaults and unknown sites use
+  themed line icons. Sources are recorded in
+  design/src/main/assets/licenses/purpose-service-icons.txt.
+  Match saved website IDs against exact hosts and explicitly declared suffixes
+  from the local catalog. Never fetch icons or infer a brand from a display name.
+  The row owns the touch target and the accessible name.

@@ -1,6 +1,6 @@
 package com.github.kr328.clash.design.model
 
-/** Search metadata only, mirrors the finite native purpose domains (no rule generation).
+/** Search and icon metadata only, mirrors the finite native purpose domains (no rule generation).
  * Keep in sync with native/config/purpose_routes.go; tested by tooling. */
 internal object LocalPurposeDomains {
     private val catalog = mapOf(
@@ -96,9 +96,10 @@ internal object LocalPurposeDomains {
         "xiaomi" to listOf("*.mi.com", "*.xiaomi.com"),
     )
 
+    fun patterns(kind: LocalPurposeKind): List<String> = catalog[kind.wireName].orEmpty()
+
     fun matches(kind: LocalPurposeKind, needle: String, normalizedHost: String?): Boolean {
-        val names = catalog[kind.wireName] ?: return false
-        return names.any { pattern ->
+        return patterns(kind).any { pattern ->
             val host = pattern.removePrefix("*.")
             host.contains(needle, ignoreCase = true) ||
                 normalizedHost?.let { it == host || (pattern.startsWith("*.") && it.endsWith(".$host")) } == true
