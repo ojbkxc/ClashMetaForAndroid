@@ -42,7 +42,7 @@ func recordWebsiteDiagnostic(p *adapter.Proxy, sample adapter.URLTestObservation
 	switch sample.Phase {
 	case "website_prepare", "website_dial", "website_request":
 		switch sample.Result {
-		case "timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error", "dns", "dns_timeout", "dns_no_address", "ip_policy", "quic_reset", "quic_transport", "tls_alert":
+		case "timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error", "dns", "dns_timeout", "dns_no_address", "ip_policy", "quic_reset", "quic_transport", "tls_alert", "reality_auth":
 		default:
 			return
 		}

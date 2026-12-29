@@ -15,6 +15,7 @@ import (
 	"github.com/metacubex/mihomo/common/mobiletrace"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/resolver"
+	tlsClient "github.com/metacubex/mihomo/component/tls"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/quic-go"
 	coreTLS "github.com/metacubex/tls"
@@ -55,11 +56,12 @@ const (
 	setupUnknown
 	setupOK
 	setupTLSAlert
+	setupRealityAuth
 	setupReasonCount
 )
 
 var operationNames = [...]string{"tcp_setup", "udp_setup", "quic_wait", "hy_open", "quic_dial", "connect", "tls", "reuse", "reopen", "reality", "stream"}
-var reasonNames = [...]string{"handoff", "reopen_failed", "cancelled", "timeout", "certificate", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown", "ok", "tls_alert"}
+var reasonNames = [...]string{"handoff", "reopen_failed", "cancelled", "timeout", "certificate", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown", "ok", "tls_alert", "reality_auth"}
 var protocolNames = [...]string{"anytls", "hy2", "vless"}
 
 type setupOutcomeBucket struct {
@@ -98,6 +100,8 @@ func classifySetupFailure(err error) setupReason {
 		return setupCancelled
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, syscall.ETIMEDOUT):
 		return setupTimeout
+	case errors.Is(err, tlsClient.ErrRealityAuthentication):
+		return setupRealityAuth
 	}
 	var verification *tls.CertificateVerificationError
 	// The pinned core uses separate tls and utls packages. Their error

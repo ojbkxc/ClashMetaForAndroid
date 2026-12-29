@@ -23,7 +23,7 @@ const (
 )
 
 var transportDiagnosticLine = regexp.MustCompile(
-	`^\[APP\] NETDIAG v1 kind=transport protocol=(anytls|hy2|vless) phase=(tcp_setup|udp_setup|quic_wait|hy_open|quic_dial|connect|tls|reuse|reopen|reality|stream) result=(handoff|reopen_failed|cancelled|timeout|certificate|dns|reset|refused|unreachable|closed|eof|unknown|ok|tls_alert) count=[0-9]{1,6} elapsed_ms=[0-9]{1,6}$`)
+	`^\[APP\] NETDIAG v1 kind=transport protocol=(anytls|hy2|vless) phase=(tcp_setup|udp_setup|quic_wait|hy_open|quic_dial|connect|tls|reuse|reopen|reality|stream) result=(handoff|reopen_failed|cancelled|timeout|certificate|dns|reset|refused|unreachable|closed|eof|unknown|ok|tls_alert|reality_auth) count=[0-9]{1,6} elapsed_ms=[0-9]{1,6}$`)
 var transportCoverageLine = regexp.MustCompile(
 	`^\[APP\] NETDIAG v1 kind=transport protocol=(anytls|hy2|vless) phase=coverage result=(wrapped_static|skip_verify) count=[0-9]{1,6} elapsed_ms=0$`)
 

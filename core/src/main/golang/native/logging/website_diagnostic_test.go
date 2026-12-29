@@ -21,6 +21,7 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/resolver"
+	tlsClient "github.com/metacubex/mihomo/component/tls"
 	"github.com/metacubex/quic-go"
 	coreTLS "github.com/metacubex/tls"
 	coreUTLS "github.com/metacubex/utls"
@@ -88,6 +89,8 @@ func TestExistingURLTestEmitsOneTerminalDiagnostic(t *testing.T) {
 		{name: "core TLS certificate", phase: "website_dial", result: "certificate", dialErr: &coreTLS.CertificateVerificationError{Err: errors.New("fixture-secret")}},
 		{name: "core uTLS certificate", phase: "website_dial", result: "certificate", dialErr: &coreUTLS.CertificateVerificationError{Err: errors.New("fixture-secret")}},
 		{name: "generic TLS alert", phase: "website_dial", result: "tls_alert", dialErr: coreTLS.AlertError(40)},
+		{name: "REALITY verifier", phase: "website_dial", result: "reality_auth", dialErr: fmt.Errorf("fixture-secret: %w", tlsClient.ErrRealityAuthentication)},
+		{name: "untyped REALITY text", phase: "website_dial", result: "error", dialErr: errors.New("REALITY authentication failed")},
 		{name: "empty lookup", phase: "website_dial", result: "dns_no_address", dialErr: fmt.Errorf("fixture-secret: %w", resolver.ErrIPNotFound)},
 		{name: "empty addresses", phase: "website_dial", result: "dns_no_address", dialErr: dialer.ErrorNoIpAddress},
 		{name: "resolver error", phase: "website_dial", result: "dns", dialErr: &net.DNSError{Name: "fixture-secret.invalid"}},

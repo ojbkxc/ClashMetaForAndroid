@@ -16,6 +16,7 @@ import (
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/resolver"
+	tlsClient "github.com/metacubex/mihomo/component/tls"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/quic-go"
 	coreTLS "github.com/metacubex/tls"
@@ -34,6 +35,8 @@ func TestTransportSetupCategoriesAreTypedAndRedacted(t *testing.T) {
 		{&quic.TransportError{ErrorCode: 0x128}, setupTLSAlert},
 		{&quic.TransportError{ErrorCode: 0x1}, setupUnknown},
 		{errors.New("fixture.secret: TLS alert 40"), setupUnknown},
+		{fmt.Errorf("fixture.secret: %w", tlsClient.ErrRealityAuthentication), setupRealityAuth},
+		{errors.New("REALITY authentication failed"), setupUnknown},
 		{&tls.CertificateVerificationError{Err: errors.New("fixture.secret")}, setupCertificate},
 		{&coreTLS.CertificateVerificationError{Err: errors.New("fixture.secret")}, setupCertificate},
 		{&coreUTLS.CertificateVerificationError{Err: errors.New("fixture.secret")}, setupCertificate},

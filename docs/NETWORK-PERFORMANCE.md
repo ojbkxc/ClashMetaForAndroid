@@ -66,16 +66,19 @@ If opening a stream on a reused session fails with a typed closure, broken
 pipe or reset while writing the control frame, the client may open one
 fresh session within the original context. This path never resends a
 destination or application data. Cancellation, refusal and timeout alone
-do not trigger it. Disabled reuse stays disabled.
+do not trigger it. The original deadline also covers the first destination
+write. A failed write or an early FIN during setup retires the session
+without replay. Disabled reuse stays disabled.
 
 VLESS REALITY profile checks reject a URL or a host with a port in the
 server name, and reject an explicit TLS-off setting. The provider still
 controls the server name, key, short ID and Vision flow. Verify those values
 against the server when the REALITY stage fails.
 
-The loopback tests exercise QUIC reuse, AnyTLS idle connection retirement
-and VLESS over TLS. They do not authenticate production credentials or test
-REALITY on a carrier network. Measure time to the first successful request
+The loopback tests exchange data before and after a simulated handoff
+using standard and Salamander Hy2, AnyTLS, VLESS over TLS and VLESS
+REALITY with Vision. All servers and the TLS target run locally using
+test credentials. Measure time to the first successful request
 through the selected route after a handoff separately from direct node RTT.
 
 In mixed groups the direct probe batch and its UI totals omit exact
@@ -530,6 +533,9 @@ only and never override a manual choice.
 Transport phases include Hy2 queue wait, open and QUIC dial, VLESS connect,
 TLS or REALITY and stream setup, and AnyTLS connect, TLS, reuse and reopen.
 These are nested measurements. Do not add them to the TCP/UDP totals.
+`reality_auth` denotes the explicit REALITY verification failure in the
+pinned core. Generic error strings do not qualify. Neither that result nor
+a timeout proves which server setting or network condition caused it.
 `coverage/skip_verify` counts wrapped static Hy2 and AnyTLS entries explicitly
 skipping certificate verification after excluding known information aliases.
 It does not test certificates. Before removing that setting in a subscription,

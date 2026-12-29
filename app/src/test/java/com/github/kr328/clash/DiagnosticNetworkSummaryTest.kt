@@ -203,8 +203,12 @@ class DiagnosticNetworkSummaryTest {
             summary.observeCore("[APP] NETDIAG v1 kind=transport protocol=$protocol phase=$phase result=timeout count=1 elapsed_ms=50")
         }
         summary.observeCore("[APP] NETDIAG v1 kind=transport protocol=hy2 phase=coverage result=skip_verify count=11 elapsed_ms=0")
+        summary.observeCore("[APP] NETDIAG v1 kind=transport protocol=vless phase=reality result=reality_auth count=1 elapsed_ms=70")
+        summary.observeCore(receipt("health", "website_dial", "reality_auth", "1122334455667788", "1122334455667799"), 1000)
         val report = summary.coreLines().joinToString("\n")
         assertTrue(report.contains("protocol=vless phase=reality result=timeout"))
+        assertTrue(report.contains("protocol=vless phase=reality result=reality_auth"))
+        assertTrue(report.contains("protocol=vless phase=website_dial result=reality_auth attempts=1"))
         assertTrue(report.contains("protocol=anytls phase=reuse result=timeout"))
         assertTrue(report.contains("protocol=hy2 phase=quic_wait result=timeout"))
         assertTrue(report.contains("phase=coverage result=skip_verify observations=1"))

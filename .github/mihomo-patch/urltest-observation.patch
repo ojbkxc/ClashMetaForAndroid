@@ -52,10 +52,10 @@ index 422232b..5ae9edf 100644
  	if t == 0 {
 diff --git a/adapter/urltest_observation.go b/adapter/urltest_observation.go
 new file mode 100644
-index 0000000..0f7d692
+index 0000000..07d112e
 --- /dev/null
 +++ b/adapter/urltest_observation.go
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,141 @@
 +package adapter
 +
 +import (
@@ -71,6 +71,7 @@ index 0000000..0f7d692
 +
 +	"github.com/metacubex/mihomo/component/dialer"
 +	"github.com/metacubex/mihomo/component/resolver"
++	tlsClient "github.com/metacubex/mihomo/component/tls"
 +	"github.com/metacubex/quic-go"
 +	coreTLS "github.com/metacubex/tls"
 +	coreUTLS "github.com/metacubex/utls"
@@ -129,6 +130,9 @@ index 0000000..0f7d692
 +func classifyURLTestError(err error) string {
 +	if errors.Is(err, context.Canceled) {
 +		return "canceled"
++	}
++	if errors.Is(err, tlsClient.ErrRealityAuthentication) {
++		return "reality_auth"
 +	}
 +	// Identify resolver failures before generic net.Error timeouts. An
 +	// address-family policy rejection is not a DNS transaction failure.

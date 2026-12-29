@@ -534,12 +534,12 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         val bufferResults = mapOf("queue" to setOf("dropped"), "callback" to setOf("dropped"))
         val dnsResults = mapOf("system_update" to setOf("returned"), "reset" to setOf("dispatched"))
         val transportProtocols = setOf("anytls", "hy2", "vless")
-        val setupResults = setOf("handoff", "reopen_failed", "cancelled", "timeout", "certificate", "tls_alert", "ok", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown")
+        val setupResults = setOf("handoff", "reopen_failed", "cancelled", "timeout", "certificate", "tls_alert", "reality_auth", "ok", "dns", "reset", "refused", "unreachable", "closed", "eof", "unknown")
         val transportResults = listOf(
             "tcp_setup", "udp_setup", "quic_wait", "hy_open", "quic_dial",
             "connect", "tls", "reuse", "reopen", "reality", "stream"
         ).associateWith { setupResults } + ("coverage" to setOf("wrapped_static", "skip_verify"))
-        val websiteFailureResults = setOf("timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error", "dns", "dns_timeout", "dns_no_address", "ip_policy", "quic_reset", "quic_transport", "tls_alert")
+        val websiteFailureResults = setOf("timeout", "canceled", "certificate", "reset", "refused", "unreachable", "eof", "error", "dns", "dns_timeout", "dns_no_address", "ip_policy", "quic_reset", "quic_transport", "tls_alert", "reality_auth")
         val websiteAttemptResults = mapOf(
             "website_prepare" to websiteFailureResults,
             "website_dial" to websiteFailureResults,

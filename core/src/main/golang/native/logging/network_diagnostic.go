@@ -26,7 +26,7 @@ var networkDiagnosticLine = regexp.MustCompile(
 // In particular, never accept a status number, host, URL or error string
 // supplied as a phase or outcome label.
 var websiteDiagnosticLine = regexp.MustCompile(
-	`^\[APP\] NETDIAG v1 kind=health protocol=(anytls|hy2|vless|other) phase=((website_dial|website_prepare|website_request) result=(timeout|canceled|certificate|reset|refused|unreachable|eof|error|dns|dns_timeout|dns_no_address|ip_policy|quic_reset|quic_transport|tls_alert)|website_response result=(ok|status_mismatch|error)) count=1 elapsed_ms=[0-9]{1,6}$`)
+	`^\[APP\] NETDIAG v1 kind=health protocol=(anytls|hy2|vless|other) phase=((website_dial|website_prepare|website_request) result=(timeout|canceled|certificate|reset|refused|unreachable|eof|error|dns|dns_timeout|dns_no_address|ip_policy|quic_reset|quic_transport|tls_alert|reality_auth)|website_response result=(ok|status_mismatch|error)) count=1 elapsed_ms=[0-9]{1,6}$`)
 
 // V2 rows carry only opaque hexadecimal receipt IDs. The node must be
 // nonzero, and direct tests must be assigned to a known batch. Only existing

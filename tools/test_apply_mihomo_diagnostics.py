@@ -18,7 +18,7 @@ class MihomoPatchTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.core = Path(self.temp.name)
-        self.sources = ("adapter", "common/queue", "common/mobiletrace", "dns", "transport/anytls")
+        self.sources = ("adapter", "common/queue", "common/mobiletrace", "component/tls", "dns", "transport/anytls")
         for source in self.sources:
             if (CORE / source).is_dir():
                 shutil.copytree(CORE / source, self.core / source)
@@ -48,6 +48,7 @@ class MihomoPatchTest(unittest.TestCase):
         self.assertIn(b"mobileDNS.invalidate()", instrumented[Path("dns/patch_android.go")])
         self.assertIn(b"staleSession", instrumented[Path("transport/anytls/session/client.go")])
         self.assertIn(b"VlessReality", instrumented[Path("adapter/outbound/vless.go")])
+        self.assertIn(b"ErrRealityAuthentication", instrumented[Path("component/tls/reality.go")])
         self.assertIn(b"InvalidateMobileChoice", instrumented[Path("adapter/outboundgroup/urltest.go")])
         self.assertNotEqual(original[Path("common/queue/queue.go")],
                             instrumented[Path("common/queue/queue.go")])

@@ -85,3 +85,26 @@ index 6baddf6..715667a 100644
  	}
  
  	if v.option.XUDP {
+diff --git a/component/tls/reality.go b/component/tls/reality.go
+index ff6a0a3..328d57a 100644
+--- a/component/tls/reality.go
++++ b/component/tls/reality.go
+@@ -28,6 +28,9 @@ import (
+ 
+ const RealityMaxShortIDLen = 8
+ 
++// Expose only the existing verifier outcome to structured diagnostics.
++var ErrRealityAuthentication = errors.New("REALITY authentication failed")
++
+ type RealityConfig struct {
+ 	PublicKey *ecdh.PublicKey
+ 	ShortID   [RealityMaxShortIDLen]byte
+@@ -124,7 +127,7 @@ func GetRealityConn(ctx context.Context, conn net.Conn, fingerprint UClientHello
+ 
+ 		if !verifier.verified {
+ 			go realityClientFallback(uConn, uConfig.ServerName, fingerprint)
+-			return nil, errors.New("REALITY authentication failed")
++			return nil, ErrRealityAuthentication
+ 		}
+ 
+ 		return uConn, nil
