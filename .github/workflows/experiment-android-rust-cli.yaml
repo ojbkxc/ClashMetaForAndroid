@@ -1,4 +1,4 @@
-name: Experimental Android ARM64 Rust CLI (build only)
+name: Experimental Android ARM64 local proxy CLI (no TUN)
 on:
   workflow_dispatch:
 permissions:
@@ -17,6 +17,7 @@ jobs:
       NDK_VERSION: '29.0.14206865'
       ANDROID_API: '21'
       TARGET: aarch64-linux-android
+      CLI_FEATURES: alloc-mimalloc,ss,ss-obfs,ss-v2ray-plugin,trojan,vless,vless-vision,vless-encryption,vmess,snell,hysteria2,tuic,anytls,wireguard,masque,tailscale,ech-tls-tunnel,mux,kcptun,shadow-tls,restls,jls,gost-plugin,dns-server,dns-encrypted,dns-doh-h2,dns-quic,listener-http,listener-socks5,listener-mixed,api-tls,public-suffix
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
       - uses: actions/checkout@v6
@@ -61,7 +62,15 @@ jobs:
           PYTHON
           test "$(git hash-object "$src/Cargo.lock")" = 2166648bc4305c0fa00ef213b46ef27d9fb71083
           echo "MEOW_CLI_SOURCE=$src" >> "$GITHUB_ENV"
-      - name: Build the standalone full-profile command (offline Cargo)
+      - name: Verify the explicitly limited local application proxy dependency graph
+        run: |
+          set -euo pipefail
+          cd "$MEOW_CLI_SOURCE"
+          rustup run "$RUST_VERSION" cargo tree --locked --offline --target "$TARGET" -p meow-app --no-default-features --features "$CLI_FEATURES" --edges normal,build --prefix none > "$RUNNER_TEMP/cli-dependency-tree.txt"
+          if grep -E '^(route_manager|tun-rs) v' "$RUNNER_TEMP/cli-dependency-tree.txt"; then
+            echo 'Unsupported system routing dependency in non-transparent Android CLI'; exit 1
+          fi
+      - name: Build local proxy CLI without platform TUN or transparent routing (offline Cargo)
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -90,7 +99,7 @@ jobs:
                       'BINDGEN_EXTRA_CLANG_ARGS_'+flag: f'--target={target}{api} --sysroot="{tools / "sysroot"}" -DLWIP_ERRNO_STDINCLUDE=1',
                       'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER': str(cc),
                       'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS': '-C link-arg=-Wl,-z,max-page-size=16384'})
-          subprocess.run(['rustup','run',env['RUST_VERSION'],'cargo','build','--release','--locked','--offline','--target',target,'-p','meow-app','--bin','meow'],cwd=src,env=env,check=True)
+          subprocess.run(['rustup','run',env['RUST_VERSION'],'cargo','build','--release','--locked','--offline','--target',target,'-p','meow-app','--bin','meow','--no-default-features','--features',env['CLI_FEATURES']],cwd=src,env=env,check=True)
           PY
       - name: Verify standalone ELF and stage build evidence only
         run: |
@@ -109,6 +118,7 @@ jobs:
           out=pathlib.Path('cli-evidence'); out.mkdir()
           dest=out/'meow'; shutil.copyfile(binary,dest); dest.chmod(0o755)
           shutil.copyfile(src/'LICENSE',out/'LICENSE.meow-rs')
+          shutil.copyfile(root/'cli-dependency-tree.txt',out/'dependency-tree.txt')
           (out/'elf.txt').write_text(subprocess.check_output([str(readelf),'--wide','--file-header','--program-headers','--notes','--dynamic',str(binary)],text=True))
           def sha(p):
               with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
@@ -117,16 +127,16 @@ jobs:
                     'abi':'arm64-v8a','target':'aarch64-linux-android','android_api_target':want_api,'android_api_note':want_api,
                     'ndk':os.environ['NDK_VERSION'],'ndk_source_properties_sha256':sha(ndk/'source.properties'),
                     'rust':subprocess.check_output(['rustup','run',os.environ['RUST_VERSION'],'rustc','--version'],text=True).strip(),
-                    'cargo_toml_sha256':sha(src/'Cargo.toml'),'cargo_lock_sha256':sha(src/'Cargo.lock'),'features':'default (full + alloc-mimalloc)',
+                    'cargo_toml_sha256':sha(src/'Cargo.toml'),'cargo_lock_sha256':sha(src/'Cargo.lock'),'profile':'android-application-proxy-cli','features':os.environ['CLI_FEATURES'].split(','),'tun':False,'transparent_proxy':False,'system_routes':False,
                     'executable':'meow','bytes':dest.stat().st_size,'sha256':sha(dest),'dt_needed':needed,
                     'build_only':True,'installable':False,'device_verified':False}
           (out/'source-manifest.json').write_text(json.dumps(manifest,sort_keys=True,indent=2)+'\n')
           print(json.dumps(manifest,sort_keys=True,indent=2))
           PY
-          (cd cli-evidence && sha256sum meow LICENSE.meow-rs elf.txt source-manifest.json > SHA256SUMS)
+          (cd cli-evidence && sha256sum meow LICENSE.meow-rs elf.txt dependency-tree.txt source-manifest.json > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
-          name: experimental-android-arm64-rust-cli-build-only-${{ github.sha }}
+          name: experimental-android-arm64-application-proxy-no-tun-build-only-${{ github.sha }}
           path: cli-evidence/
           if-no-files-found: error
           retention-days: 7
