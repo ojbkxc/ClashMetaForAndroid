@@ -44,7 +44,22 @@ jobs:
           test "$(git hash-object "$src/rust-toolchain.toml")" = d2ab9df0051530f18bb4cf8ccaff5e8fae0d8170
           test "$(git hash-object "$src/LICENSE")" = 260f5d699bbf76da5c90881bc49fa02f11e3c132
           if git -C "$src" ls-tree -r HEAD | grep '^160000 ' >/dev/null; then echo 'Unexpected git submodule: review pin first'; exit 1; fi
-          (cd "$src" && rustup run "$RUST_VERSION" cargo fetch --locked --target "$TARGET")
+          # Fetch the full locked dependency graph, including optional/default
+          # CLI features and host build dependencies. The Android-only prefetch
+          # omitted a locked tun-rs dependency on the first CI run.
+          export CARGO_HOME="$RUNNER_TEMP/meow-cli-cargo"
+          mkdir -p "$CARGO_HOME"
+          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
+          unset CARGO_BUILD_TARGET
+          (cd "$src" && rustup run "$RUST_VERSION" cargo fetch --locked)
+          python3 - <<'PYTHON'
+          import hashlib, os, pathlib
+          cache = pathlib.Path(os.environ['CARGO_HOME']) / 'registry/cache'
+          matches = list(cache.glob('*/ahash-0.8.12.crate'))
+          if not matches or any(hashlib.sha256(p.read_bytes()).hexdigest() != '5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75' for p in matches):
+              raise ValueError('locked ahash 0.8.12 prefetch missing or incorrect')
+          PYTHON
+          test "$(git hash-object "$src/Cargo.lock")" = 2166648bc4305c0fa00ef213b46ef27d9fb71083
           echo "MEOW_CLI_SOURCE=$src" >> "$GITHUB_ENV"
       - name: Build the standalone full-profile command (offline Cargo)
         run: |
