@@ -227,7 +227,9 @@ class PurposeCatalogTest(unittest.TestCase):
         self.assertIn("private var catalogOpen = fullPage", sheet)
         self.assertRegex(sheet, r"scopeFilters\s*=\s*listOf\(LocalPurposeFilter.Configured,\s*LocalPurposeFilter.Common,\s*LocalPurposeFilter.All\)")
         self.assertIn("filter = if (hasConfigured(snapshot)) LocalPurposeFilter.Configured else LocalPurposeFilter.Common", sheet)
-        self.assertIn("if (!catalogOpen || query.isNotBlank()", sheet)
+        self.assertIn("val savedOnly = !catalogOpen || restoreOnly", sheet)
+        self.assertIn("LocalPurposeWebsites.visible(snapshot, scope, query, savedOnly)", sheet)
+        self.assertIn("LocalPurposeBrowse.visibleCustom(snapshot, scope, query, savedOnly)", sheet)
         self.assertIn("!hasConfigured(snapshot))", sheet)
         self.assertIn("confirmResetAll()", sheet)
         self.assertIn("local_purpose_restore_default_label", sheet)
@@ -363,6 +365,31 @@ class PurposeCatalogTest(unittest.TestCase):
             self.assertFalse(data in seen, name)
             seen.add(data)
             self.assertIn(name + ".webp  https://", credits)
+
+    def test_regional_sites_have_offline_icons_credits_and_localized_names(self):
+        directory = MODEL.with_name("LocalPurposeWebsites.kt").read_text()
+        rows = re.findall(
+            r'(bank|site)\((Domestic|HongKong|Overseas), "([^"]+)", R.string.(regional_name_\w+), R.drawable.(ic_regional_\w+),',
+            directory)
+        self.assertEqual(len(rows), len({r[2] for r in rows}))
+        for section in ("Domestic", "HongKong", "Overseas"):
+            for category in ("bank", "site"):
+                self.assertGreaterEqual(sum(r[:2] == (category, section) for r in rows), 8)
+        credits = (RES.parent / "assets/licenses/purpose-service-icons.txt").read_text()
+        assets = {p.stem: p for p in (RES / "drawable-nodpi").glob("ic_regional_*.webp")}
+        self.assertCountEqual(assets.keys(), [r[4] for r in rows])
+        for _, _, host, label, asset in rows:
+            self.assertRegex(host, r'^[a-z0-9.-]+\.[a-z]+$')
+            self.assertEqual(label.removeprefix("regional_name_"), asset.removeprefix("ic_regional_"))
+            self.assertEqual(assets[asset].read_bytes()[8:16], b"WEBPVP8L")
+            self.assertIn(asset + ".webp  https://", credits)
+        for locale in LOCALES:
+            values = ET.parse(RES / locale / "regional_websites.xml").getroot()
+            strings = {item.attrib["name"] for item in values if item.text and item.text.strip()}
+            self.assertTrue({r[3] for r in rows}.issubset(strings))
+            self.assertIn("local_purpose_section_hong_kong", strings)
+        self.assertNotRegex(directory, r'(?i)(https?://|okhttp|httpurlconnection|webview|inetaddress)')
+        self.assertIn('CustomWebsiteRoute.normalizeId(host)', directory)
 
     def test_policy_receipts_and_native_payload_do_not_serialize_subscription_source(self):
         source = SERVICE.read_text()

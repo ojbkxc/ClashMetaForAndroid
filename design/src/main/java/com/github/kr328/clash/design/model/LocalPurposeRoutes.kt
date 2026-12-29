@@ -47,7 +47,7 @@ object CustomWebsiteRoute {
         id.substring(PREFIX.length).takeIf { normalizeId(it) == id } else null
 }
 
-enum class LocalPurposeSection { Domestic, Overseas }
+enum class LocalPurposeSection { Domestic, HongKong, Overseas }
 
 enum class LocalPurposeKind(val wireName: String, val section: LocalPurposeSection) {
     Google("google", LocalPurposeSection.Overseas),

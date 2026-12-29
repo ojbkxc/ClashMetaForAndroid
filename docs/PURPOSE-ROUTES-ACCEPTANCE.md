@@ -81,6 +81,15 @@ before/after rule list identity using authorized fixture data.
    clearing A does not delete any independently saved child setting. The top-level
    Restore all defaults action (in the page's more menu) confirms and clears only the active profile overlay
    in one compare-and-set write, never the subscription or another profile.
+   With a test profile, combine Hong Kong and Banks. Check that a public
+   homepage such as www.hsbc.com.hk is distinct from www.hsbc.com. Confirm
+   the full hostname is visible before saving. Switching to Mainland China
+   keeps the Banks category. Search for a different region by alias or host,
+   clear the search, then clear both filters with All. Verify no writes
+   occurred. Save a fixture route for one preset and verify a single row
+   in Configured, including after refresh and in offline recovery. At the
+   shared limit of 32 saved websites, editing and removing that row still
+   works. Never sign in to a bank or make a live banking request for this test.
 2. Repeat for Video default. Search by provider name and documented aliases
    across all categories, including while an unrelated chip is selected.
    Search/filter/refresh only change the displayed catalog, never selections.

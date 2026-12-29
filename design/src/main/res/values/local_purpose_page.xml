@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="local_purpose_search_compact">Search all services or routes</string>
+    <string name="local_purpose_search_compact">Search services, banks, sites or routes</string>
     <string name="local_purpose_add_website_compact">Website</string>
     <string name="local_purpose_compact_explanation">Rule mode only · Subscription rules first</string>
     <string name="local_purpose_help_title">How routing works</string>

@@ -19,8 +19,8 @@
     <string name="local_purpose_status_follow">未自定义分流</string>
     <string name="local_purpose_status_conflict">配置或设置发生变化，请刷新后再修改。</string>
     <string name="local_purpose_status_failed">未能验证结果，请刷新后再修改。</string>
-    <string name="local_purpose_section_domestic">国内服务</string>
-    <string name="local_purpose_section_overseas">海外服务</string>
+    <string name="local_purpose_section_domestic">中国内地</string>
+    <string name="local_purpose_section_overseas">海外</string>
     <string name="local_purpose_section_count">已设置 %1$d 项 · 共 %2$d 项</string>
     <string name="local_purpose_section_expanded">已展开</string>
     <string name="local_purpose_section_collapsed">已折叠</string>
@@ -145,7 +145,7 @@
     <string name="local_purpose_select_route">选择路线</string>
     <string name="local_purpose_save_apply">保存并应用</string>
     <string name="local_purpose_remove">恢复默认</string>
-    <string name="local_purpose_website_limit">已配置 32 个自定义网站</string>
+    <string name="local_purpose_website_limit">已设置 32 个网站</string>
     <string name="local_purpose_custom_websites">自定义网站</string>
     <string name="local_purpose_reset_all">恢复全部默认</string>
     <string name="local_purpose_reset_all_confirm">清除当前订阅的全部本地服务和网站分流？原订阅规则及其他订阅不受影响。</string>

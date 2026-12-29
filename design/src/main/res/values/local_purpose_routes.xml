@@ -19,8 +19,8 @@
     <string name="local_purpose_status_follow">No custom routes</string>
     <string name="local_purpose_status_conflict">Profile or settings changed; refresh before editing.</string>
     <string name="local_purpose_status_failed">Could not verify the result. Refresh before editing.</string>
-    <string name="local_purpose_section_domestic">Domestic services</string>
-    <string name="local_purpose_section_overseas">Overseas services</string>
+    <string name="local_purpose_section_domestic">Mainland China</string>
+    <string name="local_purpose_section_overseas">Overseas</string>
     <string name="local_purpose_section_count">%1$d configured · %2$d services</string>
     <string name="local_purpose_section_expanded">Expanded</string>
     <string name="local_purpose_section_collapsed">Collapsed</string>
@@ -145,7 +145,7 @@
     <string name="local_purpose_select_route">Select route</string>
     <string name="local_purpose_save_apply">Save and apply</string>
     <string name="local_purpose_remove">Restore default</string>
-    <string name="local_purpose_website_limit">32 custom websites configured</string>
+    <string name="local_purpose_website_limit">32 website routes saved</string>
     <string name="local_purpose_custom_websites">Custom websites</string>
     <string name="local_purpose_reset_all">Restore all defaults</string>
     <string name="local_purpose_reset_all_confirm">Remove all locally configured service and website routes for this subscription? Original subscription rules and other subscriptions are unchanged.</string>

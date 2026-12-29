@@ -86,8 +86,15 @@ Compile resources and the arm64 release package; preserve functional tests. Revi
 - Keep the fixed Rule-only entry beside proxy region filters. Routing opens a
   dedicated page, not a second stacked catalog sheet. Show a compact search and
   add-website action, then the three main scopes: Configured, Common, All.
-  Nonempty search spans all services and saved website/route names; the All
-  scope is indicated while searching. Category filters remain secondary.
+  Group results by Mainland China, Hong Kong and Overseas. Use the same
+  horizontal chip row for region and category. A region can be combined
+  with Banks or Websites. Tap it again to clear that region or use All
+  to clear both filters. A nonempty search spans all regions, aliases,
+  website hosts and saved routes, with the All scope indicated.
+- Each website shortcut shows its exact host in the row, route picker and
+  confirmation. Only the existing confirmed website editor can save it.
+  Reuse the same row when that host was already added manually. Unlisted
+  saved hosts remain under Custom websites without an inferred region.
 - Saved rows show their chosen target, inherited category if applicable, and
   loaded/pending/reselect/unverified status. On an exact verified write receipt,
   clear incompatible filters, expose the configured entry and highlight that

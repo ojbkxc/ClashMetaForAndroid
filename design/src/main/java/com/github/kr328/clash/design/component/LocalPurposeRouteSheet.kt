@@ -40,6 +40,7 @@ import com.github.kr328.clash.design.model.LocalPurposeTargets
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
 import com.github.kr328.clash.design.model.LocalPurposeStatus
 import com.github.kr328.clash.design.model.LocalPurposeSection
+import com.github.kr328.clash.design.model.LocalPurposeWebsites
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.util.limitReadableWidth
 import kotlin.math.roundToInt
@@ -109,7 +110,12 @@ internal class LocalPurposeRouteSheet(
     private val idleBg = context.resolveThemedColor(R.attr.colorSubtlePill)
     private val chipViews = linkedMapOf<LocalPurposeFilter, TextView>()
     private val scopeFilters = listOf(LocalPurposeFilter.Configured, LocalPurposeFilter.Common, LocalPurposeFilter.All)
-    private var categoryRow: View? = null
+    private var region: LocalPurposeSection? = null
+    private val regionViews = linkedMapOf<LocalPurposeSection, TextView>()
+    private val siteLabels by lazy {
+        LocalPurposeWebsites.entries.associateWith { context.getString(it.label) }
+    }
+    private var categoryRow: HorizontalScrollView? = null
     private val categoryFilters = LocalPurposeFilter.values().filterNot { it.isScope }
 
     private sealed class DisplayRow {
@@ -151,14 +157,16 @@ internal class LocalPurposeRouteSheet(
         visibility = View.GONE
         // All three scopes stay accessible from the standalone page.
         addView(if (fullPage) scopeTabs() else filterRow(scopeFilters.filter { it != LocalPurposeFilter.Configured }))
-        val categories = filterRow(categoryFilters)
+        val categories = filterRow(categoryFilters, includeRegions = true)
         categoryRow = categories
         addView(categories)
     }
 
-    private fun selectFilter(kind: LocalPurposeFilter) {
+    private fun selectFilter(kind: LocalPurposeFilter, section: LocalPurposeSection? = if (kind.isScope) null else region) {
         if (busy) return
         filter = kind
+        region = section
+        if (kind.isScope && section == null) categoryRow?.scrollTo(0, 0)
         highlightedPurpose = null
         lastResetReceipt = false
         clearSearch()
@@ -172,17 +180,21 @@ internal class LocalPurposeRouteSheet(
         try { search.setText("") } finally { suppressSearchUpdate = false }
     }
 
-    private fun newChip(kind: LocalPurposeFilter, flexible: Boolean = false) = TextView(context).apply {
-        text = context.getString(filterLabel(kind))
+    private fun chip(title: String, flexible: Boolean = false) = TextView(context).apply {
+        text = title
         textSize = 13f
         gravity = Gravity.CENTER
         minimumHeight = dp(48)
         minimumWidth = dp(48)
         if (!flexible) setSingleLine(true)
         isFocusable = true
-        setOnClickListener { selectFilter(kind) }
-        chipViews[kind] = this
     }
+
+    private fun newChip(kind: LocalPurposeFilter, flexible: Boolean = false) =
+        chip(context.getString(filterLabel(kind)), flexible).apply {
+            setOnClickListener { selectFilter(kind) }
+            chipViews[kind] = this
+        }
 
     private fun scopeTabs() = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -193,7 +205,7 @@ internal class LocalPurposeRouteSheet(
         }
     }
 
-    private fun filterRow(kinds: List<LocalPurposeFilter>) = HorizontalScrollView(context).apply {
+    private fun filterRow(kinds: List<LocalPurposeFilter>, includeRegions: Boolean = false) = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
         isFillViewport = false
@@ -201,10 +213,21 @@ internal class LocalPurposeRouteSheet(
         setFadingEdgeLength(dp(12))
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            for (kind in kinds) {
-                addView(newChip(kind), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) })
+            fun addChip(view: TextView) = addView(view, LinearLayout.LayoutParams(-2, -2).apply {
+                marginEnd = dp(4)
+            })
+            if (includeRegions) {
+                for (section in LocalPurposeSection.values()) {
+                    val view = chip(sectionLabel(section))
+                    view.setOnClickListener {
+                        val category = if (filter.isScope) LocalPurposeFilter.All else filter
+                        selectFilter(category, section.takeUnless { region == it })
+                    }
+                    regionViews[section] = view
+                    addChip(view)
+                }
             }
+            for (kind in kinds) addChip(newChip(kind))
         })
     }
     private val titleView = label("", 20f, primary, heading = true)
@@ -212,6 +235,7 @@ internal class LocalPurposeRouteSheet(
     private val addButton = actionButton(R.string.local_purpose_add) {
         if (!busy && !failed && current?.hasRevision == true) {
             catalogOpen = !catalogOpen
+            region = null
             filter = LocalPurposeFilter.Common
             search.setText("")
             render()
@@ -561,6 +585,10 @@ internal class LocalPurposeRouteSheet(
                 lastResetReceipt = false
             }
         }
+        if (changedProfile || savedPurpose != null) {
+            region = null
+            categoryRow?.scrollTo(0, 0)
+        }
         if (fullPage && (previous == null || changedProfile)) {
             filter = if (hasConfigured(snapshot)) LocalPurposeFilter.Configured else LocalPurposeFilter.Common
             highlightedPurpose = null
@@ -581,7 +609,7 @@ internal class LocalPurposeRouteSheet(
         pendingPurpose = null
         failed = false
         if (targets == null || previous != snapshot) targets = LocalPurposeTargets(snapshot, restoreOnly)
-        customItemIds.keys.retainAll(snapshot.customRoutes.keys)
+        customItemIds.keys.removeAll { it !in snapshot.customRoutes && LocalPurposeWebsites.find(it) == null }
         current = snapshot
         render()
         if (fullPage && savedPurpose != null) {
@@ -704,6 +732,7 @@ internal class LocalPurposeRouteSheet(
 
     private fun sectionLabel(section: LocalPurposeSection): String = context.getString(when (section) {
         LocalPurposeSection.Domestic -> R.string.local_purpose_section_domestic
+        LocalPurposeSection.HongKong -> R.string.local_purpose_section_hong_kong
         LocalPurposeSection.Overseas -> R.string.local_purpose_section_overseas
     })
 
@@ -734,6 +763,8 @@ internal class LocalPurposeRouteSheet(
         LocalPurposeFilter.Common -> R.string.local_purpose_filter_common
         LocalPurposeFilter.Configured -> R.string.local_purpose_filter_configured
         LocalPurposeFilter.All -> R.string.local_purpose_filter_all
+        LocalPurposeFilter.Banks -> R.string.local_purpose_filter_banks
+        LocalPurposeFilter.Websites -> R.string.local_purpose_filter_websites
         LocalPurposeFilter.AI -> R.string.local_purpose_filter_ai
         LocalPurposeFilter.Media -> R.string.local_purpose_filter_media
         LocalPurposeFilter.Social -> R.string.local_purpose_filter_social
@@ -840,25 +871,37 @@ internal class LocalPurposeRouteSheet(
         val anchor = displayRows.getOrNull(firstRow)
         val top = list.getChildAt(0)?.top ?: 0
         val oldRows = displayRows.toList()
-        for ((kind, chip) in chipViews) {
-            val selected = kind in selectedChips
+        fun updateChip(chip: TextView, selected: Boolean, scope: Boolean) {
             chip.isEnabled = !busy
             if (chip.background == null || chip.isSelected != selected) {
                 chip.isSelected = selected
-                chip.background = chipBackground(selected, kind.isScope)
+                chip.background = chipBackground(selected, scope)
                 chip.setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
                 chip.setTextColor(if (selected) selectedFg else primary)
-                chip.paint.isFakeBoldText = selected || kind.isScope
+                chip.paint.isFakeBoldText = selected || scope
                 ViewCompat.setStateDescription(chip, context.getString(
                     if (selected) R.string.local_purpose_choice_selected else R.string.not_selected
                 ))
             }
         }
 
+        val activeRegion = region.takeIf { query.isEmpty() && catalogOpen && !restoreOnly }
+        for ((kind, chip) in chipViews) updateChip(chip, kind in selectedChips, kind.isScope)
+        for ((section, chip) in regionViews) updateChip(chip, section == activeRegion, false)
+
         displayRows.clear()
         if (snapshot != null) {
-            val matching = LocalPurposeBrowse.visible(snapshot, if (catalogOpen) filter else LocalPurposeFilter.Configured, query, !catalogOpen || restoreOnly) { labels.getValue(it) }
-            for ((section, purposes) in matching.groupBy { it.section }) {
+            val scope = if (catalogOpen) filter else LocalPurposeFilter.Configured
+            val savedOnly = !catalogOpen || restoreOnly
+            val matching = LocalPurposeBrowse.visible(snapshot, scope, query, savedOnly) { labels.getValue(it) }
+                .groupBy { it.section }
+            val sites = LocalPurposeWebsites.visible(snapshot, scope, query, savedOnly) { siteLabels.getValue(it) }
+                .groupBy { it.section }
+            for (section in LocalPurposeSection.values()) {
+                if (activeRegion != null && section != activeRegion) continue
+                val purposes = matching[section].orEmpty()
+                val websites = sites[section].orEmpty()
+                if (purposes.isEmpty() && websites.isEmpty()) continue
                 displayRows.add(DisplayRow.Heading(section))
                 for (purpose in purposes) {
                     val group = snapshot.effectiveLocalGroup(purpose)
@@ -880,21 +923,12 @@ internal class LocalPurposeRouteSheet(
                         shown, spoken, !busy && !failed && canChoose(snapshot, purpose.wireName),
                         highlightedPurpose == purpose.wireName, state, saving))
                 }
+                for (site in websites) addWebsiteRow(snapshot, site.id, site)
             }
-            if (!catalogOpen || query.isNotBlank() || filter in setOf(LocalPurposeFilter.All, LocalPurposeFilter.Configured)) {
-                val websites = LocalPurposeBrowse.visibleCustom(snapshot, if (catalogOpen) filter else LocalPurposeFilter.Configured, query, restoreOnly)
-                if (websites.isNotEmpty()) displayRows.add(DisplayRow.Heading(null))
-                websites.forEach { id ->
-                    val host = CustomWebsiteRoute.host(id) ?: return@forEach
-                    val group = snapshot.group(id)
-                    if (group.isNotEmpty()) {
-                        val state = targets?.state(id) ?: LocalPurposeBrowse.state(snapshot, id)
-                        val saving = sending && pendingPurpose == id
-                        val detail = if (saving) context.getString(R.string.local_purpose_saving) else routeDetail(state, group)
-                        displayRows.add(DisplayRow.Service(snapshot, id, null, host, detail, detail,
-                            !busy && !failed && canChoose(snapshot, id), highlightedPurpose == id, state, saving))
-                    }
-                }
+            if (activeRegion == null) {
+                val custom = LocalPurposeBrowse.visibleCustom(snapshot, scope, query, savedOnly)
+                if (custom.isNotEmpty()) displayRows.add(DisplayRow.Heading(null))
+                for (id in custom) addWebsiteRow(snapshot, id, null)
             }
         }
         // Compare only presentation fields: comparing the full snapshot on every
@@ -928,15 +962,39 @@ internal class LocalPurposeRouteSheet(
         val showEmpty = snapshot?.hasRevision == true && displayRows.isEmpty() && !busy && !failed &&
             snapshot.status !in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict, LocalPurposeStatus.Unavailable)
         emptyView.visibility = if (showEmpty) View.VISIBLE else View.GONE
+        val atWebsiteLimit = snapshot?.customRoutes?.size == CustomWebsiteRoute.MAX_ROUTES &&
+            displayRows.isNotEmpty() && displayRows.none { it is DisplayRow.Service && it.purpose != null }
         val noTargets = !busy && !failed && snapshot?.canEdit == true &&
             (targets?.hasNewTarget == false ||
                 (displayRows.isNotEmpty() && displayRows.none { it is DisplayRow.Service && it.enabled }))
         if (noTargets) emptyView.visibility = View.VISIBLE
         emptyView.text = context.getString(when {
+            noTargets && atWebsiteLimit -> R.string.local_purpose_website_limit
             noTargets -> R.string.local_purpose_no_target_available
             query.isEmpty() && (!catalogOpen || filter == LocalPurposeFilter.Configured) -> R.string.local_purpose_configured_empty
             else -> R.string.local_purpose_search_empty
         })
+    }
+
+    private fun addWebsiteRow(snapshot: LocalPurposeRoutes, id: String, site: LocalPurposeWebsites.Entry?) {
+        val host = site?.host ?: CustomWebsiteRoute.host(id) ?: return
+        val group = snapshot.customRoutes[id].orEmpty()
+        val state = targets?.state(id) ?: LocalPurposeBrowse.state(snapshot, id)
+        val saving = sending && pendingPurpose == id
+        val status = when {
+            saving -> context.getString(R.string.local_purpose_saving)
+            failed || snapshot.status in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict,
+                LocalPurposeStatus.Unavailable) -> if (group.isEmpty())
+                    context.getString(R.string.local_purpose_unverified_empty)
+                else routeDetail(LocalPurposeRouteState.Unverified, group)
+            group.isEmpty() && snapshot.customRoutes.size >= CustomWebsiteRoute.MAX_ROUTES ->
+                context.getString(R.string.local_purpose_website_limit_short)
+            else -> routeDetail(state, group)
+        }
+        val title = site?.let { siteLabels.getValue(it) } ?: host
+        val detail = if (site == null) status else context.getString(R.string.local_purpose_site_detail, host, status)
+        displayRows.add(DisplayRow.Service(snapshot, id, null, title, detail, detail,
+            !busy && !failed && canChoose(snapshot, id), highlightedPurpose == id, state, saving))
     }
 
     private fun routeDetail(state: LocalPurposeRouteState, group: String): String = when (state) {
@@ -1073,7 +1131,10 @@ internal class LocalPurposeRouteSheet(
 
     private fun choose(snapshot: LocalPurposeRoutes, id: String, purpose: LocalPurposeKind?) {
         if (!isShowing || busy || failed || editorOpen || current?.sameRevision(snapshot) != true || !canChoose(snapshot, id)) return
-        val title = purpose?.let(::purposeLabel) ?: CustomWebsiteRoute.host(id) ?: return
+        val site = LocalPurposeWebsites.find(id)
+        val title = purpose?.let(::purposeLabel) ?: site?.let {
+            context.getString(R.string.local_purpose_site_detail, siteLabels.getValue(it), it.host)
+        } ?: CustomWebsiteRoute.host(id) ?: return
         val choices = targetChoices(snapshot, id)
         val follow = purpose?.let { followLabel(snapshot, it) } ?: context.getString(R.string.local_purpose_follow)
         fun confirm(group: String) {
@@ -1131,7 +1192,8 @@ internal class LocalPurposeRouteSheet(
         val eligibleChoices = choices.toHashSet()
         activeEditor = showProxyChoiceSheet(context, title, labels, displayed.indexOf(saved),
             ProxyChoiceSheetOptions(
-                explanation = context.getString(R.string.local_purpose_target_explanation),
+                explanation = context.getString(if (site != null) R.string.local_purpose_site_explanation
+                    else R.string.local_purpose_target_explanation),
                 searchHint = R.string.local_purpose_target_search,
                 subtitles = subtitles,
                 disabled = displayed.indices.filter { targets?.isSelectable(id, displayed[it]) != true ||

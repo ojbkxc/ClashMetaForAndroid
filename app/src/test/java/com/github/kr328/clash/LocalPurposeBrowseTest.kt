@@ -11,8 +11,7 @@ import org.junit.Test
 
 class LocalPurposeBrowseTest {
     private val catalog = LocalPurposeKind.values().toSet()
-    private val categories = LocalPurposeFilter.values().filter { it !in setOf(
-        LocalPurposeFilter.All, LocalPurposeFilter.Common, LocalPurposeFilter.Configured) }
+    private val categories = LocalPurposeFilter.values().filter { !it.isScope && !it.isWebsiteCategory }
     private val snapshot = LocalPurposeRoutes("id", "revision", "generation",
         mapOf(LocalPurposeKind.Zhipu to "Tokyo", LocalPurposeKind.GitHub to "Singapore"),
         listOf("Tokyo", "Singapore"), LocalPurposeStatus.Applied)
@@ -31,7 +30,9 @@ class LocalPurposeBrowseTest {
     @Test fun scopeAndCategorySelectionAreSeparateAndGlobalSearchClearsHighlights() {
         assertEquals(listOf(LocalPurposeFilter.Common, LocalPurposeFilter.Configured, LocalPurposeFilter.All),
             LocalPurposeFilter.values().filter { it.isScope })
-        assertEquals(7, LocalPurposeFilter.values().count { !it.isScope })
+        assertEquals(7, categories.size)
+        assertEquals(listOf(LocalPurposeFilter.Banks, LocalPurposeFilter.Websites),
+            LocalPurposeFilter.values().filter { it.isWebsiteCategory })
         for (scope in LocalPurposeFilter.values().filter { it.isScope })
             assertEquals(setOf(scope), scope.selectedChips(""))
         for (category in categories) {

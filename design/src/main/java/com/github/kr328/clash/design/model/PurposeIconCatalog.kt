@@ -134,6 +134,7 @@ object PurposeIconCatalog {
 
     fun resolve(purpose: LocalPurposeKind?, routeId: String): Artwork {
         if (purpose != null) return services.getValue(purpose)
+        LocalPurposeWebsites.find(routeId)?.let { return it.artwork }
         val host = CustomWebsiteRoute.host(routeId) ?: return website
         // Only canonical IDs, exact hosts and explicitly declared domain suffixes.
         // Never use substring search or the user-visible title for brand identity.

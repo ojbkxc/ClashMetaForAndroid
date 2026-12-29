@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="local_purpose_search_compact">搜尋全部服務或線路</string>
+    <string name="local_purpose_search_compact">搜尋服務、銀行、網站或線路</string>
     <string name="local_purpose_add_website_compact">新增網站</string>
     <string name="local_purpose_compact_explanation">僅規則模式 · 訂閱規則優先</string>
     <string name="local_purpose_help_title">分流說明</string>

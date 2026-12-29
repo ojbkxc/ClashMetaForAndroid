@@ -4,7 +4,9 @@ import com.github.kr328.clash.design.model.LocalPurposeKind.*
 
 /** Presentation only: IDs and native routing precedence are unchanged. */
 enum class LocalPurposeFilter {
-    Common, Configured, All, AI, Media, Social, Gaming, Work, Shopping, Daily;
+    Common, Configured, All, Banks, Websites, AI, Media, Social, Gaming, Work, Shopping, Daily;
+
+    val isWebsiteCategory: Boolean get() = this == Banks || this == Websites
 
     val isScope: Boolean get() = this == Common || this == Configured || this == All
 
@@ -35,6 +37,7 @@ enum class LocalPurposeFilter {
     fun includes(purpose: LocalPurposeKind, configured: Boolean): Boolean = when (this) {
         Common -> purpose in common
         Configured -> configured
+        Banks, Websites -> false
         All -> true
         else -> category(purpose) == this
     }
@@ -55,6 +58,7 @@ object LocalPurposeBrowse {
                 restoreOnly: Boolean, label: (LocalPurposeKind) -> String): List<LocalPurposeKind> {
         if (!snapshot.hasRevision) return emptyList()
         val needle = query.trim()
+        if (!restoreOnly && needle.isEmpty() && filter.isWebsiteCategory) return emptyList()
         val host = if ('.' !in needle) null else CustomWebsiteRoute.normalizePastedId(needle)?.let(CustomWebsiteRoute::host)
         return LocalPurposeKind.values().filter {
             val configured = snapshot.group(it).isNotEmpty()
@@ -76,8 +80,10 @@ object LocalPurposeBrowse {
         if (!snapshot.hasRevision) return emptyList()
         val needle = query.trim()
         val normalizedHost = if ('.' !in needle) null else CustomWebsiteRoute.normalizePastedId(needle)?.let(CustomWebsiteRoute::host)
-        if (!restoreOnly && needle.isEmpty() && filter !in setOf(LocalPurposeFilter.All, LocalPurposeFilter.Configured)) return emptyList()
+        if (!restoreOnly && needle.isEmpty() && filter !in setOf(LocalPurposeFilter.All, LocalPurposeFilter.Configured, LocalPurposeFilter.Websites)) return emptyList()
         return snapshot.customRoutes.keys.filter { id ->
+            // A saved preset already has a named row in its region.
+            if (LocalPurposeWebsites.find(id) != null) return@filter false
             val host = CustomWebsiteRoute.host(id) ?: return@filter false
             needle.isEmpty() || host == normalizedHost || host.contains(needle, ignoreCase = true) ||
                 snapshot.group(id).contains(needle, ignoreCase = true)
