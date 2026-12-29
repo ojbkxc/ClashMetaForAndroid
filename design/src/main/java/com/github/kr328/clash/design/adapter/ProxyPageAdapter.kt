@@ -201,7 +201,7 @@ class ProxyPageAdapter(
         val holder = factory.newInstance()
         val density = config.context.resources.displayMetrics.density
         val padH = (12f * density).toInt()
-        val padTop = (8f * density).toInt()
+        val padTop = (4f * density).toInt()
         val padBottom = (8f * density).toInt()
 
         holder.recyclerView.apply {

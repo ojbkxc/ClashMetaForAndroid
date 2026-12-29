@@ -55,7 +55,7 @@ class NewProfileActivity : BaseActivity<NewProfileDesign>() {
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (failure: Exception) {
-                                design.showToast(SubscriptionFailure.from(failure).messageId, ToastDuration.Long)
+                                design.showToast(SubscriptionFailure.message(this@NewProfileActivity, failure), ToastDuration.Long)
                             } finally {
                                 if (!isFinishing) design.allowCreateRetry()
                             }

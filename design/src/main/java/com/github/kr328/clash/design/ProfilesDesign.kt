@@ -16,6 +16,7 @@ import com.github.kr328.clash.design.adapter.ProfileAdapter
 import com.github.kr328.clash.design.databinding.DesignProfilesBinding
 import com.github.kr328.clash.design.databinding.DialogProfilesMenuBinding
 import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
+import com.github.kr328.clash.design.model.ProfileManagementLayout
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.*
 import com.github.kr328.clash.service.model.Profile
@@ -48,18 +49,18 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
             patchDataSet(this::profiles, profiles, id = { it.uuid })
         }
 
-        val updatable = withContext(Dispatchers.Default) {
-            profiles.any { it.imported && it.type != Profile.Type.File }
+        val updatableIds = withContext(Dispatchers.Default) {
+            profiles.asSequence().filter { it.imported && it.type != Profile.Type.File }
+                .map { it.uuid }.toSet()
         }
 
         withContext(Dispatchers.Main) {
-            adapter.refreshFeedback(adapter.states.retainExisting(
-                profiles.filter { it.imported && it.type != Profile.Type.File }.map { it.uuid }.toSet()
-            ))
+            adapter.refreshFeedback(adapter.states.retainExisting(updatableIds))
             changeUpdateAllButtonStatus()
             binding.emptyProfiles.visibility = if (profiles.isEmpty()) View.VISIBLE else View.GONE
-            binding.addView.visibility = if (profiles.isEmpty()) View.GONE else View.VISIBLE
-            binding.updateView.visibility = if (updatable) View.VISIBLE else View.GONE
+            binding.addLayout.visibility = if (profiles.isEmpty()) View.GONE else View.VISIBLE
+            updateAddPresentation()
+            binding.updateView.visibility = if (updatableIds.isNotEmpty()) View.VISIBLE else View.GONE
         }
     }
 
@@ -99,6 +100,13 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
         binding.self = this
 
         binding.activityBarLayout.applyFrom(context)
+        binding.profileToolbarBody.limitReadableWidth()
+        binding.profileEmptyBody.limitReadableWidth()
+        binding.mainList.recyclerList.limitReadableWidth()
+        binding.profileToolbarBody.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) updateAddPresentation()
+        }
+        updateAddPresentation()
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = changeUpdateAllButtonStatus()
             override fun onViewDetachedFromWindow(v: View) {
@@ -116,6 +124,17 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
         }
     }
 
+    private fun updateAddPresentation() {
+        val body = binding.profileToolbarBody
+        val density = body.resources.displayMetrics.density
+        val width = (body.width - body.paddingStart - body.paddingEnd).coerceAtLeast(0) / density
+        val compact = ProfileManagementLayout.useCompactAdd(width, body.resources.configuration.fontScale)
+        val textVisibility = if (compact) View.GONE else View.VISIBLE
+        val iconVisibility = if (compact) View.VISIBLE else View.GONE
+        if (binding.addView.visibility != textVisibility) binding.addView.visibility = textVisibility
+        if (binding.addCompactView.visibility != iconVisibility) binding.addCompactView.visibility = iconVisibility
+    }
+
     private fun showMenu(profile: Profile) {
         val dialog = AppBottomSheetDialog(context)
 
@@ -126,6 +145,7 @@ class ProfilesDesign(context: Context) : Design<ProfilesDesign.Request>(context)
         binding.self = dialog
         binding.profile = profile
         binding.updateRequested = adapter.states.isRequested(profile.uuid)
+        binding.profileMenuBody.limitReadableWidth()
 
         dialog.setContentView(binding.root)
         dialog.show()

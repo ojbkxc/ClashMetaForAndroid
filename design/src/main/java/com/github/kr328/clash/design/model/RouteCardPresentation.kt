@@ -10,7 +10,7 @@ object RouteCardPresentation {
             type.equals("AnyTLS", ignoreCase = true) -> "AnyTLS"
             type.equals("Hysteria2", ignoreCase = true) -> "HY2"
             type.equals("Vless", ignoreCase = true) -> "VLESS"
-            else -> subtitle
+            else -> subtitle.ifBlank { type }
         }
     }
 

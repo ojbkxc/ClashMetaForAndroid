@@ -6,8 +6,10 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.DiffUtil
 import com.github.kr328.clash.core.model.LogMessage
+import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.databinding.AdapterLogMessageBinding
 import com.github.kr328.clash.design.util.layoutInflater
+import com.github.kr328.clash.design.util.resolveThemedColor
 
 class LogMessageAdapter(
     private val context: Context,
@@ -34,6 +36,22 @@ class LogMessageAdapter(
         val current = getItem(position)
 
         holder.binding.message = current
+        // Localize the visible severity label without changing raw/exported messages.
+        holder.binding.logLevelLabel.apply {
+            text = when (current.level) {
+                LogMessage.Level.Debug -> context.getString(R.string.debug)
+                LogMessage.Level.Info -> context.getString(R.string.info)
+                LogMessage.Level.Warning -> context.getString(R.string.warning)
+                LogMessage.Level.Error -> context.getString(R.string.error)
+                LogMessage.Level.Silent -> context.getString(R.string.silent)
+                LogMessage.Level.Unknown -> current.level.name
+            }
+            setTextColor(context.resolveThemedColor(when (current.level) {
+                LogMessage.Level.Warning -> R.attr.colorStatusWarning
+                LogMessage.Level.Error -> R.attr.colorStatusError
+                else -> R.attr.colorTextSecondary
+            }))
+        }
         holder.binding.root.setOnLongClickListener {
             copy(current)
 

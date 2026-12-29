@@ -59,7 +59,11 @@ class AboutActivity : BaseActivity<AboutDesign>() {
             .setTitle(title)
             .setMessage(content)
             .setPositiveButton(android.R.string.ok, null)
-            .show()
+            .show().findViewById<android.widget.TextView>(android.R.id.message)?.apply {
+                textSize = 14f
+                setLineSpacing(resources.displayMetrics.density * 2f, 1f)
+                setTextIsSelectable(true)
+            }
     }
 
     private companion object {

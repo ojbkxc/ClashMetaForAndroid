@@ -1,14 +1,20 @@
 package com.github.kr328.clash
 
+import android.os.DeadObjectException
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.LocalPurposeDesign
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
 import com.github.kr328.clash.design.model.LocalPurposeStatus
 import com.github.kr328.clash.remote.Remote
+import com.github.kr328.clash.util.PurposePendingReads
+import com.github.kr328.clash.util.PurposeSaveResult
+import com.github.kr328.clash.util.canSubmitPurposeChoice
+import com.github.kr328.clash.util.classifyPurposeSave
 import com.github.kr328.clash.util.parseLocalPurposeRoutes
-import com.github.kr328.clash.util.withClash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -23,34 +29,108 @@ class LocalPurposeActivity : BaseActivity<LocalPurposeDesign>() {
         val page = LocalPurposeDesign(this)
         setContentDesign(page)
 
+        var latest: LocalPurposeRoutes? = null
+        // Keep the known persistence identity for bounded retry even when a
+        // poll fails; it does not authorize edits while readback is unknown.
+        var pendingBasis: LocalPurposeRoutes? = null
+        val pendingReads = PurposePendingReads()
+        val polls = Channel<PurposePendingReads.Identity>(Channel.CONFLATED)
+        var pollJob: Job? = null
+        var scheduled: PurposePendingReads.Identity? = null
+        var closing = false
+        fun alive() = !closing && !isFinishing && !isDestroyed
+
+        fun stopPolling(reset: Boolean = false) {
+            pollJob?.cancel()
+            pollJob = null
+            scheduled = null
+            // Discard a timer already delivered to the channel.
+            polls.tryReceive()
+            if (reset) pendingReads.reset()
+        }
+
+        fun schedulePolling() {
+            val token = pendingReads.token(pendingBasis)
+            if (token == null || !alive() || !activityStarted) {
+                stopPolling(reset = token == null)
+                return
+            }
+            if (scheduled == token) return
+            stopPolling()
+            val wait = pendingReads.nextDelay(pendingBasis) ?: return
+            scheduled = token
+            pollJob = launch {
+                delay(wait)
+                polls.trySend(token)
+            }
+        }
+
         suspend fun read(timeoutMillis: Long): LocalPurposeRoutes? {
-            val result = withTimeoutOrNull(timeoutMillis) {
-                withClash {
-                    val mode = queryTunnelState().mode
-                    if (mode != TunnelState.Mode.Rule) mode to null
-                    else mode to parseLocalPurposeRoutes(queryLocalPurposeRoutes())
+            val result: Pair<TunnelState.Mode, LocalPurposeRoutes?>? = withTimeoutOrNull(timeoutMillis) {
+                withContext(Dispatchers.IO) {
+                    val resource = Remote.service.remote
+                    val remote = resource.get()
+                    try {
+                        if (!resource.isCurrent(remote)) return@withContext null
+                        val manager = remote.clash()
+                        val mode = manager.queryTunnelState().mode
+                        if (mode != TunnelState.Mode.Rule)
+                            return@withContext if (resource.isCurrent(remote)) mode to null else null
+                        val snapshot = parseLocalPurposeRoutes(manager.queryLocalPurposeRoutes())
+                        // The snapshot read and mode check must belong to the
+                        // same remote. A replaced Binder cannot authorize a choice.
+                        val after = manager.queryTunnelState().mode
+                        if (!resource.isCurrent(remote)) null
+                        else after to snapshot.takeIf { after == TunnelState.Mode.Rule }
+                    } catch (dead: DeadObjectException) {
+                        // Read only; a new service event will request a fresh receipt.
+                        resource.reset(remote)
+                        null
+                    }
                 }
             }
-            if (result != null && result.first != TunnelState.Mode.Rule) finish()
+            if (result != null && result.first != TunnelState.Mode.Rule) {
+                closing = true
+                stopPolling(reset = true)
+                finish()
+                return null
+            }
             return result?.second
         }
 
-        suspend fun refresh() {
-            try {
-                val result = read(5000L)
-                if (isFinishing || isDestroyed) return
-                if (result != null) page.update(result) else page.showFailure()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (!isFinishing && !isDestroyed) page.showFailure()
+        suspend fun safeRead(timeoutMillis: Long): LocalPurposeRoutes? = try {
+            read(timeoutMillis)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { null }
+
+        suspend fun refresh(forcePresentation: Boolean = false, fromPoll: Boolean = false) {
+            if (!activityStarted || !alive()) return
+            val result = safeRead(5000L)
+            if (!alive()) return
+            val previous = latest
+            latest = result
+            if (result != null || !fromPoll) pendingBasis = result
+            // A save may have been queued while the earlier refresh was
+            // suspended. Don't clear its saving feedback or re-enable controls.
+            if (!page.savePending) {
+                if (result == null) page.showFailure()
+                else if (forcePresentation || result != previous) page.update(result)
             }
+            schedulePolling()
         }
 
         suspend fun save(outgoing: LocalPurposeDesign.Request.Save) {
-            if (!activityStarted || isFinishing || isDestroyed ||
-                !outgoing.snapshot.canChange(outgoing.purpose, outgoing.group)) {
-                page.showFailure()
+            stopPolling(reset = true)
+            pendingBasis = null
+            if (!activityStarted || !alive() ||
+                !canSubmitPurposeChoice(outgoing.snapshot, latest, outgoing.purpose, outgoing.group)) {
+                if (!alive()) return
+                val current = latest
+                if (activityStarted && current != null)
+                    page.update(current.copy(status = LocalPurposeStatus.Conflict, failure = null))
+                else page.showFailure()
+                latest = null
                 return
             }
             // Pin the write to a single remote. A lost Binder result is an
@@ -58,75 +138,111 @@ class LocalPurposeActivity : BaseActivity<LocalPurposeDesign>() {
             val patched: LocalPurposeRoutes? = try {
                 withTimeoutOrNull(8000L) {
                     withContext(Dispatchers.IO) {
-                        val remote = Remote.service.remote.get()
-                        check(Remote.service.remote.isCurrent(remote))
-                        val manager = remote.clash()
-                        if (manager.queryTunnelState().mode != TunnelState.Mode.Rule) return@withContext null
-                        parseLocalPurposeRoutes(manager.patchLocalPurposeRoute(
-                            outgoing.snapshot.profileId, outgoing.snapshot.revision,
-                            outgoing.snapshot.generation, outgoing.purpose, outgoing.group))
+                        val resource = Remote.service.remote
+                        val remote = resource.get()
+                        try {
+                            if (!resource.isCurrent(remote)) return@withContext null
+                            val manager = remote.clash()
+                            if (manager.queryTunnelState().mode != TunnelState.Mode.Rule ||
+                                !resource.isCurrent(remote)) return@withContext null
+                            val receipt = parseLocalPurposeRoutes(manager.patchLocalPurposeRoute(
+                                outgoing.snapshot.profileId, outgoing.snapshot.revision,
+                                outgoing.snapshot.generation, outgoing.purpose, outgoing.group))
+                            // The write may have persisted just as the mode
+                            // changed. Read back (never retry) and leave this
+                            // rule-only screen if Rule is no longer active.
+                            val modeAfter = manager.queryTunnelState().mode
+                            receipt.takeIf { modeAfter == TunnelState.Mode.Rule && resource.isCurrent(remote) }
+                        } catch (dead: DeadObjectException) {
+                            resource.reset(remote)
+                            null
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) { null }
-            if (isFinishing || isDestroyed) return
+            if (!alive()) return
 
             // Query only if reply is lost. Exact identity and full maps are
             // required, rather than assuming the requested target was saved.
-            val observed = if (patched == null) try {
-                read(3500L)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) { null } else patched
-            if (isFinishing || isDestroyed) return
-            if (observed == null) {
-                page.showFailure()
-                return
-            }
-            if (observed.status in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict,
-                    LocalPurposeStatus.Unavailable)) {
-                page.update(observed)
-                return
-            }
-            if (observed.status == LocalPurposeStatus.Invalid &&
-                observed.sameRevision(outgoing.snapshot) && observed.routes == outgoing.snapshot.routes &&
-                observed.customRoutes == outgoing.snapshot.customRoutes &&
-                outgoing.group.isNotEmpty() && outgoing.snapshot.group(outgoing.purpose) == outgoing.group) {
-                page.update(observed)
-                return
-            }
-            if (!observed.acknowledges(outgoing.snapshot, outgoing.purpose, outgoing.group)) {
-                if (patched == null && observed.sameRevision(outgoing.snapshot))
+            val observed = patched ?: safeRead(3500L)
+            if (!alive()) return
+            val outcome = classifyPurposeSave(outgoing.snapshot, observed,
+                outgoing.purpose, outgoing.group, directReply = patched != null)
+            when (outcome) {
+                PurposeSaveResult.Saved -> {
+                    val verified = requireNotNull(observed)
+                    latest = verified
+                    page.update(verified, savedPurpose = outgoing.purpose)
+                }
+                PurposeSaveResult.Rejected, PurposeSaveResult.UnchangedInvalid -> {
+                    latest = observed
+                    page.update(requireNotNull(observed))
+                }
+                PurposeSaveResult.Conflict -> {
+                    latest = null
+                    page.update(requireNotNull(observed).copy(status = LocalPurposeStatus.Conflict, failure = null))
+                }
+                PurposeSaveResult.Unverified -> {
+                    latest = null
                     page.showFailure()
-                else page.update(observed.copy(status = LocalPurposeStatus.Conflict))
-                return
+                }
             }
-            page.update(observed)
-            if (observed.status == LocalPurposeStatus.Pending) launch {
-                delay(900)
-                if (!isFinishing && !isDestroyed)
-                    page.requests.trySend(LocalPurposeDesign.Request.Refresh)
-            }
+            pendingBasis = latest
+            schedulePolling()
         }
 
-        refresh()
-        while (isActive && !isFinishing) {
-            select<Unit> {
-                events.onReceive {
-                    when (it) {
-                        Event.ActivityStart, Event.ProfileChanged, Event.ProfileLoaded,
-                        Event.ServiceRecreated, Event.ClashStart, Event.ClashStop -> refresh()
-                        else -> Unit
+        try {
+            // BaseActivity always enqueues ActivityStart, including if it arrived
+            // before the content view was attached. Read once from that event.
+            while (isActive && alive()) {
+                select<Unit> {
+                    // A queued explicit save has priority over background
+                    // observations; the service still enforces CAS under lock.
+                    page.requests.onReceive {
+                        when (it) {
+                            LocalPurposeDesign.Request.Refresh -> {
+                                stopPolling(reset = true)
+                                refresh(forcePresentation = true)
+                            }
+                            is LocalPurposeDesign.Request.Save -> save(it)
+                        }
                     }
-                }
-                page.requests.onReceive {
-                    when (it) {
-                        LocalPurposeDesign.Request.Refresh -> refresh()
-                        is LocalPurposeDesign.Request.Save -> save(it)
+                    events.onReceive {
+                        var event = it
+                        var refreshNeeded = false
+                        // Coalesce already queued lifecycle/profile events; don't
+                        // hash and query the same large profile repeatedly.
+                        for (index in 0 until 64) {
+                            when (event) {
+                                Event.ActivityStart -> {
+                                    stopPolling(reset = true)
+                                    refreshNeeded = true
+                                }
+                                Event.ActivityStop -> stopPolling(reset = true)
+                                Event.ProfileChanged, Event.ProfileLoaded,
+                                Event.ProfileUpdateCompleted, Event.ProfileUpdateFailed,
+                                Event.ServiceRecreated, Event.ClashStart, Event.ClashStop -> refreshNeeded = true
+                                else -> Unit
+                            }
+                            if (index == 63) break
+                            event = events.tryReceive().getOrNull() ?: break
+                        }
+                        if (refreshNeeded && activityStarted) refresh()
+                    }
+                    polls.onReceive {
+                        if (scheduled == it) {
+                            pollJob = null
+                            scheduled = null
+                            if (pendingReads.token(pendingBasis) == it && activityStarted) refresh(fromPoll = true)
+                        }
                     }
                 }
             }
+        } finally {
+            stopPolling(reset = true)
+            polls.close()
         }
     }
 }

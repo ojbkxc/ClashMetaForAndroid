@@ -24,6 +24,7 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.widget.NestedScrollView
 import com.github.kr328.clash.design.R
+import com.github.kr328.clash.design.model.ProxyChoiceSearchIndex
 import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.util.limitReadableWidth
@@ -38,6 +39,7 @@ internal data class ProxyChoiceSheetOptions(
     val subtitles: Map<Int, String> = emptyMap(),
     val disabled: Set<Int> = emptySet(),
     val scrollToSelected: Boolean = true,
+    val onDismiss: (() -> Unit)? = null,
 )
 
 /** Single-tap choices; only the caller's existing saved index gets a check.
@@ -52,8 +54,9 @@ internal fun showProxyChoiceSheet(
     context: Context, title: String, labels: List<String>, selected: Int,
     options: ProxyChoiceSheetOptions = ProxyChoiceSheetOptions(),
     onChoose: (Int) -> Unit,
-) {
+): AppBottomSheetDialog {
     val dialog = AppBottomSheetDialog(context)
+    options.onDismiss?.let { callback -> dialog.setOnDismissListener { callback() } }
     val density = context.resources.displayMetrics.density
     fun dp(value: Int) = (value * density).roundToInt()
     val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
@@ -80,7 +83,9 @@ internal fun showProxyChoiceSheet(
         }
     }
 
-    var visible = labels.indices.toList()
+    val searchIndex = ProxyChoiceSearchIndex(labels, options.subtitles)
+    var visible = searchIndex.match("")
+    var submitted = false
     fun hideKeyboard(view: View) {
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
             ?.hideSoftInputFromWindow(view.windowToken, 0)
@@ -163,7 +168,8 @@ internal fun showProxyChoiceSheet(
         isNestedScrollingEnabled = true
         setOnItemClickListener { _, view, position, id ->
             val index = visible.getOrNull(position) ?: return@setOnItemClickListener
-            if (index.toLong() != id || index in options.disabled) return@setOnItemClickListener
+            if (submitted || index.toLong() != id || index in options.disabled) return@setOnItemClickListener
+            submitted = true
             hideKeyboard(view)
             dialog.dismiss()
             onChoose(index)
@@ -205,6 +211,8 @@ internal fun showProxyChoiceSheet(
             imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
                 EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             if (Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            isSaveEnabled = false
+            setFreezesText(false)
             background = null
             minimumHeight = dp(48)
             setPaddingRelative(dp(14), dp(8), 0, dp(8))
@@ -220,10 +228,12 @@ internal fun showProxyChoiceSheet(
                 override fun afterTextChanged(s: Editable?) {
                     val query = s?.toString().orEmpty().trim()
                     clear.visibility = if (s.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
-                    visible = labels.indices.filter { i ->
-                        query.isEmpty() || labels[i].contains(query, ignoreCase = true) ||
-                            options.subtitles[i]?.contains(query, ignoreCase = true) == true
-                    }
+                    val matching = searchIndex.match(query)
+                    // Keep the current scroll/row identity when a text change
+                    // did not affect the visible result. Never rebind the
+                    // full list merely because a search has more characters.
+                    if (matching == visible) return
+                    visible = matching
                     choiceAdapter.notifyDataSetChanged()
                     list.visibility = if (visible.isEmpty()) View.GONE else View.VISIBLE
                     empty.visibility = if (visible.isEmpty()) View.VISIBLE else View.GONE
@@ -250,4 +260,5 @@ internal fun showProxyChoiceSheet(
     body.requestFocus()
     // Existing saved selection is discoverable even in very long catalogs.
     if (options.scrollToSelected && selected in visible) list.setSelection(visible.indexOf(selected))
+    return dialog
 }

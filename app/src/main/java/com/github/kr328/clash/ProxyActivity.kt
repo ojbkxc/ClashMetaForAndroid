@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import androidx.lifecycle.Lifecycle
 import com.github.kr328.clash.common.compat.registerReceiverCompat
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.constants.Permissions
@@ -67,6 +68,13 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
         super.onStart()
         registerReceiverCompat(physicalNetworkChanged, IntentFilter(Intents.ACTION_PHYSICAL_NETWORK_CHANGED),
             Permissions.RECEIVE_SELF_BROADCASTS)
+    }
+
+    override fun onPause() {
+        // A mode query dispatched for the former foreground session must
+        // never open the editor after the user navigates away or returns.
+        design?.invalidateLocalPurposeRequest()
+        super.onPause()
     }
 
     override fun onStop() {
@@ -342,16 +350,35 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 design.showExceptionToast(error)
                             }
                         }
-                        ProxyDesign.Request.OpenLocalPurposeRoutes -> {
+                        is ProxyDesign.Request.OpenLocalPurposeRoutes -> {
+                            val ticket = it.ticket
+                            fun currentEntry() = activityStarted &&
+                                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                                design.isLocalPurposeRequestCurrent(ticket)
+                            if (!currentEntry()) {
+                                design.finishLocalPurposeRequest(ticket)
+                                return@onReceive
+                            }
                             // Recheck actual mode before launching the standalone editor.
-                            if (!activityStarted) return@onReceive
                             val mode = try {
                                 withTimeoutOrNull(3000L) { withClash { queryTunnelState().mode } }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) { null }
-                            if (activityStarted && mode == TunnelState.Mode.Rule)
-                                startActivity(LocalPurposeActivity::class.intent)
+                            if (currentEntry() && mode == TunnelState.Mode.Rule) {
+                                try {
+                                    // Keep the gate pending until this page pauses.
+                                    startActivity(LocalPurposeActivity::class.intent)
+                                } catch (_: Exception) {
+                                    design.finishLocalPurposeRequest(ticket)
+                                    design.showToast(DesignR.string.local_purpose_entry_unavailable, ToastDuration.Short)
+                                }
+                            } else {
+                                val report = currentEntry()
+                                design.finishLocalPurposeRequest(ticket)
+                                if (report) design.showToast(
+                                    DesignR.string.local_purpose_entry_unavailable, ToastDuration.Short)
+                            }
                         }
                         is ProxyDesign.Request.QueryNodeShare -> {
                             val session = it.session

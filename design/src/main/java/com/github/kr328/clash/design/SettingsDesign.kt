@@ -45,15 +45,15 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
 
     fun toggleAdvanced() {
         advancedExpanded = !advancedExpanded
-        applyAdvancedVisibility()
+        applyAdvancedVisibility(animate = true)
     }
 
-    private fun applyAdvancedVisibility() {
+    private fun applyAdvancedVisibility(animate: Boolean = false) {
         binding.advancedGroup.visibility = if (advancedExpanded) View.VISIBLE else View.GONE
         binding.advancedToggle.title = context.getText(
             if (advancedExpanded) R.string.settings_simple_collapse else R.string.settings_simple_expand
         )
-        binding.advancedToggle.setDisclosure(advancedExpanded)
+        binding.advancedToggle.setDisclosure(advancedExpanded, animate)
     }
 
     fun request(request: Request) {

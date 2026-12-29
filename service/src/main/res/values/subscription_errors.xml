@@ -11,4 +11,12 @@
     <string name="subscription_issue_unknown">Could not update the subscription. Check the link before retrying.</string>
     <string name="subscription_issue_cert">The server certificate could not be verified. Check your device clock or contact your provider; keep certificate verification enabled.</string>
     <string name="subscription_issue_panel_response">The panel API returned a webpage or invalid response instead of account data. Keep your existing subscription, then sign in again or contact your provider.</string>
+    <string name="subscription_node_issue">Node %1$d (%2$s): %3$s</string>
+    <string name="subscription_node_missing_auth">Missing authentication information</string>
+    <string name="subscription_node_missing_reality_key">Missing Reality public key</string>
+    <string name="subscription_node_invalid_reality">Invalid Reality configuration</string>
+    <string name="subscription_node_invalid_endpoint">Invalid server or port</string>
+    <string name="subscription_node_unsupported">Unsupported node format</string>
+    <string name="subscription_node_invalid_parameters">Invalid or unsupported node parameters</string>
+    <string name="subscription_node_unknown_protocol">Unknown protocol</string>
 </resources>

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="profile_empty_hint">还没有订阅。添加服务商提供的订阅链接，就能开始使用。</string>
+    <string name="profile_empty_hint">粘贴服务商提供的订阅链接即可导入。</string>
     <string name="profile_review_draft">请先在订阅管理中保存或放弃未完成的修改，再重试。</string>
 </resources>

@@ -3,6 +3,7 @@ package com.github.kr328.clash.design
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
@@ -20,6 +21,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.viewpager2.widget.ViewPager2
 import androidx.core.view.doOnLayout
+import androidx.core.widget.TextViewCompat
 import com.github.kr328.clash.core.model.Proxy
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.adapter.ProxyAdapter
@@ -36,6 +38,7 @@ import com.github.kr328.clash.design.model.RouteDisplayLatency
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.RouteScope
 import com.github.kr328.clash.design.model.RouteGrid
+import com.github.kr328.clash.design.model.LocalPurposeEntryGate
 import com.github.kr328.clash.design.model.RouteListHint
 import com.github.kr328.clash.design.model.RouteRegionFilter
 import com.github.kr328.clash.design.model.RouteRegionPreset
@@ -66,7 +69,7 @@ class ProxyDesign(
         object RefreshNetwork : Request()
         object Filter : Request()
         object ChoosePurpose : Request()
-        object OpenLocalPurposeRoutes : Request()
+        data class OpenLocalPurposeRoutes(val ticket: LocalPurposeEntryGate.Ticket) : Request()
         object ReLaunch : Request()
         class QueryNodeShare(val session: NodeShareInteraction.Session) : Request()
         class ExportNodeShare(val session: NodeShareInteraction.Session, val ticket: String) : Request()
@@ -100,9 +103,34 @@ class ProxyDesign(
     private var nodeShareConfirmation: androidx.appcompat.app.AlertDialog? = null
     private var nodeShareResult: NodeShareResultDialog? = null
 
+    private val routingEntry = LocalPurposeEntryGate()
+
     private fun openLocalPurposeRoutes() {
-        if (effectiveMode == TunnelState.Mode.Rule)
-            requests.trySend(Request.OpenLocalPurposeRoutes)
+        if (effectiveMode != TunnelState.Mode.Rule) return
+        val ticket = routingEntry.request() ?: return
+        updateRoutingEntryEnabled()
+        if (requests.trySend(Request.OpenLocalPurposeRoutes(ticket)).isFailure) {
+            finishLocalPurposeRequest(ticket)
+            Toast.makeText(context, R.string.local_purpose_entry_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun isLocalPurposeRequestCurrent(ticket: LocalPurposeEntryGate.Ticket): Boolean =
+        effectiveMode == TunnelState.Mode.Rule && routingEntry.isCurrent(ticket)
+
+    fun finishLocalPurposeRequest(ticket: LocalPurposeEntryGate.Ticket) {
+        routingEntry.complete(ticket)
+        updateRoutingEntryEnabled()
+    }
+
+    fun invalidateLocalPurposeRequest() {
+        routingEntry.invalidate()
+        updateRoutingEntryEnabled()
+    }
+
+    private fun updateRoutingEntryEnabled() {
+        binding.localPurposeQuick.isEnabled = effectiveMode == TunnelState.Mode.Rule && !routingEntry.pending
+        binding.localPurposeQuick.alpha = if (routingEntry.pending) .65f else 1f
     }
 
     private val menu: ProxyMenu by lazy {
@@ -317,9 +345,23 @@ class ProxyDesign(
         binding.localPurposeQuick.apply {
             val density = context.resources.displayMetrics.density
             val inset = (8f * density).toInt()
-            background = InsetDrawable(routeChipBackground(false, neutralFill = true, radiusDp = 16f), 0, inset, 0, inset)
-            setPaddingRelative((12f * density).toInt(), (8f * density).toInt(),
-                (12f * density).toInt(), (8f * density).toInt())
+            // Deliberately style the action as a primary button, not a selected
+            // region. The independent branching icon also distinguishes its role.
+            background = InsetDrawable(routeChipBackground(true, neutralFill = false, radiusDp = 12f), 0, inset, 0, inset)
+            setTextColor(chipSelectedTextColor)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_local_purpose_entry, 0, 0, 0)
+            TextViewCompat.setCompoundDrawableTintList(this, ColorStateList.valueOf(chipSelectedTextColor))
+            compoundDrawablePadding = (4f * density).toInt()
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(
+                    host: View, info: android.view.accessibility.AccessibilityNodeInfo,
+                ) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = android.widget.Button::class.java.name
+                }
+            }
+            setPaddingRelative((10f * density).toInt(), (8f * density).toInt(),
+                (10f * density).toInt(), (8f * density).toInt())
             setOnClickListener { openLocalPurposeRoutes() }
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateRegionOverflow() }
         }
@@ -489,6 +531,7 @@ class ProxyDesign(
                 text = label
                 contentDescription = context.getString(R.string.route_region_filter_option, text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 // The visual pill is 32dp tall at normal font scale, while
                 // the touch target remains 48dp and grows with larger fonts.
                 minimumHeight = (48f * density).toInt()
@@ -597,12 +640,16 @@ class ProxyDesign(
     private fun updateRegionChipStyles() {
         val density = context.resources.displayMetrics.density
         val inset = (8f * density).toInt()
-        val horizontal = (14f * density).toInt()
+        val horizontal = (10f * density).toInt()
         val vertical = (11f * density).toInt()
         val activePattern = uiStore.proxyRegionFilter
         for ((pattern, chip) in regionChipViews) {
             chip.visibility = if (pattern in (availableRegionPatterns ?: emptySet())) View.VISIBLE else View.GONE
             val selected = pattern == activePattern
+            // Layout and text width stay stable when the selection changes.
+            // Fresh chips have no cached style; unchanged chips need no new drawable.
+            if (chip.tag == selected) continue
+            chip.tag = selected
             chip.isSelected = selected
             chip.background = InsetDrawable(
                 routeChipBackground(selected, neutralFill = true, radiusDp = 16f),
@@ -614,7 +661,6 @@ class ProxyDesign(
             androidx.core.view.ViewCompat.setStateDescription(chip, context.getString(
                 if (selected) R.string.home_mode_selected else R.string.home_mode_not_selected
             ))
-            chip.paint.isFakeBoldText = selected
             chip.invalidate()
         }
         // Apply visibility after updating children, then reveal the selected
@@ -627,7 +673,7 @@ class ProxyDesign(
             availableRegionPatterns?.any { it.isNotEmpty() } == true
         val showRouting = effectiveMode == TunnelState.Mode.Rule
         binding.localPurposeQuick.visibility = if (showRouting) View.VISIBLE else View.GONE
-        binding.localPurposeQuick.isEnabled = showRouting
+        updateRoutingEntryEnabled()
         // A subscription without named regions still has a rule-management entry.
         // INVISIBLE retains the weighted spacer so the entry stays at the end.
         binding.regionFilterScroll.visibility = if (show) View.VISIBLE else View.INVISIBLE
@@ -795,7 +841,10 @@ class ProxyDesign(
 
     fun modeApplied(confirmedOverride: TunnelState.Mode?, confirmedEffective: TunnelState.Mode) {
         val previousScope = scope
-        if (effectiveMode != confirmedEffective) dismissNodeShare()
+        if (effectiveMode != confirmedEffective) {
+            dismissNodeShare()
+            invalidateLocalPurposeRequest()
+        }
         overrideMode = confirmedOverride
         effectiveMode = confirmedEffective
         val target = if (effectiveMode == TunnelState.Mode.Rule && previousScope != RouteScope.Rule)
@@ -821,7 +870,15 @@ class ProxyDesign(
                 if (selected) R.string.home_mode_selected else R.string.home_mode_not_selected
             ))
             androidx.core.view.ViewCompat.setBackgroundTintList(button, null)
-            button.background = routeChipBackground(selected, neutralFill = false)
+            val density = context.resources.displayMetrics.density
+            val inset = (7f * density).toInt()
+            // The painted segment is compact while the actual button remains
+            // 48dp high (and expands for wrapped large-font labels).
+            button.background = InsetDrawable(routeChipBackground(selected, neutralFill = false, radiusDp = 17f),
+                0, inset, 0, inset)
+            button.setPaddingRelative((6f * density).toInt(), (10f * density).toInt(),
+                (6f * density).toInt(), (10f * density).toInt())
+            button.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             button.setTextColor(if (selected) chipSelectedTextColor else chipUnselectedTextColor)
         }
         style(binding.routeModeRule, rule)

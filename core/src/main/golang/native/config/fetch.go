@@ -95,6 +95,9 @@ func FetchAndValid(
 ) error {
 	configPath := P.Join(path, "config.yaml")
 	var metadata subscriptionMetadata
+	// This is a bounded copy of the previous validated primary, staged only
+	// for the same source/profile. Never retain it after the forced fetch.
+	var previous []byte
 
 	if _, err := os.Stat(configPath); os.IsNotExist(err) || force {
 		url, err := U.Parse(url)
@@ -111,19 +114,25 @@ func FetchAndValid(
 
 		reportStatus(string(bytes))
 
+		if force {
+			previous = readPreviousConvertedProfile(configPath)
+		}
 		metadata, err = fetch(url, configPath)
 		if err != nil {
 			return err
 		}
 	}
 
-	if err := normalizePrimarySubscription(configPath); err != nil {
+	if err := normalizePrimarySubscription(configPath, previous); err != nil {
 		return err
 	}
 
 	rawCfg, err := UnmarshalAndPatch(path)
 	if err != nil {
-		return errDownloadInvalid
+		return safeSubscriptionError(err)
+	}
+	if err := validatePrimaryImportAuthentication(rawCfg); err != nil {
+		return err
 	}
 
 	var providerErr error
@@ -183,7 +192,7 @@ func FetchAndValid(
 	reportStatus(string(bytes))
 
 	if err := validateUnappliedConfig(rawCfg); err != nil {
-		return errDownloadInvalid
+		return safeSubscriptionError(err)
 	}
 
 	// Do not expose arbitrary provider headers or metadata from incomplete or

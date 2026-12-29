@@ -20,23 +20,21 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingEnd="18dp"
+            android:paddingEnd="@dimen/ui_page_inset"
             android:orientation="vertical">
 
             <TextView
                 android:id="@+id/text_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textAppearance="@style/TextAppearance.MaterialComponents.Body1" />
+                android:textAppearance="@style/AppTextAppearance.Body" />
 
             <TextView
                 android:id="@+id/subtext_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/item_text_margin"
-                android:textColor="?attr/colorTextSecondary"
-                android:textSize="13sp"
-                android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
+                android:textAppearance="@style/AppTextAppearance.Secondary" />
         </LinearLayout>
     </LinearLayout>
 </layout>

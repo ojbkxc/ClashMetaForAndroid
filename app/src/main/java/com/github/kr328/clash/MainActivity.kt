@@ -900,7 +900,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         val failure = com.github.kr328.clash.service.SubscriptionFailure.from(error)
         val requiresLogin = failure == com.github.kr328.clash.service.SubscriptionFailure.PanelResponse ||
             failure == com.github.kr328.clash.service.SubscriptionFailure.Authorization
-        showToast(failure.messageId, ToastDuration.Long) {
+        showToast(com.github.kr328.clash.service.SubscriptionFailure.message(this@MainActivity, error), ToastDuration.Long) {
             if (requiresLogin) setAction(DesignR.string.panel_sign_in_again) {
                 startActivity(V2BoardActivity.openFreshLogin(this@MainActivity))
             } else setAction(DesignR.string.retry) { request(MainDesign.Request.SyncSubscription) }

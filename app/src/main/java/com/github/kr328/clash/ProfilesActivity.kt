@@ -91,7 +91,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                                 // imply that none started, or repeat them automatically.
                                 design.showToast(
                                     getString(R.string.profile_ui_update_all_request_failed,
-                                        getString(SubscriptionFailure.from(failure).messageId)),
+                                        SubscriptionFailure.message(this@ProfilesActivity, failure)),
                                     ToastDuration.Long
                                 )
                             } finally {
@@ -115,7 +115,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                                 design.finishUpdateFeedback(profile.uuid)
                                 design.showToast(
                                     getString(R.string.toast_profile_updated_failed, profile.name,
-                                        getString(SubscriptionFailure.from(failure).messageId)),
+                                        SubscriptionFailure.message(this@ProfilesActivity, failure)),
                                     ToastDuration.Long
                                 ) {
                                     setAction(R.string.edit) {
@@ -176,7 +176,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            showToast(SubscriptionFailure.from(failure).messageId, ToastDuration.Long)
+            showToast(SubscriptionFailure.message(this@ProfilesActivity, failure), ToastDuration.Long)
         }
     }
 

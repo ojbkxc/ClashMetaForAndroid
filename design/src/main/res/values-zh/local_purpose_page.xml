@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_search_compact">搜索全部服务或线路</string>
+    <string name="local_purpose_add_website_compact">添加网站</string>
+    <string name="local_purpose_compact_explanation">仅规则模式 · 订阅规则优先</string>
+    <string name="local_purpose_help_title">分流说明</string>
+    <string name="local_purpose_more">更多操作</string>
+    <string name="local_purpose_saved_highlight">已确认保存</string>
+    <string name="local_purpose_website_limit_short">上限 32</string>
+    <string name="local_purpose_reset_saved">已恢复默认规则。</string>
+</resources>

@@ -3,6 +3,8 @@ package com.github.kr328.clash.design
 import android.content.Context
 import android.view.View
 import android.widget.FrameLayout
+import androidx.appcompat.widget.PopupMenu
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
 import com.github.kr328.clash.design.databinding.DesignLocalPurposeBinding
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
@@ -36,8 +38,30 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
         binding.activityBarLayout.applyFrom(context)
         binding.purposePageContent.addView(panel.pageContent(), FrameLayout.LayoutParams(-1, -1))
         binding.pageRefresh.setOnClickListener { panel.requestRefresh() }
+        binding.pageMore.setOnClickListener { anchor ->
+            PopupMenu(context, anchor).apply {
+                val reset = menu.add(R.string.local_purpose_reset_all)
+                reset.isEnabled = panel.canResetAll
+                reset.setOnMenuItemClickListener {
+                    panel.requestResetAll()
+                    true
+                }
+                menu.add(R.string.local_purpose_help_title).setOnMenuItemClickListener {
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(R.string.local_purpose_help_title)
+                        .setMessage(R.string.local_purpose_explanation)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                    true
+                }
+                show()
+            }
+        }
     }
 
-    fun update(snapshot: LocalPurposeRoutes): Unit { panel.update(snapshot) }
+    val savePending: Boolean get() = panel.savePending
+    fun update(snapshot: LocalPurposeRoutes, savedPurpose: String? = null): Unit {
+        panel.update(snapshot, savedPurpose)
+    }
     fun showFailure(): Unit { panel.showFailure() }
 }

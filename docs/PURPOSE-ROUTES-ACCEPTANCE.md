@@ -18,7 +18,8 @@ Run the exact candidate checkout, not an old published artifact.
   exact-versus-suffix match types; confirms unique service labels in default,
   Simplified and Traditional Chinese locales; checks receipt/explanation text
   and privacy/confirmation source contracts. Verify the configured-first or clean-profile service view,
-  local-only service icons, target search, exact-host validation and custom
+  all three tabs, verified receipt focus, local-only service icons, target search,
+  exact-host validation and custom
   website policy limits in addition to the unchanged built-in catalog. The legacy fingerprint is fixed
   from main `92666b1`; do not update it just to silence a failed test.
 - Native config tests must execute the actual overlay builder, including:
@@ -37,6 +38,19 @@ Run the exact candidate checkout, not an old published artifact.
   offline recovery, exact readback after a confirmed save, and custom website
   add/edit/clear, including offline removal and full-map readback. Reject the
   33rd custom entry while allowing edits/removal of existing ones.
+- Run `LocalPurpose200043CompatibilityTest` against the frozen 200043 policy
+  shape (including a pre-fingerprint historical record). It exercises the actual
+  generated policy codec and restart/readback with independent synthetic profile
+  files. This is a JVM codec/format test, not Android AtomicFile or process
+  lifecycle instrumentation. `LocalPurposeOperationStateTest` covers delayed
+  receipts, conflicts, no replay and bounded polling; `LocalPurposeInteractionTest`
+  covers the actual target index/entry gate and search at 20, 500 and 4096
+  offered nodes. Desktop JVM timings are diagnostic only, not Android latency.
+- Run the native WebSocket identity refresh tests for ten consecutive conversions
+  of the same synthetic subscription, including a 200043 binding; verify actual
+  endpoint, authentication or authored identity changes still require
+  reconfirmation. Verify different source identities remain isolated. Tests must
+  not contact live proxy or account servers.
 - Run the existing ARM64 Build Debug CI (unit tests and unsigned release
   build) on the candidate commit. Build/compilation evidence does not prove
   device operation or service reachability.
@@ -52,14 +66,17 @@ before/after rule list identity using authorized fixture data.
 1. Open the dedicated Routing page at the fixed trailing end of the region row under Rule mode; verify the entry disappears in Global/Direct mode. Use a fixture containing manually selectable
    eligible targets. Inspect all six new service labels and the two clearly
    named defaults in the service library (or tap Add/Edit from configured routes). The initial view shows configured routes when present; a clean profile opens
-   the editable common-service library directly. The configured view remains available. Icons render locally and never need a network fetch. Search
+   the editable Common tab directly; Configured and All remain available on the
+   same page. Icons render locally and never need a network fetch; available
+   exact offline brand vectors have attribution, other services use honest
+   monograms. Search
    from the library and choose an eligible target using its searchable picker.
    Press Save and apply; do not treat a picker selection as a save. A clean profile inherits the subscription. Set AI default
    to fixture group A; only its unconfigured children inherit A. Set one child
    explicitly to B; its siblings remain on A. Save requires confirmation and
    waits for revision/generation/core receipt. Clearing that child restores A;
    clearing A does not delete any independently saved child setting. The top-level
-   Restore all defaults action confirms and clears only the active profile overlay
+   Restore all defaults action (in the page's more menu) confirms and clears only the active profile overlay
    in one compare-and-set write, never the subscription or another profile.
 2. Repeat for Video default. Search by provider name and documented aliases
    across all categories, including while an unrelated chip is selected.
@@ -75,8 +92,11 @@ before/after rule list identity using authorized fixture data.
    selection while the sheet is open, remove the target group, and interrupt
    a save. Verify that a same-revision refresh does not invalidate a picker, but a
    changed revision or generation does. A lost Binder result must never replay
-   the write. Verify stale operations fail closed and UI reports saved/pending,
-   invalid/reselect or unverified honestly. Loaded reflects installed
+   the write. Verify stale operations fail closed and UI reports saving,
+   saved/pending, loaded, invalid/reselect or unverified honestly. A newly
+   added custom website should immediately switch to Configured and highlight
+   the corresponding row after an exact receipt. A canceled or rejected
+   operation must not highlight a fabricated saved row. Loaded reflects installed
    supplement readback, not evidence of a connection matching it.
 5. Disconnect and use offline recovery. Only saved records are present; each
    clear is confirmed, requires matching compare-and-set state, and never
@@ -99,10 +119,16 @@ before/after rule list identity using authorized fixture data.
      labels of 1–63 letters/digits/hyphens (no leading/trailing hyphen), terminal
      label containing a letter. Wire IDs use strict lowercase. The input can
      normalize ASCII case; wire decode must reject noncanonical IDs.
-   - Reject URL, IPv4/IPv6, port, slash, query, wildcard, trailing dot, empty
+   - In the native policy and on-disk wire schema, reject URL, IPv4/IPv6, port,
+     slash, query, wildcard, trailing dot, empty
      label, Unicode/space within hostname, a numeric-only final label, reserved
      final labels local/localhost/internal/lan/home/test/invalid, and overlong
      names. Include a 63-char label and 253-char total boundary; reject 64/254.
+     In the website editor only, accept an ordinary HTTP(S) URL such as
+     `https://www.example.com/path?fixture=1#anchor` and show its exact hostname
+     in the confirmation. Reject userinfo, malformed or non-HTTP(S) URLs. Clear
+     transient raw URL input on dismiss and prevent keyboard learning,
+     autofill, screenshot or log disclosure of the pasted string.
    - Verify 32 accepted distinct website IDs and rejection of the 33rd, while
      permitting existing edits/deletes. A canceled operation saves nothing.
    - Verify no custom hostname is transmitted for icon loading, search,

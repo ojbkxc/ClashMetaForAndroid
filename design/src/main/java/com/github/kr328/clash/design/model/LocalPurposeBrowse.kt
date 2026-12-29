@@ -55,11 +55,14 @@ object LocalPurposeBrowse {
                 restoreOnly: Boolean, label: (LocalPurposeKind) -> String): List<LocalPurposeKind> {
         if (!snapshot.hasRevision) return emptyList()
         val needle = query.trim()
+        val host = if ('.' !in needle) null else CustomWebsiteRoute.normalizePastedId(needle)?.let(CustomWebsiteRoute::host)
         return LocalPurposeKind.values().filter {
             val configured = snapshot.group(it).isNotEmpty()
             when {
                 restoreOnly && !configured -> false
-                needle.isNotEmpty() -> it.matches(needle, label(it))
+                needle.isNotEmpty() -> it.matches(needle, label(it)) ||
+                    LocalPurposeDomains.matches(it, needle, host) ||
+                    snapshot.effectiveLocalGroup(it).contains(needle, ignoreCase = true)
                 restoreOnly -> true
                 else -> filter.includes(it, configured)
             }
@@ -72,24 +75,30 @@ object LocalPurposeBrowse {
                       restoreOnly: Boolean): List<String> {
         if (!snapshot.hasRevision) return emptyList()
         val needle = query.trim()
+        val normalizedHost = if ('.' !in needle) null else CustomWebsiteRoute.normalizePastedId(needle)?.let(CustomWebsiteRoute::host)
         if (!restoreOnly && needle.isEmpty() && filter !in setOf(LocalPurposeFilter.All, LocalPurposeFilter.Configured)) return emptyList()
         return snapshot.customRoutes.keys.filter { id ->
             val host = CustomWebsiteRoute.host(id) ?: return@filter false
-            needle.isEmpty() || host.contains(needle, ignoreCase = true)
+            needle.isEmpty() || host == normalizedHost || host.contains(needle, ignoreCase = true) ||
+                snapshot.group(id).contains(needle, ignoreCase = true)
         }.sorted()
     }
 
     fun state(snapshot: LocalPurposeRoutes, purpose: LocalPurposeKind): LocalPurposeRouteState =
         state(snapshot, purpose.wireName)
 
-    fun state(snapshot: LocalPurposeRoutes, purposeId: String): LocalPurposeRouteState {
-        if (!snapshot.hasRevision) return LocalPurposeRouteState.Unverified
+    fun state(snapshot: LocalPurposeRoutes, purposeId: String): LocalPurposeRouteState =
+        state(snapshot, purposeId, snapshot.hasRevision) { it in snapshot.selectableGroups }
+
+    internal fun state(snapshot: LocalPurposeRoutes, purposeId: String, validReceipt: Boolean,
+                       offered: (String) -> Boolean): LocalPurposeRouteState {
+        if (!validReceipt) return LocalPurposeRouteState.Unverified
         val kind = LocalPurposeKind.fromWire(purposeId)
         if (kind == null && CustomWebsiteRoute.host(purposeId) == null) return LocalPurposeRouteState.Unverified
         val group = kind?.let(snapshot::effectiveLocalGroup) ?: snapshot.group(purposeId)
         if (group.isEmpty()) return LocalPurposeRouteState.Follow
         return when (snapshot.status) {
-            LocalPurposeStatus.Applied -> if (group in snapshot.selectableGroups)
+            LocalPurposeStatus.Applied -> if (offered(group))
                 LocalPurposeRouteState.Loaded else LocalPurposeRouteState.Reselect
             LocalPurposeStatus.Pending -> LocalPurposeRouteState.Pending
             LocalPurposeStatus.Inactive -> LocalPurposeRouteState.Inactive

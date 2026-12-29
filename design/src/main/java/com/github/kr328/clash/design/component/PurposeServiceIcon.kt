@@ -17,9 +17,9 @@ import com.github.kr328.clash.design.util.resolveThemedColor
 import kotlin.math.roundToInt
 
 /**
- * A local display-only cue for a catalog row. Only GitHub uses the existing
- * verified brand asset. Other services have neutral text abbreviations, not
- * invented logos. The two category defaults and custom sites have generic
+ * A local display-only cue for a catalog row. Verified offline brand vectors
+ * use exact source geometry with a theme-aware monochrome tint. Other services
+ * have neutral text abbreviations, not invented logos. Category defaults and custom sites have generic
  * line pictograms. The visible service name remains the authoritative label.
  *
  * This exhaustive table deliberately uses the stable purpose IDs, never an
@@ -40,11 +40,11 @@ private fun iconSpec(purpose: LocalPurposeKind?): PurposeIconSpec = when (purpos
     LocalPurposeKind.Streaming -> glyph(R.drawable.ic_purpose_video)
     LocalPurposeKind.Bilibili -> badge("BL")
     LocalPurposeKind.Douyin -> badge("DY")
-    LocalPurposeKind.Baidu -> badge("BD")
+    LocalPurposeKind.Baidu -> glyph(R.drawable.ic_purpose_brand_baidu)
     LocalPurposeKind.TencentVideo -> badge("TV")
     LocalPurposeKind.TencentSocial -> badge("QQ")
     LocalPurposeKind.Hongguo -> badge("HG")
-    LocalPurposeKind.DeepSeek -> badge("DS")
+    LocalPurposeKind.DeepSeek -> glyph(R.drawable.ic_purpose_brand_deepseek)
     LocalPurposeKind.Alibaba -> badge("AB")
     LocalPurposeKind.Iqiyi -> badge("IQ")
     LocalPurposeKind.Youku -> badge("YK")
@@ -57,7 +57,7 @@ private fun iconSpec(purpose: LocalPurposeKind?): PurposeIconSpec = when (purpos
     LocalPurposeKind.GitLab -> badge("GL")
     LocalPurposeKind.HuggingFace -> badge("HF")
     LocalPurposeKind.Perplexity -> badge("PX")
-    LocalPurposeKind.Grok -> badge("GR")
+    LocalPurposeKind.Grok -> glyph(R.drawable.ic_purpose_brand_grok)
     LocalPurposeKind.Mistral -> badge("MI")
     LocalPurposeKind.Poe -> badge("PO")
     LocalPurposeKind.Cursor -> badge("CU")
@@ -89,11 +89,11 @@ private fun iconSpec(purpose: LocalPurposeKind?): PurposeIconSpec = when (purpos
     LocalPurposeKind.Ebay -> badge("EB")
     LocalPurposeKind.PayPal -> badge("PP")
     LocalPurposeKind.Wikipedia -> badge("WK")
-    LocalPurposeKind.Qwen -> badge("QW")
+    LocalPurposeKind.Qwen -> glyph(R.drawable.ic_purpose_brand_qwen)
     LocalPurposeKind.Kimi -> badge("KM")
     LocalPurposeKind.Doubao -> badge("DO")
     LocalPurposeKind.Yuanbao -> badge("YB")
-    LocalPurposeKind.Zhipu -> badge("ZP")
+    LocalPurposeKind.Zhipu -> glyph(R.drawable.ic_purpose_brand_zhipu)
     LocalPurposeKind.Kuaishou -> badge("KS")
     LocalPurposeKind.Weibo -> badge("WB")
     LocalPurposeKind.Zhihu -> badge("ZH")
@@ -121,9 +121,9 @@ private fun iconSpec(purpose: LocalPurposeKind?): PurposeIconSpec = when (purpos
     LocalPurposeKind.Xunlei -> badge("XL")
     LocalPurposeKind.Huawei -> badge("HW")
     LocalPurposeKind.Xiaomi -> badge("XM")
-    LocalPurposeKind.OpenAI -> badge("GPT")
-    LocalPurposeKind.Claude -> badge("CL")
-    LocalPurposeKind.Gemini -> badge("GM")
+    LocalPurposeKind.OpenAI -> glyph(R.drawable.ic_purpose_brand_openai)
+    LocalPurposeKind.Claude -> glyph(R.drawable.ic_purpose_brand_claude)
+    LocalPurposeKind.Gemini -> glyph(R.drawable.ic_purpose_brand_gemini)
     LocalPurposeKind.YouTube -> badge("YT")
     LocalPurposeKind.Netflix -> badge("NF")
     LocalPurposeKind.DisneyPlus -> badge("D+")
@@ -151,7 +151,7 @@ internal fun purposeServiceIcon(context: Context, purpose: LocalPurposeKind?, si
                 val glyphSize = (.58f * side).roundToInt().coerceAtLeast(1)
                 addView(ImageView(context).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    setImageResource(content.drawable)
+                    setImageDrawable(androidx.appcompat.content.res.AppCompatResources.getDrawable(context, content.drawable))
                     imageTintList = ColorStateList.valueOf(foreground)
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, FrameLayout.LayoutParams(glyphSize, glyphSize, Gravity.CENTER))

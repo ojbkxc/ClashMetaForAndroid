@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_website_input_explanation">粘贴域名或网址，确认后仅保存精确域名。订阅规则仍优先。</string>
+    <string name="local_purpose_no_target_available">当前没有可选线路，请刷新订阅后再试。</string>
+    <string name="local_purpose_entry_unavailable">暂时无法打开分流，请切换到规则模式后重试。</string>
+</resources>

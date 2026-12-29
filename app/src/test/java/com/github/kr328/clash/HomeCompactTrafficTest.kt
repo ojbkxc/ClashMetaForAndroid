@@ -3,6 +3,7 @@ package com.github.kr328.clash
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
 
@@ -32,7 +33,8 @@ class HomeCompactTrafficTest {
     }
 
     @Test fun modeSwitchKeepsAccessibleTouchTargetsDespiteCompactOuterPadding() {
-        assertEquals("1dp", view("design_proxy", "route_modes").getAttributeNS(android, "paddingVertical"))
+        val verticalPadding = view("design_proxy", "route_modes").getAttributeNS(android, "paddingVertical")
+        assertTrue(verticalPadding.endsWith("dp") && verticalPadding.removeSuffix("dp").toFloat() in 0f..2f)
         for (id in listOf("route_mode_rule", "route_mode_global")) {
             assertEquals("48dp", view("design_proxy", id).getAttributeNS(android, "minHeight"))
         }

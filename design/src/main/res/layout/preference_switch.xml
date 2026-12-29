@@ -7,12 +7,12 @@
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
-        android:minHeight="56dp"
+        android:minHeight="52dp"
         android:orientation="horizontal"
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
-        android:paddingTop="9dp"
-        android:paddingBottom="9dp">
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
 
         <View
             android:id="@+id/icon_view"
@@ -39,7 +39,7 @@
                 android:id="@+id/summary_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
+                android:layout_marginTop="2dp"
                 android:textColor="?attr/colorTextSecondary"
                 android:textSize="13sp" />
         </LinearLayout>

@@ -35,7 +35,17 @@
                     android:contentDescription="@string/local_purpose_refresh"
                     android:padding="12dp"
                     android:scaleType="centerInside"
-                    android:src="@drawable/ic_baseline_sync"
+                    android:src="@drawable/ic_home_sync_outline"
+                    android:tint="?attr/colorOnSurface" />
+                <ImageButton
+                    android:id="@+id/page_more"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/local_purpose_more"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_baseline_more_vert"
                     android:tint="?attr/colorOnSurface" />
             </LinearLayout>
         </com.github.kr328.clash.design.view.ActivityBarLayout>

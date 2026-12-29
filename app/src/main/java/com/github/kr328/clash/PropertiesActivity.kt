@@ -124,7 +124,7 @@ class PropertiesActivity : BaseActivity<PropertiesDesign>() {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (e: Exception) {
-                    showToast(SubscriptionFailure.from(e).messageId, ToastDuration.Long)
+                    showToast(SubscriptionFailure.message(this@PropertiesActivity, e), ToastDuration.Long)
                 }
             }
         }

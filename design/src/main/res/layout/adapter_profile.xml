@@ -28,8 +28,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
-        android:layout_marginVertical="4dp"
+        android:layout_marginVertical="5dp"
         android:clickable="true"
+        android:clipToOutline="true"
         android:focusable="true"
         android:foreground="?attr/selectableItemBackground"
         android:minHeight="@dimen/item_min_height"
@@ -42,7 +43,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingVertical="10dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="12dp"
             android:paddingHorizontal="16dp">
 
             <LinearLayout
@@ -50,14 +52,6 @@
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
-
-                <ImageView
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    android:layout_marginEnd="6dp"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/profile_ui_check"
-                    android:visibility="@{profile.active ? View.VISIBLE : View.GONE}" />
 
                 <TextView
                     android:layout_width="0dp"
@@ -70,6 +64,16 @@
                     android:textColor="?attr/colorOnSurface"
                     android:textSize="16sp"
                     android:textStyle="bold" />
+
+                <!-- Keep the title aligned across selected and unselected rows. -->
+                <ImageView
+                    android:id="@+id/profile_selected_check"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_marginStart="6dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/profile_ui_check"
+                    android:visibility="@{profile.active ? View.VISIBLE : View.INVISIBLE}" />
 
                 <FrameLayout
                     android:id="@+id/menu_view"
@@ -116,8 +120,8 @@
                     android:max="1000"
                     app:indicatorColor="?attr/colorStatusSuccess"
                     app:trackColor="?attr/colorControlDisabled"
-                    app:trackCornerRadius="3dp"
-                    app:trackThickness="6dp" />
+                    app:trackCornerRadius="2dp"
+                    app:trackThickness="4dp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -151,7 +155,7 @@
                 android:id="@+id/elapsed_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="6dp"
                 android:text="@{ProfileCardUiKt.profileCardDates(profile.expire, profile.updatedAt, currentTime.value, context, updateRequested)}"
                 android:textColor="?attr/colorTextSecondary"
                 android:textSize="12sp" />

@@ -9,6 +9,34 @@ The goal is a quiet, contemporary, ChatGPT-inspired interface, not an imitation 
 - Prefer sentence-case labels, concise descriptions, consistent start/end alignment, 16–20 dp primary page insets, 8–12 dp related-item spacing and comfortable separation between sections. Prefer 16–20 dp corner radii for content cards. Controls must remain readable with localized strings and large system fonts.
 - Interactive regions should be at least 48 dp when possible; keep pressed, focus, disabled and selected states distinct without depending on color alone. Use familiar outline icons with accessible text or content descriptions. Do not remove necessary actions to make screens look clean.
 
+## Shared implementation tokens
+
+- The ui_page_inset token is 16 dp and the shared related-item / section spaces
+  are 8 and 12 dp. A card has an 18 dp radius, standard raised-free actions
+  use 20 dp corners, and input/dialog corners remain 16/20 dp. The existing
+  48 dp minimum touch target is independent of a control's visible capsule
+  or glyph.
+- Shared AppTextAppearance styles define scalable title (20 sp), body (16 sp),
+  section/action (14 sp), secondary (13 sp) and caption (12 sp) text. Base
+  activity, full-screen dialog and bottom-sheet themes share these styles,
+  with the same neutral light/dark palette and semantic status colors.
+  Chinese, other locales and system text scaling remain supported.
+- Generic editor rows use the same type and inset tokens. The bottom-sheet
+  handle is decorative; reducing its padding does not shrink actionable
+  controls. Alert dialogs retain native button behavior and rounded corners.
+- Keep page-specific decisions where they are already intentionally responsive:
+  the 116 dp connect control, 2/3-column route grid, account/subscription
+  geometry and explicit advanced settings are not overridden by a global token.
+- The standalone routing page keeps its Configured/Common/All scopes and
+  verified-save focus. Measured add-website text width and a reserved editable
+  search width determine whether search and Add website share one row.
+  At narrow widths or large fonts they stack without hiding a control.
+  Search, service and reset behavior are independent of this geometry.
+- Shared toolbar motion uses 150 ms only when there is a real visual state
+  change. A flat toolbar no longer allocates a no-op animation on scrolling;
+  respect the platform animator setting. Do not force new window animation
+  styles over native dialogs or add continuous decorative motion.
+
 ## Interaction hierarchy
 
 | Screen | Primary experience | Preserve |
@@ -52,3 +80,26 @@ Compile resources and the arm64 release package; preserve functional tests. Revi
   1.0, 1.3 and 1.5; light/dark; two/three-column preference and actual adaptive
   geometry. Rendered design illustrations, static tests, unit tests and real
   device/emulator captures are separate evidence, not interchangeable.
+
+## Service routing page
+
+- Keep the fixed Rule-only entry beside proxy region filters. Routing opens a
+  dedicated page, not a second stacked catalog sheet. Show a compact search and
+  add-website action, then the three main scopes: Configured, Common, All.
+  Nonempty search spans all services and saved website/route names; the All
+  scope is indicated while searching. Category filters remain secondary.
+- Saved rows show their chosen target, inherited category if applicable, and
+  loaded/pending/reselect/unverified status. On an exact verified write receipt,
+  clear incompatible filters, expose the configured entry and highlight that
+  stable row. A removed custom rule has no row to highlight. Retain position
+  on ordinary refresh and show no synthetic connection or application success.
+- Restore all is in the top-right more menu, with confirmation; single-service
+  restore remains at the top of its target choices. A short on-page note retains
+  subscription-first/Rule-only semantics, while the full explanation is in Help.
+- Use offline, identity-specific brand marks only when provenance is recorded.
+  Eight monochrome source-geometry vectors (Baidu, Claude, DeepSeek, Gemini,
+  Grok, OpenAI, Qwen and Zhipu) accompany the existing GitHub mark. Their MIT
+  attribution is included in `design/src/main/assets/licenses/purpose-service-icons.txt`.
+  Other services retain honest neutral abbreviations; custom websites use a
+  generic line icon rather than fetching favicons. Every row keeps actual names
+  authoritative for accessibility and remains usable without loaded artwork.

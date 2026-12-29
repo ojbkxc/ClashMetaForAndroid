@@ -1,12 +1,14 @@
 # Android UI refinement review gate
 
-This review is a UI-only change on top of main commit `d1c2b60`. Do not change
+This review is a UI-only change on top of main commit `e6e87d3` (v2.0.3,
+build code 200043). Do not change
 the networking, protocol, subscription/account, routing or selection semantics,
 update/version, or the protected release workflow for this review.
 
 ## Evidence that is reproducible without an Android device
 
-Run `SharedUiAcceptanceTest` alongside the screen-specific tests. The shared
+Run `SharedUiAcceptanceTest` and `ResponsiveUiMatrixTest` alongside the
+screen-specific tests. The shared
 test checks:
 
 - Shared card/sheet radii in the 16–20 dp range, 16–20 dp page margins where
@@ -21,6 +23,13 @@ test checks:
   gutter inputs. The default stays two columns. Three columns are used only
   when the measured pane fits; large-font fallback must not overwrite the
   saved three-column preference.
+- The responsive matrix executes the production geometry helpers at each
+  portrait width and its synthetic landscape counterpart (2:1 dimensions),
+  all three font scales, and both saved grid preferences. It checks finite
+  card width and independent footer allocation, conditional stacking, the
+  scrolling controls/list height budget, and a fixture long plan moving
+  below the node. It does not measure Android glyphs: footer text widths and
+  title measurement callbacks are explicit synthetic fixtures.
 
 These tests do **not** execute Android layout or measure text, clipping,
 scrolling, accessibility services, animation frames, or the IME. A successful
@@ -45,7 +54,12 @@ state, and comparison screenshot for every case.
 | 393 dp | 1.0 / 1.3 / 1.5 | light / dark | 6 cases |
 | 412 dp | 1.0 / 1.3 / 1.5 | light / dark | 6 cases |
 
-Run the following checks in the 24 combinations:
+Run the following checks in all 24 portrait combinations, then rotate to
+landscape and repeat each check (48 combinations total, before/after captures
+for each). Record both measured window dimensions; a real device's landscape
+window may not be the synthetic 2:1 ratio tested by the model. The same fixture
+must be used for baseline and candidate. Do not count an illustrative render
+as any one of these cases:
 
 1. Home: logged out and logged in, with and without a bound subscription,
    known/missing/long plan name, long numbered node name, zero/nonzero balance.
@@ -77,6 +91,14 @@ Run the following checks in the 24 combinations:
 6. Repeat transient feedback with the system's animation duration scale disabled:
    static status/selection must remain understandable and no persistent
    decorative animator should run.
+
+7. At the 320dp / 1.5× stress case and at landscape short heights, use actual
+   Android Canvas screenshots of long numbered node labels and latency/status
+   combinations (not merely mock View data), scroll to the first and last rows,
+   and issue both pinch directions while ensuring selection and mode are unchanged.
+   For the routing, subscription, settings and log pages, verify top actions and
+   the last list item/primary button can both be reached with the keyboard open.
+   Exercise a short webpage/domain fixture without exposing an actual URL token.
 
 Compare the exact baseline and candidate on the same device/configuration with
 synthetic or authorized test configurations. Explicitly label design

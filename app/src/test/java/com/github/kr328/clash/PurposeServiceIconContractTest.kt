@@ -27,8 +27,10 @@ class PurposeServiceIconContractTest {
         assertEquals(badges.size, badges.toSet().size)
         assertTrue(badges.all { it.matches(Regex("[A-Z0-9+]{1,3}")) })
         val glyphs = mappings.filter { it[1] == "glyph" }.associate { it[0] to it[2] }
-        assertEquals(mapOf("AI" to "R.drawable.ic_purpose_ai",
-            "Streaming" to "R.drawable.ic_purpose_video", "GitHub" to "R.drawable.ic_github"), glyphs)
+        val expected = mapOf("AI" to "R.drawable.ic_purpose_ai",
+            "Streaming" to "R.drawable.ic_purpose_video", "GitHub" to "R.drawable.ic_github") +
+            brands.associateWith { "R.drawable.ic_purpose_brand_${it.lowercase(java.util.Locale.ROOT)}" }
+        assertEquals(expected, glyphs)
         assertTrue(source.contains("null -> glyph(R.drawable.ic_purpose_website)"))
         assertTrue(source.contains("View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS"))
         assertTrue(source.contains("isClickable = false"))
@@ -36,6 +38,23 @@ class PurposeServiceIconContractTest {
         val imports = source.lineSequence().filter { it.startsWith("import ") }.toList()
         assertFalse(imports.any { it.contains("java.net.") || it.contains("okhttp") ||
             it.contains("android.content.pm.") || it.contains("android.webkit.") })
+    }
+
+    private val brands = listOf("Baidu", "Claude", "DeepSeek", "Gemini", "Grok", "OpenAI", "Qwen", "Zhipu")
+
+    @Test fun brandIconsArePackagedVectorsWithAttributionNotPretendMonograms() {
+        val parser = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        for (brand in brands) {
+            val name = "ic_purpose_brand_${brand.lowercase(java.util.Locale.ROOT)}"
+            val asset = res.resolve("drawable/$name.xml")
+            assertTrue("Missing local brand vector: $name", asset.isFile)
+            val vector = parser.newDocumentBuilder().parse(asset).documentElement
+            assertEquals("vector", vector.tagName)
+            assertTrue(vector.getElementsByTagName("path").length > 0)
+        }
+        val attribution = repo.resolve("design/src/main/assets/licenses/purpose-service-icons.txt").readText()
+        assertTrue(attribution.contains("MIT License"))
+        assertTrue(attribution.contains("LobeHub"))
     }
 
     @Test fun linePictogramsAreLocalVectorsAndGithubUsesTheExistingAsset() {

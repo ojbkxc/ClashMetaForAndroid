@@ -53,68 +53,99 @@
                         android:focusable="true"
                         android:onClick="@{() -> self.requests.offer(Request.DeleteAll.INSTANCE)}"
                         android:padding="12dp"
-                        android:src="@drawable/ic_baseline_clear_all" />
+                        android:src="@drawable/ic_baseline_clear_all"
+                        android:tint="?attr/colorStatusError" />
                 </RelativeLayout>
             </com.github.kr328.clash.design.view.ActivityBarLayout>
 
-            <com.google.android.material.button.MaterialButton
-                style="@style/PeripheralGptPrimary"
+            <com.github.kr328.clash.design.view.ProxyControlsScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginHorizontal="20dp"
-                android:layout_marginTop="8dp"
-                android:text="@string/diag_open"
-                android:onClick="@{() -> self.requests.offer(Request.OpenDiagnostics.INSTANCE)}" />
+                android:clipToPadding="false"
+                android:scrollbars="none">
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="20dp"
-                android:layout_marginTop="4dp"
-                android:layout_marginBottom="2dp"
-                android:text="@string/diag_note"
-                android:textColor="?attr/colorTextSecondary"
-                android:textSize="13sp" />
+                <LinearLayout
+                    android:id="@+id/logs_readable_controls"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="8dp">
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="20dp"
-                android:layout_marginBottom="6dp"
-                android:text="@string/log_connection_privacy_note"
-                android:textColor="?attr/colorTextSecondary"
-                android:textSize="13sp" />
+                    <com.google.android.material.button.MaterialButton
+                        style="@style/PeripheralGptPrimary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="20dp"
+                        android:singleLine="false"
+                        android:text="@string/diag_open"
+                        android:onClick="@{() -> self.requests.offer(Request.OpenDiagnostics.INSTANCE)}" />
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingVertical="8dp"
-                android:paddingStart="20dp"
-                android:paddingEnd="@dimen/item_tailing_margin"
-                android:text="@string/history"
-                android:fontFamily="sans-serif-medium"
-                android:textSize="14sp"
-                android:textColor="?attr/colorTextSecondary" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="20dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_settings_disclosure_surface"
+                        android:orientation="vertical"
+                        android:padding="12dp">
 
-            <TextView
-                android:id="@+id/empty_message"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:visibility="gone"
-                android:gravity="center"
-                android:paddingHorizontal="20dp"
-                android:paddingVertical="16dp"
-                android:textSize="14sp"
-                android:textColor="?attr/colorTextSecondary"
-                android:text="@string/ph_empty_logs" />
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/diag_note"
+                            android:textColor="?attr/colorTextSecondary"
+                            android:textSize="13sp" />
 
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/recycler_list"
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="@string/log_connection_privacy_note"
+                            android:fontFamily="sans-serif-medium"
+                            android:textColor="?attr/colorOnSurface"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/history_heading"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:paddingVertical="6dp"
+                        android:paddingStart="20dp"
+                        android:paddingEnd="20dp"
+                        android:text="@string/history"
+                        android:fontFamily="sans-serif-medium"
+                        android:textSize="13sp"
+                        android:textColor="?attr/colorTextSecondary" />
+                </LinearLayout>
+            </com.github.kr328.clash.design.view.ProxyControlsScrollView>
+
+            <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1"
-                android:clipToPadding="false"
-                android:paddingBottom="@{self.surface.insets.bottom}" />
+                android:layout_weight="1">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/recycler_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:paddingBottom="@{self.surface.insets.bottom}" />
+
+                <TextView
+                    android:id="@+id/empty_message"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:visibility="gone"
+                    android:gravity="center"
+                    android:paddingHorizontal="20dp"
+                    android:paddingVertical="16dp"
+                    android:textSize="14sp"
+                    android:textColor="?attr/colorTextSecondary"
+                    android:text="@string/ph_empty_logs" />
+            </FrameLayout>
         </LinearLayout>
     </androidx.coordinatorlayout.widget.CoordinatorLayout>
 </layout>

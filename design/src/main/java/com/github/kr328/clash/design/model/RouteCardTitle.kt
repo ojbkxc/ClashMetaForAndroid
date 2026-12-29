@@ -5,7 +5,7 @@ import java.text.BreakIterator
 /** Display-only truncation. The original name is retained for actions and accessibility. */
 object RouteCardTitle {
     fun fit(name: String, width: Float, rows: Int, measure: (String) -> Float): String {
-        val text = name.replace('\n', ' ').replace('\r', ' ')
+        val text = name.replace('\n', ' ').replace('\r', ' ').trimEnd()
         if (text.isEmpty() || width <= 0f) return ""
         if (measure(text) <= width) return text
 

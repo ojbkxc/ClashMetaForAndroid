@@ -135,7 +135,9 @@ class CompactListsTest {
         assertFalse(proxy.contains("patchLocalPurposeRoute("))
         val activity = repo.resolve("app/src/main/java/com/github/kr328/clash/LocalPurposeActivity.kt").readText()
         assertTrue(activity.contains("mode != TunnelState.Mode.Rule"))
-        assertTrue(activity.contains("observed.acknowledges("))
+        assertTrue(activity.contains("classifyPurposeSave("))
+        val operation = repo.resolve("app/src/main/java/com/github/kr328/clash/util/LocalPurposeOperationState.kt").readText()
+        assertTrue(operation.contains("observed.acknowledges("))
         val main = repo.resolve("design/src/main/java/com/github/kr328/clash/design/MainDesign.kt").readText()
         assertTrue(main.contains("restoreOnly = true"))
     }

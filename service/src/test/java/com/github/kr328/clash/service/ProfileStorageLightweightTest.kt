@@ -72,6 +72,34 @@ class ProfileStorageLightweightTest {
         assertFalse(stage.exists())
     }
 
+    @Test fun previousConvertedPrimaryOnlyStagedWhenExplicitlySameSource() {
+        val installed = fixture()
+        val stage = File(folder.root, "processing")
+        val previous = installed.resolve("config.yaml")
+        previous.writeText("""{"mode":"rule","proxies":[{"name":"fixture"}],"proxy-groups":[],"rules":[]}""")
+
+        // The optional migration evidence is supplied only for a same-source
+        // refresh; a different profile/source starts without those bytes.
+        ProfileStorage.stage(stage, installed, replacePrimary = true, previousPrimary = previous)
+        assertArrayEquals(previous.readBytes(), stage.resolve("config.yaml").readBytes())
+        stage.resolve("config.yaml").writeText("fresh-download")
+        assertTrue(previous.readText().contains("fixture"))
+        ProfileStorage.stage(stage, null, replacePrimary = true)
+        assertFalse(stage.resolve("config.yaml").exists())
+
+        // Non-converted native profiles continue to skip obsolete primary bytes.
+        previous.writeText("mode: rule\nproxies: []")
+        ProfileStorage.stage(stage, installed, replacePrimary = true, previousPrimary = previous)
+        assertFalse(stage.resolve("config.yaml").exists())
+
+        // Oversized migration evidence is skipped without touching the source.
+        previous.writeText("""{"mode":"rule","proxies":[""")
+        java.io.RandomAccessFile(previous, "rw").use { it.setLength(16L * 1024 * 1024 + 1) }
+        ProfileStorage.stage(stage, installed, replacePrimary = true, previousPrimary = previous)
+        assertFalse(stage.resolve("config.yaml").exists())
+        assertEquals(16L * 1024 * 1024 + 1, previous.length())
+    }
+
     @Test fun refreshClockIgnoresProviderActivityAndReportsUnknownWithoutPrimary() {
         val installed = fixture()
         val config = installed.resolve("config.yaml")

@@ -22,11 +22,29 @@ class HomeResponsiveChromeTest {
         val delay = view("home_node_delay")
         assertEquals(node.parentNode, plan.parentNode)
         assertEquals(node.parentNode.parentNode, delay.parentNode)
+        assertEquals(view("home_node_summary"), delay.parentNode)
+        assertTrue(view("home_node_summary").tagName.endsWith("HomeAdaptiveSummaryRow"))
         assertEquals("middle", attr("home_node_title", "ellipsize"))
         assertEquals("wrap_content", attr("home_node_delay", "layout_width"))
         assertEquals("gone", attr("home_node_delay", "visibility"))
         assertEquals("12sp", attr("home_node_plan", "textSize"))
         assertEquals("true", attr("card_proxy", "clickable"))
+    }
+
+    @Test fun subscriptionManagementAndActionsAreIndependentAdaptiveSiblings() {
+        val summary = view("home_profile_summary")
+        val manage = view("home_profile_open_row")
+        val actions = view("home_profile_actions")
+        assertTrue(summary.tagName.endsWith("HomeAdaptiveSummaryRow"))
+        assertEquals(summary, manage.parentNode)
+        assertEquals(summary, actions.parentNode)
+        assertEquals(actions, view("btn_import_subscription").parentNode)
+        assertEquals(actions, view("btn_quick_sync").parentNode)
+        assertEquals("48dp", attr("home_profile_open_row", "minHeight"))
+        assertEquals("true", attr("home_profile_open_row", "clickable"))
+        val app = "http://schemas.android.com/apk/res-auto"
+        assertEquals("4dp", view("profile_flow_progress_bar").getAttributeNS(app, "trackThickness"))
+        assertEquals("no", attr("profile_flow_progress_bar", "importantForAccessibility"))
     }
 
     @Test fun paddedTouchTargetsAndTabularValues() {

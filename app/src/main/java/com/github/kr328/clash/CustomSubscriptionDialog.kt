@@ -180,6 +180,11 @@ object CustomSubscriptionDialog {
             activity.layoutInflater.inflate(DesignR.layout.profile_ui_text_button, null) as MaterialButton
         var selectedIntervalIndex = INTERVAL_OPTIONS.lastIndex // Existing 24 hour default.
         val interval = textButton().apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            iconGravity = MaterialButton.ICON_GRAVITY_END
+            iconSize = dp(20)
+            iconTint = ColorStateList.valueOf(secondary)
+            setIconResource(DesignR.drawable.ic_profile_expand)
             fun refresh() {
                 text = activity.getString(DesignR.string.profile_ui_update_interval,
                     activity.getString(INTERVAL_OPTIONS[selectedIntervalIndex].first))
@@ -201,17 +206,21 @@ object CustomSubscriptionDialog {
         val extra = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            addView(nameLayout)
             addView(interval)
         }
         val more = textButton().apply {
             setText(DesignR.string.profile_ui_import_advanced)
             setTextColor(secondary)
             textSize = 14f
+            iconSize = dp(16)
+            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_END
+            iconTint = ColorStateList.valueOf(secondary)
+            setIconResource(DesignR.drawable.ic_profile_expand)
             setOnClickListener {
                 val open = extra.visibility == View.GONE
                 extra.visibility = if (open) View.VISIBLE else View.GONE
                 setText(if (open) DesignR.string.profile_ui_import_advanced_hide else DesignR.string.profile_ui_import_advanced)
+                setIconResource(if (open) DesignR.drawable.ic_profile_collapse else DesignR.drawable.ic_profile_expand)
             }
         }
         val importButton = activity.layoutInflater.inflate(DesignR.layout.profile_ui_import_button, null) as MaterialButton
@@ -271,8 +280,12 @@ object CustomSubscriptionDialog {
             addView(urlLayout, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = gap })
-            addView(extra)
+            // Naming the subscription is an ordinary task, not an advanced
+            // setting. The prefilled value remains editable at all times;
+            // only optional synchronization settings are collapsed.
+            addView(nameLayout)
             addView(actions)
+            addView(extra)
         }
         val scroll = NestedScrollView(activity).apply {
             isFillViewport = false
@@ -291,15 +304,27 @@ object CustomSubscriptionDialog {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = gap })
         }
+        var imeBottomExtra = 0
+        fun applyContainerPadding() {
+            val horizontal = (SubscriptionSheetLayout.horizontalInsetDp(container.width / density) * density).toInt()
+            val bottom = padTop + imeBottomExtra
+            if (container.paddingStart != horizontal || container.paddingEnd != horizontal ||
+                container.paddingBottom != bottom) {
+                container.setPaddingRelative(horizontal, padTop, horizontal, bottom)
+            }
+        }
+        container.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) applyContainerPadding()
+        }
         // The sheet is edge-to-edge on Android 11+. IME insets there do not
         // automatically resize a decorFitsSystemWindows=false content area.
         // The sheet already handles system bars, so only add the IME excess.
         if (Build.VERSION.SDK_INT >= 30) {
-            ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+            ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
                 val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
                 val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
-                val extraBottom = (keyboard.bottom - bars.bottom).coerceAtLeast(0)
-                view.setPadding(padH, padTop, padH, padTop + extraBottom)
+                imeBottomExtra = (keyboard.bottom - bars.bottom).coerceAtLeast(0)
+                applyContainerPadding()
                 insets
             }
         }
@@ -461,7 +486,7 @@ object CustomSubscriptionDialog {
             } else {
                 val failure = result.exceptionOrNull()
                 if (failure is CancellationException) throw failure
-                val reason = activity.getString(SubscriptionFailure.from(failure).messageId)
+                val reason = SubscriptionFailure.message(activity, failure)
                 onError?.invoke(activity.getString(DesignR.string.custom_subscription_failed, reason))
             }
         }

@@ -4,6 +4,7 @@ import com.github.kr328.clash.design.model.HomeAllowanceFormat
 import com.github.kr328.clash.design.model.ProfileAllowancePresentation
 import com.github.kr328.clash.design.model.ProfileExpiryPresentation
 import com.github.kr328.clash.design.model.ProfilePageState
+import com.github.kr328.clash.design.model.ProfileManagementLayout
 import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Test
@@ -119,15 +120,24 @@ class ProfileCardPresentationTest {
         assertEquals("match_parent", bar.getAttributeNS(android, "layout_width"))
         assertEquals("?attr/colorStatusSuccess", bar.getAttributeNS(app, "indicatorColor"))
         assertEquals("?attr/colorControlDisabled", bar.getAttributeNS(app, "trackColor"))
-        assertEquals("6dp", bar.getAttributeNS(app, "trackThickness"))
+        assertEquals("4dp", bar.getAttributeNS(app, "trackThickness"))
         val card = byId("root_view")
         assertEquals("16dp", card.getAttributeNS(android, "layout_marginHorizontal"))
-        assertEquals("4dp", card.getAttributeNS(android, "layout_marginVertical"))
+        assertEquals("5dp", card.getAttributeNS(android, "layout_marginVertical"))
         val allowance = byId("profile_allowance")
         val menu = byId("menu_view")
         assertEquals("match_parent", allowance.getAttributeNS(android, "layout_width"))
         assertEquals("48dp", menu.getAttributeNS(android, "layout_width"))
         assertEquals("48dp", menu.getAttributeNS(android, "layout_height"))
+        // The check lives after the title and reserves a stable space even
+        // when not selected, while the overflow menu remains 48dp.
+        val check = byId("profile_selected_check")
+        assertTrue(check.getAttributeNS(android, "visibility").contains("View.INVISIBLE"))
+        assertSame(check.parentNode, menu.parentNode)
+        val title = nodes.single { it.getAttributeNS(android, "text") == "@{profile.name}" }
+        assertTrue(nodes.indexOf(title) < nodes.indexOf(check))
+        assertTrue(nodes.indexOf(check) < nodes.indexOf(menu))
+        assertTrue(card.getAttributeNS(android, "selected").contains("profile.active"))
         // The menu sits in the heading, no longer reserving a full-height column.
         assertSame(allowance.parentNode, menu.parentNode.parentNode)
         val info = byId("profile_allowance_info")
@@ -142,6 +152,24 @@ class ProfileCardPresentationTest {
         assertTrue(adapter.contains("bindAllowance(binding, current)"))
         assertTrue(adapter.contains("if (allowance == null) View.GONE else View.VISIBLE"))
         assertTrue(adapter.contains("profileAllowanceProgress.progress = 0"))
+    }
+
+    @Test fun compactAddPreservesToolbarTitleAndTouchTarget() {
+        for (width in listOf(320f, 360f, 393f, 412f)) {
+            val innerWidth = width - 8f // trailing toolbar gutter
+            assertEquals(width < 340f, ProfileManagementLayout.useCompactAdd(innerWidth, 1f))
+            assertTrue(ProfileManagementLayout.useCompactAdd(innerWidth, 1.3f))
+            assertTrue(ProfileManagementLayout.useCompactAdd(innerWidth, 1.5f))
+        }
+        assertFalse(ProfileManagementLayout.useCompactAdd(584f, 1.5f))
+        assertTrue(ProfileManagementLayout.useCompactAdd(Float.NaN, 1f))
+        val nodes = elements("design_profiles.xml")
+        val compact = nodes.single { it.getAttributeNS(android, "id") == "@+id/add_compact_view" }
+        val full = nodes.single { it.getAttributeNS(android, "id") == "@+id/add_view" }
+        assertEquals("48dp", compact.getAttributeNS(android, "layout_width"))
+        assertEquals("48dp", compact.getAttributeNS(android, "layout_height"))
+        assertEquals(full.getAttributeNS(android, "onClick"), compact.getAttributeNS(android, "onClick"))
+        assertEquals(full.getAttributeNS(android, "contentDescription"), compact.getAttributeNS(android, "contentDescription"))
     }
 
     @Test fun duplicateLabelDescribesAnActualLocalCloneAndDeleteIsSeparate() {

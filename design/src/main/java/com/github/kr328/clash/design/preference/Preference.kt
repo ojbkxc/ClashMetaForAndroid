@@ -15,6 +15,6 @@ interface Preference {
             view.isEnabled = value
             view.isClickable = value
             view.isFocusable = value
-            view.alpha = if (value) 1.0f else 0.33f
+            view.alpha = if (value) 1.0f else 0.62f
         }
 }

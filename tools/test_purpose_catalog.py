@@ -224,24 +224,31 @@ class PurposeCatalogTest(unittest.TestCase):
     def test_configured_first_library_and_local_target_search(self):
         sheet = SHEET.read_text()
         choice = CHOICE.read_text()
-        self.assertIn("private var catalogOpen = false", sheet)
-        self.assertIn("LocalPurposeFilter.Configured", sheet)
+        self.assertIn("private var catalogOpen = fullPage", sheet)
+        self.assertRegex(sheet, r"scopeFilters\s*=\s*listOf\(LocalPurposeFilter.Configured,\s*LocalPurposeFilter.Common,\s*LocalPurposeFilter.All\)")
+        self.assertIn("filter = if (hasConfigured(snapshot)) LocalPurposeFilter.Configured else LocalPurposeFilter.Common", sheet)
         self.assertIn("if (!catalogOpen || query.isNotBlank()", sheet)
         self.assertIn("!hasConfigured(snapshot))", sheet)
         self.assertIn("confirmResetAll()", sheet)
         self.assertIn("local_purpose_restore_default_label", sheet)
         self.assertIn("snapshot.customRoutes", sheet)
         self.assertIn("showWebsiteForm()", sheet)
-        self.assertIn("CustomWebsiteRoute.normalizeId", sheet)
+        self.assertIn("CustomWebsiteRoute.normalizePastedId", sheet)
+        self.assertIn("FLAG_SECURE", sheet)
+        self.assertIn("input.text?.clear()", sheet)
         self.assertIn("local_purpose_save_apply", sheet)
-        self.assertIn("snapshot.selectableGroups", sheet)
+        target_model = MODEL.with_name("LocalPurposeTargets.kt").read_text()
+        self.assertIn("snapshot.selectableGroups", target_model)
+        self.assertIn("LocalPurposeTargets(snapshot, restoreOnly)", sheet)
+        self.assertIn("targets?.choices(id)", sheet)
         self.assertIn("showProxyChoiceSheet", sheet)
         # Search results carry stable original choice indices, rather than
         # using filtered list positions as target identities.
         self.assertIn("visible.getOrNull(position)", choice)
         self.assertIn("index in options.disabled", choice)
         self.assertIn("onChoose(index)", choice)
-        self.assertIn("labels.indices.filter", choice)
+        self.assertIn("ProxyChoiceSearchIndex", choice)
+        self.assertIn("searchIndex.match(query)", choice)
         self.assertIn("IME_FLAG_NO_PERSONALIZED_LEARNING", sheet)
         self.assertIn("IMPORTANT_FOR_AUTOFILL_NO", sheet)
         self.assertIn("IME_FLAG_NO_PERSONALIZED_LEARNING", choice)
@@ -255,6 +262,24 @@ class PurposeCatalogTest(unittest.TestCase):
                         "local_purpose_target_saved_unavailable"):
                 self.assertTrue(strings[key], (lang, key))
         self.assertNotRegex(sheet + choice, r'\b(?:startVpn|startClash|startService|startForegroundService|selectProxy|OkHttpClient|HttpURLConnection|WebView)\b')
+
+    def test_standalone_page_keeps_quick_add_reset_and_receipt_focus_separate(self):
+        sheet = SHEET.read_text()
+        design = SHEET.parent.parent / "LocalPurposeDesign.kt"
+        self.assertIn("scopeTabs()", sheet)
+        self.assertIn("requestResetAll()", sheet)
+        self.assertIn("pageMore", design.read_text())
+        self.assertIn("panel.requestResetAll()", design.read_text())
+        # Receipt-driven focus is distinct from ordinary refresh. It switches to
+        # Configured for saved custom IDs, and a restored built-in remains locatable.
+        update = sheet.split("fun update(snapshot: LocalPurposeRoutes", 1)[1].split("fun showFailure()", 1)[0]
+        self.assertIn("savedPurpose != null", update)
+        self.assertIn("snapshot.group(savedPurpose).isNotEmpty()", update)
+        self.assertIn("LocalPurposeFilter.Configured", update)
+        self.assertIn("list.setSelectionFromTop", update)
+        self.assertIn("highlightedPurpose", update)
+        self.assertIn("override fun hasStableIds() = true", sheet)
+        self.assertIn("local_purpose_no_target_available", sheet)
 
     def test_website_policy_is_distinct_from_builtin_catalog(self):
         service = POLICY.read_text()

@@ -103,25 +103,26 @@
                             android:gravity="start"
                             android:text="@string/v2board_no_server_url"
                             android:textColor="?attr/colorOnSurface"
-                            android:textSize="22sp"
-                            android:textStyle="bold" />
+                            android:textSize="20sp"
+                            android:fontFamily="sans-serif-medium" />
 
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
+                            android:layout_marginTop="8dp"
                             android:gravity="start"
                             android:text="@string/v2board_no_server_url_hint"
                             android:textColor="?attr/colorTextSecondary"
-                            android:textSize="16sp" />
+                            android:textSize="14sp" />
 
                         <com.google.android.material.button.MaterialButton
                             style="@style/PeripheralGptPrimary"
                             android:id="@+id/btn_panel_return"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:singleLine="false"
                             android:minHeight="48dp"
-                            android:layout_marginTop="20dp"
+                            android:layout_marginTop="16dp"
                             android:text="@string/ph_panel_return" />
                     </LinearLayout>
                 </ScrollView>
@@ -149,34 +150,37 @@
                             android:gravity="start"
                             android:text="@string/v2board_load_error_title"
                             android:textColor="?attr/colorOnSurface"
-                            android:textSize="22sp"
-                            android:textStyle="bold" />
+                            android:textSize="20sp"
+                            android:fontFamily="sans-serif-medium" />
 
                         <TextView
                             android:id="@+id/error_message"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
+                            android:layout_marginTop="8dp"
                             android:gravity="start"
                             android:text="@string/v2board_load_error_hint"
                             android:textColor="?attr/colorTextSecondary"
-                            android:textSize="16sp" />
+                            android:textSize="14sp" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btn_retry"
                             style="@style/PeripheralGptPrimary"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="20dp"
+                            android:singleLine="false"
+                            android:layout_marginTop="16dp"
                             android:text="@string/retry" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btn_error_browser"
-                            style="@style/Widget.MaterialComponents.Button.TextButton"
+                            style="@style/AppButton.Text"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:singleLine="false"
                             android:minHeight="48dp"
                             android:textAllCaps="false"
+                            android:textColor="?attr/colorOnSurface"
                             android:text="@string/pr_panel_retry_browser" />
 
                         <com.google.android.material.button.MaterialButton
@@ -184,7 +188,8 @@
                             style="@style/PeripheralGptPrimary"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="20dp"
+                            android:singleLine="false"
+                            android:layout_marginTop="16dp"
                             android:visibility="gone"
                             android:text="@string/pr_panel_retry_browser" />
                     </LinearLayout>
@@ -194,9 +199,11 @@
                     android:id="@+id/progress_bar"
                     style="@style/Widget.AppCompat.ProgressBar.Horizontal"
                     android:layout_width="match_parent"
-                    android:layout_height="3dp"
+                    android:layout_height="2dp"
                     android:layout_gravity="top"
                     android:max="100"
+                    android:progressTint="?attr/colorPrimaryButtonBg"
+                    android:progressBackgroundTint="?attr/colorCardBackground"
                     android:visibility="gone" />
             </FrameLayout>
         </LinearLayout>

@@ -124,6 +124,8 @@ object ProfileProcessor {
                     context.processingDir,
                     if (newUrl) null else context.pendingDir.resolve(uuid.toString()),
                     replacePrimary = pending.type != Profile.Type.File,
+                    previousPrimary = previous?.takeIf { it.type == pending.type && it.source == pending.source }
+                        ?.let { context.importedDir.resolve(uuid.toString()).resolve("config.yaml") },
                 )
                 pending to previous
             }
@@ -164,6 +166,8 @@ object ProfileProcessor {
                     context.processingDir,
                     previous?.takeIf { it.source == source }?.let { context.importedDir.resolve(uuid.toString()) },
                     replacePrimary = true,
+                    previousPrimary = previous?.takeIf { it.type == Profile.Type.Url && it.source == source }
+                        ?.let { context.importedDir.resolve(uuid.toString()).resolve("config.yaml") },
                 )
                 pending to previous
             }
@@ -183,7 +187,9 @@ object ProfileProcessor {
             val old = edit {
                 val current = ImportedDao().queryByUUID(uuid) ?: error("subscription:changed")
                 check(current.type != Profile.Type.File) { "subscription:invalid" }
-                ProfileStorage.stage(context.processingDir, context.importedDir.resolve(uuid.toString()), replacePrimary = true)
+                val installed = context.importedDir.resolve(uuid.toString())
+                ProfileStorage.stage(context.processingDir, installed, replacePrimary = true,
+                    previousPrimary = installed.resolve("config.yaml"))
                 current
             }
             val draft = Pending(uuid, old.name, old.type, old.source, old.interval, 0, 0, 0, 0)

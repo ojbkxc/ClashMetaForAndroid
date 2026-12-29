@@ -109,7 +109,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         !allowedPage(design.webView.url) || sync.session.identity() != before) continue
                     if (checked.isFailure) {
                         D.record(D.Source.ACCOUNT, D.Event.SIGN_IN_FAILED, D.Level.WARNING)
-                        design.showToast(SubscriptionFailure.from(checked.exceptionOrNull()).messageId, ToastDuration.Long)
+                        design.showToast(SubscriptionFailure.message(this@V2BoardActivity, checked.exceptionOrNull()), ToastDuration.Long)
                         continue
                     }
                     sync.session.save(auth, "", "", origin, apiOrigin)
@@ -130,7 +130,7 @@ class V2BoardActivity : BaseActivity<V2BoardDesign>() {
                         design.showToast(result.getOrNull().orEmpty(), ToastDuration.Short)
                         design.loadUrl("$origin/#/stage")
                     } else {
-                        design.showToast(SubscriptionFailure.from(result.exceptionOrNull()).messageId, ToastDuration.Long)
+                        design.showToast(SubscriptionFailure.message(this@V2BoardActivity, result.exceptionOrNull()), ToastDuration.Long)
                     }
                 }
             }

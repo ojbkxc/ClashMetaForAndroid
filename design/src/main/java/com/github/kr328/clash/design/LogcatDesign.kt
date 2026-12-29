@@ -3,6 +3,11 @@ package com.github.kr328.clash.design
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.DialogInterface
+import android.text.Layout
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.view.View
 import androidx.core.content.getSystemService
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -12,11 +17,14 @@ import com.github.kr328.clash.common.log.LogPrivacy
 import com.github.kr328.clash.common.log.DiagnosticJournal
 import com.github.kr328.clash.design.adapter.LogMessageAdapter
 import com.github.kr328.clash.design.databinding.DesignLogcatBinding
+import com.github.kr328.clash.design.model.DiagnosticControlsGeometry
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.util.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 class LogcatDesign(
     context: Context,
@@ -40,6 +48,12 @@ class LogcatDesign(
             CaptureStatus.Live -> R.string.diag_core_live
             CaptureStatus.Unavailable -> R.string.diag_core_unavailable
         })
+        // Color reflects capture state only; it does not assert proxy reachability.
+        binding.captureStatus.setTextColor(context.resolveThemedColor(when (status) {
+            CaptureStatus.Live -> R.attr.colorStatusSuccess
+            CaptureStatus.Unavailable -> R.attr.colorStatusWarning
+            else -> R.attr.colorTextSecondary
+        }))
     }
 
     private val binding = DesignLogcatBinding
@@ -110,7 +124,36 @@ class LogcatDesign(
             .setMessage(R.string.diag_clear_confirm)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.clear) { _, _ -> requests.trySend(Request.ClearAll) }
-            .show()
+            .show().getButton(DialogInterface.BUTTON_POSITIVE)
+            ?.setTextColor(context.resolveThemedColor(R.attr.colorStatusError))
+    }
+
+    private fun layoutDiagnosticActions() {
+        val actions = binding.diagnosticActions
+        val available = actions.width - actions.paddingStart - actions.paddingEnd
+        if (available <= 0) return
+
+        val gap = (8 * context.resources.displayMetrics.density).roundToInt()
+        fun requiredWidth(button: TextView): Int =
+            ceil(Layout.getDesiredWidth(button.text, button.paint)).toInt() +
+                button.compoundPaddingStart + button.compoundPaddingEnd
+        val stack = DiagnosticControlsGeometry.stackActions(
+            available, requiredWidth(binding.exportAllLogs), requiredWidth(binding.clearAllLogs), gap,
+        )
+        val orientation = if (stack) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        if (actions.orientation == orientation) return
+        actions.orientation = orientation
+        listOf(binding.exportAllLogs, binding.clearAllLogs).forEachIndexed { index, button ->
+            button.layoutParams = LinearLayout.LayoutParams(
+                if (stack) LinearLayout.LayoutParams.MATCH_PARENT else 0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                if (stack) 0f else 1f,
+            ).apply {
+                if (index == 0) {
+                    if (stack) bottomMargin = gap / 2 else marginEnd = gap
+                }
+            }
+        }
     }
 
     suspend fun patchMessages(messages: List<LogMessage>, removed: Int, appended: Int) {
@@ -135,7 +178,14 @@ class LogcatDesign(
         binding.streaming = streaming
         binding.captureStatus.visibility = if (diagnostic) View.VISIBLE else View.GONE
         binding.diagnosticActions.visibility = if (diagnostic) View.VISIBLE else View.GONE
-        if (diagnostic) setCaptureStatus(CaptureStatus.NotReady)
+        if (diagnostic) {
+            setCaptureStatus(CaptureStatus.NotReady)
+            binding.diagnosticActions.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                layoutDiagnosticActions()
+            }
+        }
+        binding.diagnosticControlsContent.limitReadableWidth()
+        binding.recyclerList.limitReadableWidth()
         binding.exportAllLogs.setOnClickListener { requests.trySend(Request.Export) }
         binding.clearAllLogs.setOnClickListener { confirmClearAll() }
         binding.logMore.setOnClickListener { anchor ->
@@ -151,9 +201,17 @@ class LogcatDesign(
                         setSingleLine(true)
                         if (diagnostic) setHint(R.string.diag_search_hint)
                         setText(search)
+                        setSelection(text?.length ?: 0)
+                    }
+                    val gutter = (20 * context.resources.displayMetrics.density).roundToInt()
+                    val content = FrameLayout(context).apply {
+                        setPaddingRelative(gutter, gutter / 5, gutter, 0)
+                        addView(field, FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                        ))
                     }
                     com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
-                        .setTitle(R.string.log_search).setView(field)
+                        .setTitle(R.string.log_search).setView(content)
                         .setNegativeButton(R.string.cancel, null)
                         .setNeutralButton(R.string.clear) { _, _ -> search = ""; renderMessages() }
                         .setPositiveButton(android.R.string.ok) { _, _ -> search = field.text.toString(); renderMessages() }
@@ -215,7 +273,8 @@ class LogcatDesign(
                             .setMessage(R.string.pg_delete_saved)
                             .setNegativeButton(R.string.cancel, null)
                             .setPositiveButton(R.string.delete) { _, _ -> requests.trySend(Request.Delete) }
-                            .show()
+                            .show().getButton(DialogInterface.BUTTON_POSITIVE)
+                            ?.setTextColor(context.resolveThemedColor(R.attr.colorStatusError))
                         true
                     }
                 }

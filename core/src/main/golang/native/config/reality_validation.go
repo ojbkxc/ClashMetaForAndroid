@@ -21,15 +21,13 @@ func realityMissingPublicKey(proxy map[string]any) bool {
 	if proxy["type"] != "vless" {
 		return false
 	}
-	var value func(string) any
-	switch fields := proxy["reality-opts"].(type) {
-	case map[string]any:
-		value = func(key string) any { return fields[key] }
-	case map[any]any:
-		value = func(key string) any { return fields[key] }
+	opts := coreImportField(proxy, "reality-opts")
+	switch opts.(type) {
+	case map[string]any, map[any]any:
 	default:
 		return false
 	}
+	value := func(key string) any { return coreImportField(opts, key) }
 	key := value("public-key")
 	if key != nil {
 		s, ok := key.(string)
@@ -79,16 +77,17 @@ func validateRealityRow(proxy map[string]any) error {
 	if realityMissingPublicKey(proxy) {
 		return errRealityMissingPublicKey
 	}
-	if proxy["type"] != "vless" || !hasRealityPublicKey(proxy) {
+	publicKey, _ := coreImportField(coreImportField(proxy, "reality-opts"), "public-key").(string)
+	if proxy["type"] != "vless" || strings.TrimSpace(publicKey) == "" {
 		return nil
 	}
-	if enabled, ok := proxy["tls"].(bool); ok && !enabled {
+	if enabled, ok := coreImportField(proxy, "tls").(bool); ok && !enabled {
 		return errRealityTLSDisabled
 	}
 	// Preserve an absent name (upstream host fallback), international names and
 	// literal IPs. A URL or host:port in the SNI field cannot be repaired by
 	// guessing another server. Keep names out of exported errors.
-	name, ok := proxy["servername"].(string)
+	name, ok := coreImportField(proxy, "servername").(string)
 	if !ok || name == "" {
 		return nil
 	}
@@ -102,28 +101,36 @@ func validateRealityRow(proxy map[string]any) error {
 }
 
 func validateRealityOptions(cfg *config.RawConfig, _ string) error {
-	for _, proxy := range cfg.Proxy {
+	for i, proxy := range cfg.Proxy {
 		if err := validateRealityRow(proxy); err != nil {
-			return err
+			return realityRowFailure(i+1, proxy, err)
 		}
 	}
 	for _, provider := range cfg.ProxyProvider {
 		switch payload := provider["payload"].(type) {
 		case []map[string]any:
-			for _, proxy := range payload {
+			for i, proxy := range payload {
 				if err := validateRealityRow(proxy); err != nil {
-					return err
+					return realityRowFailure(i+1, proxy, err)
 				}
 			}
 		case []any:
-			for _, item := range payload {
+			for i, item := range payload {
 				if proxy, ok := item.(map[string]any); ok {
 					if err := validateRealityRow(proxy); err != nil {
-						return err
+						return realityRowFailure(i+1, proxy, err)
 					}
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func realityRowFailure(index int, proxy map[string]any, err error) error {
+	reason := "invalid-reality"
+	if errors.Is(err, errRealityMissingPublicKey) {
+		reason = "missing-reality-key"
+	}
+	return rowFailure(index, proxy["type"], reason, err)
 }

@@ -7,10 +7,19 @@ import org.junit.Test
 class SubscriptionSheetLayoutTest {
     @Test fun secondaryActionsStackOnNarrowOrLargeFontScreens() {
         assertFalse(SubscriptionSheetLayout.stackSecondary(320f, 1f))
+        assertTrue(SubscriptionSheetLayout.stackSecondary(280f, 1f))
         assertTrue(SubscriptionSheetLayout.stackSecondary(240f, 1f))
         assertTrue(SubscriptionSheetLayout.stackSecondary(320f, 1.5f))
         assertTrue(SubscriptionSheetLayout.stackSecondary(Float.NaN, 1f))
     }
+    @Test fun readableSheetGuttersFollowMeasuredWindow() {
+        for (width in listOf(320f, 360f, 393f, 412f, 600f)) {
+            assertEquals(20f, SubscriptionSheetLayout.horizontalInsetDp(width), 0.01f)
+        }
+        assertEquals(120f, SubscriptionSheetLayout.horizontalInsetDp(800f), 0.01f)
+        assertEquals(20f, SubscriptionSheetLayout.horizontalInsetDp(Float.NaN), 0.01f)
+    }
+
     @Test fun typicalPhoneShowsPasteBesideLink() {
         assertFalse(SubscriptionSheetLayout.stackPaste(320f, 80f, 1f))
     }
@@ -44,6 +53,12 @@ class SubscriptionSheetLayoutTest {
         val footer = body.substringAfter("val container = LinearLayout")
         assertTrue(form.contains("addView(urlLayout"))
         assertTrue(form.contains("addView(extra)"))
+        assertTrue(form.contains("addView(nameLayout)"))
+        assertTrue(form.indexOf("addView(urlLayout") < form.indexOf("addView(nameLayout)"))
+        val advanced = source.substringAfter("val extra = LinearLayout").substringBefore("val more = textButton")
+        assertTrue(advanced.contains("visibility = View.GONE"))
+        assertTrue(advanced.contains("addView(interval)"))
+        assertFalse(advanced.contains("addView(nameLayout)"))
         assertFalse(form.contains("addView(importButton"))
         assertTrue(footer.contains("addView(scroll"))
         assertTrue(footer.contains("addView(importButton"))

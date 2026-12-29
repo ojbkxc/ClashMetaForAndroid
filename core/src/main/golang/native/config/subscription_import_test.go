@@ -186,7 +186,7 @@ func TestShareListFailsClosedAndNeverConvertsURLOrHTMLError(t *testing.T) {
 	if err := os.WriteFile(path, invalidBytes, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := normalizePrimarySubscription(path); err != errDownloadInvalid {
+	if err := normalizePrimarySubscription(path); !errors.Is(err, errDownloadInvalid) {
 		t.Fatal("expected safe staging failure")
 	}
 	actual, _ := os.ReadFile(path)

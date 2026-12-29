@@ -1,10 +1,13 @@
 package com.github.kr328.clash.design
 
 import android.content.Context
+import android.content.DialogInterface
 import android.view.View
 import com.github.kr328.clash.design.databinding.DesignSyncLogBinding
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.layoutInflater
+import com.github.kr328.clash.design.util.limitReadableWidth
+import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.util.root
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,7 +41,8 @@ class SyncLogDesign(context: Context) : Design<SyncLogDesign.Request>(context) {
                 .setTitle(R.string.log_clear_prompt)
                 .setNegativeButton(R.string.btn_cancel, null)
                 .setPositiveButton(R.string.clear) { _, _ -> requests.trySend(request) }
-                .show()
+                .show().getButton(DialogInterface.BUTTON_POSITIVE)
+                ?.setTextColor(context.resolveThemedColor(R.attr.colorStatusError))
         } else {
             requests.trySend(request)
         }
@@ -47,5 +51,6 @@ class SyncLogDesign(context: Context) : Design<SyncLogDesign.Request>(context) {
     init {
         binding.self = this
         binding.activityBarLayout.applyFrom(context)
+        binding.syncReadableBody.limitReadableWidth()
     }
 }

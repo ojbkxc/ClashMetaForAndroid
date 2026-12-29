@@ -2,6 +2,7 @@ package com.github.kr328.clash.design
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.DialogInterface
 import android.view.View
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -9,6 +10,8 @@ import android.webkit.WebViewClient
 import com.github.kr328.clash.design.databinding.DesignV2boardWebviewBinding
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.layoutInflater
+import com.github.kr328.clash.design.util.limitReadableWidth
+import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.util.root
 
 class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Design<V2BoardDesign.Request>(context) {
@@ -50,6 +53,9 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
         binding.self = this
 
         binding.activityBarLayout.applyFrom(context)
+        // Limit only native empty/error messages, never the remote account WebView.
+        binding.emptyView.limitReadableWidth()
+        binding.errorView.limitReadableWidth()
 
         binding.btnPanelMore.setOnClickListener { anchor ->
             androidx.appcompat.widget.PopupMenu(context, anchor).apply {
@@ -59,11 +65,13 @@ class V2BoardDesign(context: Context, configureProfile: (WebView) -> Unit) : Des
                 }
                 if (signOutAvailable) menu.add(R.string.panel_sign_out_this_app).setOnMenuItemClickListener {
                     com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                        .setTitle(R.string.panel_sign_out_this_app)
                         .setMessage(R.string.ph_sign_out_confirm)
                         .setNegativeButton(R.string.cancel, null)
                         .setPositiveButton(R.string.panel_sign_out_this_app) { _, _ ->
                             requests.trySend(Request.SignOut)
-                        }.show()
+                        }.show().getButton(DialogInterface.BUTTON_POSITIVE)
+                        ?.setTextColor(context.resolveThemedColor(R.attr.colorStatusError))
                     true
                 }
             }.show()

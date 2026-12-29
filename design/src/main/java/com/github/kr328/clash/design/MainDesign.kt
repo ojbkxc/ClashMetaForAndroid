@@ -254,6 +254,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         // Refresh the quick-sync affordance independently of the hero cache.
         showSyncShortcut = state.showSyncShortcut(loggedIn)
         binding.showQuickSync = showSyncShortcut
+        // With the management chevron visible, reserve its independent width
+        // as well as the leading icon; no need to squeeze a large-font title.
+        binding.homeProfileSummary.primaryChromeWidthDp = if (showSyncShortcut) 28f else 50f
         updateSyncRotation()
         // The sign-in hero already opens the same screen. Keep the header for local profiles.
         binding.accountLabel.visibility = if (state == HomeConnectionState.SignIn) View.INVISIBLE else View.VISIBLE
@@ -361,11 +364,20 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             // Tinting a whole ripple can also tint its mask; set the exact
             // circular state drawable instead, with no inherited button shadow.
             statusIcon.backgroundTintList = null
-            statusIcon.setBackgroundResource(if (active) R.drawable.bg_home_hero_symbol_active
-                else R.drawable.bg_home_hero_symbol)
-            statusIcon.imageTintList = ColorStateList.valueOf(
-                if (active) android.graphics.Color.WHITE else colorTextPrimary
-            )
+            statusIcon.setBackgroundResource(when {
+                active -> R.drawable.bg_home_hero_symbol_active
+                state == HomeConnectionState.Ready -> R.drawable.bg_home_hero_symbol_ready
+                else -> R.drawable.bg_home_hero_symbol
+            })
+            if (state == HomeConnectionState.Ready) {
+                (statusIcon.background as? android.graphics.drawable.RippleDrawable)?.setColor(
+                    ColorStateList.valueOf((colorModeSelectedText and 0x00FFFFFF) or 0x26000000))
+            }
+            statusIcon.imageTintList = ColorStateList.valueOf(when {
+                active -> android.graphics.Color.WHITE
+                state == HomeConnectionState.Ready -> colorModeSelectedText
+                else -> colorTextPrimary
+            })
             statusIcon.contentDescription = if (state.usesPowerControl) context.getString(when (state) {
                 HomeConnectionState.Ready -> R.string.home_tap_connect
                 HomeConnectionState.Connected -> R.string.home_tap_disconnect
@@ -617,7 +629,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             val card = ProfileCardPresentation(
                 profileName?.takeIf { it.isNotBlank() }
                     ?: context.getString(if (hasActiveProfile) R.string.profile else R.string.home_no_active_subscription),
-                subtitle?.takeIf(String::isNotBlank), expiryText?.takeIf(String::isNotBlank),
+                subtitle?.takeIf(String::isNotBlank)
+                    ?: if (!hasActiveProfile && profileName.isNullOrBlank())
+                        context.getString(R.string.home_open_subscriptions_hint) else null,
+                expiryText?.takeIf(String::isNotBlank),
                 expiryColor ?: colorTextSecondary, flowInfo, flowDescription, flowPercentText,
                 flowPercentDescription, flowProgress.coerceIn(0, 1000),
             )
@@ -625,9 +640,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             if (previous == card) return@withContext
             lastProfileCard = card
             binding.profileTitle.setTextIfChanged(card.title)
-            binding.profileTitle.setDescriptionIfChanged(card.title)
+            // Management is one focus target, while add/sync are independent.
+            // Speak the complete title, details and expiry even if visual text wraps.
+            binding.homeProfileOpenRow.setDescriptionIfChanged(
+                listOfNotNull(card.title, card.detail, card.expiry).joinToString(", ")
+            )
             binding.profileSubtitle.setTextIfChanged(card.detail)
-            binding.profileSubtitle.setDescriptionIfChanged(card.detail)
             binding.profileSubtitle.visibility = if (card.detail == null) View.GONE else View.VISIBLE
             binding.profileExpiry.setTextIfChanged(card.expiry)
             if (previous?.expiryColor != card.expiryColor)
@@ -714,6 +732,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         binding.statusTitle.setOnClickListener { onStatusModeClicked() }
         binding.homeHeader.limitReadableWidth()
         binding.homeReadableBody.limitReadableWidth()
+        // Unlike node summaries, the subscription row also owns the leading
+        // icon and sometimes a management chevron. renderHero reserves these.
+        binding.homeProfileSummary.primaryTextWidthDp = 112f
         binding.btnQuickSync.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 syncFocusObserver = v.viewTreeObserver.also {

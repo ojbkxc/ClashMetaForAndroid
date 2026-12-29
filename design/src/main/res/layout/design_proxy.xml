@@ -50,21 +50,19 @@
                             android:layout_width="48dp"
                             android:layout_height="48dp"
                             android:layout_centerVertical="true"
-                            android:layout_marginStart="2dp"
                             android:layout_toStartOf="@id/url_test_layout"
                             android:background="?attr/selectableItemBackgroundBorderless"
                             android:clickable="true"
                             android:contentDescription="@string/route_find_filter"
                             android:focusable="true"
-                            android:padding="12dp"
-                            android:src="@drawable/ic_baseline_search" />
+                            android:padding="13dp"
+                            android:src="@drawable/ic_proxy_search_line" />
 
                         <FrameLayout
                             android:id="@+id/url_test_layout"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
                             android:layout_centerVertical="true"
-                            android:layout_marginStart="2dp"
                             android:layout_toStartOf="@id/menu_view">
 
                             <ImageView
@@ -77,14 +75,17 @@
                                 android:contentDescription="@string/route_combined_test_note"
                                 android:focusable="true"
                                 android:onClick="@{() -> self.requestQuickTest()}"
-                                android:padding="12dp"
-                                android:src="@drawable/ic_baseline_flash_on" />
+                                android:padding="13dp"
+                                android:src="@drawable/ic_proxy_test_line" />
 
                             <ProgressBar
                                 android:id="@+id/url_test_progress_view"
-                                android:layout_width="48dp"
-                                android:layout_height="48dp"
-                                android:padding="3dp"
+                                android:layout_width="24dp"
+                                android:layout_height="24dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@string/route_card_testing"
+                                android:indeterminate="true"
+                                android:indeterminateTint="?attr/colorOnSurface"
                                 android:visibility="gone" />
                         </FrameLayout>
 
@@ -94,12 +95,11 @@
                             android:layout_height="48dp"
                             android:layout_alignParentEnd="true"
                             android:layout_centerVertical="true"
-                            android:layout_marginStart="2dp"
                             android:background="?attr/selectableItemBackgroundBorderless"
                             android:clickable="true"
                             android:contentDescription="@string/more"
                             android:focusable="true"
-                            android:padding="12dp"
+                            android:padding="13dp"
                             android:src="@drawable/ic_baseline_more_vert" />
                     </RelativeLayout>
                 </com.github.kr328.clash.design.view.ActivityBarLayout>
@@ -119,10 +119,10 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginHorizontal="16dp"
-                            android:background="@drawable/bg_proxy_soft_pill"
+                            android:background="@drawable/bg_proxy_mode_track"
                             android:orientation="horizontal"
                             android:paddingHorizontal="3dp"
-                            android:paddingVertical="1dp">
+                            android:paddingVertical="0dp">
                             <Button
                                 android:id="@+id/route_mode_rule"
                                 style="?attr/borderlessButtonStyle"
@@ -132,7 +132,9 @@
                                 android:layout_weight="1"
                                 android:minWidth="0dp"
                                 android:minHeight="48dp"
-                                android:paddingHorizontal="4dp"
+                                android:paddingHorizontal="6dp"
+                                android:paddingVertical="0dp"
+                                android:includeFontPadding="false"
                                 android:text="@string/route_mode_rule_label"
                                 android:textAllCaps="false"
                                 android:textSize="14sp" />
@@ -145,7 +147,9 @@
                                 android:layout_weight="1"
                                 android:minWidth="0dp"
                                 android:minHeight="48dp"
-                                android:paddingHorizontal="4dp"
+                                android:paddingHorizontal="6dp"
+                                android:paddingVertical="0dp"
+                                android:includeFontPadding="false"
                                 android:text="@string/route_mode_global_label"
                                 android:textAllCaps="false"
                                 android:textSize="14sp" />
@@ -303,7 +307,7 @@
                                 android:paddingVertical="8dp"
                                 android:text="@string/local_purpose_quick"
                                 android:contentDescription="@string/local_purpose_entry"
-                                android:textColor="?attr/colorOnSurface"
+                                android:textColor="?attr/colorPrimaryButtonText"
                                 android:textSize="12.5sp"
                                 android:textStyle="bold"
                                 android:visibility="gone" />
@@ -329,7 +333,7 @@
                                 android:layout_height="18dp"
                                 android:alpha="0.6"
                                 android:importantForAccessibility="no"
-                                android:src="@drawable/ic_baseline_search" />
+                                android:src="@drawable/ic_proxy_search_line" />
 
                             <EditText
                                 android:id="@+id/search_input"
@@ -368,7 +372,7 @@
                 <View
                     android:id="@+id/elevation_view"
                     android:layout_width="match_parent"
-                    android:layout_height="4dp"
+                    android:layout_height="0dp"
                     android:background="@android:color/transparent" />
             </LinearLayout>
 

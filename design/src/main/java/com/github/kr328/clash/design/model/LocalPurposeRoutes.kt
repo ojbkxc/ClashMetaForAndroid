@@ -1,5 +1,6 @@
 package com.github.kr328.clash.design.model
 
+import java.net.URI
 import java.util.Locale
 
 object CustomWebsiteRoute {
@@ -20,6 +21,26 @@ object CustomWebsiteRoute {
         val last = labels.last()
         if (last in reserved || last.none { it in 'a'..'z' }) return null
         return PREFIX + host
+    }
+
+    /** Accept a pasted ordinary web URL for editing only. Keep only its exact
+     * host; no path, port, credentials, query, fragment, or network lookup is
+     * carried into the saved route ID. Storage/native validation stays strict. */
+    fun normalizePastedId(raw: String): String? {
+        if (raw.length > 8192 || raw.any(Char::isISOControl)) return null
+        normalizeId(raw)?.let { return it }
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("//") || trimmed.contains('\\') || trimmed.isEmpty()) return null
+        val candidate = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)) trimmed else "https://$trimmed"
+        val url = try { URI(candidate) } catch (_: java.net.URISyntaxException) { return null }
+        if (!url.scheme.equals("https", ignoreCase = true) && !url.scheme.equals("http", ignoreCase = true)) return null
+        if (url.rawUserInfo != null || url.port !in -1..65535 || url.port == 0) return null
+        val host = url.host ?: return null
+        // A URI with an empty explicit port or other non-host authority is
+        // ambiguous and must not silently be normalized.
+        if (!url.rawAuthority.equals(host + if (url.port == -1) "" else ":" + url.port, ignoreCase = true)) return null
+        return normalizeId(host)
     }
 
     fun host(id: String): String? = if (id.startsWith(PREFIX))
@@ -143,12 +164,47 @@ enum class LocalPurposeKind(val wireName: String, val section: LocalPurposeSecti
                 YouTube -> listOf("YouTube", "You Tube", "油管")
                 Netflix -> listOf("Netflix", "网飞", "奈飞")
                 DisneyPlus -> listOf("Disney+", "Disney Plus", "迪士尼")
+                Bilibili -> listOf("B站", "哔哩哔哩", "嗶哩嗶哩", "Bili")
+                Douyin -> listOf("抖音", "Dou Yin")
+                Baidu -> listOf("百度")
+                TencentVideo -> listOf("腾讯视频", "騰訊視頻", "Tencent Video")
+                TencentSocial -> listOf("微信", "WeChat", "QQ", "Qzone", "朋友圈")
+                DeepSeek -> listOf("Deep Seek", "深度求索")
+                Alibaba -> listOf("淘宝", "淘寶", "天猫", "天貓", "1688", "Taobao", "Tmall")
+                Xiaohongshu -> listOf("小红书", "小紅書", "RedNote", "XHS")
+                Microsoft -> listOf("微软", "微軟", "Office", "Outlook")
+                Apple -> listOf("苹果", "蘋果", "iCloud")
+                GitHub -> listOf("Git Hub")
+                GitLab -> listOf("Git Lab")
+                HuggingFace -> listOf("Hugging Face")
+                Telegram -> listOf("电报", "電報", "TG")
+                WhatsApp -> listOf("Whats App")
+                Facebook -> listOf("脸书", "臉書")
+                Instagram -> listOf("IG")
+                X -> listOf("Twitter", "推特")
+                LinkedIn -> listOf("Linked In", "领英", "領英")
+                TikTok -> listOf("Tik Tok")
+                PrimeVideo -> listOf("Prime Video")
+                HboMax -> listOf("HBO Max")
+                PlayStation -> listOf("Play Station", "PSN")
+                Nintendo -> listOf("任天堂", "Switch")
+                Qwen -> listOf("通义千问", "通義千問", "千问")
+                Kimi -> listOf("月之暗面", "Moonshot")
+                Zhipu -> listOf("智谱", "智譜", "ChatGLM")
+                Jd -> listOf("京东", "京東")
+                Meituan -> listOf("美团", "美團", "大众点评", "大眾點評")
+                Amap -> listOf("高德")
+                Didi -> listOf("滴滴")
+                Railway -> listOf("12306")
+                Wps -> listOf("金山文档", "金山文檔")
+                AliDrive -> listOf("阿里云盘", "阿里雲盤")
                 else -> emptyList()
             }.any { it.contains(needle, ignoreCase = true) }
     }
 
     companion object {
-        fun fromWire(value: String): LocalPurposeKind? = values().firstOrNull { it.wireName == value }
+        private val byWire = values().associateBy { it.wireName }
+        fun fromWire(value: String): LocalPurposeKind? = byWire[value]
     }
 }
 

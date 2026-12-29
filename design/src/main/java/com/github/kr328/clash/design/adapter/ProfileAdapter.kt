@@ -29,6 +29,7 @@ class ProfileAdapter(
 
     /** Payloads refresh only changed subscription rows, preserving list position. */
     fun refreshFeedback(uuids: Set<UUID>) {
+        if (uuids.isEmpty()) return
         profiles.forEachIndexed { index, profile ->
             if (profile.uuid in uuids) notifyItemChanged(index, FEEDBACK_PAYLOAD)
         }
@@ -55,9 +56,6 @@ class ProfileAdapter(
         val binding = holder.binding
 
         binding.updateRequested = states.isRequested(current.uuid)
-        if (current === binding.profile)
-            return
-
         binding.profile = current
         bindAllowance(binding, current)
         binding.setClicked {
@@ -65,6 +63,20 @@ class ProfileAdapter(
         }
         binding.setMenu {
             onMenuClicked(current)
+        }
+    }
+
+    override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
+        // Feedback changes affect only the pending-update label. A full bind
+        // always re-evaluates metadata, including when a mutable Profile was
+        // updated in place or a view was detached when the receipt arrived.
+        val profile = profiles[position]
+        if (payloads.isNotEmpty() && payloads.all { it == FEEDBACK_PAYLOAD } &&
+            holder.binding.profile?.uuid == profile.uuid) {
+            holder.binding.updateRequested = states.isRequested(profile.uuid)
+            holder.binding.executePendingBindings()
+        } else {
+            onBindViewHolder(holder, position)
         }
     }
 

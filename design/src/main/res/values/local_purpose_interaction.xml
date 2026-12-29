@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_website_input_explanation">Paste a hostname or web address. Only its exact host is saved after confirmation; subscription rules still take precedence.</string>
+    <string name="local_purpose_no_target_available">No selectable route is available. Refresh the current subscription and try again.</string>
+    <string name="local_purpose_entry_unavailable">Routing is not available right now. Select Rule mode and try again.</string>
+</resources>

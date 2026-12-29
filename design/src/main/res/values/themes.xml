@@ -28,6 +28,10 @@
         <item name="textInputStyle">@style/AppTextInput.Outlined</item>
         <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
         <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
+        <item name="textAppearanceBody1">@style/AppTextAppearance.Body</item>
+        <item name="textAppearanceBody2">@style/AppTextAppearance.Secondary</item>
+        <item name="textAppearanceSubtitle2">@style/AppTextAppearance.Section</item>
+        <item name="textAppearanceCaption">@style/AppTextAppearance.Caption</item>
         <item name="colorSurface">@color/color_light_surface</item>
         <item name="colorOnSurface">@color/color_light_text_primary</item>
         <item name="colorControlNormal">@color/color_light_text_primary</item>
@@ -72,6 +76,10 @@
         <item name="textInputStyle">@style/AppTextInput.Outlined</item>
         <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
         <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
+        <item name="textAppearanceBody1">@style/AppTextAppearance.Body</item>
+        <item name="textAppearanceBody2">@style/AppTextAppearance.Secondary</item>
+        <item name="textAppearanceSubtitle2">@style/AppTextAppearance.Section</item>
+        <item name="textAppearanceCaption">@style/AppTextAppearance.Caption</item>
         <item name="colorSurface">@color/color_dark_surface</item>
         <item name="colorOnSurface">@color/color_dark_text_primary</item>
         <item name="colorControlNormal">@color/color_dark_text_primary</item>
@@ -123,6 +131,10 @@
         <item name="textInputStyle">@style/AppTextInput.Outlined</item>
         <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
         <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
+        <item name="textAppearanceBody1">@style/AppTextAppearance.Body</item>
+        <item name="textAppearanceBody2">@style/AppTextAppearance.Secondary</item>
+        <item name="textAppearanceSubtitle2">@style/AppTextAppearance.Section</item>
+        <item name="textAppearanceCaption">@style/AppTextAppearance.Caption</item>
         <item name="colorSurface">@color/color_light_surface</item>
         <item name="colorOnSurface">@color/color_light_text_primary</item>
         <item name="colorControlNormal">@color/color_light_text_primary</item>
@@ -165,6 +177,10 @@
         <item name="textInputStyle">@style/AppTextInput.Outlined</item>
         <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
         <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
+        <item name="textAppearanceBody1">@style/AppTextAppearance.Body</item>
+        <item name="textAppearanceBody2">@style/AppTextAppearance.Secondary</item>
+        <item name="textAppearanceSubtitle2">@style/AppTextAppearance.Section</item>
+        <item name="textAppearanceCaption">@style/AppTextAppearance.Caption</item>
         <item name="colorSurface">@color/color_dark_surface</item>
         <item name="colorOnSurface">@color/color_dark_text_primary</item>
         <item name="colorControlNormal">@color/color_dark_text_primary</item>
@@ -216,6 +232,10 @@
         <item name="textInputStyle">@style/AppTextInput.Outlined</item>
         <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
         <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
+        <item name="textAppearanceBody1">@style/AppTextAppearance.Body</item>
+        <item name="textAppearanceBody2">@style/AppTextAppearance.Secondary</item>
+        <item name="textAppearanceSubtitle2">@style/AppTextAppearance.Section</item>
+        <item name="textAppearanceCaption">@style/AppTextAppearance.Caption</item>
         <item name="colorSurface">@color/color_light_surface</item>
         <item name="colorOnSurface">@color/color_light_text_primary</item>
         <item name="colorControlNormal">@color/color_light_text_primary</item>
@@ -259,6 +279,10 @@
         <item name="textInputStyle">@style/AppTextInput.Outlined</item>
         <item name="materialAlertDialogTheme">@style/AppAlertDialogOverlay</item>
         <item name="textAppearanceHeadline6">@style/AppTextAppearance.Title</item>
+        <item name="textAppearanceBody1">@style/AppTextAppearance.Body</item>
+        <item name="textAppearanceBody2">@style/AppTextAppearance.Secondary</item>
+        <item name="textAppearanceSubtitle2">@style/AppTextAppearance.Section</item>
+        <item name="textAppearanceCaption">@style/AppTextAppearance.Caption</item>
         <item name="colorSurface">@color/color_dark_surface</item>
         <item name="colorOnSurface">@color/color_dark_text_primary</item>
         <item name="colorControlNormal">@color/color_dark_text_primary</item>

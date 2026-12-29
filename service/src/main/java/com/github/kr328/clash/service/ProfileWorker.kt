@@ -88,7 +88,7 @@ class ProfileWorker : BaseService() {
         } catch (e: Exception) {
             val reason = SubscriptionFailure.from(e)
             if (ImportedDao().queryByUUID(uuid) == null) return
-            failed(imported.uuid, imported.name, getString(reason.messageId))
+            failed(imported.uuid, imported.name, SubscriptionFailure.message(this, e))
 
             ImportedDao().queryByUUID(uuid)?.let { ProfileReceiver.scheduleRetry(this, it, reason) }
         }

@@ -439,7 +439,12 @@ func convertForeignText(data []byte) ([]byte, bool, error) {
 			r, ok = foreignTextLine(line, format == "qx")
 		}
 		if !ok {
-			return nil, true, errDownloadInvalid
+			protocol := strings.TrimSpace(first)
+			if format == "qx" {
+				left, _, _ := strings.Cut(line, "=")
+				protocol = strings.TrimSpace(left)
+			}
+			return nil, true, rowFailure(len(rows)+1, protocol, "invalid-parameters", nil)
 		}
 		rows = append(rows, r)
 	}

@@ -11,4 +11,12 @@
     <string name="subscription_issue_unknown">订阅更新失败，请确认订阅链接后重试。</string>
     <string name="subscription_issue_cert">无法验证服务器证书。请确认设备时间或联系服务商，不要关闭证书验证。</string>
     <string name="subscription_issue_panel_response">面板 API 返回网页或无效数据，而不是账户信息。已保留原订阅，请重新登录或联系服务商检查 API。</string>
+    <string name="subscription_node_issue">第 %1$d 个节点（%2$s）：%3$s</string>
+    <string name="subscription_node_missing_auth">缺少认证信息</string>
+    <string name="subscription_node_missing_reality_key">缺少 Reality 公钥</string>
+    <string name="subscription_node_invalid_reality">Reality 配置无效</string>
+    <string name="subscription_node_invalid_endpoint">服务器地址或端口无效</string>
+    <string name="subscription_node_unsupported">不支持此节点格式</string>
+    <string name="subscription_node_invalid_parameters">节点参数无效或不受支持</string>
+    <string name="subscription_node_unknown_protocol">未知协议</string>
 </resources>

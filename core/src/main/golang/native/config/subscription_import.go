@@ -34,7 +34,7 @@ var shareTypes = map[string]string{
 // An existing native configuration or a non-subscription file is always
 // handed to the established profile validator. Large native configurations
 // are not subjected to the share-list conversion bound.
-func normalizePrimarySubscription(file string) error {
+func normalizePrimarySubscription(file string, previous ...[]byte) error {
 	info, err := os.Stat(file)
 	if err != nil {
 		return errDownloadStorage
@@ -52,6 +52,9 @@ func normalizePrimarySubscription(file string) error {
 	}
 	if !changed {
 		return nil
+	}
+	if len(previous) > 0 {
+		normalized = preserveGeneratedWebSocketUserAgents(data, normalized, previous[0])
 	}
 	// Reuse the existing atomic, private staging write. Installation still
 	// requires full core validation and ProfileProcessor's file/DB transaction.
@@ -102,22 +105,29 @@ func shareList(data []byte) ([]string, bool, error) {
 		return nil, false, nil
 	}
 	var lines []string
-	found, invalid := false, false
+	found := false
+	var invalid error
+	index := 0
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	for _, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
 			continue
 		}
+		index++
 		scheme, body, ok := strings.Cut(line, "://")
 		_, supported := shareTypes[strings.ToLower(scheme)]
 		if !ok || !supported {
-			invalid = true
+			if invalid == nil {
+				invalid = rowFailure(index, scheme, "unsupported-format", nil)
+			}
 			continue
 		}
 		found = true
 		if body == "" || strings.ContainsFunc(line, unicode.IsControl) {
-			invalid = true
+			if invalid == nil {
+				invalid = rowFailure(index, scheme, "invalid-parameters", nil)
+			}
 			continue
 		}
 		if len(lines) >= maxShareSubscriptionNodes {
@@ -129,7 +139,10 @@ func shareList(data []byte) ([]string, bool, error) {
 	if !found {
 		return nil, false, nil
 	}
-	if invalid || len(lines) == 0 {
+	if invalid != nil {
+		return nil, true, invalid
+	}
+	if len(lines) == 0 {
 		return nil, true, errDownloadInvalid
 	}
 	return lines, true, nil
@@ -250,41 +263,63 @@ func convertShareList(lines []string) (config []byte, err error) {
 		}
 	}()
 	for i, line := range lines {
+		if err := preflightShareLine(line, i+1); err != nil {
+			return nil, err
+		}
 		if strings.HasPrefix(line, "ssr://") {
 			canonical, err := canonicalSSR(line)
 			if err != nil {
-				return nil, err
+				return nil, rowFailure(i+1, "ssr", "invalid-parameters", nil)
 			}
 			lines[i] = canonical
 		}
 	}
-	rows, err := convert.ConvertsV2Ray([]byte(strings.Join(lines, "\n")))
+	rows, err := convertShareSafely([]byte(strings.Join(lines, "\n")))
 	if err != nil || len(rows) != len(lines) || len(rows) == 0 {
+		// Only scan individual records on a failed batch. A successful batch
+		// retains the historical upstream duplicate-name behavior.
+		for i, line := range lines {
+			scheme, _, _ := strings.Cut(line, "://")
+			one, err := convertShareSafely([]byte(line))
+			if err != nil || len(one) != 1 || one[0]["type"] != shareTypes[scheme] {
+				return nil, rowFailure(i+1, scheme, "invalid-parameters", nil)
+			}
+		}
 		return nil, errDownloadInvalid
 	}
 	for i, row := range rows {
 		scheme, _, _ := strings.Cut(lines[i], "://")
 		if row["type"] != shareTypes[scheme] {
-			return nil, errDownloadInvalid
+			return nil, rowFailure(i+1, scheme, "invalid-parameters", nil)
 		}
 		if scheme == "ss" {
 			source, err := url.Parse(lines[i])
 			if err != nil {
-				return nil, errDownloadInvalid
+				return nil, rowFailure(i+1, scheme, "invalid-parameters", nil)
 			}
 			q, err := url.ParseQuery(source.RawQuery)
 			if err != nil || len(q["plugin"]) > 1 || len(q["uot"]) > 1 || len(q["udp-over-tcp"]) > 1 {
-				return nil, errDownloadInvalid
+				return nil, rowFailure(i+1, scheme, "invalid-parameters", nil)
 			}
 			if q.Get("plugin") != "" && row["plugin"] == nil {
-				return nil, errDownloadInvalid
+				return nil, rowFailure(i+1, scheme, "invalid-parameters", nil)
 			}
 			if q.Get("prefix") != "" {
-				return nil, errDownloadInvalid
+				return nil, rowFailure(i+1, scheme, "invalid-parameters", nil)
 			}
 		}
 	}
+	stabilizeShareWebSocketUserAgents(rows)
 	return buildImportedProfile(rows)
+}
+
+func convertShareSafely(data []byte) (rows []map[string]any, err error) {
+	defer func() {
+		if recover() != nil {
+			rows, err = nil, errDownloadInvalid
+		}
+	}()
+	return convert.ConvertsV2Ray(data)
 }
 
 func buildImportedProfile(rows []map[string]any) ([]byte, error) {
@@ -301,12 +336,18 @@ func buildImportedProfile(rows []map[string]any) ([]byte, error) {
 	}
 	names := make([]string, 0, len(rows))
 	for i, row := range rows {
-		if !validConvertedPort(row["port"]) || !validConvertedText(row) {
-			return nil, errDownloadInvalid
+		if !validConvertedText(row) {
+			return nil, rowFailure(i+1, row["type"], "invalid-parameters", nil)
+		}
+		if !validConvertedPort(row["port"]) {
+			return nil, rowFailure(i+1, row["type"], "invalid-endpoint", nil)
 		}
 		server, ok := row["server"].(string)
 		if !ok || strings.TrimSpace(server) == "" || strings.ContainsFunc(server, unicode.IsControl) {
-			return nil, errDownloadInvalid
+			return nil, rowFailure(i+1, row["type"], "invalid-endpoint", nil)
+		}
+		if err := validateImportedAuthentication(row, i+1); err != nil {
+			return nil, err
 		}
 		name, _ := row["name"].(string)
 		name = strings.TrimSpace(name)

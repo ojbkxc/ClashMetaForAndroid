@@ -1,5 +1,7 @@
 package com.github.kr328.clash.service
 
+import android.content.Context
+
 /** Never display an arbitrary backend exception, subscription URL, response, or stack trace. */
 enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = false) {
     Https(R.string.subscription_issue_https),
@@ -23,8 +25,53 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     }
 
     companion object {
+        private val nodeError = Regex(
+            "subscription:node:([1-9][0-9]{0,3}):(hysteria2|hysteria|anytls|vless|vmess|trojan|ssr|ss|tuic|http|socks5|unknown):" +
+                "(missing-auth|missing-reality-key|invalid-reality|invalid-endpoint|invalid-parameters|unsupported-format)"
+        )
+
+        data class NodeIssue(val index: Int, val protocol: String, val reasonId: Int)
+
+        /** Strictly parse only the native bridge's finite code alphabet. */
+        fun nodeIssue(error: Throwable?): NodeIssue? {
+            val message = error?.message ?: return null
+            if (message.length > 90) return null
+            val match = nodeError.matchEntire(message) ?: return null
+            val index = match.groupValues[1].toIntOrNull()?.takeIf { it in 1..4096 } ?: return null
+            val protocol = when (match.groupValues[2]) {
+                "hysteria2" -> "HY2"
+                "hysteria" -> "Hysteria"
+                "anytls" -> "AnyTLS"
+                "vless" -> "VLESS"
+                "vmess" -> "VMess"
+                "trojan" -> "Trojan"
+                "ssr" -> "SSR"
+                "ss" -> "SS"
+                "tuic" -> "TUIC"
+                "http" -> "HTTP"
+                "socks5" -> "SOCKS5"
+                else -> ""
+            }
+            val reasonId = when (match.groupValues[3]) {
+                "missing-auth" -> R.string.subscription_node_missing_auth
+                "missing-reality-key" -> R.string.subscription_node_missing_reality_key
+                "invalid-reality" -> R.string.subscription_node_invalid_reality
+                "invalid-endpoint" -> R.string.subscription_node_invalid_endpoint
+                "unsupported-format" -> R.string.subscription_node_unsupported
+                else -> R.string.subscription_node_invalid_parameters
+            }
+            return NodeIssue(index, protocol, reasonId)
+        }
+
+        fun message(context: Context, error: Throwable?): String {
+            val node = nodeIssue(error) ?: return context.getString(from(error).messageId)
+            val protocol = node.protocol.ifEmpty { context.getString(R.string.subscription_node_unknown_protocol) }
+            return context.getString(R.string.subscription_node_issue, node.index, protocol, context.getString(node.reasonId))
+        }
+
         fun from(error: Throwable?): SubscriptionFailure {
             val msg = error?.message ?: return Unknown
+            if (nodeIssue(error) != null) return Format
             return when (msg) {
                 "subscription:https" -> Https
                 "subscription:cert" -> Certificate

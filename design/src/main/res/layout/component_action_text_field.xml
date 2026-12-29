@@ -32,7 +32,7 @@
                     android:id="@+id/title_view"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:textAppearance="@style/TextAppearance.MaterialComponents.Caption" />
+                    android:textAppearance="@style/AppTextAppearance.Caption" />
 
                 <TextView
                     android:id="@+id/text_view"
@@ -42,12 +42,12 @@
                     android:layout_marginEnd="@dimen/item_tailing_component_size"
                     android:ellipsize="start"
                     android:singleLine="true"
-                    android:textAppearance="@style/TextAppearance.MaterialComponents.Body1" />
+                    android:textAppearance="@style/AppTextAppearance.Body" />
 
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="@dimen/divider_size"
-                    android:background="?attr/colorControlNormal" />
+                    android:background="?attr/colorCardStroke" />
             </LinearLayout>
 
             <ImageView

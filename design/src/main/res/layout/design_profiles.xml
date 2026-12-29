@@ -30,6 +30,7 @@
             android:scrollbars="none"
             android:visibility="gone">
             <LinearLayout
+                android:id="@+id/profile_empty_body"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="20dp"
@@ -69,6 +70,7 @@
             android:paddingTop="@{self.surface.insets.top}">
 
             <RelativeLayout
+                android:id="@+id/profile_toolbar_body"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:paddingEnd="@dimen/item_tailing_margin">
@@ -86,7 +88,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_centerVertical="true"
-                    android:layout_toStartOf="@id/add_view">
+                    android:layout_toStartOf="@id/add_layout">
 
                     <ImageView
                         android:id="@+id/update_view"
@@ -99,22 +101,42 @@
                         android:focusable="true"
                         android:onClick="@{() -> self.requestUpdateAll()}"
                         android:padding="12dp"
-                        android:src="@drawable/ic_baseline_sync"
+                        android:src="@drawable/ic_home_sync_outline"
                         android:visibility="gone" />
                 </FrameLayout>
 
-                <com.google.android.material.button.MaterialButton
-                    style="@style/ProfilePillButton"
-                    android:id="@+id/add_view"
+                <FrameLayout
+                    android:id="@+id/add_layout"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:minHeight="48dp"
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
-                    android:onClick="@{() -> self.requestCreate()}"
-                    android:text="@string/profile_ui_add_short"
-                    android:textAllCaps="false"
-                    android:visibility="gone" />
+                    android:visibility="gone">
+
+                    <com.google.android.material.button.MaterialButton
+                        style="@style/ProfilePillButton"
+                        android:id="@+id/add_view"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:onClick="@{() -> self.requestCreate()}"
+                        android:text="@string/profile_ui_add_short"
+                        android:contentDescription="@string/custom_subscription_title"
+                        android:textAllCaps="false" />
+
+                    <ImageView
+                        android:id="@+id/add_compact_view"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:contentDescription="@string/custom_subscription_title"
+                        android:focusable="true"
+                        android:onClick="@{() -> self.requestCreate()}"
+                        android:padding="12dp"
+                        android:src="@drawable/ic_home_add_outline"
+                        android:visibility="gone" />
+                </FrameLayout>
 
             </RelativeLayout>
         </com.github.kr328.clash.design.view.ActivityBarLayout>

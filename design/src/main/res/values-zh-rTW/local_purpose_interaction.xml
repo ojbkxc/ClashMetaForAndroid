@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_purpose_website_input_explanation">貼上網域或網址，確認後僅儲存精確網域。訂閱規則仍優先。</string>
+    <string name="local_purpose_no_target_available">目前沒有可選線路，請重新整理訂閱後再試。</string>
+    <string name="local_purpose_entry_unavailable">暫時無法開啟分流，請切換到規則模式後重試。</string>
+</resources>

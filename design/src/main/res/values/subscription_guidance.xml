@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="profile_empty_hint">No subscriptions yet. Add the subscription link from your provider to get started.</string>
+    <string name="profile_empty_hint">Paste the subscription link from your provider to get started.</string>
     <string name="profile_review_draft">Open Profiles and save or discard your unfinished changes, then try again.</string>
 </resources>

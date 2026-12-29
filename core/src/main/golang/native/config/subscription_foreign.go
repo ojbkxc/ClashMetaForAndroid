@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -387,8 +389,10 @@ func convertSingBox(v any) (map[string]any, bool) {
 		extra = "uuid flow network tls transport packet_encoding"
 	case "trojan":
 		extra = "password network tls transport"
-	case "hysteria2", "anytls":
-		extra = "password tls"
+	case "hysteria2":
+		extra = "password tls up_mbps down_mbps"
+	case "anytls":
+		extra = "password tls idle_session_check_interval idle_session_timeout min_idle_session"
 	case "tuic":
 		extra = "uuid password tls"
 	case "http":
@@ -423,6 +427,31 @@ func convertSingBox(v any) (map[string]any, bool) {
 		copyString(f, r, "flow", "flow", false)
 	case "trojan", "hysteria2", "anytls":
 		copyString(f, r, "password", "password", true)
+		if typ == "hysteria2" {
+			for _, field := range []struct{ from, to string }{{"up_mbps", "up"}, {"down_mbps", "down"}} {
+				if _, exists := m[field.from]; exists {
+					mbps := f.integer(field.from, 0, 0, 1000000)
+					r[field.to] = strconv.Itoa(mbps) + " Mbps"
+				}
+			}
+		}
+		if typ == "anytls" {
+			// Mihomo takes integral seconds; reject fractional duration
+			// instead of losing precision from an explicitly authored value.
+			for _, field := range []struct{ from, to string }{{"idle_session_check_interval", "idle-session-check-interval"}, {"idle_session_timeout", "idle-session-timeout"}} {
+				if _, exists := m[field.from]; exists {
+					duration, err := time.ParseDuration(f.str(field.from, true))
+					if err != nil || duration < 0 || duration%time.Second != 0 || duration/time.Second > 2147483647 {
+						f.ok = false
+					} else {
+						r[field.to] = int(duration / time.Second)
+					}
+				}
+			}
+			if _, exists := m["min_idle_session"]; exists {
+				r["min-idle-session"] = f.integer("min_idle_session", 0, 0, 2147483647)
+			}
+		}
 	case "tuic":
 		copyString(f, r, "uuid", "uuid", true)
 		copyString(f, r, "password", "password", true)
@@ -675,7 +704,7 @@ func convertXray(v any) (map[string]any, bool) {
 	return row, f.ok && srv.ok && compatibleForeignTransport(row)
 }
 
-func foreignRows(data any) ([]map[string]any, bool) {
+func foreignRows(data any) ([]map[string]any, error) {
 	var inputs []any
 	kind := ""
 	rootName := ""
@@ -686,13 +715,13 @@ func foreignRows(data any) ([]map[string]any, bool) {
 			f := checkedFields(v, "configs")
 			inputs, kind = f.array("configs"), "sip008"
 			if !f.ok {
-				return nil, false
+				return nil, errDownloadInvalid
 			}
 		case v["servers"] != nil:
 			f := checkedFields(v, "version servers bytes_used bytes_remaining")
 			inputs, kind = f.array("servers"), "sip008"
 			if f.integer("version", 0, 1, 1) != 1 || !f.ok {
-				return nil, false
+				return nil, errDownloadInvalid
 			}
 		case v["outbounds"] != nil:
 			f := checkedFields(v, "outbounds remarks name log")
@@ -703,12 +732,12 @@ func foreignRows(data any) ([]map[string]any, bool) {
 				rootName = otherName
 			}
 			if !f.ok {
-				return nil, false
+				return nil, errDownloadInvalid
 			}
 		case v["protocol"] != nil || v["type"] != nil || v["server_port"] != nil:
 			inputs = []any{v}
 		default:
-			return nil, false
+			return nil, errDownloadInvalid
 		}
 	case []any:
 		inputs = v
@@ -720,28 +749,34 @@ func foreignRows(data any) ([]map[string]any, bool) {
 				for _, item := range v {
 					obj, ok := item.(map[string]any)
 					if !ok || obj["outbounds"] == nil {
-						return nil, false
+						return nil, errDownloadInvalid
 					}
-					part, ok := foreignRows(obj)
-					if !ok || len(all)+len(part) > maxShareSubscriptionNodes {
-						return nil, false
+					part, partErr := foreignRows(obj)
+					if partErr != nil {
+						if nodeErr, ok := partErr.(*subscriptionRowError); ok {
+							return nil, rowFailure(len(all)+nodeErr.index, nodeErr.protocol, nodeErr.reason, nodeErr.cause)
+						}
+						return nil, partErr
+					}
+					if len(all)+len(part) > maxShareSubscriptionNodes {
+						return nil, errDownloadInvalid
 					}
 					all = append(all, part...)
 				}
-				return all, len(all) > 0
+				return all, nil
 			}
 		}
 	default:
-		return nil, false
+		return nil, errDownloadInvalid
 	}
 	if len(inputs) == 0 || len(inputs) > maxShareSubscriptionNodes {
-		return nil, false
+		return nil, errDownloadInvalid
 	}
 	rows := make([]map[string]any, 0, len(inputs))
-	for _, input := range inputs {
+	for i, input := range inputs {
 		m, ok := input.(map[string]any)
 		if !ok {
-			return nil, false
+			return nil, rowFailure(i+1, nil, "invalid-parameters", nil)
 		}
 		var row map[string]any
 		if kind == "" {
@@ -753,7 +788,7 @@ func foreignRows(data any) ([]map[string]any, bool) {
 			case m["server_port"] != nil:
 				kind = "sip008"
 			default:
-				return nil, false
+				return nil, errDownloadInvalid
 			}
 		}
 		switch kind {
@@ -765,14 +800,21 @@ func foreignRows(data any) ([]map[string]any, bool) {
 			row, ok = convertXray(input)
 		}
 		if !ok {
-			return nil, false
+			protocol := m["type"]
+			if protocol == nil {
+				protocol = m["protocol"]
+			}
+			if kind == "sip008" {
+				protocol = "ss"
+			}
+			return nil, describeForeignRowFailure(i+1, protocol, m, row)
 		}
 		if len(inputs) == 1 && rootName != "" && row["name"] == "" {
 			row["name"] = rootName
 		}
 		rows = append(rows, row)
 	}
-	return rows, true
+	return rows, nil
 }
 
 func foreignJSONShape(value any) bool {
@@ -822,10 +864,40 @@ func convertForeignJSON(data []byte) ([]byte, bool, error) {
 	if !foreignJSONShape(value) {
 		return nil, false, nil
 	}
-	rows, ok := foreignRows(value)
-	if !ok {
-		return nil, true, errDownloadInvalid
+	rows, err := foreignRows(value)
+	if err != nil {
+		return nil, true, err
 	}
 	result, err := buildImportedProfile(rows)
 	return result, true, err
+}
+
+// Identify the specific failure when a supported node's required auth field
+// is missing; use a bounded generic reason when conversion rejected other
+// fields. Never interpolate a foreign field value into the error.
+func describeForeignRowFailure(index int, protocol any, source, converted map[string]any) error {
+	if safeProtocol(protocol) == "unknown" {
+		return rowFailure(index, protocol, "unsupported-format", nil)
+	}
+	if tls, ok := source["tls"].(map[string]any); ok {
+		if reality, ok := tls["reality"].(map[string]any); ok && reality["enabled"] == true {
+			if key, ok := reality["public_key"].(string); !ok || strings.TrimSpace(key) == "" {
+				return rowFailure(index, protocol, "missing-reality-key", nil)
+			}
+		}
+	}
+	if stream, ok := source["streamSettings"].(map[string]any); ok && stream["security"] == "reality" {
+		reality, _ := stream["realitySettings"].(map[string]any)
+		key, _ := reality["publicKey"].(string)
+		password, _ := reality["password"].(string)
+		if strings.TrimSpace(key) == "" && strings.TrimSpace(password) == "" {
+			return rowFailure(index, protocol, "missing-reality-key", nil)
+		}
+	}
+	if converted != nil {
+		if err := validateImportedAuthentication(converted, index); err != nil {
+			return err
+		}
+	}
+	return rowFailure(index, protocol, "invalid-parameters", nil)
 }

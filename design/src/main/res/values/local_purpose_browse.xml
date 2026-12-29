@@ -11,9 +11,9 @@
     <string name="local_purpose_filter_shopping">Shopping</string>
     <string name="local_purpose_filter_daily">Daily</string>
     <string name="local_purpose_search_all">Search all services</string>
-    <string name="local_purpose_configured_empty">No custom routes yet.</string>
-    <string name="local_purpose_row_loaded">%1$s · supplement loaded</string>
-    <string name="local_purpose_row_pending">%1$s · awaiting verification</string>
+    <string name="local_purpose_configured_empty">No saved routes yet. Browse common services or add a website.</string>
+    <string name="local_purpose_row_loaded">%1$s · loaded</string>
+    <string name="local_purpose_row_pending">%1$s · awaiting load</string>
     <string name="local_purpose_row_inactive">%1$s · inactive</string>
     <string name="local_purpose_row_reselect">%1$s · reselect</string>
     <string name="local_purpose_row_unverified">%1$s · unverified</string>

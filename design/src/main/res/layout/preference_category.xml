@@ -4,10 +4,11 @@
         android:id="@+id/text_view"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingVertical="@dimen/item_padding_vertical"
+        android:paddingTop="12dp"
+        android:paddingBottom="6dp"
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
-        android:textColor="?attr/colorOnSurface"
-        android:textStyle="bold"
-        android:textSize="14sp" />
+        android:textColor="?attr/colorTextSecondary"
+        android:fontFamily="sans-serif-medium"
+        android:textSize="13sp" />
 </layout>

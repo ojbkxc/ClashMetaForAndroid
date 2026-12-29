@@ -1,0 +1,4 @@
+<resources>
+    <string name="profile_ui_sync_subscription">구독 업데이트</string>
+    <string name="profile_ui_edit_subscription">구독 편집</string>
+</resources>

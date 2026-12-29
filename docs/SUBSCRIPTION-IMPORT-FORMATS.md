@@ -22,3 +22,23 @@ The converter also recognizes plain or Base64-wrapped:
 Conversion preserves explicit endpoint and authentication information, does not synthesize privacy/transport tuning or grant new trust, and does not claim equivalent routing semantics for a full foreign configuration. Import/update still stages and validates with the embedded core before replacing an existing profile. All new examples use synthetic values; no third-party subscription credentials are embedded.
 
 Reference formats: [SIP008](https://shadowsocks.org/doc/sip008.html), [sing-box outbounds](https://sing-box.sagernet.org/en/docs/configuration/outbound/), [Xray outbound](https://xtls.github.io/en/config/outbound.html), [Surge policies](https://manual.nssurge.com/policies/overview.html), [Quantumult X sample](https://github.com/crossutility/Quantumult-X/blob/master/sample.conf), [Loon node configuration](https://nsloon.app/en/docs/Node/), [sing-box remote profiles](https://sing-box.sagernet.org/en/docs/clients/general/), [Hiddify URL scheme](https://github.com/hiddify/hiddify.com/blob/main/docs/app/URL-Scheme.md), [Outline keys](https://github.com/OutlineFoundation/developer.getoutline.org/blob/main/docs/vpn/management/dynamic-access-keys.md).
+
+### Validation receipts
+
+Import first validates source-authored credential values. In particular,
+an explicitly requested VLESS Reality share link without a public key must
+fail instead of being converted to ordinary TLS. Missing share-link
+authentication and malformed Reality keys are reported before installation.
+The native Hy2 password remains optional where the underlying native format
+permits it; explicitly disabled native Reality fields are not mistaken for
+an enabled mode. Compatible sing-box node exports retain explicitly
+provided integer Hy2 bandwidth values and integral-second AnyTLS idle
+session settings; unsupported values that cannot be represented are
+rejected, not rounded or silently dropped.
+
+Recognized invalid rows report a bounded one-based index (within the
+source node list), protocol from a fixed allowlist and a localized reason.
+Neither the URI nor source name, raw parser message, account credential
+or token is displayed. Errors in enclosing format/structure or unknown
+core validations continue to use a generic format message. Failed
+validation does not install an incomplete profile.

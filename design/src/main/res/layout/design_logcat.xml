@@ -66,94 +66,117 @@
             </RelativeLayout>
         </com.github.kr328.clash.design.view.ActivityBarLayout>
 
-            <TextView
-                android:id="@+id/capture_status"
+            <com.github.kr328.clash.design.view.ProxyControlsScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingHorizontal="20dp"
-                android:paddingVertical="8dp"
-                android:textColor="?attr/colorTextSecondary"
-                android:textSize="13sp"
-                android:accessibilityLiveRegion="polite"
-                android:visibility="gone" />
-            <LinearLayout
-                android:id="@+id/diagnostic_actions"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp"
-                android:visibility="gone">
+                android:clipToPadding="false"
+                android:scrollbars="none">
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/export_all_logs"
-                    style="@style/AppButton.Filled"
-                    android:layout_width="0dp"
-                    android:layout_weight="1"
+                <LinearLayout
+                    android:id="@+id/diagnostic_controls_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:minWidth="0dp"
-                    android:minHeight="48dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
-                    android:text="@string/diag_export_all"
-                    android:textAllCaps="false"
-                    android:textColor="?attr/colorPrimaryButtonText"
-                    android:textSize="13sp"
-                    app:backgroundTint="?attr/colorPrimaryButtonBg" />
+                    android:orientation="vertical">
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/clear_all_logs"
-                    style="@style/AppButton.Text"
-                    android:layout_width="0dp"
-                    android:layout_weight="1"
-                    android:layout_height="wrap_content"
-                    android:minWidth="0dp"
-                    android:minHeight="48dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
-                    android:text="@string/diag_clear_all"
-                    android:textAllCaps="false"
-                    android:textColor="?attr/colorStatusError"
-                    android:textSize="13sp" />
-            </LinearLayout>
+                    <TextView
+                        android:id="@+id/capture_status"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="20dp"
+                        android:layout_marginEnd="20dp"
+                        android:layout_marginTop="6dp"
+                        android:layout_marginBottom="4dp"
+                        android:background="@drawable/bg_settings_disclosure_surface"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="8dp"
+                        android:textColor="?attr/colorTextSecondary"
+                        android:textSize="13sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:accessibilityLiveRegion="polite"
+                        android:visibility="gone" />
 
-            <TextView
-                android:id="@+id/log_filter_status"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp"
-                android:paddingTop="4dp"
-                android:paddingBottom="8dp"
-                android:textColor="?attr/colorTextSecondary"
-                android:textSize="13sp"
-                android:accessibilityLiveRegion="polite"
-                android:visibility="gone" />
+                    <LinearLayout
+                        android:id="@+id/diagnostic_actions"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:paddingStart="20dp"
+                        android:paddingEnd="20dp"
+                        android:visibility="gone">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/export_all_logs"
+                            style="@style/AppButton.Filled"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:minWidth="0dp"
+                            android:minHeight="48dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:singleLine="false"
+                            android:text="@string/diag_export_all"
+                            android:textAllCaps="false"
+                            android:textColor="?attr/colorPrimaryButtonText"
+                            android:textSize="14sp"
+                            app:backgroundTint="?attr/colorPrimaryButtonBg" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/clear_all_logs"
+                            style="@style/AppButton.Text"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
+                            android:layout_height="wrap_content"
+                            android:minWidth="0dp"
+                            android:minHeight="48dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:singleLine="false"
+                            android:text="@string/diag_clear_all"
+                            android:textAllCaps="false"
+                            android:textColor="?attr/colorStatusError"
+                            android:textSize="14sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/log_filter_status"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="20dp"
+                        android:paddingEnd="20dp"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="8dp"
+                        android:textColor="?attr/colorTextSecondary"
+                        android:textSize="13sp"
+                        android:accessibilityLiveRegion="polite"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </com.github.kr328.clash.design.view.ProxyControlsScrollView>
 
             <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1">
-        <com.github.kr328.clash.design.view.AppRecyclerView
-            android:id="@+id/recycler_list"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:paddingBottom="@{self.surface.insets.bottom}" />
+                <com.github.kr328.clash.design.view.AppRecyclerView
+                    android:id="@+id/recycler_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:paddingBottom="@{self.surface.insets.bottom}" />
 
-        <TextView
-            android:id="@+id/empty_log"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:gravity="center"
-            android:paddingHorizontal="20dp"
-            android:text="@string/pg_log_empty"
-            android:textColor="?attr/colorTextSecondary"
-            android:textSize="14sp"
-            android:visibility="gone" />
+                <TextView
+                    android:id="@+id/empty_log"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:gravity="center"
+                    android:paddingHorizontal="20dp"
+                    android:text="@string/pg_log_empty"
+                    android:textColor="?attr/colorTextSecondary"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
 
             </FrameLayout>
         </LinearLayout>

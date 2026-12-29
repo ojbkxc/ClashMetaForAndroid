@@ -25,10 +25,13 @@
             android:orientation="horizontal">
 
             <TextView
-                android:layout_width="wrap_content"
+                android:id="@+id/log_level_label"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
                 android:gravity="start|center_vertical"
-                android:text="@{message.level.name()}"
+                android:fontFamily="sans-serif-medium"
                 android:textAppearance="@style/TextAppearance.MaterialComponents.Caption"
                 android:textColor="?attr/colorTextSecondary" />
 
@@ -45,7 +48,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/item_text_margin"
+            android:layout_marginTop="2dp"
             android:text="@{message.message}"
             android:textColor="?attr/colorOnSurface"
             android:textSize="14sp" />

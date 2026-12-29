@@ -59,7 +59,7 @@ fun PreferenceScreen.switch(
                 binding.root.isEnabled = value
                 binding.root.isFocusable = value
                 binding.root.isClickable = value
-                binding.root.alpha = if (value) 1.0f else 0.33f
+                binding.root.alpha = if (value) 1.0f else 0.62f
             }
 
     }

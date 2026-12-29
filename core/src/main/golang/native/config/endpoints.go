@@ -45,24 +45,24 @@ func validateAnyTLSPorts(cfg *config.RawConfig, _ string) error {
 		}
 		return nil
 	}
-	for _, proxy := range cfg.Proxy {
+	for i, proxy := range cfg.Proxy {
 		if err := check(proxy); err != nil {
-			return err
+			return rowFailure(i+1, "anytls", "invalid-endpoint", err)
 		}
 	}
 	for _, provider := range cfg.ProxyProvider {
 		switch payload := provider["payload"].(type) {
 		case []map[string]any:
-			for _, proxy := range payload {
+			for i, proxy := range payload {
 				if err := check(proxy); err != nil {
-					return err
+					return rowFailure(i+1, "anytls", "invalid-endpoint", err)
 				}
 			}
 		case []any:
-			for _, item := range payload {
+			for i, item := range payload {
 				if proxy, ok := item.(map[string]any); ok {
 					if err := check(proxy); err != nil {
-						return err
+						return rowFailure(i+1, "anytls", "invalid-endpoint", err)
 					}
 				}
 			}

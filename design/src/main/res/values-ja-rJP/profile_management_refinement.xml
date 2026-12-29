@@ -1,0 +1,4 @@
+<resources>
+    <string name="profile_ui_sync_subscription">サブスクリプションを更新</string>
+    <string name="profile_ui_edit_subscription">サブスクリプションを編集</string>
+</resources>

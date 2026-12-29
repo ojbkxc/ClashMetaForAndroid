@@ -1,0 +1,4 @@
+<resources>
+    <string name="profile_ui_sync_subscription">Обновить подписку</string>
+    <string name="profile_ui_edit_subscription">Изменить подписку</string>
+</resources>
