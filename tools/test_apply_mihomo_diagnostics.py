@@ -44,6 +44,7 @@ class MihomoPatchTest(unittest.TestCase):
         self.assertIn(b"URLTestScope", instrumented[Path("adapter/mobile_health.go")])
         self.assertIn(b"nodeLookupClients", instrumented[Path("dns/resolver.go")])
         self.assertIn(b"nodeLookupClient", instrumented[Path("dns/node_lookup.go")])
+        self.assertIn(b"mobileDNS.invalidate()", instrumented[Path("dns/patch_android.go")])
         self.assertNotEqual(original[Path("common/queue/queue.go")],
                             instrumented[Path("common/queue/queue.go")])
         apply(self.core, PATCHES)

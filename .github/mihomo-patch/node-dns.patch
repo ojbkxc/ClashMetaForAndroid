@@ -1,16 +1,242 @@
+diff --git a/dns/patch_android.go b/dns/patch_android.go
+index cad718b..de11487 100644
+--- a/dns/patch_android.go
++++ b/dns/patch_android.go
+@@ -6,32 +6,19 @@ import (
+ 	"github.com/metacubex/mihomo/component/resolver"
+ )
+ 
+-var systemResolver []dnsClient
+-
+ func FlushCacheWithDefaultResolver() {
+-	resolver.ClearCache()
++	// Publish invalidation before returning to Android. Resetting network
++	// connections may block, but no new lookup can see an old cache or wait.
++	mobileDNS.invalidate()
+ 	resolver.ResetConnection()
+ }
+ 
+-func UpdateSystemDNS(addr []string) {
+-	if len(addr) == 0 {
+-		systemResolver = nil
+-	}
+-
+-	ns := make([]NameServer, 0, len(addr))
+-	for _, d := range addr {
+-		ns = append(ns, NameServer{Addr: d})
+-	}
+-
+-	systemResolver = transform(ns, nil)
+-}
+-
+ func (c *systemClient) getDnsClients() ([]dnsClient, error) {
+-	return systemResolver, nil
++	return mobileDNS.servers(), nil
+ }
+ 
+ func (c *systemClient) ResetConnection() {
+-	for _, r := range systemResolver {
++	for _, r := range mobileDNS.servers() {
+ 		r.ResetConnection()
+ 	}
+ }
 diff --git a/dns/resolver.go b/dns/resolver.go
-index eb3f356..9b90836 100644
+index eb3f356..17e1e96 100644
 --- a/dns/resolver.go
 +++ b/dns/resolver.go
-@@ -614,7 +614,7 @@ func NewResolver(config Config) (rs Resolvers) {
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"errors"
+ 	"net/netip"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/arc"
+@@ -44,8 +45,8 @@ type Resolver struct {
+ 	fallbackDomainFilters []C.DomainMatcher
+ 	fallbackIPFilters     []C.IpMatcher
+ 	fallbackLazyQuery     bool
+-	group                 singleflight.Group[*D.Msg]
+-	cache                 dnsCache
++	state                 atomic.Pointer[resolverState]
++	cacheConfig           cacheConfig
+ 	policy                []dnsPolicy
+ 	defaultResolver       *Resolver
+ }
+@@ -153,20 +154,25 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
+ 	if len(m.Question) == 0 {
+ 		return nil, errors.New("should have one question at least")
+ 	}
++	state := r.currentState()
+ 	continueFetch := false
+ 	defer func() {
++		if !r.active(state) {
++			msg, err = nil, context.Canceled
++			return
++		}
+ 		if continueFetch || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+ 			go func() {
+ 				ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout)
+ 				defer cancel()
+-				_, _ = r.exchangeWithoutCache(ctx, m) // ignore result, just for putMsgToCache
++				_, _ = r.exchangeWithoutCache(ctx, m, state) // ignore result, just for putMsgToCache
+ 			}()
+ 		}
+ 	}()
+ 
+ 	q := m.Question[0]
+ 	domain := msgToDomain(m)
+-	msg, expireTime, hit := getMsgFromCache(r.cache, q)
++	msg, expireTime, hit := getMsgFromCache(state.cache, q)
+ 	if hit {
+ 		log.Debugln("[DNS] cache hit %s --> %s, expire at %s", domain, msgToLogString(msg), expireTime.Format("2006-01-02 15:04:05"))
+ 		now := time.Now()
+@@ -179,16 +185,19 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
+ 		}
+ 		return
+ 	}
+-	return r.exchangeWithoutCache(ctx, m)
++	return r.exchangeWithoutCache(ctx, m, state)
+ }
+ 
+ // ExchangeWithoutCache a batch of dns request, and it do NOT GET from cache
+-func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
++func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg, state *resolverState) (msg *D.Msg, err error) {
+ 	q := m.Question[0]
+ 
+ 	retryNum := 0
+ 	retryMax := 3
+ 	fn := func() (result *D.Msg, err error) {
++		if !r.active(state) {
++			return &D.Msg{MsgHdr: D.MsgHdr{Opcode: retryMax}}, context.Canceled
++		}
+ 		ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout) // reset timeout in singleflight
+ 		defer cancel()
+ 		cache := false
+@@ -201,8 +210,8 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+ 				return
+ 			}
+ 
+-			if cache {
+-				putMsgToCache(r.cache, q, result)
++			if cache && r.active(state) {
++				putMsgToCache(state.cache, q, result)
+ 			}
+ 		}()
+ 
+@@ -220,7 +229,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+ 		return
+ 	}
+ 
+-	ch := r.group.DoChan(q.String(), fn)
++	ch := state.group.DoChan(q.String(), fn)
+ 
+ 	var result singleflight.Result[*D.Msg]
+ 
+@@ -235,8 +244,8 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+ 			go func() { // start a retrying monitor in background
+ 				result := <-ch
+ 				ret, err, shared := result.Val, result.Err, result.Shared
+-				if err != nil && !shared && ret.Opcode < retryMax { // retry
+-					r.group.DoChan(q.String(), fn)
++				if err != nil && !shared && ret.Opcode < retryMax && r.active(state) { // retry
++					state.group.DoChan(q.String(), fn)
+ 				}
+ 			}()
+ 			return nil, ctx.Err()
+@@ -244,8 +253,8 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+ 	}
+ 
+ 	ret, err, shared := result.Val, result.Err, result.Shared
+-	if err != nil && !shared && ret.Opcode < retryMax { // retry
+-		r.group.DoChan(q.String(), fn)
++	if err != nil && !shared && ret.Opcode < retryMax && r.active(state) { // retry
++		state.group.DoChan(q.String(), fn)
+ 	}
+ 
+ 	if err == nil {
+@@ -391,8 +400,8 @@ func (r *Resolver) Invalid() bool {
+ }
+ 
+ func (r *Resolver) ClearCache() {
+-	if r != nil && r.cache != nil {
+-		r.cache.Clear()
++	if r != nil {
++		r.state.Store(nil)
+ 	}
+ }
+ 
+@@ -401,7 +410,9 @@ func (r *Resolver) ResetConnection() {
+ 		// The network changed: lookups still in flight went out on the old network and may never be
+ 		// answered. Forget them before resetting the clients, which can block (DoH waits for clientMu),
+ 		// so new requests start a fresh lookup right away instead of joining the old ones.
+-		r.group.Reset()
++		if state := r.state.Load(); state != nil {
++			state.group.Reset()
++		}
+ 		for _, c := range r.main {
+ 			c.ResetConnection()
+ 		}
+@@ -413,7 +424,9 @@ func (r *Resolver) ResetConnection() {
+ 		}
+ 		// Forget them again after: a lookup that started while the clients were being reset may be using
+ 		// a connection from before the change, and requests made after ResetConnection must not join it.
+-		r.group.Reset()
++		if state := r.state.Load(); state != nil {
++			state.group.Reset()
++		}
+ 	}
+ }
+ 
+@@ -524,16 +537,15 @@ func (rs Resolvers) ResetConnection() {
+ 
+ func NewResolverFromClient(client dnsClient) *Resolver {
+ 	return &Resolver{
+-		ipv6:  true,
+-		main:  []dnsClient{client},
+-		cache: Config{}.newCache(),
++		ipv6: true,
++		main: []dnsClient{client},
+ 	}
+ }
+ 
+ func NewResolver(config Config) (rs Resolvers) {
+ 	defaultResolver := &Resolver{
+ 		main:        transform(config.Default, nil),
+-		cache:       config.newCache(),
++		cacheConfig: cacheConfig{config.CacheAlgorithm, config.CacheMaxSize},
+ 		ipv6Timeout: time.Duration(config.IPv6Timeout) * time.Millisecond,
+ 	}
+ 
+@@ -604,7 +616,7 @@ func NewResolver(config Config) (rs Resolvers) {
+ 	r := &Resolver{
+ 		ipv6:        config.IPv6,
+ 		main:        cacheTransform(config.Main),
+-		cache:       config.newCache(),
++		cacheConfig: cacheConfig{config.CacheAlgorithm, config.CacheMaxSize},
+ 		ipv6Timeout: time.Duration(config.IPv6Timeout) * time.Millisecond,
+ 		policy:      makePolicy(config.Policy),
+ 	}
+@@ -614,8 +626,8 @@ func NewResolver(config Config) (rs Resolvers) {
  	if len(config.ProxyServer) != 0 {
  		rs.ProxyResolver = &Resolver{
  			ipv6:        config.IPv6,
 -			main:        cacheTransform(config.ProxyServer),
+-			cache:       config.newCache(),
 +			main:        nodeLookupClients(cacheTransform(config.ProxyServer), config.ProxyServerPolicy),
- 			cache:       config.newCache(),
++			cacheConfig: cacheConfig{config.CacheAlgorithm, config.CacheMaxSize},
  			ipv6Timeout: time.Duration(config.IPv6Timeout) * time.Millisecond,
  			policy:      makePolicy(config.ProxyServerPolicy),
+ 		}
+@@ -625,7 +637,7 @@ func NewResolver(config Config) (rs Resolvers) {
+ 		rs.DirectResolver = &Resolver{
+ 			ipv6:        config.IPv6,
+ 			main:        cacheTransform(config.DirectServer),
+-			cache:       config.newCache(),
++			cacheConfig: cacheConfig{config.CacheAlgorithm, config.CacheMaxSize},
+ 			ipv6Timeout: time.Duration(config.IPv6Timeout) * time.Millisecond,
+ 		}
+ 		if config.DirectFollowPolicy {
 diff --git a/dns/node_lookup.go b/dns/node_lookup.go
 new file mode 100644
 index 0000000..5716adb
@@ -69,4 +295,197 @@ index 0000000..5716adb
 +	case <-ctx.Done():
 +		return nil, ctx.Err()
 +	}
++}
+diff --git a/dns/mobile_network.go b/dns/mobile_network.go
+new file mode 100644
+index 0000000..61e9177
+--- /dev/null
++++ b/dns/mobile_network.go
+@@ -0,0 +1,77 @@
++package dns
++
++import (
++	"sync/atomic"
++
++	"github.com/metacubex/mihomo/common/singleflight"
++	D "github.com/miekg/dns"
++)
++
++// The immutable list is also the identity of this physical network. An
++// unchanged list after a handoff must still invalidate the previous cache.
++type mobileNameservers struct{ clients []dnsClient }
++type mobileDNSState struct {
++	current atomic.Pointer[mobileNameservers]
++}
++
++var mobileDNS mobileDNSState
++
++func (d *mobileDNSState) servers() []dnsClient {
++	if s := d.current.Load(); s != nil {
++		return s.clients
++	}
++	return nil
++}
++
++func (d *mobileDNSState) invalidate() {
++	for {
++		previous := d.current.Load()
++		next := new(mobileNameservers)
++		if previous != nil {
++			next.clients = previous.clients
++		}
++		if d.current.CompareAndSwap(previous, next) {
++			return
++		}
++	}
++}
++
++func UpdateSystemDNS(addr []string) {
++	ns := make([]NameServer, 0, len(addr))
++	for _, a := range addr {
++		ns = append(ns, NameServer{Addr: a})
++	}
++	mobileDNS.current.Store(&mobileNameservers{clients: transform(ns, nil)})
++}
++
++type cacheConfig struct {
++	algorithm string
++	size      int
++}
++
++type resolverState struct {
++	network *mobileNameservers
++	group   singleflight.Group[*D.Msg]
++	cache   dnsCache
++}
++
++func (r *Resolver) active(s *resolverState) bool {
++	return s.network == mobileDNS.current.Load() && r.state.Load() == s
++}
++
++// Swap cache and coalescing group together. A delayed reply can only ever
++// reach its own retired cache, even if a change races the final store.
++func (r *Resolver) currentState() *resolverState {
++	for {
++		prev := r.state.Load()
++		network := mobileDNS.current.Load()
++		if prev != nil && prev.network == network {
++			return prev
++		}
++		cfg := Config{CacheAlgorithm: r.cacheConfig.algorithm, CacheMaxSize: r.cacheConfig.size}
++		next := &resolverState{network: network, cache: cfg.newCache()}
++		if r.state.CompareAndSwap(prev, next) && network == mobileDNS.current.Load() {
++			return next
++		}
++	}
++}
+diff --git a/dns/mobile_network_test.go b/dns/mobile_network_test.go
+new file mode 100644
+index 0000000..1fa31cf
+--- /dev/null
++++ b/dns/mobile_network_test.go
+@@ -0,0 +1,104 @@
++package dns
++
++import (
++	"context"
++	"errors"
++	"net"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	D "github.com/miekg/dns"
++)
++
++type handoffDNS struct {
++	calls            atomic.Int32
++	started, release chan struct{}
++}
++
++func (*handoffDNS) Address() string  { return "fixture" }
++func (*handoffDNS) ResetConnection() {}
++func (d *handoffDNS) ExchangeContext(ctx context.Context, q *D.Msg) (*D.Msg, error) {
++	n := d.calls.Add(1)
++	if n == 1 {
++		close(d.started)
++		select {
++		case <-d.release:
++		case <-ctx.Done():
++			return nil, ctx.Err()
++		}
++	}
++	m := new(D.Msg).SetReply(q)
++	m.Answer = []D.RR{&D.A{Hdr: D.RR_Header{Name: q.Question[0].Name, Rrtype: D.TypeA, Class: D.ClassINET, Ttl: 300}, A: net.IPv4(192, 0, 2, byte(n))}}
++	return m, nil
++}
++func TestMobileDNSLateAnswer(t *testing.T) {
++	for _, clear := range []bool{false, true} {
++		d := &handoffDNS{started: make(chan struct{}), release: make(chan struct{})}
++		r := NewResolverFromClient(d)
++		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
++		defer cancel()
++		read := func() (string, error) {
++			m, e := r.ExchangeContext(ctx, new(D.Msg).SetQuestion("fixture.invalid.", D.TypeA))
++			if e != nil {
++				return "", e
++			}
++			return m.Answer[0].(*D.A).A.String(), nil
++		}
++		done := make(chan error, 1)
++		go func() { _, err := read(); done <- err }()
++		select {
++		case <-d.started:
++		case <-ctx.Done():
++			t.Fatal(ctx.Err())
++		}
++		if clear {
++			r.ClearCache()
++		} else {
++			mobileDNS.invalidate()
++		}
++		ip, err := read()
++		close(d.release)
++		if ip != "192.0.2.2" || err != nil {
++			t.Fatal("joined old lookup", ip, err)
++		}
++		if err = <-done; !errors.Is(err, context.Canceled) {
++			t.Fatal("old reply returned", err)
++		}
++		if ip, err = read(); ip != "192.0.2.2" || err != nil || d.calls.Load() != 2 {
++			t.Fatal("late cache write", ip, err)
++		}
++	}
++}
++
++func TestConcurrentMobileDNSPublication(t *testing.T) {
++	defer UpdateSystemDNS(nil)
++	var wg sync.WaitGroup
++	for w := 0; w < 8; w++ {
++		wg.Add(1)
++		go func(w int) {
++			defer wg.Done()
++			for i := 0; i < 100; i++ {
++				switch w % 4 {
++				case 0:
++					UpdateSystemDNS([]string{"192.0.2.1:53", "192.0.2.2:53"})
++				case 1:
++					mobileDNS.invalidate()
++				case 2:
++					UpdateSystemDNS(nil)
++				default:
++					snapshot := mobileDNS.servers()
++					if len(snapshot) != 0 && len(snapshot) != 2 {
++						t.Error("partial publish")
++					}
++					for _, c := range snapshot {
++						c.ResetConnection()
++						_ = c.Address()
++					}
++				}
++			}
++		}(w)
++	}
++	wg.Wait()
 +}

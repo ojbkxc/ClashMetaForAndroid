@@ -75,7 +75,7 @@ jobs:
 
       - name: Test native code
         working-directory: core/src/main/golang
-        run: go test -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/...
+        run: go test -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/... github.com/metacubex/mihomo/dns
 
       - name: Test exact Mihomo diagnostic patch
         run: python3 -m unittest discover -s tools -p test_apply_mihomo_diagnostics.py

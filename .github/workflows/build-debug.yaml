@@ -82,7 +82,7 @@ jobs:
       - name: Test Go native
         run: |
           cd $GITHUB_WORKSPACE/core/src/main/golang
-          go test -v -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/...
+          go test -v -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/... github.com/metacubex/mihomo/dns
 
       - name: Build and test the unsigned arm64 package
         run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest common:testAlphaDebugUnitTest service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest app:assembleAlphaRelease
