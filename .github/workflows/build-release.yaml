@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-existing:
-        description: 'Replace the sole verified v2.0.3 release with build 200040 after checks'
+        description: 'Replace the sole verified v2.0.3 release with build 200041 after checks'
         type: boolean
         default: false
 
@@ -102,8 +102,8 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200040 ]]
-            [[ "$(git rev-parse refs/tags/v2.0.3)" == cbbfeeb9942e9117be59ad4dded3b0a1b8efe5bb ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200041 ]]
+            [[ "$(git rev-parse refs/tags/v2.0.3)" == 92666b16cf2ad130a4e285342475a898a5043a7f ]]
             if git show-ref --verify --quiet refs/tags/v2.0.4; then exit 1; fi
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi

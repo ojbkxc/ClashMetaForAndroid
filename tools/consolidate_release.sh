@@ -3,14 +3,14 @@
 # No generic deletion path. The workflow verifies the signed APK before backup.
 set -Eeuo pipefail
 [[ "${GITHUB_REPOSITORY:-}" == ojbkxc/ClashMetaForAndroid ]]
-[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200040 ]]
+[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200041 ]]
 repo="repos/$GITHUB_REPOSITORY"
 target=$(git rev-parse HEAD)
 [[ "$target" == "$GITHUB_SHA" ]]
-old=cbbfeeb9942e9117be59ad4dded3b0a1b8efe5bb
-old_id=501054029
-old_hash=04e3f5fbe4c447b4dba4dd5e11b7922c87eac4be79cd709fe4b77bfc71d43833
-old_sidecar=ae9c5eeeb423d018d386d70a1ef939c5f1b284a2f59890db77793c2c64f6c1c9
+old=92666b16cf2ad130a4e285342475a898a5043a7f
+old_id=501732583
+old_hash=a31bb0a585e9fa10f1f00f4a41d10b3a3a6360782c9a3c932ea537ef8e08407e
+old_sidecar=9bcba4c5d56e4f29a5b2bf95ef744c67616224b87a0f6d87cf6dd4a0240f75a2
 apk="cmfa-$TAG-alpha-arm64-v8a.apk"
 backup="release-backup/$TAG"
 assert_main() { [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]; }
@@ -29,7 +29,7 @@ old_metadata() {
       --arg hash "sha256:$old_hash" --arg sidecar "sha256:$old_sidecar" \
       '.id == $id and .tag_name == $tag and .target_commitish == $old and
        (.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-       (.body | contains("<!-- android-version-code: 200039 -->")) and
+       (.body | contains("<!-- android-version-code: 200040 -->")) and
        any(.assets[]; .name == $apk and .digest == $hash and .state == "uploaded") and
        any(.assets[]; .name == ($apk + ".sha256") and .digest == $sidecar and .state == "uploaded")' "$out"
 }
@@ -74,16 +74,16 @@ assert_backup_unchanged
 [[ -f "dist/$apk" && -f "dist/$apk.sha256" ]]
 (cd dist && sha256sum -c "$apk.sha256")
 cat > notes.md <<'NOTES'
-<!-- android-version-code: 200040 -->
+<!-- android-version-code: 200041 -->
 
 ## 蓝星网络 v2.0.3
-Android ARM64 · com.lxseek.alpha · 200040
+Android ARM64 · com.lxseek.alpha · 200041
 
-- 首页仅展示已确认的套餐名称，节点与延迟独立排版，规则/全局切换提示、流量数字与同步反馈更清晰。
-- 地区筛选支持溢出展开、实际节点数量、组合搜索与清空；两列/三列节点卡片适配、保留末尾线路编号、区分测试状态。
-- 优化订阅管理、添加/编辑订阅、设置、分流、日志和浅色/深色适配；订阅链接弹窗保护敏感数据。
-- 包含此前合入的移动连接稳定性与诊断改进；保留现有分流、订阅和更新功能。
-- 签名与前版一致，支持覆盖安装。
+- 新增分流管理入口（代理页面右上角菜单首层），默认展示已配置规则；内置 92 项服务及分类，支持本地图标或独立简称、分类和搜索。
+- 可分别配置服务的真实节点或代理组，搜索选择后保存并应用；提供已载入、等待验证、失效重选、继承与单项恢复的明确状态。
+- 新增最多 32 个自定义精确网站域名，可单项编辑或清除；不扩大内置域名范围，订阅原有优先规则保持不变，仅在规则模式生效。
+- 保留上版首页、订阅、地区筛选、节点卡片、日志与移动连接稳定性优化。
+- 签名与前版一致，支持覆盖安装；完整 Android ARM64 构建及签名校验。
 NOTES
 
 draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -153,7 +153,7 @@ new_metadata() {
     gh api "$repo/releases/$id" > "$out"
     jq -e --argjson id "$id" --arg tag "$tag" --arg target "$target" --arg apk "$apk" --argjson draft "$is_draft" \
        '.id == $id and .draft == $draft and (.prerelease == false) and .tag_name == $tag and
-        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200040 -->")) and
+        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200041 -->")) and
         (.assets | length == 2) and
         any(.assets[]; .name == $apk and .state == "uploaded") and
         any(.assets[]; .name == ($apk + ".sha256") and .state == "uploaded")' "$out"
