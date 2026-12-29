@@ -1,16 +1,16 @@
 package com.github.kr328.clash.design.model
 
-/** The current profile is a fallback label, not a guessed account plan. */
+/** Only the confirmed plan of the currently bound account is a plan. */
 object HomeProxyCardTitle {
     private const val separator = " · "
 
-    fun prefix(confirmedPlan: String?, profileName: String?): String? {
+    fun prefix(confirmedPlan: String?): String? {
         fun safeLabel(value: String?): String? = value?.trim()?.takeIf {
             it.isNotBlank() && it.none(Char::isISOControl) &&
                 !it.contains("://") && !it.contains('?') &&
                 HomeAccountPresentation.emailForDisplay(true, it) == null
         }
-        return safeLabel(confirmedPlan) ?: safeLabel(profileName)
+        return safeLabel(confirmedPlan)
     }
 
     fun full(prefix: String?, node: String): String =

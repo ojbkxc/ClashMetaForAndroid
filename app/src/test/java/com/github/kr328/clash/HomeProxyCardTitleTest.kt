@@ -5,13 +5,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class HomeProxyCardTitleTest {
-    @Test fun displayConfirmedPlanOrImportedProfileWithoutInventingAPlan() {
-        assertEquals("超巨量月卡", HomeProxyCardTitle.prefix(" 超巨量月卡 ", "jc.example.org"))
-        assertEquals("jc.example.org", HomeProxyCardTitle.prefix(null, "jc.example.org"))
-        assertEquals(null, HomeProxyCardTitle.prefix(null, "user@example.org"))
-        assertEquals(null, HomeProxyCardTitle.prefix(null, "https://example.org/sub?token=secret"))
-        assertEquals(null, HomeProxyCardTitle.prefix(null, "bad\nname"))
-        assertEquals(null, HomeProxyCardTitle.prefix(null, null))
+    @Test fun displaysOnlyConfirmedAccountPlanAndNeverProfileName() {
+        assertEquals("超巨量月卡-限购(促销)", HomeProxyCardTitle.prefix(" 超巨量月卡-限购(促销) "))
+        assertEquals(null, HomeProxyCardTitle.prefix(null))
+        assertEquals(null, HomeProxyCardTitle.prefix("user@example.org"))
+        assertEquals(null, HomeProxyCardTitle.prefix("https://example.org/sub?token=secret"))
+        assertEquals(null, HomeProxyCardTitle.prefix("bad\nname"))
     }
 
     private fun fit(prefix: String?, node: String, width: Int) = HomeProxyCardTitle.fit(

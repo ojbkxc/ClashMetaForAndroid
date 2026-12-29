@@ -656,7 +656,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             hasActiveProfile = active?.imported == true,
             connectionSettled = settled,
             resetRoute = routeReset,
-            routePrefix = HomeProxyCardTitle.prefix(planName, active?.name.takeUnless { repeatsEmail }),
+            routePrefix = HomeProxyCardTitle.prefix(planName),
         )
 
         val profileSubtitle = distinctConfigName?.let { getString(DesignR.string.home_profile_config_label, it) }
