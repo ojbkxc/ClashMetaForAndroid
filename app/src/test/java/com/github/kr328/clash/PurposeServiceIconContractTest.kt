@@ -185,5 +185,8 @@ class PurposeServiceIconContractTest {
         assertTrue(source.contains("com.google.android.material.R.attr.colorOnSurface"))
         assertTrue(source.contains("R.attr.colorSubtlePill"))
         assertTrue(source.contains("R.color.color_light_subtle_pill"))
+        for (kind in listOf(LocalPurposeKind.Migu, LocalPurposeKind.MangoTV, LocalPurposeKind.Huawei)) {
+            assertEquals(PurposeIconCatalog.Style.Logo, service(kind).style)
+        }
     }
 }
