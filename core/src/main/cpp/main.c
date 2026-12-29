@@ -362,6 +362,14 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryPurposeRoutes(JNIEnv *
     return new_string(result);
 }
 
+// Display-only installed static names; never log the config path or payload.
+JNIEXPORT jstring JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryHomeRegionNames(JNIEnv *env, jobject thiz, jstring path) {
+    scoped_string _path = get_string(path);
+    scoped_string result = queryHomeRegionNames(_path);
+    return new_string(result);
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryNodeShare(JNIEnv *env, jobject thiz,
                                                                    jstring path, jstring group, jstring id) {

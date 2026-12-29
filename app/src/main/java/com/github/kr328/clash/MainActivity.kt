@@ -106,6 +106,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         updatePath.invalidateForRetry(now, reason, serviceBoundary)
         checkedWithVpn = false
         stopTrafficRanking()
+        if (reason != 2) design?.clearHomeGlobe(clearRegions = false)
         if (reason != 2) ExitIpHomeMemory.clear()
         design?.clearHomeExitIp()
         // The bootstrap and foreground ticker share this same quiet period.
@@ -124,6 +125,56 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var warningProfile: java.util.UUID? = null
     private var expiryWarned = false
     private var trafficWarned = false
+    private var globeCatalogueKey: Pair<java.util.UUID, Long>? = null
+    private var globeCatalogueJob: Job? = null
+    private var globeCatalogueSequence = 0L
+
+    private fun invalidateGlobeCatalogue() {
+        globeCatalogueSequence++
+        globeCatalogueKey = null
+        globeCatalogueJob?.cancel()
+        // No old subscription dots or selected highlight can survive an event.
+        design?.clearHomeGlobe()
+    }
+
+    private fun MainDesign.scheduleGlobeCatalogue(profile: Profile?) {
+        val key = profile?.takeIf { it.imported }?.let { it.uuid to it.updatedAt }
+        if (key == globeCatalogueKey) return
+        invalidateGlobeCatalogue()
+        if (key == null) return
+        globeCatalogueKey = key
+        val sequence = globeCatalogueSequence
+        val epoch = homeReadback.epoch
+        // The metadata read runs off main. No periodic parsing, network, or
+        // node probing; new subscription/profile events invalidate the key.
+        val previous = globeCatalogueJob
+        globeCatalogueJob = this@MainActivity.launch {
+            previous?.join()
+            fun current() = activityStarted && globeCatalogueSequence == sequence &&
+                globeCatalogueKey == key && homeReadback.epoch == epoch
+            if (!current()) return@launch
+            var value: String? = null
+            repeat(2) { attempt ->
+                if (value.isNullOrEmpty() && current()) {
+                    if (attempt != 0) delay(500L)
+                    if (current()) value = try {
+                        withTimeoutOrNull(2000L) { withProfile { queryHomeRegions(key.first) } }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                }
+            }
+            if (!current()) return@launch
+            val ids = value?.takeIf { it.isNotEmpty() }?.let { json ->
+                runCatching {
+                    (kotlinx.serialization.json.Json.parseToJsonElement(json) as kotlinx.serialization.json.JsonArray)
+                        .map { (it as kotlinx.serialization.json.JsonPrimitive).content }
+                        .takeIf { it.size <= 249 } ?: emptyList()
+                }.getOrNull()
+            }.orEmpty()
+            setHomeGlobeRegions(ids)
+        }
+    }
+
     private var trafficRankingJob: Job? = null
     private val trafficRankingPoll = TrafficRankingPollGate()
 
@@ -712,6 +763,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         val settled = homeConnectionSettled
         val routeReset = homeReadback.attach(active?.uuid?.toString().takeIf { running },
             homeServiceBoundary || settled)
+        if (routeReset) invalidateGlobeCatalogue()
         homeServiceBoundary = false
         homeConnectionSettled = false
         if (routeReset) pendingMode = null
@@ -725,6 +777,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             resetRoute = routeReset,
             routePrefix = HomeProxyCardTitle.prefix(planName),
         )
+        scheduleGlobeCatalogue(active)
 
         val profileSubtitle = distinctConfigName?.let { getString(DesignR.string.home_profile_config_label, it) }
 
@@ -808,7 +861,10 @@ class MainActivity : BaseActivity<MainDesign>() {
             if (!activityStarted || ticket != null && !homeReadback.accepts(ticket, snapshot?.profileId ?: ticket.profileId)) return
             applyHomeRoute(mode, node?.name, delay,
                 (snapshot?.sampledAtMs ?: 0L) + (node?.nodeFreshForMs ?: 0L).coerceIn(0L, 60_000L),
-                pending = pendingMode != null, observedIp = observedIp?.let(::compactHomeIp))
+                pending = pendingMode != null, observedIp = observedIp?.let(::compactHomeIp),
+                region = node?.takeIf { RouteLatencyLabel.isRemote(it.isGroup, it.type) }?.let {
+                    com.github.kr328.clash.common.region.RouteRegionPreset.classifyAutomatic(it.name)
+                })
         }
         // Only pending/busy refresh needs the fast cadence.
         nextModeRead = now + if (pendingMode != null || busy || !confirmed) 1_000L else 5_000L
@@ -833,6 +889,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     private fun formatBytes(bytes: Long): String = HomeAllowanceFormat.bytes(bytes)
 
     override fun onProfileChanged() {
+        invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
         homeReadback.invalidate()
@@ -840,6 +897,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onProfileLoaded() {
+        invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
         homeReadback.invalidate()
@@ -847,6 +905,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onServiceRecreated() {
+        invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
         homeServiceBoundary = true
@@ -855,6 +914,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onStarted() {
+        invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
         homeServiceBoundary = true
@@ -863,6 +923,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onStopped(cause: String?) {
+        invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
         homeServiceBoundary = true
@@ -877,6 +938,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onStop() {
+        invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
         unregisterReceiver(updateNetworkChanged)

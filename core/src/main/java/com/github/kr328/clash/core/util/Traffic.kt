@@ -21,6 +21,9 @@ private fun formatTraffic(bytes: Long, decimals: Int): String {
     return String.format(Locale.getDefault(), "%.${decimals}f %s", bytes.toDouble() / divisor, unit)
 }
 
+// Presentation consumers compare decoded units, never the tagged packed Long.
+fun Traffic.trafficBytePair(): Pair<Long, Long> = unpack(this ushr 32) to unpack(this)
+
 fun Traffic.trafficUpload(): String = formatTraffic(unpack(this ushr 32), 2)
 fun Traffic.trafficDownload(): String = formatTraffic(unpack(this), 2)
 fun Traffic.trafficTotal(): String = formatTraffic(unpack(this ushr 32) + unpack(this), 2)

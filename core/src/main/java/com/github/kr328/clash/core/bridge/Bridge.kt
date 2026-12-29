@@ -56,6 +56,7 @@ object Bridge {
     external fun nativeLoad(completable: CompletableDeferred<Unit>, path: String)
     external fun nativeLoadPurposeRoutes(completable: CompletableDeferred<Unit>, path: String, policy: String)
     external fun nativeQueryPurposeRoutes(): String
+    external fun nativeQueryHomeRegionNames(path: String): String
     external fun nativeQueryNodeShare(path: String, group: String, id: String): String
     external fun nativeQueryRustNodeShare(path: String, group: String, name: String, profileDigest: String): String
     external fun nativeExportRustNodeShare(path: String, group: String, name: String, profileDigest: String, rowDigest: String): String

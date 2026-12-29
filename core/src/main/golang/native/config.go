@@ -54,6 +54,11 @@ func queryPurposeRoutes() *C.char {
 	return C.CString(config.QueryPurposeRoutes())
 }
 
+//export queryHomeRegionNames
+func queryHomeRegionNames(path C.c_string) *C.char {
+	return C.CString(config.HomeRegionNames(C.GoString(path)))
+}
+
 //export queryNodeShare
 func queryNodeShare(path, group, id C.c_string) *C.char {
 	return C.CString(config.QueryNodeShare(C.GoString(path), C.GoString(group), C.GoString(id)))

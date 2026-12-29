@@ -66,7 +66,10 @@ class HomeResponsiveChromeTest {
     }
 
     @Test fun paddedTouchTargetsAndTabularValues() {
-        assertEquals("116dp", attr("status_icon", "layout_width"))
+        assertEquals("132dp", attr("status_icon", "layout_width"))
+        assertEquals("132dp", attr("status_icon", "layout_height"))
+        assertEquals("com.github.kr328.clash.design.view.HomeGlobeButton", view("status_icon").tagName)
+        assertTrue(attr("status_icon", "onClick").contains("onPowerClicked"))
         assertEquals("48dp", attr("status_title", "minHeight"))
         for (id in listOf("btn_import_subscription", "btn_quick_sync", "settings_button"))
             assertEquals("48dp", attr(id, "layout_height"))

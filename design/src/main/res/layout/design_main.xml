@@ -168,10 +168,10 @@
                         android:paddingTop="6dp"
                         android:paddingBottom="10dp">
 
-                        <ImageButton
+                        <com.github.kr328.clash.design.view.HomeGlobeButton
                             android:id="@+id/status_icon"
-                            android:layout_width="116dp"
-                            android:layout_height="116dp"
+                            android:layout_width="132dp"
+                            android:layout_height="132dp"
                             android:background="@drawable/bg_home_hero_symbol"
                             android:backgroundTint="@null"
                             android:foreground="@null"
@@ -180,7 +180,7 @@
                             android:stateListAnimator="@null"
                             android:defaultFocusHighlightEnabled="false"
                             android:outlineProvider="none"
-                            android:padding="31dp"
+                            android:padding="39dp"
                             android:scaleType="fitCenter"
                             android:clickable="false"
                             android:focusable="false"

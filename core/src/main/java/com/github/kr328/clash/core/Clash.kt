@@ -307,6 +307,16 @@ object Clash {
         }
     }
 
+    /** Local-file display metadata via the shared Go helper in either APK. No core load. */
+    fun queryHomeRegionNames(path: File): List<String>? = runCatching {
+        val json = Bridge.nativeQueryHomeRegionNames(path.absolutePath)
+        if (json.isEmpty()) return null
+        Json.Default.decodeFromString(JsonArray.serializer(), json).map {
+            require(it.jsonPrimitive.isString)
+            it.jsonPrimitive.content
+        }
+    }.getOrNull()
+
     fun querySelectedHomeProxy(group: String): Proxy? =
         if (isRust) RustControl.querySelectedHomeProxy(group) else Bridge.nativeQuerySelectedHomeProxy(group)
             ?.let { Json.Default.decodeFromString(Proxy.serializer(), it) }

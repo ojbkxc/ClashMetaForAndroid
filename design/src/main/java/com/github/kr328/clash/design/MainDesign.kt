@@ -16,6 +16,9 @@ import com.github.kr328.clash.design.model.HomeModeControl
 import com.github.kr328.clash.design.model.HomeProxyCardTitle
 import androidx.core.content.ContextCompat
 import com.github.kr328.clash.core.model.TunnelState
+import com.github.kr328.clash.core.util.trafficBytePair
+import com.github.kr328.clash.design.model.HomeGlobeTrafficPulse
+import com.github.kr328.clash.common.region.RouteRegionPreset
 import com.github.kr328.clash.core.util.trafficDownload
 import com.github.kr328.clash.core.util.trafficUpload
 import com.github.kr328.clash.design.databinding.DesignMainBinding
@@ -123,6 +126,35 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private val modeCue by lazy { ContextCompat.getDrawable(context, R.drawable.ic_home_mode_swap)?.mutate() }
     private var targetRunning: Boolean? = null
     private var lastTraffic: Long? = null
+    private val globePulse = HomeGlobeTrafficPulse()
+    private var globeRegions = emptyList<String>()
+    private var globeCurrentRegion: String? = null
+
+    // Catalogue IDs represent installed name labels, not physical IP geolocation.
+    fun setHomeGlobeRegions(ids: List<String>) {
+        val next = ids.distinct().filter { RouteRegionPreset.patternForRegionId(it) != null }
+        if (next != globeRegions) {
+            globeRegions = next
+            renderGlobe()
+        }
+    }
+
+    fun clearHomeGlobe(clearRegions: Boolean = true) {
+        if (clearRegions) globeRegions = emptyList()
+        globeCurrentRegion = null
+        globePulse.clear()
+        binding.statusIcon.clearTraffic()
+        renderGlobe()
+    }
+
+    private fun renderGlobe() {
+        val state = HomeConnectionState.resolve(loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning)
+        val actual = state == HomeConnectionState.Connected && routeReadable && !modePending && !toggleRequested
+        binding.statusIcon.setGlobe(state.usesPowerControl, state == HomeConnectionState.Connected,
+            globeRegions, globeCurrentRegion.takeIf { actual })
+        if (!actual) { globePulse.clear(); binding.statusIcon.clearTraffic() }
+    }
+
     private var homeNode: String? = null
     private var homeNodeDelay: Int? = null
     private var homeNodeIp: String? = null
@@ -217,6 +249,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             binding.clashRunning = running
             binding.homeLoaded = true
             if (resetRoute || !running) {
+                clearHomeGlobe(clearRegions = resetRoute && running)
                 effectiveMode = null
                 routeReadable = false
                 resetHomeNode()
@@ -304,6 +337,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             context.getString(R.string.home_switch_mode_hint, context.getString(
                 if (it == TunnelState.Mode.Global) R.string.route_mode_global_label else R.string.route_mode_rule_label))
         })
+        renderGlobe() // Catalogue/route changes must not be swallowed by the hero cache.
         val presentation = Triple(state, proxyScope, connectionIssue)
         val heroMode = effectiveMode.takeIf { state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun }
         if (presentation == lastHero && heroMode == lastHeroMode) return
@@ -379,11 +413,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             // circular state drawable instead, with no inherited button shadow.
             statusIcon.backgroundTintList = null
             statusIcon.setBackgroundResource(when {
+                state.usesPowerControl -> R.drawable.bg_home_globe_touch
                 active -> R.drawable.bg_home_hero_symbol_active
                 state == HomeConnectionState.Ready -> R.drawable.bg_home_hero_symbol_ready
                 else -> R.drawable.bg_home_hero_symbol
             })
-            if (state == HomeConnectionState.Ready) {
+            if (state == HomeConnectionState.Ready && !state.usesPowerControl) {
                 (statusIcon.background as? android.graphics.drawable.RippleDrawable)?.setColor(
                     ColorStateList.valueOf((colorModeSelectedText and 0x00FFFFFF) or 0x26000000))
             }
@@ -441,6 +476,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 homeNodeDelay = null
                 renderHomeNode()
             }
+            val mayAnimate = running && routeReadable && !modePending && !toggleRequested && targetRunning == null && globeCurrentRegion != null && binding.statusIcon.acceptsTrafficSamples()
+            val sample = value?.takeIf { mayAnimate }?.trafficBytePair()?.let { HomeGlobeTrafficPulse.Counters(it.first, it.second) }
+            binding.statusIcon.observeTraffic(globePulse.observe(sample, android.os.SystemClock.elapsedRealtime()))
             if (value == null) {
                 lastTraffic = null
                 binding.hasTrafficReading = false
@@ -547,6 +585,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     suspend fun setModePending(pending: Boolean) = withContext(Dispatchers.Main) {
         if (modePending != pending) {
             modePending = pending
+            if (pending) clearHomeGlobe(clearRegions = false)
             updateModeButtons()
             renderHero()
         }
@@ -555,13 +594,20 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     // A changed core mode and selected leaf are painted together. No
     // transient “Choose node” frame while only the mode is being refreshed.
     suspend fun applyHomeRoute(mode: TunnelState.Mode?, name: String?, ms: Int?, deadline: Long,
-                               pending: Boolean, observedIp: String? = null) = withContext(Dispatchers.Main) {
+                               pending: Boolean, observedIp: String? = null, region: String? = null) = withContext(Dispatchers.Main) {
         val confirmedMode = mode.takeIf { running }
         val readable = confirmedMode != null
         val rerender = effectiveMode != confirmedMode || routeReadable != readable || modePending != pending
         effectiveMode = confirmedMode
         routeReadable = readable
         modePending = pending
+        val nextRegion = region.takeIf { !pending && (confirmedMode == TunnelState.Mode.Rule || confirmedMode == TunnelState.Mode.Global) }
+        if (globeCurrentRegion != nextRegion || homeNode != name || rerender) {
+            globeCurrentRegion = nextRegion
+            globePulse.clear()
+            binding.statusIcon.clearTraffic()
+        }
+        renderGlobe()
         if ((confirmedMode != TunnelState.Mode.Rule && confirmedMode != TunnelState.Mode.Global) || name.isNullOrBlank()) {
             resetHomeNode()
         } else {
@@ -581,6 +627,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     // A busy profile lock or activity resume does not establish a new mode.
     // Keep the last confirmed display for the same UUID, but lock mode taps.
     suspend fun markHomeRouteUnconfirmed(pending: Boolean = modePending) = withContext(Dispatchers.Main) {
+        clearHomeGlobe(clearRegions = false)
         clearHomeExitIp()
         if (routeReadable || modePending != pending) {
             routeReadable = false

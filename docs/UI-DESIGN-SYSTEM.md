@@ -25,7 +25,7 @@ The goal is a quiet, contemporary, ChatGPT-inspired interface, not an imitation 
   handle is decorative; reducing its padding does not shrink actionable
   controls. Alert dialogs retain native button behavior and rounded corners.
 - Keep page-specific decisions where they are already intentionally responsive:
-  the 116 dp connect control, 2/3-column route grid, account/subscription
+  the 132 dp digital-globe connect control, 2/3-column route grid, account/subscription
   geometry and explicit advanced settings are not overridden by a global token.
 - The standalone routing page keeps its Configured/Common/All scopes and
   verified-save focus. Measured add-website text width and a reserved editable

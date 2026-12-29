@@ -195,6 +195,22 @@ class ProfileManager(private val context: Context) : IProfileManager,
         return resolveProfile(active, imported, null, active)
     }
 
+    // UI receives only unique region IDs, not raw config names or credentials.
+    // No provider fetch, no loading/validation of a core, and no network action.
+    // This read runs on the service IO dispatcher, refuses a busy profile lock,
+    // and requires the same active UUID before and after the static projection.
+    override suspend fun queryHomeRegions(expectedProfile: UUID): String = withContext(Dispatchers.IO) {
+        if (store.activeProfile != expectedProfile || !ImportedDao().exists(expectedProfile)) return@withContext ""
+        ProfileProcessor.tryRead {
+            if (store.activeProfile != expectedProfile) return@tryRead ""
+            val dir = context.importedDir.resolve(expectedProfile.toString())
+            if (runCatching { dir.canonicalFile != dir.absoluteFile }.getOrDefault(true)) return@tryRead ""
+            val names = com.github.kr328.clash.core.Clash.queryHomeRegionNames(dir) ?: return@tryRead ""
+            val regions = com.github.kr328.clash.common.region.RouteRegionCatalog.build(names.filterNot(com.github.kr328.clash.common.region.RouteSubscriptionHint::matches))?.regionIds.orEmpty()
+            if (store.activeProfile != expectedProfile) "" else regions.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
+        }.orEmpty()
+    }
+
     override suspend fun setActive(profile: Profile) {
         ProfileProcessor.active(context, profile.uuid)
     }

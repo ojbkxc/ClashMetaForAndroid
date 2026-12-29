@@ -29,7 +29,7 @@ class HomeCompactTrafficTest {
             assertEquals("12sp", item.getAttributeNS(android, "textSize"))
             assertEquals("1", item.getAttributeNS(android, "layout_weight"))
         }
-        assertEquals("116dp", view("design_main", "status_icon").getAttributeNS(android, "layout_width"))
+        assertEquals("132dp", view("design_main", "status_icon").getAttributeNS(android, "layout_width"))
     }
 
     @Test fun modeSwitchKeepsAccessibleTouchTargetsDespiteCompactOuterPadding() {
