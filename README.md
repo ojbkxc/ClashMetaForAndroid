@@ -61,6 +61,8 @@
 - [Android Magisk/KernelSU 平台计划、Surfing 重点研究与测试矩阵](docs/ANDROID-MAGISK-PLATFORM-PLAN.md)
 - [Magisk 与跨平台响应式 UI、控制回执设计](docs/ANDROID-MAGISK-UX-AND-CONTROL.md)
 - [Rust 离线配置验证 host](platform/rust-host/README.md)
+- [Rust 离线进程监督（仅合成/配置验证，不是运行服务）](platform/rust-host/OFFLINE-SUPERVISOR.md)
+- [共享响应式 WebUI 离线候选（未接真实服务）](platform/web-ui/README.md)
 - [Magisk 生命周期纯领域模型](platform/rust-module-lifecycle/README.md)
 - [Magisk 受限控制契约与桥接测试](platform/android-module-control/README.md) · [集成验证](platform/android-module-bridge-tests/README.md)
 

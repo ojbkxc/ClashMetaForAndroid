@@ -161,3 +161,6 @@ impl ConfigValidationHost for PinnedValidationHost {
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod linux;
+
+/// Offline, owner-fenced subprocess conformance; never runs proxy traffic.
+pub mod offline_supervisor;

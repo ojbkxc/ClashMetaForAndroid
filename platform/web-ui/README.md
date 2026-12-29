@@ -1,0 +1,118 @@
+# Shared WebUI — isolated P0 frontend candidate
+
+One dependency-free static UI for future Linux headless services, desktop
+thin shells, and Android Magisk host adapters. This is not a daemon,
+Magisk module, Android APK, release or production controller. Both existing
+Android engine APKs are untouched.
+
+The visual tokens follow [UI-DESIGN-SYSTEM](../../docs/UI-DESIGN-SYSTEM.md)
+and the [three-layer Android/Magisk design](../../docs/ANDROID-MAGISK-UX-AND-CONTROL.md):
+neutral light/dark surfaces, 16–20px page gutter, 18px cards, 48px hit
+targets, original line icons and no ongoing animations. Actual viewport
+controls layout: <600px single-column overview and 2-column node cards;
+600–899px adaptive 2-column overview / 3-column nodes; >=900px a sidebar
+with the same components. The main region scrolls independently to preserve
+navigation in a short landscape or narrow window. No device-type sniffing.
+
+## Important: current behavior
+
+Opening the production entry displays unknown status, no synthetic connection,
+no traffic values and no unsupported navigation. Only local appearance can
+be changed. There is no daemon address, fetch, web socket, bridge to an
+external application, root operation, secret, filesystem API, configuration
+mutation, network API, automatic polling, or background tracking. The page
+works without external fonts, image requests or JS frameworks.
+
+The model validates the same fields and bounds of rust-control's v1
+ReadStatus (platform/rust-control/src/model.rs), including canonical
+decimal strings for u64 counters. It does not turn write capability flags
+(set_mode, select_target) into browser actions. Authenticated host
+adapters will eventually project additional read capabilities and
+redacted data from a single matching owner/profile/revision/generation,
+independently verifying owned resources/readiness and cleanup. No browser
+transport or approval path is implemented here.
+
+Current proposed projection for a future internal typed adapter, not an
+advertised network endpoint:
+
+| Field | Meaning |
+|---|---|
+| version:1, host | Strict schema version and known platform host type. |
+| status | Existing Rust ReadStatus, never a browser-created state. |
+| access | verified/unknown/not_applicable; core-ready does not itself prove attachment. |
+| stopped_clean | true only after owned lifecycle/cleanup checks; a stopped core alone is not a stopped-clean host. |
+| read_capabilities | Exact read-only flags: proxy_catalog, profiles, purpose_routes, diagnostics, traffic_totals, supported desktop system_proxy_status or Android module_status. Separate from write capabilities. |
+| proxies | Current visible group catalog only, cap 4096 rows; opaque IDs, redacted labels, exact leaf/group type, explicit classifier region IDs, one actual selection, fresh measured entrance/website latency or null. No URLs or credentials. |
+| profiles | Cap 256 redacted records, plan only when confirmed; validated catalog and current loaded profile agree with the same ready token. Usage optional. No import metadata or subscription URLs. |
+| routes | Rule-mode only, cap 160 records, redacted website/application presentation, target and verified status. “已载入” is not actual rule hit. |
+| diagnostics | Bounded enumerated facts and statuses, no raw logs or paths. Desktop system proxy and Android module diagnostics require explicit platform-appropriate read capability. |
+| traffic | Optional true cumulative counters from current ready owner; unknown absent, zero only actual zero. |
+
+Optional data without the corresponding declared read capability, unexpected
+fields, malformed counters, inconsistent ready/stop, wrong platform flags,
+non-current profile/selection references, unexpected region membership,
+oversized catalog, URL-like/credential-like labels and unknown status are
+rejected to OFFLINE. This UI-side validation is not authentication or
+complete secret detection. Future host must issue safe labels and enforce
+bounded serialization, freshness, privacy and authority. There is no
+persistence of network data. isNewerSnapshot is a pure helper for future
+adapter use, rejects old same-owner versions and changed ownership until
+the authenticated session explicitly resets. It is not a connected adapter.
+
+Navigation exposes only current read capabilities. Proxy search and same
+host-classified regions combine; missing regions are hidden. The list renders
+up to 60 DOM node cards per page and keeps measured numeric latency distinct
+via accessible labels; missing latency is blank. Rule-only routing opens a
+separate read-only page, not available in Global. Local appearance is always
+available with session-local theme only. Tools never expose platform-specific
+features the host cannot report.
+
+## Preview, verification and deployment scope
+
+The deliberately separate tests/preview*.html pages import only synthetic
+fixtures and have a visible persistent banner. They are visual/test source,
+not real host statuses, and must never be included in any production static
+bundle. The actual production entry never imports fixtures, accepts URL query
+switches, loads localStorage, or listens to cross-frame messages.
+
+Deployable file allowlist for a future authenticated host (not served by
+this candidate): index.html, styles.css, main.mjs, ui.mjs, model.mjs.
+Serve all via a trusted local adapter HTTPS/local IPC solution only after
+security acceptance; serve modules with the appropriate JavaScript MIME.
+The offline page has a restrictive CSP with connect-src 'none'; future
+transport must deliberately relax only what is approved, and add appropriate
+HTTP CSP headers including frame-ancestors, Host/Origin checks, session
+authentication/revocation and bounded request/response schema. Never expose
+raw controller/API URL, bearer, root shell, arbitrary files, universal method
+calls, or direct approval from webpage content. Direct opening via file:
+may not load ES modules according to browser security; that is not evidence
+of a service. The HTML fallback still states unknown, without real activity.
+
+Run:
+
+    node --test tests/model.test.mjs tests/static.test.mjs
+    # Install Playwright + Chromium in isolated test tooling if not available.
+    python tests/browser_test.py --screenshots /optional/output/directory
+
+The browser tests use a temporary loopback-only static allowlist server
+that shuts down when tests finish; it does not run any engine, read private
+files, accept writes, access public servers, or emulate a production API.
+Actual Chromium viewport/font/theme, accessibility interactions and
+screenshots are synthetic visual acceptance, not device or daemon tests.
+
+## Local candidate verification (5e614f4)
+
+- Five production static files: 41,235 bytes uncompressed, 14,011 bytes
+  summed independent gzip streams, with no third-party runtime dependency.
+- 41 Node model/static tests passed, including 4,096 nodes, exact u64,
+  capability and stale-token validation, no production fixture or transport.
+- 58 real Chromium browser scenarios passed: nine viewport dimensions
+  (320, 360, 393, 412, 600, 844 landscape, 899, 900, 1280) × three font
+  sizes × both themes, plus production offline, keyboard/short-height,
+  Global isolation and 4096-node pagination. No external requests, HTTP
+  write methods or JavaScript errors. All assertions exercise the real HTML,
+  styles and scripts. Chromium 158.0.8127.0 was isolated in test tooling;
+  tests do not add any runtime package to the repository.
+- The synthetic fixture screenshots are not connected-service/device
+  evidence. No Android, Magisk, system proxy, network engine, Linux daemon,
+  Windows/macOS host or authenticated controller has been launched.

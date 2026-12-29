@@ -106,9 +106,14 @@ name = "lxseek-rust-host"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "lxseek-rust-module-lifecycle",
  "sha2",
  "tempfile",
 ]
+
+[[package]]
+name = "lxseek-rust-module-lifecycle"
+version = "0.1.0"
 
 [[package]]
 name = "once_cell"

@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'platform/rust-host/**'
+      - 'platform/rust-module-lifecycle/**'
       - '.github/workflows/rust-host-check.yaml'
   workflow_dispatch:
 permissions:

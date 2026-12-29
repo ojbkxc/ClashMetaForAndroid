@@ -13,7 +13,7 @@ const COPY_BUFFER: usize = 32 * 1024;
 const PRIVATE_ENGINE: &str = "meow-verified";
 const CONFIG_NAME: &str = "config.yaml";
 
-fn verify_root(path: &Path) -> Result<(), HostError> {
+pub(super) fn verify_root(path: &Path) -> Result<(), HostError> {
     let md = fs::symlink_metadata(path).map_err(|_| HostError::InvalidOperatorSettings)?;
     // SAFETY: geteuid has no preconditions and does not alter process state.
     let uid = unsafe { libc::geteuid() };
@@ -45,7 +45,7 @@ fn verify_root(path: &Path) -> Result<(), HostError> {
 
 /// Copy/hash a single open file, then run those exact bytes from the private
 /// owner-only directory. The original path is never reopened for execution.
-fn stage_engine(settings: &OperatorSettings, target: &Path) -> Result<(), HostError> {
+pub(super) fn stage_engine(settings: &OperatorSettings, target: &Path) -> Result<(), HostError> {
     let mut source = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
@@ -88,7 +88,7 @@ fn stage_engine(settings: &OperatorSettings, target: &Path) -> Result<(), HostEr
     Ok(())
 }
 
-fn write_config(dir: &Path, input: &[u8]) -> Result<(), HostError> {
+pub(super) fn write_config(dir: &Path, input: &[u8]) -> Result<(), HostError> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -156,7 +156,7 @@ const fn jump(code: u16, k: u32, jt: u8, jf: u8) -> libc::sock_filter {
 /// operations that could use an inherited network descriptor. To permit
 /// Tokio's worker threads, clone is allowed only with CLONE_THREAD; clone3
 /// returns ENOSYS so libc can fall back to classic clone.
-fn sandbox_filter() -> Vec<libc::sock_filter> {
+pub(super) fn sandbox_filter() -> Vec<libc::sock_filter> {
     let mut f = vec![
         stmt(LD_WORD_ABS, 4),
         jump(JEQ, AUDIT_ARCH, 1, 0),
@@ -201,7 +201,7 @@ fn sandbox_filter() -> Vec<libc::sock_filter> {
 
 /// SAFETY: pre_exec runs after fork, before exec. Only async-signal-safe
 /// syscalls, stack values and already-allocated filter storage are used.
-fn isolate(filter: &[libc::sock_filter]) -> io::Result<()> {
+pub(super) fn isolate(filter: &[libc::sock_filter]) -> io::Result<()> {
     const CLOSE_RANGE_CLOEXEC: libc::c_uint = 4;
     let lim = libc::rlimit {
         rlim_cur: 0,

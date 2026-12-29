@@ -7,6 +7,9 @@ publish = false
 license = "GPL-3.0-only"
 description = "Operator-trusted host validation adapter, no service or network"
 
+[dependencies]
+lxseek-rust-module-lifecycle = { path = "../rust-module-lifecycle" }
+
 [target.'cfg(all(target_os = "linux", target_pointer_width = "64", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 libc = "=0.2.191"
 sha2 = "=0.10.9"
