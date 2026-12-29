@@ -21,6 +21,9 @@
 
 详细的共享服务设计、各平台边界、资源目标与验收要求见 [Rust 多平台路线](docs/RUST-PLATFORM-BOUNDARY.md)。
 
+- Linux x86_64 无桌面方向已完成固定 Meow v0.34.1 上游服务及 CLI 的主机构建、隔离配置校验与内置 Web 合成测试；这不是蓝星正式 Linux 版本，ARM64、正式体积及系统服务验证仍待完成。
+- 未来 AI 控制通过通用、类型化且带权限的控制 API 接入；先预留能力声明、变更预览、实际核验与撤销，不内置常驻 AI 模型，不将凭据提供给模型。设计及 Sparkle 源码研究见 [跨平台与 AI 控制架构评审](docs/SPARKLE-PLATFORM-DESIGN-REVIEW.md)。
+
 ## 功能特性
 
 ### V2Board 集成
