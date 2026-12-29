@@ -4,6 +4,9 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.widget.LinearLayout
+import androidx.appcompat.widget.AppCompatButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.core.widget.addTextChangedListener
@@ -32,12 +35,17 @@ class AccessControlDesign(
         SelectInvert,
         Import,
         Export,
+        Apply,
     }
 
     private val binding = DesignAccessControlBinding
         .inflate(context.layoutInflater, context.root, false)
 
+    var mode: AccessControlMode = mode
+        private set
+    private val modes = arrayOf(R.string.allow_all_apps, R.string.allow_selected_apps, R.string.deny_selected_apps)
     private val adapter = AppAdapter(context, selected)
+
 
     private val menu: AccessControlMenu by lazy {
         AccessControlMenu(context, binding.menuView, uiStore, requests)
@@ -64,7 +72,7 @@ class AccessControlDesign(
 
         binding.activityBarLayout.applyFrom(context)
 
-        val modeHint = when (mode) {
+        fun modeHint() = when (this@AccessControlDesign.mode) {
             AccessControlMode.AcceptAll -> R.string.nested_apps_all
             AccessControlMode.AcceptSelected -> R.string.nested_apps_include
             AccessControlMode.DenySelected -> R.string.nested_apps_exclude
@@ -72,12 +80,44 @@ class AccessControlDesign(
         val header = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             override fun getItemCount() = 1
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-                val hint = context.layoutInflater.inflate(R.layout.component_nested_settings_intro, parent, false) as TextView
-                return object : RecyclerView.ViewHolder(hint) {}
+                val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                val help = context.layoutInflater.inflate(R.layout.component_nested_settings_intro, content, false) as TextView
+                help.setText(R.string.app_vpn_scope_help)
+                content.addView(help)
+                val choice = AppCompatButton(context).apply {
+                    isAllCaps = false
+                    minHeight = (48 * resources.displayMetrics.density).toInt()
+                    setText(modes[this@AccessControlDesign.mode.ordinal])
+                    setOnClickListener {
+                        MaterialAlertDialogBuilder(context)
+                            .setTitle(R.string.access_control_mode)
+                            .setSingleChoiceItems(modes.map(context::getText).toTypedArray(), this@AccessControlDesign.mode.ordinal) { dialog, which ->
+                                this@AccessControlDesign.mode = AccessControlMode.values()[which]
+                                dialog.dismiss()
+                                notifyItemChanged(0)
+                            }
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show()
+                    }
+                }
+                content.addView(choice)
+                val hint = context.layoutInflater.inflate(R.layout.component_nested_settings_intro, content, false) as TextView
+                content.addView(hint)
+                val save = AppCompatButton(context).apply {
+                    isAllCaps = false
+                    minHeight = (48 * resources.displayMetrics.density).toInt()
+                    setText(R.string.app_vpn_scope_apply)
+                    setOnClickListener { requests.trySend(Request.Apply) }
+                }
+                content.addView(save)
+                return object : RecyclerView.ViewHolder(content) {}
             }
 
             override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-                (holder.itemView as TextView).setText(modeHint)
+                (holder.itemView as LinearLayout).let {
+                    (it.getChildAt(1) as TextView).setText(modes[this@AccessControlDesign.mode.ordinal])
+                    (it.getChildAt(2) as TextView).setText(modeHint())
+                }
             }
         }
         binding.mainList.recyclerList.also {
@@ -85,6 +125,7 @@ class AccessControlDesign(
             it.applyLinearAdapter(context, ConcatAdapter(header, adapter))
         }
 
+        binding.applyView.setOnClickListener { requests.trySend(Request.Apply) }
         binding.menuView.setOnClickListener {
             menu.show()
         }

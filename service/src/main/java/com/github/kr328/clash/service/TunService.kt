@@ -239,13 +239,18 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
             when (store.accessControlMode) {
                 AccessControlMode.AcceptAll -> Unit
                 AccessControlMode.AcceptSelected -> {
-                    (store.accessControlPackages + packageName).forEach {
-                        runCatching { addAllowedApplication(it) }
+                    addAllowedApplication(packageName)
+                    (store.accessControlPackages - packageName).forEach {
+                        try { addAllowedApplication(it) } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                            // Uninstalled package: never broaden the saved inclusion list.
+                        }
                     }
                 }
                 AccessControlMode.DenySelected -> {
                     (store.accessControlPackages - packageName).forEach {
-                        runCatching { addDisallowedApplication(it) }
+                        try { addDisallowedApplication(it) } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                            // Uninstalled package; other errors must reject VPN startup.
+                        }
                     }
                 }
             }

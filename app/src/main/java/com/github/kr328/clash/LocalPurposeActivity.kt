@@ -1,6 +1,7 @@
 package com.github.kr328.clash
 
 import android.os.DeadObjectException
+import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.LocalPurposeDesign
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
@@ -38,6 +39,7 @@ class LocalPurposeActivity : BaseActivity<LocalPurposeDesign>() {
         var pollJob: Job? = null
         var scheduled: PurposePendingReads.Identity? = null
         var closing = false
+        var appRoutingOpening = false
         fun alive() = !closing && !isFinishing && !isDestroyed
 
         fun stopPolling(reset: Boolean = false) {
@@ -202,6 +204,12 @@ class LocalPurposeActivity : BaseActivity<LocalPurposeDesign>() {
                     // observations; the service still enforces CAS under lock.
                     page.requests.onReceive {
                         when (it) {
+                            LocalPurposeDesign.Request.AppRouting -> {
+                                if (alive() && activityStarted && !appRoutingOpening) {
+                                    appRoutingOpening = true
+                                    startActivity(AccessControlActivity::class.intent)
+                                }
+                            }
                             LocalPurposeDesign.Request.Refresh -> {
                                 stopPolling(reset = true)
                                 refresh(forcePresentation = true)
@@ -217,6 +225,7 @@ class LocalPurposeActivity : BaseActivity<LocalPurposeDesign>() {
                         for (index in 0 until 64) {
                             when (event) {
                                 Event.ActivityStart -> {
+                                    appRoutingOpening = false
                                     stopPolling(reset = true)
                                     refreshNeeded = true
                                 }

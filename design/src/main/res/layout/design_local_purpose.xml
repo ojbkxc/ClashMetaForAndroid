@@ -49,6 +49,24 @@
                     android:tint="?attr/colorOnSurface" />
             </LinearLayout>
         </com.github.kr328.clash.design.view.ActivityBarLayout>
+        <TextView
+            android:id="@+id/page_app_routing"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:layout_marginStart="20dp"
+            android:layout_marginEnd="20dp"
+            android:layout_marginBottom="4dp"
+            android:paddingHorizontal="16dp"
+            android:gravity="center_vertical"
+            android:background="@drawable/bg_settings_disclosure_surface"
+            android:drawableEnd="@drawable/ic_local_purpose_entry"
+            android:drawablePadding="12dp"
+            android:textColor="?attr/colorOnSurface"
+            android:text="@string/app_vpn_scope_title"
+            android:textStyle="bold"
+            android:clickable="true"
+            android:focusable="true" />
         <FrameLayout
             android:id="@+id/purpose_page_content"
             android:layout_width="match_parent"

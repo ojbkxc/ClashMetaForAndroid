@@ -36,7 +36,20 @@
                     android:layout_height="wrap_content"
                     android:layout_alignParentStart="true"
                     android:layout_centerVertical="true"
-                    android:layout_toStartOf="@id/search_view" />
+                    android:layout_toStartOf="@id/apply_view" />
+
+                <ImageView
+                    android:id="@+id/apply_view"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_toStartOf="@id/search_view"
+                    android:layout_centerVertical="true"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:padding="12dp"
+                    android:contentDescription="@string/app_vpn_scope_apply"
+                    android:src="@drawable/ic_baseline_save" />
 
                 <ImageView
                     android:id="@+id/search_view"

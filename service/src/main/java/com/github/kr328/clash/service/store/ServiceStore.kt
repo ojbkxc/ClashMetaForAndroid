@@ -8,11 +8,15 @@ import com.github.kr328.clash.service.model.AccessControlMode
 import java.util.*
 
 class ServiceStore(context: Context) {
-    private val store = Store(
-        PreferenceProvider
-            .createSharedPreferencesFromContext(context)
-            .asStoreProvider()
-    )
+    private val preferences = PreferenceProvider.createSharedPreferencesFromContext(context)
+    private val store = Store(preferences.asStoreProvider())
+
+    fun saveAppRouting(mode: AccessControlMode, packages: Set<String>): Boolean =
+        preferences.edit()
+            .putString("access_control_mode", mode.name)
+            .putStringSet("access_control_packages", packages.toSet())
+            .commit()
+
 
     var activeProfile: UUID? by store.typedString(
         key = "active_profile",

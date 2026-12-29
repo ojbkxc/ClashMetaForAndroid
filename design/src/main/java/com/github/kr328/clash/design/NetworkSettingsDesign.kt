@@ -2,15 +2,14 @@ package com.github.kr328.clash.design
 
 import android.content.Context
 import android.os.Build
-import android.view.View
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
-import com.github.kr328.clash.design.model.NetworkSettingsAvailability
 import com.github.kr328.clash.design.preference.*
+import com.github.kr328.clash.design.model.NetworkSettingsAvailability
+import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.bindAppBarElevation
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.root
-import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.service.store.ServiceStore
 
 class NetworkSettingsDesign(
@@ -37,47 +36,17 @@ class NetworkSettingsDesign(
 
         val screen = groupedSettingsPage(context, R.string.settings_simple_network_intro) {
             val vpnDependencies: MutableList<Preference> = mutableListOf()
-            var accessList: ClickablePreference? = null
             fun applyAvailability() {
-                val availability = NetworkSettingsAvailability(
-                    running, srvStore.accessControlMode != AccessControlMode.AcceptAll,
-                )
+                val availability = NetworkSettingsAvailability(running, srvStore.accessControlMode != AccessControlMode.AcceptAll)
                 vpnDependencies.forEach { it.enabled = availability.tunOptionsEditable }
-                accessList?.apply {
-                    view.visibility = if (availability.filtersApps) View.VISIBLE else View.GONE
-                    enabled = availability.appListEditable
-                    summary = context.getText(when {
-                        !availability.filtersApps -> R.string.nested_apps_all
-                        availability.appListNeedsRestart -> R.string.settings_simple_apps_restart
-                        else -> R.string.access_control_packages_summary
-                    })
-                }
             }
 
             if (running) tips(R.string.settings_simple_network_locked)
 
             section(R.string.nested_app_routing)
-            selectableList(
-                value = srvStore::accessControlMode,
-                values = AccessControlMode.values(),
-                valuesText = arrayOf(
-                    R.string.allow_all_apps,
-                    R.string.allow_selected_apps,
-                    R.string.deny_selected_apps
-                ),
-                title = R.string.access_control_mode,
-                configure = {
-                    vpnDependencies.add(this)
-                    listener = OnChangedListener { applyAvailability() }
-                },
-            )
-
-            accessList = clickable(title = R.string.access_control_packages) {
-                clicked {
-                    if (srvStore.accessControlMode != AccessControlMode.AcceptAll) {
-                        requests.trySend(Request.StartAccessControlList)
-                    }
-                }
+            clickable(title = R.string.app_vpn_scope_title) {
+                summary = context.getText(R.string.app_vpn_scope_help)
+                clicked { requests.trySend(Request.StartAccessControlList) }
             }
 
             advanced {

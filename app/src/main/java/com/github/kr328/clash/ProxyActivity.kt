@@ -350,6 +350,11 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 design.showExceptionToast(error)
                             }
                         }
+                        ProxyDesign.Request.OpenAppRouting -> {
+                            if (activityStarted && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                startActivity(AccessControlActivity::class.intent)
+                            }
+                        }
                         is ProxyDesign.Request.OpenLocalPurposeRoutes -> {
                             val ticket = it.ticket
                             fun currentEntry() = activityStarted &&

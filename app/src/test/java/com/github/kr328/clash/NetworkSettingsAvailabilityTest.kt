@@ -10,11 +10,11 @@ class NetworkSettingsAvailabilityTest {
         assertFalse(NetworkSettingsAvailability(true, true).tunOptionsEditable)
     }
 
-    @Test fun appListOnlyEditsWhenFilteringIsEnabled() {
+    @Test fun appRoutingEditorAlwaysAvailable() {
         for (running in listOf(false, true)) {
             val all = NetworkSettingsAvailability(running, false)
-            assertFalse(all.appListEditable)
-            assertFalse(all.appListNeedsRestart)
+            assertTrue(all.appListEditable)
+            assertEquals(running, all.appListNeedsRestart)
             val filtered = NetworkSettingsAvailability(running, true)
             assertTrue(filtered.appListEditable)
             assertEquals(running, filtered.appListNeedsRestart)

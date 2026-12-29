@@ -58,15 +58,13 @@ class SettingsSurfaceTest {
         assertTrue(grouped.contains("get() = rows ?: page.root"))
         val network = repo.resolve("design/src/main/java/com/github/kr328/clash/design/NetworkSettingsDesign.kt").readText()
         assertTrue(network.contains("if (running) tips(R.string.settings_simple_network_locked)"))
-        assertTrue(network.contains("view.visibility = if (availability.filtersApps) View.VISIBLE else View.GONE"))
+        assertTrue(network.contains("clicked { requests.trySend(Request.StartAccessControlList) }"))
         // App routing is ordinary settings, while transport internals stay in Advanced.
         val advanced = network.indexOf("advanced {")
-        assertTrue(network.indexOf("value = srvStore::accessControlMode") in 0 until advanced)
-        assertTrue(network.indexOf("accessList = clickable(") in 0 until advanced)
+        assertTrue(network.indexOf("clickable(title = R.string.app_vpn_scope_title)") in 0 until advanced)
         assertTrue(network.indexOf("value = srvStore::dnsHijacking") > advanced)
         assertTrue(network.indexOf("value = srvStore::tunStackMode") > advanced)
         assertTrue(network.contains("vpnDependencies.forEach { it.enabled = availability.tunOptionsEditable }"))
-        assertTrue(network.contains("enabled = availability.appListEditable"))
     }
 
     @Test fun expertPagesKeepPrimaryOptionsVisibleAndDetailsCollapsed() {

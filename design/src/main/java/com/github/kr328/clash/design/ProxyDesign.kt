@@ -68,6 +68,7 @@ class ProxyDesign(
         object ReloadAll : Request()
         object RefreshNetwork : Request()
         object Filter : Request()
+        object OpenAppRouting : Request()
         object ChoosePurpose : Request()
         data class OpenLocalPurposeRoutes(val ticket: LocalPurposeEntryGate.Ticket) : Request()
         object ReLaunch : Request()

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_vpn_scope_title">应用分流</string>
+    <string name="app_vpn_scope_help">选择哪些应用使用 VPN，规则和全局模式均有效；不是为应用单独指定节点。重新连接后生效，返回将放弃未保存修改。</string>
+    <string name="app_vpn_scope_apply">保存并应用</string>
+    <string name="app_vpn_scope_restart_requested">已保存，已请求重新连接。</string>
+    <string name="app_vpn_scope_saved">已保存，下次连接生效。</string>
+    <string name="app_vpn_scope_save_failed">未能验证应用分流已保存，请重试。</string>
+</resources>

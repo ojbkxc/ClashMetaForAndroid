@@ -1,5 +1,7 @@
 package com.github.kr328.clash
 
+import com.github.kr328.clash.service.model.AccessControlMode
+
 /** Batch edits apply only to the visible package filter; hidden selections are not deletions. */
 internal object AccessControlSelection {
     enum class Edit { All, None, Invert }
@@ -21,6 +23,10 @@ internal object AccessControlSelection {
         selected.addAll(matched)
         return true
     }
+
+    fun needsReconnect(previousMode: AccessControlMode, nextMode: AccessControlMode,
+                       previous: Set<String>, next: Set<String>): Boolean =
+        previousMode != nextMode || nextMode != AccessControlMode.AcceptAll && previous != next
 
     fun merge(initial: Set<String>, edited: Set<String>, latest: Set<String>): Set<String> =
         (latest - (initial - edited)) + (edited - initial)

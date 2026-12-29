@@ -16,6 +16,7 @@ import com.github.kr328.clash.design.util.root
 class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(context) {
     sealed class Request {
         object Refresh : Request()
+        object AppRouting : Request()
         data class Save(val snapshot: LocalPurposeRoutes, val purpose: String, val group: String) : Request()
     }
 
@@ -37,6 +38,7 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
         binding.self = this
         binding.activityBarLayout.applyFrom(context)
         binding.purposePageContent.addView(panel.pageContent(), FrameLayout.LayoutParams(-1, -1))
+        binding.pageAppRouting.setOnClickListener { requests.trySend(Request.AppRouting) }
         binding.pageRefresh.setOnClickListener { panel.requestRefresh() }
         binding.pageMore.setOnClickListener { anchor ->
             PopupMenu(context, anchor).apply {

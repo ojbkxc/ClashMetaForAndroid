@@ -253,6 +253,9 @@ class ProxyMenu(
 
         heading(R.string.proxy_more_title)
         val list = body
+        row(list, R.drawable.ic_local_purpose_entry, R.string.app_vpn_scope_title) {
+            requests.trySend(ProxyDesign.Request.OpenAppRouting)
+        }
         selectedNode()?.takeIf { it.isNotBlank() }?.let { selected ->
             row(list, R.drawable.ic_baseline_search, R.string.proxy_more_locate_selection, selected, action = locateCurrent)
         }

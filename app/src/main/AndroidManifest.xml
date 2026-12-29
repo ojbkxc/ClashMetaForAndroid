@@ -182,7 +182,7 @@
             android:name=".AccessControlActivity"
             android:configChanges="uiMode"
             android:exported="false"
-            android:label="@string/access_control_packages" />
+            android:label="@string/app_vpn_scope_title" />
         <activity
             android:name=".AboutActivity"
             android:configChanges="uiMode"

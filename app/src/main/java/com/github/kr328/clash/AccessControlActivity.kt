@@ -9,12 +9,12 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.core.content.getSystemService
 import com.github.kr328.clash.design.AccessControlDesign
+import com.github.kr328.clash.design.dialog.withModelProgressBar
 import com.github.kr328.clash.design.R as DesignR
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.design.model.AppInfo
 import com.github.kr328.clash.design.util.toAppInfo
 import com.github.kr328.clash.service.store.ServiceStore
-import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +25,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class AccessControlActivity : BaseActivity<AccessControlDesign>() {
+    private var saving = false
+    override fun finish() {
+        if (!saving) super.finish()
+    }
+
     override suspend fun main() {
         val service = ServiceStore(this)
 
@@ -33,41 +38,45 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
         }
 
         val selected = initial.toMutableSet()
-        defer {
+        val design = AccessControlDesign(this, uiStore, selected, mode)
+
+        setContentDesign(design)
+
+        var closing = false
+        suspend fun saveAndReconnect() {
+            if (closing || !activityStarted || isFinishing || isDestroyed) return
+            val chosen = design.mode
             val edited = selected.toSet()
-            val changed = withContext(Dispatchers.IO) {
+            val changed = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                val previousMode = service.accessControlMode
                 val latest = service.accessControlPackages
                 val merged = AccessControlSelection.merge(initial, edited, latest)
-                if (merged == latest) return@withContext false
-                service.accessControlPackages = merged
-                true
+                if (previousMode == chosen && merged == latest) return@withContext false
+                check(service.saveAppRouting(chosen, merged)) { "App routing could not be saved" }
+                check(service.accessControlMode == chosen && service.accessControlPackages == merged) {
+                    "App routing could not be verified"
+                }
+                AccessControlSelection.needsReconnect(previousMode, chosen, latest, merged)
             }
-            if (changed && clashRunning && service.accessControlMode != AccessControlMode.AcceptAll) {
-                // Broadcast status is updated on the UI thread. A missing stop acknowledgement
-                // must not trap Back forever or start a second VPN over the first.
+            if (changed && clashRunning) {
                 stopClashService()
                 val stopped = withTimeoutOrNull(5_000L) {
                     while (clashRunning) delay(100)
                     true
                 } == true
-                val restarted = if (stopped && activityStarted && !isDestroyed) {
-                    try {
-                        startClashService() == null // Non-null means fresh VPN consent is required.
-                    } catch (_: IllegalStateException) {
-                        false
-                    } catch (_: SecurityException) {
-                        false
-                    }
+                val requested = if (stopped && activityStarted && !isDestroyed) {
+                    try { startClashService() == null }
+                    catch (_: IllegalStateException) { false }
+                    catch (_: SecurityException) { false }
                 } else false
-                if (!restarted && activityStarted) {
-                    Toast.makeText(this@AccessControlActivity, DesignR.string.acl_reconnect_needed, Toast.LENGTH_LONG).show()
-                }
+                if (activityStarted) Toast.makeText(this,
+                    if (requested) DesignR.string.app_vpn_scope_restart_requested else DesignR.string.acl_reconnect_needed,
+                    Toast.LENGTH_LONG).show()
+            } else if (activityStarted) {
+                Toast.makeText(this, DesignR.string.app_vpn_scope_saved, Toast.LENGTH_SHORT).show()
             }
+            closing = true
         }
-
-        val design = AccessControlDesign(this, uiStore, selected, mode)
-
-        setContentDesign(design)
 
         design.requests.send(AccessControlDesign.Request.ReloadApps)
 
@@ -78,6 +87,26 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
                 }
                 design.requests.onReceive {
                     when (it) {
+                        AccessControlDesign.Request.Apply -> {
+                            if (closing || saving) return@onReceive
+                            saving = true
+                            try {
+                                withModelProgressBar {
+                                    configure {
+                                        isIndeterminate = true
+                                        text = getString(DesignR.string.app_vpn_scope_apply)
+                                    }
+                                    saveAndReconnect()
+                                }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                design.showToast(DesignR.string.app_vpn_scope_save_failed, ToastDuration.Long)
+                            } finally {
+                                saving = false
+                            }
+                            if (closing) finish()
+                        }
                         AccessControlDesign.Request.ReloadApps -> {
                             design.patchApps(loadApps(selected.toSet()))
                         }
