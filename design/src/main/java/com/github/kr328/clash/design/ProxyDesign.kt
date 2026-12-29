@@ -28,7 +28,6 @@ import com.github.kr328.clash.design.component.ProxyMenu
 import com.github.kr328.clash.design.component.RouteRegionSheet
 import com.github.kr328.clash.design.component.showRoutePurposePicker
 import com.github.kr328.clash.design.component.ProxyViewConfig
-import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
 import com.github.kr328.clash.design.component.NodeActionsDialog
 import com.github.kr328.clash.design.component.NodeShareResultDialog
 import com.github.kr328.clash.design.databinding.DesignProxyBinding
@@ -43,7 +42,6 @@ import com.github.kr328.clash.design.model.RouteRegionPreset
 import com.github.kr328.clash.design.model.RegionSheetLayout
 import com.github.kr328.clash.design.model.RouteNodePresentation
 import com.github.kr328.clash.design.model.RouteTestContext
-import com.github.kr328.clash.design.model.LocalPurposeRoutes
 import com.github.kr328.clash.design.model.NodeShareInteraction
 import com.github.kr328.clash.design.model.NodeShareUri
 import com.github.kr328.clash.design.store.UiStore
@@ -68,8 +66,7 @@ class ProxyDesign(
         object RefreshNetwork : Request()
         object Filter : Request()
         object ChoosePurpose : Request()
-        object RefreshLocalPurposeRoutes : Request()
-        data class SaveLocalPurposeRoute(val snapshot: LocalPurposeRoutes, val purpose: String, val group: String, val epoch: Long) : Request()
+        object OpenLocalPurposeRoutes : Request()
         object ReLaunch : Request()
         class QueryNodeShare(val session: NodeShareInteraction.Session) : Request()
         class ExportNodeShare(val session: NodeShareInteraction.Session, val ticket: String) : Request()
@@ -98,36 +95,14 @@ class ProxyDesign(
     private var regionCounts: Map<String, Int> = emptyMap()
     private var regionSheet: RouteRegionSheet? = null
     private var pendingLocate: Pair<Int, Long>? = null
-    private var localPurposeSheet: LocalPurposeRouteSheet? = null
-    private var localPurposeEpoch = 0L
     private val nodeShare = NodeShareInteraction()
     private var nodeActions: NodeActionsDialog? = null
     private var nodeShareConfirmation: androidx.appcompat.app.AlertDialog? = null
     private var nodeShareResult: NodeShareResultDialog? = null
 
-    val isLocalPurposeSheetOpen: Boolean get() =
-        effectiveMode == TunnelState.Mode.Rule && localPurposeSheet?.isShowing == true
-
-    val localPurposeSession: Long? get() = localPurposeEpoch.takeIf { isLocalPurposeSheetOpen }
-
-    fun showLocalPurposeRoutes(snapshot: LocalPurposeRoutes) {
-        if (isLocalPurposeSheetOpen) localPurposeSheet?.update(snapshot)
-    }
-
-    fun showLocalPurposeFailure() {
-        if (isLocalPurposeSheetOpen) localPurposeSheet?.showFailure()
-    }
-
     private fun openLocalPurposeRoutes() {
-        if (effectiveMode != TunnelState.Mode.Rule || isLocalPurposeSheetOpen) return
-        val epoch = ++localPurposeEpoch
-        localPurposeSheet = LocalPurposeRouteSheet(context,
-            refresh = { if (!requests.trySend(Request.RefreshLocalPurposeRoutes).isSuccess) showLocalPurposeFailure() },
-            save = { snapshot, purpose, group ->
-                if (!requests.trySend(Request.SaveLocalPurposeRoute(snapshot, purpose, group, epoch)).isSuccess) showLocalPurposeFailure()
-            },
-        ).also { it.show() }
-        if (!requests.trySend(Request.RefreshLocalPurposeRoutes).isSuccess) showLocalPurposeFailure()
+        if (effectiveMode == TunnelState.Mode.Rule)
+            requests.trySend(Request.OpenLocalPurposeRoutes)
     }
 
     private val menu: ProxyMenu by lazy {
@@ -869,10 +844,6 @@ class ProxyDesign(
             context.getString(R.string.route_mode_readback, label(effectiveMode), label(preferred)) else note
         updateModeSummaryVisibility()
         binding.chooseRoutePurpose.visibility = if (rule && groupNames.isNotEmpty()) View.VISIBLE else View.GONE
-        if (!rule) {
-            localPurposeSheet?.dismiss()
-            localPurposeSheet = null
-        }
         // GLOBAL is returned explicitly by the core. Never silently edit a lookalike/fallback group.
         // Rule mode uses one descriptive chooser, not a horizontal strip of half-visible groups.
         binding.tabLayoutView.visibility = if (effectiveMode == TunnelState.Mode.Script && groupNames.isNotEmpty()) View.VISIBLE else View.GONE

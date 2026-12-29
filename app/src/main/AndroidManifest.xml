@@ -129,6 +129,13 @@
             android:exported="false"
             android:label="@string/proxy" />
         <activity
+            android:name=".LocalPurposeActivity"
+            android:launchMode="singleTop"
+            android:configChanges="uiMode"
+            android:exported="false"
+            android:label="@string/local_purpose_title"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".ProvidersActivity"
             android:configChanges="uiMode"
             android:exported="false"

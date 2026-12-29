@@ -271,6 +271,12 @@ internal object LocalPurposeRoutes {
             diagnostic(3, true)
             return snapshot(context, current, "conflict", 3)
         }
+        // Assignments are a rule-mode feature; an offline clear remains
+        // permitted for recovery. Recheck under the same profile lock.
+        if (group.isNotEmpty() && Clash.queryTunnelState().mode != TunnelState.Mode.Rule) {
+            diagnostic(3, true)
+            return snapshot(context, current, "conflict", 3)
+        }
         if (!reset && !LocalPurposePolicy.acceptsPurpose(purpose)) {
             diagnostic(4, true)
             return snapshot(context, current, "failed", 4)

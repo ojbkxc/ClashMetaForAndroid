@@ -46,8 +46,10 @@ internal class LocalPurposeRouteSheet(
     private val refresh: () -> Unit,
     private val save: (LocalPurposeRoutes, String, String) -> Unit,
     private val restoreOnly: Boolean = false,
+    private val fullPage: Boolean = false,
+    private val onBusyChanged: (Boolean) -> Unit = {},
 ) {
-    private val dialog = AppBottomSheetDialog(context)
+    private val dialog = if (fullPage) null else AppBottomSheetDialog(context)
     private val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val secondary = context.resolveThemedColor(R.attr.colorTextSecondary)
     private val density = context.resources.displayMetrics.density
@@ -183,13 +185,14 @@ internal class LocalPurposeRouteSheet(
         val ripple = android.util.TypedValue()
         if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true))
             setBackgroundResource(ripple.resourceId)
-        setOnClickListener {
-            if (!busy) {
-                busy = true
-                render()
-                refresh()
-            }
-        }
+        setOnClickListener { requestRefresh() }
+    }
+
+    fun requestRefresh() {
+        if (busy) return
+        busy = true
+        render()
+        refresh()
     }
 
     /** Fixed icon and chevron; the name and saved receipt wrap at large font scales. */
@@ -265,6 +268,10 @@ internal class LocalPurposeRouteSheet(
     }
     private val list = object : ListView(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (fullPage) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                return
+            }
             // Title/search/filter stay visible while ListView recycles long catalogs.
             val cap = dp((resources.configuration.screenHeightDp * .52f).roundToInt().coerceAtLeast(120))
             val available = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) cap
@@ -285,25 +292,36 @@ internal class LocalPurposeRouteSheet(
     }
 
     init {
-        body.addView(LinearLayout(context).apply {
+        val controls = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        if (!fullPage) controls.addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(titleView,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(refreshButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         })
-        body.addView(explanationView)
-        body.addView(addButton)
-        body.addView(secondaryActions)
+        controls.addView(explanationView)
+        controls.addView(addButton)
+        controls.addView(secondaryActions)
         statusView.setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
         statusView.setBackgroundResource(R.drawable.bg_proxy_soft_row)
-        body.addView(statusView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+        controls.addView(statusView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(6) })
-        body.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+        controls.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(4), 0, dp(4)) })
-        body.addView(filters)
-        body.addView(emptyView)
-        body.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT))
+        controls.addView(filters)
+        controls.addView(emptyView)
+        if (fullPage) {
+            // On a small screen or with the keyboard, these controls can scroll
+            // independently; leave a usable viewport for the service list.
+            body.addView(com.github.kr328.clash.design.view.ProxyControlsScrollView(context).apply {
+                isVerticalScrollBarEnabled = false
+                addView(controls)
+            }, LinearLayout.LayoutParams(-1, -2))
+            body.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else {
+            body.addView(controls)
+            body.addView(list, LinearLayout.LayoutParams(-1, -2))
+        }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -318,11 +336,19 @@ internal class LocalPurposeRouteSheet(
         }
     }
 
-    val isShowing: Boolean get() = dialog.isShowing
+    val isShowing: Boolean get() = if (fullPage) body.isAttachedToWindow else dialog?.isShowing == true
 
     private fun dp(value: Int) = (value * density).roundToInt()
 
+    fun pageContent(): View {
+        check(fullPage && !restoreOnly)
+        render()
+        body.limitReadableWidth()
+        return body
+    }
+
     fun show() {
+        val dialog = requireNotNull(dialog)
         render()
         body.limitReadableWidth()
         dialog.setContentView(NestedScrollView(context).apply { addView(body) })
@@ -332,7 +358,7 @@ internal class LocalPurposeRouteSheet(
         body.requestFocus()
     }
 
-    fun dismiss() = dialog.dismiss()
+    fun dismiss() { dialog?.dismiss() }
 
     fun update(snapshot: LocalPurposeRoutes) {
         if (current == null && !restoreOnly && snapshot.hasRevision && !hasConfigured(snapshot))
@@ -525,6 +551,7 @@ internal class LocalPurposeRouteSheet(
                 LocalPurposeStatus.Pending) && !busy -> context.resolveThemedColor(R.attr.colorStatusWarning)
             else -> secondary
         })
+        onBusyChanged(busy)
         refreshButton.isEnabled = !busy
         refreshButton.alpha = if (busy) .55f else 1f
         titleView.setText(if (restoreOnly) R.string.local_purpose_recovery_title else

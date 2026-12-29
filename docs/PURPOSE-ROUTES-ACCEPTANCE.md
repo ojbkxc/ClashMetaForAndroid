@@ -49,7 +49,7 @@ service screenshots. Do not use real traffic to certify geographic access.
 Do not make production node changes. Verify policy/readback and compare
 before/after rule list identity using authorized fixture data.
 
-1. Open Routing at the fixed trailing end of the region row under Rule mode; verify it disappears in Global/Direct mode. Open it with a fixture containing manually selectable
+1. Open the dedicated Routing page at the fixed trailing end of the region row under Rule mode; verify the entry disappears in Global/Direct mode. Use a fixture containing manually selectable
    eligible targets. Inspect all six new service labels and the two clearly
    named defaults in the service library (or tap Add/Edit from configured routes). The initial view shows configured routes when present; a clean profile opens
    the editable common-service library directly. The configured view remains available. Icons render locally and never need a network fetch. Search

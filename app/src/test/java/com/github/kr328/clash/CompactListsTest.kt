@@ -111,4 +111,32 @@ class CompactListsTest {
         assertTrue(source.contains("binding.currentRoute.visibility = if (requested != null) View.VISIBLE else View.GONE"))
         assertTrue(source.contains("locateCurrent = { requestLocateCurrent() }"))
     }
+
+    @Test fun routingOpensOwnActivityAndKeepsOfflineRecoverySheetSeparate() {
+        val manifest = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(repo.resolve("app/src/main/AndroidManifest.xml"))
+        val activities = manifest.getElementsByTagName("activity")
+        val page = (0 until activities.length).map { activities.item(it) as Element }.single {
+            it.getAttributeNS(android, "name") == ".LocalPurposeActivity"
+        }
+        assertEquals("false", page.getAttributeNS(android, "exported"))
+        assertEquals("adjustResize", page.getAttributeNS(android, "windowSoftInputMode"))
+        val doc = layout("design_local_purpose.xml")
+        val nodes = doc.getElementsByTagName("*")
+        assertTrue((0 until nodes.length).map { nodes.item(it) as Element }.any {
+            it.getAttributeNS(android, "id") == "@+id/purpose_page_content" &&
+                it.getAttributeNS(android, "layout_weight") == "1"
+        })
+        val design = repo.resolve("design/src/main/java/com/github/kr328/clash/design/LocalPurposeDesign.kt").readText()
+        assertTrue(design.contains("fullPage = true"))
+        assertTrue(design.contains("panel.pageContent()"))
+        val proxy = repo.resolve("app/src/main/java/com/github/kr328/clash/ProxyActivity.kt").readText()
+        assertTrue(proxy.contains("startActivity(LocalPurposeActivity::class.intent)"))
+        assertFalse(proxy.contains("patchLocalPurposeRoute("))
+        val activity = repo.resolve("app/src/main/java/com/github/kr328/clash/LocalPurposeActivity.kt").readText()
+        assertTrue(activity.contains("mode != TunnelState.Mode.Rule"))
+        assertTrue(activity.contains("observed.acknowledges("))
+        val main = repo.resolve("design/src/main/java/com/github/kr328/clash/design/MainDesign.kt").readText()
+        assertTrue(main.contains("restoreOnly = true"))
+    }
 }
