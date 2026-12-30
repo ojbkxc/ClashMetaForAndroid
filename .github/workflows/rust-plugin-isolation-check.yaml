@@ -131,7 +131,7 @@ jobs:
           printf 'CARGO_TARGET_DIR=%s/optional-wasm-host-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           printf 'WASM_NATIVE_TOOLCHAIN=%s\nWASM_NATIVE_OS=%s\nWASM_NATIVE_ARCH=%s\n' \
             "$toolchain" "$native_os" "$native_arch" >> "$GITHUB_ENV"
-          for crate in rust-plugin-contract rust-plugin-package rust-plugin-runtime; do
+          for crate in rust-plugin-contract rust-plugin-package rust-plugin-runtime rust-aigx-connector; do
             test -s "platform/$crate/Cargo.lock"
             cargo "+$toolchain" fetch --locked --manifest-path "platform/$crate/Cargo.toml"
           done
@@ -155,7 +155,7 @@ jobs:
           rustc "+$toolchain" --target "$TARGET" "$tmp/native.rs" -o "$probe"
           [[ "$("$probe" | tr -d '\r')" == "$WASM_NATIVE_OS|$WASM_NATIVE_ARCH|64" ]]
           "$py" -B tools/verify_plugin_isolation.py worker-header --target "$TARGET" "$probe" > ci-wasm-host/native-probe-header.json
-          for crate in rust-plugin-contract rust-plugin-package rust-plugin-runtime; do
+          for crate in rust-plugin-contract rust-plugin-package rust-plugin-runtime rust-aigx-connector; do
             # Run true native host tests with locked dependencies. No data-plane,
             # user configuration, signer secrets, or mobile/desktop service.
             cargo "+$toolchain" fmt --manifest-path "platform/$crate/Cargo.toml" --all -- --check
