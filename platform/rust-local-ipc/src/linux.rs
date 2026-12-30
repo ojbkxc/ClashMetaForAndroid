@@ -553,13 +553,28 @@ fn eligible(
     {
         return Err(IpcError::Stale);
     }
+    let (expected, clean) = offline_expected(j, l, status.write_pending);
+    if status.state != EngineState::Unknown && status.state != expected {
+        return Err(IpcError::Stale);
+    }
+    Ok(clean && status.state == EngineState::Stopped)
+}
+
+/// Shared non-Ready phase mapping. A positive candidate still requires the
+/// broker's exact supervisor/pending/manager evidence (SourceStamp). This is
+/// not an observation of a real engine and must never yield Ready.
+fn offline_expected(
+    j: &JournalSnapshot,
+    l: &Lifecycle,
+    write_pending: bool,
+) -> (EngineState, bool) {
     let recovering =
         j.recovery_required || l.durable_stop_unconfirmed() || !j.retired_owners.is_empty();
     let clean = !recovering
         && j.pending.is_empty()
         && j.intent.desired == Desired::Stopped
         && l.phase() == Phase::Stopped
-        && !status.write_pending;
+        && !write_pending;
     // Conservative Unknown is always allowed. Stopped can be displayed only
     // with exact same-owner, durably completed recovery/cleanup evidence.
     let expected = if recovering {
@@ -575,10 +590,7 @@ fn eligible(
             _ => EngineState::Unknown,
         }
     };
-    if status.state != EngineState::Unknown && status.state != expected {
-        return Err(IpcError::Stale);
-    }
-    Ok(clean && status.state == EngineState::Stopped)
+    (expected, clean)
 }
 
 fn peer_uid(stream: &UnixStream) -> Result<u32, IpcError> {

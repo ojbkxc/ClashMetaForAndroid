@@ -45,23 +45,29 @@ class ReleaseProfileTests(unittest.TestCase):
         baseline = release_profile_overrides("thin-lto-strip")
         self.assertEqual({**baseline, "CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"},
                          release_profile_overrides("thin-lto-strip-s"))
+        self.assertEqual({**baseline, "CARGO_PROFILE_RELEASE_OPT_LEVEL": "z"},
+                         release_profile_overrides("thin-lto-strip-z"))
+        self.assertEqual({**release_profile_overrides("thin-lto-strip-s"), "CARGO_PROFILE_RELEASE_OPT_LEVEL": "z"},
+                         release_profile_overrides("thin-lto-strip-z"))
         ambient = {"CARGO_PROFILE_RELEASE_PANIC": "abort", "CARGO_PROFILE_RELEASE_LTO": "fat"}
-        self.assertEqual(release_profile_overrides("thin-lto-strip-s"),
-                         release_profile_environment("thin-lto-strip-s", ambient))
+        for profile in ("thin-lto-strip-s", "thin-lto-strip-z"):
+            self.assertEqual(release_profile_overrides(profile),
+                             release_profile_environment(profile, ambient))
         self.assertEqual({"CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"},
                          release_profile_overrides("opt-size"))
 
     def test_experimental_opt_size_rejects_hybrid_and_geo_decoder(self):
         from types import SimpleNamespace
-        for pure, geo in ((False, False), (True, True)):
-            with self.subTest(pure=pure, geo=geo), self.assertRaisesRegex(ValueError, "raw-Geo pure"):
-                build(SimpleNamespace(release_profile="thin-lto-strip-s", pure_profile=pure,
-                                      geo_seed_experiment=geo))
+        for profile in ("thin-lto-strip-s", "thin-lto-strip-z"):
+            for pure, geo in ((False, False), (True, True)):
+                with self.subTest(profile=profile, pure=pure, geo=geo), self.assertRaisesRegex(ValueError, "raw-Geo pure"):
+                    build(SimpleNamespace(release_profile=profile, pure_profile=pure,
+                                          geo_seed_experiment=geo))
 
     def test_target_cache_is_profile_scoped(self):
         cache = Path("/fixture-cache")
-        paths = [profile_target_dir(cache, p) for p in ("original", "thin-lto-strip", "opt-size", "thin-lto-strip-s")]
-        self.assertEqual(4, len(set(paths)))
+        paths = [profile_target_dir(cache, p) for p in ("original", "thin-lto-strip", "opt-size", "thin-lto-strip-s", "thin-lto-strip-z")]
+        self.assertEqual(5, len(set(paths)))
         self.assertTrue(all(p.parent == cache for p in paths))
         with self.assertRaisesRegex(ValueError, "unsupported Meow release profile"):
             profile_target_dir(cache, "../x")

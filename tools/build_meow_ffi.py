@@ -37,6 +37,13 @@ RELEASE_PROFILES = {
         "CARGO_PROFILE_RELEASE_STRIP": "symbols",
         "CARGO_PROFILE_RELEASE_OPT_LEVEL": "s",
     },
+    # Same validated profile, only s -> z. Never the product default.
+    "thin-lto-strip-z": {
+        "CARGO_PROFILE_RELEASE_LTO": "thin",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
+        "CARGO_PROFILE_RELEASE_STRIP": "symbols",
+        "CARGO_PROFILE_RELEASE_OPT_LEVEL": "z",
+    },
 }
 
 def release_profile_overrides(name):
@@ -103,8 +110,8 @@ def check_elf(so, readelf, pure_profile=False, geo_seed_experiment=False):
         raise ValueError(f"unexpected Android ELF dynamic dependencies: {sorted(needed)}")
 
 def build(args):
-    if args.release_profile == "thin-lto-strip-s" and (not args.pure_profile or args.geo_seed_experiment):
-        raise ValueError("thin-lto-strip-s requires a raw-Geo pure Rust experiment")
+    if args.release_profile in {"thin-lto-strip-s", "thin-lto-strip-z"} and (not args.pure_profile or args.geo_seed_experiment):
+        raise ValueError("size-opt profile requires a raw-Geo pure Rust experiment")
     if args.geo_seed_experiment and not args.pure_profile:
         raise ValueError("Geo seed experiment requires pure Rust profile build")
     output = args.output.resolve()

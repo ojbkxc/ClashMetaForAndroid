@@ -105,22 +105,15 @@ impl Lab {
             owner,
             OperatorSettings::new(binary.clone(), sha.bytes(), worker_root.clone()).unwrap(),
         );
-        let control = ControlState::new(
-            Observation {
-                token: SnapshotToken {
-                    owner: owner_epoch(owner).unwrap(),
-                    profile: None,
-                    generation: Counter(0),
-                    state_version: Counter(journal.snapshot().unwrap().transaction),
-                },
-                state: EngineState::Stopped,
-                mode: None,
-                capabilities: BTreeSet::new(),
-                groups: vec![],
-            },
-            monotonic_ms().unwrap(),
-        )
+        let initial = HostReadSources {
+            journal: &journal,
+            lifecycle: &lifecycle,
+            supervisor: &supervisor,
+        }
+        .offline_observation()
         .unwrap();
+        assert_eq!(initial.state, EngineState::Stopped);
+        let control = ControlState::new(initial, monotonic_ms().unwrap()).unwrap();
         // Actual authority objects are retained at fixed addresses for this
         // entire owner lease (not cloned or recreated on each request).
         let journal = Box::new(journal);
@@ -925,4 +918,256 @@ fn revoked_or_replaced_web_client_never_calls_view_adapter() {
     );
     drop(session);
     assert_eq!(fs::read(&path).unwrap(), b"foreign fixture");
+}
+
+fn refresh(l: &mut Lab, grant: &Grant) -> Result<ReadStatus, IpcError> {
+    l.broker.refresh_offline_status(
+        HostReadSources {
+            journal: &l.journal,
+            lifecycle: &l.lifecycle,
+            supervisor: &l.supervisor,
+        },
+        &mut l.control,
+        grant,
+    )
+}
+
+#[test]
+fn host_refresh_requires_existing_authority_and_durable_validation_attempt() {
+    let mut l = Lab::new(false);
+    let g = l.grant(110);
+    let initial = refresh(&mut l, &g).unwrap();
+    assert_eq!(initial.state, EngineState::Stopped);
+    assert_eq!(
+        initial.token.state_version,
+        Counter(l.journal.snapshot().unwrap().transaction)
+    );
+    let mut invalid = g.clone();
+    invalid
+        .permissions
+        .insert(Permission::ActiveTrafficRankRead);
+    assert_eq!(refresh(&mut l, &invalid), Err(IpcError::Unauthorized));
+    invalid = g.clone();
+    invalid.expires_at_ms = Counter(0);
+    assert_eq!(refresh(&mut l, &invalid), Err(IpcError::Unauthorized));
+    // An independent ControlState with identical values cannot replace the
+    // actual owner's original object and reset observation authority.
+    let mut other = ControlState::new(
+        HostReadSources {
+            journal: &l.journal,
+            lifecycle: &l.lifecycle,
+            supervisor: &l.supervisor,
+        }
+        .offline_observation()
+        .unwrap(),
+        monotonic_ms().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        l.broker.refresh_offline_status(
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor
+            },
+            &mut other,
+            &g
+        ),
+        Err(IpcError::Stale)
+    );
+
+    let (retired, revoke) = l.issue(111).unwrap();
+    let command = l
+        .persist(
+            life::IntentChange::UserStart {
+                config: digest(b"synthetic no launch"),
+                resume_on_boot: false,
+            },
+            3,
+        )
+        .unwrap();
+    // Desired state alone is not proof that validation is pending.
+    assert_eq!(refresh(&mut l, &g), Err(IpcError::Stale));
+    assert_eq!(
+        l.control.read_status(&g, monotonic_ms().unwrap()).unwrap(),
+        initial
+    );
+    l.lifecycle.admit_once(command, 3).unwrap();
+    l.journal.record_attempt(command).unwrap();
+    let candidate = refresh(&mut l, &g).unwrap();
+    assert_eq!(candidate.state, EngineState::Validating);
+    assert_eq!(
+        candidate.token.state_version,
+        Counter(l.journal.snapshot().unwrap().transaction)
+    );
+    assert!(!candidate.write_pending);
+    assert_eq!(revoke.check(), Err(IpcError::Revoked));
+    let (r, w) = l.pair(retired, Duration::ZERO);
+    assert_eq!(r, Err(IpcError::Revoked));
+    assert!(w.is_empty());
+    let (auth, _) = l.issue(112).unwrap();
+    l.clean_response(auth, "validating");
+    // Not an engine, no child process or runtime profile while validating.
+    assert!(l.supervisor.host_observation().unwrap().1.is_none());
+}
+
+#[test]
+fn actual_offline_worker_refresh_install_and_broker_publication_never_claim_ready() {
+    let _guard = REAL_LAB.lock().unwrap();
+    let mut l = Lab::new(true);
+    let g = l.grant(113);
+    let current = refresh(&mut l, &g).unwrap();
+    let ticket = l.launch(None);
+    let child = l.wait_child(ticket);
+    // A real OS child not yet journal-bound does not prove Starting.
+    assert_eq!(refresh(&mut l, &g), Err(IpcError::Stale));
+    assert_eq!(
+        l.control.read_status(&g, monotonic_ms().unwrap()).unwrap(),
+        current
+    );
+    l.journal
+        .observe_child(l.journal.snapshot().unwrap().transaction, child)
+        .unwrap();
+    l.lifecycle
+        .launch_result(ticket, life::LaunchOutcome::Owned(child), 5)
+        .unwrap();
+    let starting = refresh(&mut l, &g).unwrap();
+    assert_eq!(starting.state, EngineState::Starting);
+    assert!(starting.token.profile.is_none() && starting.capabilities.is_empty());
+    assert_eq!(starting.token.generation, Counter(0));
+    let (auth, _) = l.issue(114).unwrap();
+    l.clean_response(auth, "starting");
+
+    let (old, revoke) = l.issue(115).unwrap();
+    let cleanup = l.persist(life::IntentChange::UserStop, 6).unwrap();
+    l.supervisor
+        .request_stop(&mut l.lifecycle, cleanup, 6, &mut *l.journal)
+        .unwrap();
+    let stopping = refresh(&mut l, &g).unwrap();
+    assert_eq!(stopping.state, EngineState::Stopping);
+    assert_eq!(revoke.check(), Err(IpcError::Revoked));
+    let (r, w) = l.pair(old, Duration::ZERO);
+    assert_eq!(r, Err(IpcError::Revoked));
+    assert!(w.is_empty());
+    l.wait_settled(ticket);
+    // The child actually exited, but no durable cleanup receipt yet.
+    assert_eq!(refresh(&mut l, &g).unwrap().state, EngineState::Stopping);
+    let (auth, _) = l.issue(116).unwrap();
+    l.clean_response(auth, "stopping");
+    let observed = l.supervisor.retire(ticket).unwrap();
+    assert_eq!(observed.observed_child, Some(child));
+    l.journal
+        .attest_offline_settlement(l.journal.snapshot().unwrap().transaction, observed)
+        .unwrap();
+    l.journal
+        .attest_nonlaunch_terminal(l.journal.snapshot().unwrap().transaction, cleanup)
+        .unwrap();
+    l.lifecycle
+        .cleanup_result(
+            operation(cleanup),
+            child,
+            life::CleanupOutcome::VerifiedClean,
+            7,
+        )
+        .unwrap();
+    let stopped = refresh(&mut l, &g).unwrap();
+    assert_eq!(stopped.state, EngineState::Stopped);
+    assert_eq!(
+        stopped.token.state_version,
+        Counter(l.journal.snapshot().unwrap().transaction)
+    );
+    assert!(!l.lifecycle.is_ready());
+    assert_eq!(fs::read_dir(&l.worker_root).unwrap().count(), 0);
+    let (auth, _) = l.issue(117).unwrap();
+    l.clean_response(auth, "stopped");
+}
+
+#[test]
+fn manager_not_durably_confirmed_and_unsettled_recovery_never_fake_stopped() {
+    let mut l = Lab::new(false);
+    let g = l.grant(118);
+    let initial = refresh(&mut l, &g).unwrap();
+    l.lifecycle
+        .observe_manager(l.owner, 1, life::Manager::Disabled, 3)
+        .unwrap();
+    assert_eq!(refresh(&mut l, &g), Err(IpcError::Stale));
+    assert_eq!(
+        l.control.read_status(&g, monotonic_ms().unwrap()).unwrap(),
+        initial
+    );
+    l.persist(life::IntentChange::ManagerDisable, 4);
+    assert_eq!(refresh(&mut l, &g).unwrap().state, EngineState::Stopped);
+
+    // Independently claimed actual journal still awaiting a recovery receipt.
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let journal_dir = root.path().join("journal");
+    let worker_dir = root.path().join("worker");
+    for dir in [&journal_dir, &worker_dir] {
+        fs::create_dir(dir).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let binary = root.path().join("unused");
+    fs::write(&binary, b"unused fixture only").unwrap();
+    let mut journal = HostJournal::open(&journal_dir).unwrap();
+    let owner = Owner {
+        boot: id(4),
+        nonce: id(5),
+        serial: 1,
+    };
+    let previous = journal.snapshot().unwrap();
+    let current = journal
+        .claim(previous.transaction, owner, life::Manager::Enabled)
+        .unwrap();
+    let (lifecycle, _) =
+        Lifecycle::from_claim(previous.intent, current, owner, life::Manager::Enabled, 0).unwrap();
+    let supervisor = OfflineSupervisor::new(
+        owner,
+        OperatorSettings::new(
+            binary.clone(),
+            digest(&fs::read(&binary).unwrap()).bytes(),
+            worker_dir,
+        )
+        .unwrap(),
+    );
+    let captured = HostReadSources {
+        journal: &journal,
+        lifecycle: &lifecycle,
+        supervisor: &supervisor,
+    }
+    .offline_observation()
+    .unwrap();
+    assert_eq!(captured.state, EngineState::Unknown);
+    assert_eq!(
+        captured.token.state_version,
+        Counter(journal.snapshot().unwrap().transaction)
+    );
+    assert!(!lifecycle.is_ready());
+}
+
+#[test]
+fn same_journal_transaction_can_never_be_inflated_into_a_new_status_version() {
+    let mut l = Lab::new(false);
+    let g = l.grant(119);
+    l.lifecycle
+        .observe_manager(l.owner, 1, life::Manager::Disabled, 3)
+        .unwrap();
+    l.persist(life::IntentChange::ManagerDisable, 4);
+    // Host had an actual uncertainty observation at the now-current durable
+    // journal transaction. Resolving positive status without advancing that
+    // journal version must not invent a new observation version.
+    l.observe(EngineState::Unknown);
+    let before = l.control.read_status(&g, monotonic_ms().unwrap()).unwrap();
+    assert_eq!(before.state, EngineState::Unknown);
+    assert_eq!(
+        before.token.state_version,
+        Counter(l.journal.snapshot().unwrap().transaction)
+    );
+    assert_eq!(refresh(&mut l, &g), Err(IpcError::Stale));
+    assert_eq!(
+        l.control.read_status(&g, monotonic_ms().unwrap()).unwrap(),
+        before
+    );
 }

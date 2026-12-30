@@ -17,7 +17,11 @@ from prepare_geo_seed_experiment import SOURCE_FILES
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB = "lib/arm64-v8a/libmeow_android_ffi.so"
-PROFILES = ("thin-lto-strip", "thin-lto-strip-s")
+COMPARISONS = {
+    "thin-vs-s": ("thin-lto-strip", "thin-lto-strip-s"),
+    "s-vs-z": ("thin-lto-strip-s", "thin-lto-strip-z"),
+}
+PROFILES = ("thin-lto-strip", "thin-lto-strip-s", "thin-lto-strip-z")
 MAX_MEMBER = 128 << 20
 MAX_TOTAL = 256 << 20
 SPEC = importlib.util.spec_from_file_location("pure_gate_size", ROOT / ".github/scripts/verify-pure-rust-apk.py")
@@ -145,13 +149,29 @@ def record(args):
     return result
 
 
+def check_profile_pair(comparison, records):
+    need(comparison in COMPARISONS, "unknown size comparison")
+    profiles = COMPARISONS[comparison]
+    need(len(records) == 2, "expected two profile receipts")
+    for record, profile in zip(records, profiles):
+        need(record.get("profile") == profile and
+             record.get("overrides") == release_profile_overrides(profile),
+             "wrong size profile receipt")
+    a, b = (r["overrides"] for r in records)
+    different = {key for key in a.keys() | b.keys() if a.get(key) != b.get(key)}
+    need(different == {"CARGO_PROFILE_RELEASE_OPT_LEVEL"},
+         "more than one profile variable changed")
+    return profiles
+
+
 def compare(args):
     baseline, candidate = args.baseline, args.candidate
     members_a = verified_inventory(baseline, args.aapt2, args.version_code, args.version_name)
     members_b = verified_inventory(candidate, args.aapt2, args.version_code, args.version_name)
     libs = compare_inventories(members_a, members_b)
     records = [json.loads(path.read_text()) for path in (args.baseline_record, args.candidate_record)]
-    for record, profile, apk, native in zip(records, PROFILES, (baseline, candidate), libs):
+    profiles = check_profile_pair(args.comparison, records)
+    for record, profile, apk, native in zip(records, profiles, (baseline, candidate), libs):
         need(record["source"] == args.commit and record["profile"] == profile, "incorrect experiment identity")
         need(record["input_receipt"] == digest_file(args.inputs), "input identity changed")
         need(record["overrides"] == release_profile_overrides(profile), "wrong profile overrides")
@@ -161,9 +181,8 @@ def compare(args):
              "raw/merged Meow mismatch")
         need(record["native_stages"]["stripped_native_libs"] ==
              {"bytes": native["bytes"], "sha256": native["sha256"]}, "stripped Meow mismatch")
-    need(records[0]["overrides"] | {"CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"} == records[1]["overrides"],
-         "more than one profile variable changed")
     return {
+        "comparison": args.comparison,
         "source": args.commit, "measurement_only": True, "device_verified": False,
         "performance_verified": False, "release_eligible": False,
         "identical_non_meow_members": len(members_a) - 1,
@@ -193,6 +212,7 @@ def main():
             q.add_argument("--readelf", required=True)
             q.add_argument("--output", type=Path, required=True)
         else:
+            q.add_argument("--comparison", choices=tuple(COMPARISONS), default="thin-vs-s")
             for flag in ("baseline", "candidate", "baseline-record", "candidate-record"):
                 q.add_argument("--" + flag, required=True, type=Path)
     args = p.parse_args()

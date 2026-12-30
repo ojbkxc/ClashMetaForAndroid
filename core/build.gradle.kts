@@ -135,12 +135,12 @@ if (providers.gradleProperty("cmfaEngine").orNull == "rust") {
     val meowSource = providers.environmentVariable("MEOW_ANDROID_SOURCE")
     val buildOffline = gradle.startParameter.isOffline
     val meowReleaseProfile = providers.gradleProperty("cmfaRustReleaseProfile").orElse("thin-lto-strip").get()
-    require(meowReleaseProfile in setOf("original", "thin-lto-strip", "opt-size", "thin-lto-strip-s")) {
+    require(meowReleaseProfile in setOf("original", "thin-lto-strip", "opt-size", "thin-lto-strip-s", "thin-lto-strip-z")) {
         "cmfaRustReleaseProfile must be a supported profile"
     }
-    require(meowReleaseProfile != "thin-lto-strip-s" ||
+    require(meowReleaseProfile !in setOf("thin-lto-strip-s", "thin-lto-strip-z") ||
             (pureRust && !geoSeedExperiment && !rootProject.file("signing.properties").exists())) {
-        "thin-lto-strip-s is an unsigned pure Rust raw-Geo experiment only"
+        "size-opt profiles are unsigned pure Rust raw-Geo experiments only"
     }
     val buildMeow = tasks.register<Exec>("buildMeowArm64") {
         inputs.files(buildScript, rootProject.file("tools/prepare_meow_ffi.py"))

@@ -3,7 +3,7 @@
 //! service, run a listener loop or manufacture a ControlState observation.
 use super::*;
 use crate::ClientError;
-use lxseek_rust_control::{ActorId, GrantEpoch};
+use lxseek_rust_control::{ActorId, ErrorCode, GrantEpoch, Observation, SnapshotToken};
 use lxseek_rust_host::offline_supervisor::{OfflineSupervisor, ProcessObservation};
 use lxseek_rust_module_lifecycle::{Child, Command, Manager, Ticket};
 
@@ -17,6 +17,26 @@ pub struct HostReadSources<'a> {
     pub lifecycle: &'a Lifecycle,
     pub supervisor: &'a OfflineSupervisor,
 }
+impl HostReadSources<'_> {
+    /// Trusted host startup only: derive the initial offline observation for
+    /// its one ControlState, under the existing owner/effect lock. Capture
+    /// the actual journal, lifecycle and supervisor twice; never accept a
+    /// requested state, invented generation/version, or a Ready phase.
+    /// This does not create a ControlState, authenticate a peer, publish a
+    /// frame, start a process or mutate any source. Unsupported/mismatched
+    /// evidence is an error and must not be displayed as ready/stopped.
+    pub fn offline_observation(&self) -> Result<Observation, IpcError> {
+        let owner = self
+            .journal
+            .claimed_owner()
+            .map_err(|_| IpcError::Unavailable)?;
+        let before = SourceStamp::capture(*self, owner)?;
+        let next = before.offline_candidate(self.lifecycle, owner)?;
+        before.recheck(*self, owner)?;
+        Ok(next)
+    }
+}
+
 /// Process-local wiring check, not a secret/authorization ID. The host
 /// keeps the authoritative objects at stable addresses for the owner lease;
 /// the actual journal lock, full owner and transaction remain authoritative.
@@ -89,8 +109,11 @@ impl SourceStamp {
     /// We do not construct an observation here. Unknown stays Unknown;
     /// a mismatched positive state is refused, not rewritten.
     fn verify_status(&self, status: &ReadStatus) -> Result<(), IpcError> {
+        self.verify_state(status.state)
+    }
+    fn verify_state(&self, state: EngineState) -> Result<(), IpcError> {
         use EngineState::*;
-        if status.state == Unknown {
+        if state == Unknown {
             return Ok(());
         }
         if self.journal.recovery_required
@@ -119,7 +142,7 @@ impl SourceStamp {
             ProcessObservation::Settled(r) => r.observed_child,
             ProcessObservation::Pending => None,
         };
-        let valid = match status.state {
+        let valid = match state {
             Stopped | Failed => self.slot.is_none(),
             Validating => {
                 !self.blocked
@@ -154,6 +177,27 @@ impl SourceStamp {
             return Err(IpcError::Stale);
         }
         Ok(())
+    }
+
+    fn offline_candidate(
+        &self,
+        lifecycle: &Lifecycle,
+        owner: Owner,
+    ) -> Result<Observation, IpcError> {
+        let (state, _) = offline_expected(&self.journal, lifecycle, false);
+        self.verify_state(state)?;
+        Ok(Observation {
+            token: SnapshotToken {
+                owner: owner_epoch(owner)?,
+                profile: None,
+                generation: Counter(0),
+                state_version: Counter(self.journal.transaction),
+            },
+            state,
+            mode: None,
+            capabilities: BTreeSet::new(),
+            groups: vec![],
+        })
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,6 +280,73 @@ impl LocalReadBroker {
         }
         Ok(())
     }
+    /// Trusted owner host explicitly updates its original ControlState
+    /// observation from authoritative offline evidence. This is not a
+    /// client request, effect, write permission, or new ControlState. Hold
+    /// the same owner lock used for journal/lifecycle/supervisor mutations;
+    /// `grant` must have been independently authenticated and remain valid.
+    /// Existing pending control work is never settled or overwritten. A
+    /// changed observation with no newer journal transaction is rejected by
+    /// ControlState rather than inventing a state version. A successful
+    /// changed observation retires any older one-shot publication grant.
+    pub fn refresh_offline_status(
+        &mut self,
+        source: HostReadSources<'_>,
+        control: &mut ControlState,
+        grant: &Grant,
+    ) -> Result<ReadStatus, IpcError> {
+        if self.source_ids != SourceIds::from(source) || self.control_id != ObjectId::of(control) {
+            return Err(IpcError::Stale);
+        }
+        if grant.owner != owner_epoch(self.owner)?
+            || grant.profile.is_some()
+            || grant.permissions != BTreeSet::from([Permission::StatusRead])
+        {
+            return Err(IpcError::Unauthorized);
+        }
+        let now = monotonic_ms()?;
+        let current = control.read_status(grant, now).map_err(map_control)?;
+        if current.token.owner != owner_epoch(self.owner)?
+            || current.token.profile.is_some()
+            || current.token.generation.0 != 0
+            || current.state == EngineState::Ready
+            || current.mode.is_some()
+            || !current.capabilities.is_empty()
+            || current.write_pending
+        {
+            return Err(IpcError::Unsupported);
+        }
+        let before = SourceStamp::capture(source, self.owner)?;
+        let next = before.offline_candidate(source.lifecycle, self.owner)?;
+        before.recheck(source, self.owner)?;
+        if next.token.state_version < current.token.state_version
+            || (next.token.state_version == current.token.state_version
+                && next.state != current.state)
+        {
+            return Err(IpcError::Stale);
+        }
+        if next.token != current.token || next.state != current.state {
+            self.revoke_active()?;
+            let now = monotonic_ms()?;
+            if now >= grant.expires_at_ms {
+                return Err(IpcError::Unauthorized);
+            }
+            // No second control authority or runtime effects: this is the
+            // established owner's real observation entry point.
+            control.observe(next.clone(), now).map_err(map_control)?;
+        }
+        let verified = control
+            .read_status(grant, monotonic_ms()?)
+            .map_err(map_control)?;
+        if verified.token != next.token || verified.state != next.state || verified.write_pending {
+            return Err(IpcError::Stale);
+        }
+        before.recheck(source, self.owner)?;
+        eligible(&verified, &before.journal, source.lifecycle, self.owner)?;
+        before.verify_status(&verified)?;
+        Ok(verified)
+    }
+
     /// Issue one short-lived, exact local StatusRead authorization. A newer
     /// host authorization revokes the previous one. Retain all issued grant
     /// IDs for this owner rather than evicting and resurrecting old grants.
@@ -267,6 +378,16 @@ impl LocalReadBroker {
         self.used.insert(key);
         self.active = Some(revoke.clone());
         Ok((BrokerAuthorization { scope, local, due }, revoke))
+    }
+}
+fn map_control(code: ErrorCode) -> IpcError {
+    match code {
+        ErrorCode::Unauthorized | ErrorCode::Expired => IpcError::Unauthorized,
+        ErrorCode::Stale | ErrorCode::ClockRegression | ErrorCode::InvalidObservation => {
+            IpcError::Stale
+        }
+        ErrorCode::Unsupported => IpcError::Unsupported,
+        _ => IpcError::Unavailable,
     }
 }
 impl Drop for LocalReadBroker {

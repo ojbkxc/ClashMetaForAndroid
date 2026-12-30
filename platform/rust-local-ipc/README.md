@@ -331,3 +331,50 @@ pathname tests in Debug and Release: no socketpair substitute or skip.
 The Node process exists only in the test fixture, not the library/runtime,
 and production static UI entry remains offline. No real Meow, traffic,
 service registration or device is started.
+
+## Host-owned offline observation adapter
+
+The smallest missing host connection is an actual owning ControlState
+observation producer, not another controller or a daemon mock. A trusted
+local host with a held owner/effect lock may call
+`HostReadSources::offline_observation` to initialize its *one* ControlState;
+the adapter reads the real claimed journal, lifecycle phase/manager,
+actual supervisor slot and exact pending command/child proofs, repeats the
+capture, and emits only a non-Ready observation with the authoritative
+owner and journal transaction as its state version. No arbitrary status,
+profile, generation, configuration, network or process command is accepted.
+
+For subsequent changes the host can call
+`LocalReadBroker::refresh_offline_status` with its original stable source
+objects, original mutable ControlState and independently authenticated,
+unrevoked exact StatusRead-only host grant. The method uses the existing
+ControlState observation/readback API, rechecks actual evidence, refuses
+pending writes, avoids creating a control authority, never fabricates an
+advanced state version, and revokes the prior one-shot publication grant
+when advancing state. The returned status is host-internal; actual client
+publication still requires the existing independent one-use broker
+authorization, private peer-checked endpoint and final scope checks.
+A real Ready runtime is unsupported by this offline adapter; mismatch,
+unconfirmed cleanup, expired grant, and changed same-version state are
+errors or conservative Unknown according to the existing evidence rules.
+
+Synthetic tests use the actual host journal and isolated offline worker
+and current Linux kernel socketpair publication: recorded validation,
+process identity before/after journal confirmation, stopping with actual
+worker exit before durable cleanup proof, clean stopped readback, recovery,
+manager mismatch, unauthorized/wrong-owner objects, and stale same-version
+status. No installed daemon, real engine traffic, system service, root
+or public network is run. Existing feature-gated pathname tests are
+preserved; where the local sandbox cannot bind AF_UNIX pathnames, compile
+them and require the actual Linux CI gate to execute them.
+
+Historical traffic is intentionally absent from this control scope.
+Current v1 local IPC requires no active profile and exactly StatusRead;
+neither that grant nor the ephemeral ActiveTrafficRankRead grant permits
+disclosing durable application/site/node history. A future already-existing
+store authority must supply its immutable, exact engine/profile/data
+epoch/revision/calendar readAll result under a separately authenticated,
+profile-specific history permission and real local selection. Linux has
+no such production store/selection or actual daemon in this candidate.
+Do not open another ledger, derive a profile from stale active data, reuse
+Android storage as Linux authority, or publish fabricated empty history.

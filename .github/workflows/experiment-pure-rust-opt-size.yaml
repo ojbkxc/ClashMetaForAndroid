@@ -2,6 +2,15 @@
 name: Experimental pure Rust opt-level size A-B
 on:
   workflow_dispatch:
+    inputs:
+      comparison:
+        description: 'Exactly one opt-level change (all protocol features unchanged)'
+        type: choice
+        required: true
+        default: thin-vs-s
+        options:
+          - thin-vs-s
+          - s-vs-z
 permissions:
   contents: read
 concurrency:
@@ -13,6 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
+      SIZE_COMPARISON: ${{ inputs.comparison }}
       RUSTUP_TOOLCHAIN: 1.100.1
       LIBCLANG_PATH: /usr/lib/llvm-18/lib
       CLANG_PATH: /usr/bin/clang-18
@@ -101,6 +111,7 @@ jobs:
             gradle/wrapper/gradle-wrapper.properties > ci-pure-opt-size/input-hashes.txt
           {
             echo "source_commit=$GITHUB_SHA"
+            echo "comparison=$SIZE_COMPARISON"
             git -C "$MEOW_ANDROID_SOURCE" rev-parse HEAD
             cat ci-pure-opt-size/input-hashes.txt
             rustc -Vv
@@ -124,12 +135,17 @@ jobs:
           version=$(sed -n 's/^ *versionName = "\([^"]*\)"$/\1/p' build.gradle.kts)
           aapt2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
           readelf="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          for profile in thin-lto-strip thin-lto-strip-s; do
+          case "$SIZE_COMPARISON" in
+            thin-vs-s) baseline_profile=thin-lto-strip; candidate_profile=thin-lto-strip-s ;;
+            s-vs-z) baseline_profile=thin-lto-strip-s; candidate_profile=thin-lto-strip-z ;;
+            *) echo "Unknown size comparison" >&2; exit 2 ;;
+          esac
+          for profile in "$baseline_profile" "$candidate_profile"; do
             sha256sum --check --strict ci-pure-opt-size/input-hashes.txt
             sha256sum --check --strict "$RUNNER_TEMP/inputs-receipt.sha256"
             [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
             tasks=(:app:assembleAlphaRelease)
-            if [[ "$profile" == thin-lto-strip ]]; then
+            if [[ "$profile" == "$baseline_profile" ]]; then
               tasks=(app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest
                      service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest "${tasks[@]}")
             fi
@@ -162,17 +178,18 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
           python3 -B tools/compare_pure_rust_opt_size.py compare \
-            --baseline ci-pure-opt-size/cmfa-pure-thin-lto-strip-experiment-unsigned-arm64-v8a.apk \
-            --candidate ci-pure-opt-size/cmfa-pure-thin-lto-strip-s-experiment-unsigned-arm64-v8a.apk \
-            --baseline-record ci-pure-opt-size/thin-lto-strip.json \
-            --candidate-record ci-pure-opt-size/thin-lto-strip-s.json \
+            --comparison "$SIZE_COMPARISON" \
+            --baseline "ci-pure-opt-size/cmfa-pure-$baseline_profile-experiment-unsigned-arm64-v8a.apk" \
+            --candidate "ci-pure-opt-size/cmfa-pure-$candidate_profile-experiment-unsigned-arm64-v8a.apk" \
+            --baseline-record "ci-pure-opt-size/$baseline_profile.json" \
+            --candidate-record "ci-pure-opt-size/$candidate_profile.json" \
             --aapt2 "$aapt2" --version-code "$code" --version-name "$version" \
             --commit "$GITHUB_SHA" --inputs ci-pure-opt-size/inputs.txt \
             | tee ci-pure-opt-size/size-comparison.json
           (cd ci-pure-opt-size && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
-          name: CMFA-pure-rust-opt-size-experiment-${{ github.sha }}-unsigned
+          name: CMFA-pure-rust-opt-size-${{ inputs.comparison }}-experiment-${{ github.sha }}-unsigned
           path: ci-pure-opt-size/
           if-no-files-found: error
           retention-days: 7
