@@ -308,7 +308,7 @@ object Clash {
         }
     }
 
-    /** Local-file display metadata via the shared Go helper in either APK. No core load. */
+    /** Local display metadata from the installed primary, without starting a tunnel. */
     fun queryHomeRegionNames(path: File): List<String>? = runCatching {
         val json = Bridge.nativeQueryHomeRegionNames(path.absolutePath)
         if (json.isEmpty()) return null
@@ -346,11 +346,13 @@ object Clash {
         path: File,
         url: String,
         force: Boolean,
+        caller: kotlinx.coroutines.Job? = null,
         reportStatus: (FetchStatus) -> Unit
     ): CompletableDeferred<Unit> {
         return CompletableDeferred<Unit>().apply {
             Bridge.nativeFetchAndValid(
-                object : FetchCallback {
+                object : OwnedFetch {
+                    override val owner = caller
                     override fun report(statusJson: String) {
                         reportStatus(
                             Json.Default.decodeFromString(

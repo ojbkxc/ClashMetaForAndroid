@@ -1,5 +1,7 @@
 package com.github.kr328.clash.core.bridge
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
@@ -7,6 +9,26 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 
 class ProfilePayloadTest {
+    @Test fun cancelledTransfersAbortOnlyTheCurrentCallAndNeverReportNetworkFailure() {
+        val owner = Job()
+        var aborts = 0
+        assertEquals(123, ProfilePayload.cancellable(owner, { aborts++ }) { 123 })
+        assertFalse(owner.children.any())
+        assertThrows(CancellationException::class.java) {
+            ProfilePayload.cancellable(owner, { aborts++ }) {
+                owner.cancel()
+                throw java.io.IOException("aborted")
+            }
+        }
+        assertEquals(1, aborts)
+        assertFalse(owner.children.any())
+        var started = false
+        assertThrows(CancellationException::class.java) {
+            ProfilePayload.cancellable(owner, {}) { started = true }
+        }
+        assertFalse(started)
+    }
+
     @Test fun completeResponsesOnly() {
         assertTrue(ProfilePayload.complete(200, false))
         assertFalse(ProfilePayload.complete(200, true))

@@ -68,8 +68,10 @@ object ProfileProcessor {
         var cb = callback
         var metadata: SubscriptionMeta? = null
         var primaryMetadataSeen = false
+        // Keep the original owner across the staging lock's drain boundary.
+        val caller = if (BuildConfig.PURE_RUST) currentCoroutineContext()[kotlinx.coroutines.Job] else null
         withContext(NonCancellable) {
-            Clash.fetchAndValid(context.processingDir, draft.source, draft.type != Profile.Type.File) {
+            Clash.fetchAndValid(context.processingDir, draft.source, draft.type != Profile.Type.File, caller) {
                 if (it.action == FetchStatus.Action.SubscriptionMetadata) {
                     // The native event contains normalized numbers only and is
                     // emitted after the primary GET and full configuration validation.
@@ -85,6 +87,7 @@ object ProfileProcessor {
                     }
                 }
             }.await()
+            caller?.ensureActive()
             if (Clash.isRust) Clash.validateRustProfile(context.processingDir)
         }
         currentCoroutineContext().ensureActive()

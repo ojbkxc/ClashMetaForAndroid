@@ -4,6 +4,9 @@ import android.net.Uri
 import android.system.Os
 import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.core.model.FetchStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -21,8 +24,26 @@ import javax.net.ssl.SSLPeerUnverifiedException
 internal object ProfilePayload {
     fun read(input: InputStream, length: Long): ByteArray {
         require(length == -1L || length in 1..PureProfiles.MAX.toLong())
-        val limit = if (length == -1L) PureProfiles.MAX else length.toInt()
-        val data = ByteArrayOutputStream(minOf(limit, 8192))
+        // Known-size primaries are also read for home, sharing and startup.
+        // Avoid an extra complete profile copy on each of those reads.
+        if (length > 0) {
+            val data = ByteArray(length.toInt())
+            try {
+                var offset = 0
+                while (offset < data.size) {
+                    val n = input.read(data, offset, data.size - offset)
+                    require(n in 1..(data.size - offset))
+                    offset += n
+                }
+                require(input.read(ByteArray(1)) == -1)
+                return data
+            } catch (error: Exception) {
+                data.fill(0)
+                throw error
+            }
+        }
+        val limit = PureProfiles.MAX
+        val data = ByteArrayOutputStream(8192)
         val block = ByteArray(8192)
         try {
             while (true) {
@@ -31,10 +52,25 @@ internal object ProfilePayload {
                 require(n > 0 && n <= limit - data.size())
                 data.write(block, 0, n)
             }
-            require(data.size() > 0 && (length < 0 || data.size() == limit))
+            require(data.size() > 0)
             return data.toByteArray()
         } finally {
             block.fill(0)
+        }
+    }
+
+    // A dedicated child completes immediately on parent cancellation, even
+    // while the service must still wait for this writer to release its files.
+    inline fun <T> cancellable(owner: Job?, crossinline abort: () -> Unit, block: () -> T): T {
+        val live = Job(owner)
+        val registration = live.invokeOnCompletion { if (it != null) abort() }
+        try {
+            live.ensureActive()
+            return block()
+        } finally {
+            registration.dispose()
+            live.complete()
+            owner?.ensureActive()
         }
     }
 
@@ -63,7 +99,7 @@ internal object PureTransfer {
     private class Failed(val code: String) : Exception()
     private class Received(val data: ByteArray, val headers: List<String>? = null)
 
-    private fun get(url: String): Received {
+    private fun get(url: String, owner: Job?): Received {
         val origin = url.toHttpUrl()
         val app = Global.application
         val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "unknown"
@@ -76,34 +112,38 @@ internal object PureTransfer {
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) throw Failed("subscription:network")
             call.timeout().timeout(remaining, TimeUnit.NANOSECONDS)
-            call.execute().use { response ->
-                if (response.code in listOf(301, 302, 303, 307, 308)) {
-                    val location = response.headers("Location").singleOrNull() ?: throw Failed("subscription:invalid")
-                    next = next.resolve(location) ?: throw Failed("subscription:invalid")
-                } else {
-                    if (!ProfilePayload.complete(response.code, response.header("Content-Range") != null)) {
-                        if (response.code in 400..599) throw Failed("subscription:http:" + response.code)
-                        throw Failed("subscription:invalid")
+            ProfilePayload.cancellable(owner, call::cancel) {
+                call.execute().use { response ->
+                    if (response.code in listOf(301, 302, 303, 307, 308)) {
+                        val location = response.headers("Location").singleOrNull() ?: throw Failed("subscription:invalid")
+                        next = next.resolve(location) ?: throw Failed("subscription:invalid")
+                    } else {
+                        if (!ProfilePayload.complete(response.code, response.header("Content-Range") != null)) {
+                            if (response.code in 400..599) throw Failed("subscription:http:" + response.code)
+                            throw Failed("subscription:invalid")
+                        }
+                        val body = requireNotNull(response.body)
+                        val headers = listOf(response.headers("Subscription-Userinfo"), response.headers("Profile-Update-Interval"))
+                        val values = PureProfiles.text(PureProfiles.HEADERS, ByteArray(0), Json.encodeToString(headers))
+                            ?: throw Failed("subscription:invalid")
+                        val metadata = Json.decodeFromString<List<String>>(values)
+                        return Received(ProfilePayload.read(body.byteStream(), body.contentLength()), metadata)
                     }
-                    val body = requireNotNull(response.body)
-                    val headers = listOf(response.headers("Subscription-Userinfo"), response.headers("Profile-Update-Interval"))
-                    val values = PureProfiles.text(PureProfiles.HEADERS, ByteArray(0), Json.encodeToString(headers))
-                        ?: throw Failed("subscription:invalid")
-                    val metadata = Json.decodeFromString<List<String>>(values)
-                    return Received(ProfilePayload.read(body.byteStream(), body.contentLength()), metadata)
                 }
             }
         }
         throw Failed("subscription:invalid")
     }
 
-    private fun receive(file: File, url: String, force: Boolean): Received {
+    private fun receive(file: File, url: String, force: Boolean, owner: Job?): Received {
         if (!force && file.exists()) return Received(PureProfiles.read(file))
-        if (force) return get(url)
+        if (force) return get(url, owner)
         val uri = Uri.parse(url)
         require(uri.scheme == "content")
-        return requireNotNull(Global.application.contentResolver.openInputStream(uri)).use {
-            Received(ProfilePayload.read(it, -1))
+        return requireNotNull(Global.application.contentResolver.openInputStream(uri)).use { input ->
+            ProfilePayload.cancellable(owner, { runCatching { input.close() } }) {
+                Received(ProfilePayload.read(input, -1))
+            }
         }
     }
 
@@ -112,11 +152,14 @@ internal object PureTransfer {
             val progress = if (action == FetchStatus.Action.FetchConfiguration) -1 else 65535
             callback.report(Json.encodeToString(FetchStatus(action, args, progress, progress)))
         }
+        val owner = (callback as? OwnedFetch)?.owner
+        owner?.ensureActive()
         val primary = PureProfiles.primary(path, true)
         report(FetchStatus.Action.FetchConfiguration)
-        val received = receive(primary, url, force)
+        val received = receive(primary, url, force, owner)
         val op = if (!force && url.isEmpty()) PureProfiles.LOCAL else PureProfiles.FETCHED
         val normalized = try {
+            owner?.ensureActive()
             PureProfiles.call(op, received.data)
         } finally {
             received.data.fill(0)
@@ -126,10 +169,13 @@ internal object PureTransfer {
             try {
                 temp.outputStream().use { it.write(normalized); it.fd.sync() }
                 require(PureProfiles.primary(path, true) == primary)
+                owner?.ensureActive()
                 Os.rename(temp.path, primary.path)
             } finally {
                 temp.delete()
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             throw Failed("subscription:storage")
         } finally {
@@ -144,6 +190,8 @@ internal object PureTransfer {
         val failure = try {
             stage(path, url, force, callback)
             null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failed: Failed) {
             failed.code
         } catch (_: SSLPeerUnverifiedException) {
