@@ -9,6 +9,12 @@ on:
       - 'core/src/main/golang/native/config/purpose_routes.go'
       - 'tools/generate_rust_purpose_catalog.py'
       - 'tools/test_pure_rust_apk.py'
+      - 'tools/test_pure_meow_loader.py'
+      - 'tools/fixtures/pure_meow_loader.rs'
+      - 'tools/prepare_pure_profile.py'
+      - 'tools/prepare_meow_ffi.py'
+      - 'core/src/rust/*.patch'
+      - 'core/src/rust/profile_jni.rs'
       - '.github/scripts/verify-pure-rust-apk.py'
       - '.github/workflows/rust-profile-migration-check.yaml'
   workflow_dispatch:
@@ -49,3 +55,26 @@ jobs:
           set -euo pipefail
           python3 -B tools/generate_rust_purpose_catalog.py --check
           python3 -B -m unittest discover -s tools -p test_pure_rust_apk.py
+  pinned-meow-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      # Older lwIP bindgen emits opaque PCB structs with libclang 21.
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+      CLANG_PATH: /usr/bin/clang-18
+      CARGO_BUILD_JOBS: 3
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Load synthetic mobile protocols and verify the private loopback controller
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libclang-18-dev clang-18 ninja-build cmake make perl pkg-config
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          rustup run 1.100.1 rustfmt --edition 2021 --check core/src/rust/profile_jni.rs tools/fixtures/pure_meow_loader.rs
+          python3 -B tools/test_pure_meow_loader.py

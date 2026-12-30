@@ -30,10 +30,13 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       RUSTUP_TOOLCHAIN: 1.100.1
+      # Older lwIP bindgen emits opaque PCB structs with libclang 21.
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+      CLANG_PATH: /usr/bin/clang-18
       CARGO_BUILD_JOBS: 3
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
@@ -49,7 +52,7 @@ jobs:
       - name: Prepare Android and pinned Rust tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libclang-dev ninja-build make perl pkg-config
+          sudo apt-get install -y libclang-18-dev clang-18 ninja-build make perl pkg-config
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
           rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android
           export MEOW_ANDROID_SOURCE="$RUNNER_TEMP/meow-android"

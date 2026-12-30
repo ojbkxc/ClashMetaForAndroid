@@ -19,6 +19,7 @@
 
 ```sh
 python3 -B core/src/rust/test_profile_jni.py
+python3 -B tools/test_pure_meow_loader.py
 ./gradlew -PcmfaEngine=rust -PcmfaRustNoGo=true \
   app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest \
   service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest :app:assembleAlphaRelease
@@ -26,6 +27,11 @@ python3 -B .github/scripts/verify-pure-rust-apk.py \
   --aapt2 "$ANDROID_HOME/build-tools/35.0.0/aapt2" --version-code 200046 \
   build-rust-pure/app/outputs/apk/alpha/release/*.apk
 ```
+
+Linux 端的内核测试使用与 Android 构建相同的固定源码和补丁。它通过真实的 Meow 校验器载入
+合成的 Hy2、VLESS 和 AnyTLS 配置，拒绝无效 UUID，在 1 MiB 调用线程中启动和停止内核。
+控制接口仅绑定回环地址，分别检查未携带和携带会话凭据时的响应。该测试不拨号，不接管系统流量。
+通过后仍须在 Android 设备上验证 TUN 和运营商网络。
 
 原生库仅有 `libmeow_android_ffi.so`。Gradle 排除旧 Bridge 及其加载器，只在纯版 MeowCore 中声明
 `nativeProfile`。只有 `filesDir/processing` 可写入候选配置，已安装订阅的读取限于对应 UUID 目录。
