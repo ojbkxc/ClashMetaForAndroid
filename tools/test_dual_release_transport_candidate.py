@@ -279,4 +279,34 @@ class Transport(unittest.TestCase):
                 api,4,"b"*64,"pair",Path("test"),[],{"sign_run":42})
             mkdir.assert_not_called()
 
+    def test_distribution_dispatches_globe_gate_by_engine(self):
+        unsigned=Path("/synthetic/unsigned.apk");signed=Path("/synthetic/signed.apk");bt=Path("/tools")
+        badging="package: name='com.lxseek.alpha' versionCode='200049' versionName='2.0.3'"
+        for engine in ("go","rust"):
+            with self.subTest(engine=engine),patch.object(transport,"sha",return_value="a"*64),\
+                 patch.object(transport,"run") as runner,patch.object(transport,"out",return_value=badging),\
+                 patch.object(transport,"existing_signature") as sig,\
+                 patch.object(transport.zipfile,"ZipFile"),patch.object(transport,"checked_unsigned_go_inventory"),\
+                 patch.object(transport.preview,"verify_payload_equality",create=True) as equal,\
+                 patch.object(transport.preview,"verify_preview",create=True) as pure:
+                transport.checked_new_pair(unsigned,signed,bt,200049,engine)
+                scripts=[(Path(c.args[2]).name,c.args[-1]) for c in runner.call_args_list]
+                sig.assert_called_once_with(signed,bt,200049,engine)
+                for name in ("verify-purpose-serializer.py","verify-app-policy-serializer.py"):
+                    self.assertIn((name,str(unsigned)),scripts)
+                    self.assertIn((name,str(signed)),scripts)
+                if engine=="go":
+                    self.assertIn(("verify-home-globe-apk.py",str(unsigned)),scripts)
+                    self.assertIn(("verify-home-globe-apk.py",str(signed)),scripts)
+                    self.assertFalse(any(name=="verify-pure-rust-apk.py" for name,_ in scripts))
+                    equal.assert_called_once_with(unsigned,signed);pure.assert_not_called()
+                else:
+                    self.assertFalse(any(name=="verify-home-globe-apk.py" for name,_ in scripts))
+                    self.assertIn(("verify-pure-rust-apk.py",str(unsigned)),scripts)
+                    pure.assert_called_once_with(unsigned,signed,bt/"aapt2",bt/"apksigner",bt/"zipalign",200049,"2.0.3","a"*64)
+                    equal.assert_not_called()
+        with patch.object(transport,"run") as runner:
+            with self.assertRaises(g.Refused):transport.verify_unsigned(unsigned,bt,200049,"unknown")
+            runner.assert_not_called()
+
 if __name__=="__main__":unittest.main()

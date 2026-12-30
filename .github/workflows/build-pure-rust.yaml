@@ -8,6 +8,9 @@ on:
       # Shared Android code/resources, Gradle inputs and shrinker rules can
       # change the pure APK even though no legacy native code is built.
       - '.github/workflows/build-pure-rust.yaml'
+      # Signing gate changes must rebuild both APKs from the same source.
+      - 'tools/dual_release_transport_candidate.py'
+      - 'tools/test_dual_release_transport_candidate.py'
       - '.github/scripts/verify-pure-rust-apk.py'
       - '.github/scripts/verify-engine-apk.py'
       - '.github/scripts/verify-home-globe-apk.py'

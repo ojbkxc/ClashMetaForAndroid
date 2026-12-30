@@ -390,6 +390,7 @@ def checked_unsigned_go_inventory(z):
     need(z.fp.read(16)!=b"APK Sig Block 42","unsigned Go has signing block")
 
 def verify_unsigned(unsigned,bt,code,engine):
+    need(engine in ("go","rust"),"unknown APK engine")
     if engine=="go":
         with zipfile.ZipFile(unsigned) as z:checked_unsigned_go_inventory(z)
         bad=out(str(bt/"aapt"),"dump","badging",str(unsigned),text=True)
@@ -402,7 +403,10 @@ def verify_unsigned(unsigned,bt,code,engine):
             "--aapt2",str(bt/"aapt2"),"--version-code",str(code),"--version-name","2.0.3",str(unsigned))
     for name in ("verify-purpose-serializer.py","verify-app-policy-serializer.py"):
         run(sys.executable,"-B",str(ROOT/".github/scripts"/name),str(unsigned))
-    run(sys.executable,"-B",str(ROOT/".github/scripts/verify-home-globe-apk.py"),"--aapt2",str(bt/"aapt2"),str(unsigned))
+    # Standalone globe gate requires legacy Go Bridge JNI. Pure gate above
+    # already checks the correct Rust globe resource + no-Go JNI contract.
+    if engine=="go":
+        run(sys.executable,"-B",str(ROOT/".github/scripts/verify-home-globe-apk.py"),"--aapt2",str(bt/"aapt2"),str(unsigned))
 
 def checked_new_pair(unsigned,signed,bt,code,engine):
     a=sha(unsigned);b=sha(signed)
@@ -421,8 +425,11 @@ def checked_new_pair(unsigned,signed,bt,code,engine):
     for p in (unsigned,signed):
         for name in ("verify-purpose-serializer.py","verify-app-policy-serializer.py"):
             run(sys.executable,"-B",str(ROOT/".github/scripts"/name),str(p))
-        run(sys.executable,"-B",str(ROOT/".github/scripts/verify-home-globe-apk.py"),
-            "--aapt2",str(bt/"aapt2"),str(p))
+        # Signed Rust payload is checked by preview.verify_preview, including
+        # the pure globe resources. It must not define the legacy Go Bridge.
+        if engine=="go":
+            run(sys.executable,"-B",str(ROOT/".github/scripts/verify-home-globe-apk.py"),
+                "--aapt2",str(bt/"aapt2"),str(p))
     need(sha(unsigned)==a and sha(signed)==b,"APK changed during checks")
 
 def source_pair(source,args,work):
