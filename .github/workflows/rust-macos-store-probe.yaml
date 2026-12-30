@@ -1,0 +1,60 @@
+name: Optional native macOS private-store primitive probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: optional-macos-store-probe-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    name: Native private-store primitive probe ${{ matrix.target }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            arch: ARM64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: X64
+    env:
+      TARGET: ${{ matrix.target }}
+      EXPECTED_ARCH: ${{ matrix.arch }}
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify actual native runner and provision locked public toolchain
+        working-directory: platform/rust-macos-store-probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == "$EXPECTED_ARCH" && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+          [[ "$(id -u)" != 0 ]]
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          [[ "$(rustc +1.100.1 -vV | sed -n 's/^host: //p')" == "$TARGET" ]]
+          cargo +1.100.1 fetch --locked --target "$TARGET"
+      - name: Native primitive tests (synthetic private directories only)
+        working-directory: platform/rust-macos-store-probe
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 clippy --locked --offline --all-targets --target "$TARGET" -- -D warnings
+          cargo +1.100.1 test --locked --offline --target "$TARGET" -- --nocapture --test-threads=1
+          cargo +1.100.1 test --locked --offline --release --target "$TARGET" -- --nocapture --test-threads=1
+          cargo +1.100.1 build --locked --offline --release --target "$TARGET"

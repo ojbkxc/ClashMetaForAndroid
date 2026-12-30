@@ -56,6 +56,7 @@ class PluginIsolationTests(unittest.TestCase):
             BASE+"wasmi v2.0.6|std\n",BASE+"lxseek-rust-plugin-runtime v0.1.0|\n",
             BASE+"lxseek-rust-plugin-contract v0.1.0|\n",BASE+"lxseek-rust-plugin-package v0.1.0|\n",
             BASE+"lxseek-rust-aigx-connector v0.1.0|\n",BASE+"lxseek-rust-aigx-https v0.1.0|\n",
+            BASE+"lxseek-rust-macos-store-probe v0.1.0|\n",
             BASE+"wasmparser v0.228.0|validate\n",BASE+"wasmtime v52.0.1|runtime\n",
             BASE+"wasi v0.11.0|\n",BASE.replace("rust-profile-import","other"),
             BASE+"malformed row\n"):
