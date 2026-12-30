@@ -118,6 +118,10 @@ def build(args):
     rustup = shutil.which("rustup")
     if not rustup:
         raise ValueError(f"rustup and Rust {TOOLCHAIN} + {TRIPLE} required")
+    # Bindgen must find the target builtin headers even on a minimal host.
+    resource = subprocess.check_output([cc, "-print-resource-dir"], text=True).strip()
+    if not (Path(resource) / "include/stddef.h").is_file():
+        raise ValueError("NDK clang resource headers missing")
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     repo = repository(args.source, cache, args.offline)
@@ -126,9 +130,15 @@ def build(args):
         tmp = Path(tmp)
         crate = tmp / "crate"
         prepare(repo, crate)
-        wrapper = tmp / "arm64.cmake"
-        wrapper.write_text(f'set(ANDROID_ABI arm64-v8a)\nset(ANDROID_PLATFORM android-{API})\n'
+        # CMake stores this absolute path for subsequent Cargo invocations.
+        target.mkdir(parents=True, exist_ok=True)
+        wrapper = target / "arm64.cmake"
+        toolchain = (f'set(ANDROID_ABI arm64-v8a)\nset(ANDROID_PLATFORM android-{API})\n'
                            f'include([[{cmake_toolchain.as_posix()}]])\n')
+        if not wrapper.exists() or wrapper.read_text() != toolchain:
+            pending = tmp / "toolchain.cmake"
+            pending.write_text(toolchain)
+            pending.replace(wrapper)
         flag = TRIPLE.replace("-", "_")
         # Match upstream's BoringSSL, bindgen and lwIP NDK configuration.
         # Invoke the Android linker driver directly instead of the upstream Gradle Rust plugin.
@@ -142,7 +152,7 @@ def build(args):
             "CFLAGS_" + flag: "-DLWIP_ERRNO_STDINCLUDE=1",
             "CMAKE_TOOLCHAIN_FILE_" + TRIPLE: str(wrapper),
             "BINDGEN_EXTRA_CLANG_ARGS_" + flag:
-                f'--target={TRIPLE}{API} --sysroot="{tools / "sysroot"}" -DLWIP_ERRNO_STDINCLUDE=1',
+                f'--target={TRIPLE}{API} -resource-dir="{resource}" --sysroot="{tools / "sysroot"}" -DLWIP_ERRNO_STDINCLUDE=1',
             "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER": str(cc),
             "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS": "-C link-arg=-Wl,-z,max-page-size=16384",
         })
