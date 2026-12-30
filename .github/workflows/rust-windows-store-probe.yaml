@@ -1,0 +1,65 @@
+name: Optional native Windows private-store primitive probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: optional-windows-store-probe-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    name: Native private-store primitive probe ${{ matrix.target }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            arch: X64
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            arch: ARM64
+    env:
+      TARGET: ${{ matrix.target }}
+      EXPECTED_ARCH: ${{ matrix.arch }}
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify exact native runner and provision locked public toolchain
+        working-directory: platform/rust-windows-store-probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw "wrong source SHA" }
+          if ($env:RUNNER_OS -ne "Windows" -or $env:RUNNER_ARCH -ne $env:EXPECTED_ARCH -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") { throw "wrong native runner" }
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          $hostLine = rustc +1.100.1 -vV | Where-Object { $_ -like "host: *" }
+          if ($hostLine -ne "host: $env:TARGET") { throw "wrong native toolchain architecture" }
+          cargo +1.100.1 fetch --locked --target $env:TARGET
+      - name: Native ordinary owner and actual primitive tests
+        working-directory: platform/rust-windows-store-probe
+        shell: pwsh
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 clippy --locked --offline --all-targets --target $env:TARGET -- -D warnings
+          # A hosted runner with an elevated token is explicitly unsupported.
+          # No user creation, privilege changes, or automatic elevation/downscope.
+          cargo +1.100.1 test --locked --offline --target $env:TARGET native::tests::ordinary_owner_receipt -- --exact --nocapture
+          cargo +1.100.1 test --locked --offline --target $env:TARGET -- --nocapture --test-threads=1
+          cargo +1.100.1 test --locked --offline --release --target $env:TARGET -- --nocapture --test-threads=1
+          cargo +1.100.1 build --locked --offline --release --target $env:TARGET
