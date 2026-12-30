@@ -109,6 +109,7 @@ object Bridge {
     // immediately on a dispatch regression, even in an unoptimized debug APK.
     private fun unavailable(): Nothing = error("Go operation unavailable in Rust-only APK")
     internal fun nativeActiveConnectionSnapshot(): String? = unavailable()
+    internal fun nativeGoRankingHistoryCombined(profile: String, generation: Long): String? = unavailable()
     fun nativeReset(): Unit = unavailable()
     fun nativeForceGc(): Unit = unavailable()
     fun nativeSuspend(suspend: Boolean): Unit = unavailable()

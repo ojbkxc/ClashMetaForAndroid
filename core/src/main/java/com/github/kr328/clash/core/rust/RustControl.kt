@@ -6,6 +6,7 @@ import kotlinx.serialization.json.*
 import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutionException
@@ -20,6 +21,7 @@ interface RustControlApi {
     fun invalidateMeasurements()
     fun trafficRanking(
         profileId: String, generation: Long, siteForHost: (String) -> String,
+        historyCapture: RustTrafficCaptureRequest? = null,
         verifyApplication: (String, Int?) -> Boolean,
     ): ActiveTrafficRanking
     /** Explicit, ephemeral detail sample; caller holds a ready service scope. */
@@ -82,20 +84,27 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
     private inner class TrafficRead(val ep: RustControllerEndpoint = endpoint()) {
         private val expectedGeneration = generation
         private val started = System.nanoTime()
-        fun checkpoint() {
+        fun checkIdentity() {
             if (Thread.currentThread().isInterrupted) controlError("interrupted")
             if (active() !== ep || generation != expectedGeneration) controlError("engine_changed")
+        }
+
+        fun checkpoint() {
+            checkIdentity()
             if (System.nanoTime() - started >= TimeUnit.MILLISECONDS.toNanos(1_900)) controlError("timeout")
         }
 
-        fun connections(includeIds: Boolean): String {
+        fun connectionsDocument(): JsonObject {
             val remaining = 1_900L - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
             checkpoint()
             val snapshot = http.request(ep, "GET", "/connections", maxBodyBytes = 8 * 1024 * 1024,
                 timeoutMillis = remaining, checkpoint = ::checkpoint)
             checkpoint()
-            return RustActiveTraffic.parse(snapshot, ::checkpoint, includeIds)
+            return snapshot
         }
+
+        fun connections(includeIds: Boolean): String =
+            RustActiveTraffic.parse(connectionsDocument(), ::checkpoint, includeIds)
 
         fun nodes(): List<ActiveTrafficRankRow>? = try {
             val data = http.request(ep, "GET", "/statistics", maxBodyBytes = 1024 * 1024,
@@ -111,22 +120,62 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
 
     override fun trafficRanking(
         profileId: String, generation: Long, siteForHost: (String) -> String,
+        historyCapture: RustTrafficCaptureRequest?,
         verifyApplication: (String, Int?) -> Boolean,
     ): ActiveTrafficRanking {
         val read = TrafficRead()
         val nodes = read.nodes()
+        var historyDocument: JsonObject? = null
+        var receipt: RustTrafficCaptureRequest.Receipt? = null
         val raw = try {
-            read.connections(includeIds = true)
+            if (historyCapture == null) {
+                // The ordinary hot path has no additional lease work,
+                // clock reads, history decoding, or request.
+                read.connections(includeIds = true)
+            } else {
+                val document = read.connectionsDocument()
+                // Capture time belongs to this real response, before either
+                // parser or package verification. A history-only failure
+                // must not hide a valid live ranking.
+                receipt = try {
+                    historyCapture.receipt(profileId, generation)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    read.checkpoint()
+                    null
+                }
+                val ranking = RustActiveTraffic.parse(document, read::checkpoint, includeIds = true)
+                if (receipt != null) historyDocument = document
+                ranking
+            }
         } catch (e: RustControlException) {
             read.checkpoint()
             if (nodes.isNullOrEmpty()) throw e
             // An oversized or malformed connection list must not hide valid node totals.
+            // There is no accepted raw response for persistent history here.
             """{"scope":"active","complete":false,"entries":[]}"""
         }
         read.checkpoint()
         val result = ActiveTrafficReducer.reduce(raw, profileId, generation, read.ep.ranking,
             siteForHost, nodes, verifyApplication)
         read.checkpoint()
+        val currentDocument = historyDocument
+        val currentReceipt = receipt
+        if (historyCapture != null && currentDocument != null && currentReceipt != null) {
+            try {
+                historyCapture.observe(currentDocument, currentReceipt, read::checkpoint)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The existing rank already completed. A malformed strict
+                // history projection, stale storage lease, or ancillary
+                // timeout must not hide it. Engine/cancellation identity
+                // loss remains a failure for both observations.
+                read.checkIdentity()
+            }
+            read.checkIdentity()
+        }
         return result
     }
 

@@ -28,6 +28,14 @@ object Bridge {
     )
     @Keep
     private external fun nativeReadGoActiveConnectionSnapshot(): ByteArray?
+
+    internal fun nativeGoRankingHistoryCombined(profile: String, generation: Long): String? = GoRankingHistoryReceipt.read(
+        com.github.kr328.clash.core.BuildConfig.CORE_ENGINE,
+        Looper.myLooper() == Looper.getMainLooper(), profile, generation,
+        ::nativeReadGoRankingHistoryCombined,
+    )
+    @Keep
+    private external fun nativeReadGoRankingHistoryCombined(profile: ByteArray, generation: Long): ByteArray?
     external fun nativeNotifyDnsChanged(dnsList: String, resetConnections: Boolean)
     external fun nativeSetNodeProbeNetwork(callback: NodeProbeNetwork)
     external fun nativeClearNodeProbeNetwork()

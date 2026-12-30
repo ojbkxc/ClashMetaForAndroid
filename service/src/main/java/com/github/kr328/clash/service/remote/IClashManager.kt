@@ -34,6 +34,12 @@ interface IClashManager {
     fun queryHomeRoute(expectedProfileId: String, excludeNotSelectable: Boolean, savedRuleGroup: String): HomeRouteReadback
     suspend fun tryQuickTest(group: String): Boolean
     suspend fun queryActiveTrafficRanking(expectedProfileId: String): ActiveTrafficRanking?
+    suspend fun openTrafficHistoryView(expectedProfileId: String, viewId: String): Boolean
+    suspend fun closeTrafficHistoryView(viewId: String)
+    suspend fun queryActiveTrafficRankingWithHistory(expectedProfileId: String, viewId: String): ActiveTrafficRanking?
+    suspend fun queryTrafficHistory(expectedProfileId: String): String
+    suspend fun clearTrafficHistory(expectedProfileId: String, expectedEngine: String,
+        expectedEpoch: String, expectedRevision: Long): String
     suspend fun openActiveConnectionView(expectedProfileId: String, sessionId: String): Boolean
     suspend fun sampleActiveConnections(expectedProfileId: String, sessionId: String): ActiveConnectionPageWire
     suspend fun queryActiveConnectionPage(expectedProfileId: String, sessionId: String,

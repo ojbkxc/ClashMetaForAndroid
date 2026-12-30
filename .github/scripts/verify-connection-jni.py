@@ -18,6 +18,10 @@ BRIDGE = "Lcom/github/kr328/clash/core/bridge/Bridge;"
 MEMBER = "nativeReadGoActiveConnectionSnapshot"
 JNI_SYMBOL = "Java_com_github_kr328_clash_core_bridge_Bridge_" + MEMBER
 GO_SYMBOL = "queryActiveConnectionSnapshot"
+HISTORY_MEMBER = "nativeReadGoRankingHistoryCombined"
+HISTORY_JNI = "Java_com_github_kr328_clash_core_bridge_Bridge_" + HISTORY_MEMBER
+HISTORY_GO = "queryGoRankingHistoryCombined"
+HISTORY_ARGS = ("[B", "J")
 PURPOSE_MEMBER = "nativePrepareRustLocalPolicyBytes"
 PURPOSE_JNI = "Java_com_github_kr328_clash_core_bridge_Bridge_" + PURPOSE_MEMBER
 PURPOSE_GO = "prepareRustLocalPolicy"
@@ -102,12 +106,14 @@ def verify_symbols(bridge, clash, jni_symbol=JNI_SYMBOL, go_symbol=GO_SYMBOL):
         raise ValueError("connection Go entry not exported by libclash.so")
 
 
-def verify(apk, engine=None, require_purpose=False):
+def verify(apk, engine=None, require_purpose=False, *, require_history=False):
     # Inspect the actual packaged shared libraries, not checkout strings.
     # Both engine variants carry the config helper, but Rust cannot query
     # these data-plane details because the native/Kotlin gates reject it.
     with ZipFile(apk) as archive, tempfile.TemporaryDirectory() as directory:
         verify_dex(archive)
+        if require_history:
+            verify_dex(archive, HISTORY_MEMBER, HISTORY_ARGS)
         if require_purpose:
             if engine not in ("go", "rust"):
                 raise ValueError("purpose policy verification needs explicit engine")
@@ -126,6 +132,8 @@ def verify(apk, engine=None, require_purpose=False):
                 ["readelf", "--wide", "--dyn-syms", str(path)], text=True
             )
         verify_symbols(symbols["libbridge.so"], symbols["libclash.so"])
+        if require_history:
+            verify_symbols(symbols["libbridge.so"], symbols["libclash.so"], HISTORY_JNI, HISTORY_GO)
         if require_purpose:
             verify_symbols(symbols["libbridge.so"], symbols["libclash.so"], PURPOSE_JNI, PURPOSE_GO)
             if engine == "rust" and not contains_symbol(symbols["libmeow_android_ffi.so"], PURPOSE_MEOW, True):

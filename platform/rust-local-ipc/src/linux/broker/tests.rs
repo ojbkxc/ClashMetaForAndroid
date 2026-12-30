@@ -1171,3 +1171,245 @@ fn same_journal_transaction_can_never_be_inflated_into_a_new_status_version() {
         before
     );
 }
+
+fn begin(
+    l: &mut Lab,
+    uid_for_request: u32,
+    grant: Grant,
+) -> Result<(BrokerAuthorization, Revocation), IpcError> {
+    l.broker.begin_owner_status_once(
+        HostReadSources {
+            journal: &l.journal,
+            lifecycle: &l.lifecycle,
+            supervisor: &l.supervisor,
+        },
+        &mut l.control,
+        uid_for_request,
+        grant,
+    )
+}
+
+#[test]
+fn host_one_shot_entry_admission_abandonment_and_exact_regrant_retirement() {
+    let mut l = Lab::new(false);
+    let initial = l
+        .control
+        .read_status(&l.grant(121), monotonic_ms().unwrap())
+        .unwrap();
+    let g = l.grant(121);
+    assert_eq!(
+        begin(&mut l, uid().wrapping_add(1), g.clone()).err(),
+        Some(IpcError::Unauthorized)
+    );
+    assert!(l.broker.used.is_empty());
+    assert_eq!(
+        l.control.read_status(&g, monotonic_ms().unwrap()).unwrap(),
+        initial
+    );
+
+    let (first, revoke_first) = begin(&mut l, uid(), g.clone()).unwrap();
+    assert!(revoke_first.check().is_ok());
+    assert!(!l.socket_root.join(SOCKET_NAME).exists());
+    let g2 = l.grant(122);
+    let (second, revoke_second) = begin(&mut l, uid(), g2.clone()).unwrap();
+    assert_eq!(revoke_first.check(), Err(IpcError::Revoked));
+    // An abandoned superseded handle must never terminate the new grant.
+    drop(first);
+    assert!(revoke_second.check().is_ok());
+    assert_eq!(begin(&mut l, uid(), g).err(), Some(IpcError::Unauthorized));
+    assert!(revoke_second.check().is_ok());
+    drop(second);
+    assert_eq!(revoke_second.check(), Err(IpcError::Revoked));
+    assert_eq!(begin(&mut l, uid(), g2).err(), Some(IpcError::Unauthorized));
+    assert!(!l.socket_root.join(SOCKET_NAME).exists());
+
+    // Same owner entry and original journal/control, a real kernel
+    // socketpair exercises the connected processor in the local sandbox.
+    let next = l.grant(130);
+    let (authorized, completed) = begin(&mut l, uid(), next).unwrap();
+    l.clean_response(authorized, "stopped");
+    assert_eq!(completed.check(), Err(IpcError::Revoked));
+
+    // Direct unique local grant ownership also retires on abandoned/unwind;
+    // a cloned revocation observation handle is not the resource owner.
+    let (direct, direct_revoke) =
+        LocalReadGrant::from_host_authorized(l.owner, uid(), l.grant(123)).unwrap();
+    assert!(direct_revoke.check().is_ok());
+    drop(direct);
+    assert_eq!(direct_revoke.check(), Err(IpcError::Revoked));
+    let (unwind, unwind_revoke) =
+        LocalReadGrant::from_host_authorized(l.owner, uid(), l.grant(124)).unwrap();
+    let result = std::panic::catch_unwind(move || {
+        let _owned = unwind;
+        panic!("synthetic drop-path fixture");
+    });
+    assert!(result.is_err());
+    assert_eq!(unwind_revoke.check(), Err(IpcError::Revoked));
+}
+
+#[test]
+fn host_entry_failed_bind_and_stale_source_never_leave_active_grant_or_touch_foreign_path() {
+    let mut l = Lab::new(false);
+    let sentinel = l.socket_root.join(SOCKET_NAME);
+    fs::write(&sentinel, b"foreign fixture").unwrap();
+    let before = fs::read(l.journal_path.join("journal.state")).unwrap();
+    let g = l.grant(125);
+    let err = l
+        .broker
+        .open_owner_status_once(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+            uid(),
+            g.clone(),
+        )
+        .err();
+    assert_eq!(err, Some(IpcError::AlreadyExists));
+    // Failed bind consumed the one-shot epoch, but the retained exact
+    // broker revocation record proves it inactive even with no returned handle.
+    assert_eq!(
+        l.broker.active.as_ref().unwrap().check(),
+        Err(IpcError::Revoked)
+    );
+    assert_eq!(begin(&mut l, uid(), g).err(), Some(IpcError::Unauthorized));
+    assert_eq!(fs::read(&sentinel).unwrap(), b"foreign fixture");
+    assert_eq!(
+        fs::read(l.journal_path.join("journal.state")).unwrap(),
+        before
+    );
+
+    let later = l.grant(126);
+    let (auth, revoke) = begin(&mut l, uid(), later).unwrap();
+    l.lifecycle
+        .observe_manager(l.owner, 1, life::Manager::Disabled, 3)
+        .unwrap();
+    assert_eq!(
+        auth.bind(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor
+            },
+            &mut l.control
+        )
+        .err(),
+        Some(IpcError::Stale)
+    );
+    assert_eq!(revoke.check(), Err(IpcError::Revoked));
+    assert_eq!(fs::read(&sentinel).unwrap(), b"foreign fixture");
+}
+
+#[cfg(feature = "pathname-tests")]
+#[test]
+fn actual_private_host_entry_drop_replaces_nothing_and_valid_session_exits_cleanly() {
+    let mut l = Lab::new(false);
+    let g = l.grant(127);
+    let before = fs::read(l.journal_path.join("journal.state")).unwrap();
+
+    let (mut discarded, revoke) = l
+        .broker
+        .open_owner_status_once(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+            uid(),
+            g.clone(),
+        )
+        .unwrap();
+    let path = discarded.socket_path().to_path_buf();
+    assert_eq!(
+        fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let stale_client = discarded.local_read_client().unwrap();
+    drop(discarded);
+    assert_eq!(revoke.check(), Err(IpcError::Revoked));
+    assert_eq!(stale_client.read_status(), Err(crate::ClientError::Revoked));
+    assert!(!path.exists());
+    assert_eq!(begin(&mut l, uid(), g).err(), Some(IpcError::Unauthorized));
+
+    let g = l.grant(128);
+    let (foreign, revoke) = l
+        .broker
+        .open_owner_status_once(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+            uid(),
+            g,
+        )
+        .unwrap();
+    let moved = l.socket_root.join("abandoned-owned.sock");
+    fs::rename(&path, &moved).unwrap();
+    fs::write(&path, b"foreign fixture").unwrap();
+    drop(foreign);
+    assert_eq!(revoke.check(), Err(IpcError::Revoked));
+    assert_eq!(fs::read(&path).unwrap(), b"foreign fixture");
+    // Only test-owned fixture paths are removed here, not host cleanup.
+    fs::remove_file(&path).unwrap();
+    fs::remove_file(moved).unwrap();
+
+    let g = l.grant(129);
+    let (mut session, revoke) = l
+        .broker
+        .open_owner_status_once(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+            uid(),
+            g,
+        )
+        .unwrap();
+    let client = session.local_read_client().unwrap();
+    assert_eq!(
+        session.local_read_client().err(),
+        Some(crate::ClientError::Unauthorized)
+    );
+    let peer = thread::spawn(move || {
+        client.read_web_projection(|publication| {
+            assert_eq!(
+                publication.view().state(),
+                crate::OfflineDisplayState::Stopped
+            );
+            assert!(publication.view().stopped_clean());
+            let frame: Value = serde_json::from_slice(publication.json()).unwrap();
+            assert_eq!(frame["status"]["state"], "stopped");
+            assert!(frame.get("traffic_ranking").is_none());
+        })
+    });
+    session
+        .serve_one(
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+        )
+        .unwrap();
+    peer.join().unwrap().unwrap();
+    assert_eq!(revoke.check(), Err(IpcError::Revoked));
+    assert!(!path.exists());
+    assert_eq!(
+        fs::read(l.journal_path.join("journal.state")).unwrap(),
+        before
+    );
+    assert!(l.supervisor.host_observation().unwrap().1.is_none());
+}

@@ -92,6 +92,20 @@ class PureRustGateTests(unittest.TestCase):
         # In a real package a single JNI declaration cannot satisfy all 15 ABI contracts.
         with archive_items(entries) as z,self.assertRaises(ValueError):g.verify_dex(z)
 
+    def test_go_history_native_owner_and_export_forbidden(self):
+        method = single_method_dex(owner=g.LEGACY_BRIDGE,
+            member="nativeReadGoRankingHistoryCombined", result="[B",
+            args=("[B", "J"), access=0x102)
+        with patch.dict(g.REQUIRED_NATIVE, {"nativeInit": ("V", ())}, clear=True):
+            with archive_items([("classes.dex", meow()), ("classes2.dex", view()),
+                                ("classes3.dex", method)]) as z, self.assertRaises(ValueError):
+                g.verify_dex(z)
+        leaked = SYMBOL + "\n 2: 00000000 4 FUNC GLOBAL DEFAULT 12 queryGoRankingHistoryCombined"
+        with self.assertRaises(ValueError):
+            g.check_no_go(b"ordinary native", "", "", DYNAMIC, leaked)
+        with self.assertRaises(ValueError):
+            g.check_no_go(b"queryGoRankingHistoryCombined", "", "", DYNAMIC, SYMBOL)
+
     def test_geo_decoder_is_exact_opt_in_in_dex(self):
         decoder=single_method_dex(owner=g.MEOW,member="nativeDecodeGeoSeed",result="I",
                                   args=("I","I","J","J",g.S,"J",g.S),access=0x102)

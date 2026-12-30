@@ -18,6 +18,9 @@ import com.github.kr328.clash.service.route.LocalPurposeRoutes
 import com.github.kr328.clash.service.route.LocalAppRoutes
 import com.github.kr328.clash.service.clash.module.AppListCacheModule
 import com.github.kr328.clash.service.util.sendOverrideChanged
+import com.github.kr328.clash.service.traffic.*
+import com.github.kr328.clash.core.GoTrafficCaptureRequest
+import com.github.kr328.clash.core.rust.RustTrafficCaptureRequest
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.ReceiveChannel
 
@@ -25,6 +28,12 @@ class ClashManager(private val context: Context) : IClashManager,
     CoroutineScope by CoroutineScope(Dispatchers.IO) {
     private val store = ServiceStore(context)
     private val nodeShare = NodeShare(context, store)
+    private val history = AndroidTrafficHistoryService(context)
+    // Source windows are owned by this manager, never by an Activity. The
+    // storage coordinator is process-wide and fences exact foreground nonces.
+    private val rustHistory = RustTrafficHistorySource()
+    private val goHistory = GoTrafficHistorySource()
+    private val historyLeaves = HistoryLeafCatalogue()
     private var logReceiver: ReceiveChannel<LogMessage>? = null
 
     override fun queryTunnelState(): TunnelState {
@@ -46,23 +55,66 @@ class ClashManager(private val context: Context) : IClashManager,
         }?.takeIf { it > 0L }
 
     override suspend fun queryActiveTrafficRanking(expectedProfileId: String): ActiveTrafficRanking? =
+        ranking(expectedProfileId, null)
+
+    override suspend fun queryActiveTrafficRankingWithHistory(expectedProfileId: String, viewId: String): ActiveTrafficRanking? =
+        ranking(expectedProfileId, viewId)
+
+    override suspend fun openTrafficHistoryView(expectedProfileId: String, viewId: String): Boolean =
+        history.openView(expectedProfileId, viewId)
+
+    override suspend fun closeTrafficHistoryView(viewId: String) {
+        if (history.closeView(viewId)) retireHistorySources()
+    }
+
+    internal fun retireTrafficHistory() {
+        history.retireOwned()
+        retireHistorySources()
+        historyLeaves.invalidate()
+    }
+
+    private fun retireHistorySources() { rustHistory.retireAll(); goHistory.retireAll() }
+
+    private fun boundedHistoryWire(encoded: String): String {
+        val parcel = Parcel.obtain()
+        return try {
+            parcel.writeString(encoded)
+            if (parcel.dataSize() <= TrafficHistoryWire.MAX_PARCEL_BYTES) encoded else TrafficHistoryWire.unavailable()
+        } catch (_: Exception) { TrafficHistoryWire.unavailable() }
+        finally { parcel.recycle() }
+    }
+
+    override suspend fun queryTrafficHistory(expectedProfileId: String): String = withContext(Dispatchers.IO) {
+        boundedHistoryWire(TrafficHistoryWire.encodeRead(history.readAll(expectedProfileId)))
+    }
+
+    override suspend fun clearTrafficHistory(expectedProfileId: String, expectedEngine: String,
+        expectedEpoch: String, expectedRevision: Long): String = withContext(Dispatchers.IO) {
+        val epoch = parseViewId(expectedEpoch) ?: return@withContext TrafficHistoryWire.encodeClear(TrafficHistoryClearResult.Stale)
+        val engine = when (expectedEngine) {
+            "GO" -> ConnectionEngine.GO
+            "RUST" -> ConnectionEngine.RUST
+            else -> return@withContext TrafficHistoryWire.encodeClear(TrafficHistoryClearResult.Stale)
+        }
+        val result = history.clear(expectedProfileId, engine, epoch, expectedRevision)
+        if (result != TrafficHistoryClearResult.Stale) retireHistorySources()
+        boundedHistoryWire(TrafficHistoryWire.encodeClear(result))
+    }
+
+    private suspend fun ranking(expectedProfileId: String, viewId: String?): ActiveTrafficRanking? =
         withContext(Dispatchers.IO) {
             if (!activeTrafficBusy.compareAndSet(false, true)) return@withContext null
             try {
-                currentCoroutineContext().ensureActive()
+                val callContext = currentCoroutineContext()
+                callContext.ensureActive()
                 val generation = rankingGeneration(expectedProfileId) ?: return@withContext null
-                // Don't hold ProfileProcessor.edit while reading native state.
-                // Check generation again after the bounded read and aggregation.
+                // Existing ordinary live display verifier and site projection stay
+                // independent of the stricter opt-in persistent history identity.
                 val pm = context.packageManager
                 val packageByUid = HashMap<Int, String?>()
                 val sites = HashMap<String, String>()
-                val snapshot = Clash.queryActiveTrafficRanking(expectedProfileId, generation, { host ->
-                    sites.getOrPut(host) { rankingSite(host) }
-                }) { name, uid ->
-                    // Rust supplies a real connection owner uid. Go's pinned Android
-                    // resolver may return a package or shared-user label without uid;
-                    // only accept projected exact singleton packages, never infer
-                    // identity from a shared-user label or arbitrary process text.
+                val liveSite: (String) -> String = { host -> sites.getOrPut(host) { rankingSite(host) } }
+                val verifyDisplay: (String, Int?) -> Boolean = { name, uid ->
                     val candidateUid = uid ?: if (!Clash.isRust) AppListCacheModule.rankableUid(name) else null
                     if (candidateUid == null || candidateUid <= 0) false else try {
                         if (!packageByUid.containsKey(candidateUid)) {
@@ -74,12 +126,17 @@ class ClashManager(private val context: Context) : IClashManager,
                                 pm.getApplicationInfo(name, 0).uid == candidateUid))
                     } catch (_: Exception) { false }
                 }
-                currentCoroutineContext().ensureActive()
-                snapshot.takeIf { rankingGeneration(expectedProfileId) == generation }
+                val snapshot = if (viewId == null) {
+                    Clash.queryActiveTrafficRanking(expectedProfileId, generation, liveSite, verifyApplication = verifyDisplay)
+                } else {
+                    historyAwareRank(expectedProfileId, viewId, generation, liveSite, verifyDisplay) { callContext.ensureActive() }
+                }
+                callContext.ensureActive()
+                snapshot?.takeIf { it.profileId == expectedProfileId && it.generation == generation &&
+                    rankingGeneration(expectedProfileId) == generation }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Raw native/controller errors may contain private hosts or credentials.
                 null
             } catch (_: LinkageError) {
                 null
@@ -87,6 +144,79 @@ class ClashManager(private val context: Context) : IClashManager,
                 activeTrafficBusy.set(false)
             }
         }
+
+    /** Exactly one source response. No fallback native read if the capture
+     * source attempted and rejected/staled its ranking response. */
+    private suspend fun historyAwareRank(
+        profile: String, viewId: String, generation: Long,
+        liveSite: (String) -> String, verifyDisplay: (String, Int?) -> Boolean,
+        ensureActive: () -> Unit,
+    ): ActiveTrafficRanking? {
+        val retry = history.retryPending(profile, viewId)
+        if (retry != null && retry != TrafficHistoryCoordinator.Outcome.CONFIRMED) {
+            if (retry != TrafficHistoryCoordinator.Outcome.RETRY_EXACT) retireHistorySources()
+            ensureActive()
+            return Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay)
+        }
+        ensureActive()
+        val permit = history.prepareCapture(profile, viewId)
+            ?: return Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay)
+        var finished = false
+        var retire: (() -> Unit)? = null
+        try {
+            // Must be a current permit from exactly this connected profile and
+            // ready generation; never let old ordinary results write history.
+            if (permit.lease.scope.generation != generation) return null
+            val currentScope = { history.currentReadyScope(profile) }
+            val currentEpoch = { history.currentDataEpoch(permit) }
+            val verifyHistoryApp = connectionApplicationVerifier()
+            val siteCache = HashMap<String, String?>()
+            val strictSite: (String) -> String? = { host ->
+                if (!siteCache.containsKey(host)) siteCache[host] = HistorySiteLabels.label(host, catalogOnly = !Clash.isRust)
+                siteCache[host]
+            }
+            // Reuse only actual existing current proxy catalogue, no inventory
+            // call from this ranking poll. Missing/foreign cache -> Unknown node.
+            val names = historyLeaves.names(currentScope())
+            val verifyLeaf: (String) -> Boolean = { it in names }
+            val snapshot: ActiveTrafficRanking?
+            val receipt: TrafficHistoryCoordinator.SourceReceipt?
+            if (Clash.isRust) {
+                val capture = rustHistory.begin(permit, currentScope, currentEpoch,
+                    { RustTrafficCaptureRequest.CaptureClock(System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos()) },
+                    verifyHistoryApp, strictSite, verifyLeaf, ensureActive)
+                    ?: return Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay)
+                retire = { rustHistory.retire(capture) }
+                snapshot = Clash.queryActiveTrafficRanking(profile, generation, liveSite,
+                    historyCapture = capture.request, verifyApplication = verifyDisplay)
+                ensureActive()
+                receipt = rustHistory.receipt(capture, currentScope(), currentEpoch())
+            } else {
+                val capture = goHistory.begin(permit, currentScope, currentEpoch,
+                    { GoTrafficCaptureRequest.CaptureClock(System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos()) },
+                    verifyHistoryApp, strictSite, verifyLeaf, ensureActive)
+                    ?: return Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay)
+                retire = { goHistory.retire(capture) }
+                snapshot = capture.request.readRanking(profile, generation, verifyDisplay)
+                ensureActive()
+                receipt = goHistory.receipt(capture, currentScope(), currentEpoch())
+            }
+            if (snapshot == null || snapshot.profileId != profile || snapshot.generation != generation || receipt == null)
+                return snapshot
+            val result = history.complete(permit, receipt)
+            when (result) {
+                TrafficHistoryCoordinator.Outcome.CONFIRMED,
+                TrafficHistoryCoordinator.Outcome.RETRY_EXACT -> finished = true
+                else -> Unit
+            }
+            return snapshot
+        } finally {
+            if (!finished) {
+                history.cancelCapture(permit)
+                retire?.invoke()
+            }
+        }
+    }
 
     private val connectionOwner = UUID.randomUUID()
     private val connectionViews = ActiveConnectionSessions(SystemClock::elapsedRealtime)
@@ -245,7 +375,13 @@ class ClashManager(private val context: Context) : IClashManager,
     }
 
     override fun queryProxyGroup(name: String, proxySort: ProxySort): ProxyGroup {
-        return Clash.queryGroup(name, proxySort)
+        val profile = store.activeProfile?.toString()
+        val before = profile?.let(history::currentReadyScope)
+        val result = Clash.queryGroup(name, proxySort)
+        val after = profile?.let(history::currentReadyScope)
+        if (result.proxies.size <= 4096) historyLeaves.remember(before, after, result.proxies.map { it.name to it.isGroup })
+        else historyLeaves.invalidate()
+        return result
     }
 
     override fun queryProxyGroupSelections(parent: String, names: List<String>): List<String> =
@@ -277,6 +413,7 @@ class ClashManager(private val context: Context) : IClashManager,
         // alone) must agree. Read mode and node together under the profile lock.
         if (expectedProfileId.isEmpty() || store.activeProfile?.toString() != expectedProfileId)
             return unavailable
+        val historyBefore = history.currentReadyScope(expectedProfileId)
         val result = ProfileProcessor.tryRead {
             val active = store.activeProfile
                 ?.takeIf { it.toString() == expectedProfileId } ?: return@tryRead unavailable
@@ -298,7 +435,13 @@ class ClashManager(private val context: Context) : IClashManager,
                 return@tryRead unavailable
             HomeRouteReadback(expectedProfileId, HomeRouteReadback.Status.Confirmed, mode, node, sampledAt)
         }
-        if (result != null) return result
+        if (result != null) {
+            if (result.status == HomeRouteReadback.Status.Confirmed) {
+                val actual = result.node?.takeUnless { it.isGroup }
+                historyLeaves.rememberSelected(historyBefore, history.currentReadyScope(expectedProfileId), actual?.name)
+            }
+            return result
+        }
         // Busy only permits the UI to retain its previously confirmed display,
         // not accept a new mode or node, and never for a different active UUID.
         return if (store.activeProfile?.toString() == expectedProfileId && StatusProvider.currentProfile != null)

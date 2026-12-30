@@ -204,12 +204,44 @@ def verify_connection_wire(apk):
     return errors
 
 
+
+HISTORY_VALUES = tuple("Lcom/github/kr328/clash/service/traffic/" + name + ";" for name in (
+    "TrafficHistoryEnvelope", "TrafficHistoryWireLedger", "TrafficHistoryWirePeriod", "TrafficHistoryWireRank"
+))
+
+
+def verify_traffic_history_wire(apk):
+    """Require concrete generated serializer classes/entrypoints, not pool references."""
+    required = set()
+    for value in HISTORY_VALUES:
+        required.update((value, value[:-1] + "$Companion;", value[:-1] + "$$serializer;"))
+    definitions = read_definitions(apk, required)
+    errors = ["missing traffic history wire class definition: " + klass
+              for klass in sorted(required - definitions.keys())]
+    for value in HISTORY_VALUES:
+        companion = value[:-1] + "$Companion;"
+        serializer = value[:-1] + "$$serializer;"
+        if value in definitions and ("Companion", companion) not in definitions[value][0]:
+            errors.append("missing history wire companion field: " + value)
+        if companion in definitions and ("serializer", KSERIALIZER, ()) not in definitions[companion][1]:
+            errors.append("missing history wire companion serializer: " + value)
+        if serializer in definitions:
+            fields, methods = definitions[serializer]
+            if ("INSTANCE", serializer) not in fields:
+                errors.append("missing history wire serializer INSTANCE: " + value)
+            if not any(("serialize", "V", (ENCODER, typ)) in methods for typ in (value, OBJECT)):
+                errors.append("missing concrete history wire serialize: " + value)
+            if not any(("deserialize", typ, (DECODER,)) in methods for typ in (value, OBJECT)):
+                errors.append("missing concrete history wire deserialize: " + value)
+    return errors
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: verify-purpose-serializer.py APK", file=sys.stderr)
         return 2
     try:
-        errors = verify(sys.argv[1]) + verify_connection_wire(sys.argv[1])
+        errors = verify(sys.argv[1]) + verify_connection_wire(sys.argv[1]) + verify_traffic_history_wire(sys.argv[1])
     except (OSError, ValueError, IndexError, struct.error, zipfile.BadZipFile) as exc:
         print(f"Purpose/connection serializer DEX check failed: {exc}", file=sys.stderr)
         return 1

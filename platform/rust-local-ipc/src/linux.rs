@@ -164,6 +164,16 @@ impl LocalReadGrant {
     }
 }
 
+impl Drop for LocalReadGrant {
+    fn drop(&mut self) {
+        // Exactly this grant is transferred by value from authorization into
+        // the bound session. Retire it on every abandoned/failed/completed
+        // path, including unwind; a cloned read handle is not an owner.
+        // Poisoned revocation mutexes already fail closed for every check.
+        let _ = self.revoke.revoke();
+    }
+}
+
 struct SecureDir {
     file: File,
     path: PathBuf,
@@ -266,9 +276,11 @@ impl Drop for SocketPath {
 /// One private endpoint, consumed by serve_one; never a general listener
 /// loop. Existence of this socket says nothing about proxy readiness.
 pub struct ReadSession {
-    socket: SocketPath,
-    listener: UnixListener,
+    // Field drop order intentionally revokes first, closes the listener,
+    // then performs the existing identity-checked pathname cleanup.
     grant: LocalReadGrant,
+    listener: UnixListener,
+    socket: SocketPath,
     deadline: Instant,
 }
 impl ReadSession {

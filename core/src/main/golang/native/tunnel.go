@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"cfa/native/app"
+	"cfa/native/config"
 	"cfa/native/traffic"
 	"cfa/native/tunnel"
 )
@@ -44,6 +45,15 @@ func queryTotal(upload, download *C.uint64_t) {
 //export queryActiveTrafficSnapshot
 func queryActiveTrafficSnapshot() *C.char {
 	return C.CString(traffic.RankingSnapshot())
+}
+
+//export queryGoRankingHistoryCombined
+func queryGoRankingHistoryCombined(profile C.c_string, generation C.uint64_t) *C.char {
+	raw, ok := config.TryReadGoRankingHistoryCombined(C.GoString(profile), uint64(generation))
+	if !ok {
+		return nil
+	}
+	return C.CString(raw)
 }
 
 //export queryActiveConnectionSnapshot

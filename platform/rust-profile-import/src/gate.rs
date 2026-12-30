@@ -54,11 +54,19 @@ fn proto_opts(kind: &str) -> Option<&'static [&'static str]> {
     })
 }
 pub(super) fn check(tree: &Value) -> Result<(), E> {
-    // Providers need a verified payload/cache lifecycle. Recognize the exact
-    // declaration without evaluating paths, URLs, or dropping the authored data.
+    // Nonempty providers need a verified payload/cache lifecycle. Both pinned
+    // readers give an explicitly empty mapping exactly the same empty provider
+    // inventory as omission; no path, URL, payload or provider work is involved.
+    // Preserve that mapping in the authored/runtime trees. Any entry or
+    // nonmapping shape (including null) is still expressly unsupported.
     let top = tree.as_object().ok_or(E::ProfileOptions)?;
-    if top.contains_key("proxy-providers") || top.contains_key("rule-providers") {
-        return Err(E::ProviderOptions);
+    for key in ["proxy-providers", "rule-providers"] {
+        if top
+            .get(key)
+            .is_some_and(|value| !value.as_object().is_some_and(Map::is_empty))
+        {
+            return Err(E::ProviderOptions);
+        }
     }
     if !top.keys().all(|k| {
         [
@@ -68,6 +76,8 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             "proxy-groups",
             "rules",
             "dns",
+            "proxy-providers",
+            "rule-providers",
         ]
         .contains(&k.as_str())
             || crate::static_options::KEYS.contains(&k.as_str())

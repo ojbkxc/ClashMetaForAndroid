@@ -8,6 +8,8 @@ import java.io.Closeable
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URLDecoder
+import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -333,6 +335,114 @@ class RustControlTest {
             assertFalse(result.complete)
             assertEquals(35L, result.nodes.single().bytes)
             assertTrue(result.applications.isEmpty())
+        }
+    }
+
+
+    private fun historyObservation(up: Long, down: Long): String =
+        """{"uploadTotal":999999,"downloadTotal":123456,"memory":0,"connections":[${activeRow(
+            metadata = """{"type":"Inner","host":"cdn.example.invalid","dnsMode":"normal","process":"example.synthetic","uid":12345,"inboundUser":"private-fixture"}""",
+            counts = """"upload":$up,"download":$down""")}]}"""
+
+    @Test fun historyReusesExactlyOneExistingAuthenticatedConnectionsResponseAndKeepsNodeTotalsSeparate() {
+        val reads = AtomicInteger()
+        val clocks = AtomicInteger()
+        val scope = ConnectionScope(ConnectionEngine.RUST, UUID(0, 101), UUID(0, 102), 4L)
+        val epoch = UUID(0, 103)
+        val window = RustTrafficDeltaWindow(scope, epoch, "UTC", firstSequence = 1L)
+        Stub { req -> when (req.path) {
+            "/statistics" -> Resp(body = """{"proxies":{"leaf":{"upload":300,"download":200}}}""")
+            "/connections" -> {
+                val n = reads.incrementAndGet()
+                Resp(body = historyObservation(100L + n * 10, 200L + n * 20))
+            }
+            else -> Resp(404)
+        } }.use { s ->
+            val capture = RustTrafficCaptureRequest(window, { scope }, { epoch }, {
+                val n = clocks.incrementAndGet()
+                RustTrafficCaptureRequest.CaptureClock(1_800_000_000_000L + n * 1000, n * 1_000_000_000L)
+            }, { a, uid -> a == "example.synthetic" && uid == 12345 },
+                { host -> "example.invalid".takeIf { host == "cdn.example.invalid" } }, { it == "leaf" }, {})
+            fun read(withCapture: Boolean = true) = s.client.trafficRanking(scope.profileId.toString(), scope.generation,
+                { it.removePrefix("cdn.") }, capture.takeIf { withCapture }) { name, uid ->
+                name == "example.synthetic" && uid == 12345
+            }
+            val a = read()
+            val first = window.pendingBatch(scope, epoch)!!
+            assertTrue(first.entries.isEmpty())
+            assertTrue(window.confirm(first, scope, epoch, first.sequence))
+            val b = read()
+            val second = window.pendingBatch(scope, epoch)!!
+            assertEquals(a.nodes, b.nodes)
+            assertEquals(500L, b.nodes.single().bytes) // native lifetime stats remain live-only
+            assertEquals(3, second.entries.size)
+            assertTrue(second.entries.all { it.upload == 10L && it.download == 20L })
+            assertEquals(setOf("example.synthetic", "example.invalid", "leaf"), second.entries.map { it.label }.toSet())
+            assertEquals(2, reads.get())
+            assertEquals(2, clocks.get())
+            read() // pending durable result must not be replaced by another batch
+            assertSame(second, window.pendingBatch(scope, epoch))
+            assertEquals(2, clocks.get())
+            read(false) // old hot path never captures a clock or history receipt
+            assertEquals(2, clocks.get())
+            assertEquals(4, reads.get())
+            assertEquals(4, s.calls.count { it.path == "/statistics" })
+            assertEquals(4, s.calls.count { it.path == "/connections" })
+            assertTrue(s.calls.all { it.method == "GET" && it.auth == "Bearer test-token" })
+            assertTrue(window.confirm(second, scope, epoch, second.sequence))
+        }
+    }
+
+    @Test fun historyStrictProjectionFailureAndScopeRetirementLeaveLiveRankAvailable() {
+        val scope = ConnectionScope(ConnectionEngine.RUST, UUID(0, 201), UUID(0, 202), 5L)
+        val epoch = UUID(0, 203)
+        val window = RustTrafficDeltaWindow(scope, epoch, "UTC", firstSequence = 1L)
+        var current: ConnectionScope? = scope
+        var malformed = true
+        Stub { req -> when (req.path) {
+            "/statistics" -> Resp(body = """{"proxies":{"leaf":{"upload":70,"download":30}}}""")
+            "/connections" -> Resp(body = if (malformed) activeSnapshot(activeRow()) // missing required memory in strict history parser
+                else historyObservation(123, 456))
+            else -> Resp(404)
+        } }.use { s ->
+            val capture = RustTrafficCaptureRequest(window, { current }, { epoch }, {
+                RustTrafficCaptureRequest.CaptureClock(1_800_000_000_000L, 1_000_000L)
+            }, { _, _ -> true }, { current = null; "example.invalid" }, { true }, {})
+            fun read() = s.client.trafficRanking(scope.profileId.toString(), scope.generation, { it }, capture) { _, _ -> true }
+            assertEquals(100L, read().nodes.single().bytes)
+            assertNull(window.pendingBatch(scope, epoch))
+            malformed = false
+            assertEquals(100L, read().nodes.single().bytes)
+            assertNull(window.pendingBatch(scope, epoch)) // final owner check discarded unpublished data
+            assertNull(window.pendingBatch(current, epoch))
+            assertEquals(2, s.calls.count { it.path == "/connections" })
+        }
+    }
+
+    @Test fun historyCancellationAndControllerInvalidationDoNotPublishAnUnconfirmedBatch() {
+        val scope = ConnectionScope(ConnectionEngine.RUST, UUID(0, 301), UUID(0, 302), 6L)
+        val epoch = UUID(0, 303)
+        Stub { req -> when (req.path) {
+            "/statistics" -> Resp(body = """{"proxies":{"leaf":{"upload":70,"download":30}}}""")
+            "/connections" -> Resp(body = historyObservation(123, 456))
+            else -> Resp(404)
+        } }.use { s ->
+            val window = RustTrafficDeltaWindow(scope, epoch, "UTC", firstSequence = 1L)
+            val stamp = { RustTrafficCaptureRequest.CaptureClock(1_800_000_000_000L, 1_000_000L) }
+            val cancelled = RustTrafficCaptureRequest(window, { scope }, { epoch }, stamp,
+                { _, _ -> true }, { throw CancellationException("synthetic cancellation") }, { true }, {})
+            try {
+                s.client.trafficRanking(scope.profileId.toString(), scope.generation, { it }, cancelled) { _, _ -> true }
+                fail("expected cancellation")
+            } catch (_: CancellationException) {}
+            assertNull(window.pendingBatch(scope, epoch))
+            val invalidated = RustTrafficCaptureRequest(window, { scope }, { epoch }, stamp,
+                { _, _ -> true }, { s.client.invalidate(); "example.invalid" }, { true }, {})
+            error("engine_changed") {
+                s.client.trafficRanking(scope.profileId.toString(), scope.generation, { it }, invalidated) { _, _ -> true }
+            }
+            assertNull(window.pendingBatch(scope, epoch))
+            assertEquals(2, s.calls.count { it.path == "/connections" })
         }
     }
 

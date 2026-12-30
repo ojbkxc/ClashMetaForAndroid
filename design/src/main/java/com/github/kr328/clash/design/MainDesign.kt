@@ -23,6 +23,10 @@ import com.github.kr328.clash.core.util.trafficDownload
 import com.github.kr328.clash.core.util.trafficUpload
 import com.github.kr328.clash.design.databinding.DesignMainBinding
 import com.github.kr328.clash.design.model.HomeConnectionState
+import com.github.kr328.clash.design.model.HomeTrafficHistoryPresentation
+import com.github.kr328.clash.service.traffic.TrafficHistoryClearResult
+import com.github.kr328.clash.service.traffic.TrafficHistoryRead
+import com.github.kr328.clash.service.traffic.TrafficHistoryScope
 import com.github.kr328.clash.design.model.HomeProxyScope
 import com.github.kr328.clash.design.model.HomeHeroChrome
 import com.github.kr328.clash.design.model.HomeStartIssue
@@ -44,6 +48,8 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         OpenProxy,
         OpenExitIp,
         OpenConnections,
+        RefreshTrafficHistory,
+        ClearTrafficHistory,
         OpenPurposeRecovery,
         RefreshPurposeRecovery,
         SavePurposeRecovery,
@@ -213,6 +219,34 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
     fun confirmTrafficRankingProfile(profileId: String?) = binding.homeTrafficRanking.confirmProfile(profileId)
 
     fun invalidateTrafficRankingProfile() = binding.homeTrafficRanking.invalidateProfileConfirmation()
+
+    private var pendingHistoryClear: HomeTrafficHistoryPresentation.ClearCommand? = null
+
+    fun confirmTrafficHistoryScope(scope: TrafficHistoryScope?) = binding.homeTrafficRanking.confirmHistoryScope(scope)
+
+    fun invalidateTrafficHistoryScope() {
+        pendingHistoryClear = null
+        binding.homeTrafficRanking.invalidateHistoryScope()
+    }
+
+    fun pauseTrafficHistory() {
+        pendingHistoryClear = null
+        binding.homeTrafficRanking.pauseHistory()
+    }
+
+    fun beginTrafficHistoryRead(): HomeTrafficHistoryPresentation.ReadTicket? =
+        binding.homeTrafficRanking.beginHistoryRead()
+
+    fun finishTrafficHistoryRead(ticket: HomeTrafficHistoryPresentation.ReadTicket, result: TrafficHistoryRead) =
+        binding.homeTrafficRanking.finishHistoryRead(ticket, result)
+
+    fun takeTrafficHistoryClear(): HomeTrafficHistoryPresentation.ClearCommand? =
+        pendingHistoryClear.also { pendingHistoryClear = null }
+
+    fun finishTrafficHistoryClear(command: HomeTrafficHistoryPresentation.ClearCommand, result: TrafficHistoryClearResult) =
+        binding.homeTrafficRanking.finishHistoryClear(command, result)
+
+    fun refreshTrafficHistoryClock() = binding.homeTrafficRanking.refreshHistoryClock()
 
     fun canOpenActiveConnections(profileId: String?): Boolean =
         trafficRankingVisible() && binding.homeTrafficRanking.hasVisibleRanking(profileId)
@@ -888,6 +922,18 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         binding.statusTitle.background = modeTitlePressBackground()
         binding.statusTitle.setOnClickListener { onStatusModeClicked() }
         binding.homeTrafficRanking.setOnOpenConnectionsListener { request(Request.OpenConnections) }
+        binding.homeTrafficRanking.setHistoryActions(
+            onClear = { command ->
+                if (pendingHistoryClear != null) false
+                else {
+                    pendingHistoryClear = command
+                    requests.trySend(Request.ClearTrafficHistory).isSuccess.also {
+                        if (!it) pendingHistoryClear = null
+                    }
+                }
+            },
+            onRefresh = { request(Request.RefreshTrafficHistory) },
+        )
         binding.homeHeader.limitReadableWidth()
         binding.homeReadableBody.limitReadableWidth()
         // Unlike node summaries, the subscription row also owns the leading

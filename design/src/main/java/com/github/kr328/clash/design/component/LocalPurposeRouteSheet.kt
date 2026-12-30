@@ -633,7 +633,8 @@ internal class LocalPurposeRouteSheet(
 
     val canResetAll: Boolean get() = !busy && !failed && !editorOpen && current?.canResetAll == true
     fun requestResetAll() { if (canResetAll) confirmResetAll() }
-    private fun purposeLabelRes(purpose: LocalPurposeKind): Int = when (purpose) {
+    companion object {
+        internal fun purposeLabelRes(purpose: LocalPurposeKind): Int = when (purpose) {
         LocalPurposeKind.Google -> R.string.route_google
         LocalPurposeKind.AI -> R.string.local_purpose_service_ai
         LocalPurposeKind.Streaming -> R.string.local_purpose_service_streaming
@@ -726,6 +727,7 @@ internal class LocalPurposeRouteSheet(
         LocalPurposeKind.Xunlei -> R.string.local_purpose_service_xunlei
         LocalPurposeKind.Huawei -> R.string.local_purpose_service_huawei
         LocalPurposeKind.Xiaomi -> R.string.local_purpose_service_xiaomi
+        }
     }
 
     private fun purposeLabel(purpose: LocalPurposeKind) = context.getString(purposeLabelRes(purpose))

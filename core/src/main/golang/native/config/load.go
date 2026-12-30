@@ -76,6 +76,11 @@ func Load(path string) error {
 func LoadWithPurposeRoutes(path, policyJSON string) error {
 	policy, err := decodePurposePolicy(path, policyJSON)
 	if err != nil {
+		// This is a failed profile-install request, not a new history owner.
+		// Retire only the private history capability; leave live routing/active rank intact.
+		profileLoadLock.Lock()
+		loadedRankingHistory.clearLocked()
+		profileLoadLock.Unlock()
 		return err
 	}
 	profileLoadLock.Lock()
@@ -84,6 +89,7 @@ func LoadWithPurposeRoutes(path, policyJSON string) error {
 }
 
 func loadProfile(path string, policy PurposeRoutePolicy) error {
+	loadedRankingHistory.clearLocked()
 	homeEpoch := loadedHomeCatalogue.beginLocked()
 	defer loadedHomeCatalogue.finishLocked(homeEpoch)
 	rawCfg, err := UnmarshalAndPatch(path)
@@ -128,7 +134,7 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 	tunnel.ConfigureNodeMeasurements(rawCfg.Proxy, cfg.Proxies, cfg.Providers, rawCfg.ProxyProvider)
 	// like hub.Parse()
 	loadedHomeCatalogue.beforeApplyLocked(homeEpoch, cfg)
-	traffic.BeginRanking(cfg.General != nil && cfg.General.FindProcessMode != MProcess.FindProcessOff)
+	rankingSerial := traffic.BeginRanking(cfg.General != nil && cfg.General.FindProcessMode != MProcess.FindProcessOff)
 	hub.ApplyConfig(cfg)
 
 	app.ApplySubtitlePattern(rawCfg.ClashForAndroid.UiSubtitlePattern)
@@ -140,6 +146,7 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 	}
 	publishNodeShares(path, rawCfg, cfg)
 	loadedHomeCatalogue.publishLocked(homeEpoch, filepath.Base(filepath.Clean(path)), cfg)
+	loadedRankingHistory.publishLocked(filepath.Base(filepath.Clean(path)), rankingSerial)
 
 	return nil
 }
@@ -147,6 +154,7 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 func LoadDefault() {
 	profileLoadLock.Lock()
 	defer profileLoadLock.Unlock()
+	loadedRankingHistory.clearLocked()
 	homeEpoch := loadedHomeCatalogue.beginLocked()
 	defer loadedHomeCatalogue.finishLocked(homeEpoch)
 	cfg, err := config.Parse([]byte{})

@@ -28,6 +28,7 @@ class RemoteService : BaseService(), IRemoteService {
     override fun onDestroy() {
         super.onDestroy()
 
+        clash?.retireTrafficHistory()
         clash?.cancelAndJoinBlocking()
         profile?.cancelAndJoinBlocking()
     }

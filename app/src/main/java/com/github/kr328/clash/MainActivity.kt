@@ -24,6 +24,11 @@ import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.TunnelState
+import com.github.kr328.clash.core.model.ConnectionEngine
+import com.github.kr328.clash.design.model.HomeTrafficHistoryPresentation
+import com.github.kr328.clash.service.traffic.TrafficHistoryScope
+import com.github.kr328.clash.service.traffic.TrafficHistoryRead
+import com.github.kr328.clash.service.traffic.TrafficHistoryClearResult
 import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.model.HomeStartIssue
@@ -185,12 +190,140 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
+    // Authenticated scoped manager adapter. No history row is rendered
+    // until a validated durable receipt is returned.
+    private val homeHistoryPort: HomeTrafficHistoryPort = remoteHomeTrafficHistoryPort()
+    private var homeHistoryScope: TrafficHistoryScope? = null
+    private var homeHistoryEpoch = 0L
+    private var homeHistoryReadJob: Job? = null
+    private var homeHistoryClearJob: Job? = null
+    private var homeHistoryRefreshPending = false
+    private var nextHomeHistoryRead = 0L
+    private var historyClockRegistered = false
+    private val historyClockChanged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (activityStarted) {
+                design?.refreshTrafficHistoryClock()
+                design?.scheduleTrafficHistoryRead(force = true)
+            }
+        }
+    }
+
+    private fun retireTrafficHistoryScope() {
+        homeHistoryEpoch++
+        homeHistoryPort.retireRanking()
+        homeHistoryScope = null
+        homeHistoryRefreshPending = false
+        nextHomeHistoryRead = 0
+        // Keep the references until each one-shot call drains. An uncertain
+        // clear cannot be automatically retried or overlapped with a read.
+        homeHistoryReadJob?.cancel()
+        homeHistoryClearJob?.cancel()
+        design?.invalidateTrafficHistoryScope()
+    }
+
+    private fun MainDesign.confirmHomeHistoryScope(profile: Profile?) {
+        val verified = profile?.takeIf { it.imported }?.let {
+            TrafficHistoryScope(if (Clash.isRust) ConnectionEngine.RUST else ConnectionEngine.GO, it.uuid)
+        }
+        val changed = homeHistoryScope != verified
+        if (changed) retireTrafficHistoryScope()
+        homeHistoryScope = verified
+        confirmTrafficHistoryScope(verified)
+        scheduleTrafficHistoryRead(force = changed)
+    }
+
+    private fun MainDesign.scheduleTrafficHistoryRead(force: Boolean = false) {
+        val port = homeHistoryPort
+        val scope = homeHistoryScope ?: return
+        if (!activityStarted || isFinishing || isDestroyed) return
+        if (homeHistoryReadJob?.isCompleted == false || homeHistoryClearJob?.isCompleted == false) {
+            if (force) homeHistoryRefreshPending = true
+            return
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now < nextHomeHistoryRead) return
+        val ticket = beginTrafficHistoryRead() ?: return
+        val epoch = homeHistoryEpoch
+        nextHomeHistoryRead = now + 30_000L
+        val job = this@MainActivity.launch {
+            val result = try {
+                withTimeoutOrNull(2500L) { withContext(Dispatchers.IO) { port.readAll(scope) } }
+                    ?: TrafficHistoryRead.Unavailable
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                TrafficHistoryRead.Unavailable
+            }
+            if (activityStarted && epoch == homeHistoryEpoch && homeHistoryScope == scope)
+                finishTrafficHistoryRead(ticket, result)
+        }
+        homeHistoryReadJob = job
+        job.invokeOnCompletion {
+            this@MainActivity.launch {
+                if (homeHistoryReadJob === job) homeHistoryReadJob = null
+                if (homeHistoryRefreshPending && activityStarted && homeHistoryScope != null) {
+                    homeHistoryRefreshPending = false
+                    scheduleTrafficHistoryRead(force = true)
+                }
+            }
+        }
+    }
+
+    private fun MainDesign.clearHomeTrafficHistory(command: HomeTrafficHistoryPresentation.ClearCommand) {
+        val port = homeHistoryPort
+        if (!activityStarted || isFinishing || isDestroyed ||
+            command.scope != homeHistoryScope || homeHistoryReadJob?.isCompleted == false ||
+            homeHistoryClearJob?.isCompleted == false) {
+            finishTrafficHistoryClear(command, TrafficHistoryClearResult.Unavailable)
+            if (activityStarted && command.scope == homeHistoryScope)
+                scheduleTrafficHistoryRead(force = true)
+            return
+        }
+        // Retire the live capture nonce before clearing, without restarting
+        // the VPN or discarding previously observed local rows.
+        stopTrafficRanking()
+        val epoch = homeHistoryEpoch
+        val job = this@MainActivity.launch {
+            val result = try {
+                // Exactly one explicitly confirmed CAS. No withClash retry loop.
+                withTimeoutOrNull(2500L) {
+                    withContext(Dispatchers.IO) {
+                        port.clear(command.scope, command.expectedEpoch, command.expectedRevision)
+                    }
+                } ?: TrafficHistoryClearResult.Unavailable
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                TrafficHistoryClearResult.Unavailable
+            }
+            if (activityStarted && epoch == homeHistoryEpoch && command.scope == homeHistoryScope) {
+                val confirmed = finishTrafficHistoryClear(command, result)
+                showToast(if (confirmed) DesignR.string.home_history_cleared
+                    else DesignR.string.home_history_clear_unconfirmed, ToastDuration.Short)
+            }
+        }
+        homeHistoryClearJob = job
+        job.invokeOnCompletion {
+            this@MainActivity.launch {
+                if (homeHistoryClearJob === job) homeHistoryClearJob = null
+                // Always a separate read-only receipt after the clear call
+                // drains; a stale/unknown mutation is never automatically replayed.
+                if (activityStarted && homeHistoryScope != null) {
+                    homeHistoryRefreshPending = false
+                    scheduleTrafficHistoryRead(force = true)
+                }
+            }
+        }
+    }
+
     private var trafficRankingJob: Job? = null
     private var connectionsLaunchPending = false
     private val trafficRankingPoll = TrafficRankingPollGate()
 
     private fun stopTrafficRanking() {
         trafficRankingPoll.invalidate()
+        homeHistoryPort.retireRanking()
         trafficRankingJob?.cancel()
         // Keep the Job reference until it completes; Binder cancellation cannot
         // interrupt a synchronous server transaction that is already in progress.
@@ -199,7 +332,7 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     private fun MainDesign.trafficRankingVisibleNow(): Boolean =
         activityStarted && clashRunning && connectionTimeout?.isActive != true &&
-            pendingMode == null && trafficRankingVisible()
+            pendingMode == null && homeHistoryClearJob?.isCompleted != false && trafficRankingVisible()
 
     private fun MainDesign.scheduleTrafficRanking() {
         val visible = trafficRankingVisibleNow()
@@ -212,7 +345,11 @@ class MainActivity : BaseActivity<MainDesign>() {
         val readbackEpoch = homeReadback.epoch
         trafficRankingJob = this@MainActivity.launch {
             val snapshot = try {
-                withTimeoutOrNull(2500L) { withClash { queryActiveTrafficRanking(ticket.profile) } }
+                withTimeoutOrNull(2500L) {
+                    val scope = homeHistoryScope?.takeIf { it.profileId.toString() == ticket.profile }
+                    if (scope == null) withClash { queryActiveTrafficRanking(ticket.profile) }
+                    else withContext(Dispatchers.IO) { homeHistoryPort.sampleActiveRanking(scope) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -224,6 +361,9 @@ class MainActivity : BaseActivity<MainDesign>() {
                 // A current failure/mismatch pauses the last verified sample.
                 // The card labels cached rows as past data; old tickets still lose.
                 showTrafficRanking(snapshot?.takeIf { it.profileId == ticket.profile })
+                // Reuse the existing foreground sampling cadence for a
+                // throttled local history read. No new periodic job/HTTP call.
+                scheduleTrafficHistoryRead()
             }
         }
     }
@@ -339,6 +479,10 @@ class MainActivity : BaseActivity<MainDesign>() {
                                 startActivity(ConnectionsActivity::class.intent)
                             }
                         }
+                        MainDesign.Request.RefreshTrafficHistory ->
+                            design.scheduleTrafficHistoryRead(force = true)
+                        MainDesign.Request.ClearTrafficHistory ->
+                            design.takeTrafficHistoryClear()?.let { design.clearHomeTrafficHistory(it) }
                         MainDesign.Request.OpenExitIp -> {
                             if (activityStarted && clashRunning && design.canDetectExitIp &&
                                 connectionTimeout?.isActive != true && pendingMode == null)
@@ -796,6 +940,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         // Display scope is the selected imported profile even while disconnected.
         // The live polling gate above still requires the running, loaded profile.
         confirmTrafficRankingProfile(active?.takeIf { it.imported }?.uuid?.toString())
+        confirmHomeHistoryScope(active)
         setHeroState(
             activeTun = activeTun,
             running = running,
@@ -919,6 +1064,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     override fun onProfileChanged() {
         design?.clearRustStartIssue()
         design?.invalidateTrafficRankingProfile()
+        retireTrafficHistoryScope()
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
@@ -928,6 +1074,7 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     override fun onProfileLoaded() {
         design?.invalidateTrafficRankingProfile()
+        retireTrafficHistoryScope()
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
@@ -936,6 +1083,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onServiceRecreated() {
+        retireTrafficHistoryScope()
         design?.clearRustStartIssue()
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
@@ -974,9 +1122,26 @@ class MainActivity : BaseActivity<MainDesign>() {
         super.onStart()
         registerReceiverCompat(updateNetworkChanged, IntentFilter(Intents.ACTION_PHYSICAL_NETWORK_CHANGED),
             Permissions.RECEIVE_SELF_BROADCASTS)
+        if (!historyClockRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_DATE_CHANGED)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            }
+            // AndroidX core is pinned to 1.8; use the guarded platform API.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                registerReceiver(historyClockChanged, filter, Context.RECEIVER_NOT_EXPORTED)
+            else @Suppress("DEPRECATION") registerReceiver(historyClockChanged, filter)
+            historyClockRegistered = true
+        }
     }
 
     override fun onStop() {
+        retireTrafficHistoryScope()
+        if (historyClockRegistered) {
+            unregisterReceiver(historyClockChanged)
+            historyClockRegistered = false
+        }
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()

@@ -165,6 +165,33 @@ class ConnectionJniGate(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.jni.verify_symbols(bridge, clash.replace("DEFAULT 13", "DEFAULT UND"))
 
+    def test_go_history_native_descriptor(self):
+        member, args = self.jni.HISTORY_MEMBER, self.jni.HISTORY_ARGS
+        good = dict(member=member, args=args)
+        self.check_dex(self.dex(**good), member_name=member, expected_args=args)
+        for invalid in ({"omit": True}, {"args": ("[B", "I")}, {"args": ("[B",)},
+                        {"args": ("Ljava/lang/String;", "J")}, {"args": ("J", "[B")},
+                        {"result": "Ljava/lang/String;"}, {"access": 0x101},
+                        {"access": 0x10a}, {"access": 0x502}, {"code": 1}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.check_dex(self.dex(**(good | invalid)), member_name=member, expected_args=args)
+        with self.assertRaises(ValueError):
+            self.check_dex(self.dex(**good), True, member_name=member, expected_args=args)
+        with self.assertRaises(ValueError):
+            self.check_dex(self.dex(), member_name=member, expected_args=args)
+
+    def test_go_history_dynamic_symbols(self):
+        j, g = self.jni.HISTORY_JNI, self.jni.HISTORY_GO
+        bridge = f" 1: 00000000 8 FUNC GLOBAL DEFAULT 12 {j}\n 2: 00000000 0 FUNC GLOBAL DEFAULT UND {g}\n"
+        clash = f" 3: 00000010 8 FUNC GLOBAL DEFAULT 13 {g}\n"
+        self.jni.verify_symbols(bridge, clash, j, g)
+        for bad in (bridge.replace(j, j+"Wrong"), bridge.replace("DEFAULT 12", "DEFAULT UND"),
+                    bridge.replace("DEFAULT UND", "DEFAULT 12"), bridge.replace("GLOBAL", "WEAK")):
+            with self.assertRaises(ValueError):
+                self.jni.verify_symbols(bad, clash, j, g)
+        with self.assertRaises(ValueError):
+            self.jni.verify_symbols(bridge, clash.replace("DEFAULT 13", "DEFAULT UND"), j, g)
+
     def test_purpose_native_signature(self):
         member = self.jni.PURPOSE_MEMBER
         args = ("[B", "[B")
@@ -222,3 +249,7 @@ class ConnectionJniGate(unittest.TestCase):
                 for lib in ("libbridge.so", "libclash.so"):
                     archive.write(path / lib, self.jni.NATIVE + lib)
             self.jni.verify(apk)
+            # A historical package without the new definition remains readable
+            # by the explicit legacy helper but cannot pass the new build gate.
+            with self.assertRaises(ValueError):
+                self.jni.verify(apk, require_history=True)

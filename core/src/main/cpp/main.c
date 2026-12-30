@@ -150,6 +150,42 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeReadGoActiveConnectionSnaps
     return bytes;
 }
 
+// Compile the actual c-shared generated libclash.h contract, not a hand-made
+// forward declaration. A stale header or incompatible Go export fails ARM64 C compilation.
+_Static_assert(__builtin_types_compatible_p(__typeof__(&queryGoRankingHistoryCombined),
+    char *(*)(const char *, uint64_t)), "Go history CGo ABI mismatch");
+_Static_assert(sizeof(jlong) == sizeof(uint64_t), "Go history generation width mismatch");
+// Fixed typed input: canonical ASCII UUID and positive Java Long generation.
+// Raw combined JSON stays in the core process. No JNI MUTF-8 or unbounded read.
+JNIEXPORT jbyteArray JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeReadGoRankingHistoryCombined(
+        JNIEnv *env, jobject thiz, jbyteArray profile_bytes, jlong generation) {
+    if (profile_bytes == NULL || generation <= 0 ||
+        (*env)->GetArrayLength(env, profile_bytes) != 36) return NULL;
+    char profile[37] = {0};
+    (*env)->GetByteArrayRegion(env, profile_bytes, 0, 36, (jbyte *)profile);
+    if ((*env)->ExceptionCheck(env)) return NULL;
+    for (size_t i = 0; i < 36; ++i) {
+        char c = profile[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return NULL;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return NULL;
+    }
+    scoped_string response = queryGoRankingHistoryCombined(profile, (uint64_t)generation);
+    const size_t limit = 2u * 1024u * 1024u;
+    if (response == NULL) return NULL;
+    size_t length = strnlen(response, limit + 1u);
+    jbyteArray result = NULL;
+    if (length > 0 && length <= limit) {
+        result = (*env)->NewByteArray(env, (jsize)length);
+        if (result && !(*env)->ExceptionCheck(env))
+            (*env)->SetByteArrayRegion(env, result, 0, (jsize)length, (const jbyte *)response);
+    }
+    volatile char *clear = response;
+    for (size_t i = 0; i < length; ++i) clear[i] = 0;
+    return (*env)->ExceptionCheck(env) ? NULL : result;
+}
+
 JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeNotifyDnsChanged(JNIEnv *env, jobject thiz,
                                                                       jstring dns_list,

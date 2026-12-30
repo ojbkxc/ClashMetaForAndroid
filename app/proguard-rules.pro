@@ -107,3 +107,17 @@
 }
 -keep class com.github.kr328.clash.core.model.ActiveConnectionPageWire$$serializer { *; }
 -keep class com.github.kr328.clash.core.model.ActiveConnectionPageWire$Row$$serializer { *; }
+
+# Bounded private typed history IPC; keep only its explicit generated serializer entrypoints.
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryEnvelope { public static final com.github.kr328.clash.service.traffic.TrafficHistoryEnvelope$Companion Companion; }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryEnvelope$Companion { public kotlinx.serialization.KSerializer serializer(); }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryEnvelope$$serializer { *; }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryWireLedger { public static final com.github.kr328.clash.service.traffic.TrafficHistoryWireLedger$Companion Companion; }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryWireLedger$Companion { public kotlinx.serialization.KSerializer serializer(); }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryWireLedger$$serializer { *; }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryWirePeriod { public static final com.github.kr328.clash.service.traffic.TrafficHistoryWirePeriod$Companion Companion; }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryWirePeriod$Companion { public kotlinx.serialization.KSerializer serializer(); }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryWirePeriod$$serializer { *; }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryWireRank { public static final com.github.kr328.clash.service.traffic.TrafficHistoryWireRank$Companion Companion; }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryWireRank$Companion { public kotlinx.serialization.KSerializer serializer(); }
+-keep class com.github.kr328.clash.service.traffic.TrafficHistoryWireRank$$serializer { *; }

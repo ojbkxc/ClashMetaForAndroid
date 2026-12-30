@@ -87,7 +87,10 @@ fn refuses_ambiguous_yaml_semantics() {
 }
 #[test]
 fn legacy_preview_gate_does_not_strip_options_or_rules() {
-    let extra = YAML.replace("mode: rule", "mode: rule\nproxy-providers: {}");
+    let extra = YAML.replace(
+        "mode: rule",
+        "mode: rule\nproxy-providers: {fixture: {type: inline, payload: []}}",
+    );
     assert_eq!(
         checked_native_tree(extra.as_bytes()).err(),
         Some(ImportError::ProviderOptions)
@@ -397,6 +400,15 @@ fn local_export_requires_matching_direct_member_source_and_row() {
         assert!(local_node_share(&bytes, "GLOBAL", name, &digest, None).is_none());
         assert!(local_node_share(&bytes, "PROXY", name, &digest, Some("wrong")).is_none());
         assert!(local_node_share(&bytes, "PROXY", name, "", Some(&token)).is_none());
+        for provider in ["proxy-providers", "rule-providers"] {
+            let mut changed = doc.clone();
+            changed[provider] = json!({});
+            let changed = serde_json::to_vec(&changed).unwrap();
+            let sha = format!("{:x}", Sha256::digest(&changed));
+            assert!(rust_profile_import::checked_runtime(&changed).is_ok());
+            assert!(local_node_share(&changed, "PROXY", name, &sha, None).is_none());
+            assert!(local_node_share(&changed, "PROXY", name, &sha, Some(&token)).is_none());
+        }
         let mut changed = bytes.clone();
         changed.push(b'\n');
         assert!(local_node_share(&changed, "PROXY", name, &digest, Some(&token)).is_none());

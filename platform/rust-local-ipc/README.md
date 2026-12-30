@@ -378,3 +378,38 @@ profile-specific history permission and real local selection. Linux has
 no such production store/selection or actual daemon in this candidate.
 Do not open another ledger, derive a profile from stale active data, reuse
 Android storage as Linux authority, or publish fabricated empty history.
+
+### One-shot local host entry and exit ownership
+
+For a trusted host's explicit one-use status request,
+`begin_owner_status_once` composes the exact UID/grant/replay gate with
+the established observation refresh and existing broker authorization.
+It never binds a socket on its own. The convenience
+`open_owner_status_once` additionally binds the existing **private Unix
+pathname** endpoint via its prior identity checks and deadline; there is
+no TCP listener or general server loop. Both retain the original broker's
+single owner and exact source/control objects. A host must authenticate and
+revoke grants independently, hold its existing owner/effect lock during
+these operations, and consume the session by one `serve_one` or drop it
+when it abandons the request; the one-use client is minted only after
+successful bind and is never transferable to another process.
+
+The unique `LocalReadGrant` itself owns exact-grant retirement. It
+travels by value from authorization to bound session. Dropping that
+owner (including before bind, failed bind, canceled session, normal exit
+or panic unwind) revokes its existing gate; external revocation handles
+and minted clients are only observers/cancel handles. They cannot keep a
+dropped grant alive. A retired/replayed grant cannot revive itself, and
+dropping a superseded owner cannot retire a new unrelated grant. Bound
+session teardown revokes first, closes its listener, and performs the
+existing identity-checked cleanup; it never unlinks a foreign replacement
+or a pre-existing path. Emission already completed during authorization is
+not recallable and remains a one-shot snapshot, not continuing permission.
+
+Tests exercise trusted entry rejection before observation, exact epoch
+replay, abandoned and unwound grants, early/stale bind rejection and
+unchanged foreign bytes, actual connected Unix socketpair publication, and
+the feature-gated actual pathname entry→mint→serve/drop cleanup/replacement
+scenario. No daemon registration, startup, system effects, traffic or
+history authority is added. Actual pathname tests still require an
+environment with Linux AF_UNIX socket support.

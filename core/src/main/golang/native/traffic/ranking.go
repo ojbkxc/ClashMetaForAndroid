@@ -25,15 +25,19 @@ type rankingObserver struct {
 }
 
 var rankings rankingObserver
+var rankingSerial atomic.Uint64
 
 func init() { statistic.DefaultManager.MobileTraffic = &rankings }
 
 type rankingSession struct {
-	mu         sync.Mutex
-	since      time.Time
-	resolveApp bool
-	live       map[*statistic.TrackerInfo]labels
-	closed     totals
+	mu            sync.Mutex
+	since         time.Time
+	serial        uint64
+	sequence      uint64
+	historyPermit *historyReadPermit
+	resolveApp    bool
+	live          map[*statistic.TrackerInfo]labels
+	closed        totals
 }
 
 type identity struct {
@@ -58,11 +62,28 @@ func newTotals() totals {
 	return t
 }
 
-func BeginRanking(resolveApp bool) {
+// Serial is process-local. The host additionally requires an owner epoch,
+// loaded profile and ready generation; it must never persist this as a lease.
+func nextRankingSerial() uint64 {
+	for {
+		current := rankingSerial.Load()
+		if current >= math.MaxInt64 {
+			return 0
+		}
+		if rankingSerial.CompareAndSwap(current, current+1) {
+			return current + 1
+		}
+	}
+}
+
+func BeginRanking(resolveApp bool) uint64 {
+	serial := nextRankingSerial()
 	rankings.current.Store(&rankingSession{
-		since: time.Now(), resolveApp: resolveApp,
-		live: make(map[*statistic.TrackerInfo]labels), closed: newTotals(),
+		since: time.Now(), serial: serial, resolveApp: resolveApp,
+		historyPermit: goHistoryReader.permit.Load(),
+		live:          make(map[*statistic.TrackerInfo]labels), closed: newTotals(),
 	})
+	return serial
 }
 func EndRanking() { rankings.current.Store(nil) }
 
@@ -125,6 +146,11 @@ func (r *rankingObserver) Open(info *statistic.TrackerInfo) {
 		s.closed.partial = true
 		return
 	}
+	// Keep labels until the first positive sample, not necessarily Open.
+	if _, exists := s.live[info]; exists {
+		s.closed.partial = true
+		return
+	}
 	s.live[info] = key
 }
 
@@ -136,7 +162,13 @@ func (r *rankingObserver) Close(info *statistic.TrackerInfo) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if key, ok := s.live[info]; ok {
-		s.closed.add(key, info)
+		up, down := info.UploadTotal.Load(), info.DownloadTotal.Load()
+		if up < 0 || down < 0 {
+			s.closed.partial = true
+		} else if up > 0 || down > 0 {
+			key = s.closed.reserve(key)
+			s.closed.addCounts(key, up, down)
+		}
 		delete(s.live, info)
 	}
 }
@@ -148,29 +180,48 @@ func plus(a, b int64) int64 {
 	return a + b
 }
 
+// reserve assigns a stable key at the first positive sample. A zero-byte
+// tracker consumes no axis capacity. It runs under s.mu and is idempotent
+// even when the assigned key is the overflow/unknown identity.
+func (t *totals) reserve(key labels) labels {
+	ids := [3]identity{key.App, {Name: key.Site}, {Name: key.Node}}
+	for i, id := range ids {
+		axis := t.axes[i]
+		if _, ok := axis[id]; !ok {
+			if id != (identity{}) && len(axis) >= [3]int{128, 2048, 512}[i] {
+				id = identity{}
+				t.partial = true
+			}
+			if _, exists := axis[id]; !exists {
+				axis[id] = counts{}
+			}
+		}
+		ids[i] = id
+	}
+	return labels{App: ids[0], Site: ids[1].Name, Node: ids[2].Name}
+}
+
 // The three independent maps retain no app-to-domain browsing relationships.
 // Overflow is folded into an unattributed bucket and explicitly flagged.
-func (t *totals) add(key labels, info *statistic.TrackerInfo) {
-	up, down := info.UploadTotal.Load(), info.DownloadTotal.Load()
-	if up < 0 || down < 0 {
-		t.partial = true
-		return
-	}
-	if up == 0 && down == 0 {
-		return
-	}
+func (t *totals) addCounts(key labels, up, down int64) {
+	// Every key was reserved in s.closed before adding it to either map.
+	// Do not apply capacity independently to a live snapshot.
 	for i, id := range [3]identity{key.App, {Name: key.Site}, {Name: key.Node}} {
 		axis := t.axes[i]
-		if _, ok := axis[id]; !ok && id != (identity{}) && len(axis) >= [3]int{128, 2048, 512}[i] {
-			id = identity{}
+		old := axis[id]
+		if math.MaxInt64-old.Upload < up || math.MaxInt64-old.Download < down {
 			t.partial = true
 		}
-		old := axis[id]
 		axis[id] = counts{plus(old.Upload, up), plus(old.Download, down)}
 	}
 }
 
 func (s *rankingSession) snapshot() totals {
+	sample, _, _ := s.snapshotWithSequence()
+	return sample
+}
+
+func (s *rankingSession) snapshotWithSequence() (totals, uint64, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sample := newTotals()
@@ -181,9 +232,26 @@ func (s *rankingSession) snapshot() totals {
 		}
 	}
 	for info, key := range s.live {
-		sample.add(key, info)
+		up, down := info.UploadTotal.Load(), info.DownloadTotal.Load()
+		if up < 0 || down < 0 {
+			sample.partial = true
+			continue
+		}
+		if up == 0 && down == 0 {
+			continue
+		}
+		key = s.closed.reserve(key)
+		s.live[info] = key
+		sample.addCounts(key, up, down)
 	}
-	return sample
+	sample.partial = sample.partial || s.closed.partial
+	// Preserve error/overflow evidence after later tracker retirement.
+	s.closed.partial = s.closed.partial || sample.partial
+	if s.sequence >= math.MaxInt64 {
+		return sample, 0, time.Now()
+	}
+	s.sequence++
+	return sample, s.sequence, time.Now()
 }
 
 type rankingLine struct {
@@ -200,10 +268,23 @@ func RankingSnapshot() string {
 		return ""
 	}
 	sample := s.snapshot()
+	encoded := encodeRankingDisplay(sample)
+	if len(encoded) == 0 || rankings.current.Load() != s {
+		return ""
+	}
+	return string(encoded)
+}
+
+// Encode exactly the ordinary display projection from an already sampled
+// aggregate; a combined history read must not walk live trackers twice.
+func encodeRankingDisplay(sample totals) []byte {
 	entries := make([]rankingLine, 0, 170)
 	for i, axis := range sample.axes {
 		lines := make([]rankingLine, 0, len(axis))
 		for id, c := range axis {
+			if c.Upload == 0 && c.Download == 0 {
+				continue
+			}
 			name := id.Name
 			lines = append(lines, rankingLine{[3]string{"app", "site", "node"}[i], name, id.UID, c.Upload, c.Download})
 		}
@@ -229,8 +310,8 @@ func RankingSnapshot() string {
 		Complete bool          `json:"complete"`
 		Entries  []rankingLine `json:"entries"`
 	}{"session", !sample.partial, entries})
-	if err != nil || len(encoded) > activeByteLimit || rankings.current.Load() != s {
-		return ""
+	if err != nil || len(encoded) > activeByteLimit {
+		return nil
 	}
-	return string(encoded)
+	return encoded
 }

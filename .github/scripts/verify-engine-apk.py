@@ -88,7 +88,7 @@ if __name__ == "__main__":
     )
     connection_jni = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(connection_jni)
-    connection_jni.verify(args.apk, args.engine, args.require_purpose_policy)
+    connection_jni.verify(args.apk, args.engine, args.require_purpose_policy, require_history=True)
     def dump(*args_):
         return subprocess.check_output([args.aapt, "dump", *args_], text=True)
     verify_manifest(dump("badging", args.apk), dump("xmltree", args.apk, "AndroidManifest.xml"), args.engine)

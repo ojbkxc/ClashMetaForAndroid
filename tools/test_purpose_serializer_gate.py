@@ -27,7 +27,7 @@ def uleb(value):
     return result
 
 
-def fixture(omitted_class=None, omitted_field=None, omitted_method=None, wire=False):
+def fixture(omitted_class=None, omitted_field=None, omitted_method=None, wire=False, history=False):
     """Small DEX-table fixture; retain all references even when definitions are omitted."""
     classes = [gate.POLICY, gate.COMPANION, gate.POLICY_SERIALIZER, gate.BINDING_SERIALIZER]
     fields = [(gate.POLICY, "Companion", gate.COMPANION)] + [
@@ -60,6 +60,15 @@ def fixture(omitted_class=None, omitted_field=None, omitted_method=None, wire=Fa
                 ("serialize", "V", (ENCODER, value)), ("deserialize", value, (DECODER,))
             )
         ]
+    if history:
+        classes, fields, methods = [], [], []
+        for value in gate.HISTORY_VALUES:
+            companion, serializer = value[:-1] + "$Companion;", value[:-1] + "$$serializer;"
+            classes.extend((value, companion, serializer))
+            fields.extend(((value, "Companion", companion), (serializer, "INSTANCE", serializer)))
+            methods.extend(((companion, "serializer", gate.KSERIALIZER, ()),
+                            (serializer, "serialize", "V", (ENCODER, value)),
+                            (serializer, "deserialize", value, (DECODER,))))
     types = list(dict.fromkeys(classes + [f[2] for f in fields] +
                                [v for m in methods for v in (m[2], *m[3])]))
     strings = list(dict.fromkeys(types + [f[1] for f in fields] + [m[1] for m in methods]))
@@ -111,6 +120,29 @@ def fixture(omitted_class=None, omitted_field=None, omitted_method=None, wire=Fa
         struct.pack_into("<I", data, class_off + i * 32 + 24, class_data)
     struct.pack_into("<I", data, 0x20, len(data))
     return data
+
+
+class HistorySerializerGateTests(unittest.TestCase):
+    def check(self, dex):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "fixture.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("classes.dex", dex)
+            return gate.verify_traffic_history_wire(apk)
+
+    def test_history_definitions_preserved(self):
+        self.assertEqual(self.check(fixture(history=True)), [])
+
+    def test_each_history_serializer_definition_required(self):
+        for value in gate.HISTORY_VALUES:
+            companion, serializer = value[:-1] + "$Companion;", value[:-1] + "$$serializer;"
+            for klass in (value, companion, serializer):
+                with self.subTest(klass=klass):
+                    self.assertTrue(self.check(fixture(omitted_class=klass, history=True)))
+            for field in ((value, "Companion"), (serializer, "INSTANCE")):
+                self.assertTrue(self.check(fixture(omitted_field=field, history=True)))
+            for method in ((companion, "serializer"), (serializer, "serialize"), (serializer, "deserialize")):
+                self.assertTrue(self.check(fixture(omitted_method=method, history=True)))
 
 
 class PurposeSerializerGateTests(unittest.TestCase):

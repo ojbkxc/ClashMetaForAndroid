@@ -54,13 +54,13 @@ class HomeActiveConnectionsEntryTest {
         assertTrue(card.contains("addView(HomeAdaptiveSummaryRow(context).apply"))
         assertTrue(card.contains("addView(title)"))
         assertTrue(card.contains("addView(scope)"))
-        assertTrue(card.contains("openConnections.visibility = if (data == null) GONE else VISIBLE"))
-        assertTrue(card.contains("presentation.canOpenConnections(profileId, isShown)"))
+        assertTrue(card.contains("openConnections.visibility = if (hasSnapshot) VISIBLE else GONE"))
+        assertTrue(card.contains("else presentation.canOpenConnections(profileId, isShown)"))
         assertTrue(card.contains("presentation.observe(snapshot)"))
-        assertTrue(card.contains("openConnections.isEnabled = live"))
+        assertTrue(card.contains("openConnections.isEnabled = canOpen"))
         assertTrue(card.contains("!live -> R.string.home_rank_previous_sample"))
-        assertTrue(card.contains("visibility = if (data == null) GONE else VISIBLE"))
+        assertTrue(card.contains("visibility = if (hasSnapshot) VISIBLE else GONE"))
         assertTrue(card.contains("setOnClickListener { expanded = !expanded; render() }"))
-        assertTrue(card.contains("if (presentation.live && isShown) onClick()"))
+        assertTrue(card.contains("if (hasVisibleRanking(verifiedProfile)) onClick()"))
     }
 }

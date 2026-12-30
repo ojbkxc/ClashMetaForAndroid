@@ -344,7 +344,7 @@ class PurposeCatalogTest(unittest.TestCase):
             self.assertEqual(kind in categories, style == "mono")
             self.assertEqual(categories.get(kind, "ic_purpose_" + self.model[kind]), resource)
         products = re.findall(r'put\("([^"]+)", (?:tile|logo)\(R\.drawable\.(\w+)\)\)', source)
-        domains = MODEL.with_name("LocalPurposeDomains.kt").read_text()
+        domains = (ROOT / "service/src/main/java/com/github/kr328/clash/service/model/PurposeDomainCatalog.kt").read_text()
         self.assertEqual(len(products), 12)
         for pattern, _ in products:
             self.assertIn('"' + pattern + '"', domains)

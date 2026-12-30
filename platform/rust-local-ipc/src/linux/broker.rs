@@ -347,6 +347,54 @@ impl LocalReadBroker {
         Ok(verified)
     }
 
+    /// Trusted host lifecycle entry: refresh its one existing offline
+    /// authority and issue a single exact read grant. No socket or process
+    /// exists as a result of this step. Reject a foreign UID, wrong source
+    /// scope, expired/broad grant or replay before refreshing ControlState.
+    /// The owner must hold its existing authority lock for the whole entry
+    /// and independently authenticate the supplied host grant.
+    pub fn begin_owner_status_once(
+        &mut self,
+        source: HostReadSources<'_>,
+        control: &mut ControlState,
+        expected_uid: u32,
+        grant: Grant,
+    ) -> Result<(BrokerAuthorization, Revocation), IpcError> {
+        if expected_uid != unsafe { libc::geteuid() }
+            || self.used.contains(&(grant.actor, grant.epoch))
+            || grant.owner != owner_epoch(self.owner)?
+            || grant.profile.is_some()
+            || grant.permissions != BTreeSet::from([Permission::StatusRead])
+            || monotonic_ms()? >= grant.expires_at_ms
+        {
+            return Err(IpcError::Unauthorized);
+        }
+        if self.used.len() >= MAX_BROKER_GRANTS {
+            return Err(IpcError::Unavailable);
+        }
+        self.refresh_offline_status(source, control, &grant)?;
+        self.authorize(source, control, expected_uid, grant)
+    }
+
+    /// Explicit one-shot local endpoint admission by the trusted host.
+    /// No listener loop, startup effect, engine, public network or profile
+    /// authority. The returned session can mint only its existing one-use
+    /// client and must be served or dropped; all failure/drop paths retire
+    /// its grant, and only the verified owned endpoint may be removed.
+    pub fn open_owner_status_once(
+        &mut self,
+        root: &Path,
+        source: HostReadSources<'_>,
+        control: &mut ControlState,
+        expected_uid: u32,
+        grant: Grant,
+    ) -> Result<(BrokerSession, Revocation), IpcError> {
+        let (authorization, revoke) =
+            self.begin_owner_status_once(source, control, expected_uid, grant)?;
+        let session = authorization.bind(root, source, control)?;
+        Ok((session, revoke))
+    }
+
     /// Issue one short-lived, exact local StatusRead authorization. A newer
     /// host authorization revokes the previous one. Retain all issued grant
     /// IDs for this owner rather than evicting and resurrecting old grants.
@@ -399,8 +447,10 @@ impl Drop for LocalReadBroker {
 /// Non-clone, non-wire one-use authorization. No socket exists on issue.
 /// Only an explicit trusted local host bind creates the one-shot endpoint.
 pub struct BrokerAuthorization {
-    scope: BrokerScope,
+    // The unique locally-owned grant retires itself on drop, including if
+    // the host never binds this authorization.
     local: LocalReadGrant,
+    scope: BrokerScope,
     due: Instant,
 }
 impl BrokerAuthorization {
@@ -431,8 +481,9 @@ impl BrokerAuthorization {
 }
 
 pub struct BrokerSession {
-    scope: BrokerScope,
+    // ReadSession drops its owned grant before its listener and pathname.
     session: ReadSession,
+    scope: BrokerScope,
     client_issued: bool,
 }
 impl BrokerSession {

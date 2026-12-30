@@ -65,7 +65,17 @@ fn ordinary_static_clash_profile_reaches_pinned_offline_loader() {
     // run in a distinct process from the live loopback engine fixture.
     assert!(!meow_config::is_offline_validate());
     meow_config::set_offline_validate(true);
-    let source = format!("{STATIC}{SAFE_OPTIONS}");
+    // Empty maps are explicit and must survive both source and runtime
+    // preparation. They configure no provider and no payload or path I/O.
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        format!(
+            "{:x}",
+            Sha256::digest(format!("{STATIC}{SAFE_OPTIONS}").as_bytes())
+        ),
+        "c25b9719c18f28404f9e7a2df2d117bbf73699afd5896db913e389793515ad0b"
+    );
+    let source = format!("{STATIC}{SAFE_OPTIONS}proxy-providers: {{}}\nrule-providers: {{}}\n");
     let source_bytes = source.as_bytes();
     for origin in [Origin::LocalFile, Origin::Fetched] {
         let parsed = normalize(source_bytes, origin).expect("synthetic native profile");
@@ -98,6 +108,14 @@ fn ordinary_static_clash_profile_reaches_pinned_offline_loader() {
     assert_eq!(effective["proxies"], authored["proxies"]);
     assert_eq!(effective["proxy-groups"], authored["proxy-groups"]);
     assert_eq!(effective["rules"], authored["rules"]);
+    assert_eq!(effective["proxy-providers"], authored["proxy-providers"]);
+    assert_eq!(effective["rule-providers"], authored["rule-providers"]);
+    assert!(effective["proxy-providers"]
+        .as_mapping()
+        .is_some_and(|m| m.is_empty()));
+    assert!(effective["rule-providers"]
+        .as_mapping()
+        .is_some_and(|m| m.is_empty()));
     assert_eq!(effective["strict"], serde_yaml::Value::from(true));
     assert_eq!(
         effective["connection-notes"],
@@ -137,6 +155,8 @@ fn ordinary_static_clash_profile_reaches_pinned_offline_loader() {
         assert!(cfg.dns.enabled);
         assert!(cfg.dns.listen_addr.is_none());
         assert!(cfg.dns.proxy_resolver.is_some());
+        assert!(raw.proxy_providers.as_ref().is_some_and(|m| m.is_empty()));
+        assert!(raw.rule_providers.as_ref().is_some_and(|m| m.is_empty()));
         assert!(cfg.proxy_providers.is_empty());
         assert!(cfg.rule_providers.is_empty());
         assert!(cfg.listeners.named.is_empty());

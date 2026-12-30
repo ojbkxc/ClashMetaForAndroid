@@ -2,6 +2,7 @@
 //! This crate is NOT a transport, authentication service, lifecycle owner,
 //! controller client, or proof that host-provided observations are truthful.
 #![forbid(unsafe_code)]
+pub mod traffic_periods;
 use lxseek_rust_control::{
     ActorId, Capability, ControlState, Counter, EngineState, ErrorCode, Grant, GrantEpoch, Mode,
     OwnerEpoch, Permission, ProfileId, ReadStatus, SnapshotToken, TargetId, CONTRACT_VERSION,

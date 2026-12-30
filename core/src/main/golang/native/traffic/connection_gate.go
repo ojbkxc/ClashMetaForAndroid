@@ -1,6 +1,9 @@
 package traffic
 
-import "sync/atomic"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // This only records which native initialization path completed. It is NOT
 // VPN/profile readiness; the service must still verify a live GO owner.
@@ -27,11 +30,20 @@ func (g *connectionReadGate) read(snapshot func() string) (result string, ok boo
 }
 
 var goConnectionReader connectionReadGate
+var connectionInitMu sync.Mutex
 
 // SetGoConnectionDetailsEnabled is called only by the native core
 // initialization entry points. Rust's import-only path explicitly disables it.
 func SetGoConnectionDetailsEnabled(enabled bool) {
-	goConnectionReader.enabled.Store(enabled)
+	connectionInitMu.Lock()
+	defer connectionInitMu.Unlock()
+	if enabled {
+		goConnectionReader.enabled.Store(true)
+		goHistoryReader.set(true)
+	} else {
+		goHistoryReader.set(false)
+		goConnectionReader.enabled.Store(false)
+	}
 }
 
 // ReadGoConnectionDetails is the only connection-details path used by JNI.

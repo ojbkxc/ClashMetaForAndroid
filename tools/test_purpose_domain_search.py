@@ -5,7 +5,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "core/src/main/golang/native/config/purpose_routes.go"
-MODEL = ROOT / "design/src/main/java/com/github/kr328/clash/design/model/LocalPurposeDomains.kt"
+MODEL = ROOT / "service/src/main/java/com/github/kr328/clash/service/model/PurposeDomainCatalog.kt"
 
 
 class DomainSearchParity(unittest.TestCase):

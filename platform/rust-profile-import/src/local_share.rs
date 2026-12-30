@@ -213,6 +213,13 @@ pub fn local_node_share(
         return None;
     }
     let tree = crate::checked_native_tree(source).ok()?;
+    // The import/runtime gate can admit a static profile containing
+    // explicit empty provider maps. That compatibility improvement does
+    // not widen the existing narrow local credential-export eligibility.
+    // Keep provider-shaped profiles out of this independent share path.
+    if tree.get("proxy-providers").is_some() || tree.get("rule-providers").is_some() {
+        return None;
+    }
     let g = tree
         .get("proxy-groups")?
         .as_array()?

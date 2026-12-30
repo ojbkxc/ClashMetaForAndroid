@@ -56,8 +56,9 @@ REQUIRED_NATIVE = {
     "nativeVersion": (S, ()),
 }
 GO_BYTES = (b"\xff Go buildinf:", b"runtime.morestack", b"runtime.main", b"_cgoexp_",
-            b"crosscall2", b".note.go.buildid", b".gopclntab", b".go.buildinfo", LEGACY_JNI.encode())
-GO_SYMBOL = re.compile(r"^(?:_cgo(?:_|exp_)|x_cgo_|crosscall2(?:$|_)|runtime\.|GoString(?:N)?$|go:buildid|"
+            b"crosscall2", b".note.go.buildid", b".gopclntab", b".go.buildinfo",
+            b"queryGoRankingHistoryCombined", LEGACY_JNI.encode())
+GO_SYMBOL = re.compile(r"^(?:_cgo(?:_|exp_)|x_cgo_|crosscall2(?:$|_)|runtime\.|GoString(?:N)?$|go:buildid|queryGoRankingHistoryCombined$|"
                        + re.escape(LEGACY_JNI) + r")")
 MAX_MEMBER = 96 << 20
 MAX_APK = 128 << 20
@@ -320,6 +321,7 @@ def _verify_payload(apk,aapt2,code,version, *, unsigned, geo_experiment=False, g
     require(not dex_gate.verify(apk) and not dex_gate.verify_connection_wire(apk),
             "purpose/connection serializer/CREATOR regression")
     require(not module("verify-app-policy-serializer").verify(apk),"app policy serializer regression")
+    require(not dex_gate.verify_traffic_history_wire(apk), "traffic history wire serializer regression")
 
 
 def verify(apk,aapt2,code,version, *, geo_experiment=False, geo_decoder=False):

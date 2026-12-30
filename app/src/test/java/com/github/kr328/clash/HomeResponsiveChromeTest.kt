@@ -63,7 +63,7 @@ class HomeResponsiveChromeTest {
         val card = repo.resolve("design/src/main/java/com/github/kr328/clash/design/view/HomeTrafficRankingCard.kt").readText()
         assertTrue(card.contains("presentation.observe(snapshot)"))
         assertTrue(card.contains("val observed = presentation.snapshot"))
-        assertTrue(card.contains("visibility = if (data == null) GONE else VISIBLE"))
+        assertTrue(card.contains("visibility = if (hasSnapshot) VISIBLE else GONE"))
     }
 
     @Test fun paddedTouchTargetsAndTabularValues() {

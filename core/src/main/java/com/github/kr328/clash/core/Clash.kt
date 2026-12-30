@@ -4,6 +4,7 @@ import com.github.kr328.clash.core.bridge.*
 import com.github.kr328.clash.core.model.*
 import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.core.rust.RustControl
+import com.github.kr328.clash.core.rust.RustTrafficCaptureRequest
 import com.github.kr328.clash.core.go.GoConnectionDetailsReader
 import com.github.kr328.clash.core.rust.RustEngineRuntime
 import com.github.kr328.clash.core.rust.RustModeOverrides
@@ -142,9 +143,10 @@ object Clash {
     /** Bounded per-profile ranking. Raw tracker metadata never crosses Binder. */
     fun queryActiveTrafficRanking(
         profileId: String, generation: Long, siteForHost: (String) -> String,
+        historyCapture: RustTrafficCaptureRequest? = null,
         verifyApplication: (String, Int?) -> Boolean,
     ): ActiveTrafficRanking = if (isRust) {
-        RustControl.trafficRanking(profileId, generation, siteForHost, verifyApplication)
+        RustControl.trafficRanking(profileId, generation, siteForHost, historyCapture, verifyApplication)
     } else {
         ActiveTrafficReducer.reduce(Bridge.nativeActiveTrafficSnapshot(), profileId, generation,
             verifyApplication = verifyApplication)

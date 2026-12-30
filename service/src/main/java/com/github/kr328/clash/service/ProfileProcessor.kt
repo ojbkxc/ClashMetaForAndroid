@@ -60,6 +60,13 @@ object ProfileProcessor {
         return try { block() } finally { profileLock.unlock() }
     }
 
+    // History reads/commits need a Room existence check under the same
+    // profile-selection lock, but must never queue behind network validation.
+    internal suspend fun <T : Any> tryHistoryAccess(block: suspend () -> T): T? {
+        if (!profileLock.tryLock()) return null
+        return try { block() } finally { profileLock.unlock() }
+    }
+
     // processLock owns the shared native staging directory. JNI has no cancellation method:
     // drain an in-flight native writer before reusing its directory, but never commit a
     // cancelled validation. Queued callers remain cancellable, as does lock acquisition.
@@ -268,6 +275,10 @@ object ProfileProcessor {
                 pending.deleteRecursively()
                 imported.deleteRecursively()
                 com.github.kr328.clash.service.route.LocalPurposeRoutes.delete(context, uuid)
+                // Best effort exact-profile ID cleanup of both private history
+                // engine stores; never roll back the successfully removed profile.
+                if (!com.github.kr328.clash.service.traffic.AndroidTrafficHistoryService.deleteRemovedProfile(context, uuid))
+                    com.github.kr328.clash.common.log.Log.w("Traffic history cleanup unavailable")
 
                 context.sendProfileChanged(uuid)
                 D.record(D.Source.PROFILE, D.Event.PROFILE_DELETE)
