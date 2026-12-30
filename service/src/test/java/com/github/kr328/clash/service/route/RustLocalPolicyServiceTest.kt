@@ -89,6 +89,25 @@ class RustLocalPolicyServiceTest {
         assertEquals(128, original.routes.size)
     }
 
+    @Test fun unwiredRustPreservesSavedWebsitePolicyAndExactAdmission() {
+        val empty = LocalPurposePolicy(id.toString())
+        empty.requireUnwiredRustCompatible()
+        val original = empty.edit(site.purpose, site.group, source, generation, fp)
+        val bytes = LocalPurposePolicyCodec.encode(id, original)
+        val projected = RustLocalPolicyService.projectWebsites(LocalPurposePolicyCodec.decode(id, bytes))
+        // Even a stale/different-source website remains blocked, as before.
+        for (policy in listOf(projected, projected.copy(routes = projected.routes.map {
+            it.copy(source = "f".repeat(64))
+        }))) {
+            assertEquals("subscription:rust:website-routes",
+                runCatching { policy.requireUnwiredRustCompatible() }.exceptionOrNull()?.message)
+        }
+        assertArrayEquals(bytes, LocalPurposePolicyCodec.encode(id, original))
+        assertEquals(fp, original.routes.single().fingerprint)
+        assertEquals(RustLocalPolicyService.STALE, projected.routes.single().fingerprint)
+        projected.reset().requireUnwiredRustCompatible()
+    }
+
     @Test fun unwiredRustRejectsCurrentSavedAppOnlyPolicyWithoutChangingGoBytes() {
         val original = LocalAppPolicy.empty(id).edit(app.packageName, app)
         val bytes = LocalAppPolicyCodec.encode(id, original)

@@ -59,8 +59,25 @@ object GeoDatabaseFiles {
             throw IOException("Could not create geo database directory")
         RandomAccessFile(dir.resolve(".geo-install.lock"), "rw").use { handle ->
             val lock = handle.channel.lock()
-            try { action() } finally { lock.release() }
+            try {
+                // A prior process may die during an import while both active
+                // databases remain valid. Reclaim its staging file even when
+                // no seed is needed, before any new writer can open the path.
+                reclaimPending(dir)
+                action()
+            } finally { lock.release() }
         }
+    }
+
+    private fun pendingFile(dir: File) = dir.resolve(".geo-install.pending")
+
+    private fun reclaimPending(dir: File) {
+        val pending = pendingFile(dir)
+        // Never recurse or delete an unexpected directory or special file.
+        // File.delete unlinks the reserved path itself, not a linked target.
+        if ((pending.exists() && !pending.isFile) ||
+            (!pending.delete() && pending.exists()))
+            throw IOException("Could not reclaim pending geo database")
     }
 
     private fun copyRaw(input: InputStream, output: FileOutputStream) {
@@ -71,8 +88,10 @@ object GeoDatabaseFiles {
         replaceLocked(target) { output -> copyRaw(input, output) }
 
     private fun replaceLocked(target: File, write: (FileOutputStream) -> Unit) {
-        // Fixed, hidden, same-directory staging is reclaimed even after a process dies.
-        val tmp = File(target.parentFile, ".geo-install.pending")
+        // The lock reclaimed interrupted staging before this action. Create
+        // a new file exclusively rather than truncating an unexpected path.
+        val tmp = pendingFile(target.parentFile ?: throw IOException("Missing geo database directory"))
+        if (!tmp.createNewFile()) throw IOException("Could not create pending geo database")
         try {
             FileOutputStream(tmp).use { output ->
                 write(output)

@@ -23,6 +23,12 @@ internal data class LocalPurposePolicy(
     fun validFor(source: String): Boolean =
         routes.all { it.source == source && digest.matches(it.fingerprint) }
 
+    /** Existing conservative Rust admission: no saved website overlays are
+     * silently omitted while the runtime policy capability remains disabled. */
+    fun requireUnwiredRustCompatible() {
+        check(routes.isEmpty()) { "subscription:rust:website-routes" }
+    }
+
     /** Each explicit edit authorizes only the selected purpose, never stale siblings. */
     fun edit(purpose: String, group: String, source: String, generation: String, fingerprint: String = ""): LocalPurposePolicy {
         require(acceptsPurpose(purpose))

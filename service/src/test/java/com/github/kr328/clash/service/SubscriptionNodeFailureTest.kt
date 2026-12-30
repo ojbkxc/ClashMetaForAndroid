@@ -35,6 +35,17 @@ class SubscriptionNodeFailureTest {
         assertEquals(SubscriptionFailure.Storage, SubscriptionFailure.from(java.io.IOException("subscription:storage")))
     }
 
+    @Test fun disabledRustWebsiteRoutesHaveAnActionableCompatibilityMessage() {
+        val code = "subscription:rust:website-routes"
+        val failure = SubscriptionFailure.from(IllegalStateException(code))
+        assertEquals(SubscriptionFailure.RustWebsiteRoutes, failure)
+        assertEquals(R.string.subscription_issue_rust_website_routes, failure.messageId)
+        assertTrue(failure.rustCompatibility)
+        assertFalse(failure.transient)
+        assertEquals(SubscriptionFailure.Unknown,
+            SubscriptionFailure.from(IllegalStateException("$code?token=fixture")))
+    }
+
     @Test fun disabledRustAppRoutesHaveAnActionableCompatibilityMessage() {
         val failure = SubscriptionFailure.from(IllegalStateException("subscription:rust:app-routes"))
         assertEquals(SubscriptionFailure.RustAppRoutes, failure)

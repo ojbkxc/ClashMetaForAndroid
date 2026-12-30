@@ -3,6 +3,8 @@ package com.github.kr328.clash.service
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -65,6 +67,74 @@ class GeoDatabaseFilesTest {
         assertThrows(IOException::class.java) { GeoDatabaseFiles.prepare(dir) { throw IOException("asset read failed") } }
         prepare()
         assertEquals("geosite.dat", dir.resolve("geosite.dat").readText())
+    }
+
+    @Test fun completedDatabasesReclaimPendingAfterInterruptedImportWithoutReopeningAssets() {
+        prepare()
+        val pending = dir.resolve(".geo-install.pending")
+        // Simulate process death during a large manual import. Sparse fixture
+        // exercises the lifecycle without allocating a large byte array.
+        RandomAccessFile(pending, "rw").use { it.setLength(64L * 1024 * 1024) }
+        GeoDatabaseFiles.prepare(dir) { error("valid existing databases must not reopen assets") }
+        assertFalse(pending.exists())
+        assertEquals("geoip.metadb", dir.resolve("geoip.metadb").readText())
+        assertEquals("geosite.dat", dir.resolve("geosite.dat").readText())
+    }
+
+    @Test fun stalePendingLinkIsNotFollowedIntoActiveDatabase() {
+        assertTrue(dir.mkdirs())
+        val active = dir.resolve("Country.mmdb").apply { writeText("user database") }
+        val pending = dir.resolve(".geo-install.pending")
+        try {
+            Files.createSymbolicLink(pending.toPath(), active.toPath())
+        } catch (_: UnsupportedOperationException) {
+            org.junit.Assume.assumeTrue("symbolic link support required", false)
+        } catch (_: IOException) {
+            org.junit.Assume.assumeTrue("symbolic link support required", false)
+        }
+        GeoDatabaseFiles.prepare(dir) { name ->
+            assertEquals("geosite.dat", name)
+            "site".byteInputStream()
+        }
+        assertEquals("user database", active.readText())
+        assertEquals("site", dir.resolve("geosite.dat").readText())
+        assertFalse(Files.isSymbolicLink(dir.resolve("geosite.dat").toPath()))
+        assertFalse(Files.isSymbolicLink(pending.toPath()))
+    }
+
+    @Test fun unexpectedPendingDirectoryFailsClosedWithoutDeletingContents() {
+        prepare()
+        val pending = dir.resolve(".geo-install.pending")
+        assertTrue(pending.mkdir())
+        val marker = pending.resolve("unrelated").apply { writeText("keep") }
+        assertThrows(IOException::class.java) {
+            GeoDatabaseFiles.prepare(dir) { error("existing assets must not reopen") }
+        }
+        assertEquals("keep", marker.readText())
+        assertEquals("geoip.metadb", dir.resolve("geoip.metadb").readText())
+        assertEquals("geosite.dat", dir.resolve("geosite.dat").readText())
+    }
+
+    @Test fun secondSeedStorageFailureKeepsCompletedFirstSeedAndRetriesOnlyMissingFile() {
+        assertThrows(IOException::class.java) {
+            GeoDatabaseFiles.prepareWithWriter(dir) { name, output ->
+                if (name == "geoip.metadb") output.write("ip".toByteArray())
+                else {
+                    output.write(1)
+                    throw IOException("fixture: storage full")
+                }
+            }
+        }
+        assertEquals("ip", dir.resolve("geoip.metadb").readText())
+        assertFalse(dir.resolve("geosite.dat").exists())
+        assertFalse(dir.resolve(".geo-install.pending").exists())
+        GeoDatabaseFiles.prepareWithWriter(dir) { name, output ->
+            assertEquals("geosite.dat", name)
+            output.write("site".toByteArray())
+        }
+        assertEquals("ip", dir.resolve("geoip.metadb").readText())
+        assertEquals("site", dir.resolve("geosite.dat").readText())
+        assertFalse(dir.resolve(".geo-install.pending").exists())
     }
 
     @Test fun simultaneousPreparationAndManualImportNeverDuplicateOrClobberUserData() {

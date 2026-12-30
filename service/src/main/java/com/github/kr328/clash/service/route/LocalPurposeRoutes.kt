@@ -190,9 +190,7 @@ internal object LocalPurposeRoutes {
                         Clash.startRustProfileWithPurpose(path, ServiceStore(context).allowIpv6, prepared, share)
                         rustLoaded = RustLoad(candidate, current.sourceDigest, runtimeRevision)
                     } else {
-                        check(routes.isEmpty()) {
-                            "Rust 版暂不支持本地补充分流；原分流未修改，请使用原内核"
-                        }
+                        current.policy.requireUnwiredRustCompatible()
                         Clash.startRustProfile(path, ServiceStore(context).allowIpv6, shareLocalFile = share)
                     }
                 } else Clash.loadWithPurposeRoutes(path, payload).await()
