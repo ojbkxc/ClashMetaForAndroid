@@ -45,10 +45,35 @@ import hashlib, json, pathlib, sys
 src, out = map(pathlib.Path, sys.argv[1:])
 wanted = {"meow_common", "meow_dns", "meow_proxy", "meow_rules", "meow_tunnel", "tokio", "async_trait"}
 found = {}
+target = (out/"target").resolve(strict=True)
+dependency_dirs, native_dirs = set(), set()
+def owned(path, directory=False):
+    path = pathlib.Path(path)
+    assert path.is_absolute(), "relative Cargo artifact/link path"
+    path = path.resolve(strict=True)
+    assert path.is_relative_to(target), "non-owned Cargo artifact/link path"
+    assert path.is_dir() if directory else path.is_file(), "invalid Cargo artifact/link path"
+    return path
 for line in (out/"build.jsonl").read_text().splitlines():
     item = json.loads(line)
-    if item.get("reason") != "compiler-artifact":
+    reason = item.get("reason")
+    if reason == "build-script-executed":
+        owned(item["out_dir"], directory=True)
+        for entry in item["linked_paths"]:
+            kind, sep, path = entry.partition("=")
+            if not sep:
+                kind, path = "all", entry
+            assert kind in ("native", "all"), "unexpected Linux build-script link kind"
+            native_dirs.add(owned(path, directory=True))
         continue
+    if reason != "compiler-artifact":
+        continue
+    # Cargo 1.100.1 puts many library artifacts in per-unit build/out
+    # directories, not release/deps. Discover only paths emitted by this
+    # actual successful invocation, including transitive metadata.
+    for filename in item["filenames"]:
+        if pathlib.Path(filename).suffix in (".rlib", ".rmeta", ".so"):
+            dependency_dirs.add(owned(filename).parent)
     name = item["target"]["name"]
     if name not in wanted:
         continue
@@ -57,20 +82,23 @@ for line in (out/"build.jsonl").read_text().splitlines():
     if not paths:
         continue
     assert len(paths)==1 and name not in found, "ambiguous actual compiler artifacts"
-    path = paths[0].resolve(strict=True)
-    assert path.is_file() and path.is_relative_to(out/"target"), "non-owned artifact"
+    path = owned(paths[0])
     if name.startswith("meow_"):
         assert pathlib.Path(item["manifest_path"]).resolve() == src/"crates"/name.replace("_","-")/"Cargo.toml"
     found[name] = (str(path), item["package_id"], hashlib.sha256(path.read_bytes()).hexdigest())
 assert set(found)==wanted, "missing actual pinned dependency"
+assert dependency_dirs, "no dependency search paths from actual Cargo artifacts"
+(out/"search_paths").write_bytes(b"".join(
+    b"-L\0"+(kind+"="+str(directory)).encode()+b"\0"
+    for kind, dirs in (("dependency", dependency_dirs), ("native", native_dirs))
+    for directory in sorted(dirs)))
 (out/"externs").write_bytes(b"".join(b"--extern\0"+(name+"="+found[name][0]).encode()+b"\0"
                                     for name in sorted(found)))
 (out/"linked.json").write_text(json.dumps({n:{"package":v[1],"sha256":v[2]} for n,v in found.items()},
                                          sort_keys=True),encoding="utf-8")
 PY
 mapfile -d '' -t externs < "$out/externs"
-flags=(-L "dependency=$out/target/$target/release/deps" -L "dependency=$out/target/release/deps")
-while IFS= read -r dir; do flags+=(-L "native=$dir"); done < <(find "$out/target" -type f -name '*.a' -printf '%h\n' | sort -u)
+mapfile -d '' -t flags < "$out/search_paths"
 rustc "+$tc" --edition=2024 --target "$target" -C panic=abort "$fixture" \
   "${flags[@]}" "${externs[@]}" -o "$out/probe"
 cc -O2 -Wall -Wextra -Werror "$wrapper" -o "$out/deny_socket"

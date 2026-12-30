@@ -64,7 +64,8 @@ jobs:
           cp "$source/Cargo.lock" "$evidence/meow.lock"
           rustfmt "+$tc" --edition 2024 --check tools/fixtures/rust-data-plane-memory/pinned_meow_duplex_probe.rs
           bash -n tools/fixtures/rust-data-plane-memory/run_pinned_meow_duplex_probe.sh
-          sha256sum tools/fixtures/rust-data-plane-memory/{pinned_meow_duplex_probe.rs,run_pinned_meow_duplex_probe.sh,README.md} \
+          python3 -B tools/fixtures/rust-data-plane-memory/test_cargo_artifact_layout.py
+          sha256sum tools/fixtures/rust-data-plane-memory/{pinned_meow_duplex_probe.rs,run_pinned_meow_duplex_probe.sh,README.md,test_cargo_artifact_layout.py} \
             tools/fixtures/rust-region-private/deny_network_linux_x86_64.c > "$evidence/source-inputs.sha256"
           # Fetch phase is intentionally separate and online. Fetch the
           # complete fixed workspace lock; a target-filtered fetch alone

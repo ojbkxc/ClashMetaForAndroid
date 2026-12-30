@@ -44,7 +44,7 @@
 
 ## 下一阶段验收顺序
 
-1. Linux 内核控制面：AMD64 与 ARM64 固定合成配置的原生启停和认证读回已分别验收。同 owner 的短时只读状态到现有本地 IPC 与现有 Web 模型的同源双架构端到端测试已通过，仍保留 Starting。下一步为运行资源证明与受控生命周期；真正浏览器 DOM 的原生投影验收独立进行：首次 [AMD64 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52859050294) 原生控制3项和 IPC35项成功，但浏览器执行前的重复版本预检失败，未获得浏览器回执；保持严格版本校验的修复待复验。后续无网络套接字的 [锁定源码内存转发试验](../tools/fixtures/rust-data-plane-memory/README.md) 单独验收真实规则、半关闭和流量计数，不等于官方二进制代理、VPN 或性能。不同构建的 SHA 不可混称或静默改 pin；进程存在不代表 VPN 或数据面可用。普通 Meow REST 写入不提供原子条件更新保证，生产写入须证明单一写入者或引擎原生代际 CAS，并进行真实同范围结算。
+1. Linux 内核控制面：AMD64 与 ARM64 固定合成配置的原生启停和认证读回已分别验收。同 owner 的短时只读状态到现有本地 IPC 与现有 Web 模型的同源双架构端到端测试已通过，仍保留 Starting。下一步为运行资源证明与受控生命周期；真实 AMD64 Chromium 151 原生授权 IPC→DOM 渲染、三种宽度/深色、撤销及清理已通过 [复验 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52860161282)（a4f40bb；首次版本预检失败保留 [记录](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52859050294)）；ARM64 浏览器未测试，生产认证/管理入口仍未启用。无网络套接字的 [锁定源码内存转发试验](../tools/fixtures/rust-data-plane-memory/README.md) 首次 upstream Release 源库构建成功，但 Rust fixture 直链因 Cargo 1.100.1 新产物路径 E0463 失败（[CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52860236481)）。修复以实际本次 compiler-artifact 与 native linked paths 为准并以真实合成链接正反例验证；真正内存规则、半关闭和流量计数试验仍待复验，不等于官方二进制代理、VPN 或性能。不同构建的 SHA 不可混称或静默改 pin；进程存在不代表 VPN 或数据面可用。普通 Meow REST 写入不提供原子条件更新保证，生产写入须证明单一写入者或引擎原生代际 CAS，并进行真实同范围结算。
 2. 真实 Linux 本机管理页面：可信原生 owner/session 接线、撤销、最小化的只读 HTTP/IPC，之后再逐项验证原生用户授权操作；无默认公网/LAN 监听、无浏览器直接审批。
 3. 独立插件发布与升级：正式独立发布者授权、可信来源/可复现构建材料、真实旧包独立 slot 和业务状态迁移、实际发布签名、撤销与回滚。未验证不得将实验 Actions 归档当作正式 Release。
 4. 其他平台：可用的 macOS ARM64 原生 runner、真正普通 Windows 用户环境；随后独立生产存储/生命周期、平台 API、安全适配、横竖屏及 Web。Android 真机、网络和资源消耗必须以真实测试衡量；iOS/HarmonyOS 等不得仅凭共享源码承诺支持。
