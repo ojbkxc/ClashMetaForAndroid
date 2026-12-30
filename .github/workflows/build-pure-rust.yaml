@@ -12,7 +12,9 @@ on:
       - 'core/src/pure*/**'
       - 'core/src/rust/**'
       - 'core/src/main/java/**'
+      - 'app/build.gradle.kts'
       - 'app/src/main/AndroidManifest.xml'
+      - 'service/src/main/java/com/github/kr328/clash/service/BundledGeo.kt'
       - 'platform/rust-profile-import/**'
       - 'platform/rust-profile-stage/**'
       - 'tools/*meow_ffi.py'
@@ -70,7 +72,8 @@ jobs:
                  service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest :app:assembleAlphaRelease)
           ./gradlew "${args[@]}" "${tasks[@]}" --dry-run | tee "$RUNNER_TEMP/graph"
           grep -q '^:core:buildMeowArm64 ' "$RUNNER_TEMP/graph"
-          if grep -Ei '^:.*(Golang|buildCMake|externalNativeBuild|prepareMihomo|downloadGeoFiles)' "$RUNNER_TEMP/graph"; then
+          grep -q '^:app:downloadGeoFiles ' "$RUNNER_TEMP/graph"
+          if grep -Ei '^:.*(Golang|buildCMake|externalNativeBuild|prepareMihomo)' "$RUNNER_TEMP/graph"; then
             echo "Unexpected legacy task in pure build" >&2
             exit 1
           fi

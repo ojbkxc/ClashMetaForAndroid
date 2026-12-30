@@ -80,7 +80,4 @@ val downloadGeoFiles by tasks.registering {
 }
 
 // Assets must exist before merging, even for clean parallel builds.
-// Strict pure Rust profiles do not support Mihomo GeoIP or GeoSite rules.
-if (providers.gradleProperty("cmfaRustNoGo").orNull != "true") {
-    tasks.named("preBuild") { dependsOn(downloadGeoFiles) }
-}
+tasks.named("preBuild") { dependsOn(downloadGeoFiles) }

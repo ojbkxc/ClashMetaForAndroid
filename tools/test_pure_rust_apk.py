@@ -66,6 +66,14 @@ class PureRustGateTests(unittest.TestCase):
             with archive_items([(p,b"changed" if p==n else d) for p,d in FIXTURE]) as z,self.assertRaises(ValueError):
                 g.verify_inventory(z)
 
+    def test_pure_build_keeps_both_offline_geo_assets(self):
+        for name in g.engine_gate.GEO:
+            for replacement in ([], [(name, b"")]):
+                entries = [(n, data) for n, data in FIXTURE if n != name] + replacement
+                with self.subTest(name=name), archive_items(entries) as z, self.assertRaisesRegex(
+                        ValueError, "missing offline data asset"):
+                    g.verify_inventory(z)
+
     def test_native_definition_not_reference_and_no_legacy_bridge(self):
         entries=[("classes.dex",meow()),("classes2.dex",view())]
         with patch.dict(g.REQUIRED_NATIVE,{"nativeInit":("V",())},clear=True):
