@@ -15,13 +15,13 @@ use std::{
 };
 
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-fn serial() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL.lock().expect("fixture synchronization")
 }
 
-struct TestRoot(PathBuf);
+pub(super) struct TestRoot(PathBuf);
 impl TestRoot {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "cmfa-pipc-{}-{}",
             std::process::id(),
@@ -30,7 +30,7 @@ impl TestRoot {
         fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
         Self(path.canonicalize().unwrap())
     }
-    fn p(&self) -> &Path {
+    pub(super) fn p(&self) -> &Path {
         &self.0
     }
 }
@@ -39,7 +39,7 @@ impl Drop for TestRoot {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
-fn manager(root: &TestRoot) -> (LocalManager, LocalOwner, TestRoot, String) {
+pub(super) fn manager(root: &TestRoot) -> (LocalManager, LocalOwner, TestRoot, String) {
     let key = SigningKey::from_bytes(&[51; 32]); // public synthetic test-only seed
     let source = SourceId::new("ipc-fixture").unwrap();
     let trusted = TrustedSource::new(
@@ -82,7 +82,7 @@ fn manager(root: &TestRoot) -> (LocalManager, LocalOwner, TestRoot, String) {
     let (manager, owner) = LocalManager::open(root.p(), trust, []).unwrap();
     (manager, owner, TestRoot::new(), stamp)
 }
-fn grant(owner: &LocalOwner) -> (ReadGrant, Revocation) {
+pub(super) fn grant(owner: &LocalOwner) -> (ReadGrant, Revocation) {
     ReadGrant::from_host_authorized(owner, current_uid().unwrap()).unwrap()
 }
 fn frame(v: &serde_json::Value) -> Vec<u8> {

@@ -22,6 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod client;
+pub use client::*;
+
 pub const SOCKET_NAME: &str = "plugins-read.sock";
 pub const MAX_SESSION_MS: u64 = 1_500;
 const MAX_REQUEST: usize = 1024;
@@ -284,6 +287,7 @@ pub struct ReadSession {
     grant: ReadGrant,
     listener: UnixListener,
     socket: SocketPath,
+    client_descriptor_issued: bool,
 }
 impl ReadSession {
     pub fn bind(root: &Path, grant: ReadGrant) -> Result<Self, IpcError> {
@@ -321,6 +325,7 @@ impl ReadSession {
             grant,
             listener,
             socket,
+            client_descriptor_issued: false,
         })
     }
     pub fn descriptor(&self) -> &ReadDescriptor {
@@ -550,8 +555,7 @@ struct RowProof {
 #[serde(deny_unknown_fields)]
 struct StampProof {
     revision: String,
-    #[serde(rename = "digest")]
-    _digest: Sha256Hex,
+    digest: Sha256Hex,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -564,7 +568,15 @@ struct ProjectionProof {
     capability: String,
     rows: Vec<RowProof>,
 }
+struct ProjectionStamp {
+    revision: u64,
+    inventory_revision: u64,
+    inventory_digest: Sha256Hex,
+}
 fn validate_projection(bytes: &[u8], scope: &Scope) -> Result<(), IpcError> {
+    projection_stamp(bytes, scope).map(|_| ())
+}
+fn projection_stamp(bytes: &[u8], scope: &Scope) -> Result<ProjectionStamp, IpcError> {
     if bytes.is_empty() || bytes.len() > MAX_REPLY {
         return Err(IpcError::UnsafeProjection);
     }
@@ -601,7 +613,15 @@ fn validate_projection(bytes: &[u8], scope: &Scope) -> Result<(), IpcError> {
             return Err(IpcError::UnsafeProjection);
         }
     }
-    Ok(())
+    Ok(ProjectionStamp {
+        revision: p.revision.parse().map_err(|_| IpcError::UnsafeProjection)?,
+        inventory_revision: p
+            .inventory
+            .revision
+            .parse()
+            .map_err(|_| IpcError::UnsafeProjection)?,
+        inventory_digest: p.inventory.digest,
+    })
 }
 fn write_reply(
     stream: &mut UnixStream,

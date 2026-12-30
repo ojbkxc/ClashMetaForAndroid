@@ -38,9 +38,9 @@ This is same-UID local trust, not app-signature or process authentication.
 Does not defend hostile code under the same UID, fd passing or privileged
 root attacker. Directory/check/unlink logic does not purport to be atomic
 against hostile same-UID replacement races. Root credential mismatches are
-not approved. A future production native client must also verify server
-peer UID, fixed path/directory/inode, grant lifetime and exact response; the
-descriptor is only a bounded request constructor, not a new general client.
+not approved. The optional native client below also verifies server UID/PID, fixed
+directory/socket identity, lifetime and strict projection. Same UID and
+PID are not a replacement for native channel/operator authentication.
 
 ## Protocol and source
 
@@ -73,6 +73,57 @@ cannot be recalled; partial response is not a valid frame. Trusted
 filesystem/manager operations may block and are not guaranteed interruptible;
 check deadline, authorization and endpoint after such calls before publishing.
 No alternate network or relaxed deadline on transport failure.
+
+## Explicit native client adapter (opt-in)
+
+Only a bound server can call `ReadSession::issue_native_client_handoff` once.
+This move-only handoff carries the same nonce, owner/session, actual UID/PID,
+directory/socket device+inode and original absolute deadline. Less than
+2 KiB strict JSON, no arbitrary path or method. Uses Linux CLOCK_MONOTONIC
+within the same time namespace and never extends server authorization. A
+trusted native host must transfer these sensitive bytes once through its
+independently authenticated channel, not log/persist/cache or expose them
+to rendering code. The bytes are **not** self-authenticating. No actual
+channel is supplied by this crate. NativeReadExpectation must come from the
+independently authenticated native host, not by parsing the handoff itself:
+exact owner/session, local server PID/UID and trusted root pathname.
+
+NativeReadClient::from_authenticated_handoff checks strict bounded metadata,
+canonical identity, expected same non-root UID, actual path and directory
+inodes, mode/type/link count and short lifetime. No client path is accepted
+from the handoff; only fixed SOCKET_NAME under independently expected root.
+NativeReadClient::read consumes the client attempt. Connect opens a
+nonblocking CLOEXEC AF_UNIX socket, verifies endpoint identity before and
+immediately after connect, refuses incomplete/backlog/error connection
+rather than retrying, and checks kernel SO_PEERCRED UID and exact server PID
+before sending the nonce. After connecting the fd identifies the peer; no
+path lookup/reconnect is used to receive the response (the server may
+normally unlink its socket immediately after producing the response).
+The client never changes filesystem entries.
+
+The request is one bounded frame and write half-close. Reply is one bounded
+1..256 KiB frame and EOF; truncation, trailing bytes/frames, delayed EOF,
+wrong scope, extra fields, management capability/actions or activation are
+denied. The existing common projection parser provides the validated
+view/inventory stamp (no second parser/model). Optional previous
+VerifiedReadInventory from the same exact session enforces strictly higher
+view revision, nondecreasing inventory revision and unchanged digest for
+equal inventory revision. No projection or guessed state is returned on
+failure. New session requires explicitly discarding retired view through
+trusted host lifecycle.
+
+Client-local revocation gates request writes and publication, original
+deadline gates complete response. Server revocation separately gates its
+output; successful server teardown also retires its grant, so client-local
+revocation is deliberately independent of that Drop. A host must propagate
+actual authority retirement to its client or discard the received view.
+Already published bytes cannot be recalled. No retries or automatic fresh
+grant issuance; no fallback to a less trusted source. Same UID hostile
+races, FD passing, root, a compromised authenticated native host/channel,
+and cross-time-namespace handoff are explicitly outside this boundary.
+Synchronous trusted filesystem checks are not guaranteed interruptible;
+deadline rechecked afterwards. No production caller, listener loop,
+management, write or browser/renderer handoff is added.
 
 ## Future external UI
 
@@ -122,3 +173,16 @@ eligibility.
 
 Lockfile retains every registry package/version/checksum from manager lock;
 the sole new package is this optional library.
+
+Native client increment verified 22/22 Debug and 22/22 Release (15 original
+tests plus 7 client cases), all-feature Clippy and pathname feature compile
+pass. Actual kernel socketpair with actual signed synthetic manager/store
+reads two independently authorized views and checks the revision fence.
+Other cases cover kernel peer PID/UID mismatch, malformed handoff, endpoint
+file/symlink/dir mismatch, framing/EOF, management/retired scope rejection,
+stamp rollback and cancellation/deadline. Real pathname child native
+adapter test (authenticated fixture parent pipe) compiled and was attempted,
+but FAILED with TransportUnavailable at pathname bind, exit101; no child
+positive connection claimed. Full feature suite on capable Linux CI
+remains required:
+`cargo test --locked --offline --features pathname-tests --lib`.
