@@ -124,6 +124,15 @@ jobs:
               else:
                   expected={"tokio":"tokio@1.54.1","async_trait":"async-trait@0.1.92"}[name]
                   assert record["package"]=="registry+https://github.com/rust-lang/crates.io-index#"+expected
+          absent=proof["absent_native_search_paths"]
+          assert isinstance(absent,list) and 0<=len(absent)<=128
+          assert proof["absent_native_search_path_count"]==len(absent)
+          for entry in absent:
+              assert set(entry)=={"package","relative_to_build_out"}
+              assert re.fullmatch("[A-Za-z0-9_.+@-]{1,128}",entry["package"])
+              relative=Path(entry["relative_to_build_out"])
+              assert relative.parts and not relative.is_absolute() and ".." not in relative.parts
+              assert str(relative)==entry["relative_to_build_out"] and len(str(relative))<=512
           assert proof["actual_rule_relay_half_close_counters_reject_cleanup"] is True
           assert proof["kernel_socket_denial_verified"] is True
           for key in ("real_tcp_listener","official_binary_executed","production_default","live_vpn_verified",

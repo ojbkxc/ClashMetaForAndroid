@@ -65,6 +65,7 @@ def main():
             'assert!(Command::new("ar").arg("rcs").arg(o.join("libfixtureleaf.a"))'
             '.arg(o.join("fixture.o")).status().unwrap().success());'
             'println!("cargo:rustc-link-search=native={}",o.display());'
+            'println!("cargo:rustc-link-search=native={}",o.join("optional/lib").display());'
             'println!("cargo:rustc-link-lib=static=fixtureleaf");}\n', encoding="utf-8")
         (root / "probe.rs").write_text(
             'fn main(){assert_eq!(top::value(),42);}\n', encoding="utf-8")
@@ -119,7 +120,13 @@ def main():
                 for path in record["linked_paths"]:
                     prefix, _, directory = path.partition("=")
                     assert prefix == "native"
-                    expected.add("native=" + str(Path(directory).resolve()))
+                    path=Path(directory)
+                    if path.exists():
+                        expected.add("native=" + str(path.resolve()))
+                    else:
+                        assert path.relative_to(Path(record["out_dir"]))==Path("optional/lib")
+        assert json.loads((root/"absent_native_paths.json").read_text())==[
+            {"package":"0.0.1","relative_to_build_out":"optional/lib"}]
         assert flags[::2] == ["-L"] * len(expected)
         assert set(flags[1::2]) == expected
         top_item = next(item for item in actual if item.get("reason") == "compiler-artifact"
@@ -136,7 +143,25 @@ def main():
                     ["native=" + str(root)]}
         apply([external if item is script_item else item for item in actual],
               "non-owned Cargo artifact/link path")
-    print("synthetic Cargo layout: old E0463, exact artifact/native search paths link; four negatives denied")
+        external = {**script_item, "linked_paths": script_item["linked_paths"] +
+                    ["native=" + str(root/"outside-missing")]}
+        apply([external if item is script_item else item for item in actual],
+              "non-owned Cargo artifact/link path")
+        external = {**script_item, "linked_paths": script_item["linked_paths"] +
+                    ["native=" + str(root/"target"/"missing-outside-build-unit")]}
+        apply([external if item is script_item else item for item in actual],
+              "absent native path outside emitting build out_dir")
+        build_out=Path(script_item["out_dir"])
+        link=build_out/"dangling"
+        link.symlink_to(root/"nonexistent-outside-target",target_is_directory=True)
+        external = {**script_item, "linked_paths": script_item["linked_paths"] +
+                    ["native=" + str(link/"child")]}
+        apply([external if item is script_item else item for item in actual],
+              "native search path has non-directory or symlink component")
+        missing = {**top_item, "filenames": top_item["filenames"] +
+                   [str(root/"target"/"missing-required.rlib")]}
+        apply([missing if item is top_item else item for item in actual],"FileNotFoundError")
+    print("synthetic Cargo layout: old E0463, exact artifact/native search paths link, real emitted optional path omitted; eight negatives denied")
 
 
 if __name__ == "__main__":

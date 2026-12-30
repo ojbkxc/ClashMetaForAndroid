@@ -41,12 +41,13 @@ export CARGO_TARGET_DIR="$out/target"
 # Resolve only actual library outputs from the successful Cargo invocation.
 # No arbitrary search across shared build directories or missing dependency fallback.
 python3 -B - "$src" "$out" <<'PY'
-import hashlib, json, pathlib, sys
+import hashlib, json, pathlib, stat, sys
 src, out = map(pathlib.Path, sys.argv[1:])
 wanted = {"meow_common", "meow_dns", "meow_proxy", "meow_rules", "meow_tunnel", "tokio", "async_trait"}
 found = {}
 target = (out/"target").resolve(strict=True)
 dependency_dirs, native_dirs = set(), set()
+absent_native = {}
 def owned(path, directory=False):
     path = pathlib.Path(path)
     assert path.is_absolute(), "relative Cargo artifact/link path"
@@ -54,17 +55,48 @@ def owned(path, directory=False):
     assert path.is_relative_to(target), "non-owned Cargo artifact/link path"
     assert path.is_dir() if directory else path.is_file(), "invalid Cargo artifact/link path"
     return path
+
+def emitted_native(path, build_out):
+    # Cargo build scripts may emit optional nonexistent search directories
+    # (the pinned BoringSSL emits out/build/lib on a layout without it).
+    # Check lexical containment and every existing component with lstat,
+    # never follow symlinks, including a dangling component. Only an
+    # absent subdirectory of this exact emitting build's out_dir may be
+    # omitted. Missing compiler artifacts still use owned(...), fatal.
+    path = pathlib.Path(path)
+    assert path.is_absolute() and ".." not in path.parts, "invalid native search path"
+    assert path.is_relative_to(target), "non-owned Cargo artifact/link path"
+    current = target
+    for part in path.relative_to(target).parts:
+        current = current/part
+        try:
+            mode = current.lstat().st_mode
+        except FileNotFoundError:
+            assert path != build_out and path.is_relative_to(build_out), "absent native path outside emitting build out_dir"
+            return None
+        assert stat.S_ISDIR(mode) and not stat.S_ISLNK(mode), "native search path has non-directory or symlink component"
+    return owned(path, directory=True)
+
 for line in (out/"build.jsonl").read_text().splitlines():
     item = json.loads(line)
     reason = item.get("reason")
     if reason == "build-script-executed":
-        owned(item["out_dir"], directory=True)
+        build_out = owned(item["out_dir"], directory=True)
         for entry in item["linked_paths"]:
             kind, sep, path = entry.partition("=")
             if not sep:
                 kind, path = "all", entry
             assert kind in ("native", "all"), "unexpected Linux build-script link kind"
-            native_dirs.add(owned(path, directory=True))
+            directory = emitted_native(path, build_out)
+            if directory is not None:
+                native_dirs.add(directory)
+            else:
+                # Keep no runner absolute path in the evidence. The private
+                # lookup key only deduplicates actual omitted entries.
+                relative = pathlib.Path(path).relative_to(build_out)
+                package = item["package_id"].rsplit("#",1)[-1]
+                absent_native[(item["package_id"],str(pathlib.Path(path)))] = {
+                    "package":package, "relative_to_build_out":str(relative)}
         continue
     if reason != "compiler-artifact":
         continue
@@ -88,6 +120,10 @@ for line in (out/"build.jsonl").read_text().splitlines():
     found[name] = (str(path), item["package_id"], hashlib.sha256(path.read_bytes()).hexdigest())
 assert set(found)==wanted, "missing actual pinned dependency"
 assert dependency_dirs, "no dependency search paths from actual Cargo artifacts"
+assert len(absent_native)<=128, "too many absent native search paths"
+(out/"absent_native_paths.json").write_text(
+    json.dumps(sorted(absent_native.values(),key=lambda x:(x["package"],x["relative_to_build_out"])),
+               sort_keys=True),encoding="utf-8")
 (out/"search_paths").write_bytes(b"".join(
     b"-L\0"+(kind+"="+str(directory)).encode()+b"\0"
     for kind, dirs in (("dependency", dependency_dirs), ("native", native_dirs))
@@ -119,6 +155,8 @@ print(json.dumps({
  "fixture_sha256":sha(fixture), "network_denial_wrapper_sha256":sha(wrapper),
  "probe_sha256":sha(out/"probe"), "native_target":"x86_64-unknown-linux-gnu",
  "dependencies":json.loads((out/"linked.json").read_text()),
+ "absent_native_search_path_count":len(json.loads((out/"absent_native_paths.json").read_text())),
+ "absent_native_search_paths":json.loads((out/"absent_native_paths.json").read_text()),
  "actual_rule_relay_half_close_counters_reject_cleanup":True,
  "kernel_socket_denial_verified":True, "real_tcp_listener":False,
  "official_binary_executed":False, "production_default":False, "live_vpn_verified":False,

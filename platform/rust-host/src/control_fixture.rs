@@ -1,5 +1,5 @@
 //! Opt-in Linux private control-only Meow fixture, not a data-plane service.
-//! No general user profile, CLI, auto-start, public IPC, AI action, proxy
+//! No general user profile, auto-start, public IPC, AI action, proxy
 //! traffic, TUN, root or default dependency. Requires the actual durable
 //! journal and authoritative lifecycle's explicit local UserStart admission.
 use crate::journal::{HostJournal, JournalError};
@@ -19,8 +19,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(feature = "control-fixture-cli")]
+mod cli;
 mod observation;
+#[cfg(any(
+    feature = "control-fixture-cli",
+    all(test, feature = "control-fixture-pinned-engine")
+))]
+mod one_shot;
 mod process;
+#[cfg(feature = "control-fixture-cli")]
+pub use cli::run_cli;
 pub use observation::LiveControlObservation;
 use observation::{ObservationStamp, SessionFence};
 use process::{Run, SpawnResult};

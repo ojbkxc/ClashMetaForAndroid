@@ -8,10 +8,16 @@ on:
         required: true
         default: amd64
         options: [amd64, arm64]
+      scope:
+        description: Full existing status/IPC checks or explicit foreground CLI fixture only
+        type: choice
+        required: true
+        default: full
+        options: [full, cli]
 permissions:
   contents: read
 concurrency:
-  group: optional-meow-control-fixture-${{ github.sha }}-${{ inputs.architecture }}
+  group: optional-meow-control-fixture-${{ github.sha }}-${{ inputs.architecture }}${{ inputs.scope == 'cli' && '-cli' || '' }}
   cancel-in-progress: false
 jobs:
   control-fixture:
@@ -20,6 +26,7 @@ jobs:
     timeout-minutes: 35
     env:
       FIXTURE_ARCH: ${{ inputs.architecture }}
+      FIXTURE_SCOPE: ${{ inputs.scope }}
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: never
@@ -36,6 +43,7 @@ jobs:
           persist-credentials: false
           submodules: false
       - uses: actions/setup-node@v6
+        if: inputs.scope == 'full'
         with:
           node-version: '24.24.0'
       - name: Native non-root Linux preflight and exact locked toolchain
@@ -43,6 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
+          [[ "$FIXTURE_SCOPE" == full || "$FIXTURE_SCOPE" == cli ]]
           case "$FIXTURE_ARCH" in
             amd64)
               target=x86_64-unknown-linux-gnu; runner_arch=X64; machine=x86_64
@@ -64,8 +73,10 @@ jobs:
           [[ "$(uname -m)" == "$machine" ]]
           [[ "$(id -u)" != 0 && "$(id -u)" == "$(id -ru)" && "$(id -g)" == "$(id -rg)" ]]
           mkdir -p ci-control-fixture
-          node --version | tee ci-control-fixture/node-version.txt
-          [[ "$(cat ci-control-fixture/node-version.txt)" == v24.24.0 ]]
+          if [[ "$FIXTURE_SCOPE" == full ]]; then
+            node --version | tee ci-control-fixture/node-version.txt
+            [[ "$(cat ci-control-fixture/node-version.txt)" == v24.24.0 ]]
+          fi
           {
             id -u
             uname -srm
@@ -92,7 +103,9 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$tc" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/optional-meow-control-target" >> "$GITHUB_ENV"
           cargo "+$tc" fetch --locked --manifest-path platform/rust-host/Cargo.toml
-          cargo "+$tc" fetch --locked --manifest-path platform/rust-local-ipc/Cargo.toml
+          if [[ "$FIXTURE_SCOPE" == full ]]; then
+            cargo "+$tc" fetch --locked --manifest-path platform/rust-local-ipc/Cargo.toml
+          fi
       - name: Verify old offline/default and actual Unix-only kernel gate
         shell: bash
         env:
@@ -102,7 +115,9 @@ jobs:
           manifest=platform/rust-host/Cargo.toml
           common=(--locked --offline --manifest-path "$manifest" --no-default-features)
           cargo fmt --manifest-path "$manifest" --all -- --check
-          for feature in default control-fixture control-fixture-pinned-engine; do
+          features=(default control-fixture control-fixture-pinned-engine)
+          if [[ "$FIXTURE_SCOPE" == cli ]]; then features+=(control-fixture-cli); fi
+          for feature in "${features[@]}"; do
             flags=()
             if [[ "$feature" != default ]]; then flags=(--features "$feature"); fi
             cargo check "${common[@]}" --all-targets "${flags[@]}"
@@ -110,17 +125,21 @@ jobs:
           done
           cargo tree "${common[@]}" --target "$NATIVE_TARGET" --edges normal,build --prefix none --format '{p}|{f}' > ci-control-fixture/default-graph.txt
           cargo tree "${common[@]}" --target "$NATIVE_TARGET" --edges normal,build --prefix none --format '{p}|{f}' --features control-fixture-pinned-engine > ci-control-fixture/fixture-graph.txt
-          ipc=(--locked --offline --manifest-path platform/rust-local-ipc/Cargo.toml --no-default-features)
-          for mode in default fixture all; do
-            flags=()
-            case "$mode" in
-              fixture) flags=(--features control-fixture-status) ;;
-              all) flags=(--all-features) ;;
-            esac
-            cargo tree "${ipc[@]}" --target "$NATIVE_TARGET" --edges normal,build --prefix none --format '{p}|{f}' "${flags[@]}" > "ci-control-fixture/ipc-$mode-graph.txt"
-          done
+          if [[ "$FIXTURE_SCOPE" == full ]]; then
+            ipc=(--locked --offline --manifest-path platform/rust-local-ipc/Cargo.toml --no-default-features)
+            for mode in default fixture all; do
+              flags=()
+              case "$mode" in
+                fixture) flags=(--features control-fixture-status) ;;
+                all) flags=(--all-features) ;;
+              esac
+              cargo tree "${ipc[@]}" --target "$NATIVE_TARGET" --edges normal,build --prefix none --format '{p}|{f}' "${flags[@]}" > "ci-control-fixture/ipc-$mode-graph.txt"
+            done
+          else
+            cargo tree "${common[@]}" --target "$NATIVE_TARGET" --edges normal,build --prefix none --format '{p}|{f}' --features control-fixture-cli > ci-control-fixture/cli-graph.txt
+          fi
           python3 -B - <<'PY'
-          import hashlib,json,re,tomllib
+          import hashlib,json,os,re,tomllib
           from pathlib import Path
           out=Path("ci-control-fixture")
           lock=Path("platform/rust-host/Cargo.lock").read_bytes()
@@ -129,17 +148,24 @@ jobs:
           manifest=tomllib.loads(Path("platform/rust-host/Cargo.toml").read_text())
           assert manifest["features"]["default"]==[]
           assert manifest["features"]["control-fixture"]==["dep:serde_json"]
-          ipc_lock=Path("platform/rust-local-ipc/Cargo.lock").read_bytes()
-          assert hashlib.sha256(ipc_lock).hexdigest()=="15e0386a5ec80c19e99b7cd6e5bd11efb30252b879cfb7cfe00fbaf6103a4be2"
-          assert len(tomllib.loads(ipc_lock.decode())["package"])==37
-          ipc_manifest=tomllib.loads(Path("platform/rust-local-ipc/Cargo.toml").read_text())
-          assert ipc_manifest["features"].get("default",[])==[]
-          assert ipc_manifest["features"]["control-fixture-status"]==["lxseek-rust-host/control-fixture"]
+          scope=os.environ["FIXTURE_SCOPE"]
+          assert scope in ("full","cli")
           expected={"default":(19,"3c9726db01f60e330238a8ea5edde86175da35d20499d0ff0e7c9cfc6d69c5f0"),
-                    "fixture":(24,"126546b69424771f28411f5ece5f306c12a6233bb4684a8614cd9a5bde9349bd"),
-                    "ipc-default":(33,"6bc72e9883b3f5a1281f56c45bcfc649b8a5cb45128b45730f7c43bb1be1fd3b"),
-                    "ipc-fixture":(33,"d52898427ff25a8e873cd9fccc7ab7ebd3d273a224933abe5a6049efdb38b828"),
-                    "ipc-all":(33,"778b7d756a3a0bb453662ccbfd32afffb038b75e35937286891fbee0d63456c3")}
+                    "fixture":(24,"126546b69424771f28411f5ece5f306c12a6233bb4684a8614cd9a5bde9349bd")}
+          if scope=="full":
+              ipc_lock=Path("platform/rust-local-ipc/Cargo.lock").read_bytes()
+              assert hashlib.sha256(ipc_lock).hexdigest()=="15e0386a5ec80c19e99b7cd6e5bd11efb30252b879cfb7cfe00fbaf6103a4be2"
+              assert len(tomllib.loads(ipc_lock.decode())["package"])==37
+              ipc_manifest=tomllib.loads(Path("platform/rust-local-ipc/Cargo.toml").read_text())
+              assert ipc_manifest["features"].get("default",[])==[]
+              assert ipc_manifest["features"]["control-fixture-status"]==["lxseek-rust-host/control-fixture"]
+              expected.update({"ipc-default":(33,"6bc72e9883b3f5a1281f56c45bcfc649b8a5cb45128b45730f7c43bb1be1fd3b"),
+                               "ipc-fixture":(33,"d52898427ff25a8e873cd9fccc7ab7ebd3d273a224933abe5a6049efdb38b828"),
+                               "ipc-all":(33,"778b7d756a3a0bb453662ccbfd32afffb038b75e35937286891fbee0d63456c3")})
+          else:
+              assert manifest["features"]["control-fixture-cli"]==["control-fixture"]
+              assert manifest["bin"]==[{"name":"lxseek-control-fixture","path":"src/bin/lxseek-control-fixture.rs","required-features":["control-fixture-cli"]}]
+              expected["cli"]=(24,"3c187175146aedc0ebd8f36a452f5819ba5966c8f8cba6bbdf736b77e7b730aa")
           receipt={}
           for mode in expected:
               rows=set()
@@ -156,6 +182,9 @@ jobs:
               assert (len(rows),digest)==expected[mode], "unreviewed host dependency graph"
               if mode=="default": assert not any(n=="serde_json" for n,_,_ in rows)
               elif mode=="fixture": assert any(n=="serde_json" and v=="1.0.157" for n,v,_ in rows)
+              elif mode=="cli":
+                  assert ("lxseek-rust-host","0.1.0","control-fixture,control-fixture-cli") in rows
+                  assert any(n=="serde_json" and v=="1.0.157" for n,v,_ in rows)
               elif mode=="ipc-default":
                   assert ("lxseek-rust-host","0.1.0","default") in rows
                   assert ("lxseek-rust-local-ipc","0.1.0","") in rows
@@ -270,11 +299,11 @@ jobs:
       # runner. Pin the actual wheel hashes/revisions; never use a system
       # Chrome fallback or treat installation failure as an executed fixture.
       - uses: actions/setup-python@v6
-        if: inputs.architecture == 'amd64'
+        if: inputs.scope == 'full' && inputs.architecture == 'amd64'
         with:
           python-version: '3.12'
       - name: Provision pinned AMD64 Playwright browser fixture dependencies
-        if: inputs.architecture == 'amd64'
+        if: inputs.scope == 'full' && inputs.architecture == 'amd64'
         shell: bash
         run: |
           set -euo pipefail
@@ -315,6 +344,7 @@ jobs:
           printf '%s/bin\n' "$venv" >> "$GITHUB_PATH"
           printf 'CONTROL_BROWSER_PYTHON=%s/bin/python3\nCHROMIUM_BINARY=%s\n' "$venv" "$browser" >> "$GITHUB_ENV"
       - name: Verify actual local IPC pathname and one-shot native control projection
+        if: inputs.scope == 'full'
         shell: bash
         env:
           CARGO_NET_OFFLINE: 'true'
@@ -437,10 +467,104 @@ jobs:
           cp platform/rust-local-ipc/Cargo.lock ci-control-fixture/ipc.lock
           (cd ci-control-fixture; sha256sum *.json *.txt *.log *.lock > SHA256SUMS)
           git diff --exit-code
+      - name: Verify actual foreground CLI on native PTY
+        if: inputs.scope == 'cli'
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          unset LXSEEK_TEST_MEOW_PATH
+          [[ "$(sha256sum "$LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH" | cut -d' ' -f1)" == "$BINARY_SHA" ]]
+          common=(--locked --offline --release --manifest-path platform/rust-host/Cargo.toml --no-default-features)
+          # Prove a default build cannot even select this opt-in binary.
+          if cargo build "${common[@]}" --bin lxseek-control-fixture >ci-control-fixture/cli-default-denied.log 2>&1; then
+            echo "Unexpected default CLI build" >&2
+            exit 1
+          fi
+          grep -F 'requires the features: `control-fixture-cli`' ci-control-fixture/cli-default-denied.log
+          timeout --kill-after=10s 120s cargo test "${common[@]}" --features control-fixture-cli --lib \
+            control_fixture::cli::tests:: -- --test-threads=1 2>&1 | tee ci-control-fixture/cli-unit-tests.log
+          for name in closed_input_and_boot read_only_lock_and_residue rejects_unpinned_file; do
+            grep -Fx "test control_fixture::cli::tests::$name ... ok" ci-control-fixture/cli-unit-tests.log
+          done
+          grep -E '^test result: ok\. 3 passed; 0 failed; 0 ignored;' ci-control-fixture/cli-unit-tests.log
+          cargo build "${common[@]}" --features control-fixture-cli --bin lxseek-control-fixture
+          built="$CARGO_TARGET_DIR/release/lxseek-control-fixture"
+          [[ -f "$built" && ! -L "$built" && -x "$built" && "$(realpath "$built")" == "$built" ]]
+          # The PTY fixture has a fixed local target path. Copy only the exact
+          # freshly built bytes to that fresh gitignored test directory;
+          # no installer, PATH lookup, or alternate binary.
+          fixture_dir="$GITHUB_WORKSPACE/platform/rust-host/target"
+          [[ ! -e "$fixture_dir" && ! -L "$fixture_dir" ]]
+          mkdir -m 700 "$fixture_dir" "$fixture_dir/release"
+          fixture="$fixture_dir/release/lxseek-control-fixture"
+          cp -- "$built" "$fixture"
+          chmod 500 "$fixture"
+          cmp "$built" "$fixture"
+          sha256sum "$fixture" | tee ci-control-fixture/cli-binary-before.txt
+          timeout --kill-after=10s 250s python3 -B platform/rust-host/tests/control_fixture_cli_pty.py \
+            "$LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH" 2>&1 | tee ci-control-fixture/cli-native-pty.log
+          grep -Fx 'native CLI PTY 4/4; control_only_verified=true; lifecycle_ready=false; data_plane_verified=false' ci-control-fixture/cli-native-pty.log
+          [[ "$(wc -l < ci-control-fixture/cli-native-pty.log)" == 1 ]]
+          sha256sum -c ci-control-fixture/cli-binary-before.txt
+          cmp "$built" "$fixture"
+          python3 -B - "$built" "$fixture" <<'PY'
+          import hashlib,json,os,re,struct,sys
+          from pathlib import Path
+          out=Path("ci-control-fixture")
+          host_bytes=(out/"control-only-receipt.json").read_bytes()
+          host=json.loads(host_bytes)
+          assert host["source_commit"]==os.environ["GITHUB_SHA"] and host["native_target"]==os.environ["NATIVE_TARGET"]
+          assert host["official_control_tests"]==3 and host["unix_only_kernel_fixture_passed"] is True
+          assert host["lifecycle_ready"] is False and host["data_plane_verified"] is False
+          engine=Path(os.environ["LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH"])
+          engine_sha=hashlib.sha256(engine.read_bytes()).hexdigest()
+          assert engine.stat().st_size==int(os.environ["BINARY_BYTES"]) and engine_sha==host["binary_sha256"]==os.environ["BINARY_SHA"]
+          assert host["official_archive_sha256"]==os.environ["ARCHIVE_SHA"]
+          built,fixture=map(Path,sys.argv[1:])
+          raw=built.read_bytes()
+          assert raw==fixture.read_bytes()
+          assert raw[:7]==b"\x7fELF\x02\x01\x01"
+          machine=struct.unpack_from("<H",raw,18)[0]
+          assert machine=={"amd64":62,"arm64":183}[os.environ["FIXTURE_ARCH"]]
+          assert struct.unpack_from("<H",raw,16)[0]==3, "native CLI must be PIE"
+          graph=json.loads((out/"graph-receipt.json").read_text())
+          assert set(graph)=={"default","fixture","cli"}
+          assert graph["cli"]=={"package_feature_rows":24,"sha256":"3c187175146aedc0ebd8f36a452f5819ba5966c8f8cba6bbdf736b77e7b730aa"}
+          assert (out/"cli-native-pty.log").read_text().splitlines()==["native CLI PTY 4/4; control_only_verified=true; lifecycle_ready=false; data_plane_verified=false"]
+          assert "requires the features: `control-fixture-cli`" in (out/"cli-default-denied.log").read_text()
+          unit=(out/"cli-unit-tests.log").read_text()
+          for name in ("closed_input_and_boot","read_only_lock_and_residue","rejects_unpinned_file"):
+              assert re.search(r"^test control_fixture::cli::tests::"+name+r" \.\.\. ok$",unit,re.M)
+          assert re.search(r"^test result: ok\. 3 passed; 0 failed; 0 ignored;",unit,re.M)
+          lock_sha=hashlib.sha256(Path("platform/rust-host/Cargo.lock").read_bytes()).hexdigest()
+          assert lock_sha=="aed7075ce0732a883b4fb19e243c3c569335e1a758e5d2d0633f050775001006"
+          receipt={"kind":"synthetic_native_foreground_control_only_cli",
+                   "source_commit":host["source_commit"],"native_target":host["native_target"],"scope":"cli",
+                   "host_control_receipt_sha256":hashlib.sha256(host_bytes).hexdigest(),
+                   "upstream_source_commit":host["upstream_source_commit"],
+                   "official_archive_sha256":host["official_archive_sha256"],"official_engine_sha256":engine_sha,
+                   "cli_binary_bytes":len(raw),"cli_binary_sha256":hashlib.sha256(raw).hexdigest(),
+                   "cli_elf64_machine":machine,"cli_lock_sha256":lock_sha,"cli_graph":graph["cli"],
+                   "default_binary_build_rejected":True,"cli_non_engine_unit_tests":3,
+                   "actual_pty_acceptance_scenarios":4,"no_tty_denied_without_write":True,
+                   "terminal_denial_without_write":True,"wrong_pin_denied_without_write":True,
+                   "exact_foreground_approval_control_only_then_stopped":True,
+                   "clean_stage_and_retained_journal_verified":True,
+                   "ipc_fixture_executed":False,"browser_fixture_executed":False,
+                   "lifecycle_ready":False,"data_plane_verified":False,"live_vpn_tested":False,
+                   "external_network_probe_performed":False,"production_default":False,
+                   "published":False,"release_eligible":False,"release_signature_verified":False}
+          (out/"control-cli-receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
+          print(json.dumps(receipt,sort_keys=True))
+          PY
+          (cd ci-control-fixture; sha256sum *.json *.txt *.log *.lock > SHA256SUMS)
+          git diff --exit-code
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: CMFA-private-control-fixture-check-${{ github.sha }}-${{ inputs.architecture }}
+          name: CMFA-private-control-fixture-check-${{ github.sha }}-${{ inputs.architecture }}${{ inputs.scope == 'cli' && '-cli' || '' }}
           path: ci-control-fixture/
           if-no-files-found: ignore
           retention-days: 7

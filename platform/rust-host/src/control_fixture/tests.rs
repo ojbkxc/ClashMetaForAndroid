@@ -193,26 +193,7 @@ mod actual {
         host: &mut ControlFixtureHost,
         owner: Owner,
     ) -> (HostJournal, Lifecycle) {
-        let mut j = HostJournal::open(journal_root).unwrap();
-        let previous = j.snapshot().unwrap();
-        let committed = j
-            .claim(previous.transaction, owner, Manager::Enabled)
-            .unwrap();
-        let (mut lifecycle, recover) = Lifecycle::from_claim(
-            previous.intent,
-            committed,
-            owner,
-            Manager::Enabled,
-            host.now_ms(),
-        )
-        .unwrap();
-        host.recover_empty(&mut lifecycle, &mut j, recover).unwrap();
-        assert_eq!(lifecycle.phase(), Phase::Stopped);
-        assert!(lifecycle
-            .boot_ready(owner, host.now_ms())
-            .unwrap()
-            .is_none());
-        (j, lifecycle)
+        super::super::one_shot::claim_empty(journal_root, host, owner).unwrap()
     }
     fn change(
         host: &ControlFixtureHost,
@@ -220,12 +201,7 @@ mod actual {
         lc: &mut Lifecycle,
         change: IntentChange,
     ) -> Option<Command> {
-        let expected = lc.intent();
-        let committed = j
-            .persist_intent(j.snapshot().unwrap().transaction, lc, change)
-            .unwrap();
-        lc.commit_intent(expected, committed, change, host.now_ms())
-            .unwrap()
+        super::super::one_shot::change(host, j, lc, change).unwrap()
     }
     fn validate_launch(
         host: &mut ControlFixtureHost,

@@ -195,3 +195,63 @@ rejected both real archives when selected for the opposite architecture.
 There was no ARM64 execution, publication or production readiness proof
 in that verification. A native runner must pass the real tests; failure
 or an unsupported kernel remains a failed gate, not a synthetic receipt.
+
+## Optional native foreground CLI candidate
+
+An explicit build only, using the same existing native control fixture and
+exact pinned official binary, without changing the default Cargo features
+or Android package:
+
+```sh
+cargo build --release --locked --offline --features control-fixture-cli --bin lxseek-control-fixture
+target/release/lxseek-control-fixture --engine ABS_VERIFIED_BINARY --workspace ABS_EMPTY_PRIVATE_DIR
+```
+
+This is not a production proxy or a service. Only the existing fixed
+MATCH REJECT configuration and private authenticated control projection
+are exercised. The engine file must be the exact native 0500 file under
+the private canonical directory created by the existing official archive
+verifier; there is no digest override, fetch, arbitrary config or arguments.
+The caller supplies a fresh empty canonical 0700 directory, at most 72
+path bytes, for this single exercise. The CLI verifies ordinary identity,
+opens the real controlling foreground terminal, checks the pin and acquires
+a read-only nonblocking workspace lock before prompting. A fresh random
+30-second exact confirmation from that terminal is required; no piped
+approval or --yes. No workspace files are written until approval and a
+second exact pin/root verification. It writes only fixed new staging and
+journal subdirectories; retains the journal even on success and never
+automatically deletes or reuses an old workspace. A new explicit exercise
+requires a new dedicated empty directory, not repair/replay of the previous
+one. Same-UID hostile filesystem modifications remain outside the host
+isolation boundary; unknown or mismatching identity fails closed.
+
+This CLI and the real native test helper use the same durable claim and
+intent-change code, existing lifecycle, existing authenticated control
+verification and exact child termination. It never calls Ready or
+authorizes boot resume; the original child safety watchdog and parent-death
+protection are unchanged. Success is only the actual verified control
+projection followed by the exact durable UserStop, child cleanup, matching
+current stopped journal with no pending attempts and empty staging. Errors
+are bounded redacted categories: usage 2, denied/no foreground terminal 3,
+unavailable/invalid pin or path 4, uncertain/recovery needed 6, definitive
+stopped without control proof 7. Only exit 0 emits the bounded success
+receipt with control_only_verified and stopped true; lifecycle_ready and
+data_plane_verified remain false. Failed or abruptly interrupted exercise
+retains evidence; no unsupported cleanup, restart, privilege, or unrelated
+PID fallback.
+
+The new bounded PTY acceptance fixture must be run separately on each
+ordinary native GNU Linux architecture using the already validated
+architecture-specific official artifact and isolation gates:
+
+```sh
+python3 tests/control_fixture_cli_pty.py ABS_VERIFIED_BINARY
+```
+
+It checks real no-terminal/denied confirmation/wrong pin rejection before
+any workspace writes, then explicit terminal authorization, real control
+and clean stop. The local development environment is restricted: only
+compilation and non-engine CLI tests may be run there. A native PTY
+success/official fixture receipt must come from an actual suitable
+native runner; no default activation, distribution, or production service
+is claimed.
