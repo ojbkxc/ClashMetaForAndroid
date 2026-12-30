@@ -1,0 +1,33 @@
+[package]
+name = "lxseek-rust-plugin-execution"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+publish = false
+license = "GPL-3.0-only"
+description = "Optional private one-shot plugin worker protocol and Linux supervisor candidate"
+
+[features]
+default = []
+worker = ["dep:lxseek-rust-plugin-runtime", "dep:libc"]
+supervisor = ["dep:lxseek-rust-plugin-package", "dep:lxseek-rust-control", "dep:sha2", "dep:tempfile", "dep:libc"]
+
+[dependencies]
+lxseek-rust-plugin-contract = { path = "../rust-plugin-contract" }
+lxseek-rust-plugin-runtime = { path = "../rust-plugin-runtime", optional = true }
+lxseek-rust-plugin-package = { path = "../rust-plugin-package", optional = true }
+lxseek-rust-control = { path = "../rust-control", optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+tempfile = { version = "=3.27.0", optional = true }
+
+[target.'cfg(all(target_os = "linux", target_pointer_width = "64", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+libc = { version = "=0.2.192", optional = true }
+
+[[bin]]
+name = "lxseek-plugin-worker"
+path = "src/bin/worker.rs"
+required-features = ["worker"]
+
+[dev-dependencies]
+wat = { version = "=1.228.0", default-features = false }
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize"] }

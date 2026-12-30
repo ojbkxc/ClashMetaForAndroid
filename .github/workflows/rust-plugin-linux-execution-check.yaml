@@ -1,0 +1,145 @@
+name: Optional Linux WASM kernel checks (manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: optional-linux-wasm-kernel-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  linux-kernel:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    name: Native isolated worker ${{ matrix.target }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            runner_arch: X64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            runner_arch: ARM64
+    env:
+      TARGET: ${{ matrix.target }}
+      EXPECTED_ARCH: ${{ matrix.runner_arch }}
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify native non-root runner and fetch exact lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == "$EXPECTED_ARCH" ]]
+          [[ "$(id -u)" != 0 && "$(id -u)" == "$(id -ru)" && "$(id -g)" == "$(id -rg)" ]]
+          mkdir -p ci-linux-kernel
+          {
+            id -u
+            uname -srm
+            grep -E '^(Cap(Inh|Prm|Eff)|NoNewPrivs|Seccomp):' /proc/self/status
+          } | tee ci-linux-kernel/runner.txt
+          awk '/^Cap(Inh|Prm|Eff):/ { if ($2 !~ /^0+$/) exit 1; checked++ } END { if (checked != 3) exit 1 }' /proc/self/status
+          tc="1.100.1-$TARGET"
+          rustup toolchain install "$tc" --profile minimal --component rustfmt --component clippy
+          rustc "+$tc" -vV | tee ci-linux-kernel/compiler.txt
+          [[ "$(sed -n 's/^host: //p' ci-linux-kernel/compiler.txt)" == "$TARGET" ]]
+          [[ "$(sed -n 's/^release: //p' ci-linux-kernel/compiler.txt)" == 1.100.1 ]]
+          runner_var="CARGO_TARGET_$(printf '%s' "$TARGET" | tr '[:lower:]-' '[:upper:]_')_RUNNER"
+          if printenv "$runner_var" >/dev/null; then exit 1; fi
+          echo "WASM_TC=$tc" >> "$GITHUB_ENV"
+          printf 'CARGO_TARGET_DIR=%s/optional-linux-wasm-kernel-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          cargo "+$tc" fetch --locked --manifest-path platform/rust-plugin-execution/Cargo.toml
+      - name: Build and execute bounded synthetic native Linux kernel fixtures
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          manifest=platform/rust-plugin-execution/Cargo.toml
+          common=(--locked --offline --target "$TARGET" --manifest-path "$manifest")
+          cargo "+$WASM_TC" fmt --manifest-path "$manifest" --all -- --check
+          cargo "+$WASM_TC" clippy "${common[@]}" --all-targets --features worker,supervisor -- -D warnings
+          for feature in worker supervisor; do
+            cargo "+$WASM_TC" check "${common[@]}" --all-targets --no-default-features --features "$feature"
+          done
+          for mode in debug release; do
+            mode_flags=()
+            if [[ "$mode" == release ]]; then mode_flags=(--release); fi
+            cargo "+$WASM_TC" test "${common[@]}" "${mode_flags[@]}" --all-targets --features worker,supervisor --no-run
+            timeout --kill-after=10s 90s cargo "+$WASM_TC" test "${common[@]}" "${mode_flags[@]}" --all-targets --features worker,supervisor -- --test-threads=1 \
+              2>&1 | tee "ci-linux-kernel/$mode-tests.log"
+            for test in actual_kernel_denies_file_network_exec_and_new_fd direct_nonpipe_stdout_or_stdin_never_becomes_ready hard_wall_deadline_kills_and_reaps_before_ready unknown_reap_poison_blocks_next_job_until_exact_cleanup panic_unwind_preserves_unknown_reap_stage_until_confirmed_recovery panic_unwind_reaps_live_child_before_stage_cleanup actual_kernel_worker_signed_installed_permit_and_stale_scope; do
+              grep -E "^test .*${test} \.\.\. ok$" "ci-linux-kernel/$mode-tests.log"
+            done
+            if grep -Eq '^test result: ok\..*[1-9][0-9]* ignored' "ci-linux-kernel/$mode-tests.log"; then exit 1; fi
+          done
+          cargo "+$WASM_TC" build "${common[@]}" --release --no-default-features --features worker --bin lxseek-plugin-worker
+          worker="$CARGO_TARGET_DIR/$TARGET/release/lxseek-plugin-worker"
+          python3 -B tools/verify_plugin_isolation.py worker-header --target "$TARGET" "$worker" > ci-linux-kernel/worker-header.json
+          readelf -h -l -d "$worker" > ci-linux-kernel/worker-elf.txt
+          for feature in worker supervisor; do
+            cargo "+$WASM_TC" tree "${common[@]}" --no-default-features --features "$feature" \
+              --edges normal,build --prefix none --format '{p}|{f}' > "ci-linux-kernel/$feature-graph.txt"
+          done
+          python3 -B tools/verify_plugin_isolation.py graph --scope host --target "$TARGET" \
+            --root lxseek-rust-plugin-runtime --tree ci-linux-kernel/worker-graph.txt > ci-linux-kernel/worker-graph.json
+          PYTHONPATH=tools python3 -B - "$worker" <<'PY'
+          import hashlib,json,os,re,sys,zlib
+          from pathlib import Path
+          from verify_plugin_isolation import tree_rows,runtime_family,file_receipt,need,HOST_ZIP_TARGET
+          dest=Path("ci-linux-kernel"); worker=Path(sys.argv[1])
+          tree=dest/"supervisor-graph.txt"; deps=tree_rows(tree.read_text())
+          names={name for name,_,_ in deps}
+          need({"lxseek-rust-plugin-execution","lxseek-rust-plugin-package","lxseek-rust-plugin-contract"}<=names,
+               "missing supervisor/package roots")
+          need(not any(runtime_family(name) for name in names),"supervisor contains production interpreter/JIT dependency")
+          elf=(dest/"worker-elf.txt").read_text()
+          libs=re.findall(r"\(NEEDED\).*Shared library: \[([^]]+)\]",elf)
+          allowed={"libc.so.6","libgcc_s.so.1","libm.so.6","libdl.so.2","libpthread.so.0","librt.so.1"}
+          need(set(libs)<=allowed and len(libs)==len(set(libs)),"unexpected worker dynamic library")
+          interp="/lib64/ld-linux-x86-64.so.2" if os.environ["TARGET"].startswith("x86_64") else "/lib/ld-linux-aarch64.so.1"
+          need(f"[Requesting program interpreter: {interp}]" in elf,"worker ELF interpreter/target mismatch")
+          raw=worker.read_bytes()
+          codec=zlib.compressobj(9,zlib.DEFLATED,-15)
+          encoded=codec.compress(raw)+codec.flush()
+          receipt={"source_commit":os.environ["GITHUB_SHA"],"native_target":os.environ["TARGET"],
+                   "kind":"actual worker-only ELF + native synthetic kernel tests; not an installer",
+                   "worker":file_receipt(worker,32<<20),"worker_deflate9_payload_bytes":len(encoded),
+                   "payload_budget_bytes":HOST_ZIP_TARGET,"whole_installable_package_bytes":None,
+                   "dynamic_libraries":libs,"interpreter":interp,
+                   "supervisor_active_package_instances":len(deps),
+                   "supervisor_graph_sha256":hashlib.sha256(tree.read_bytes()).hexdigest(),
+                   "native_synthetic_sandbox_verified":True,"device_verified":False,
+                   "installer_verified":False,"release_eligible":False}
+          need(len(encoded)<=HOST_ZIP_TARGET,"worker compressed payload exceeds experiment budget")
+          (dest/"kernel-size-receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
+          print(json.dumps(receipt,sort_keys=True))
+          PY
+          cp platform/rust-plugin-execution/Cargo.lock ci-linux-kernel/execution.lock
+          (
+            cd ci-linux-kernel
+            sha256sum *.json *.txt *.log execution.lock > SHA256SUMS
+          )
+          git diff --exit-code
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-wasm-linux-kernel-check-${{ github.sha }}-${{ matrix.target }}
+          path: ci-linux-kernel/
+          if-no-files-found: error
+          retention-days: 7
