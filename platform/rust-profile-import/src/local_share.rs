@@ -10,7 +10,7 @@ fn hex(b: u8) -> Option<u8> {
         _ => None,
     }
 }
-fn unescape(text: &str, query: bool) -> Result<String, E> {
+pub(super) fn unescape(text: &str, query: bool) -> Result<String, E> {
     let b = text.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -55,7 +55,7 @@ fn escape(s: &str, query: bool) -> String {
     }
     out
 }
-fn host_port(s: &str) -> Result<(&str, u16), E> {
+pub(super) fn host_port(s: &str) -> Result<(&str, u16), E> {
     let (host, port) = if let Some(rest) = s.strip_prefix('[') {
         let (h, p) = rest.split_once("]:").ok_or(E::UnsupportedFormat)?;
         if h.parse::<Ipv6Addr>().is_err() {
@@ -82,7 +82,7 @@ fn host_port(s: &str) -> Result<(&str, u16), E> {
     }
     Ok((host, n))
 }
-fn bandwidth(s: &str) -> bool {
+pub(super) fn bandwidth(s: &str) -> bool {
     let (n, unit) = s.split_once(' ').map_or((s, None), |(a, b)| (a, Some(b)));
     !n.is_empty()
         && n.len() <= 6

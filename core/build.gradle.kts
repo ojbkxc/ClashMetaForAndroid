@@ -9,6 +9,7 @@ plugins {
 }
 
 val pureRust = providers.gradleProperty("cmfaRustNoGo").orNull == "true"
+val geoSeedExperiment = providers.gradleProperty("cmfaGeoSeedExperiment").orElse("false").get().toBooleanStrict()
 
 if (!pureRust) {
     apply(plugin = "golang-android")
@@ -87,13 +88,21 @@ if (!pureRust) {
     // Keep the legacy JNI class and loader out of every pure DEX including debug.
     val pureSources = layout.buildDirectory.dir("generated/pureSources")
     val preparePureSources = tasks.register<Sync>("preparePureSources") {
-        from("src/main/java") { exclude("**/bridge/Bridge.kt", "**/meow/core/MeowCore.kt") }
+        inputs.property("geoSeedExperiment", geoSeedExperiment)
+        from("src/main/java") {
+            exclude("**/bridge/Bridge.kt", "**/meow/core/MeowCore.kt")
+            if (geoSeedExperiment) exclude("**/rust/RustGeoSeedDecoder.kt")
+        }
+        if (geoSeedExperiment) from("src/geoSeedExperiment/java")
         from("src/main/java") {
             include("**/meow/core/MeowCore.kt")
             filter { line: String ->
-                if (line == "internal object MeowCore {")
-                    line + "\n    external fun nativeProfile(op: Int, primary: ByteArray, request: ByteArray): ByteArray?"
-                else line
+                if (line == "internal object MeowCore {") {
+                    line + "\n    external fun nativeProfile(op: Int, primary: ByteArray, request: ByteArray): ByteArray?" +
+                        (if (geoSeedExperiment)
+                            "\n    external fun nativeDecodeGeoSeed(inputFd: Int, outputFd: Int, offset: Long, encodedBytes: Long, encodedSha: String, rawBytes: Long, rawSha: String): Int"
+                        else "")
+                } else line
             }
         }
         into(pureSources)
@@ -133,6 +142,8 @@ if (providers.gradleProperty("cmfaEngine").orNull == "rust") {
         inputs.files(buildScript, rootProject.file("tools/prepare_meow_ffi.py"))
         inputs.property("meowReleaseProfile", meowReleaseProfile)
         inputs.property("pureRust", pureRust)
+        inputs.property("geoSeedExperiment", geoSeedExperiment)
+        if (geoSeedExperiment) inputs.file(rootProject.file("tools/prepare_geo_seed.py"))
         if (pureRust) {
             inputs.file(rootProject.file("tools/prepare_pure_profile.py"))
             for (part in listOf("import", "stage")) {
@@ -151,6 +162,7 @@ if (providers.gradleProperty("cmfaEngine").orNull == "rust") {
                 "--release-profile", meowReleaseProfile)
             meowSource.orNull?.let { arguments.addAll(listOf("--source", it)) }
             if (pureRust) arguments.add("--pure-profile")
+            if (geoSeedExperiment) arguments.add("--geo-seed-experiment")
             if (buildOffline) arguments.add("--offline")
             setArgs(arguments)
         }

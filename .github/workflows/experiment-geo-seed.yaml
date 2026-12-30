@@ -1,0 +1,122 @@
+name: Experimental pure Rust Geo seed A-B
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pure-rust-geo-experiment-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+      CLANG_PATH: /usr/bin/clang-18
+      CARGO_BUILD_JOBS: 3
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          submodules: false
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-disabled: true
+      - name: Download fixed prior verified Geo seed
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 52714092958
+          name: CMFA-rust-pure-unsigned-arm64-v8a
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/geo-seed-source
+      - name: Prepare Android and pinned Rust tools
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties && ! -e release.keystore ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y libclang-18-dev clang-18 ninja-build make perl pkg-config zstd libzstd1
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android
+          export MEOW_ANDROID_SOURCE="$RUNNER_TEMP/meow-android"
+          git init -q "$MEOW_ANDROID_SOURCE"
+          git -C "$MEOW_ANDROID_SOURCE" fetch --quiet --no-tags --depth=1 \
+            https://github.com/meow-rs/meow-android.git e182554db37682b81204f56c4960fec6e677ef6e
+          git -C "$MEOW_ANDROID_SOURCE" update-ref HEAD FETCH_HEAD
+          echo "MEOW_ANDROID_SOURCE=$MEOW_ANDROID_SOURCE" >> "$GITHUB_ENV"
+          echo "CMAKE=$ANDROID_HOME/cmake/3.22.1/bin/cmake" >> "$GITHUB_ENV"
+      - name: Check source, codec, JNI and comparator fixtures
+        run: |
+          set -euo pipefail
+          seed="$RUNNER_TEMP/geo-seed-source/cmfa-v2.0.3-rust-pure-alpha-arm64-v8a-unsigned.apk"
+          echo "ae3b61d1e6ffe04623164a784dd0a34ba7ef96c67f1129a3a4344545337298ba  $seed" | sha256sum --check --strict
+          python3 -B core/src/rust/test_build.py
+          python3 -B core/src/rust/test_profile_jni.py
+          cargo fetch --locked --manifest-path core/src/rust/geo-codec/Cargo.toml
+          cargo test --locked --offline --manifest-path core/src/rust/geo-codec/Cargo.toml
+          cargo test --locked --offline --release --manifest-path core/src/rust/geo-codec/Cargo.toml
+          CARGO_NET_OFFLINE=true python3 -B core/src/rust/test_geo_seed_jni.py
+          python3 -B -m unittest discover -s tools -p test_pure_rust_apk.py
+          python3 -B -m unittest discover -s tools -p test_prepare_geo_seed_experiment.py
+          python3 -B -m unittest discover -s tools -p test_geo_seed_experiment.py
+      - name: Build both APKs using the same decoder, source and runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          seed="$RUNNER_TEMP/geo-seed-source/cmfa-v2.0.3-rust-pure-alpha-arm64-v8a-unsigned.apk"
+          args=(-PcmfaEngine=rust -PcmfaRustNoGo=true -PcmfaGeoSeedExperiment=true
+                -PcmfaRustReleaseProfile=thin-lto-strip "-PcmfaGeoSeedSourceApk=$seed" --max-workers=3 --no-daemon)
+          mkdir -p ci-geo-experiment
+          for mode in raw zstd; do
+            tasks=(:app:assembleAlphaRelease)
+            if [[ "$mode" == raw ]]; then
+              tasks=(app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest
+                     service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest "${tasks[@]}")
+            fi
+            ./gradlew "${args[@]}" "-PcmfaGeoExperimentMode=$mode" "${tasks[@]}" --dry-run | tee "ci-geo-experiment/graph-$mode.txt"
+            grep -q '^:core:buildMeowArm64 ' "ci-geo-experiment/graph-$mode.txt"
+            grep -q '^:app:stageGeoSeedExperiment ' "ci-geo-experiment/graph-$mode.txt"
+            if grep -Ei '^:.*(Golang|buildCMake|externalNativeBuild|prepareMihomo|downloadGeoFiles)' "ci-geo-experiment/graph-$mode.txt"; then
+              echo "Unexpected legacy native task or live Geo download" >&2
+              exit 1
+            fi
+            ./gradlew "${args[@]}" "-PcmfaGeoExperimentMode=$mode" "${tasks[@]}" --stacktrace
+            apk=(build-rust-pure/app/outputs/apk/alpha/release/*.apk)
+            [[ ${#apk[@]} == 1 && ! -e signing.properties && ! -e release.keystore ]]
+            cp -- "${apk[0]}" "ci-geo-experiment/cmfa-geo-$mode-pure-arm64-v8a-experiment-unsigned.apk"
+          done
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          git diff --exit-code
+          {
+            echo "source_commit=$GITHUB_SHA"
+            sha256sum "$seed"
+            rustup run 1.100.1 rustc --version
+            zstd --version
+            java -version
+            sha256sum "$ANDROID_HOME/ndk/29.0.14206865/source.properties"
+          } > ci-geo-experiment/inputs.txt 2>&1
+      - name: Verify actual APKs, strict Geo decode and non-Geo equality
+        run: |
+          set -euo pipefail
+          code=$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' build.gradle.kts)
+          python3 -B tools/compare_android_geo_experiment.py \
+            --baseline ci-geo-experiment/cmfa-geo-raw-pure-arm64-v8a-experiment-unsigned.apk \
+            --candidate ci-geo-experiment/cmfa-geo-zstd-pure-arm64-v8a-experiment-unsigned.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/35.0.0/aapt2" --version-code "$code" \
+            | tee ci-geo-experiment/size-comparison.json
+          (cd ci-geo-experiment && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-geo-seed-experiment-${{ github.sha }}-unsigned
+          path: ci-geo-experiment/
+          if-no-files-found: error
+          retention-days: 7

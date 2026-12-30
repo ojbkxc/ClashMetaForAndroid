@@ -42,9 +42,10 @@ def release_profile_environment(name, environ):
     env.update(release_profile_overrides(name))
     return env
 
-def profile_target_dir(cache, name):
+def profile_target_dir(cache, name, geo_seed_experiment=False):
     release_profile_overrides(name)
-    return cache / f"target-{TOOLCHAIN}-{NDK}-api{API}-{name}"
+    suffix = "-geo-seed" if geo_seed_experiment else ""
+    return cache / f"target-{TOOLCHAIN}-{NDK}-api{API}-{name}{suffix}"
 
 def file_sha256(path):
     h = hashlib.sha256()
@@ -53,7 +54,7 @@ def file_sha256(path):
             h.update(block)
     return h.hexdigest()
 
-def check_elf(so, readelf, pure_profile=False):
+def check_elf(so, readelf, pure_profile=False, geo_seed_experiment=False):
     # Require a real little-endian AArch64 ELF64 shared library, and 16 KiB LOAD alignment.
     with so.open("rb") as f:
         header = f.read(64)
@@ -83,6 +84,9 @@ def check_elf(so, readelf, pure_profile=False):
     missing = set((PINS / "jni.exports").read_text().splitlines()) - exports
     if pure_profile and "Java_io_github_madeye_meow_core_MeowCore_nativeProfile" not in exports:
         raise ValueError("Rust profile JNI entry missing")
+    geo_symbol = "Java_io_github_madeye_meow_core_MeowCore_nativeDecodeGeoSeed"
+    if (geo_symbol in exports) != geo_seed_experiment:
+        raise ValueError("experimental Geo JNI export does not match build mode")
     if missing:
         raise ValueError(f"missing JNI exports ({len(missing)}), first: {min(missing)}")
     dyn = subprocess.check_output([readelf, "--wide", "--dynamic", so], text=True)
@@ -92,6 +96,8 @@ def check_elf(so, readelf, pure_profile=False):
         raise ValueError(f"unexpected Android ELF dynamic dependencies: {sorted(needed)}")
 
 def build(args):
+    if args.geo_seed_experiment and not args.pure_profile:
+        raise ValueError("Geo seed experiment requires pure Rust profile build")
     output = args.output.resolve()
     if output.name != SO:
         raise ValueError(f"expected output file named {SO}")
@@ -127,7 +133,7 @@ def build(args):
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     repo = repository(args.source, cache, args.offline)
-    target = profile_target_dir(cache, args.release_profile)
+    target = profile_target_dir(cache, args.release_profile, args.geo_seed_experiment)
     with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as tmp:
         tmp = Path(tmp)
         crate = tmp / "crate"
@@ -135,6 +141,9 @@ def build(args):
         if args.pure_profile:
             from prepare_pure_profile import attach
             attach(crate)
+        if args.geo_seed_experiment:
+            from prepare_geo_seed import attach as attach_geo
+            attach_geo(crate)
         # CMake stores this absolute path for subsequent Cargo invocations.
         target.mkdir(parents=True, exist_ok=True)
         wrapper = target / "arm64.cmake"
@@ -167,7 +176,7 @@ def build(args):
             args_build.append("--offline")
         subprocess.run(args_build, cwd=crate, env=env, check=True)
         built = target / TRIPLE / "release" / SO
-        check_elf(built, readelf, args.pure_profile)
+        check_elf(built, readelf, args.pure_profile, args.geo_seed_experiment)
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".meow-", delete=False) as staging:
             path = Path(staging.name)
@@ -186,6 +195,8 @@ def build(args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--pure-profile", action="store_true", help="link the Rust-only profile adapter")
+    p.add_argument("--geo-seed-experiment", action="store_true",
+                   help="opt-in static Geo decoder in the same pure Rust FFI")
     p.add_argument("--output", required=True, type=Path)
     p.add_argument("--ndk", default=os.environ.get("ANDROID_NDK_HOME"))
     p.add_argument("--source", type=Path, help="existing meow-android Git repository (read only)")

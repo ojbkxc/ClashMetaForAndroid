@@ -110,7 +110,7 @@ def verify_manifest(badging, tree, code, version):
     manifest_markers(tree)
 
 
-def verify_inventory(z, *, unsigned=True):
+def verify_inventory(z, *, unsigned=True, geo_experiment=False):
     infos=z.infolist()
     names=[i.filename for i in infos]
     require(len(names)==len(set(names)) and len(names)<=4096, "duplicate or oversized APK inventory")
@@ -138,8 +138,14 @@ def verify_inventory(z, *, unsigned=True):
             if head.startswith(b"dex\n"):
                 require(DEX_NAME.fullmatch(n), "hidden DEX payload")
     require(names.count(NATIVE)==1 and any(DEX_NAME.fullmatch(n) for n in names), "missing Meow or DEX")
-    for n in engine_gate.GEO:
-        require(n in names and z.getinfo(n).file_size>0, "missing offline data asset")
+    if geo_experiment:
+        from geo_seed_experiment import verify_geo
+        verify_geo(z, compressed=True)
+    else:
+        for n in engine_gate.GEO:
+            require(n in names and z.getinfo(n).file_size>0, "missing offline data asset")
+        require(not any(n.startswith("assets/geo-seed-experiment/") for n in names),
+                "unexpected experimental Geo assets in ordinary APK")
     for n in engine_gate.NOTICES:
         expected=ROOT/"core/src/rust"/n.rsplit("/",1)[1]
         require(n in names and z.read(n)==expected.read_bytes(), "pinned Rust notice mismatch")
@@ -200,7 +206,7 @@ class PureDex(dex_gate.Dex):
         return any(w&255 in (0x71,0x77) and operand in loaders for w,operand in zip(words,words[1:]))
 
 
-def verify_dex(z):
+def verify_dex(z, *, geo_decoder=False):
     native={}
     seen=set()
     views=[]
@@ -222,6 +228,12 @@ def verify_dex(z):
                 elif klass==LEGACY_BRIDGE:
                     require(not d.legacy_load_reference(code),"legacy Bridge still references native loader")
     require(all(native.get(k)==v for k,v in REQUIRED_NATIVE.items()), "missing required Meow JNI definition")
+    if geo_decoder:
+        require(native.get("nativeDecodeGeoSeed")==("I",("I","I","J","J",S,"J",S)),
+                "missing or wrong Geo decoder JNI definition")
+    else:
+        require("nativeDecodeGeoSeed" not in native,
+                "unexpected experimental Geo decoder in ordinary DEX")
     require(len(views)==1 and views[0][0]&0x601==1 and views[0][1]==[True],
             "missing concrete globe inflation constructor")
     return set(MEOW_JNI + n for n in native)
@@ -276,30 +288,32 @@ def check_no_go(data, sections, notes, dynamic, symbols):
     return exports
 
 
-def verify_native(z, jni):
+def verify_native(z, jni, *, geo_decoder=False):
     with tempfile.TemporaryDirectory() as d:
         p=Path(d)/Path(NATIVE).name
         with z.open(NATIVE) as src,p.open("wb") as dst:
             shutil.copyfileobj(src,dst)
-        check_elf(p,"readelf")
+        check_elf(p,"readelf",pure_profile=True,geo_seed_experiment=geo_decoder)
         data=p.read_bytes()
         android_api(data)
         def dump(*args):
             return subprocess.check_output(["readelf","--wide",*args,str(p)],text=True)
         exports=check_no_go(data,dump("--section-headers"),dump("--notes"),dump("--dynamic"),
                             dump("--dyn-syms","--syms"))
+        require((MEOW_JNI+"nativeDecodeGeoSeed" in exports)==geo_decoder,
+                "experimental Geo decoder ELF symbol does not match build mode")
         require(jni<=exports,"DEX native method does not have actual Meow JNI export")
 
 
-def verify(apk,aapt2,code,version):
+def verify(apk,aapt2,code,version, *, geo_experiment=False, geo_decoder=False):
     require(Path(apk).stat().st_size<=MAX_APK,"oversized APK")
     def dump(*args):
         return subprocess.check_output([str(aapt2),"dump",*args],text=True)
     verify_manifest(dump("badging",str(apk)),dump("xmltree",str(apk),"--file","AndroidManifest.xml"),code,version)
     with ZipFile(apk) as z:
-        verify_inventory(z)
-        native=verify_dex(z)
-        verify_native(z,native)
+        verify_inventory(z, geo_experiment=geo_experiment)
+        native=verify_dex(z, geo_decoder=geo_decoder or geo_experiment)
+        verify_native(z,native,geo_decoder=geo_decoder or geo_experiment)
         records=globe.parse_resources(dump("resources",str(apk)))
         globe.verify_texture(z,records)
         globe.verify_layout(z,records,lambda p:dump("xmltree",str(apk),"--file",p))

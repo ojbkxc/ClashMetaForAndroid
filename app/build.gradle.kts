@@ -39,7 +39,33 @@ tasks.getByName("clean", type = Delete::class) {
 
 // Build-generated data belongs in build/, keeping clean away from source assets.
 val geoAssets = layout.buildDirectory.dir("generated/geoAssets")
-android.sourceSets.getByName("main").assets.srcDir(geoAssets)
+val geoSeedExperiment = providers.gradleProperty("cmfaGeoSeedExperiment").orElse("false").get().toBooleanStrict()
+val geoExperimentMode = providers.gradleProperty("cmfaGeoExperimentMode").orNull
+val geoSeedSource = providers.gradleProperty("cmfaGeoSeedSourceApk").orNull
+require(if (geoSeedExperiment) geoExperimentMode in setOf("raw", "zstd") && !geoSeedSource.isNullOrBlank()
+        else geoExperimentMode == null && geoSeedSource == null) {
+    "Geo seed experiment requires explicit raw/zstd mode and pinned source APK"
+}
+val geoSeedAssets = layout.buildDirectory.dir("generated/geoSeedExperiment/${geoExperimentMode ?: "unused"}")
+android.sourceSets.getByName("main").assets.srcDir(if (geoSeedExperiment) geoSeedAssets else geoAssets)
+val stageGeoSeedExperiment = if (geoSeedExperiment) {
+    android.androidResources.noCompress.add("zst")
+    val script = rootProject.file("tools/prepare_geo_seed_experiment.py")
+    val sourceApk = rootProject.file(requireNotNull(geoSeedSource))
+    tasks.register<Exec>("stageGeoSeedExperiment") {
+        inputs.file(script)
+        inputs.file(sourceApk)
+        inputs.property("mode", requireNotNull(geoExperimentMode))
+        outputs.dir(geoSeedAssets)
+        val python = providers.environmentVariable("PYTHON").orElse(
+            if (System.getProperty("os.name").startsWith("Windows", true)) "python" else "python3").get()
+        executable(python)
+        doFirst {
+            setArgs(listOf(script.absolutePath, "--source-apk", sourceApk.absolutePath,
+                "--mode", requireNotNull(geoExperimentMode), "--output", geoSeedAssets.get().asFile.absolutePath))
+        }
+    }
+} else null
 
 val downloadGeoFiles by tasks.registering {
     val names = listOf("geoip.metadb", "geosite.dat")
@@ -80,4 +106,4 @@ val downloadGeoFiles by tasks.registering {
 }
 
 // Assets must exist before merging, even for clean parallel builds.
-tasks.named("preBuild") { dependsOn(downloadGeoFiles) }
+tasks.named("preBuild") { dependsOn(stageGeoSeedExperiment ?: downloadGeoFiles) }

@@ -60,15 +60,18 @@ class FilesProvider : DocumentsProvider() {
             try {
                 withTimeout(IO_TIMEOUT_MS) {
                     val path = Paths.resolve(documentId ?: "/")
+                    // Keep recovery check and actual descriptor open in one edit.
+                    // The lock is released before the caller reads the descriptor.
+                    ProfileProcessor.edit {
+                        val document = picker.pick(path, mode?.requestWrite ?: true)
 
-                    val document = picker.pick(path, mode?.requestWrite ?: true)
+                        require(document is FileDocument) {
+                            throw FileNotFoundException("invalid path $documentId")
+                        }
 
-                    require(document is FileDocument) {
-                        throw FileNotFoundException("invalid path $documentId")
+                        signal?.throwIfCanceled()
+                        ParcelFileDescriptor.open(document.file, m)
                     }
-
-                    signal?.throwIfCanceled()
-                    ParcelFileDescriptor.open(document.file, m)
                 }
             } finally {
                 signal?.setOnCancelListener(null)
@@ -82,17 +85,19 @@ class FilesProvider : DocumentsProvider() {
         runBlocking(Dispatchers.IO) {
             withTimeout(IO_TIMEOUT_MS) {
                 val path = Paths.resolve(documentPath)
-
                 if (path.relative == null)
                     throw IllegalArgumentException("invalid path $documentId")
 
-                val document = picker.pick(path, true)
+                // A writable pick may clone; retain the same lock through mutation.
+                ProfileProcessor.edit {
+                    val document = picker.pick(path, true)
 
-                require(document is FileDocument) {
-                    throw FileNotFoundException("invalid path $documentId")
+                    require(document is FileDocument) {
+                        throw FileNotFoundException("invalid path $documentId")
+                    }
+
+                    if (!document.file.deleteRecursively()) throw FileNotFoundException("Unable to delete file")
                 }
-
-                if (!document.file.deleteRecursively()) throw FileNotFoundException("Unable to delete file")
             }
         }
     }
@@ -106,25 +111,27 @@ class FilesProvider : DocumentsProvider() {
         return runBlocking(Dispatchers.IO) {
             withTimeout(IO_TIMEOUT_MS) {
                 val path = Paths.resolve(documentId ?: "/")
-
                 if (path.relative == null)
                     throw IllegalArgumentException("unable to rename $documentId")
 
-                val document = picker.pick(path, true)
+                // A writable pick may clone; retain the same lock through mutation.
+                ProfileProcessor.edit {
+                    val document = picker.pick(path, true)
 
-                require(document is FileDocument) {
-                    throw IllegalArgumentException("unable to rename $document")
+                    require(document is FileDocument) {
+                        throw IllegalArgumentException("unable to rename $document")
+                    }
+
+                    val parent = document.file.parentFile
+
+                    require(parent != null) {
+                        throw IllegalArgumentException("unable to rename $document")
+                    }
+
+                    if (!document.file.renameTo(parent.resolve(name))) throw FileNotFoundException("Unable to rename file")
+
+                    path.copy(relative = path.relative.dropLast(1) + name).toString()
                 }
-
-                val parent = document.file.parentFile
-
-                require(parent != null) {
-                    throw IllegalArgumentException("unable to rename $document")
-                }
-
-                if (!document.file.renameTo(parent.resolve(name))) throw FileNotFoundException("Unable to rename file")
-
-                path.copy(relative = path.relative.dropLast(1) + name).toString()
             }
         }
     }
@@ -139,14 +146,19 @@ class FilesProvider : DocumentsProvider() {
                 withTimeout(IO_TIMEOUT_MS) {
                     val doc = parentDocumentId ?: "/"
                     val path = Paths.resolve(doc)
-                    val documents = picker.list(path)
-
-                    MatrixCursor(resolveDocumentProjection(projection)).apply {
-                        documents.forEach {
-                            newRow().applyDocument(it)
-                                .add(D.COLUMN_DOCUMENT_ID, "$doc/${it.id}")
+                    suspend fun snapshot(): Cursor {
+                        val documents = picker.list(path)
+                        return MatrixCursor(resolveDocumentProjection(projection)).apply {
+                            documents.forEach {
+                                newRow().applyDocument(it)
+                                    .add(D.COLUMN_DOCUMENT_ID, "$doc/${it.id}")
+                            }
                         }
                     }
+                    // Root rows are purely virtual DB metadata; do not make
+                    // them wait for an unrelated profile's file transaction.
+                    if (path.uuid == null) snapshot()
+                    else ProfileProcessor.edit { snapshot() }
                 }
             } catch (_: Exception) {
                 // A failed directory read is not an empty, successful directory.
@@ -161,11 +173,15 @@ class FilesProvider : DocumentsProvider() {
                 withTimeout(IO_TIMEOUT_MS) {
                     val doc = documentId ?: "/"
                     val path = Paths.resolve(doc)
-                    val document = picker.pick(path, false)
-
-                    MatrixCursor(resolveDocumentProjection(projection)).apply {
-                        newRow().applyDocument(document).add(D.COLUMN_DOCUMENT_ID, doc)
+                    suspend fun snapshot(): Cursor {
+                        val document = picker.pick(path, false)
+                        return MatrixCursor(resolveDocumentProjection(projection)).apply {
+                            newRow().applyDocument(document).add(D.COLUMN_DOCUMENT_ID, doc)
+                        }
                     }
+                    // Virtual root/profile rows neither inspect nor clone files.
+                    if (path.scope == null) snapshot()
+                    else ProfileProcessor.edit { snapshot() }
                 }
             } catch (e: Exception) {
                 MatrixCursor(resolveDocumentProjection(projection))

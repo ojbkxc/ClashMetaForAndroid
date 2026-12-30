@@ -2,7 +2,11 @@
 //! Pure bounded import candidate, no I/O/network/runtime startup.
 use base64::{engine::general_purpose, Engine as _};
 use serde_json::{json, Value};
+mod foreign_singbox;
 mod gate;
+mod node_feeds;
+pub use foreign_singbox::prepare_singbox_nodes;
+pub use node_feeds::{prepare_remote_uri_list, FeedFailure, FeedProtocol};
 mod local_share;
 pub use local_share::local_node_share;
 mod local_targets;
@@ -20,6 +24,8 @@ pub enum ImportKind {
     Native,
     NativeBase64,
     ExactLocalShare,
+    RemoteUriList,
+    ForeignSingBox,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ImportError {

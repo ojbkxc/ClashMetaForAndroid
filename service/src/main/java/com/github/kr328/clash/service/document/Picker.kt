@@ -9,6 +9,7 @@ import com.github.kr328.clash.service.data.PendingDao
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.service.util.pendingDir
+import java.io.File
 import java.io.FileNotFoundException
 import java.util.*
 
@@ -48,17 +49,19 @@ class Picker(private val context: Context) {
             )
         }
 
+        // FilesProvider holds ProfileProcessor.edit through the selected
+        // operation (including descriptor open). Never read or clone an
+        // installed profile whose previous save remains unresolved.
+        val installed = context.importedDir.resolve(path.uuid.toString())
+        requireProfileDocumentAccess(installed, path.scope, writable)
         if (writable) {
-            cloneToPending(path.uuid)
+            cloneToPending(path.uuid, installed)
         }
 
         val imported = ImportedDao().queryByUUID(path.uuid)
         val pending = PendingDao().queryByUUID(path.uuid)
 
         if (path.scope == null) {
-            if (writable)
-                throw IllegalArgumentException("invalid open mode")
-
             return VirtualDocument(
                 id = path.uuid.toString(),
                 name = pending?.name ?: imported?.name
@@ -120,7 +123,7 @@ class Picker(private val context: Context) {
         )
     }
 
-    private suspend fun cloneToPending(uuid: UUID) {
+    private suspend fun cloneToPending(uuid: UUID, source: File) {
         if (PendingDao().queryByUUID(uuid) != null)
             return
 
@@ -138,7 +141,6 @@ class Picker(private val context: Context) {
             )
         )
 
-        val source = context.importedDir.resolve(uuid.toString())
         val target = context.pendingDir.resolve(uuid.toString())
 
         target.deleteRecursively()

@@ -6,7 +6,7 @@
     <string name="subscription_issue_network">Cannot securely reach the subscription server. Check your network and try again.</string>
     <string name="subscription_issue_format">Not a usable Clash configuration. Check the subscription format and its providers.</string>
     <string name="subscription_issue_storage">Cannot save the subscription. Check free storage and try again.</string>
-    <string name="subscription_issue_storage_recovery">A previous subscription save did not finish. Original files were preserved. Contact support for recovery.</string>
+    <string name="subscription_issue_storage_recovery">A previous subscription save did not finish. Original files were preserved. Do not delete or re-import the subscription. Tell support the save was interrupted; do not send subscription links or raw configuration files.</string>
     <string name="subscription_issue_changed">The subscription or selected account changed. Reopen it before retrying.</string>
     <string name="subscription_issue_draft">There are unsaved changes. Save or discard the draft before syncing.</string>
     <string name="subscription_issue_unknown">Could not update the subscription. Check the link before retrying.</string>

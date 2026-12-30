@@ -92,6 +92,40 @@ class PureRustGateTests(unittest.TestCase):
         # In a real package a single JNI declaration cannot satisfy all 15 ABI contracts.
         with archive_items(entries) as z,self.assertRaises(ValueError):g.verify_dex(z)
 
+    def test_geo_decoder_is_exact_opt_in_in_dex(self):
+        decoder=single_method_dex(owner=g.MEOW,member="nativeDecodeGeoSeed",result="I",
+                                  args=("I","I","J","J",g.S,"J",g.S),access=0x102)
+        wrong=single_method_dex(owner=g.MEOW,member="nativeDecodeGeoSeed",result="V",args=(),access=0x102)
+        with patch.dict(g.REQUIRED_NATIVE,{},clear=True):
+            with archive_items([("classes.dex",decoder),("classes2.dex",view())]) as z:
+                self.assertEqual(g.verify_dex(z,geo_decoder=True),{g.MEOW_JNI+"nativeDecodeGeoSeed"})
+                with self.assertRaisesRegex(ValueError,"unexpected experimental Geo decoder"):
+                    g.verify_dex(z)
+            for native in (meow(),wrong):
+                with archive_items([("classes.dex",native),("classes2.dex",view())]) as z:
+                    with self.assertRaisesRegex(ValueError,"missing or wrong Geo decoder"):
+                        g.verify_dex(z,geo_decoder=True)
+
+    def test_geo_decoder_is_exact_opt_in_in_elf(self):
+        init=g.MEOW_JNI+"nativeInit"
+        geo=g.MEOW_JNI+"nativeDecodeGeoSeed"
+        with archive_items(FIXTURE) as z,patch.object(g,"check_elf") as elf,patch.object(g,"android_api"):
+            for has_symbol in (False,True):
+                symbols=SYMBOL+("\n2: 0000 32 FUNC GLOBAL DEFAULT 12 "+geo if has_symbol else "")
+                def command(args,text):
+                    if "--dynamic" in args:return DYNAMIC
+                    if "--dyn-syms" in args:return symbols
+                    return ""
+                with patch.object(g.subprocess,"check_output",side_effect=command):
+                    for experiment in (False,True):
+                        native={init,geo} if experiment else {init}
+                        if has_symbol==experiment:
+                            g.verify_native(z,native,geo_decoder=experiment)
+                        else:
+                            with self.assertRaisesRegex(ValueError,"Geo decoder ELF symbol"):
+                                g.verify_native(z,native,geo_decoder=experiment)
+                        self.assertEqual(elf.call_args.kwargs,{"pure_profile":True,"geo_seed_experiment":experiment})
+
     def test_go_elf_runtime_markers_and_linked_closure(self):
         self.assertEqual(g.check_no_go(b"fixture", "", "", DYNAMIC,SYMBOL),{g.MEOW_JNI+"nativeInit"})
         for data,sec,notes,dyn,sym in (

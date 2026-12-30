@@ -26,6 +26,13 @@ val cmfaEngine = providers.gradleProperty("cmfaEngine").orElse("go").get()
 require(cmfaEngine in setOf("go", "rust")) { "cmfaEngine must be go or rust" }
 val pureRust = providers.gradleProperty("cmfaRustNoGo").orElse("false").get().toBooleanStrict()
 require(!pureRust || cmfaEngine == "rust") { "cmfaRustNoGo requires -PcmfaEngine=rust" }
+val geoSeedExperiment = providers.gradleProperty("cmfaGeoSeedExperiment").orElse("false").get().toBooleanStrict()
+require(!geoSeedExperiment || pureRust) { "cmfaGeoSeedExperiment requires pure Rust" }
+// This opt-in comparison is deliberately unsigned. Ordinary signing keeps
+// its existing configuration and is unaffected when the experiment is off.
+require(!geoSeedExperiment || (!file("signing.properties").exists() && !file("release.keystore").exists())) {
+    "Geo seed experiment requires an unsigned build"
+}
 val rustRoot = if (pureRust) "build-rust-pure" else "build-rust"
 if (cmfaEngine == "rust") layout.buildDirectory.set(layout.projectDirectory.dir(rustRoot))
 
@@ -61,6 +68,7 @@ subprojects {
             buildConfigField("String", "CORE_ENGINE", "\"$cmfaEngine\"")
 
             buildConfigField("boolean", "PURE_RUST", pureRust.toString())
+            buildConfigField("boolean", "GEO_SEED_EXPERIMENT", geoSeedExperiment.toString())
             minSdk = 21
             targetSdk = 35
 

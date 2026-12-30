@@ -14,13 +14,21 @@ object GeoDatabaseFiles {
         "geosite.dat" to listOf("geosite.dat"),
     )
 
-    internal fun prepare(dir: File, openAsset: (String) -> InputStream) = locked(dir) {
+    internal fun prepare(dir: File, openAsset: (String) -> InputStream) =
+        prepareWithWriter(dir) { asset, output ->
+            openAsset(asset).use { input -> copyRaw(input, output) }
+        }
+
+    /** One installer/lock/alias/rename path. Only the missing bundled seed
+     * source-to-pending writer is replaceable by the experimental decoder.
+     * It must not return until a definitive integrity receipt is verified. */
+    internal fun prepareWithWriter(dir: File, writeAsset: (String, FileOutputStream) -> Unit) = locked(dir) {
         val files = dataFiles(dir)
         for ((asset, aliases) in bundled) {
             val target = files.firstOrNull { file -> aliases.any { file.name.equals(it, true) } }
                 ?: dir.resolve(asset)
             if (target.isFile && target.length() > 0) continue
-            openAsset(asset).use { replaceLocked(target, it) }
+            replaceLocked(target) { output -> writeAsset(asset, output) }
         }
     }
 
@@ -55,12 +63,20 @@ object GeoDatabaseFiles {
         }
     }
 
-    private fun replaceLocked(target: File, input: InputStream) {
+    private fun copyRaw(input: InputStream, output: FileOutputStream) {
+        if (input.copyTo(output) == 0L) throw IOException("Empty geo database")
+    }
+
+    private fun replaceLocked(target: File, input: InputStream) =
+        replaceLocked(target) { output -> copyRaw(input, output) }
+
+    private fun replaceLocked(target: File, write: (FileOutputStream) -> Unit) {
         // Fixed, hidden, same-directory staging is reclaimed even after a process dies.
         val tmp = File(target.parentFile, ".geo-install.pending")
         try {
             FileOutputStream(tmp).use { output ->
-                if (input.copyTo(output) == 0L) throw IOException("Empty geo database")
+                write(output)
+                if (output.channel.size() <= 0) throw IOException("Empty geo database")
                 output.fd.sync()
             }
             if (!tmp.renameTo(target)) throw IOException("Could not install geo database")

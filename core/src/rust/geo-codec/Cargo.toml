@@ -1,0 +1,12 @@
+[package]
+name = "lxseek-geo-codec"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "GPL-3.0-only"
+description = "Bounded native Geo database seed decoder (host fixture harness, not an APK library)"
+
+[dependencies]
+zstd = { version = "=0.14.6", default-features = false }
+sha2 = "=0.10.9"

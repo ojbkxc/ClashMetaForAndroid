@@ -1,0 +1,24 @@
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1969,4 +1969,12 @@
+ [[package]]
++name = "lxseek-geo-codec"
++version = "0.1.0"
++dependencies = [
++ "sha2",
++ "zstd",
++]
++
++[[package]]
+ name = "lxseek-rust-profile-stage"
+ version = "0.1.0"
+ dependencies = [
+@@ -2056,6 +2064,7 @@
+  "libc",
+  "log",
+  "lwip",
++ "lxseek-geo-codec",
+  "lxseek-rust-profile-stage",
+  "maxminddb",
+  "meow-api",

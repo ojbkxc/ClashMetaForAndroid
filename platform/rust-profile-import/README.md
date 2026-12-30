@@ -15,8 +15,9 @@ network transfer, session identity, Meow validation and commit.
   must reproduce the source exactly after one optional terminal LF.
   VLESS URI remains unsupported because the current Rust preview cannot preserve
   its explicit xudp setting. Native VLESS static fields retain the existing
-  strict allowlist. Foreign lists/formats/provider-based configurations are not
-  converted by this candidate.
+  strict allowlist. The original normalize() dispatcher still does not convert foreign
+  lists/formats/provider-based configurations. A separate strict subset is
+  described in NODE-FEEDS.md.
 * The same static protocol/profile/group/rule allowlist as the existing Go
   Rust preview, with tighter bounds and scalar interpretation. Alias, anchor,
   explicit tag, duplicate/non-string mapping key, multiple documents, unsafe

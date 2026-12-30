@@ -1,0 +1,229 @@
+use base64::{engine::general_purpose, Engine as _};
+use rust_profile_import::{
+    prepare_remote_uri_list, prepare_singbox_nodes, FeedProtocol, ImportError, ImportKind,
+};
+use serde_json::{json, Value};
+const URI:&str="# remote fixture\nhysteria2://fixture%3A%40%2F%E5%AF%86@hy.example.invalid:443?alpn=h3&down=20+Mbps&sni=hy.example.invalid&up=10+Mbps#Tokyo\nanytls://fixture%3A%40%2F%23%3F%E5%AF%86@at.example.invalid:8443?sni=at.example.invalid#Tokyo\nhy2://fixture@[2001:db8::1]?insecure=0&sni=hy.example.invalid#DIRECT\nanytls://fixture@a.example.invalid:443#Tokyo-01\nanytls://fixture@b.example.invalid:443\n";
+const SING: &str = r#"{"outbounds":[{"type":"hysteria2","tag":"Tokyo","server":"hy.example.invalid","server_port":443,"password":"fixture:@/密","tls":{"enabled":true,"server_name":"hy.example.invalid","insecure":false,"alpn":["h3"]},"up_mbps":10,"down_mbps":20},{"type":"anytls","tag":"Tokyo","server":"at.example.invalid","server_port":8443,"password":"fixture:@/#?密","tls":{"enabled":true,"server_name":"at.example.invalid","insecure":false,"alpn":["h2","http/1.1"]},"idle_session_check_interval":"30s","idle_session_timeout":"60s","min_idle_session":2},{"type":"http","tag":"DIRECT","server":"h.example.invalid","server_port":443,"username":"fixture","password":"pass","tls":{"enabled":true,"server_name":"h.example.invalid"}},{"type":"socks","server":"s.example.invalid","server_port":1080,"username":"fixture","password":"pass","version":"5","network":"tcp"}]}"#;
+fn doc(rows: Vec<Value>, names: &[&str]) -> Value {
+    json!({"mode":"rule","proxies":rows,"proxy-groups":[{"name":"PROXY","type":"select","proxies":names}],"rules":["MATCH,PROXY"]})
+}
+#[test]
+fn uri_list_legacy_exact_nodes_and_names() {
+    let names = [
+        "Tokyo",
+        "Tokyo-01",
+        "DIRECT (2)",
+        "Tokyo-01 (2)",
+        "b.example.invalid:443",
+    ];
+    let expected = doc(
+        vec![
+            json!({"name":names[0],"type":"hysteria2","server":"hy.example.invalid","port":443,"password":"fixture:@/密","sni":"hy.example.invalid","skip-cert-verify":false,"up":"10 Mbps","down":"20 Mbps","alpn":["h3"]}),
+            json!({"name":names[1],"type":"anytls","server":"at.example.invalid","port":8443,"password":"fixture:@/#?密","sni":"at.example.invalid","skip-cert-verify":false,"udp":true}),
+            json!({"name":names[2],"type":"hysteria2","server":"2001:db8::1","port":443,"password":"fixture","sni":"hy.example.invalid","skip-cert-verify":false}),
+            json!({"name":names[3],"type":"anytls","server":"a.example.invalid","port":443,"password":"fixture","skip-cert-verify":false,"udp":true}),
+            json!({"name":names[4],"type":"anytls","server":"b.example.invalid","port":443,"password":"fixture","skip-cert-verify":false,"udp":true}),
+        ],
+        &names,
+    );
+    for bytes in [
+        URI.as_bytes().to_vec(),
+        general_purpose::STANDARD.encode(URI).into_bytes(),
+        general_purpose::URL_SAFE_NO_PAD.encode(URI).into_bytes(),
+    ] {
+        let p = prepare_remote_uri_list(&bytes).unwrap();
+        assert_eq!(p.kind(), ImportKind::RemoteUriList);
+        assert_eq!(p.checked_tree(), &expected);
+        assert_eq!(
+            serde_json::from_slice::<Value>(p.primary_bytes()).unwrap(),
+            expected
+        )
+    }
+}
+#[test]
+fn uri_failure_is_atomic_and_redacted() {
+    let first = "anytls://fixture@example.invalid:443#ok\n";
+    for invalid in [
+        "vless://fixture@example.invalid:443#bad",
+        "anytls://fixture@example.invalid:443?x=unknown#bad",
+        "anytls://fixture@example.invalid:443?insecure=1#bad",
+        "anytls://fixture@example.invalid:443?sni=a&sni=a#bad",
+        "anytls://%ff@example.invalid:443#bad",
+        "anytls://a:b@example.invalid:443#bad",
+        "hysteria2://fixture@example.invalid:443?alpn=h2#bad",
+        "anytls://fixture@example.invalid:443#Shared%20node",
+        "anytls://fixture@example.invalid:443#%20Shared%20node",
+        "not a uri",
+    ] {
+        let err = prepare_remote_uri_list(format!("{first}{invalid}").as_bytes())
+            .err()
+            .unwrap();
+        assert_eq!(err.row, Some(2));
+    }
+}
+#[test]
+fn singbox_node_only_legacy_exact_fields() {
+    let names = ["Tokyo", "Tokyo (2)", "DIRECT (2)", "Node 4"];
+    let expected = doc(
+        vec![
+            json!({"name":names[0],"type":"hysteria2","server":"hy.example.invalid","port":443,"password":"fixture:@/密","sni":"hy.example.invalid","skip-cert-verify":false,"up":"10 Mbps","down":"20 Mbps","alpn":["h3"]}),
+            json!({"name":names[1],"type":"anytls","server":"at.example.invalid","port":8443,"password":"fixture:@/#?密","sni":"at.example.invalid","skip-cert-verify":false,"udp":true,"alpn":["h2","http/1.1"],"idle-session-check-interval":30,"idle-session-timeout":60,"min-idle-session":2}),
+            json!({"name":names[2],"type":"http","server":"h.example.invalid","port":443,"username":"fixture","password":"pass","tls":true,"sni":"h.example.invalid","skip-cert-verify":false}),
+            json!({"name":names[3],"type":"socks5","server":"s.example.invalid","port":1080,"username":"fixture","password":"pass","udp":false}),
+        ],
+        &names,
+    );
+    for bytes in [
+        SING.as_bytes().to_vec(),
+        general_purpose::STANDARD.encode(SING).into_bytes(),
+    ] {
+        let p = prepare_singbox_nodes(&bytes).unwrap();
+        assert_eq!(p.kind(), ImportKind::ForeignSingBox);
+        assert_eq!(p.checked_tree(), &expected)
+    }
+}
+#[test]
+fn singbox_never_discards_policy_or_inexact_fields() {
+    let err = prepare_singbox_nodes(SING.replace("\"30s\"", "\"30.5s\"").as_bytes())
+        .err()
+        .unwrap();
+    assert_eq!(err.row, Some(2));
+    assert_eq!(err.protocol, FeedProtocol::AnyTls);
+    let err = prepare_singbox_nodes(
+        SING.replace("\"network\":\"tcp\"", "\"network\":\"udp\"")
+            .as_bytes(),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(err.row, Some(4));
+    assert_eq!(err.protocol, FeedProtocol::Socks5);
+    let policy = format!("{{\"route\":{{\"final\":\"direct\"}},{}", &SING[1..]);
+    assert_eq!(
+        prepare_singbox_nodes(policy.as_bytes())
+            .err()
+            .unwrap()
+            .reason,
+        ImportError::ProfileOptions
+    );
+    for altered in [
+        SING.replace("\"insecure\":false", "\"insecure\":true"),
+        SING.replace(
+            "\"up_mbps\":10",
+            "\"up_mbps\":10,\"obfs\":{\"type\":\"salamander\",\"password\":\"s\"}",
+        ),
+        SING.replace(
+            "\"tag\":\"Tokyo\"",
+            "\"tag\":\"Tokyo\",\"tag\":\"duplicate\"",
+        ),
+        SING.replace("\"type\":\"http\"", "\"type\":\"vmess\""),
+        SING.replace("\"min_idle_session\":2", "\"min_idle_session\":65"),
+    ] {
+        assert!(prepare_singbox_nodes(altered.as_bytes()).is_err())
+    }
+}
+
+// Go1.26.12 actual unchanged baseline native/config normalization, after
+// explicitly removing only the known empty URI-converter placeholders,
+// verifying identical AnyTLS username/password, and checking the original
+// strict gate. Foreign sing-box output needs no such correction. Runtime
+// semantic JSON and legacy target map serialized by the pinned Go YAML and
+// encoding/json implementation, not Rust-generated expectations.
+#[test]
+fn actual_go_oracle_feed_primary_runtime_and_target_hashes() {
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+    fn hash(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+    for (prepared, primary, runtime, targets) in [
+        (
+            prepare_remote_uri_list(URI.as_bytes()).unwrap(),
+            "8eec2d83fa4f10253251948c729394bc4b51c3b831cda24dde3d77dea55e9515",
+            "805110032e85776c150042f6bf342d126eb2575d92174340ee872d4c3d8f9d84",
+            "1d8b7ea97d9efab11f08e55546229533887e647fefd63b0a230fcfde79ec3b28",
+        ),
+        (
+            prepare_singbox_nodes(SING.as_bytes()).unwrap(),
+            "5246e84358586316ae51acc499f48e6a6c9ca1147606cd138428bc451c2df994",
+            "ace43ceae63ab0a48e300412844b4aa62f2b3062b28e36b77c78a53d399065db",
+            "68f1fc4b4afa3968703f6cf899aa9e1beffffc79547a5aa5f2735e5e1a159ae1",
+        ),
+    ] {
+        assert_eq!(hash(prepared.primary_bytes()), primary);
+        assert_eq!(hash(prepared.runtime_bytes()), runtime);
+        let fingerprints: BTreeMap<_, _> = prepared
+            .checked_static_targets()
+            .unwrap()
+            .into_iter()
+            .map(|(name, target)| (name, target.fingerprint))
+            .collect();
+        assert_eq!(hash(&serde_json::to_vec(&fingerprints).unwrap()), targets);
+    }
+}
+
+#[test]
+fn strict_bounds_and_source_kind_never_change_original_dispatch() {
+    use rust_profile_import::{normalize, Origin, MAX_BYTES, MAX_NODES};
+    let one = "anytls://fixture@example.invalid:443#node\n";
+    let good = one.repeat(MAX_NODES);
+    let result = prepare_remote_uri_list(good.as_bytes()).unwrap();
+    assert_eq!(
+        result.checked_tree()["proxies"].as_array().unwrap().len(),
+        MAX_NODES
+    );
+    assert_eq!(
+        prepare_remote_uri_list(one.repeat(MAX_NODES + 1).as_bytes())
+            .err()
+            .unwrap()
+            .reason,
+        ImportError::Size
+    );
+    assert_eq!(
+        prepare_remote_uri_list(&vec![b'a'; MAX_BYTES + 1])
+            .err()
+            .unwrap()
+            .reason,
+        ImportError::Size
+    );
+    assert_eq!(
+        prepare_singbox_nodes(&vec![b'a'; MAX_BYTES + 1])
+            .err()
+            .unwrap()
+            .reason,
+        ImportError::Size
+    );
+    assert!(normalize(URI.as_bytes(), Origin::Fetched).is_err());
+    assert!(normalize(SING.as_bytes(), Origin::Fetched).is_err());
+    assert!(prepare_remote_uri_list(format!("\u{feff}\u{feff}{one}").as_bytes()).is_err());
+    let marker =
+        general_purpose::STANDARD.encode("anytls://fixture@example.invalid:443#Shared%20node");
+    assert!(prepare_remote_uri_list(marker.as_bytes()).is_err());
+    let invalid = prepare_remote_uri_list(b"anytls://fixture@host.invalid:0#node")
+        .err()
+        .unwrap();
+    assert_eq!(invalid.row, Some(1));
+    assert_eq!(invalid.protocol, FeedProtocol::AnyTls);
+}
+
+#[test]
+fn singbox_standalone_label_and_exact_tls_network_auth() {
+    let base = json!({"type":"http","server":"example.invalid","server_port":80});
+    let p = prepare_singbox_nodes(
+        &serde_json::to_vec(&json!({"name":"Example","outbounds":[base]})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        p.checked_tree()["proxies"][0],
+        json!({"name":"Example","type":"http","server":"example.invalid","port":80,"tls":false})
+    );
+    for bad in [
+        json!({"type":"http","server":"example.invalid","server_port":80,"username":"someone"}),
+        json!({"type":"http","server":"example.invalid","server_port":80,"tls":{"enabled":false,"server_name":"bad.invalid"}}),
+        json!({"type":"http","server":"example.invalid","server_port":80,"tls":{"enabled":true,"alpn":["http/1.1"]}}),
+        json!({"type":"socks","server":"example.invalid","server_port":1080,"version":"4"}),
+        json!({"type":"anytls","server":"example.invalid","server_port":443,"password":"fixture","tls":{"enabled":true,"utls":{"enabled":false}}}),
+    ] {
+        assert!(prepare_singbox_nodes(&serde_json::to_vec(&bad).unwrap()).is_err())
+    }
+}
