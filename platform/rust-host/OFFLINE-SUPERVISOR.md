@@ -35,7 +35,15 @@ aarch64; all other OSes fail closed. Only unprivileged x86_64 was executed.
 3. Successful `start` returns only the admitted launch ticket. The worker
    independently stages/runs/reaps, with a deadline no greater than ten
    seconds (or remaining lifecycle launch deadline, whichever is shorter),
-   including staging. Missing OS completion remains uncertain, even if a
+   including staging. A Linux executable may transiently return ETXTBSY
+   when an unrelated concurrent fork inherits the just-staged writable
+   descriptor until its own exec. Only this exact unsuccessful exec
+   (Rust's Unix spawn has already reaped the failed child before returning
+   the errno) allows at most two 15ms retries within the original admitted
+   attempt. Each retry rechecks the private staged file's identity,
+   owner/mode, size and digest and repeats every isolation step. Stop or
+   deadline wins; no other spawn error or successful/unknown child is
+   retryable. Missing OS completion remains uncertain, even if a
    filesystem or kernel call could not be interrupted.
 4. `Observed` means the worker actually acquired a pidfd for its direct
    unreaped child and verified pid/start ticks, all uid fields and staged
@@ -87,4 +95,9 @@ fork calls; it cannot run real proxy traffic. These tests exercise actual
 local child identity, exact stop, duplicate/stale rejection, deadline without
 caller polling, pending cancellation, pin mutation, failed attempt recording,
 real exit, cleanup and drop cancellation. The journal fixture is in memory,
-not a claim of durable persistence. Existing validator tests remain separate.
+not a claim of durable persistence. The Linux worker's unit tests also
+hold a real writable descriptor across a synthetic executable's chmod
+to deterministically induce ETXTBSY, release that descriptor only at
+the failed-exec retry boundary, and verify actual isolated exit, bounded
+permanent failure, stop and digest mismatch. They do not simulate real
+daemon runtime or weaken sandbox admission. Existing validator tests remain separate.

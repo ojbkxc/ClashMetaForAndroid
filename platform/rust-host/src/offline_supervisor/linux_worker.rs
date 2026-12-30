@@ -1,11 +1,13 @@
 use super::*;
 use crate::linux::{isolate, sandbox_filter, stage_engine, verify_root, write_config};
 use lxseek_rust_module_lifecycle::ValidatedLaunch;
+use sha2::{Digest as _, Sha256};
 use std::{
-    fs,
+    fs::{self, OpenOptions},
+    io::{self, Read},
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     os::unix::{
-        fs::MetadataExt,
+        fs::{MetadataExt, OpenOptionsExt},
         process::{CommandExt, ExitStatusExt},
     },
     path::Path,
@@ -15,7 +17,7 @@ use std::{
 // Reuse the existing validated isolation and exact executable staging. This
 // worker deliberately has no runtime/daemon argv, inherited network fd,
 // configuration callback, stdout log, or arbitrary shell escape hatch.
-fn spawn(binary: &Path, dir: &Path) -> Result<OsChild, HostError> {
+fn spawn(binary: &Path, dir: &Path) -> io::Result<OsChild> {
     let filter = sandbox_filter();
     let mut cmd = OsCommand::new(binary);
     cmd.current_dir(dir)
@@ -50,7 +52,120 @@ fn spawn(binary: &Path, dir: &Path) -> Result<OsChild, HostError> {
             isolate(&filter)
         });
     }
-    cmd.spawn().map_err(|_| HostError::IsolationUnavailable)
+    cmd.spawn()
+}
+
+// An unrelated concurrent fork can inherit a writable descriptor for the
+// newly staged file until that sibling executes. Linux rejects execution
+// while any such descriptor stays open (ETXTBSY). Rust 1.100.1's Unix
+// Command::spawn forks, reads the pre-exec/exec errno and explicitly waits
+// for the failed child before returning Err. Only this exact failed exec
+// is retryable; an unknown exit, successful spawn or any other errno is not.
+const MAX_TEXT_BUSY_RETRIES: usize = 2;
+const TEXT_BUSY_RETRY_DELAY: Duration = Duration::from_millis(15);
+
+fn staged_identity(m: &fs::Metadata, uid: u32) -> Result<(u64, u64, u64), HostError> {
+    if !m.is_file()
+        || m.uid() != uid
+        || m.mode() & 0o777 != 0o500
+        || m.nlink() != 1
+        || m.len() == 0
+        || m.len() > crate::MAX_ENGINE_BYTES
+    {
+        return Err(HostError::IntegrityMismatch);
+    }
+    Ok((m.dev(), m.ino(), m.len()))
+}
+
+fn reverify_staged(
+    binary: &Path,
+    dir: &Path,
+    expected: (u64, u64, u64),
+    spec: ValidatedLaunch,
+) -> Result<(), HostError> {
+    verify_root(dir)?;
+    let mut f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(binary)
+        .map_err(|_| HostError::IntegrityMismatch)?;
+    if staged_identity(&f.metadata().map_err(|_| HostError::Io)?, spec.expected_uid)? != expected {
+        return Err(HostError::IntegrityMismatch);
+    }
+    let mut sha = Sha256::new();
+    let mut count = 0u64;
+    let mut buffer = [0u8; 32 * 1024];
+    loop {
+        let n = f.read(&mut buffer).map_err(|_| HostError::Io)?;
+        if n == 0 {
+            break;
+        }
+        count = count
+            .checked_add(n as u64)
+            .ok_or(HostError::IntegrityMismatch)?;
+        if count > expected.2 {
+            return Err(HostError::IntegrityMismatch);
+        }
+        sha.update(&buffer[..n]);
+    }
+    let hash: [u8; 32] = sha.finalize().into();
+    if count != expected.2
+        || hash != spec.executable.bytes()
+        || staged_identity(&f.metadata().map_err(|_| HostError::Io)?, spec.expected_uid)?
+            != expected
+        || staged_identity(
+            &fs::symlink_metadata(binary).map_err(|_| HostError::IntegrityMismatch)?,
+            spec.expected_uid,
+        )? != expected
+    {
+        return Err(HostError::IntegrityMismatch);
+    }
+    Ok(())
+}
+
+/// Fixed, bounded retry confined to the same admitted launch ticket. The
+/// pause is private; production uses thread::sleep, while unit tests release
+/// a real locally-held file descriptor at the exact failed exec boundary.
+fn spawn_text_busy(
+    binary: &Path,
+    dir: &Path,
+    spec: ValidatedLaunch,
+    shared: &Shared,
+    accepted: Instant,
+    runtime: Duration,
+    mut pause: impl FnMut(Duration),
+) -> Result<OsChild, ExitReason> {
+    let host_failure = ExitReason::HostFailure;
+    let expected = staged_identity(
+        &fs::symlink_metadata(binary).map_err(|_| host_failure(HostError::IntegrityMismatch))?,
+        spec.expected_uid,
+    )
+    .map_err(host_failure)?;
+    for attempt in 0..=MAX_TEXT_BUSY_RETRIES {
+        if let Some(reason) = requested(shared, accepted, runtime) {
+            return Err(reason);
+        }
+        if attempt != 0 {
+            reverify_staged(binary, dir, expected, spec).map_err(host_failure)?;
+            if let Some(reason) = requested(shared, accepted, runtime) {
+                return Err(reason);
+            }
+        }
+        match spawn(binary, dir) {
+            Ok(child) => return Ok(child),
+            Err(e)
+                if e.raw_os_error() == Some(libc::ETXTBSY) && attempt < MAX_TEXT_BUSY_RETRIES =>
+            {
+                if let Some(reason) = requested(shared, accepted, runtime) {
+                    return Err(reason);
+                }
+                let remaining = runtime.saturating_sub(accepted.elapsed());
+                pause(TEXT_BUSY_RETRY_DELAY.min(remaining));
+            }
+            Err(_) => return Err(host_failure(HostError::IsolationUnavailable)),
+        }
+    }
+    unreachable!()
 }
 
 fn pidfd(pid: u32) -> Result<OwnedFd, HostError> {
@@ -260,18 +375,18 @@ pub(super) fn run(
     }
     // A concurrent stop racing spawn is latched; cancellation is applied
     // immediately on return from spawn. Never publish Ready or admit another.
-    let child = match spawn(&binary, dir.path()) {
+    let child = match spawn_text_busy(
+        &binary,
+        dir.path(),
+        spec,
+        &shared,
+        accepted,
+        runtime,
+        std::thread::sleep,
+    ) {
         Ok(child) => child,
-        Err(e) => {
-            settled(
-                &shared,
-                Some(dir),
-                launch,
-                None,
-                ExitReason::HostFailure(e),
-                None,
-                accepted,
-            );
+        Err(reason) => {
+            settled(&shared, Some(dir), launch, None, reason, None, accepted);
             return;
         }
     };
@@ -362,5 +477,150 @@ pub(super) fn run(
             shared.publish(ProcessObservation::Uncertain(observed));
         }
         std::thread::sleep(Duration::from_millis(if unresolved { 100 } else { 10 }));
+    }
+}
+
+#[cfg(test)]
+mod text_busy_tests {
+    use super::*;
+    use lxseek_rust_module_lifecycle::Digest;
+    use std::{fs::File, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+        binary: PathBuf,
+        spec: ValidatedLaunch,
+        writer: Option<File>,
+    }
+    impl Fixture {
+        fn new() -> Self {
+            let dir = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir()
+                .unwrap();
+            let binary = dir.path().join("meow-verified");
+            let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/validator_fixture.rs");
+            assert!(Command::new("rustc")
+                .args(["--edition=2021", "-C", "debuginfo=0"])
+                .arg(src)
+                .arg("-o")
+                .arg(&binary)
+                .status()
+                .unwrap()
+                .success());
+            let hash: [u8; 32] = Sha256::digest(fs::read(&binary).unwrap()).into();
+            let writer = OpenOptions::new().write(true).open(&binary).unwrap();
+            // Already-open writable descriptor stays writable after chmod,
+            // modeling the real inherited descriptor race without a second
+            // uncontrolled process or timing-dependent coordination.
+            fs::set_permissions(&binary, fs::Permissions::from_mode(0o500)).unwrap();
+            let config = b"fixture: valid";
+            write_config(dir.path(), config).unwrap();
+            let spec = ValidatedLaunch {
+                config: Digest::new(Sha256::digest(config).into()).unwrap(),
+                executable: Digest::new(hash).unwrap(),
+                expected_uid: unsafe { libc::geteuid() },
+                requirements: Digest::new([1; 32]).unwrap(),
+            };
+            Self {
+                dir,
+                binary,
+                spec,
+                writer: Some(writer),
+            }
+        }
+    }
+    fn shared() -> Shared {
+        Shared {
+            stop: AtomicBool::new(false),
+            observed: Mutex::new(ProcessObservation::Pending),
+        }
+    }
+    #[test]
+    fn actual_etxtbsy_retries_same_verified_executable_without_relaxing_isolation() {
+        let mut f = Fixture::new();
+        let e = spawn(&f.binary, f.dir.path()).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(libc::ETXTBSY));
+        let mut pauses = 0;
+        let mut child = spawn_text_busy(
+            &f.binary,
+            f.dir.path(),
+            f.spec,
+            &shared(),
+            Instant::now(),
+            Duration::from_secs(3),
+            |_| {
+                pauses += 1;
+                drop(f.writer.take());
+            },
+        )
+        .unwrap();
+        assert_eq!(pauses, 1);
+        // The existing fixture asserts denied socket/fork, private config
+        // permissions, cleared environment and exact fixed offline argv.
+        assert_eq!(child.wait().unwrap().code(), Some(0));
+    }
+
+    #[test]
+    fn actual_persistent_text_busy_fails_after_bounded_retries() {
+        let f = Fixture::new();
+        let mut pauses = 0;
+        let result = spawn_text_busy(
+            &f.binary,
+            f.dir.path(),
+            f.spec,
+            &shared(),
+            Instant::now(),
+            Duration::from_secs(3),
+            |_| pauses += 1,
+        );
+        assert_eq!(pauses, MAX_TEXT_BUSY_RETRIES);
+        assert_eq!(
+            result.unwrap_err(),
+            ExitReason::HostFailure(HostError::IsolationUnavailable)
+        );
+        assert!(f.writer.is_some());
+    }
+
+    #[test]
+    fn stop_before_retry_and_tampered_staged_bytes_cannot_exec() {
+        use std::io::Write as _;
+        let mut f = Fixture::new();
+        let s = shared();
+        let mut pauses = 0;
+        let result = spawn_text_busy(
+            &f.binary,
+            f.dir.path(),
+            f.spec,
+            &s,
+            Instant::now(),
+            Duration::from_secs(3),
+            |_| {
+                pauses += 1;
+                s.stop.store(true, Ordering::Release);
+                drop(f.writer.take());
+            },
+        );
+        assert_eq!(pauses, 1);
+        assert_eq!(result.unwrap_err(), ExitReason::StopRequested);
+
+        let mut f = Fixture::new();
+        let result = spawn_text_busy(
+            &f.binary,
+            f.dir.path(),
+            f.spec,
+            &shared(),
+            Instant::now(),
+            Duration::from_secs(3),
+            |_| {
+                f.writer.as_mut().unwrap().write_all(b"mutated").unwrap();
+                drop(f.writer.take());
+            },
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            ExitReason::HostFailure(HostError::IntegrityMismatch)
+        );
     }
 }
