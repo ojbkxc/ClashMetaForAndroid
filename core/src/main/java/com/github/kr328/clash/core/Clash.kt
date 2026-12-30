@@ -178,6 +178,11 @@ object Clash {
         return Bridge.nativeQueryTrafficTotal()
     }
 
+    /** One bounded Rust counter read. Caller owns actual ready scope and
+     * checks native liveness before/after; no rate baseline or network I/O. */
+    fun queryRustHomeTrafficTotal(): Traffic? =
+        if (isRust) RustTraffic.checkedHomeTotal(RustEngineRuntime.trafficTotals()) else null
+
     // A DNS change accompanying a physical handoff must update the
     // resolver and reset the old path in one synchronous native call.
     fun notifyDnsChanged(dns: List<String>, resetConnections: Boolean = false) {

@@ -375,6 +375,20 @@ class ClashManager(private val context: Context) : IClashManager,
         return Clash.queryTrafficTotal()
     }
 
+    override fun queryRustHomeTrafficTotal(expectedProfileId: String, expectedGeneration: Long): Long {
+        if (!Clash.isRust) return RUST_HOME_TRAFFIC_UNAVAILABLE
+        return try {
+            RustHomeTrafficRead.sample(expectedProfileId, expectedGeneration,
+                currentScope = { history.currentReadyScope(expectedProfileId) },
+                running = { com.github.kr328.clash.core.rust.RustEngineRuntime.isRunning() },
+                readPacked = Clash::queryRustHomeTrafficTotal)
+        } catch (_: Exception) {
+            RUST_HOME_TRAFFIC_UNAVAILABLE
+        } catch (_: LinkageError) {
+            RUST_HOME_TRAFFIC_UNAVAILABLE
+        }
+    }
+
     override fun queryProxyGroupNames(excludeNotSelectable: Boolean): List<String> {
         return Clash.queryGroupNames(excludeNotSelectable)
     }

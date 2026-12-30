@@ -24,6 +24,24 @@ fn opt_bool(m: &Map<String, Value>, k: &str) -> bool {
 fn opt_uint(m: &Map<String, Value>, k: &str) -> bool {
     m.get(k).is_none_or(|v| v.as_u64().is_some())
 }
+// Pinned Meow accepts a nonzero unsigned integer or canonical decimal
+// string. Preserve the source scalar instead of coercing it: local target
+// fingerprints depend on the exact typed tree. No leading zero (Mihomo's
+// legacy base-zero coercion is ambiguous), sign, whitespace or Unicode digit.
+fn valid_port(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::String(text)) => {
+            (1..=5).contains(&text.len())
+                && !text.starts_with('0')
+                && text.bytes().all(|byte| byte.is_ascii_digit())
+                && text.parse::<u16>().is_ok_and(|port| port != 0)
+        }
+        Some(value) => value
+            .as_u64()
+            .is_some_and(|port| (1..=65535).contains(&port)),
+        None => false,
+    }
+}
 const BASE: &[&str] = &["name", "type", "server", "port"];
 fn proto_opts(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
@@ -117,9 +135,7 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
         let name = label(m.get("name")).ok_or(E::Proxies)?;
         if !names.insert(name)
             || string(m.get("server")).is_none_or(|v| v.trim().is_empty())
-            || m.get("port")
-                .and_then(Value::as_u64)
-                .is_none_or(|n| !(1..=65535).contains(&n))
+            || !valid_port(m.get("port"))
         {
             return Err(E::Proxies);
         }

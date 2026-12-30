@@ -126,6 +126,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var pendingModeUntil = 0L
     private var nextModeRead = 0L
     private val homeReadback = HomeReadbackGate()
+    private val rustHomeTrafficRead = RustHomeTrafficReadGate<com.github.kr328.clash.service.remote.IRemoteService>()
     private var homeFetchSequence = 0L
     private var homeServiceBoundary = false
     private var homeConnectionSettled = false
@@ -923,9 +924,14 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         // The configured switch describes the *next* start. The current
         // service's actual ready owner is the only source for its current type.
-        val activeTun = if (running) withContext(Dispatchers.IO) {
-            StatusClient(this@MainActivity).currentStatus()?.tun
+        // Bind the Rust first-screen meter to the same already-bound remote
+        // identity and native generation as this existing status read.
+        val remoteResource = Remote.service.remote
+        val rustReadyOwner = if (Clash.isRust && running) remoteResource.currentOrNull() else null
+        val readyStatus = if (running) withContext(Dispatchers.IO) {
+            StatusClient(this@MainActivity).currentStatus()
         } else null
+        val activeTun = readyStatus?.tun
         if (!activityStarted || fetchSequence != homeFetchSequence ||
             fetchEpoch != homeReadback.epoch || running != clashRunning ||
             session.identity() != liveIdentity) return
@@ -950,6 +956,13 @@ class MainActivity : BaseActivity<MainDesign>() {
             resetRoute = routeReset,
             routePrefix = HomeProxyCardTitle.prefix(planName),
         )
+        if (Clash.isRust && rustHomeTrafficRead.confirm(
+                active?.takeIf { running && it.imported }?.uuid?.toString(),
+                homeReadback.epoch, readyStatus?.generation,
+                rustReadyOwner?.takeIf { remoteResource.isCurrent(it) })) {
+            // Existing valid rows never carry into a replacement generation.
+            setForwarded(null)
+        }
         scheduleGlobeCatalogue(active)
 
         val profileSubtitle = distinctConfigName?.let { getString(DesignR.string.home_profile_config_label, it) }
@@ -1047,6 +1060,70 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     private suspend fun MainDesign.fetchTraffic() {
         val epoch = homeReadback.epoch
+        if (Clash.isRust) {
+            val resource = Remote.service.remote
+            val ticket = rustHomeTrafficRead.begin(homeReadback.activeProfileId, epoch, resource.currentOrNull())
+            if (!activityStarted || !clashRunning || connectionTimeout?.isActive == true) {
+                setForwarded(null)
+                return
+            }
+            if (ticket == null) {
+                setForwarded(null)
+                // Recover a missed ready-status response or replaced remote
+                // only from the same confirmed imported-profile target, on
+                // this existing ticker, with a monotonic backoff.
+                val attempt = rustHomeTrafficRead.beginReconcile(homeReadback.activeProfileId,
+                    epoch, resource.currentOrNull(), android.os.SystemClock.elapsedRealtime())
+                    ?: return
+                val generation = try {
+                    // Coroutine timeout suppresses late results; synchronous
+                    // Binder/provider work itself may not be interruptible.
+                    withTimeoutOrNull(1500L) {
+                        withContext(Dispatchers.IO) {
+                            if (!resource.isCurrent(attempt.owner)) return@withContext null
+                            StatusClient(this@MainActivity).currentStatus()?.generation
+                                ?.takeIf { resource.isCurrent(attempt.owner) }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    rustHomeTrafficRead.finishReconcile(attempt, null, epoch, null, null)
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                rustHomeTrafficRead.finishReconcile(attempt, homeReadback.activeProfileId,
+                    homeReadback.epoch, resource.currentOrNull(),
+                    generation.takeIf { activityStarted && clashRunning && connectionTimeout?.isActive != true })
+                // No extra meter read in this tick, even after recovery.
+                return
+            }
+            val value = try {
+                // One read; the coroutine timeout is not a hard bound on
+                // an in-progress synchronous Binder/native monitor call.
+                withTimeoutOrNull(1500L) {
+                    withContext(Dispatchers.IO) {
+                        // Exactly this manager once; never retry against a replacement owner.
+                        if (!resource.isCurrent(ticket.owner)) return@withContext null
+                        val manager = ticket.owner.clash()
+                        if (!resource.isCurrent(ticket.owner)) return@withContext null
+                        manager.queryRustHomeTrafficTotal(ticket.profileId, ticket.generation)
+                            .takeIf { resource.isCurrent(ticket.owner) }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            // A retired UI epoch cannot repopulate or clear a newer meter.
+            if (epoch == homeReadback.epoch) {
+                val accepted = activityStarted && clashRunning && connectionTimeout?.isActive != true &&
+                    rustHomeTrafficRead.accepts(ticket, homeReadback.activeProfileId, epoch, resource.currentOrNull())
+                if (accepted && !rustHomeTrafficRead.available(value)) rustHomeTrafficRead.retire(ticket)
+                setForwarded(rustHomeTrafficRead.display(value.takeIf { accepted }))
+            }
+            return
+        }
         val value = try {
             withClash { queryTrafficTotal() }
         } catch (cancelled: CancellationException) {
@@ -1061,6 +1138,14 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     private fun formatBytes(bytes: Long): String = HomeAllowanceFormat.bytes(bytes)
 
+    private fun invalidateHomeReadback() {
+        homeReadback.invalidate()
+        if (Clash.isRust) {
+            rustHomeTrafficRead.confirm(null, homeReadback.epoch, null, null)
+            design?.clearRustHomeTraffic()
+        }
+    }
+
     override fun onProfileChanged() {
         design?.clearRustStartIssue()
         design?.invalidateTrafficRankingProfile()
@@ -1068,7 +1153,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
-        homeReadback.invalidate()
+        invalidateHomeReadback()
         super.onProfileChanged()
     }
 
@@ -1078,7 +1163,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
-        homeReadback.invalidate()
+        invalidateHomeReadback()
         super.onProfileLoaded()
     }
 
@@ -1089,7 +1174,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         design?.clearHomeExitIp()
         stopTrafficRanking()
         homeServiceBoundary = true
-        homeReadback.invalidate()
+        invalidateHomeReadback()
         super.onServiceRecreated()
     }
 
@@ -1099,7 +1184,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         design?.clearHomeExitIp()
         stopTrafficRanking()
         homeServiceBoundary = true
-        homeReadback.invalidate()
+        invalidateHomeReadback()
         super.onStarted()
     }
 
@@ -1114,7 +1199,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         design?.clearHomeExitIp()
         stopTrafficRanking()
         homeServiceBoundary = true
-        homeReadback.invalidate()
+        invalidateHomeReadback()
         super.onStopped(cause)
     }
 
@@ -1150,7 +1235,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             checkedWithVpn = false
             updateCheckJob?.cancel()
         }
-        homeReadback.invalidate()
+        invalidateHomeReadback()
         design?.dismissPurposeRecovery()
         super.onStop()
         // Only speculative refresh is visibility-owned; user-requested subscription sync

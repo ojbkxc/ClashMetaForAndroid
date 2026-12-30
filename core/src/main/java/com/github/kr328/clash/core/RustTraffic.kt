@@ -14,6 +14,11 @@ internal object RustTraffic {
 
     fun total(): Long = pack(RustEngineRuntime.trafficTotals())
 
+    // The first-screen scoped read must not turn an invalid native counter
+    // into a real zero direction through the legacy packing clamp.
+    internal fun checkedHomeTotal(sample: Pair<Long, Long>): Long? =
+        sample.takeIf { it.first >= 0L && it.second >= 0L }?.let(::pack)
+
     @Synchronized fun now(): Long = sample(RustEngineRuntime.trafficTotals(), SystemClock.elapsedRealtime())
 
     /** Compare cumulative counters from the same engine session, using a monotonic clock. */

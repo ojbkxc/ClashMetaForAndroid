@@ -52,6 +52,53 @@ fn strict_import_and_meow_loader_agree_on_mobile_protocols() {
     let runtime = checked_runtime(&bytes).unwrap();
     assert_eq!(parsed.runtime_bytes(), runtime.as_bytes());
     crate::validate_config(runtime).expect("Meow rejected the synthetic supported profile");
+    // Same native configuration and strict runtime gate, with the canonical
+    // decimal string port shape now admitted by the shared importer. Include
+    // all five existing native proxy kinds. No connection is opened.
+    let mut quoted: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    quoted["proxies"].as_array_mut().unwrap().extend([
+        json!({"name":"HTTP fixture","type":"http","server":"example.invalid","port":"8080"}),
+        json!({"name":"SOCKS fixture","type":"socks5","server":"example.invalid","port":"1080"}),
+    ]);
+    quoted["proxy-groups"][0]["proxies"]
+        .as_array_mut()
+        .unwrap()
+        .extend([json!("HTTP fixture"), json!("SOCKS fixture")]);
+    let ports = ["443", "65535", "1", "8080", "1080"];
+    for (proxy, port) in quoted["proxies"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(ports)
+    {
+        proxy["port"] = json!(port);
+    }
+    let quoted_bytes = serde_json::to_vec(&quoted).unwrap();
+    let prepared = normalize(&quoted_bytes, Origin::Fetched).unwrap();
+    assert_eq!(prepared.primary_bytes(), quoted_bytes);
+    let quoted_runtime = checked_runtime(&quoted_bytes).unwrap();
+    assert_eq!(prepared.runtime_bytes(), quoted_runtime.as_bytes());
+    let runtime_tree: serde_json::Value = serde_json::from_str(&quoted_runtime).unwrap();
+    for (proxy, port) in runtime_tree["proxies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(ports)
+    {
+        assert_eq!(proxy["port"], json!(port));
+    }
+    crate::validate_config(quoted_runtime).expect("Meow rejected canonical quoted ports");
+    // Verify the pinned native parser agrees with the shared gate on an
+    // ambiguous leading-zero port in each protocol, bypassing only the
+    // importer for the native negative validation assertion.
+    for i in 0..ports.len() {
+        let mut bad_primary = quoted.clone();
+        bad_primary["proxies"][i]["port"] = json!("0443");
+        assert!(checked_runtime(&serde_json::to_vec(&bad_primary).unwrap()).is_err());
+        let mut bad_runtime = runtime_tree.clone();
+        bad_runtime["proxies"][i]["port"] = json!("0443");
+        assert!(crate::validate_config(serde_json::to_string(&bad_runtime).unwrap()).is_err());
+    }
     let mut invalid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     invalid["proxies"][1]["uuid"] = json!("invalid");
     let malformed = serde_json::to_vec(&invalid).unwrap();

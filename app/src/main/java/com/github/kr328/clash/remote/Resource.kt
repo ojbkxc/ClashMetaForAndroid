@@ -12,6 +12,9 @@ class Resource<T : Any> {
 
     suspend fun get(): T = binding.filterNotNull().first().value
 
+    // Non-blocking observation of the already-bound service; never binds.
+    fun currentOrNull(): T? = binding.value?.value
+
     // Non-blocking check for work already bound to a particular service.
     fun isCurrent(value: T): Boolean = binding.value?.value === value
 

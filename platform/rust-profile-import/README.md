@@ -91,3 +91,29 @@ inner callback receives borrowed static labels for local classification.
 It skips download conversion and runtime serialization. Treat either error
 as unavailable. The portable installer is a test dependency only. Android
 keeps its own profile store and installation transaction.
+
+### Native canonical decimal string ports (05356f9b)
+
+Native YAML and JSON profiles may use a canonical quoted decimal port such as
+`"443"`, in addition to the existing unsigned integer. The pinned Meow
+v0.34.1 source (5ace53975cb654b8d26b7359bbe7390cb2c7ef61),
+`crates/meow-config/src/proxy_parser.rs:39–73`, explicitly parses this scalar
+shape and requires a nonzero port. The existing HTTP, SOCKS5, AnyTLS and VLESS
+readers use that function; HY2's `proxy_parser/hysteria2.rs:293–315` uses the
+same endpoint parser for its explicit port. Only ASCII decimal 1–65535 with no
+leading zero, sign, whitespace, exponent, or other numeric syntax is admitted.
+This does not add port hopping, protocol fields, foreign-format coercion or
+any other network behavior. The original source bytes and runtime scalar type
+are preserved; changing a number to its quoted form changes the source target
+fingerprint and never silently rebinds a saved leaf or selector identity.
+Local URI export remains its earlier, narrower eligibility subset.
+
+Actual offline Rust 1.100.1 Linux x86_64 testing: Debug and Release each
+44/44 (40 existing + 4 new tests; no ignored/filtered), strict format and
+Clippy passed. The tests exercise `normalize_primary_bytes` (Android JNI
+ops 9/10), `checked_runtime` (op 3), exact preserved source/runtime scalar,
+all five existing profile protocol kinds, numeric and quoted YAML/JSON, invalid
+port shapes and unchanged identity constraints. The pinned native engine loader
+was not available for local execution here; the mandatory actual Meow
+validation before Android installation remains unchanged. No subscription
+retrieval, live proxy or device was tested.

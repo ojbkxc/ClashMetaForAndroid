@@ -571,6 +571,20 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         }
     }
 
+    /** Immediate Rust-only boundary retirement; never touch history rows
+     * or the old Go live meter. Already verified values cannot outlive an
+     * explicit profile/service identity change. */
+    fun clearRustHomeTraffic() {
+        if (!rustPreview) return
+        lastTraffic = null
+        binding.hasTrafficReading = false
+        binding.trafficUpload.setTextIfChanged("")
+        binding.trafficDownload.setTextIfChanged("")
+        binding.trafficUpload.setDescriptionIfChanged(null)
+        binding.trafficDownload.setDescriptionIfChanged(null)
+        binding.statusIcon.observeTraffic(globePulse.observe(null, android.os.SystemClock.elapsedRealtime()))
+    }
+
     suspend fun setForwarded(value: Long?) {
         withContext(Dispatchers.Main) {
             if (nodeDeadline != 0L && android.os.SystemClock.elapsedRealtime() >= nodeDeadline) {

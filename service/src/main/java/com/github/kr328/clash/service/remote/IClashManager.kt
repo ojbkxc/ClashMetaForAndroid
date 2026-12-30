@@ -48,4 +48,8 @@ interface IClashManager {
     suspend fun queryLocalAppRoutes(): String
     suspend fun patchLocalAppRoute(expectedProfileId: String, expectedRevision: String, expectedGeneration: String,
         packageName: String, group: String, reset: Boolean): String
+
+    // Rust-only first-screen read. Long.MIN_VALUE is the reserved missing
+    // receipt; a measured 0/0 is valid but hidden. Old Go ABI unchanged.
+    fun queryRustHomeTrafficTotal(expectedProfileId: String, expectedGeneration: Long): Long
 }
