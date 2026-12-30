@@ -205,21 +205,36 @@ jobs:
             "aarch64-unknown-linux-gnu":{
               "default":(34,"4cf35ea4db5df8fe475c78d296f1d86ddb8513f36f79e68fe80dc71e2b1b5cc8"),
               "cli":(34,"dbf01f1b707c5365b022b0df2a00d41b7792279e11e7053ee62fe455938b4476")}}
-          # The newly declared contract default feature is exactly empty.
-          # Pin both the new literal graph and the original semantic graph.
-          assert tomllib.loads(Path("platform/rust-plugin-contract/Cargo.toml").read_text())["features"]["default"]==[]
+          # Both declared default markers are exactly empty. Independently
+          # reproduced Cargo trees from cb6ba51 and original 5f841 differ
+          # only in these two markers, on both targets and base modes.
+          # Preserve strict literal pins AND the original semantic graph.
+          empty_marker_packages={"lxseek-rust-plugin-contract","lxseek-rust-plugin-package"}
+          defaults={name:tomllib.loads(Path("platform",name.removeprefix("lxseek-"),"Cargo.toml").read_text()).get("features",{}).get("default")
+                    for name in sorted(empty_marker_packages)}
+          defaults_ok=all(value==[] for value in defaults.values())
           expected={
             "x86_64-unknown-linux-gnu":{
-              "default":(36,"a1d1c584ae871529f010fb2b2d878f0cb649b9c32ca3ba63739205e0076cdd11"),
-              "cli":(36,"852b32583f95011d64aec32d4f69f1dcf5b2b8629b79e41e1cde1c5a0a0a2e09")},
+              "default":(36,"1614956b85881133fc38836e0746f160582c97fd449fe1f41f1225df703f965e"),
+              "cli":(36,"7c3181f4ae6ea4482971abc200a0a38d42d07e4e78ec8f0a6ced2af69eb6807d")},
             "aarch64-unknown-linux-gnu":{
-              "default":(34,"24e72861cc38457c3d65d67fb165bfb9cd1bf1302d3ccbc99bd8db373fd9dd4e"),
-              "cli":(34,"9b5d416258e3da4f743b57ff40e260d5c97932e9a8331d948fbfe20dccf98ba2")}}
+              "default":(34,"092279e90600f4cceeaf6962d866bec4e3a704a46c7f2f0d601747a9d8ad4cb2"),
+              "cli":(34,"4f694960eb9d99326e6cfa2e4b6d32e6fa2c85960795fb7c12d0b31849889ceb")}}
           target=os.environ["TARGET"]
           lock=Path("platform/rust-plugin-manager/Cargo.lock").read_bytes()
-          assert hashlib.sha256(lock).hexdigest()=="b8f27de5a452d041d42ba3468a3149464b729fdc1ab123e48325ecf7023b077c", "unreviewed manager lock"
-          assert len(tomllib.loads(lock.decode())["package"])==58
+          lock_digest=hashlib.sha256(lock).hexdigest()
+          lock_count=len(tomllib.loads(lock.decode())["package"])
           graph={}
+          diagnostic={"source_commit":os.environ["GITHUB_SHA"],"native_target":target,
+                      "literal_reference_commit":"cb6ba517c171b3c548cba193b068021067369bab",
+                      "semantic_reference_commit":"5f841b93d7fbf6bc1a86ea202b475b72df237898",
+                      "manifest_default_features":defaults,"manager_lock_sha256":lock_digest,
+                      "manager_lock_packages":lock_count,"modes":{}}
+          def digest_rows(rows):
+              return hashlib.sha256(json.dumps(rows,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+          # Collect and emit EVERY actual graph before any pin comparison.
+          # The failure-only artifact retains rows and raw logs even if a
+          # later assertion fails. Diagnostics do not authorize differences.
           for mode in ("default","cli","rank","rank-cli","fixture"):
               rows=set()
               raw=(dest/f"owner-{mode}-graph.txt").read_text()
@@ -231,18 +246,35 @@ jobs:
                   if features=="(*)": features=""
                   rows.add((m[1],m[2],features))
               rows=sorted(rows)
+              view={"rows":rows,"identities":len(rows),"raw_sha256":digest_rows(rows)}
+              if mode in ("default","cli"):
+                  view["expected_raw"]=list(expected[target][mode])
+                  view["expected_original_semantic"]=list(original_expected[target][mode])
+                  # Do not normalize any marker unless the exact manifest
+                  # default declarations are both independently empty.
+                  if defaults_ok:
+                      semantic=sorted((n,v,"" if n in empty_marker_packages and f=="default" else f) for n,v,f in rows)
+                      view["semantic_rows"]=semantic
+                      view["semantic_sha256"]=digest_rows(semantic)
+              diagnostic["modes"][mode]=view
+              print(json.dumps({"native_target":target,"mode":mode,**view},sort_keys=True),flush=True)
+          (dest/"owner-graph-diagnostic.json").write_text(json.dumps(diagnostic,sort_keys=True,indent=2)+"\n")
+          assert defaults_ok, "manager dependency default features must both be empty"
+          assert lock_digest=="b8f27de5a452d041d42ba3468a3149464b729fdc1ab123e48325ecf7023b077c", "unreviewed manager lock"
+          assert lock_count==58
+          for mode,view in diagnostic["modes"].items():
+              rows=view["rows"]
               names={r[0] for r in rows}
-              assert all("local-review" not in r[2].split(",") for r in rows), "local review activated in manager"
+              assert all(not {"local-review","offline-publisher"}.intersection(r[2].split(",")) for r in rows), "review or publisher feature activated in manager"
               assert not any(re.search(r"wasmi|wasmparser|wasmtime|wasi|wazero|^wat$|rust-plugin-runtime",n,re.I) for n in names), "manager interpreter dependency"
               assert "lxseek-rust-plugin-manager" in names and "lxseek-rust-plugin-package" in names
-              wire=json.dumps(rows,separators=(",",":"),ensure_ascii=True).encode()
-              digest=hashlib.sha256(wire).hexdigest()
+              digest=view["raw_sha256"]
               if mode in ("default","cli"):
                   assert (len(rows),digest)==expected[target][mode] and "lxseek-rust-plugin-execution" not in names, "base manager graph changed"
-                  assert [r[2] for r in rows if r[0]=="lxseek-rust-plugin-contract"]==["default"]
-                  semantic=sorted((n,v,"" if n=="lxseek-rust-plugin-contract" and f=="default" else f) for n,v,f in rows)
-                  original_digest=hashlib.sha256(json.dumps(semantic,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
-                  assert (len(semantic),original_digest)==original_expected[target][mode], "base semantic graph changed"
+                  for name in sorted(empty_marker_packages):
+                      assert [r[2] for r in rows if r[0]==name]==["default"], "unexpected default feature marker"
+                  semantic=view["semantic_rows"]
+                  assert (len(semantic),view["semantic_sha256"])==original_expected[target][mode], "base semantic graph changed"
               else:
                   assert [r[2] for r in rows if r[0]=="lxseek-rust-plugin-execution"]==["supervisor"], "not supervisor-only"
               graph[mode]={"identities":len(rows),"sha256":digest,"has_interpreter":False}
@@ -343,6 +375,17 @@ jobs:
           cp platform/rust-plugin-release-prep/Cargo.lock ci-rank-guest/prep.lock
           (cd ci-rank-guest; sha256sum *.json *.txt *.log *.lock > SHA256SUMS)
           git diff --exit-code
+      - name: Retain actual graph diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-compiled-rank-guest-graph-diagnostic-${{ github.sha }}-${{ matrix.target }}
+          path: |
+            ci-rank-guest/owner-*-graph.txt
+            ci-rank-guest/owner-graph-diagnostic.json
+            ci-rank-guest/owner-*-tests.log
+          if-no-files-found: warn
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: CMFA-compiled-rank-guest-check-${{ github.sha }}-${{ matrix.target }}
