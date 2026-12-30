@@ -57,6 +57,12 @@ impl Cancellation<'_> {
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
+    /// Host-local identity of the exact review cancellation token. A preview
+    /// from another review/connector cannot substitute even with reused IDs.
+    /// Does not prove user approval or expose a token address or secret.
+    pub fn belongs_to(&self, reviewed: &CancelHandle) -> bool {
+        std::ptr::eq(self.0, reviewed.0.as_ref())
+    }
 }
 
 /// Single fixed POST to the host-reviewed OpenAI-compatible path. Request
@@ -103,6 +109,11 @@ impl ApprovedRequest {
             body,
             deadline,
         })
+    }
+    /// Exact host-only gateway identity and all revisions, not merely the
+    /// origin/model. No credential bytes or secret handle is returned.
+    pub fn matches_gateway(&self, current: &GatewayProfile) -> bool {
+        &self.gateway == current
     }
     pub fn origin(&self) -> &HttpsOrigin {
         self.gateway.origin()

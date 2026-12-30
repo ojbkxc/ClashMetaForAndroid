@@ -85,11 +85,21 @@ struct Report {
 struct LocalServer {
     peer: SocketAddr,
     got_request: Arc<AtomicBool>,
+    accepted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<Report>>,
 }
 impl LocalServer {
     fn bind(config: Arc<ServerConfig>, raw: Vec<u8>, delay: Duration, clean: bool) -> Self {
+        Self::bind_gated(config, raw, delay, clean, None)
+    }
+    fn bind_gated(
+        config: Arc<ServerConfig>,
+        raw: Vec<u8>,
+        delay: Duration,
+        clean: bool,
+        handshake_gate: Option<Arc<AtomicBool>>,
+    ) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .expect("real localhost fixture requires actual TCP bind");
         let peer = listener.local_addr().unwrap();
@@ -99,6 +109,8 @@ impl LocalServer {
         let received = Arc::clone(&got_request);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
+        let accepted = Arc::new(AtomicBool::new(false));
+        let acceptance = Arc::clone(&accepted);
         let handle = thread::spawn(move || {
             let mut report = Report::default();
             let end = Instant::now() + Duration::from_secs(3);
@@ -120,6 +132,15 @@ impl LocalServer {
             // A single accept only. No listener remains for second attempts.
             drop(listener);
             report.accepted = true;
+            acceptance.store(true, Ordering::SeqCst);
+            if let Some(gate) = handshake_gate {
+                while !gate.load(Ordering::SeqCst) {
+                    if stopped.load(Ordering::SeqCst) || Instant::now() >= end {
+                        return report;
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
             socket
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
@@ -153,6 +174,7 @@ impl LocalServer {
         Self {
             peer,
             got_request,
+            accepted,
             stop,
             thread: Some(handle),
         }
@@ -346,20 +368,27 @@ fn test_context(
     server: &LocalServer,
     root: &[u8],
     expiry: u64,
-) -> (Host, Connector, ReviewPreview, LoopbackFixtureTransport) {
+) -> (
+    Host,
+    Connector,
+    ReviewPreview,
+    LoopbackFixtureTransport,
+    FixtureCredentialVault,
+) {
     let clock = FixtureClock::start();
     let gateway = synthetic_gateway(server.peer, Counter(1), Counter(1)).unwrap();
-    let transport =
-        LoopbackFixtureTransport::new(server.peer, root, Counter(1), Counter(1), clock).unwrap();
     let (host, connector, p) = setup(gateway, clock, expiry);
-    (host, connector, p, transport)
+    let vault = FixtureCredentialVault::new(server.peer, Counter(1), Counter(1), clock).unwrap();
+    let grant = vault.approve_fixture_once(&p, p.expires_at_ms()).unwrap();
+    let transport = LoopbackFixtureTransport::new(root, grant).unwrap();
+    (host, connector, p, transport, vault)
 }
 
 #[test]
 fn actual_loopback_tls_with_test_ca_sni_peer_and_approved_body_is_fixture_only() {
     let (root, config) = tls_config(HOST);
     let server = LocalServer::bind(config, response(), Duration::ZERO, true);
-    let (mut host, mut connector, p, mut transport) = test_context(&server, &root, 5000);
+    let (mut host, mut connector, p, mut transport, _vault) = test_context(&server, &root, 5000);
     let result = connector
         .execute_once(p.id(), &mut host, &mut transport)
         .unwrap();
@@ -393,7 +422,8 @@ fn actual_tls_rejects_wrong_san_and_untrusted_ca_before_application_bytes() {
         });
         let trust = if wrong_name { root } else { tls_config(HOST).0 };
         let server = LocalServer::bind(config, response(), Duration::ZERO, true);
-        let (mut host, mut connector, p, mut transport) = test_context(&server, &trust, 5000);
+        let (mut host, mut connector, p, mut transport, _vault) =
+            test_context(&server, &trust, 5000);
         let result = connector
             .execute_once(p.id(), &mut host, &mut transport)
             .unwrap();
@@ -420,8 +450,19 @@ fn nonloopback_and_vault_revision_mismatch_are_rejected_before_any_connect() {
         clock,
         5000,
     );
-    let mut transport =
-        LoopbackFixtureTransport::new(server.peer, &root, Counter(1), Counter(1), clock).unwrap();
+    let vault = FixtureCredentialVault::new(server.peer, Counter(1), Counter(1), clock).unwrap();
+    let (_, _, reviewed) = setup(
+        synthetic_gateway(server.peer, Counter(1), Counter(1)).unwrap(),
+        clock,
+        5000,
+    );
+    let mut transport = LoopbackFixtureTransport::new(
+        &root,
+        vault
+            .approve_fixture_once(&reviewed, reviewed.expires_at_ms())
+            .unwrap(),
+    )
+    .unwrap();
     let result = connector
         .execute_once(p.id(), &mut host, &mut transport)
         .unwrap();
@@ -447,7 +488,8 @@ fn actual_tls_response_redirect_content_limit_extra_body_and_truncation_fail_clo
     ] {
         let (root, config) = tls_config(HOST);
         let server = LocalServer::bind(config, bytes, Duration::ZERO, clean);
-        let (mut host, mut connector, p, mut transport) = test_context(&server, &root, 5000);
+        let (mut host, mut connector, p, mut transport, _vault) =
+            test_context(&server, &root, 5000);
         let result = connector
             .execute_once(p.id(), &mut host, &mut transport)
             .unwrap();
@@ -466,7 +508,7 @@ fn actual_read_cancel_after_fixture_body_and_absolute_deadline() {
     for cancel in [true, false] {
         let (root, config) = tls_config(HOST);
         let server = LocalServer::bind(config, response(), Duration::from_secs(2), true);
-        let (mut host, mut connector, p, mut transport) =
+        let (mut host, mut connector, p, mut transport, _vault) =
             test_context(&server, &root, if cancel { 5000 } else { 600 });
         let worker = if cancel {
             let got = Arc::clone(&server.got_request);
@@ -525,9 +567,20 @@ fn account_revision_mismatch_and_wrong_synthetic_origin_are_denied_before_connec
             synthetic_gateway(server.peer, Counter(2), Counter(1)).unwrap()
         };
         let (mut host, mut connector, p) = setup(gateway, clock, 5000);
-        let mut transport =
-            LoopbackFixtureTransport::new(server.peer, &root, Counter(1), Counter(1), clock)
-                .unwrap();
+        let vault =
+            FixtureCredentialVault::new(server.peer, Counter(1), Counter(1), clock).unwrap();
+        let (_, _, reviewed) = setup(
+            synthetic_gateway(server.peer, Counter(1), Counter(1)).unwrap(),
+            clock,
+            5000,
+        );
+        let mut transport = LoopbackFixtureTransport::new(
+            &root,
+            vault
+                .approve_fixture_once(&reviewed, reviewed.expires_at_ms())
+                .unwrap(),
+        )
+        .unwrap();
         let result = connector
             .execute_once(p.id(), &mut host, &mut transport)
             .unwrap();
@@ -544,7 +597,7 @@ fn account_revision_mismatch_and_wrong_synthetic_origin_are_denied_before_connec
 fn consumed_fixture_transport_cannot_reconnect_even_after_new_local_review() {
     let (root, config) = tls_config(HOST);
     let server = LocalServer::bind(config, response(), Duration::ZERO, true);
-    let (mut host, mut connector, p, mut transport) = test_context(&server, &root, 5000);
+    let (mut host, mut connector, p, mut transport, _vault) = test_context(&server, &root, 5000);
     let first = connector
         .execute_once(p.id(), &mut host, &mut transport)
         .unwrap();
@@ -574,5 +627,306 @@ fn consumed_fixture_transport_cannot_reconnect_even_after_new_local_review() {
         Some(FixtureError::AlreadyUsed)
     );
     assert_eq!(transport.observations().connection_attempts, 1);
+    assert!(server.finish().expected_request);
+}
+
+#[test]
+fn exact_review_token_cannot_substitute_even_when_other_connector_reuses_review_id() {
+    let (root, config) = tls_config(HOST);
+    let server = LocalServer::bind(config, response(), Duration::ZERO, true);
+    let clock = FixtureClock::start();
+    let gateway = synthetic_gateway(server.peer, Counter(1), Counter(1)).unwrap();
+    let (_host1, _connector1, review1) = setup(gateway.clone(), clock, 5000);
+    let (mut host2, mut connector2, review2) = setup(gateway, clock, 5000);
+    assert_eq!(review1.id(), review2.id());
+    let vault = FixtureCredentialVault::new(server.peer, Counter(1), Counter(1), clock).unwrap();
+    let grant = vault
+        .approve_fixture_once(&review1, review1.expires_at_ms())
+        .unwrap();
+    let mut transport = LoopbackFixtureTransport::new(&root, grant).unwrap();
+    let result = connector2
+        .execute_once(review2.id(), &mut host2, &mut transport)
+        .unwrap();
+    assert!(result.advice().is_none());
+    assert_eq!(transport.observations().connection_attempts, 0);
+    assert_eq!(
+        transport.observations().failure,
+        Some(FixtureError::Unauthorized)
+    );
+    assert!(!server.finish().accepted);
+    assert!(vault
+        .approve_fixture_once(&review1, review1.expires_at_ms())
+        .is_err());
+}
+
+#[test]
+fn vault_concurrent_lease_single_winner_expiry_and_exact_retirement() {
+    let clock = FixtureClock::start();
+    let (root, config) = tls_config(HOST);
+    let server = LocalServer::bind(config, response(), Duration::ZERO, true);
+    let peer = server.peer;
+    let gateway = synthetic_gateway(peer, Counter(1), Counter(1)).unwrap();
+    let (mut host, mut connector, review) = setup(gateway, clock, 5000);
+    let vault = FixtureCredentialVault::new(peer, Counter(1), Counter(1), clock).unwrap();
+    let (left, right) = thread::scope(|scope| {
+        let a = scope.spawn(|| vault.approve_fixture_once(&review, review.expires_at_ms()));
+        let b = scope.spawn(|| vault.approve_fixture_once(&review, review.expires_at_ms()));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let old = match (left, right) {
+        (Ok(grant), Err(FixtureError::Unauthorized))
+        | (Err(FixtureError::Unauthorized), Ok(grant)) => grant,
+        _ => panic!("exactly one fixture grant"),
+    };
+    assert!(!format!("{old:?}").contains("not-a-real-key"));
+    vault.revoke().unwrap();
+    assert!(vault
+        .approve_fixture_once(&review, review.expires_at_ms())
+        .is_err());
+    connector.abandon(review.id(), clock.now()).unwrap();
+    let next = connector
+        .open_review(
+            ReviewId::from_host([11; 16]).unwrap(),
+            &host.capture().unwrap(),
+            INTENT,
+        )
+        .unwrap();
+    connector
+        .confirm(
+            next.id(),
+            DisclosureApprovalId::from_host([12; 16]).unwrap(),
+            &host.capture().unwrap(),
+        )
+        .unwrap();
+    assert!(vault.approve_fixture_once(&next, Counter(0)).is_err());
+    let fresh = vault
+        .approve_fixture_once(&next, next.expires_at_ms())
+        .unwrap();
+    drop(old); // retired old exact ID cannot retire new lease
+    assert!(vault
+        .approve_fixture_once(&next, next.expires_at_ms())
+        .is_err());
+    let mut transport = LoopbackFixtureTransport::new(&root, fresh).unwrap();
+    let result = connector
+        .execute_once(next.id(), &mut host, &mut transport)
+        .unwrap();
+    assert_eq!(result.receipt().state, ReceiptState::ResponseAccepted);
+    assert!(server.finish().expected_request);
+    assert!(vault
+        .approve_fixture_once(&next, next.expires_at_ms())
+        .is_err());
+}
+
+#[test]
+fn revoked_or_owner_dropped_before_dispatch_never_connects() {
+    for drop_owner in [false, true] {
+        let (root, config) = tls_config(HOST);
+        let server = LocalServer::bind(config, response(), Duration::ZERO, true);
+        let (mut host, mut connector, preview, mut transport, vault) =
+            test_context(&server, &root, 5000);
+        if drop_owner {
+            drop(vault);
+        } else {
+            vault.revoke().unwrap();
+        }
+        let result = connector
+            .execute_once(preview.id(), &mut host, &mut transport)
+            .unwrap();
+        assert!(result.advice().is_none());
+        assert_eq!(transport.observations().connection_attempts, 0);
+        assert_eq!(
+            transport.observations().failure,
+            Some(FixtureError::Unauthorized)
+        );
+        assert!(!server.finish().accepted);
+    }
+}
+
+#[test]
+fn revoked_during_real_tls_handshake_never_stages_authorization() {
+    let (root, config) = tls_config(HOST);
+    let gate = Arc::new(AtomicBool::new(false));
+    let server = LocalServer::bind_gated(
+        config,
+        response(),
+        Duration::ZERO,
+        true,
+        Some(Arc::clone(&gate)),
+    );
+    let (mut host, mut connector, preview, mut transport, vault) =
+        test_context(&server, &root, 5000);
+    let accepted = Arc::clone(&server.accepted);
+    let result = thread::scope(|scope| {
+        let t = scope.spawn(|| {
+            let end = Instant::now() + Duration::from_secs(2);
+            while !accepted.load(Ordering::SeqCst) && Instant::now() < end {
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert!(accepted.load(Ordering::SeqCst));
+            vault.revoke().unwrap();
+            gate.store(true, Ordering::SeqCst);
+        });
+        let result = connector
+            .execute_once(preview.id(), &mut host, &mut transport)
+            .unwrap();
+        t.join().unwrap();
+        result
+    });
+    assert!(result.advice().is_none());
+    assert_eq!(transport.observations().connection_attempts, 1);
+    assert!(transport.observations().validated_local_tls);
+    assert!(!transport.observations().wrote_fixture_request);
+    assert_eq!(
+        transport.observations().failure,
+        Some(FixtureError::Unauthorized)
+    );
+    let report = server.finish();
+    assert!(report.accepted && !report.expected_request);
+}
+
+#[test]
+fn shorter_vault_ttl_expires_during_handshake_without_key_use() {
+    let (root, config) = tls_config(HOST);
+    let gate = Arc::new(AtomicBool::new(false));
+    let server = LocalServer::bind_gated(
+        config,
+        response(),
+        Duration::ZERO,
+        true,
+        Some(Arc::clone(&gate)),
+    );
+    let clock = FixtureClock::start();
+    let gateway = synthetic_gateway(server.peer, Counter(1), Counter(1)).unwrap();
+    let (mut host, mut connector, preview) = setup(gateway, clock, 5000);
+    let vault = FixtureCredentialVault::new(server.peer, Counter(1), Counter(1), clock).unwrap();
+    let expires = Counter(clock.now().0 + 350);
+    let grant = vault.approve_fixture_once(&preview, expires).unwrap();
+    let mut transport = LoopbackFixtureTransport::new(&root, grant).unwrap();
+    let worker = thread::spawn(move || {
+        while clock.now() < expires {
+            thread::sleep(Duration::from_millis(2));
+        }
+        gate.store(true, Ordering::SeqCst);
+    });
+    let result = connector
+        .execute_once(preview.id(), &mut host, &mut transport)
+        .unwrap();
+    worker.join().unwrap();
+    assert!(result.advice().is_none());
+    assert!(transport.observations().validated_local_tls);
+    assert!(!transport.observations().wrote_fixture_request);
+    assert_eq!(
+        transport.observations().failure,
+        Some(FixtureError::Timeout)
+    );
+    assert!(!server.finish().expected_request);
+}
+
+#[test]
+fn revoked_after_send_discards_response_without_replay() {
+    let (root, config) = tls_config(HOST);
+    let server = LocalServer::bind(config, response(), Duration::from_millis(700), true);
+    let (mut host, mut connector, preview, mut transport, vault) =
+        test_context(&server, &root, 5000);
+    let got = Arc::clone(&server.got_request);
+    let result = thread::scope(|scope| {
+        let t = scope.spawn(|| {
+            let until = Instant::now() + Duration::from_secs(2);
+            while !got.load(Ordering::SeqCst) && Instant::now() < until {
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert!(got.load(Ordering::SeqCst));
+            vault.revoke().unwrap();
+        });
+        let result = connector
+            .execute_once(preview.id(), &mut host, &mut transport)
+            .unwrap();
+        t.join().unwrap();
+        result
+    });
+    assert_eq!(result.receipt().state, ReceiptState::Uncertain);
+    assert!(result.advice().is_none());
+    assert!(transport.observations().wrote_fixture_request);
+    assert!(!transport.observations().decoded_fixture_body);
+    assert_eq!(
+        transport.observations().failure,
+        Some(FixtureError::Unauthorized)
+    );
+    assert!(server.finish().expected_request);
+}
+
+#[test]
+fn mismatched_gateway_identity_or_revision_rejected_even_same_origin_model_and_vault() {
+    for new_id in [true, false] {
+        let (root, config) = tls_config(HOST);
+        let server = LocalServer::bind(config, response(), Duration::ZERO, true);
+        let clock = FixtureClock::start();
+        let base = synthetic_gateway(server.peer, Counter(1), Counter(1)).unwrap();
+        let gateway = GatewayProfile::from_host_config(
+            GatewayId::from_host(if new_id { [0x77; 16] } else { [0xa3; 16] }).unwrap(),
+            Counter(if new_id { 1 } else { 2 }),
+            base.origin().clone(),
+            base.model(),
+            base.vault_binding().clone(),
+        )
+        .unwrap();
+        let (mut host, mut connector, preview) = setup(gateway, clock, 5000);
+        let vault =
+            FixtureCredentialVault::new(server.peer, Counter(1), Counter(1), clock).unwrap();
+        let grant = vault
+            .approve_fixture_once(&preview, preview.expires_at_ms())
+            .unwrap();
+        let mut transport = LoopbackFixtureTransport::new(&root, grant).unwrap();
+        let result = connector
+            .execute_once(preview.id(), &mut host, &mut transport)
+            .unwrap();
+        assert!(result.advice().is_none());
+        assert_eq!(transport.observations().connection_attempts, 0);
+        assert_eq!(
+            transport.observations().failure,
+            Some(FixtureError::Unauthorized)
+        );
+        assert!(!server.finish().accepted);
+    }
+}
+
+#[test]
+fn fixture_credential_approval_alone_cannot_dispatch_without_connector_user_confirmation() {
+    let (root, config) = tls_config(HOST);
+    let server = LocalServer::bind(config, response(), Duration::ZERO, true);
+    let clock = FixtureClock::start();
+    let gateway = synthetic_gateway(server.peer, Counter(1), Counter(1)).unwrap();
+    let (mut host, mut connector, old) = setup(gateway, clock, 5000);
+    connector.abandon(old.id(), clock.now()).unwrap();
+    let preview = connector
+        .open_review(
+            ReviewId::from_host([30; 16]).unwrap(),
+            &host.capture().unwrap(),
+            INTENT,
+        )
+        .unwrap();
+    let vault = FixtureCredentialVault::new(server.peer, Counter(1), Counter(1), clock).unwrap();
+    let grant = vault
+        .approve_fixture_once(&preview, preview.expires_at_ms())
+        .unwrap();
+    let mut transport = LoopbackFixtureTransport::new(&root, grant).unwrap();
+    assert_eq!(
+        connector
+            .execute_once(preview.id(), &mut host, &mut transport)
+            .unwrap_err(),
+        ConnectorError::Unauthorized
+    );
+    assert_eq!(transport.observations().connection_attempts, 0);
+    connector
+        .confirm(
+            preview.id(),
+            DisclosureApprovalId::from_host([31; 16]).unwrap(),
+            &host.capture().unwrap(),
+        )
+        .unwrap();
+    let result = connector
+        .execute_once(preview.id(), &mut host, &mut transport)
+        .unwrap();
+    assert_eq!(result.receipt().state, ReceiptState::ResponseAccepted);
     assert!(server.finish().expected_request);
 }

@@ -6,15 +6,11 @@ fn main() {
         use lxseek_rust_aigx_connector::{
             ApprovedRequest, Cancellation, SyntheticTransport, TransportError, TransportReply,
         };
-        use lxseek_rust_aigx_https::{FixtureClock, FixtureError, LoopbackFixtureTransport};
-        use lxseek_rust_control::Counter;
-        type Ctor = fn(
-            std::net::SocketAddr,
-            &[u8],
-            Counter,
-            Counter,
-            FixtureClock,
-        ) -> Result<LoopbackFixtureTransport, FixtureError>;
+        use lxseek_rust_aigx_https::{
+            FixtureCredentialGrant, FixtureError, LoopbackFixtureTransport,
+        };
+        type Ctor =
+            fn(&[u8], FixtureCredentialGrant) -> Result<LoopbackFixtureTransport, FixtureError>;
         type Call = fn(
             &mut LoopbackFixtureTransport,
             &ApprovedRequest,

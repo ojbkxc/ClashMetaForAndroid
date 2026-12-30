@@ -1,4 +1,5 @@
-use crate::http::{request_bytes, BoundedResponse};
+use crate::http::BoundedResponse;
+mod vault;
 use lxseek_rust_aigx_connector::{
     ApprovedRequest, Cancellation, CredentialRef, ExecutionClass, GatewayAccountId, GatewayId,
     GatewayProfile, HttpsOrigin, MediaType, SyntheticTransport, TransportError, TransportEvidence,
@@ -12,12 +13,13 @@ use rustls::{
 };
 use std::{
     fmt,
-    io::{self, Read, Write},
+    io::{self, Read},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
     sync::Arc,
     thread,
     time::{Duration, Instant},
 };
+pub use vault::{FixtureCredentialGrant, FixtureCredentialVault};
 
 /// Never DNS-resolved on the public network. Fixed synthetic mapping to an
 /// explicitly supplied test-owned 127.0.0.1 ephemeral listener only.
@@ -132,6 +134,7 @@ pub struct LoopbackFixtureTransport {
     config: Arc<ClientConfig>,
     clock: FixtureClock,
     used: bool,
+    grant: FixtureCredentialGrant,
     observations: FixtureObservations,
 }
 impl fmt::Debug for LoopbackFixtureTransport {
@@ -140,14 +143,10 @@ impl fmt::Debug for LoopbackFixtureTransport {
     }
 }
 impl LoopbackFixtureTransport {
-    pub fn new(
-        peer: SocketAddr,
-        test_ca_der: &[u8],
-        account_revision: Counter,
-        credential_revision: Counter,
-        clock: FixtureClock,
-    ) -> Result<Self, FixtureError> {
-        let gateway = synthetic_gateway(peer, account_revision, credential_revision)?;
+    pub fn new(test_ca_der: &[u8], grant: FixtureCredentialGrant) -> Result<Self, FixtureError> {
+        let peer = grant.peer();
+        let gateway = grant.gateway().clone();
+        let clock = grant.clock();
         if test_ca_der.is_empty() || test_ca_der.len() > MAX_CA_BYTES {
             return Err(FixtureError::Configuration);
         }
@@ -170,6 +169,7 @@ impl LoopbackFixtureTransport {
             config: Arc::new(config),
             clock,
             used: false,
+            grant,
             observations: FixtureObservations::default(),
         })
     }
@@ -189,8 +189,7 @@ impl LoopbackFixtureTransport {
         // Connector has already checked actual synthetic review/capture and
         // assigned its fixed method/path/body. Independently restrict fixture
         // to the reserved origin/model/vault and synthetic status shape.
-        if request.origin() != self.gateway.origin()
-            || request.vault_binding() != self.gateway.vault_binding()
+        if !request.matches_gateway(&self.gateway)
             || request.method() != "POST"
             || request.path() != "/v1/chat/completions"
             || request.content_type() != "application/json"
@@ -199,6 +198,7 @@ impl LoopbackFixtureTransport {
         {
             return Err(FixtureError::Unauthorized);
         }
+        self.grant.check_pending(request, cancel)?;
         let payload: serde_json::Value =
             serde_json::from_slice(request.body()).map_err(|_| FixtureError::Unauthorized)?;
         let messages = payload
@@ -276,19 +276,20 @@ impl LoopbackFixtureTransport {
         // Only now build the fixed fake Authorization header, never a real
         // credential. Do not replay after partial application bytes.
         ensure(until, cancel)?;
-        let bytes = request_bytes(request)?;
-        connection.writer().write_all(&bytes).map_err(map_io)?;
-        flush_tls(&mut connection, &mut socket, until, cancel)?;
+        self.grant
+            .stage_once(request, cancel, &mut connection, &socket, until)?;
+        flush_tls(&self.grant, &mut connection, &mut socket, until, cancel)?;
         self.observations.wrote_fixture_request = true;
         let mut parser = BoundedResponse::new();
         let mut chunk = [0u8; 2048];
         loop {
             ensure(until, cancel)?;
+            self.grant.check_claimed()?;
             match connection.reader().read(&mut chunk) {
                 Ok(0) => break, // rustls clean TLS close_notify, not plain EOF
                 Ok(n) => parser.push(&chunk[..n])?,
                 Err(e) if would_wait(&e) => {
-                    flush_tls(&mut connection, &mut socket, until, cancel)?;
+                    flush_tls(&self.grant, &mut connection, &mut socket, until, cancel)?;
                     match connection.read_tls(&mut socket) {
                         Ok(0) => {
                             connection
@@ -314,6 +315,7 @@ impl LoopbackFixtureTransport {
         }
         ensure(until, cancel)?;
         let body = parser.finish()?;
+        self.grant.complete_once(until, cancel)?;
         self.observations.decoded_fixture_body = true;
         // Real local handshake does not mean real AIGX authorization or TLS
         // evidence usable by the connector. This class is explicitly fake.
@@ -337,7 +339,10 @@ impl SyntheticTransport for LoopbackFixtureTransport {
         request: &ApprovedRequest,
         cancel: &Cancellation<'_>,
     ) -> Result<TransportReply, TransportError> {
-        match self.run(request, cancel) {
+        let outcome = self.run(request, cancel);
+        // No permit survives any attempted callback, success or failure.
+        self.grant.retire();
+        match outcome {
             Ok(reply) => Ok(reply),
             Err(e) => {
                 self.observations.failure = Some(e);
@@ -377,6 +382,7 @@ fn map_io(e: io::Error) -> FixtureError {
     }
 }
 fn flush_tls(
+    grant: &FixtureCredentialGrant,
     connection: &mut ClientConnection,
     socket: &mut TcpStream,
     until: Instant,
@@ -384,7 +390,7 @@ fn flush_tls(
 ) -> Result<(), FixtureError> {
     while connection.wants_write() {
         ensure(until, cancel)?;
-        match connection.write_tls(socket) {
+        match grant.flush_step(connection, socket, until, cancel)? {
             Ok(0) => return Err(FixtureError::Io),
             Ok(_) => {}
             Err(e) if would_wait(&e) => pause(until, cancel)?,

@@ -1,24 +1,9 @@
 //! Strict bounded HTTP/1.1 fixture grammar. No reusable generic HTTP client.
 use crate::fixture::FixtureError;
-use lxseek_rust_aigx_connector::{ApprovedRequest, MAX_RESPONSE_BYTES};
+use lxseek_rust_aigx_connector::MAX_RESPONSE_BYTES;
 
 const MAX_HEADER: usize = 8192;
 const MAX_RECORD: usize = MAX_HEADER + MAX_RESPONSE_BYTES;
-
-pub(crate) fn request_bytes(request: &ApprovedRequest) -> Result<Vec<u8>, FixtureError> {
-    // These are fixed by the connector and additionally checked by fixture
-    // admission. This function cannot accept a caller-supplied header/URL.
-    let header = format!(
-        "POST /v1/chat/completions HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nAccept: application/json\r\nAuthorization: Bearer synthetic-fixture-only-not-a-real-key\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        request.origin().host(), request.origin().port(), request.body().len()
-    );
-    let mut result = header.into_bytes();
-    result.extend_from_slice(request.body());
-    if result.len() > MAX_HEADER {
-        return Err(FixtureError::Limit);
-    }
-    Ok(result)
-}
 
 /// Whole response must be exactly bounded body length + clean TLS EOF.
 /// Reject redirects, ambiguous framing, pipelining, extra bytes or compression.
