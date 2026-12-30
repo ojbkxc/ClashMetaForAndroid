@@ -172,6 +172,11 @@ jobs:
             cargo "+$toolchain" clippy --locked --offline --target "$TARGET" --manifest-path "$tls_manifest" --all-targets --all-features -- -D warnings
             cargo "+$toolchain" test --locked --offline --target "$TARGET" --manifest-path "$tls_manifest" --features loopback-tests 2>&1 | tee ci-wasm-host/aigx-tls-fixture-test.log
             cargo "+$toolchain" test --locked --offline --release --target "$TARGET" --manifest-path "$tls_manifest" --features loopback-tests 2>&1 | tee ci-wasm-host/aigx-tls-fixture-release-test.log
+            # Optional CLI has real local TTY/subprocess tests and no default runtime.
+            manager_manifest=platform/rust-plugin-manager/Cargo.toml
+            cargo "+$toolchain" clippy --locked --offline --target "$TARGET" --manifest-path "$manager_manifest" --all-targets --features local-cli -- -D warnings
+            cargo "+$toolchain" test --locked --offline --target "$TARGET" --manifest-path "$manager_manifest" --features local-cli 2>&1 | tee ci-wasm-host/plugin-manager-cli-test.log
+            cargo "+$toolchain" test --locked --offline --release --target "$TARGET" --manifest-path "$manager_manifest" --features local-cli 2>&1 | tee ci-wasm-host/plugin-manager-cli-release-test.log
           fi
           cargo "+$toolchain" build --release --lib --locked --offline --target "$TARGET" \
             --manifest-path platform/rust-plugin-runtime/Cargo.toml

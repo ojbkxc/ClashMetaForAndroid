@@ -17,3 +17,12 @@ libc = "=0.2.192"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std","zeroize"] }
+
+[features]
+default = []
+local-cli = []
+
+[[bin]]
+name = "lxseek-plugin-manager"
+path = "src/bin/lxseek-plugin-manager.rs"
+required-features = ["local-cli"]

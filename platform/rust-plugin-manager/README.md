@@ -126,3 +126,102 @@ reopens the actual installed catalogue; no real user's approval is
 simulated as production authorization. No daemon/server/worker,
 untrusted remote caller, GUI transport or native Windows/macOS/Android
 storage is tested or advertised.
+
+## Opt-in local Linux CLI (metadata only)
+
+The separate executable is omitted by default. A native Linux owner may
+build it explicitly:
+
+```sh
+cargo build --locked --release --features local-cli --bin lxseek-plugin-manager
+```
+
+No daemon, port, guest command, network retrieval, WASM execution, router,
+privileged action, private signing key or runtime authorization is available.
+Other platforms return unsupported rather than using the Linux store.
+Do not invoke the tool as root or setuid. Its scope is the ordinary local OS
+owner; a malicious process with that same UID is outside this protection
+boundary. Keep store ownership and the standalone CLI outside a renderer,
+guest or agent's control.
+
+Before first use, explicitly create an empty, owned 0700 directory with an
+absolute canonical path. The first invocation initializes the private empty
+catalogue; a nonempty directory without a valid catalogue is never guessed.
+Separately create an owner-only 0600 **public-key trust file**, outside the
+store, under an owned/non-writable canonical directory. Independently
+authenticate the publisher's public key and allowed stable IDs before
+accepting that trust file. There is no built-in production key, automatic
+trust-on-first-use, private key input, source discovery or network fetch.
+Schema 1 contains exactly:
+
+```json
+{"schema_version":1,"sources":[{"source_id":"reviewed-source","signer_id":"reviewed_signer","public_key_hex":"<exact 64 lowercase hex characters of the verified Ed25519 public key>","allowed_ids":["publisher.plugin"],"revoked":false}]}
+```
+
+The placeholder is deliberately **not** a key. Entries may be explicitly
+revoked; the manager never interprets missing trust as successful removal.
+The SHA-256 of the exact reviewed JSON bytes must be supplied on every
+invocation. This is a local binding, not a way to authenticate a publisher
+without independent evidence. The immutable in-memory trust snapshot and
+exact signed LXWP bytes are used for the one operation. A changed trust file
+observed after TTY review aborts before apply. Same-UID external edits are
+not a supported live revocation channel; future daemon integration needs a
+single live trust authority and serialized grant/revocation lock.
+
+All paths must be canonical absolute local paths. Inputs must be bounded,
+owned regular files without symlink/hard-link aliases, unsafe ancestor
+permissions, devices, FIFOs or other-writable permissions. Trust is capped
+at 64 KiB/64 sources, an offer at the existing LXWP frame limit. The only
+candidate is the user's explicitly named signed package outside the store.
+Do not pass account credentials, URLs or access tokens in arguments.
+
+With `P=lxseek-plugin-manager`, `STORE` and `TRUST` the explicit paths
+and `SHA` the reviewed trust digest, use:
+
+```sh
+"$P" --store "$STORE" --trust "$TRUST" --trust-sha256 "$SHA" list
+"$P" --store "$STORE" --trust "$TRUST" --trust-sha256 "$SHA" list reviewed-source /absolute/candidate.lxwp
+"$P" --store "$STORE" --trust "$TRUST" --trust-sha256 "$SHA" install publisher.plugin reviewed-source /absolute/candidate.lxwp
+"$P" --store "$STORE" --trust "$TRUST" --trust-sha256 "$SHA" update publisher.plugin reviewed-source /absolute/new.lxwp
+"$P" --store "$STORE" --trust "$TRUST" --trust-sha256 "$SHA" disable publisher.plugin
+"$P" --store "$STORE" --trust "$TRUST" --trust-sha256 "$SHA" reopen publisher.plugin
+"$P" --store "$STORE" --trust "$TRUST" --trust-sha256 "$SHA" rollback publisher.plugin EXACT_PREVIOUS_PACK_SHA256
+"$P" --store "$STORE" --trust "$TRUST" --trust-sha256 "$SHA" remove publisher.plugin
+```
+
+Rollback requires the prior exact pack digest from a verified earlier
+inventory/review, not a version-name guess. Remove changes catalogue
+metadata/tombstone only; no arbitrary filesystem delete/purge command.
+Reopen returns **Inactive**, never Active. Both list modes return the actual
+`ManagerView` on stdout; candidate listing only reviews verified metadata
+and never stages an installation. Mutations print the full review/hash
+(including before/after catalogue and permission delta) on the real TTY
+stderr. Typing the exact `approve <review_sha>` or `cancel <review_sha>`
+on the same terminal is required. Piped approval, unattended auto-approve,
+and caller-specified approval strings are not supported. The operation has
+one owner, a bounded review expiry, one-shot confirmation, actual local
+store CAS and readback. It returns the existing `ManagerReceipt` JSON on
+stdout; consumers must not treat the receipt's installation state as
+runtime activation. A lost receipt or uncertain write requires fresh
+`list`, never blind retry.
+
+Exit codes: **0** verified result (including an empty inventory); **2**
+invalid/bounded input; **3** denied/unauthorized/expired; **4**
+unavailable/unverified; **5** conflict or another owner holds the lock;
+**6** recovery required, unknown outcome, or an installed item whose
+current signed trust cannot be verified. The CLI does not delete or replay
+an ambiguous pending file. A trusted native tool or Web renderer cannot
+convert these management receipts into permission grants or execution.
+
+Tests build the actual binary and use real child processes and PTYs,
+temporary private stores and a public synthetic signing key/label-only
+data pack. No production key, package or privilege is involved:
+
+```sh
+cargo test --locked --features local-cli
+cargo test --locked --release --features local-cli
+```
+
+This provides a finite standalone Linux management entry point, not a
+released host service, production trust policy, Android runtime or
+Windows/macOS storage adapter.
