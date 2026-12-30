@@ -3,7 +3,7 @@
 //! The public fixture key is never enrolled by a production build.
 use super::*;
 
-const RANK_ID: &str = "fixture.manual-rank";
+pub(super) const RANK_ID: &str = "fixture.manual-rank";
 const AGGREGATE: &[u8] = br#"{"version":1,"kind":"rank_hint","rows":[{"row":11,"upload":"5","download":"0"},{"row":22,"upload":"10","download":"1"}]}"#;
 const OTHER_AGGREGATE: &[u8] = br#"{"version":1,"kind":"rank_hint","rows":[{"row":11,"upload":"50","download":"0"},{"row":22,"upload":"10","download":"1"}]}"#;
 
@@ -16,8 +16,8 @@ fn rank_trust(revoked: bool) -> Vec<u8> {
         .collect();
     serde_json::to_vec(&json!({"schema_version":1,"sources":[{"source_id":SOURCE,"signer_id":SIGNER,"public_key_hex":public_key,"allowed_ids":[RANK_ID],"revoked":revoked}]})).unwrap()
 }
-fn rank_pack(wasm: &[u8]) -> Vec<u8> {
-    let manifest = format!(
+pub(super) fn rank_manifest(wasm: &[u8], source_digest: Digest) -> String {
+    format!(
         concat!(
             "{{\"schema_version\":1,\"id\":\"{}\",\"version\":\"1.0.0\",\"kind\":\"core_wasm\",\"abi\":\"core1_v1\",",
             "\"host_api\":{{\"major\":1,\"min_minor\":0,\"max_minor\":0}},\"payload_bytes\":{},\"payload_sha256\":\"{}\",",
@@ -25,7 +25,14 @@ fn rank_pack(wasm: &[u8]) -> Vec<u8> {
             "\"ceilings\":{{\"input_bytes\":65536,\"output_bytes\":65536,\"memory_pages\":8,\"fuel\":1000000,\"wall_ms\":5000}},\"license\":\"GPL-3.0-only\",\"source_sha256\":\"{}\"}}"
         ),
         RANK_ID, wasm.len(), Digest::of(wasm).hex(), SIGNER,
-        Digest::of(b"compiled synthetic CLI fixture; not release attestation").hex(),
+        source_digest.hex(),
+    )
+}
+#[cfg(not(feature = "installed-host-fixture"))]
+fn rank_pack(wasm: &[u8]) -> Vec<u8> {
+    let manifest = rank_manifest(
+        wasm,
+        Digest::of(b"compiled synthetic CLI fixture; not release attestation"),
     );
     let signature = key()
         .sign(&manifest_signing_message(manifest.as_bytes()).unwrap())
@@ -42,35 +49,57 @@ struct RankFixture {
     f: Fixture,
     pack: String,
     worker_sha: String,
+    worker_root: PathBuf,
+    worker_entries: usize,
 }
 impl RankFixture {
     fn new() -> Self {
         let f = Fixture::new();
-        let mut wasm = Vec::new();
-        File::open(
-            std::env::var_os("LXSEEK_RANK_GUEST_WASM").expect("compiled fixture path required"),
-        )
-        .unwrap()
-        .take(2 * 1024 * 1024 + 1)
-        .read_to_end(&mut wasm)
-        .unwrap();
-        assert!(!wasm.is_empty() && wasm.len() <= 2 * 1024 * 1024);
+        #[cfg(feature = "installed-host-fixture")]
+        let wasm = installed_host_fixture::guest();
+        #[cfg(not(feature = "installed-host-fixture"))]
+        let wasm = {
+            let mut wasm = Vec::new();
+            File::open(
+                std::env::var_os("LXSEEK_RANK_GUEST_WASM").expect("compiled fixture path required"),
+            )
+            .unwrap()
+            .take(2 * 1024 * 1024 + 1)
+            .read_to_end(&mut wasm)
+            .unwrap();
+            assert!(!wasm.is_empty() && wasm.len() <= 2 * 1024 * 1024);
+            wasm
+        };
+        #[cfg(feature = "installed-host-fixture")]
+        let pack = installed_host_fixture::publisher_rank_pack(&f, &wasm);
+        #[cfg(not(feature = "installed-host-fixture"))]
         let pack = rank_pack(&wasm);
         let pack_sha = Digest::of(&pack).hex();
         f.write("trust.json", &rank_trust(false));
         f.write("rank.lxwp", &pack);
         f.write("aggregate.json", AGGREGATE);
-        let worker_root = f.path("worker");
-        fs::create_dir(&worker_root).unwrap();
-        fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o700)).unwrap();
-        let worker = worker_root.join("lxseek-plugin-worker");
-        let source = PathBuf::from(
-            std::env::var_os("LXSEEK_RANK_TEST_WORKER").expect("actual worker path required"),
-        );
-        assert!(fs::metadata(&source).unwrap().len() <= 64 * 1024 * 1024);
-        fs::copy(source, &worker).unwrap();
-        fs::set_permissions(&worker, fs::Permissions::from_mode(0o500)).unwrap();
-        let worker_sha = Digest::of(&fs::read(worker).unwrap()).hex();
+        #[cfg(feature = "installed-host-fixture")]
+        let (worker_root, worker_sha) = installed_host_fixture::worker();
+        #[cfg(not(feature = "installed-host-fixture"))]
+        let (worker_root, worker_sha) = {
+            let worker_root = f.path("worker");
+            fs::create_dir(&worker_root).unwrap();
+            fs::set_permissions(&worker_root, fs::Permissions::from_mode(0o700)).unwrap();
+            let worker = worker_root.join("lxseek-plugin-worker");
+            let source = PathBuf::from(
+                std::env::var_os("LXSEEK_RANK_TEST_WORKER").expect("actual worker path required"),
+            );
+            assert!(fs::metadata(&source).unwrap().len() <= 64 * 1024 * 1024);
+            fs::copy(source, &worker).unwrap();
+            fs::set_permissions(&worker, fs::Permissions::from_mode(0o500)).unwrap();
+            let worker_sha = Digest::of(&fs::read(worker).unwrap()).hex();
+            (worker_root, worker_sha)
+        };
+        let worker_entries = fs::read_dir(&worker_root).unwrap().count();
+        #[cfg(feature = "installed-host-fixture")]
+        assert_eq!(worker_entries, 2);
+        #[cfg(not(feature = "installed-host-fixture"))]
+        assert_eq!(worker_entries, 1);
         let installed = f.mutation(&["install", RANK_ID, SOURCE, s(&f.path("rank.lxwp"))], true);
         assert_eq!(installed.status.code(), Some(0));
         assert_eq!(value(&installed)["outcome"], "applied");
@@ -78,6 +107,8 @@ impl RankFixture {
             f,
             pack: pack_sha,
             worker_sha,
+            worker_root,
+            worker_entries,
         }
     }
     fn command(&self, aggregate_sha: &str, worker_sha: &str) -> Command {
@@ -90,7 +121,7 @@ impl RankFixture {
             "--aggregate-sha256",
             aggregate_sha,
             "--worker-dir",
-            s(&self.f.path("worker")),
+            s(&self.worker_root),
             "--worker-sha256",
             worker_sha,
         ])
@@ -105,7 +136,14 @@ impl RankFixture {
             current["rows"][0]["installed"],
             before["rows"][0]["installed"]
         );
-        assert_eq!(fs::read_dir(self.f.path("worker")).unwrap().count(), 1);
+        assert_eq!(
+            fs::read_dir(&self.worker_root).unwrap().count(),
+            self.worker_entries
+        );
+        assert_eq!(
+            Digest::of(&fs::read(self.worker_root.join("lxseek-plugin-worker")).unwrap()).hex(),
+            self.worker_sha,
+        );
     }
 }
 
@@ -192,6 +230,21 @@ fn actual_rank_cli_changed_restored_inputs_and_wrong_digest_fail_closed() {
     );
     assert_ne!(changed.status.code(), Some(0));
     assert!(changed.stdout.is_empty());
+    f.check_unchanged(&before);
+    // Insecure aggregate file permissions fail before review.
+    fs::set_permissions(
+        f.f.path("aggregate.json"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let exposed = f.normal().output().unwrap();
+    assert_ne!(exposed.status.code(), Some(0));
+    assert!(exposed.stdout.is_empty());
+    fs::set_permissions(
+        f.f.path("aggregate.json"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
     f.check_unchanged(&before);
     // Exact hash of a noncanonical file is still not an admitted aggregate.
     let mut noncanonical = AGGREGATE.to_vec();

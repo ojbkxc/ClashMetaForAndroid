@@ -22,7 +22,7 @@ jobs:
             machine: aarch64
             target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       RUSTUP_TOOLCHAIN: 1.100.1
       CARGO_BUILD_JOBS: 3
@@ -42,7 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          [[ "$(uname -m)" == "$MACHINE" && "$(id -u)" != 0 ]]
+          [[ "$(uname -m)" == "$MACHINE" && "$(id -u)" != 0 && "$(id -u)" == "$(id -ru)" ]]
           [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RUNNER_OS" == Linux ]]
           printf 'CARGO_TARGET_DIR=%s/plugin-host-bundle-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
@@ -50,18 +50,36 @@ jobs:
           rustup run 1.100.1 rustc --version --verbose
           [[ "$(rustup run 1.100.1 rustc -vV | sed -n 's/^host: //p')" == "$TARGET" ]]
           [[ "$(rustup run 1.100.1 rustc -vV | sed -n 's/^release: //p')" == 1.100.1 ]]
+          rustup target add --toolchain 1.100.1 wasm32-unknown-unknown
+          runner_var="CARGO_TARGET_$(printf '%s' "$TARGET" | tr '[:lower:]-' '[:upper:]_')_RUNNER"
+          if printenv "$runner_var" >/dev/null; then exit 1; fi
           python3 -B -m unittest discover -s tools -p test_plugin_host_bundle.py -v
       - name: Build exact locked optional executables, no signing
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release --locked --manifest-path platform/rust-plugin-manager/Cargo.toml --target "$TARGET" --no-default-features --features local-cli --bin lxseek-plugin-manager
-          cargo build --release --locked --manifest-path platform/rust-plugin-execution/Cargo.toml --target "$TARGET" --no-default-features --features worker --bin lxseek-plugin-worker
-          cargo build --release --locked --manifest-path platform/rust-plugin-package/Cargo.toml --target "$TARGET" --no-default-features --features offline-publisher --bin lxseek-plugin-publisher
-          # No guest/fixture feature, signing key, account or live service.
+          binroot="$RUNNER_TEMP/plugin-host-binaries"
+          mkdir -m 700 "$binroot" "$binroot/host" "$binroot/rank-host" "$binroot/publisher"
+          cargo fetch --locked --manifest-path platform/rust-plugin-manager/Cargo.toml
+          cargo fetch --locked --manifest-path platform/rust-plugin-execution/Cargo.toml
+          cargo fetch --locked --manifest-path platform/rust-plugin-package/Cargo.toml
+          cargo build --release --locked --offline --manifest-path platform/rust-plugin-manager/Cargo.toml --target "$TARGET" --no-default-features --features local-cli --bin lxseek-plugin-manager
+          cp -- "$CARGO_TARGET_DIR/$TARGET/release/lxseek-plugin-manager" "$binroot/host/"
+          cargo build --release --locked --offline --manifest-path platform/rust-plugin-manager/Cargo.toml --target "$TARGET" --no-default-features --features rank-cli --bin lxseek-plugin-manager
+          cp -- "$CARGO_TARGET_DIR/$TARGET/release/lxseek-plugin-manager" "$binroot/rank-host/"
+          if cmp -s "$binroot/host/lxseek-plugin-manager" "$binroot/rank-host/lxseek-plugin-manager"; then
+            echo "Unexpected identical metadata/rank binaries" >&2; exit 1
+          fi
+          cargo build --release --locked --offline --manifest-path platform/rust-plugin-execution/Cargo.toml --target "$TARGET" --no-default-features --features worker --bin lxseek-plugin-worker
+          cp -- "$CARGO_TARGET_DIR/$TARGET/release/lxseek-plugin-worker" "$binroot/host/"
+          cp -- "$binroot/host/lxseek-plugin-worker" "$binroot/rank-host/"
+          cargo build --release --locked --offline --manifest-path platform/rust-plugin-package/Cargo.toml --target "$TARGET" --no-default-features --features offline-publisher --bin lxseek-plugin-publisher
+          cp -- "$CARGO_TARGET_DIR/$TARGET/release/lxseek-plugin-publisher" "$binroot/publisher/"
+          # No guest/fixture feature, signing key, account or live service in
+          # these binaries. Each manager mode has its own immutable copy.
           [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
           git diff --exit-code
-      - name: Pack deterministic separate host and author-tool archives
+      - name: Pack and install distinct metadata, rank-host and author-tool candidates
         shell: bash
         run: |
           set -euo pipefail
@@ -70,11 +88,11 @@ jobs:
           mkdir "$out"
           root="$RUNNER_TEMP/plugin-host-xdg-test"
           mkdir -m 700 "$root"
-          for kind in host publisher; do
+          for kind in host rank-host publisher; do
             name="lxseek-plugin-$kind-linux-$ARCH-v0.1.0-$GITHUB_SHA-candidate.tar"
             args=(--kind "$kind" --arch "$ARCH" --source-commit "$GITHUB_SHA")
-            python3 -B tools/plugin_host_bundle.py create "${args[@]}" --source-root "$GITHUB_WORKSPACE" --bin-dir "$CARGO_TARGET_DIR/$TARGET/release" --archive "$out/$name"
-            python3 -B tools/plugin_host_bundle.py create "${args[@]}" --source-root "$GITHUB_WORKSPACE" --bin-dir "$CARGO_TARGET_DIR/$TARGET/release" --archive "$RUNNER_TEMP/repro-$kind.tar"
+            python3 -B tools/plugin_host_bundle.py create "${args[@]}" --source-root "$GITHUB_WORKSPACE" --bin-dir "$RUNNER_TEMP/plugin-host-binaries/$kind" --archive "$out/$name"
+            python3 -B tools/plugin_host_bundle.py create "${args[@]}" --source-root "$GITHUB_WORKSPACE" --bin-dir "$RUNNER_TEMP/plugin-host-binaries/$kind" --archive "$RUNNER_TEMP/repro-$kind.tar"
             cmp -- "$out/$name" "$RUNNER_TEMP/repro-$kind.tar"
             (cd "$out" && sha256sum "$name" > "$name.sha256")
             digest="$(sha256sum "$out/$name" | cut -d' ' -f1)"
@@ -90,16 +108,106 @@ jobs:
           # Only explicit harmless native help probes, no worker invocation,
           # no activation, no initialized trust catalogue, no test keys.
           host="$root/lxseek-plugin-host-linux-$ARCH-v0.1.0-$GITHUB_SHA"
+          rank_host="$root/lxseek-plugin-rank-host-linux-$ARCH-v0.1.0-$GITHUB_SHA"
           publisher="$root/lxseek-plugin-publisher-linux-$ARCH-v0.1.0-$GITHUB_SHA"
           "$host/bin/lxseek-plugin-manager" --help > "$out/manager-help.txt"
+          "$rank_host/bin/lxseek-plugin-manager" --help > "$out/rank-manager-help.txt"
+          if grep -q 'rank-once' "$out/manager-help.txt"; then
+            echo "Unexpected rank command in metadata-only host" >&2; exit 1
+          fi
+          grep -q 'rank-once' "$out/rank-manager-help.txt"
+          cmp -- "$host/bin/lxseek-plugin-worker" "$rank_host/bin/lxseek-plugin-worker"
           "$publisher/bin/lxseek-plugin-publisher" --help > "$out/publisher-help.txt"
           {
             echo "source_commit=$GITHUB_SHA"
             rustup run 1.100.1 rustc --version --verbose
             uname -m
             ldd --version
-            sha256sum "$host/bin/lxseek-plugin-manager" "$host/bin/lxseek-plugin-worker" "$publisher/bin/lxseek-plugin-publisher"
+            sha256sum "$host/bin/lxseek-plugin-manager" "$rank_host/bin/lxseek-plugin-manager" "$host/bin/lxseek-plugin-worker" "$publisher/bin/lxseek-plugin-publisher"
           } > "$out/build-evidence.txt"
+          [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
+          git diff --exit-code
+      - name: Real installed rank-host synthetic owner/worker acceptance
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          # This test-only guest and test binary are never archive members,
+          # never in a trust catalog or uploaded. Use exact same checkout.
+          out="$RUNNER_TEMP/plugin-bundles"
+          fixture="$RUNNER_TEMP/plugin-installed-rank-fixture"
+          mkdir -m 700 "$fixture"
+          unset RUSTFLAGS
+          guest_crate="$GITHUB_WORKSPACE/platform/rust-plugin-rank-guest"
+          guest_source="$guest_crate/src/lib.rs"
+          cargo build --locked --offline --release --manifest-path "$guest_crate/Cargo.toml" --target wasm32-unknown-unknown
+          raw="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/lxseek_rust_plugin_rank_guest.wasm"
+          guest="$fixture/candidate-rank-hint.wasm"
+          python3 -B "$guest_crate/tools/normalize_exports.py" "$raw" "$guest"
+          cargo test --locked --offline --release --manifest-path platform/rust-plugin-manager/Cargo.toml --target "$TARGET" --no-default-features --features installed-host-fixture --test local_cli --no-run --message-format=json > "$fixture/test-artifacts.jsonl"
+          export FIXTURE="$fixture"
+          test_exe="$(python3 -B - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          rows=[json.loads(x) for x in (Path(os.environ["FIXTURE"])/"test-artifacts.jsonl").read_text().splitlines()]
+          paths=[Path(r["executable"]) for r in rows if r.get("reason")=="compiler-artifact" and
+                 r.get("target",{}).get("name")=="local_cli" and r["target"]["kind"]==["test"] and r.get("executable")]
+          assert len(paths)==1
+          path=paths[0]
+          assert path.is_absolute() and path.resolve(strict=True)==path and path.is_file() and path.is_relative_to(Path(os.environ["CARGO_TARGET_DIR"]))
+          print(path)
+          PYTHON
+          )"
+          host="$out/lxseek-plugin-host-linux-$ARCH-v0.1.0-$GITHUB_SHA-candidate.tar"
+          rank="$out/lxseek-plugin-rank-host-linux-$ARCH-v0.1.0-$GITHUB_SHA-candidate.tar"
+          publisher="$out/lxseek-plugin-publisher-linux-$ARCH-v0.1.0-$GITHUB_SHA-candidate.tar"
+          digest() { sha256sum "$1" | cut -d' ' -f1; }
+          python3 -B tools/test_installed_rank_host.py --bundle-tool "$GITHUB_WORKSPACE/tools/plugin_host_bundle.py" \
+            --arch "$ARCH" --source-commit "$GITHUB_SHA" \
+            --rank-host-archive "$rank" --rank-host-sha256 "$(digest "$rank")" \
+            --publisher-archive "$publisher" --publisher-sha256 "$(digest "$publisher")" \
+            --metadata-host-archive "$host" --metadata-host-sha256 "$(digest "$host")" \
+            --guest-wasm "$guest" --guest-sha256 "$(digest "$guest")" \
+            --guest-source "$guest_source" --guest-source-sha256 "$(digest "$guest_source")" \
+            --test-executable "$test_exe" --test-sha256 "$(digest "$test_exe")" > "$out/installed-rank-host-receipt.json"
+          export OUT="$out" RANK_ARCHIVE="$rank" PUBLISHER_ARCHIVE="$publisher" METADATA_ARCHIVE="$host" GUEST="$guest" GUEST_SOURCE="$guest_source" TEST_EXE="$test_exe"
+          python3 -B - <<'PYTHON'
+          import hashlib,json,os
+          from pathlib import Path
+          out=Path(os.environ["OUT"])
+          rank=Path(os.environ["RANK_ARCHIVE"]);publisher=Path(os.environ["PUBLISHER_ARCHIVE"])
+          def digest(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+          def manifest(p):return json.loads((out/(p.name+".verify.json")).read_text())["manifest"]
+          rank_m=manifest(rank);pub_m=manifest(publisher)
+          metadata=Path(os.environ["METADATA_ARCHIVE"]);metadata_m=manifest(metadata)
+          metadata_sha=digest(metadata)
+          # Bind the original metadata archive and its independently verified
+          # manager member, not a boolean claim. Both variants must contain
+          # the exact same worker, with separate managers.
+          assert (out/(metadata.name+".sha256")).read_text()==f"{metadata_sha}  {metadata.name}\n"
+          assert metadata_m["kind"]=="host" and metadata_m["rank_cli"] is False
+          assert metadata_m["source_commit"]==os.environ["GITHUB_SHA"] and metadata_m["arch"]==os.environ["ARCH"]
+          metadata_manager=metadata_m["files"]["bin/lxseek-plugin-manager"]["sha256"]
+          assert metadata_manager!=rank_m["files"]["bin/lxseek-plugin-manager"]["sha256"]
+          assert metadata_m["files"]["bin/lxseek-plugin-worker"]["sha256"]==rank_m["files"]["bin/lxseek-plugin-worker"]["sha256"]
+          expected={
+              "status":"installed_host_e2e_verified","arch":os.environ["ARCH"],"source_commit":os.environ["GITHUB_SHA"],
+              "rank_host_archive_sha256":digest(rank),"publisher_archive_sha256":digest(publisher),
+              "metadata_host_archive_sha256":metadata_sha,"metadata_manager_sha256":metadata_manager,
+              "manager_sha256":rank_m["files"]["bin/lxseek-plugin-manager"]["sha256"],
+              "worker_sha256":rank_m["files"]["bin/lxseek-plugin-worker"]["sha256"],
+              "publisher_sha256":pub_m["files"]["bin/lxseek-plugin-publisher"]["sha256"],
+              "guest_sha256":digest(os.environ["GUEST"]),"guest_source_sha256":digest(os.environ["GUEST_SOURCE"]),
+              "test_executable_sha256":digest(os.environ["TEST_EXE"]),"local_cli_tests":9,
+              "installed_publisher_prepare_detached_fixture_assemble_verify":True,
+              "installed_rank_pty_worker_readback":True,"bad_permissions_and_no_overwrite_recovery":True,
+              "metadata_variant_coexistence_verified":True,"previous_rank_host_upgrade_verified":False,
+              "previous_rank_host_source_commit":None,"fixture_only":True,"published":False,
+              "production_trust_enrolled":False,"live_vpn_tested":False}
+          receipt=json.loads((out/"installed-rank-host-receipt.json").read_text())
+          assert set(receipt)==set(expected) and all(type(receipt[k]) is type(v) and receipt[k]==v for k,v in expected.items())
+          PYTHON
           [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
           git diff --exit-code
       - uses: actions/upload-artifact@v7

@@ -15,7 +15,7 @@ import plugin_host_bundle as b
 SOURCE = "a" * 40
 OTHER = "b" * 40
 
-def elf(arch):
+def elf(arch, rank=False):
     """Structural ELF fixture only, intentionally non-executable payload."""
     machine, loader, _ = b.ARCH[arch]
     body = bytearray(512)
@@ -25,10 +25,13 @@ def elf(arch):
     name = loader.encode() + b"\0"
     struct.pack_into("<IIQQQQQQ", body, 120, 3, 4, 256, 256, 256, len(name), len(name), 1)
     body[256:256 + len(name)] = name
+    marker=b"Optional rank-cli build only rank-once" if rank else b"Metadata only; no plugin execution."
+    body[420:420+len(marker)]=marker
     return bytes(body)
 
 def files(kind, arch):
-    return {"LICENSE": b"synthetic test licence\n", **{"bin/" + n: elf(arch) for n in b.KINDS[kind]}}
+    return {"LICENSE": b"synthetic test licence\n", **{
+        "bin/" + n: elf(arch,kind=="rank-host" and n=="lxseek-plugin-manager") for n in b.KINDS[kind]}}
 
 def locks(kind):
     return {"platform/" + n + "/Cargo.lock": b.sha(n.encode()) for n in b.LOCKS[kind]}
@@ -44,8 +47,8 @@ class ArchiveTests(unittest.TestCase):
                 self.assertEqual(raw, bundle(kind, arch))
                 f, m = b.validate_bundle(raw, b.sha(raw), kind, arch, SOURCE)
                 self.assertEqual(set(f), {"manifest.json", *files(kind, arch)})
-                self.assertEqual(m["rank_cli"], False)
-                self.assertEqual(m["worker_wire"], b.WORKER_WIRE if kind == "host" else None)
+                self.assertIs(m["rank_cli"], kind == "rank-host")
+                self.assertEqual(m["worker_wire"], b.WORKER_WIRE if kind in ("host","rank-host") else None)
                 self.assertEqual(m["features"], b.FEATURES[kind])
     def test_wrong_arch_hash_version_commit_or_kind(self):
         raw = bundle()
@@ -53,6 +56,7 @@ class ArchiveTests(unittest.TestCase):
             ("0" * 64, "host", "amd64", SOURCE, b.VERSION),
             (b.sha(raw), "host", "arm64", SOURCE, b.VERSION),
             (b.sha(raw), "publisher", "amd64", SOURCE, b.VERSION),
+            (b.sha(raw), "rank-host", "amd64", SOURCE, b.VERSION),
             (b.sha(raw), "host", "amd64", OTHER, b.VERSION),
             (b.sha(raw), "host", "amd64", SOURCE, "9.9.9"),
         ]:
@@ -64,6 +68,22 @@ class ArchiveTests(unittest.TestCase):
             bad[offset] = val
             with self.subTest(offset=offset), self.assertRaises(b.BundleError):
                 b.verify_elf(bytes(bad), "amd64")
+    def test_rank_variant_discriminated_and_never_relabelled_as_metadata(self):
+        raw=bundle("rank-host")
+        f,m=b.validate_bundle(raw,b.sha(raw),"rank-host","amd64",SOURCE)
+        self.assertIs(m["rank_cli"],True)
+        self.assertEqual(m["features"],{"lxseek-plugin-manager":["rank-cli"],"lxseek-plugin-worker":["worker"]})
+        self.assertEqual(m["worker_wire"],b.WORKER_WIRE)
+        for change in ({"rank_cli":False},{"kind":"host"},
+                       {"features":b.FEATURES["host"]},{"features":{"lxseek-plugin-manager":["rank-cli-fixture"],"lxseek-plugin-worker":["worker"]}}):
+            altered=b.canonical_tar({**f,"manifest.json":b.json_bytes({**m,**change})})
+            with self.assertRaises(b.BundleError):
+                b.validate_bundle(altered,b.sha(altered),"rank-host","amd64",SOURCE)
+        with self.assertRaises(b.BundleError):
+            b.validate_bundle(raw,b.sha(raw),"host","amd64",SOURCE)
+        for wrong,other in (("rank-host","host"),("host","rank-host")):
+            with self.assertRaisesRegex(b.BundleError,"feature-mode marker"):
+                b.create_bundle(wrong,"amd64",SOURCE,locks(wrong),files(other,"amd64"))
     def test_strict_manifest_compatibility_and_locked_inventory(self):
         raw = bundle()
         f, m = b.validate_bundle(raw, b.sha(raw), "host", "amd64", SOURCE)
@@ -177,6 +197,16 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(b.BundleError):
             b.verify_installed(self.raw,b.sha(self.raw),"host",self.arch,SOURCE,self.root)
         self.assertEqual(set(p.name for p in self.root.iterdir()),{receipt["slot"],new["slot"]})
+    def test_rank_host_and_metadata_same_source_separate_verified_slots(self):
+        metadata=self.install()
+        rank_raw=bundle("rank-host",self.arch)
+        rank=self.install(rank_raw,kind="rank-host")
+        self.assertIs(rank["rank_cli"],True)
+        self.assertNotEqual(metadata["slot"],rank["slot"])
+        self.assertEqual(b.verify_installed(rank_raw,b.sha(rank_raw),"rank-host",self.arch,SOURCE,self.root)["rank_cli"],True)
+        old=b.verify_installed(self.raw,b.sha(self.raw),"host",self.arch,SOURCE,self.root)
+        self.assertIs(old["rank_cli"],False)
+        self.assertEqual(set(p.name for p in self.root.iterdir()),{metadata["slot"],rank["slot"]})
     def test_invalid_root_symlink_perms_and_wrong_arch(self):
         self.root.chmod(0o755)
         with self.assertRaises(b.BundleError): self.install()
@@ -353,7 +383,12 @@ class SourceTests(unittest.TestCase):
                 binary={"rust-plugin-manager":("lxseek-plugin-manager","local-cli"),
                         "rust-plugin-execution":("lxseek-plugin-worker","worker")}.get(crate)
                 if binary:
-                    toml+=f'[features]\n{binary[1]}=[]\n[[bin]]\nname="{binary[0]}"\nrequired-features=["{binary[1]}"]\n'
+                    toml+=f'[features]\n{binary[1]}=[]\n'
+                    if crate=="rust-plugin-manager":
+                        toml+='default=[]\nrank-cli=["local-cli","rank-execution"]\nrank-execution=["dep:lxseek-rust-control","dep:lxseek-rust-plugin-execution"]\n'
+                    toml+=f'[[bin]]\nname="{binary[0]}"\nrequired-features=["{binary[1]}"]\n'
+                    if crate=="rust-plugin-manager":
+                        toml+="[target.'cfg(target_os = \"linux\")'.dependencies]\nlxseek-rust-plugin-execution={path=\"../rust-plugin-execution\",optional=true,default-features=false,features=[\"supervisor\"]}\n"
                 (p/"Cargo.toml").write_text(toml)
             p=root/"platform/rust-plugin-execution/src"; p.mkdir()
             (p/"wire.rs").write_text('const REQ:&[u8]=b"LXWKIN01"; const RES:&[u8]=b"LXWKOUT1";\n')
@@ -365,8 +400,15 @@ class SourceTests(unittest.TestCase):
             got,license=b.source_identity(root,commit,"host")
             self.assertEqual(set(got),set(locks("host")))
             self.assertEqual(license,b"synthetic fixture license\n")
+            self.assertEqual(b.source_identity(root,commit,"rank-host")[0],got)
+            manager=root/"platform/rust-plugin-manager/Cargo.toml"
+            manager.write_text(manager.read_text().replace('features=["supervisor"]','features=["supervisor","worker"]'))
+            git("add",".");git("-c","user.email=fixture@invalid","-c","user.name=fixture","commit","-qm","fixture invalid rank feature")
+            bad=git("rev-parse","HEAD").decode().strip()
+            with self.assertRaisesRegex(b.BundleError,"supervisor feature contract"):
+                b.source_identity(root,bad,"rank-host")
             with self.assertRaises(b.BundleError):b.source_identity(root,SOURCE,"host")
             (root/"untracked").write_text("dirty")
-            with self.assertRaises(b.BundleError):b.source_identity(root,commit,"host")
+            with self.assertRaises(b.BundleError):b.source_identity(root,bad,"host")
 
 if __name__=="__main__":unittest.main()

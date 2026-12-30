@@ -18,6 +18,21 @@ use std::{
 const ID: &str = "blueplanet.labels";
 const SOURCE: &str = "fixture";
 const SIGNER: &str = "fixture_signer";
+#[cfg(feature = "installed-host-fixture")]
+#[path = "local_cli/installed_host_fixture.rs"]
+mod installed_host_fixture;
+
+fn manager_binary() -> PathBuf {
+    #[cfg(feature = "installed-host-fixture")]
+    {
+        // Explicitly installed fixture only; no fallback to Cargo's output.
+        installed_host_fixture::manager()
+    }
+    #[cfg(not(feature = "installed-host-fixture"))]
+    {
+        PathBuf::from(env!("CARGO_BIN_EXE_lxseek-plugin-manager"))
+    }
+}
 fn key() -> SigningKey {
     SigningKey::from_bytes(&[29; 32])
 }
@@ -82,7 +97,7 @@ impl Fixture {
         fs::set_permissions(self.path(path), fs::Permissions::from_mode(0o600)).unwrap();
     }
     fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_lxseek-plugin-manager"));
+        let mut cmd = Command::new(manager_binary());
         let trust = self.path("trust.json");
         cmd.arg("--store")
             .arg(self.store())
@@ -398,7 +413,7 @@ fn actual_cli_lock_busy_and_permissions_bounds() {
 
 #[test]
 fn rank_command_help_is_feature_scoped() {
-    let out = Command::new(env!("CARGO_BIN_EXE_lxseek-plugin-manager"))
+    let out = Command::new(manager_binary())
         .arg("--help")
         .output()
         .unwrap();
@@ -422,3 +437,9 @@ fn rank_command_help_is_feature_scoped() {
 ))]
 #[path = "local_cli/rank_cli_tests.rs"]
 mod rank_cli_tests;
+
+#[cfg(feature = "installed-host-fixture")]
+#[test]
+fn installed_host_fixture_paths_and_digests_are_explicit() {
+    installed_host_fixture::verify_explicit_fixture();
+}

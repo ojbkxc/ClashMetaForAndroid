@@ -15,13 +15,22 @@ Independent candidate bundles (version 0.1.0, exact source SHA in filename):
   manager (metadata-only CLI) and worker binary. **Rank execution is not a
   CLI capability of this artifact**; the worker is only provisioned as an
   inert binary. No guest package or runtime activation.
+* `lxseek-plugin-rank-host-linux-{amd64,arm64}-v0.1.0-<commit>-candidate.tar`:
+  a **separate** explicitly selected offline rank CLI candidate (manager
+  `rank-cli` feature, same worker binary). It has a separate kind, manifest,
+  immutable slot, archive and exact digest. Never silently upgrade a metadata
+  host or set a generic flag; the rank manager still requires a valid
+  independently authorized package, reviewed inputs and worker hash, actual
+  local-terminal approval for one invocation. No persistent activation,
+  default guest, VPN or Web control.
 * `lxseek-plugin-publisher-linux-{amd64,arm64}-v0.1.0-<commit>-candidate.tar`:
   separately chosen offline author tool, never implicit in host installation.
 
 The only members are fixed `bin/...` paths, exact source `LICENSE`, and a
 canonical `manifest.json`: schema1, GNU target, host version, contract ABI1,
-worker wire LXWKIN01/LXWKOUT1 (host only), explicit rank_cli=false, exact
-required binary feature set and pinned Rust1.100.1, source commit, mandatory
+worker wire LXWKIN01/LXWKOUT1 (host variants only), explicit
+rank_cli=false for metadata host/publisher and true only for rank-host,
+exact required binary feature set and pinned Rust1.100.1, source commit, mandatory
 Cargo.lock digests, exact file length/SHA256/mode. No trust roots, catalogue,
 private keys, guest packages, profiles/user data, credentials, startup files,
 post-install scripts, setuid/setgid or network configuration. Exact source
@@ -64,8 +73,9 @@ on GNU Linux. Example (variables provided by the user/trusted channel):
       --expected-sha256 "$EXPECTED_TRUSTED_SHA256" \
       --private-xdg-root "$XDG_DATA_HOME/lxseek-plugin-bundles"
 
-For publisher choose `--kind publisher` explicitly and use its separate
-archive/digest. Installer accepts ordinary real/effective same non-root UID
+For the optional rank CLI choose `--kind rank-host` explicitly and use its
+own reviewed archive/digest. For publisher choose `--kind publisher`
+explicitly and use its separate archive/digest. Installer accepts ordinary real/effective same non-root UID
 only, an existing exact 0700 canonical directory, safe ancestry and native
 architecture. No global path guessing, symlink following on selected root,
 or arbitrary archive extraction. Stage exclusive 0700 directory and
@@ -102,7 +112,7 @@ Both native matrix jobs must pass independently. No release asset or Android
 build/version is affected. Private manual artifacts have seven-day
 retention; not published or rolled into the base APK.
 
-Local verification: 21/21 unit tests passed as UID1000, including actual
+Metadata-only hardening verification: 21/21 unit tests passed as UID1000, including actual
 FIFO/symlink input and native no-overwrite rename. Actual prior independent
 AMD64 Release binaries (manager 893,904 B; worker 1,814,048 B; offline
 publisher 850,024 B) were also passed through ELF validation, canonical
@@ -141,3 +151,40 @@ archive writes. They use ordinary test mock wrappers around real
 filesystem operations only; no production race/test hook. Host is not
 claimed safe against arbitrary hostile same-UID races after the final
 observation.
+
+## Explicit rank-host candidate increment
+
+Host metadata-only and rank-host manifests are separate discriminated
+variants, validated independently: manager local-cli versus rank-cli,
+worker worker, exact unchanged ABI/wire and lock metadata. Source admission
+checks rank-cli expands only to local-cli + rank-execution and manager
+links the supervisor-only execution dependency (no worker/VM or fixture
+features in manager). Manager feature-mode help markers are checked from
+bounded binary bytes to catch accidental reuse of a stale Cargo output;
+this is a sanity check, not proof of trusted code or a signature. The
+manual workflow copies each separately built manager before the other
+feature mode can overwrite the common target binary. Actual installed
+native help probes confirm whether rank-once is exposed, and both variants
+use byte-identical worker from the same source. Test-only guest and
+installed-host-fixture executable are built separately, never copied to
+or installed from the candidate archives. The manual workflow requires
+actual signed **synthetic fixture** publisher prepare/detached assemble/
+verify, approved native PTY rank-once through installed worker, durable
+readback, no-overwrite checks and metadata coexistence from the reviewed
+driver `tools/test_installed_rank_host.py` before candidate artifact upload.
+The redacted receipt must exactly bind architecture, source commit, archive
+hashes, installed executable hashes, guest/source/test hashes and all nine
+real local CLI tests. An actual older distinct rank-host archive is not
+supplied by default, so no older-rank upgrade verified claim. This workflow
+depends on the separately reviewed, test-only installed-host-fixture patch;
+no fixture feature is enabled in distributed manager/worker/publisher.
+
+Local increment tests: 23/23 actual UID1000 passed. Actual previously built
+native AMD64 metadata manager 941,048 B (6caa3027...), rank manager 1,115,752 B
+(7301388f...), same worker 1,814,048 B (28e06bc9...) passed private distinct
+fixture slot/readback and feature-specific actual installed help. Fixture
+metadata tar2,795,520 B, rank-host tar2,979,840 B. Those inputs are previous
+lane artifacts in a synthetic source-identity test, not coherent signed
+main artifacts. No guest invocation claimed from this test; actual
+installed signed owner/worker fixture verification is a separately reviewed
+lane. No manual workflow dispatch or actual ARM64 matrix result yet.

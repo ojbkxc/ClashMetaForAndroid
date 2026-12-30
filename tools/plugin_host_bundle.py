@@ -30,17 +30,16 @@ ARCH = {
     "amd64": (62, "/lib64/ld-linux-x86-64.so.2", "x86_64-unknown-linux-gnu"),
     "arm64": (183, "/lib/ld-linux-aarch64.so.1", "aarch64-unknown-linux-gnu"),
 }
-KINDS = {
-    "host": ("lxseek-plugin-manager", "lxseek-plugin-worker"),
-    "publisher": ("lxseek-plugin-publisher",),
-}
-LOCKS = {
-    "host": ("rust-plugin-contract", "rust-plugin-package", "rust-plugin-manager",
-             "rust-plugin-execution", "rust-plugin-runtime"),
-    "publisher": ("rust-plugin-contract", "rust-plugin-package"),
-}
+HOST_BINARIES = ("lxseek-plugin-manager", "lxseek-plugin-worker")
+HOST_LOCKS = ("rust-plugin-contract", "rust-plugin-package", "rust-plugin-manager",
+              "rust-plugin-execution", "rust-plugin-runtime")
+KINDS = {"host": HOST_BINARIES, "rank-host": HOST_BINARIES,
+         "publisher": ("lxseek-plugin-publisher",)}
+LOCKS = {"host": HOST_LOCKS, "rank-host": HOST_LOCKS,
+         "publisher": ("rust-plugin-contract", "rust-plugin-package")}
 FEATURES = {
     "host": {"lxseek-plugin-manager": ["local-cli"], "lxseek-plugin-worker": ["worker"]},
+    "rank-host": {"lxseek-plugin-manager": ["rank-cli"], "lxseek-plugin-worker": ["worker"]},
     "publisher": {"lxseek-plugin-publisher": ["offline-publisher"]},
 }
 MAX_FILE = 24 * 1024 * 1024
@@ -165,14 +164,28 @@ def source_identity(root, commit, kind):
                   "rust-plugin-package": "lxseek-plugin-publisher"}.get(crate)
         if binary in FEATURES[kind]:
             required = FEATURES[kind][binary]
-            need(all(f in crate_info.get("features", {}) for f in required) and
-                 any(row.get("name") == binary and row.get("required-features") == required
+            features = crate_info.get("features", {})
+            # The manager binary's minimum Cargo feature remains local-cli;
+            # rank-host explicitly requests rank-cli, with its reviewed
+            # no-VM supervisor expansion. Never use a fixture feature.
+            minimum = ["local-cli"] if binary == "lxseek-plugin-manager" else required
+            need(all(f in features for f in required) and
+                 any(row.get("name") == binary and row.get("required-features") == minimum
                      for row in crate_info.get("bin", [])), "host binary feature contract mismatch")
+            if kind == "rank-host" and binary == "lxseek-plugin-manager":
+                deps = crate_info.get("target", {}).get('cfg(target_os = "linux")', {}).get("dependencies", {})
+                need(features.get("default") == [] and features.get("local-cli") == []
+                     and features.get("rank-cli") == ["local-cli", "rank-execution"]
+                     and features.get("rank-execution") == ["dep:lxseek-rust-control", "dep:lxseek-rust-plugin-execution"]
+                     and deps.get("lxseek-rust-plugin-execution") == {
+                         "path": "../rust-plugin-execution", "optional": True,
+                         "default-features": False, "features": ["supervisor"]},
+                     "rank host supervisor feature contract mismatch")
         need(package["version"] == VERSION and package["name"] == "lxseek-" + crate, "host crate version mismatch")
         locks[base + "/Cargo.lock"] = sha(lock)
     contract = git_bytes(root, "show", "HEAD:platform/rust-plugin-contract/src/lib.rs")
     need(b"pub const ABI_VERSION: u16 = 1;" in contract, "contract ABI mismatch")
-    if kind == "host":
+    if kind in ("host", "rank-host"):
         wire = git_bytes(root, "show", "HEAD:platform/rust-plugin-execution/src/wire.rs")
         need(b'b"LXWKIN01"' in wire and b'b"LXWKOUT1"' in wire, "worker wire mismatch")
     license_bytes = git_bytes(root, "show", "HEAD:LICENSE")
@@ -188,12 +201,23 @@ def create_manifest(kind, arch, source_commit, locks, files):
     need(0 < len(files["LICENSE"]) <= MAX_LICENSE, "license size")
     for name in KINDS[kind]:
         verify_elf(files["bin/" + name], arch)
+    if kind in ("host", "rank-host"):
+        # Defensive feature-mode marker check catches stale/reused Cargo
+        # outputs without launching arbitrary input. It is NOT independent
+        # executable provenance; same-source locked CI and native help/owner
+        # fixture still establish the actual candidate mode.
+        manager = files["bin/lxseek-plugin-manager"]
+        rank_markers = b"rank-once" in manager and b"Optional rank-cli build only" in manager
+        metadata_marker = b"Metadata only; no plugin execution." in manager
+        need(rank_markers if kind == "rank-host" else
+             (metadata_marker and b"rank-once" not in manager and b"Optional rank-cli build only" not in manager),
+             "manager feature-mode marker mismatch")
     return {
         "schema": SCHEMA, "status": "candidate", "kind": kind,
         "platform": "linux-gnu", "arch": arch, "target": ARCH[arch][2],
         "host_version": VERSION, "contract_abi": CONTRACT_ABI,
-        "worker_wire": WORKER_WIRE if kind == "host" else None,
-        "rank_cli": False, "features": FEATURES[kind], "rust_toolchain": "1.100.1",
+        "worker_wire": WORKER_WIRE if kind in ("host", "rank-host") else None,
+        "rank_cli": kind == "rank-host", "features": FEATURES[kind], "rust_toolchain": "1.100.1",
         "source_commit": source_commit, "locks": locks,
         "files": {n: {"sha256": sha(payload), "bytes": len(payload),
                       "mode": "0700" if n.startswith("bin/") else "0600"}
@@ -441,7 +465,7 @@ def install_bundle(data, expected_sha, kind, arch, source_commit, root, version=
             raise BundleError("published slot needs explicit verification; no retry") from exc
         return {"status": "installed_inactive", "slot": slot, "archive_sha256": expected_sha,
                 "source_commit": manifest["source_commit"], "arch": arch, "kind": kind,
-                "rank_cli": False}
+                "rank_cli": kind == "rank-host"}
     except (OSError, BundleError) as exc:
         if stage_created and not committed and not cleanup_stage(root_fd, root, stage, stage_fd, bin_fd, uid, created):
             raise BundleError("staged bundle needs explicit verification; no retry") from exc
@@ -465,7 +489,7 @@ def verify_installed(data, expected_sha, kind, arch, source_commit, root, versio
         readback = verify_stage(slot_fd, bin_fd, files, uid, installed_anchor)
         verify_member_stamps(slot_fd, bin_fd, files, readback, installed_anchor)
         return {"status": "installed_bytes_verified", "slot": slot, "archive_sha256": expected_sha,
-                "arch": arch, "kind": kind, "source_commit": source_commit, "rank_cli": False}
+                "arch": arch, "kind": kind, "source_commit": source_commit, "rank_cli": kind == "rank-host"}
     except (OSError, BundleError) as exc:
         raise BundleError("installed slot needs explicit verification; no retry") from exc
     finally:
