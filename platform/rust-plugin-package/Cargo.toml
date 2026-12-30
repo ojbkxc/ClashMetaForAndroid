@@ -16,3 +16,12 @@ serde_json = "=1.0.157"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "=0.2.192"
+
+[features]
+default = []
+offline-publisher = []
+
+[[bin]]
+name = "lxseek-plugin-publisher"
+path = "src/bin/lxseek-plugin-publisher.rs"
+required-features = ["offline-publisher"]

@@ -298,3 +298,126 @@ current canonical catalogue, not approval or a secondary authority.
 draft plus actual signed metadata for host review only; no write, enable
 or worker operation. The separate runtime-facing `read_verified` still
 requires Inactive actual record and host execution permission.
+
+## Optional offline publisher executable
+
+This finite tool uses the existing canonical manifest and exact LXWP frame
+helpers. It is independent of the runtime, installer, manager, APK, network
+and publication service. Build the Linux CLI explicitly:
+
+```sh
+cargo build --locked --release --features offline-publisher --bin lxseek-plugin-publisher
+```
+
+The feature is off by default and adds no dependencies. The standalone
+safe-file adapter is Linux-only; other platforms report unsupported until
+their native atomic no-replace file/permission behavior is implemented and
+tested. The underlying manifest/signature helpers remain portable.
+
+Provide a canonical reviewed manifest, exact payload bytes, and the actual
+source artifact whose SHA-256 is the signed `source_sha256` commitment. The
+source artifact is hashed by bounded streaming (maximum 64 MiB) but never
+extracted, parsed as a script, executed or uploaded. The payload and manifest
+are bounded by the existing package contract. ABI, kind, entrypoints,
+capabilities, version and license identifier syntax are validated by the
+canonical contract; this does not validate a runtime or grant permission.
+The source hash proves equality with the **specified source artifact**,
+not reproducible compilation, source availability or redistribution rights.
+Independently review actual provenance, the license and build procedure.
+
+Every invocation explicitly supplies:
+
+- Source/channel ID, independently confirmed publisher signer and plugin ID.
+- Actual reviewed **Ed25519 public key**, 64 lowercase hexadecimal digits.
+  There is no default key, key generation, private key import, discovery
+  or trust on first use.
+- SHA-256 of the exact canonical reviewed manifest bytes, lowercase hex.
+  This binds the full review including version, ABI, source and payload
+  hashes, license and capabilities. No normalizing/re-serializing the
+  manifest silently.
+
+The external source ID is the caller's reviewed trust-channel binding,
+not an additional field signed into the LXWP manifest. The manifest
+signature binds the signer ID; the actual independently reviewed key
+verifies the detached signature and is included by fingerprint in the
+receipt. The host has its own separate trust/enrollment policy and need
+not accept a package produced by a publisher.
+
+Set `P=lxseek-plugin-publisher`, and explicit reviewed `SOURCE`, `SIGNER`,
+`ID`, `PUBLIC_KEY_HEX`, and `MANIFEST_SHA`. Use canonical absolute local
+file paths and a separately prepared owner-only 0700 output directory.
+
+```sh
+"$P" --source "$SOURCE" --signer "$SIGNER" --id "$ID" \
+  --public-key "$PUBLIC_KEY_HEX" --manifest-sha256 "$MANIFEST_SHA" \
+  prepare /absolute/manifest.json /absolute/payload.bin /absolute/source.tar \
+  /absolute/private-output/signing-message.bin
+```
+
+This writes the existing domain-separated signature message verbatim
+and prints its SHA-256 receipt. `signature_verified:false` is intentional.
+Perform signing only in a separately authorized, protected signing
+environment. Do **not** give this CLI a private key. Return exactly 64 raw
+detached Ed25519 signature bytes in a local file (not PEM, Base64, or text
+hex).
+
+```sh
+"$P" --source "$SOURCE" --signer "$SIGNER" --id "$ID" \
+  --public-key "$PUBLIC_KEY_HEX" --manifest-sha256 "$MANIFEST_SHA" \
+  assemble /absolute/manifest.json /absolute/payload.bin /absolute/source.tar \
+  /absolute/detached-signature.bin /absolute/private-output/plugin.lxwp
+
+"$P" --source "$SOURCE" --signer "$SIGNER" --id "$ID" \
+  --public-key "$PUBLIC_KEY_HEX" --manifest-sha256 "$MANIFEST_SHA" \
+  verify /absolute/private-output/plugin.lxwp /absolute/source.tar
+```
+
+Assembly calls `assemble_verified` and the actual trust verifier over the
+exact output frame, checking its key and reviewed manifest again. Identical
+inputs/signature yield identical LXWP bytes. Verify independently checks
+the actual package file, exact signed manifest/payload and source artifact
+without writing anything. Receipts include source/signer fingerprints,
+manifest, source, payload and output SHA-256, version, ABI, kind, license
+identifier and byte lengths; stdout contains no raw payload or key.
+`published:false` and `execution_verified:false` always: neither cryptographic
+validity nor the declared ABI proves a working plugin, installed permission,
+host data catalogue compatibility, legal approval or publication.
+
+The process requires an unprivileged ordinary local owner, never root or
+setuid. Inputs must be owned canonical regular single-link files with no
+unsafe ancestor or other-writable permissions. Devices, FIFOs, aliases,
+oversized or concurrently inconsistent inputs are rejected. Output requires
+a canonical private directory and an explicit safe basename. It uses one
+exclusive private staging file, fsync, exact byte readback, anchored
+Linux `renameat2(RENAME_NOREPLACE)`, directory fsync and final exact
+readback. It then verifies the caller-visible parent directory device/inode
+(and canonical path) and destination file identity/metadata against the
+anchored readback. An observed directory move or target replacement,
+even with identical bytes at the new path, returns uncertain and preserves
+both files. This is a point-in-time check, not a promise against later
+filesystem mutations by the same UID. If the platform cannot provide atomic no-replace, it fails rather
+than using overwrite/cross-device fallback. Existing files, including
+symlinks, are never replaced; no output appears for rejected semantic,
+hash or signature checks. A crash may leave only this invocation's
+uniquely named private staging artifact, which is not automatically
+promoted. The same-UID trust boundary is not a sandbox against another
+malicious same-user/root process.
+
+Exit status: **0** exact prepared/assembled/verified receipt; **2** invalid
+or out-of-bounds input; **3** verification rejected; **4** local operation
+unavailable; **5** destination exists untouched; **6** write/receipt
+uncertain after visibility. On 6, inspect/verify the actual existing file
+before doing anything else; never overwrite it or blindly retry. No
+automatic signing, trust enrollment, install, network or release operation
+follows this CLI.
+
+Actual executable tests use only a deliberate public fixture signing key
+and synthetic local data pack/source, including independent prepare/sign
+(outside the tool)/assemble/verify, deterministic bytes, invalid
+signature/payload/source/manifest, no-overwrite concurrent child processes,
+symlink/hardlink and length/permission failures:
+
+```sh
+cargo test --locked --features offline-publisher
+cargo test --locked --release --features offline-publisher
+```
