@@ -29,6 +29,19 @@ class ProfilePayloadTest {
         assertFalse(started)
     }
 
+    @Test fun externalProvidersRefreshEvenWithAnOldPrimaryStaged() {
+        for (hasFile in listOf(true, false)) {
+            assertEquals(ProfilePayload.Source.Content, ProfilePayload.source(true, hasFile, "content"))
+            assertEquals(ProfilePayload.Source.Https, ProfilePayload.source(true, hasFile, "https"))
+            for (scheme in listOf("file", "http", "data", null)) {
+                assertNull(ProfilePayload.source(true, hasFile, scheme))
+            }
+        }
+        assertEquals(ProfilePayload.Source.Staged, ProfilePayload.source(false, true, null))
+        assertEquals(ProfilePayload.Source.Content, ProfilePayload.source(false, false, "content"))
+        assertNull(ProfilePayload.source(false, false, "file"))
+    }
+
     @Test fun completeResponsesOnly() {
         assertTrue(ProfilePayload.complete(200, false))
         assertFalse(ProfilePayload.complete(200, true))

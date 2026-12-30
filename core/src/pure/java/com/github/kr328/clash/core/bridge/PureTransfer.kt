@@ -22,6 +22,17 @@ import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 
 internal object ProfilePayload {
+    enum class Source { Staged, Https, Content }
+
+    // Both URL and external-provider updates force a fresh read. Force does
+    // not imply HTTPS. A staged primary may be the old profile during refresh.
+    fun source(force: Boolean, hasFile: Boolean, scheme: String?): Source? = when {
+        !force && hasFile -> Source.Staged
+        scheme.equals("https", ignoreCase = true) -> Source.Https
+        scheme == "content" -> Source.Content
+        else -> null
+    }
+
     fun read(input: InputStream, length: Long): ByteArray {
         require(length == -1L || length in 1..PureProfiles.MAX.toLong())
         // Known-size primaries are also read for home, sharing and startup.
@@ -136,14 +147,23 @@ internal object PureTransfer {
     }
 
     private fun receive(file: File, url: String, force: Boolean, owner: Job?): Received {
-        if (!force && file.exists()) return Received(PureProfiles.read(file))
-        if (force) return get(url, owner)
         val uri = Uri.parse(url)
-        require(uri.scheme == "content")
-        return requireNotNull(Global.application.contentResolver.openInputStream(uri)).use { input ->
-            ProfilePayload.cancellable(owner, { runCatching { input.close() } }) {
-                Received(ProfilePayload.read(input, -1))
+        when (ProfilePayload.source(force, file.exists(), uri.scheme)) {
+            ProfilePayload.Source.Staged -> return Received(PureProfiles.read(file))
+            ProfilePayload.Source.Https -> return get(url, owner)
+            ProfilePayload.Source.Content -> require(!uri.authority.isNullOrEmpty())
+            null -> throw Failed("subscription:invalid")
+        }
+        return try {
+            requireNotNull(Global.application.contentResolver.openInputStream(uri)).use { input ->
+                ProfilePayload.cancellable(owner, { runCatching { input.close() } }) {
+                    Received(ProfilePayload.read(input, -1))
+                }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw Failed("subscription:invalid")
         }
     }
 

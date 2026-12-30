@@ -1,15 +1,13 @@
 # Android Meow without Go: migration boundary
 
-Baseline inspected: `32ed0470eed9f1113f1980deb10df9b99f11b395`.
-This is a staged migration, **not** a claim that this revision builds a
-Go-free APK. Keep the original Go/Mihomo Android variant fully supported.
-The common Android UI remains Kotlin; use the Meow Rust data plane and a
-strict Rust-owned config interface in the new variant. Do not replace
-unsupported functions with no-op success, guessed connection state, or
-the Go data plane. No package-ID, signing, version or release change here.
+The optional build uses `-PcmfaEngine=rust -PcmfaRustNoGo=true`.
+The Android UI, download client and installation transaction stay in Kotlin.
+The profile parser, compiler and tunnel run in Rust. See the
+[packaging checks and device requirements](PURE-RUST-PARITY.md).
 
-## Runtime and local operation inventory
+## Original Go and hybrid inventory
 
+The reference revision is `32ed0470eed9f1113f1980deb10df9b99f11b395`.
 The only direct production references to the Go JNI `Bridge` are
 `core/Clash.kt`, `core/RustProfile.kt`,
 `core/rust/RustNodeShares.kt`, and
@@ -51,14 +49,19 @@ retest, Go-specific configuration, log capture, and diagnostics cleanup
 remain explicitly unsupported by this preview. Those functions cannot be
 claimed as parity purely because the Kotlin UI compiles.
 
-The app startup ABI gate (`util/ApkNativeLibraries.kt` and
-`util/Application.kt`), engine update verification (`UpdateChecker.kt`,
-ReleasePolicy), core Gradle/CMake native dependency and APK verifier still
-require a coordinated final pure-Rust packaging change. Do not remove the
-Go libraries before all active Bridge edges above are replaced and
-runtime/upgrade checks prove the correct payload, APK engine metadata and
-JNI/ELF closure. No Go init should execute anywhere in the pure-Rust
-flavor, including background service, app launch or account import.
+## Pure Android integration
+
+The Gradle source set excludes the original `Bridge.kt` in this variant.
+`PureBridge.kt` provides the active profile methods and fails closed on
+Go-only dispatch. `PureTransfer.kt` keeps a cancellable call per request
+and bounds decoded bytes before invoking the profile adapter. The original
+service owns the staging lock, validation, account checks and install.
+The Android ABI check scans the base and splits for one ARM64 Meow library.
+
+The pure update channel requires the `android-rust-pure-version-code` marker,
+`cmfa-v<version>-rust-pure-alpha-arm64-v8a.apk` and its checksum. The signed
+manifest must identify engine `rust` and packaging `rust-pure`. Package,
+version, signing identity and native inventory checks also apply.
 
 ## Mode preference: implemented independent Android migration
 
@@ -86,14 +89,14 @@ data cannot be bypassed just because a session mode is selected.
 Go's old JNI preference path is unchanged. This local Kotlin preference
 operation is deliberately in the Android adapter, not in Meow transport.
 
-## Validation and future boundary
+## Validation
 
 - Local Kotlin SDK35/JVM21 tests exercise existing mode JSON, process-local
   session precedence, actual same-directory rename and readback, old
   incompatible/corrupt bytes, symlink rejection, failed atomic replacement,
   and no accepted session update on a failed live acknowledgement.
-- A real future pure-Rust build still needs the actual importer,
-  authenticated host control/profile receipt, local region receipt,
-  static sharing and policy adapter tests, plus APK verification, Android
-  upgrade and device validation. No real account login/network calls are
-  needed for these synthetic host cases.
+- `core/src/rust/test_profile_jni.py` exercises the JNI byte interface in a
+  desktop JVM with generated data and checks stale-row rejection.
+- The separate Android build verifies the release DEX and native library.
+  Device tests must still establish VPN ownership, authenticated runtime
+  readback, local routing, real network changes and in-place upgrades.

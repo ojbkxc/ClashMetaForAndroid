@@ -1,10 +1,9 @@
-# Bounded Rust profile preparation (offline candidate)
+# Bounded Rust profile preparation
 
-This crate is a pure preparation stage for the future Go-free Meow Android
-package. It is not registered in Android JNI, Gradle, service, release or
-profile storage. Nothing here starts a VPN, fetches a URL, performs DNS, installs
-a profile, applies a purpose rule, or proves a runtime is ready. The existing
-Go APK and Rust APK both retain their current production behavior.
+The experimental [pure Android variant](../../docs/PURE-RUST-PARITY.md)
+links this crate through `core/src/rust/profile_jni.rs`. The crate does no
+I/O, startup or installation. The Android service owns the private files,
+network transfer, session identity, Meow validation and commit.
 
 ## Current scope
 
@@ -32,7 +31,7 @@ Go APK and Rust APK both retain their current production behavior.
   never a guessed configuration representation. A target match does not attest
   to actual engine membership, credentials, app identity or loaded rules.
 
-Before a future host integration can commit a candidate, it must authenticate
+Before committing a candidate the host must authenticate
 identity/origin and exact source/profile/revision, use the exact prepared byte
 digest, actually validate the runtime bytes using the pinned Meow engine,
 transactionally preserve the previous valid profile, and check runtime
@@ -77,13 +76,13 @@ registration, device install/reload and complete foreign-format parity are
 `PreparedProfile::home_region_names` borrows only static leaf names in source
 order from the checked tree. A control character invalidates the entire list.
 This skips a second parse and excludes group labels and connection fields.
-Keep names local to the existing region classifier. Android still needs to
-bind the read to the locked installed profile before replacing the Go call.
+The pure Android bridge requests names for the installed primary under
+the service profile lock. Revision and identity checks remain in the
+service. Keep the labels local to the region classifier.
 
 For an installed native profile, call `project_home_regions` inside the
 installer's `project_installed` callback under the same profile lease. The
 inner callback receives borrowed static labels for local classification.
 It skips download conversion and runtime serialization. Treat either error
-as unavailable. The installer is a test dependency only. The Android JNI
-adapter still uses its existing reader until its profile store has this lease
-and an authoritative installed version.
+as unavailable. The portable installer is a test dependency only. Android
+keeps its own profile store and installation transaction.

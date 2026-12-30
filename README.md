@@ -13,7 +13,8 @@
 | 版本 / 平台 | 开发状态与方向 |
 |---|---|
 | Android APK（Go/Mihomo） | **已实现、稳定维护**，仅 `arm64-v8a`；现有包名 `com.lxseek.alpha`、签名/用户配置、V2Board 与订阅升级兼容继续保留，不增加 Go 桌面/服务端产品。 |
-| Android APK（Rust/Meow） | **开发中、预览版**，独立 ARM64 测试 APK；与 Go APK 是两种替代安装版本，同包名，正式分发须使用既有签名；两 APK 不能同时安装，不能自动跨内核更新。Rust 支持范围以实际配置与协议验收为准。 |
+| Android APK（混合版 Rust/Meow） | **开发中、预览版**，独立 ARM64 测试 APK；与 Go APK 是两种替代安装版本，同包名，正式分发须使用既有签名；两 APK 不能同时安装，不能自动跨内核更新。Rust 支持范围以实际配置与协议验收为准。 |
+| Android APK（纯 Rust 内核） | **实验版**。仅 ARM64，保留 Kotlin 界面、两份离线 Geo 数据和原包名。配置处理和 Meow 内核共用一个原生库。[构建与验收](docs/PURE-RUST-PARITY.md) · [未签名构建](https://github.com/ojbkxc/ClashMetaForAndroid/actions/workflows/build-pure-rust.yaml) |
 | Android Magisk / KernelSU（Rust/Meow） | **开发中、P0 独立候选**，计划新增第三种可选 ARM64 模块 ZIP：`Android-Magisk-v2.0.3-arm64-v8a.zip`。只为用户已授权的 Root 管理环境设计，不修改或取代两个 APK，不内置 Go 引擎，不添加权限规避；未进行真实 Root 装机/系统路由验证，未发布。 |
 | Linux 无桌面服务（Rust/Meow） | **开发中**：独立服务、CLI、同源响应式 WebUI，计划 amd64/arm64 分包；已审核固定 Meow 上游服务和 CLI 主机构建与合成测试，不等于蓝星正式 Linux 产品。 |
 | Linux 桌面、Windows、macOS（Rust/Meow） | **规划中**：原生 amd64/arm64 目标，分别适配系统网络、系统服务、权限、驱动、签名与安装卸载。 |
