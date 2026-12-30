@@ -75,17 +75,6 @@
                         app:text="@string/network"
                         app:subtext="@string/settings_simple_network_summary" />
 
-                    <com.github.kr328.clash.design.view.SettingsRow
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?attr/selectableItemBackground"
-                        android:onClick="@{() -> self.request(Request.OpenExitIp)}"
-                        app:icon="@drawable/ic_settings_globe_line"
-                        app:text="@string/settings_exit_ip_entry"
-                        app:subtext="@string/settings_exit_ip_entry_summary" />
-
                 </LinearLayout>
 
                 <TextView
@@ -117,10 +106,21 @@
                         android:clickable="true"
                         android:focusable="true"
                         android:foreground="?attr/selectableItemBackground"
-                        android:onClick="@{() -> self.request(Request.OpenTools)}"
-                        app:icon="@drawable/ic_settings_adjust_line"
-                        app:text="@string/connection_tools_title"
-                        app:subtext="@string/connection_tools_entry_summary" />
+                        android:onClick="@{() -> self.request(Request.OpenExitIp)}"
+                        app:icon="@drawable/ic_settings_globe_line"
+                        app:text="@string/settings_exit_ip_entry"
+                        app:subtext="@string/settings_exit_ip_entry_summary" />
+
+                    <com.github.kr328.clash.design.view.SettingsRow
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:onClick="@{() -> self.request(Request.OpenConnections)}"
+                        app:icon="@drawable/ic_home_node_outline"
+                        app:text="@string/connection_tools_connections"
+                        app:subtext="@string/connection_tools_summary" />
 
                     <com.github.kr328.clash.design.view.SettingsRow
                         android:layout_width="match_parent"
@@ -130,7 +130,7 @@
                         android:foreground="?attr/selectableItemBackground"
                         android:onClick="@{() -> self.request(Request.OpenLogs)}"
                         app:icon="@drawable/ic_outline_article"
-                        app:text="@string/logs" />
+                        app:text="@string/settings_logs_entry" />
 
                     <com.github.kr328.clash.design.view.SettingsRow
                         android:layout_width="match_parent"
@@ -193,6 +193,7 @@
                         android:showDividers="middle">
 
                         <com.github.kr328.clash.design.view.SettingsRow
+                            android:id="@+id/override_entry"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:clickable="true"
@@ -204,6 +205,7 @@
                             app:text="@string/override" />
 
                         <com.github.kr328.clash.design.view.SettingsRow
+                            android:id="@+id/meta_entry"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:clickable="true"
@@ -215,6 +217,7 @@
                             app:text="@string/meta_features" />
 
                         <com.github.kr328.clash.design.view.SettingsRow
+                            android:id="@+id/root_entry"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:clickable="true"

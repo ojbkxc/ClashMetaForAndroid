@@ -18,6 +18,15 @@ class ServiceStore(context: Context) {
             .commit()
 
 
+    val needsRustNetworkRepair: Boolean
+        get() = !dnsHijacking || systemProxy || tunStackMode != "system"
+
+    fun repairRustNetwork(): Boolean = preferences.edit()
+        .putBoolean("dns_hijacking", true)
+        .putBoolean("system_proxy", false)
+        .putString("tun_stack_mode", "system")
+        .commit()
+
     var activeProfile: UUID? by store.typedString(
         key = "active_profile",
         from = { if (it.isBlank()) null else UUID.fromString(it) },

@@ -1,5 +1,7 @@
 package com.github.kr328.clash
 
+import android.content.Context
+import android.content.Intent
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.setFileName
 import com.github.kr328.clash.design.LogsDesign
@@ -35,9 +37,7 @@ class LogsActivity : BaseActivity<LogsDesign>() {
                 }
                 design.requests.onReceive {
                     when (it) {
-                        LogsDesign.Request.OpenDiagnostics -> startActivity(
-                            LogcatActivity::class.intent.putExtra(LogcatActivity.EXTRA_DIAGNOSTICS, true)
-                        )
+                        LogsDesign.Request.OpenDiagnostics -> startActivity(diagnostics())
                         LogsDesign.Request.DeleteAll -> {
                             if (LogcatService.busy) {
                                 design.showToast(R.string.log_stop_before_delete, ToastDuration.Long)
@@ -58,10 +58,16 @@ class LogsActivity : BaseActivity<LogsDesign>() {
         }
     }
 
-    private fun loadFiles(): List<LogFile> {
-        val list = cacheDir.resolve("logs").listFiles()?.filter { it.isFile } ?: emptyList()
+    private fun loadFiles(): List<LogFile> = savedLogs(this).sortedByDescending { it.date.time }.toList()
 
-        return list.mapNotNull { LogFile.parseFromFileName(it.name) }.sortedByDescending { it.date.time }
+    companion object {
+        private fun savedLogs(context: Context) = context.logsDir.listFiles().orEmpty().asSequence()
+            .filter { it.isFile }.mapNotNull { LogFile.parseFromFileName(it.name) }
+
+        private fun diagnostics() = LogcatActivity::class.intent.putExtra(LogcatActivity.EXTRA_DIAGNOSTICS, true)
+
+        fun destination(context: Context): Intent =
+            if (savedLogs(context).any()) LogsActivity::class.intent else diagnostics()
     }
 
     private fun deleteAllLogs(): Boolean = logsDir.deleteRecursively()

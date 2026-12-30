@@ -18,4 +18,11 @@
 
     <string name="settings_simple_apps_restart">修改名單後需重新連線。</string>
     <string name="settings_simple_root_busy">正在處理剛剛請求的系統操作，請等待結果。</string>
+    <string name="settings_logs_entry">診斷記錄</string>
+    <string name="settings_root_cleanup">清理 Root 規則</string>
+    <string name="rust_network_conflict">目前設定會阻止連線</string>
+    <string name="rust_network_repair">修復網絡設定</string>
+    <string name="rust_network_changes">開啟 DNS 攔截，關閉系統代理，使用系統協議棧。其他設定不變。</string>
+    <string name="rust_network_apply">修復</string>
+    <string name="rust_network_failed">未能儲存，請重試。</string>
 </resources>

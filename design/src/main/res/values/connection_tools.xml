@@ -1,17 +1,15 @@
 <resources>
-    <string name="connection_tools_title">Tools</string>
-    <string name="connection_tools_entry_summary">Inspect active connections</string>
-    <string name="connection_tools_connections">Connections</string>
-    <string name="connection_tools_summary">View observed apps, destinations, rules and proxy chains</string>
+    <string name="connection_tools_connections">Active connections</string>
+    <string name="connection_tools_summary">Apps, destinations and matched rules</string>
     <string name="connection_details_idle">Connect to view active connections.</string>
     <string name="connection_details_refresh">Refresh</string>
     <string name="connection_details_previous">Previous</string>
     <string name="connection_details_next">Next</string>
-    <string name="connection_details_note">Local snapshot only. The recorded route does not prove a successful connection. Refresh again for speed.</string>
+    <string name="connection_details_note">Refresh again for speed. The route does not confirm success.</string>
     <string name="connection_details_loading">Reading active connections…</string>
-    <string name="connection_details_partial">Observed %1$d–%2$d of %3$d connections (partial sample)</string>
-    <string name="connection_details_count">Observed %1$d–%2$d of %3$d connections</string>
-    <string name="connection_details_empty">No connections observed in this sample.</string>
+    <string name="connection_details_partial">%1$d–%2$d of %3$d (partial)</string>
+    <string name="connection_details_count">%1$d–%2$d of %3$d</string>
+    <string name="connection_details_empty">No active connections</string>
     <string name="connection_details_unknown">Unknown</string>
     <string name="connection_details_unsupported">Not supported</string>
     <string name="connection_details_feature_unsupported">The current engine does not provide connection details.</string>

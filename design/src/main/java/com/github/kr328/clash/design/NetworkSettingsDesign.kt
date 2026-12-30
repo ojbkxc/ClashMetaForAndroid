@@ -18,9 +18,11 @@ class NetworkSettingsDesign(
     srvStore: ServiceStore,
     running: Boolean,
     tunIpv6: Boolean? = null,
+    rust: Boolean = false,
 ) : Design<NetworkSettingsDesign.Request>(context) {
     enum class Request {
-        StartAccessControlList
+        StartAccessControlList,
+        RepairNetwork,
     }
 
     private val binding = DesignSettingsCommonBinding
@@ -45,6 +47,14 @@ class NetworkSettingsDesign(
 
             if (running) tips(R.string.settings_simple_network_locked)
 
+            if (rust && srvStore.needsRustNetworkRepair) {
+                section(R.string.rust_network_conflict)
+                clickable(title = R.string.rust_network_repair, summary = R.string.rust_network_changes) {
+                    clicked { requests.trySend(Request.RepairNetwork) }
+                    enabled = !running
+                }
+            }
+
             section(R.string.nested_app_routing)
             clickable(title = R.string.app_vpn_scope_title) {
                 summary = context.getText(R.string.app_vpn_scope_help)
@@ -65,20 +75,11 @@ class NetworkSettingsDesign(
                 configure = vpnDependencies::add,
             )
 
-            advanced {
-                section(R.string.vpn_service_options)
-
+            fun SettingsGroups.vpnOptions() {
                 switch(
                     value = srvStore::bypassPrivateNetwork,
                     title = R.string.bypass_private_network,
                     summary = R.string.bypass_private_network_summary,
-                    configure = vpnDependencies::add,
-                )
-
-                switch(
-                    value = srvStore::dnsHijacking,
-                    title = R.string.dns_hijacking,
-                    summary = R.string.dns_hijacking_summary,
                     configure = vpnDependencies::add,
                 )
 
@@ -88,7 +89,20 @@ class NetworkSettingsDesign(
                     summary = R.string.allow_bypass_summary,
                     configure = vpnDependencies::add,
                 )
+            }
 
+            if (rust) {
+                vpnOptions()
+            } else advanced {
+                section(R.string.vpn_service_options)
+                vpnOptions()
+
+                switch(
+                    value = srvStore::dnsHijacking,
+                    title = R.string.dns_hijacking,
+                    summary = R.string.dns_hijacking_summary,
+                    configure = vpnDependencies::add,
+                )
 
                 if (Build.VERSION.SDK_INT >= 29) {
                     switch(

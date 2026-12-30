@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_exit_ip_entry">Show exit IP</string>
-    <string name="settings_exit_ip_entry_summary">Check your current public IP on demand</string>
+    <string name="settings_exit_ip_entry">Exit IP</string>
+    <string name="settings_exit_ip_entry_summary">Check your public IP</string>
     <string name="settings_boot_restart">Start at boot</string>
     <string name="settings_boot_restart_summary">On by default. Restore the previously running VPN only with existing Android permission. System limits may require manual connection.</string>
     <string name="settings_ipv6_disconnected_summary">Route IPv6 through the VPN. This does not guarantee public IPv6 connectivity.</string>

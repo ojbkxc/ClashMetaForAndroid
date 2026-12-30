@@ -10,7 +10,11 @@ import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.limitReadableWidth
 import com.github.kr328.clash.design.util.root
 
-class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = false) : Design<SettingsDesign.Request>(context) {
+class SettingsDesign(
+    context: Context,
+    advancedInitiallyExpanded: Boolean = false,
+    private val rust: Boolean = false,
+) : Design<SettingsDesign.Request>(context) {
     enum class Request {
         StartApp,
         OpenAbout,
@@ -19,7 +23,7 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
         StartOverride,
         StartMetaFeature,
         OpenLogs,
-        OpenTools,
+        OpenConnections,
         StartRoot,
     }
 
@@ -29,7 +33,7 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
     override val root: View
         get() = binding.root
 
-    var advancedExpanded: Boolean = advancedInitiallyExpanded
+    var advancedExpanded: Boolean = !rust && advancedInitiallyExpanded
         private set
 
     init {
@@ -42,10 +46,23 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
         listOf(binding.generalHeading, binding.networkHeading, binding.maintenanceHeading).forEach {
             ViewCompat.setAccessibilityHeading(it, true)
         }
+        if (rust) {
+            binding.advancedToggle.visibility = View.GONE
+            binding.networkHeading.visibility = View.GONE
+            binding.overrideEntry.visibility = View.GONE
+            binding.metaEntry.visibility = View.GONE
+        }
         applyAdvancedVisibility()
     }
 
+    fun showRootCleanup(needed: Boolean) {
+        if (!rust) return
+        binding.advancedGroup.visibility = if (needed) View.VISIBLE else View.GONE
+        binding.rootEntry.title = context.getText(R.string.settings_root_cleanup)
+    }
+
     fun toggleAdvanced() {
+        if (rust) return
         advancedExpanded = !advancedExpanded
         applyAdvancedVisibility(animate = true)
     }
@@ -59,6 +76,7 @@ class SettingsDesign(context: Context, advancedInitiallyExpanded: Boolean = fals
     }
 
     fun request(request: Request) {
+        if (rust && (request == Request.StartOverride || request == Request.StartMetaFeature)) return
         requests.trySend(request)
     }
 }
