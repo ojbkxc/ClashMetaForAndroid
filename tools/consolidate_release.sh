@@ -3,14 +3,14 @@
 # No generic deletion path. The workflow verifies the signed APK before backup.
 set -Eeuo pipefail
 [[ "${GITHUB_REPOSITORY:-}" == ojbkxc/ClashMetaForAndroid ]]
-[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200047 ]]
+[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200048 ]]
 repo="repos/$GITHUB_REPOSITORY"
 target=$(git rev-parse HEAD)
 [[ "$target" == "$GITHUB_SHA" ]]
-old=81d6a03c8387242ed17ad7b4e5c10e43c9ef48dc
-old_id=502384812
-old_hash=1ae1764494af77b75f77c2c3a0c39be340b87cf856283af9b202c371103688e4
-old_sidecar=f14a039acd9d9d90f2b1befba59f50231eae12a9d4f79a11d64490f47b362945
+old=7f2071f944ff9f7664e4dd1ee2037c2e88d0e675
+old_id=504132213
+old_hash=2856248dc44059fa761c7225fdfe68cb989bf17a125bc05f8142901d83fe8f1f
+old_sidecar=52e481fe7825b615f08519c8ad91364ed1b724414b53d4a4671cbb38f35ae26f
 apk="cmfa-$TAG-alpha-arm64-v8a.apk"
 backup="release-backup/$TAG"
 assert_main() { [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]; }
@@ -28,8 +28,8 @@ verify_old_metadata() {
       --arg hash "sha256:$old_hash" --arg sidecar "sha256:$old_sidecar" \
       '.id == $id and .tag_name == $tag and .target_commitish == $old and
        (.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-       (.body | contains("<!-- android-version-code: 200046 -->")) and
-       any(.assets[]; .name == $apk and .size == 25801165 and .digest == $hash and .state == "uploaded") and
+       (.body | contains("<!-- android-version-code: 200047 -->")) and
+       any(.assets[]; .name == $apk and .size == 26089179 and .digest == $hash and .state == "uploaded") and
        any(.assets[]; .name == ($apk + ".sha256") and .size == 98 and .digest == $sidecar and .state == "uploaded")'
 }
 old_metadata() {
@@ -84,13 +84,14 @@ assert_backup_unchanged
 [[ -f "dist/$apk" && -f "dist/$apk.sha256" ]]
 (cd dist && sha256sum -c "$apk.sha256")
 cat > notes.md <<'NOTES'
-<!-- android-version-code: 200047 -->
+<!-- android-version-code: 200048 -->
 
 ## 蓝星网络 v2.0.3
-Android ARM64 · com.lxseek.alpha · 200047
+Android ARM64 · com.lxseek.alpha · 200048
 
-- 修复离线 Geo 数据安装中断后的恢复，保留现有自定义数据库。
-- 分流兼容状态提示更明确，保留现有规则和用户配置。
+- Android 桌面图标改用原始半透明 PNG，避免自适应图标的背景合成；应用内品牌原图不变。
+- 首页「检测出口 IP」精简为「出口 IP」，检测逻辑不变。
+- 首页未登录时头像入口只显示品牌图标，点击仍进入登录；已登录账户及余额不变。
 - 正式版沿用 Go/Mihomo 内核，原包名、ARM64 与历史签名不变，支持覆盖安装。
 NOTES
 
@@ -161,7 +162,7 @@ new_metadata() {
     gh api "$repo/releases/$id" > "$out"
     jq -e --argjson id "$id" --arg tag "$tag" --arg target "$target" --arg apk "$apk" --argjson draft "$is_draft" \
        '.id == $id and .draft == $draft and (.prerelease == false) and .tag_name == $tag and
-        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200047 -->")) and
+        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200048 -->")) and
         (.assets | length == 2) and
         any(.assets[]; .name == $apk and .state == "uploaded") and
         any(.assets[]; .name == ($apk + ".sha256") and .state == "uploaded")' "$out"

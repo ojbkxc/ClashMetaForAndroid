@@ -43,7 +43,9 @@ internal object UpdateChecker {
     private val engine = ReleasePolicy.Engine.fromId(BuildConfig.CORE_ENGINE)
     private val checkLock = Mutex()
     private val installLock = Mutex()
-    private val startupConnectionClaim = StartupConnectionClaim()
+    // The preview must not start a new engine simply to check for updates.
+    // Manual/quick-control and same-install authorized boot restore are separate.
+    private val startupConnectionClaim = StartupConnectionClaim(allowed = engine == ReleasePolicy.Engine.GO)
     @Volatile private var gate = StartupUpdateGate()
     private data class Prompt(
         val activity: java.lang.ref.WeakReference<AppCompatActivity>,

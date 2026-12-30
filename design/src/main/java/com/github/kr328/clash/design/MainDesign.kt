@@ -25,6 +25,7 @@ import com.github.kr328.clash.design.databinding.DesignMainBinding
 import com.github.kr328.clash.design.model.HomeConnectionState
 import com.github.kr328.clash.design.model.HomeProxyScope
 import com.github.kr328.clash.design.model.HomeHeroChrome
+import com.github.kr328.clash.design.model.HomeAccountHeader
 import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
 import com.github.kr328.clash.design.model.LocalPurposeRecovery
@@ -206,12 +207,32 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     fun clearTrafficRanking() = binding.homeTrafficRanking.clear()
 
+    private var headerAccountLoggedIn = false
+    private var headerSignInHero = false
+
+    private fun renderAccountHeader() {
+        val chrome = HomeAccountHeader.resolve(headerAccountLoggedIn, headerSignInHero)
+        binding.accountLoginIcon.setVisibilityIfChanged(when (chrome) {
+            HomeAccountHeader.Icon -> View.VISIBLE
+            HomeAccountHeader.Hidden -> if (headerAccountLoggedIn) View.GONE else View.INVISIBLE
+            HomeAccountHeader.Account -> View.GONE
+        })
+        binding.accountLabel.setVisibilityIfChanged(when (chrome) {
+            HomeAccountHeader.Account -> View.VISIBLE
+            HomeAccountHeader.Hidden -> if (headerAccountLoggedIn) View.INVISIBLE else View.GONE
+            HomeAccountHeader.Icon -> View.GONE
+        })
+    }
+
     suspend fun setAccountInfo(loggedIn: Boolean, email: String?, balanceFen: Int?) {
         withContext(Dispatchers.Main) {
-            val label = if (loggedIn) email.orEmpty().trim()
-                else context.getString(R.string.home_header_sign_in)
+            headerAccountLoggedIn = loggedIn
+            val label = if (loggedIn) email.orEmpty().trim() else ""
             binding.accountLabel.setTextIfChanged(label)
-            binding.accountLabel.setDescriptionIfChanged(label.ifBlank { context.getString(R.string.home_header_account) })
+            binding.accountLabel.setDescriptionIfChanged(
+                if (loggedIn) label.ifBlank { context.getString(R.string.home_header_account) } else null
+            )
+            renderAccountHeader()
             binding.balancePill.apply {
                 val amount = com.github.kr328.clash.design.model.HomeWalletBalance.visibleBadgeText(loggedIn, balanceFen)
                 val visible = if (amount != null) View.VISIBLE else View.GONE
@@ -306,7 +327,8 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         binding.homeProfileSummary.primaryChromeWidthDp = if (showSyncShortcut) 28f else 50f
         updateSyncRotation()
         // The sign-in hero already opens the same screen. Keep the header for local profiles.
-        binding.accountLabel.visibility = if (state == HomeConnectionState.SignIn) View.INVISIBLE else View.VISIBLE
+        headerSignInHero = state == HomeConnectionState.SignIn
+        renderAccountHeader()
         binding.homePurposeRecovery.visibility = if (recoveryAllowed()) View.VISIBLE else View.GONE
         if (!recoveryAllowed() && isPurposeRecoveryOpen) dismissPurposeRecovery()
         // The enabled state must also update on a same-state gate rejection:

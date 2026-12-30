@@ -85,9 +85,27 @@ class StatusProvider : ContentProvider() {
         private const val CLASH_SERVICE_RUNNING_FILE = "service_running.lock"
 
         private val readiness = ServiceReadiness()
+        // Only the service process owns this in-memory session token. The
+        // receipt helper compares it under the cross-process file lock.
+        private var rustBootSession: String? = null
+
+        private fun rustBootReceipt() = RustBootRestoreReceipt(
+            Global.application.filesDir, BuildConfig.PURE_RUST,
+        ) {
+            val app = Global.application
+            @Suppress("DEPRECATION")
+            val installed = app.packageManager.getPackageInfo(app.packageName, 0)
+            @Suppress("DEPRECATION")
+            RustBootRestoreReceipt.installationIdentity(BuildConfig.PURE_RUST,
+                installed.versionCode, installed.lastUpdateTime, installed.applicationInfo?.sourceDir)
+        }
 
         internal fun claim(owner: Any): Boolean =
-            readiness.begin(owner) { shouldStartClashOnBoot = false }
+            readiness.begin(owner) {
+                if (BuildConfig.CORE_ENGINE == "rust")
+                    rustBootSession = rustBootReceipt().begin()
+                else shouldStartClashOnBoot = false
+            }
 
         internal fun tunAttached(owner: TunService, ipv6: Boolean) =
             readiness.tunAttached(owner, ipv6)
@@ -101,7 +119,12 @@ class StatusProvider : ContentProvider() {
             }
 
         internal fun profileInvalidated(owner: Any) =
-            readiness.invalidateProfile(owner) { shouldStartClashOnBoot = false }
+            readiness.invalidateProfile(owner) {
+                // A superseded load may recover under the same owner, but
+                // an explicitly cleared Rust receipt cannot be re-armed.
+                if (BuildConfig.CORE_ENGINE == "rust") rustBootReceipt().invalidate(rustBootSession)
+                else shouldStartClashOnBoot = false
+            }
 
         internal fun quiesce(owner: Any, clearRestartPreference: Boolean = false) =
             readiness.quiesce(owner) {
@@ -114,12 +137,19 @@ class StatusProvider : ContentProvider() {
             notify: () -> Unit,
         ): Boolean = readiness.end(owner) {
             if (clearRestartPreference) shouldStartClashOnBoot = false
+            rustBootSession = null
             notify()
         }
 
         var shouldStartClashOnBoot: Boolean
-            get() = Global.application.filesDir.resolve(CLASH_SERVICE_RUNNING_FILE).exists()
+            get() = if (BuildConfig.CORE_ENGINE == "rust") rustBootReceipt().ready()
+                else Global.application.filesDir.resolve(CLASH_SERVICE_RUNNING_FILE).exists()
             set(value) {
+                if (BuildConfig.CORE_ENGINE == "rust") {
+                    val receipt = rustBootReceipt()
+                    if (value) receipt.markReady(rustBootSession) else receipt.clear()
+                    return
+                }
                 Global.application.filesDir.resolve(CLASH_SERVICE_RUNNING_FILE).apply {
                     if (value)
                         createNewFile()

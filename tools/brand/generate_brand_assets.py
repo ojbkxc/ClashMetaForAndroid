@@ -37,11 +37,9 @@ def outputs(source):
         # Four dp total padding (2dp per edge at mdpi). Whole source retained.
         result[f"app/src/main/res/mipmap-{density}/ic_launcher.png"]=fit(
             source,size,size,round(size*44/48))
-    # 108dp adaptive foreground at xxxhdpi, entire source scaled to 64dp.
-    # The important egg stays inside the 66dp safe circle; only vanishing
-    # low-alpha tips can be clipped by OEM masks. Background is a separate
-    # transparent XML color, never raster-baked.
-    result["app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.webp"]=fit(source,432,432,256)
+    # All Android API levels use these density-specific transparent bitmaps.
+    # AdaptiveIconDrawable on some Android versions composites layers onto
+    # an opaque black canvas even if the adaptive background is transparent.
     result["design/src/main/res/drawable-nodpi/ic_brand_mark.webp"]=resize(source,256)
     for n in ("ic_launcher-playstore.png","ic_launcher-web.png"):
         result["app/src/main/"+n]=resize(source,512)

@@ -51,9 +51,11 @@ internal data class StartupUpdateGate(
 
 
 /** One process may bootstrap a VPN for updates once, and never after an explicit stop. */
-internal class StartupConnectionClaim {
+internal class StartupConnectionClaim(allowed: Boolean = true) {
     private enum class State { AVAILABLE, CLAIMED, SUPPRESSED }
-    private val state = java.util.concurrent.atomic.AtomicReference(State.AVAILABLE)
+    private val state = java.util.concurrent.atomic.AtomicReference(
+        if (allowed) State.AVAILABLE else State.SUPPRESSED,
+    )
 
     fun claim(): Boolean = state.compareAndSet(State.AVAILABLE, State.CLAIMED)
     fun canDispatch(): Boolean = state.get() == State.CLAIMED

@@ -59,6 +59,25 @@
                     android:layout_weight="1"
                     android:layout_marginEnd="8dp">
 
+                    <!-- Logged-out users need only the brand icon. Keep the
+                         full 48dp touch target and the same sign-in action. -->
+                    <androidx.appcompat.widget.AppCompatImageButton
+                        android:id="@+id/account_login_icon"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:layout_gravity="start|center_vertical"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:padding="12dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_brand_mark"
+                        android:tint="@null"
+                        app:tint="@null"
+                        android:contentDescription="@string/home_header_sign_in"
+                        android:importantForAccessibility="yes"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:onClick="@{() -> self.request(Request.OpenV2BoardLogin)}" />
+
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/account_label"
                         style="@style/Widget.MaterialComponents.Button.TextButton"
@@ -82,7 +101,7 @@
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:textAllCaps="false"
-                        android:text="@string/home_header_sign_in"
+                        android:visibility="gone"
                         android:textColor="?attr/colorOnSurface"
                         android:textSize="14sp"
                         android:fontFamily="sans-serif-medium"

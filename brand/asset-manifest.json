@@ -16,14 +16,6 @@
       "transparent": 97896,
       "width": 512
     },
-    "app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.webp": {
-      "bytes": 41994,
-      "height": 432,
-      "sha256": "34fe17a9942183d22976b24c7261a0ea9370251a5cedba65311ab4beaaed9903",
-      "translucent": 40801,
-      "transparent": 145345,
-      "width": 432
-    },
     "app/src/main/res/mipmap-hdpi/ic_launcher.png": {
       "bytes": 6730,
       "height": 72,

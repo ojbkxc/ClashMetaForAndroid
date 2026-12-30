@@ -7,18 +7,18 @@ import subprocess
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "tools/consolidate_release.sh"
-OLD = "81d6a03c8387242ed17ad7b4e5c10e43c9ef48dc"
-TARGET = "1b5030ccd48d47bc384c55e3b91a6e3c1a31c080"
-OLD_ID = 502384812
+OLD = "7f2071f944ff9f7664e4dd1ee2037c2e88d0e675"
+TARGET = "b" * 40  # synthetic future successor; git ancestry is mocked
+OLD_ID = 504132213
 APK = "cmfa-v2.0.3-alpha-arm64-v8a.apk"
 RELEASE = {
     "id": OLD_ID, "tag_name": "v2.0.3", "target_commitish": OLD,
-    "draft": False, "prerelease": False, "body": "<!-- android-version-code: 200046 -->",
+    "draft": False, "prerelease": False, "body": "<!-- android-version-code: 200047 -->",
     "assets": [
-        {"id": 10, "name": APK, "size": 25801165, "state": "uploaded",
-         "digest": "sha256:1ae1764494af77b75f77c2c3a0c39be340b87cf856283af9b202c371103688e4"},
+        {"id": 10, "name": APK, "size": 26089179, "state": "uploaded",
+         "digest": "sha256:2856248dc44059fa761c7225fdfe68cb989bf17a125bc05f8142901d83fe8f1f"},
         {"id": 11, "name": APK+".sha256", "size": 98, "state": "uploaded",
-         "digest": "sha256:f14a039acd9d9d90f2b1befba59f50231eae12a9d4f79a11d64490f47b362945"},
+         "digest": "sha256:52e481fe7825b615f08519c8ad91364ed1b724414b53d4a4671cbb38f35ae26f"},
     ],
 }
 
@@ -45,7 +45,7 @@ gh() {
     case "$2" in
         repos/ojbkxc/ClashMetaForAndroid/commits/main) printf '%s\n' "$FIX_MAIN" ;;
         repos/ojbkxc/ClashMetaForAndroid/releases/latest) printf '%s\n' "$FIX_LATEST" ;;
-        repos/ojbkxc/ClashMetaForAndroid/releases/502384812) printf '%s\n' "$FIX_RELEASE" ;;
+        repos/ojbkxc/ClashMetaForAndroid/releases/504132213) printf '%s\n' "$FIX_RELEASE" ;;
         --paginate)
             [[ "$3" == --slurp && "$4" == 'repos/ojbkxc/ClashMetaForAndroid/releases?per_page=100' ]] || return 94
             printf '%s\n' "$FIX_RELEASES"
@@ -59,7 +59,7 @@ bash -s -- preflight
 
 def preflight(source, release=RELEASE, releases=None, **override):
     env = dict(os.environ, GITHUB_REPOSITORY="ojbkxc/ClashMetaForAndroid",
-               TAG="v2.0.3", CODE="200047", GITHUB_SHA=TARGET,
+               TAG="v2.0.3", CODE="200048", GITHUB_SHA=TARGET,
                FIX_HEAD=TARGET, FIX_MAIN=TARGET, FIX_REF=OLD, FIX_LATEST=str(OLD_ID),
                FIX_V204="false", FIX_ANCESTOR="true",
                FIX_RELEASE=json.dumps(release),
@@ -78,7 +78,7 @@ class StableReleasePreflightTest(unittest.TestCase):
 
     def test_stale_code_wrong_tag_main_or_ancestry_fails(self):
         for changes in (
-            {"CODE":"200046"},{"CODE":"200048"},{"TAG":"v2.0.4"},
+            {"CODE":"200047"},{"CODE":"200049"},{"TAG":"v2.0.4"},
             {"GITHUB_REPOSITORY":"another/repo"},{"FIX_MAIN":OLD},
             {"FIX_HEAD":OLD},{"FIX_REF":"f"*40},{"FIX_LATEST":"1"},
             {"FIX_V204":"true"},{"FIX_ANCESTOR":"false"},
@@ -92,7 +92,7 @@ class StableReleasePreflightTest(unittest.TestCase):
                 self.assertNotEqual(preflight(self.source,releases=releases).returncode,0)
         for changed in (
             dict(RELEASE,target_commitish="f"*40),dict(RELEASE,draft=True),
-            dict(RELEASE,prerelease=True),dict(RELEASE,body="<!-- android-version-code: 200045 -->"),
+            dict(RELEASE,prerelease=True),dict(RELEASE,body="<!-- android-version-code: 200046 -->"),
             dict(RELEASE,tag_name="v2.0.4"),
         ):
             with self.subTest(changed=changed):
@@ -100,7 +100,7 @@ class StableReleasePreflightTest(unittest.TestCase):
 
     def test_asset_lease_rejects_digest_size_name_state_and_extra(self):
         for index,key,value in ((0,"digest","sha256:"+"a"*64),(1,"digest","sha256:"+"b"*64),
-                                (0,"size",25801164),(1,"size",97),(0,"name","unapproved.apk"),
+                                (0,"size",26089178),(1,"size",97),(0,"name","unapproved.apk"),
                                 (1,"state","new")):
             changed=copy.deepcopy(RELEASE)
             changed["assets"][index][key]=value

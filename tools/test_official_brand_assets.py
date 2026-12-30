@@ -2,7 +2,6 @@
 from hashlib import sha256
 from io import BytesIO
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -40,25 +39,26 @@ class BrandAssets(unittest.TestCase):
             self.assertGreater(record["translucent"],0,path)
             self.assertGreater(record["transparent"],0,path)
 
-    def test_adaptive_safe_zone_and_transparent_round_alias(self):
+    def test_launcher_transparent_at_all_android_resource_levels(self):
         root=ROOT/"app/src/main/res"
         for density,size in DENSITIES.items():
             with Image.open(root/f"mipmap-{density}/ic_launcher.png") as im:
                 self.assertEqual(im.size,(size,size))
+                self.assertEqual(im.mode,"RGBA")
+                alpha=im.getchannel("A")
+                self.assertEqual([alpha.getpixel(pt) for pt in
+                    [(0,0),(0,size-1),(size-1,0),(size-1,size-1)]],[0]*4)
+                self.assertGreater(sum(alpha.histogram()[1:255]),0)
             self.assertFalse((root/f"mipmap-{density}/ic_launcher_round.png").exists())
         alias=ET.parse(root/"values/brand_launcher_alias.xml").getroot().find("item")
         self.assertEqual((alias.attrib["name"],alias.attrib["type"],alias.text),
                          ("ic_launcher_round","mipmap","@mipmap/ic_launcher"))
-        xml=ET.parse(root/"mipmap-anydpi-v26/ic_launcher.xml").getroot()
-        self.assertEqual(xml.find("background").attrib[NS+"drawable"],"@color/color_launcher_background")
-        self.assertEqual(xml.find("foreground").attrib[NS+"drawable"],"@drawable/ic_launcher_foreground")
-        self.assertEqual(ET.parse(root/"values/colors.xml").getroot().find("color").text,"#00000000")
-        with Image.open(root/"drawable-xxxhdpi/ic_launcher_foreground.webp") as im:
-            a=im.getchannel("A")
-            self.assertEqual(im.size,(432,432))
-            self.assertLessEqual(max(math.hypot(x-215.5,y-215.5)
-                for y in range(432) for x in range(432) if a.getpixel((x,y))>=8),132)
-            self.assertEqual(a.getpixel((0,0)),0)
+        # No API-specific XML override can route modern Android into
+        # AdaptiveIconDrawable's opaque-layer composition path.
+        self.assertEqual({p.relative_to(root).as_posix() for p in root.glob("mipmap-*/ic_launcher.*")},
+                         {f"mipmap-{density}/ic_launcher.png" for density in DENSITIES})
+        self.assertFalse(any(root.glob("mipmap-*/ic_launcher_round.*")))
+        self.assertFalse(any(root.glob("drawable*/ic_launcher_foreground.*")))
         self.assertFalse((root/"drawable/ic_clash.png").exists())
 
     def test_brand_not_network_control_or_avatar_override(self):
@@ -88,8 +88,7 @@ class BrandAssets(unittest.TestCase):
             temp=Path(d);res=temp/"res";res.mkdir()
             app=ROOT/"app/src/main/res"
             files=[f"mipmap-{density}/ic_launcher.png" for density in DENSITIES]+[
-                "mipmap-anydpi-v26/ic_launcher.xml","values/colors.xml","values/brand_launcher_alias.xml",
-                "drawable-xxxhdpi/ic_launcher_foreground.webp","mipmap-xhdpi/ic_banner.png"]
+                "values/brand_launcher_alias.xml","mipmap-xhdpi/ic_banner.png"]
             source_paths=[]
             for r in files:
                 src=app/r;dest=res/r;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(src,dest)
@@ -106,15 +105,39 @@ class BrandAssets(unittest.TestCase):
             resources=subprocess.check_output([aapt,"dump","resources",str(apk)],text=True)
             self.assertIn("mipmap/ic_launcher",resources)
             self.assertIn("mipmap/ic_launcher_round",resources)
-            self.assertIn("drawable/ic_launcher_foreground",resources)
+            self.assertNotIn("drawable/ic_launcher_foreground",resources)
+            # Inspect the actual resource table, in addition to raster bytes:
+            # the single round alias and regular density entries may not be
+            # redirected to an API26 XML or other adaptive drawable.
+            begin=resources.index("mipmap/ic_launcher\n")
+            end=resources.index("mipmap/ic_launcher_round",begin)
+            launcher=resources[begin:end]
+            for qual in ("mdpi","hdpi","xhdpi","xxhdpi","xxxhdpi"):
+                self.assertRegex(launcher,rf"\({qual}\).*\.png")
+            self.assertNotIn(".xml",launcher)
+            round_resource=resources[end:]
+            self.assertNotIn("v26",round_resource)
+            self.assertNotIn(".xml",round_resource)
             self.assertIn("drawable/ic_brand_mark",resources)
             # Independently identify each raster by decoded dimensions and
             # alpha bytes, not a guessed resource name (optimized paths vary).
             expected=[(im.size,im.getchannel("A").tobytes()) for im in
                       [decoded(src.read_bytes()) for src in source_paths]]
+            launcher_pixels=[(im.size,im.getchannel("A").tobytes()) for im in
+                             [decoded((app/f"mipmap-{density}/ic_launcher.png").read_bytes())
+                              for density in DENSITIES]]
             for p in (apk,optimized):
                 found=[]
+                badging=subprocess.check_output([aapt,"dump","badging",str(p)],text=True)
+                icons=dict(re.findall(r"^application-icon-(\d+):'([^']+)'$",badging,re.MULTILINE))
+                # Resource optimization may rename paths; prove every concrete
+                # icon reported for each density resolves to a transparent PNG.
+                self.assertTrue({"160","240","320","480","640"}.issubset(icons),badging)
                 with ZipFile(p) as z:
+                    for name in icons.values():
+                        self.assertTrue(name.endswith(".png"),name)
+                        raster=decoded(z.read(name))
+                        self.assertIn((raster.size,raster.getchannel("A").tobytes()),launcher_pixels,name)
                     for name in z.namelist():
                         try:im=decoded(z.read(name))
                         except (OSError,ValueError):continue
