@@ -18,7 +18,7 @@ interface IProfileManager {
     suspend fun queryByUUID(uuid: UUID): Profile?
     suspend fun queryAll(): List<Profile>
     suspend fun queryActive(): Profile?
-    suspend fun queryHomeRegions(expectedProfile: UUID): String
+    suspend fun queryHomeRegions(expectedProfile: UUID, expectedUpdatedAt: Long): String
     suspend fun setActive(profile: Profile)
     suspend fun hasActiveImportedProfile(): Boolean
     suspend fun installAccountUrl(existing: UUID?, expectedSource: String, name: String, source: String,

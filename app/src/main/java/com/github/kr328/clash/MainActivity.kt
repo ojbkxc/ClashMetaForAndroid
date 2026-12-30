@@ -158,7 +158,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                 if (value.isNullOrEmpty() && current()) {
                     if (attempt != 0) delay(500L)
                     if (current()) value = try {
-                        withTimeoutOrNull(2000L) { withProfile { queryHomeRegions(key.first) } }
+                        withTimeoutOrNull(2000L) { withProfile { queryHomeRegions(key.first, key.second) } }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
                 }

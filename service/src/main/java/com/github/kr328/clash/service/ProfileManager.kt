@@ -199,15 +199,20 @@ class ProfileManager(private val context: Context) : IProfileManager,
     // No provider fetch, no loading/validation of a core, and no network action.
     // This read runs on the service IO dispatcher, refuses a busy profile lock,
     // and requires the same active UUID before and after the static projection.
-    override suspend fun queryHomeRegions(expectedProfile: UUID): String = withContext(Dispatchers.IO) {
-        if (store.activeProfile != expectedProfile || !ImportedDao().exists(expectedProfile)) return@withContext ""
+    override suspend fun queryHomeRegions(expectedProfile: UUID, expectedUpdatedAt: Long): String = withContext(Dispatchers.IO) {
+        if (expectedUpdatedAt <= 0 || store.activeProfile != expectedProfile) return@withContext ""
+        val imported = ImportedDao().queryByUUID(expectedProfile) ?: return@withContext ""
+        fun current() = store.activeProfile == expectedProfile &&
+            resolveUpdatedAt(expectedProfile, false, imported.type) == expectedUpdatedAt
         ProfileProcessor.tryRead {
             if (store.activeProfile != expectedProfile) return@tryRead ""
             val dir = context.importedDir.resolve(expectedProfile.toString())
             if (runCatching { dir.canonicalFile != dir.absoluteFile }.getOrDefault(true)) return@tryRead ""
+            if (!current()) return@tryRead ""
             val names = com.github.kr328.clash.core.Clash.queryHomeRegionNames(dir) ?: return@tryRead ""
-            val regions = com.github.kr328.clash.common.region.RouteRegionCatalog.build(names.filterNot(com.github.kr328.clash.common.region.RouteSubscriptionHint::matches))?.regionIds.orEmpty()
-            if (store.activeProfile != expectedProfile) "" else regions.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
+            val regions = com.github.kr328.clash.common.region.RouteRegionCatalog.homeRegionIds(names)
+                ?: return@tryRead ""
+            if (!current()) "" else regions.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
         }.orEmpty()
     }
 

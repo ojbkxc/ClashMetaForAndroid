@@ -83,6 +83,21 @@ class RouteRegionCatalog private constructor(
         const val MAX_STATIC_LEAVES = 4096
         const val MAX_NAME_CHARS = 512
 
+        private fun validLabel(name: String) = name.isNotBlank() && name.length <= MAX_NAME_CHARS &&
+            name.none { Character.isISOControl(it) }
+
+        /** The globe needs only distinct IDs, never sorted leaves or browsing indexes. */
+        fun homeRegionIds(names: Collection<String>): List<String>? {
+            if (names.size > MAX_STATIC_LEAVES) return null
+            val ids = HashSet<String>()
+            for (name in names) {
+                if (!validLabel(name)) return null
+                if (RouteSubscriptionHint.matches(name)) continue
+                RouteRegionPreset.classifyAutomatic(name)?.let(ids::add)
+            }
+            return RouteRegionPreset.regionIdsInOrder().filter { it in ids }
+        }
+
         private val browseRegionByPattern by lazy {
             RouteRegionPreset.regionIdsInOrder().mapNotNull { id ->
                 RouteRegionPreset.patternForRegionId(id)?.let { pattern -> pattern to id }
@@ -94,9 +109,7 @@ class RouteRegionCatalog private constructor(
          * On malformed/oversize inventory, caller must report unavailable,
          * not silently truncate or reuse an obsolete catalogue. */
         fun build(eligibleLeafNames: Collection<String>): RouteRegionCatalog? {
-            if (eligibleLeafNames.size > MAX_STATIC_LEAVES || eligibleLeafNames.any { name ->
-                    name.isBlank() || name.length > MAX_NAME_CHARS || name.any { Character.isISOControl(it) }
-                }) return null
+            if (eligibleLeafNames.size > MAX_STATIC_LEAVES || !eligibleLeafNames.all(::validLabel)) return null
             val names = eligibleLeafNames.distinct().sorted()
             val byName = linkedMapOf<String, String>()
             val buckets = linkedMapOf<String, MutableList<String>>()
