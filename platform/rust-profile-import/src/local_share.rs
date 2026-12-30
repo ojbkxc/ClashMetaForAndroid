@@ -152,19 +152,7 @@ pub(super) fn parse(raw: &str) -> Result<Value, E> {
     {
         return Err(E::UnsupportedFormat);
     }
-    let endpoint = if host.contains(':') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    };
-    let mut rebuilt = format!("{kind}://{}@{endpoint}", escape(&password, false));
-    for (i, (k, v)) in params.iter().enumerate() {
-        rebuilt.push(if i == 0 { '?' } else { '&' });
-        rebuilt.push_str(&escape(k, true));
-        rebuilt.push('=');
-        rebuilt.push_str(&escape(v, true));
-    }
-    rebuilt.push_str("#Shared%20node");
+    let rebuilt = render(kind, host, port, &password, &params);
     if rebuilt != raw {
         return Err(E::UnsupportedFormat);
     }
@@ -179,4 +167,103 @@ pub(super) fn parse(raw: &str) -> Result<Value, E> {
     Ok(
         json!({"mode":"rule","proxies":[row],"proxy-groups":[{"name":"PROXY","type":"select","proxies":["Shared node"]}],"rules":["MATCH,PROXY"]}),
     )
+}
+
+fn render(
+    kind: &str,
+    host: &str,
+    port: u16,
+    password: &str,
+    params: &BTreeMap<String, String>,
+) -> String {
+    let endpoint = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let mut rebuilt = format!("{kind}://{}@{endpoint}", escape(password, false));
+    for (i, (k, v)) in params.iter().enumerate() {
+        rebuilt.push(if i == 0 { '?' } else { '&' });
+        rebuilt.push_str(&escape(k, true));
+        rebuilt.push('=');
+        rebuilt.push_str(&escape(v, true));
+    }
+    rebuilt.push_str("#Shared%20node");
+    rebuilt
+}
+
+// The service authorizes File profiles, ticket lifetime and live membership.
+// Never emit a URI on the capability query. Re-evaluate the original source
+// on confirmation, then require exact canonical re-import of the selected row.
+pub fn local_node_share(
+    source: &[u8],
+    group: &str,
+    name: &str,
+    source_digest: &str,
+    confirmed_row: Option<&str>,
+) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if source.len() > crate::MAX_BYTES
+        || source_digest.len() != 64
+        || [group, name]
+            .iter()
+            .any(|s| s.is_empty() || s.len() > 512 || s.chars().any(char::is_control))
+        || format!("{:x}", Sha256::digest(source)) != source_digest
+    {
+        return None;
+    }
+    let tree = crate::checked_native_tree(source).ok()?;
+    let g = tree
+        .get("proxy-groups")?
+        .as_array()?
+        .iter()
+        .find(|g| g["name"] == group)?;
+    let members = g.get("proxies")?.as_array()?;
+    if members.iter().filter(|n| n.as_str() == Some(name)).count() != 1 {
+        return None;
+    }
+    let row = tree
+        .get("proxies")?
+        .as_array()?
+        .iter()
+        .find(|p| p["name"] == name)?;
+    let kind = row.get("type")?.as_str()?;
+    if !matches!(kind, "hysteria2" | "anytls") {
+        return None;
+    }
+    let text = |key: &str| row.get(key)?.as_str().filter(|s| s.len() <= 1024);
+    let port = u16::try_from(row.get("port")?.as_u64()?).ok()?;
+    let mut params = BTreeMap::new();
+    for key in ["sni", "up", "down"] {
+        if row.get(key).is_some() {
+            params.insert(key.to_owned(), text(key)?.to_owned());
+        }
+    }
+    if row.get("alpn").is_some() {
+        params.insert("alpn".into(), "h3".into());
+    }
+    let uri = render(kind, text("server")?, port, text("password")?, &params);
+    let mut decoded = parse(&uri).ok()?;
+    let recovered = decoded["proxies"][0].as_object_mut()?;
+    recovered.insert("name".into(), Value::String(name.to_owned()));
+    if row.get("skip-cert-verify").is_none() {
+        recovered.remove("skip-cert-verify");
+    }
+    if row.as_object()? != recovered {
+        return None;
+    }
+    // Match encoding/json's escaping convention used by the old row receipt.
+    let canonical = serde_json::to_string(row)
+        .ok()?
+        .replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
+    let digest = format!("{:x}", Sha256::digest(canonical.as_bytes()));
+    match confirmed_row {
+        None => Some(digest),
+        Some(d) if d == digest => Some(uri),
+        _ => None,
+    }
 }

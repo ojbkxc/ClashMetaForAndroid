@@ -375,3 +375,42 @@ fn staged_response_to_installed_profile_and_recovery() {
     assert_eq!(receipt.into_metadata(state).unwrap().download, Some(10));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn local_export_requires_matching_direct_member_source_and_row() {
+    use rust_profile_import::local_node_share;
+    use sha2::{Digest, Sha256};
+    for (kind, uri) in [("hysteria2", HY), ("anytls", ANY)] {
+        let mut doc = share_doc(expected_row(kind));
+        let name = "东京<&>";
+        doc["proxies"][0]["name"] = json!(name);
+        doc["proxy-groups"][0]["proxies"][0] = json!(name);
+        let bytes = serde_json::to_vec(&doc).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let token = local_node_share(&bytes, "PROXY", name, &digest, None).unwrap();
+        assert_eq!(token.len(), 64);
+        assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(
+            local_node_share(&bytes, "PROXY", name, &digest, Some(&token)).as_deref(),
+            Some(uri)
+        );
+        assert!(local_node_share(&bytes, "GLOBAL", name, &digest, None).is_none());
+        assert!(local_node_share(&bytes, "PROXY", name, &digest, Some("wrong")).is_none());
+        assert!(local_node_share(&bytes, "PROXY", name, "", Some(&token)).is_none());
+        let mut changed = bytes.clone();
+        changed.push(b'\n');
+        assert!(local_node_share(&changed, "PROXY", name, &digest, Some(&token)).is_none());
+        for (key, val) in [
+            ("skip-cert-verify", json!(true)),
+            ("alpn", json!(["h2"])),
+            ("udp", json!(false)),
+            ("min-idle-session", json!(1)),
+        ] {
+            let mut altered = doc.clone();
+            altered["proxies"][0][key] = val;
+            let changed = serde_json::to_vec(&altered).unwrap();
+            let sha = format!("{:x}", Sha256::digest(&changed));
+            assert!(local_node_share(&changed, "PROXY", name, &sha, None).is_none());
+        }
+    }
+}

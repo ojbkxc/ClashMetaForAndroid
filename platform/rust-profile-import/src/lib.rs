@@ -4,6 +4,7 @@ use base64::{engine::general_purpose, Engine as _};
 use serde_json::{json, Value};
 mod gate;
 mod local_share;
+pub use local_share::local_node_share;
 mod local_targets;
 pub use local_targets::{current_target, LocalTarget, LocalTargetError};
 mod tree;
