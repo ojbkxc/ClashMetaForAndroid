@@ -34,6 +34,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private var snapshot: ActiveTrafficRanking? = null
 
     private val tabs: List<TextView>
+    private val scope = text(12f, muted)
     private val hint = text(12f, muted)
     private val list = LinearLayout(context).apply { orientation = VERTICAL }
     private val more = text(13f, primary, medium = true)
@@ -49,7 +50,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             setText(R.string.home_rank_title)
             androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
         })
-        addView(text(12f, muted).apply { setText(R.string.home_rank_scope) }, spaced(4))
+        addView(scope, spaced(4))
         val selector = LinearLayout(context).apply { orientation = HORIZONTAL }
         tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites, R.string.home_rank_nodes)
             .mapIndexed { index, label ->
@@ -130,6 +131,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         }
         previousTabState = tabState
         val data = snapshot
+        scope.setText(if (data?.sampled == true) R.string.home_rank_scope else R.string.home_rank_session)
         val valid = data?.let { ranked(it, group) }.orEmpty()
         val shown = valid.take(HomeTrafficRankingDisplay.visibleCount(valid.size, expanded))
         val status = when {

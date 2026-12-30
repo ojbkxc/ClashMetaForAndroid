@@ -57,7 +57,11 @@ internal object ActiveTrafficReducer {
     ): ActiveTrafficRanking {
         require(raw.length <= MAX_RAW_BYTES && raw.toByteArray(Charsets.UTF_8).size <= MAX_RAW_BYTES)
         val document = Json.parseToJsonElement(raw) as? JsonObject ?: error("invalid active traffic sample")
-        require(document.text("scope") == "active")
+        val session = when (document.text("scope")) {
+            "session" -> true
+            "active" -> false
+            else -> error("invalid ranking scope")
+        }
         var complete = (document["complete"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
             ?: error("invalid active traffic sample")
         val entries = document["entries"] as? JsonArray ?: error("invalid active traffic sample")
@@ -71,7 +75,18 @@ internal object ActiveTrafficReducer {
             val up = row.integer("upload")?.takeIf { it >= 0 } ?: error("invalid active traffic count")
             val down = row.integer("download")?.takeIf { it >= 0 } ?: error("invalid active traffic count")
             if (up == 0L && down == 0L) continue
-            val candidate = row.text("application").takeIf { bounded(it) && packageName.matches(it) }.orEmpty()
+            // Native session rows are independent aggregates. A site row must
+            // never be counted again as empty app and node traffic.
+            if (session) {
+                val name = row.text("name")
+                when (row.text("dimension")) {
+                    "site" -> { sites.getOrPut(host(name), ::Totals).add(up, down); continue }
+                    "node" -> { nodes.getOrPut(leaf(name), ::Totals).add(up, down); continue }
+                    "app" -> Unit
+                    else -> error("invalid ranking dimension")
+                }
+            }
+            val candidate = row.text(if (session) "name" else "application").takeIf { bounded(it) && packageName.matches(it) }.orEmpty()
             val uid = row.integer("uid")?.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.toInt()
             val app = if (candidate.isEmpty()) "" else {
                 val key = candidate to uid
@@ -86,9 +101,11 @@ internal object ActiveTrafficReducer {
                 if (ok) candidate else ""
             }
             apps.getOrPut(app, ::Totals).add(up, down)
-            sites.getOrPut(host(row.text("host")), ::Totals).add(up, down)
-            nodes.getOrPut(leaf(row.text("node")), ::Totals).add(up, down)
+            if (!session) {
+                sites.getOrPut(host(row.text("host")), ::Totals).add(up, down)
+                nodes.getOrPut(leaf(row.text("node")), ::Totals).add(up, down)
+            }
         }
-        return ActiveTrafficRanking(profileId, generation, complete, top(apps), top(sites), top(nodes))
+        return ActiveTrafficRanking(profileId, generation, complete, top(apps), top(sites), top(nodes), sampled = !session)
     }
 }

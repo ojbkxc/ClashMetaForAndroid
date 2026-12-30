@@ -1,0 +1,45 @@
+--- a/tunnel/statistic/manager.go
++++ b/tunnel/statistic/manager.go
+@@ -25,7 +25,15 @@
+ 	go DefaultManager.handle()
+ }
+ 
++// MobileTrafficObserver is installed during process initialization.
++// Only billable TCP/UDP trackers participate. No callbacks on packet I/O.
++type MobileTrafficObserver interface {
++	Open(*TrackerInfo)
++	Close(*TrackerInfo)
++}
++
+ type Manager struct {
++	MobileTraffic MobileTrafficObserver
+ 	connections   xsync.Map[string, Tracker]
+ 	uploadTemp    atomic.Int64
+ 	downloadTemp  atomic.Int64
+@@ -38,11 +46,25 @@
+ }
+ 
+ func (m *Manager) Join(c Tracker) {
++	if observer := m.MobileTraffic; observer != nil {
++		switch t := c.(type) {
++		case *tcpTracker:
++			if t.pushToManager {
++				observer.Open(t.Info())
++			}
++		case *udpTracker:
++			if t.pushToManager {
++				observer.Open(t.Info())
++			}
++		}
++	}
+ 	m.connections.Store(c.ID(), c)
+ }
+ 
+ func (m *Manager) Leave(c Tracker) {
+-	m.connections.Delete(c.ID())
++	if removed, ok := m.connections.LoadAndDelete(c.ID()); ok && m.MobileTraffic != nil {
++		m.MobileTraffic.Close(removed.Info())
++	}
+ }
+ 
+ func (m *Manager) Get(id string) (c Tracker) {

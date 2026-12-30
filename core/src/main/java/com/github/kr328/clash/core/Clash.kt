@@ -139,7 +139,7 @@ object Clash {
         return Bridge.nativeQueryTrafficNow()
     }
 
-    /** Snapshot only active connections; do not retain raw host/application metadata. */
+    /** Bounded per-profile ranking. Raw tracker metadata never crosses Binder. */
     fun queryActiveTrafficRanking(
         profileId: String, generation: Long, verifyApplication: (String, Int?) -> Boolean,
     ): ActiveTrafficRanking = ActiveTrafficReducer.reduce(

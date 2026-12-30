@@ -8,7 +8,9 @@ import (
 	"sync"
 
 	"cfa/native/app"
+	"cfa/native/traffic"
 	"cfa/native/tunnel"
+	MProcess "github.com/metacubex/mihomo/component/process"
 
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub"
@@ -126,11 +128,13 @@ func loadProfile(path string, policy PurposeRoutePolicy) error {
 	tunnel.ConfigureNodeMeasurements(rawCfg.Proxy, cfg.Proxies, cfg.Providers, rawCfg.ProxyProvider)
 	// like hub.Parse()
 	loadedHomeCatalogue.beforeApplyLocked(homeEpoch, cfg)
+	traffic.BeginRanking(cfg.General != nil && cfg.General.FindProcessMode != MProcess.FindProcessOff)
 	hub.ApplyConfig(cfg)
 
 	app.ApplySubtitlePattern(rawCfg.ClashForAndroid.UiSubtitlePattern)
 	publishPurposeReceipt(policy, fingerprints, cfg, appReceipt)
 	if !purposeOverlayInstalled(cfg, policy) {
+		traffic.EndRanking()
 		publishNodeShares("", nil, nil)
 		return errPurposeReselect
 	}
@@ -150,6 +154,7 @@ func LoadDefault() {
 		panic(err.Error())
 	}
 
+	traffic.EndRanking()
 	installMobileProfile(nil)
 	tunnel.ConfigureNodeMeasurements(nil, nil, nil, nil)
 	loadedHomeCatalogue.beforeApplyLocked(homeEpoch, cfg)

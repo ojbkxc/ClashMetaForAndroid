@@ -95,4 +95,24 @@ class ActiveTrafficReducerTest {
         rejects(sample(List(4097){row()}))
         rejects("a".repeat(2 * 1024 * 1024 + 1))
     }
+
+    @Test fun sessionDimensionsAreIndependentAndUnknownPackagesStayUnattributed() {
+        val raw = """{"scope":"session","complete":true,"entries":[
+            {"dimension":"site","name":"example.org","upload":50,"download":10},
+            {"dimension":"app","name":"org.synthetic.one","uid":101,"upload":42,"download":10},
+            {"dimension":"app","name":"org.synthetic.shared","uid":102,"upload":8,"download":0},
+            {"dimension":"node","name":"DIRECT","upload":50,"download":10}
+        ]}"""
+        val value = ActiveTrafficReducer.reduce(raw, id, 9) { name, uid -> name == "org.synthetic.one" && uid == 101 }
+        assertFalse(value.sampled)
+        assertEquals("example.org", value.websites.single().name)
+        assertEquals("DIRECT", value.nodes.single().name)
+        assertEquals(listOf("org.synthetic.one", ""), value.applications.map { it.name })
+        for (rows in listOf(value.applications, value.websites, value.nodes)) {
+            assertEquals(60L, rows.sumOf { it.bytes })
+        }
+        assertThrows(IllegalStateException::class.java) {
+            ActiveTrafficReducer.reduce(raw.replace("site", "invalid"), id, 9) { _, _ -> true }
+        }
+    }
 }

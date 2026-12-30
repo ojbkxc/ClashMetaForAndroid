@@ -5,8 +5,7 @@ import android.os.Parcelable
 import com.github.kr328.clash.core.util.Parcelizer
 import kotlinx.serialization.Serializable
 
-/** A local, ephemeral sample of bytes on connections still active at read time.
- * This is not a history, network-interface meter, session total, or bill. */
+/** Local ranking for a single loaded profile. Never a network-interface meter or bill. */
 @Serializable
 data class ActiveTrafficRankRow(val name: String, val upload: Long, val download: Long) {
     init {
@@ -23,6 +22,7 @@ data class ActiveTrafficRanking(
     val applications: List<ActiveTrafficRankRow>,
     val websites: List<ActiveTrafficRankRow>,
     val nodes: List<ActiveTrafficRankRow>,
+    val sampled: Boolean = false,
 ) : Parcelable {
     init {
         require(profileId.isNotBlank() && profileId.length <= 64 && generation > 0)

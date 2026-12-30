@@ -18,7 +18,7 @@ class MihomoPatchTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.core = Path(self.temp.name)
-        self.sources = ("adapter", "common/queue", "common/mobiletrace", "common/convert", "component/tls", "dns", "transport/anytls")
+        self.sources = ("adapter", "common/queue", "common/mobiletrace", "common/convert", "component/tls", "dns", "transport/anytls", "tunnel/statistic")
         for source in self.sources:
             if (CORE / source).is_dir():
                 shutil.copytree(CORE / source, self.core / source)
@@ -52,6 +52,9 @@ class MihomoPatchTest(unittest.TestCase):
         self.assertIn(b"InvalidateMobileChoice", instrumented[Path("adapter/outboundgroup/urltest.go")])
         self.assertNotEqual(original[Path("common/queue/queue.go")],
                             instrumented[Path("common/queue/queue.go")])
+        manager = instrumented[Path("tunnel/statistic/manager.go")]
+        self.assertEqual(manager.count(b"observer.Open(t.Info())"), 2)
+        self.assertIn(b"m.MobileTraffic.Close(removed.Info())", manager)
         converter = instrumented[Path("common/convert/converter.go")]
         pinned_converter = subprocess.check_output(
             ["git", "-C", CORE, "show", "HEAD:common/convert/converter.go"])

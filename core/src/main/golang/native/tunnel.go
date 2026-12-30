@@ -43,7 +43,7 @@ func queryTotal(upload, download *C.uint64_t) {
 
 //export queryActiveTrafficSnapshot
 func queryActiveTrafficSnapshot() *C.char {
-	return C.CString(traffic.ActiveSnapshot())
+	return C.CString(traffic.RankingSnapshot())
 }
 
 //export queryActiveConnectionSnapshot
