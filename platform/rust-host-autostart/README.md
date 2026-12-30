@@ -132,3 +132,27 @@ execution, registry/SCM, login item grant, machine provisioning, reboot,
 logout, failure recovery, actual cross-manager transaction, real readback,
 signed desktop wrapper or engine startup was tested. All remain
 unsupported pending native adapters, owner-journal wiring and OS QA.
+
+### Native Linux parser CI (source validity only)
+
+The existing startup-contract workflow also builds the same
+`synthetic_descriptor` example and runs the bounded native Linux user-unit
+parser fixture:
+
+```sh
+cargo build --locked --offline --example synthetic_descriptor --target-dir target/startup-parser
+python3 tests/native_systemd_parser.py
+```
+
+An ordinary user, actual `/usr/bin/systemd-analyze` and an isolated temporary
+fixture directory are required (a missing dependency or failed test is not a
+positive receipt). The parser reads the generated unit with
+`verify --user --man=no --generators=no`; it must accept the original and
+reject missing ExecStart or launcher. It must also accept a syntactically
+valid but policy-invalid Restart override, illustrating why the separate
+strict observer checks are still necessary. The synthetic launcher records
+an unexpected invocation in the private fixture; none is intended. No
+registration, daemon, user-manager query, install, execution, startup
+permission, boot or engine-ready result is obtained. Native parser success
+is partial source validation only, not evidence for a complete manager
+Capture, Authorized capability or production readiness.

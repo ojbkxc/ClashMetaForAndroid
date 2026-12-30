@@ -285,7 +285,7 @@ pub(super) fn spawn(
                 accepted,
                 HostError::IsolationUnavailable,
                 None,
-            )
+            );
         }
     };
     let fd = pidfd(os.id());
@@ -371,7 +371,7 @@ impl Run {
         }
     }
 
-    fn fixed_config_unchanged(&self) -> Result<(), FixtureError> {
+    pub(super) fn fixed_config_unchanged(&self) -> Result<(), FixtureError> {
         let path = self.stage()?.join("config.yaml");
         let mut file = OpenOptions::new()
             .read(true)
@@ -643,7 +643,7 @@ fn connect(path: &Path, deadline: Instant) -> Result<UnixStream, FixtureError> {
     if result != 0 {
         match io::Error::last_os_error().raw_os_error() {
             Some(libc::ENOENT | libc::ECONNREFUSED | libc::EAGAIN) => {
-                return Err(FixtureError::NotYet)
+                return Err(FixtureError::NotYet);
             }
             Some(libc::EINPROGRESS) => {
                 poll(&fd, libc::POLLOUT, deadline)?;

@@ -29,6 +29,13 @@ jobs:
           cargo +1.100.1 test --locked --offline
           cargo +1.100.1 test --locked --offline --release
           cargo +1.100.1 build --locked --offline --release
+      - name: Verify generated Linux user unit with native offline parser
+        working-directory: platform/rust-host-autostart
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 build --locked --offline --example synthetic_descriptor --target-dir target/startup-parser
+          python3 tests/native_systemd_parser.py
       - name: Fetch locked journal extension build dependencies
         working-directory: platform/rust-host-autostart-journal
         run: cargo +1.100.1 fetch --locked --target x86_64-unknown-linux-gnu

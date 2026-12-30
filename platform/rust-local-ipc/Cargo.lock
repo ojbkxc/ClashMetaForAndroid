@@ -121,6 +121,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "lxseek-rust-module-lifecycle",
+ "serde_json",
  "sha2",
  "tempfile",
 ]

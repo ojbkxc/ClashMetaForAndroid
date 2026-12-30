@@ -215,6 +215,16 @@ pub struct ReadyReceipt {
     pub required_resources_verified: bool,
 }
 
+/// Exact read-only reducer identity for an already admitted VerifyReady.
+/// This is historical reducer state, not native existence/readback evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdmittedAwaitingReadyIdentity {
+    pub check: Ticket,
+    pub child: Child,
+    pub spec: ValidatedLaunch,
+    pub deadline_ms: u64,
+}
+
 /// Host-only identity of a previously verified loaded runtime. This is
 /// historical reducer evidence, not proof that the process still exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -495,6 +505,44 @@ impl Lifecycle {
             }),
             _ => None,
         }
+    }
+
+    /// Exact currently admitted verification stage, NOT a Ready receipt.
+    /// This read-only fence is useful to native control-only observations.
+    /// No new command admission or readiness is implied.
+    pub fn admitted_awaiting_ready_identity(
+        &self,
+        now_ms: u64,
+    ) -> Option<AdmittedAwaitingReadyIdentity> {
+        if now_ms < self.last_ms || !self.may_run() {
+            return None;
+        }
+        let Stage::AwaitingReady {
+            op,
+            child,
+            spec,
+            due,
+        } = self.stage
+        else {
+            return None;
+        };
+        if now_ms >= due
+            || self.last_admitted
+                != Some(Command::VerifyReady {
+                    operation: op,
+                    child,
+                    spec,
+                    deadline_ms: due,
+                })
+        {
+            return None;
+        }
+        Some(AdmittedAwaitingReadyIdentity {
+            check: op,
+            child,
+            spec,
+            deadline_ms: due,
+        })
     }
 
     /// Last admission check for the exact issued command. This is NOT a lease

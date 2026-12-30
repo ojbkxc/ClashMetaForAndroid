@@ -19,7 +19,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod observation;
 mod process;
+pub use observation::LiveControlObservation;
+use observation::{ObservationStamp, SessionFence};
 use process::{Run, SpawnResult};
 
 /// Distinct public v0.34.1 GNU Linux artifacts for this synthetic fixture.
@@ -140,6 +143,8 @@ pub struct ControlFixtureHost {
     stage_lock: fs::File,
     run: Option<Run>,
     control: Option<ControlOnlyReceipt>,
+    session_fence: Option<SessionFence>,
+    latest_observation: Option<ObservationStamp>,
     uncertain: bool,
     ready_deadline_ms: Option<u64>,
 }
@@ -258,6 +263,8 @@ impl ControlFixtureHost {
             stage_lock,
             run: None,
             control: None,
+            session_fence: None,
+            latest_observation: None,
             uncertain: false,
             ready_deadline_ms: None,
         };
@@ -512,6 +519,7 @@ impl ControlFixtureHost {
         journal: &mut HostJournal,
         command: Command,
     ) -> Result<ControlOnlyReceipt, FixtureError> {
+        self.retire_control_session();
         self.owner_check(lifecycle, journal)?;
         let Command::VerifyReady {
             child,
@@ -602,7 +610,18 @@ impl ControlFixtureHost {
                 .request_safety_stop();
             return Err(FixtureError::Deadline);
         }
+        let fence = match self.session_fence_for(lifecycle, journal, result) {
+            Ok(fence) => fence,
+            Err(error) => {
+                self.run
+                    .as_mut()
+                    .ok_or(FixtureError::NotLive)?
+                    .request_safety_stop();
+                return Err(error);
+            }
+        };
         self.control = Some(result);
+        self.session_fence = Some(fence);
         self.ready_deadline_ms = Some(deadline_ms);
         Ok(result)
     }
@@ -614,16 +633,23 @@ impl ControlFixtureHost {
         lifecycle: &Lifecycle,
         journal: &HostJournal,
     ) -> Result<ControlObservation, FixtureError> {
+        // Every real status attempt retires earlier publication evidence.
+        self.latest_observation = None;
         if self.uncertain {
+            self.retire_control_session();
             return Ok(ControlObservation::Uncertain);
         }
-        self.owner_check(lifecycle, journal)?;
+        if let Err(error) = self.owner_check(lifecycle, journal) {
+            self.retire_control_session();
+            return Err(error);
+        }
         let Some(run) = self.run.as_mut() else {
+            self.retire_control_session();
             return Ok(ControlObservation::Stopped);
         };
         if let Err(error) = run.exact_alive() {
-            self.control = None;
             run.request_safety_stop();
+            self.retire_control_session();
             return Err(error);
         }
         let child = run.child;
@@ -631,14 +657,20 @@ impl ControlFixtureHost {
             return Ok(ControlObservation::ChildObserved(child));
         };
         if lifecycle.phase() != Phase::AwaitingReady || proof.child != child {
-            self.control = None;
+            self.retire_control_session();
             return Err(FixtureError::Stale);
         }
-        let due = self.ready_deadline_ms.ok_or(FixtureError::Stale)?;
+        let due = match self.ready_deadline_ms {
+            Some(due) => due,
+            None => {
+                self.retire_control_session();
+                return Err(FixtureError::Stale);
+            }
+        };
         let deadline = match self.deadline(due) {
             Ok(deadline) => deadline.min(Instant::now() + Duration::from_millis(READBACK_MS)),
             Err(error) => {
-                self.control = None;
+                self.retire_control_session();
                 self.run
                     .as_mut()
                     .ok_or(FixtureError::NotLive)?
@@ -646,17 +678,25 @@ impl ControlFixtureHost {
                 return Err(error);
             }
         };
+        if let Err(error) = self.check_session_fence(lifecycle, journal, proof) {
+            self.retire_control_session();
+            return Err(error);
+        }
         if let Err(error) = self
             .run
             .as_mut()
             .ok_or(FixtureError::NotLive)?
             .readback(deadline)
         {
-            self.control = None;
+            self.retire_control_session();
             self.run
                 .as_mut()
                 .ok_or(FixtureError::NotLive)?
                 .request_safety_stop();
+            return Err(error);
+        }
+        if let Err(error) = self.check_session_fence(lifecycle, journal, proof) {
+            self.retire_control_session();
             return Err(error);
         }
         Ok(ControlObservation::ControlOnlyVerified(proof))
@@ -670,6 +710,7 @@ impl ControlFixtureHost {
         journal: &mut HostJournal,
         command: Command,
     ) -> Result<Settlement, FixtureError> {
+        self.latest_observation = None;
         self.owner_check(lifecycle, journal)?;
         let Command::Cleanup {
             operation,
@@ -682,8 +723,7 @@ impl ControlFixtureHost {
         if self.run.as_ref().map(|r| r.child) != Some(child) {
             return Err(FixtureError::Stale);
         }
-        self.control = None;
-        self.ready_deadline_ms = None;
+        self.retire_control_session();
         let deadline = match self.deadline(deadline_ms) {
             Ok(deadline) => deadline,
             Err(error) => {
@@ -748,7 +788,7 @@ impl Drop for ControlFixtureHost {
     fn drop(&mut self) {
         // Drop the exact child guard *before* the stage directory lock field
         // is released. Recovery residue stays fenced; no automatic adoption.
-        self.control = None;
+        self.retire_control_session();
         drop(self.run.take());
     }
 }

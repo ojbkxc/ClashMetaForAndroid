@@ -133,6 +133,16 @@ impl HostJournal {
         self.require_claim()
     }
 
+    /// Same checked private lock and durable record in one trusted local read.
+    /// The lock inode is never part of any transport or UI receipt.
+    #[cfg(feature = "control-fixture")]
+    pub(crate) fn claimed_snapshot_with_lock(
+        &self,
+    ) -> Result<(JournalSnapshot, (u64, u64)), JournalError> {
+        self.require_claim()?;
+        Ok((self.record.snapshot(true), self.files.lock_identity()))
+    }
+
     pub fn snapshot(&self) -> Result<JournalSnapshot, JournalError> {
         self.check()?;
         Ok(self.record.snapshot(self.claimed))

@@ -17,7 +17,7 @@ jobs:
   control-fixture:
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       FIXTURE_ARCH: ${{ inputs.architecture }}
       CARGO_BUILD_JOBS: 2
@@ -35,6 +35,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.24.0'
       - name: Native non-root Linux preflight and exact locked toolchain
         shell: bash
         run: |
@@ -61,6 +64,8 @@ jobs:
           [[ "$(uname -m)" == "$machine" ]]
           [[ "$(id -u)" != 0 && "$(id -u)" == "$(id -ru)" && "$(id -g)" == "$(id -rg)" ]]
           mkdir -p ci-control-fixture
+          node --version | tee ci-control-fixture/node-version.txt
+          [[ "$(cat ci-control-fixture/node-version.txt)" == v24.24.0 ]]
           {
             id -u
             uname -srm
@@ -87,6 +92,7 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$tc" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/optional-meow-control-target" >> "$GITHUB_ENV"
           cargo "+$tc" fetch --locked --manifest-path platform/rust-host/Cargo.toml
+          cargo "+$tc" fetch --locked --manifest-path platform/rust-local-ipc/Cargo.toml
       - name: Verify old offline/default and actual Unix-only kernel gate
         shell: bash
         env:
@@ -104,6 +110,15 @@ jobs:
           done
           cargo tree "${common[@]}" --target "$NATIVE_TARGET" --edges normal,build --prefix none --format '{p}|{f}' > ci-control-fixture/default-graph.txt
           cargo tree "${common[@]}" --target "$NATIVE_TARGET" --edges normal,build --prefix none --format '{p}|{f}' --features control-fixture-pinned-engine > ci-control-fixture/fixture-graph.txt
+          ipc=(--locked --offline --manifest-path platform/rust-local-ipc/Cargo.toml --no-default-features)
+          for mode in default fixture all; do
+            flags=()
+            case "$mode" in
+              fixture) flags=(--features control-fixture-status) ;;
+              all) flags=(--all-features) ;;
+            esac
+            cargo tree "${ipc[@]}" --target "$NATIVE_TARGET" --edges normal,build --prefix none --format '{p}|{f}' "${flags[@]}" > "ci-control-fixture/ipc-$mode-graph.txt"
+          done
           python3 -B - <<'PY'
           import hashlib,json,re,tomllib
           from pathlib import Path
@@ -114,10 +129,19 @@ jobs:
           manifest=tomllib.loads(Path("platform/rust-host/Cargo.toml").read_text())
           assert manifest["features"]["default"]==[]
           assert manifest["features"]["control-fixture"]==["dep:serde_json"]
+          ipc_lock=Path("platform/rust-local-ipc/Cargo.lock").read_bytes()
+          assert hashlib.sha256(ipc_lock).hexdigest()=="15e0386a5ec80c19e99b7cd6e5bd11efb30252b879cfb7cfe00fbaf6103a4be2"
+          assert len(tomllib.loads(ipc_lock.decode())["package"])==37
+          ipc_manifest=tomllib.loads(Path("platform/rust-local-ipc/Cargo.toml").read_text())
+          assert ipc_manifest["features"].get("default",[])==[]
+          assert ipc_manifest["features"]["control-fixture-status"]==["lxseek-rust-host/control-fixture"]
           expected={"default":(19,"3c9726db01f60e330238a8ea5edde86175da35d20499d0ff0e7c9cfc6d69c5f0"),
-                    "fixture":(24,"126546b69424771f28411f5ece5f306c12a6233bb4684a8614cd9a5bde9349bd")}
+                    "fixture":(24,"126546b69424771f28411f5ece5f306c12a6233bb4684a8614cd9a5bde9349bd"),
+                    "ipc-default":(33,"6bc72e9883b3f5a1281f56c45bcfc649b8a5cb45128b45730f7c43bb1be1fd3b"),
+                    "ipc-fixture":(33,"d52898427ff25a8e873cd9fccc7ab7ebd3d273a224933abe5a6049efdb38b828"),
+                    "ipc-all":(33,"778b7d756a3a0bb453662ccbfd32afffb038b75e35937286891fbee0d63456c3")}
           receipt={}
-          for mode in ("default","fixture"):
+          for mode in expected:
               rows=set()
               for line in (out/f"{mode}-graph.txt").read_text().splitlines():
                   pkg,sep,features=line.partition("|")
@@ -131,7 +155,13 @@ jobs:
               digest=hashlib.sha256(wire).hexdigest()
               assert (len(rows),digest)==expected[mode], "unreviewed host dependency graph"
               if mode=="default": assert not any(n=="serde_json" for n,_,_ in rows)
-              else: assert any(n=="serde_json" and v=="1.0.157" for n,v,_ in rows)
+              elif mode=="fixture": assert any(n=="serde_json" and v=="1.0.157" for n,v,_ in rows)
+              elif mode=="ipc-default":
+                  assert ("lxseek-rust-host","0.1.0","default") in rows
+                  assert ("lxseek-rust-local-ipc","0.1.0","") in rows
+              else:
+                  assert ("lxseek-rust-host","0.1.0","control-fixture,default") in rows
+                  assert ("lxseek-rust-local-ipc","0.1.0","control-fixture-status"+(",pathname-tests" if mode=="ipc-all" else "")) in rows
               receipt[mode]={"package_feature_rows":len(rows),"sha256":digest}
           (out/"graph-receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
           PY
@@ -192,7 +222,8 @@ jobs:
             2>&1 | tee ci-control-fixture/official-control-tests.log
           grep -Ex 'test control_fixture::tests::actual::actual_official_control_only_start_readback_stop_clean_restart \.\.\. ok' ci-control-fixture/official-control-tests.log
           grep -Ex 'test control_fixture::tests::actual::wrong_engine_bytes_and_unresolved_restart_fail_closed \.\.\. ok' ci-control-fixture/official-control-tests.log
-          grep -E '^test result: ok\. 2 passed; 0 failed; 0 ignored;' ci-control-fixture/official-control-tests.log
+          grep -Ex 'test control_fixture::tests::actual::fresh_control_observation_is_not_replayable_and_expires \.\.\. ok' ci-control-fixture/official-control-tests.log
+          grep -E '^test result: ok\. 3 passed; 0 failed; 0 ignored;' ci-control-fixture/official-control-tests.log
           python3 -B - <<'PY'
           import hashlib,json,os,re
           from pathlib import Path
@@ -216,14 +247,15 @@ jobs:
           kernel=(out/"unix-kernel-test.log").read_text()
           assert re.search(r"^test control_fixture::tests::kernel_unix_only_filter \.\.\. ok$",kernel,re.M)
           actual=(out/"official-control-tests.log").read_text()
-          for name in ("actual_official_control_only_start_readback_stop_clean_restart","wrong_engine_bytes_and_unresolved_restart_fail_closed"):
+          for name in ("actual_official_control_only_start_readback_stop_clean_restart","wrong_engine_bytes_and_unresolved_restart_fail_closed","fresh_control_observation_is_not_replayable_and_expires"):
               assert re.search(r"^test control_fixture::tests::actual::"+name+r" \.\.\. ok$",actual,re.M)
           receipt={"source_commit":os.environ["GITHUB_SHA"],"native_target":os.environ["NATIVE_TARGET"],
                    "kind":"synthetic_private_control_only_fixture","upstream_source_commit":static["source_commit"],
                    "official_archive_sha256":static["archive_sha256"],"binary_sha256":digest,
                    "archive_hash_verified":True,"release_signature_verified":False,"old_source_build_equivalent":False,
                    "default_tests":24,"old_source_build_test_intentionally_ignored":True,
-                   "synthetic_process_tests":3,"cross_architecture_and_old_pin_rejected":True,"unix_only_kernel_fixture_passed":True,"official_control_tests":2,
+                   "synthetic_process_tests":3,"cross_architecture_and_old_pin_rejected":True,"unix_only_kernel_fixture_passed":True,"official_control_tests":3,
+                   "fresh_control_observation_verified":True,
                    "authenticated_unix_control_only_readback_verified":True,"stop_clean_restart_verified":True,
                    "unresolved_restart_rejected":True,"lifecycle_ready":False,
                    "live_vpn_tested":False,"data_plane_verified":False,"external_network_probe_performed":False,
@@ -232,6 +264,88 @@ jobs:
           print(json.dumps(receipt,sort_keys=True))
           PY
           cp platform/rust-host/Cargo.lock ci-control-fixture/host.lock
+          (cd ci-control-fixture; sha256sum *.json *.txt *.log *.lock > SHA256SUMS)
+          git diff --exit-code
+      - name: Verify actual local IPC pathname and one-shot native control projection
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          unset LXSEEK_TEST_MEOW_PATH
+          [[ "$(node --version)" == v24.24.0 ]]
+          [[ "$(sha256sum "$LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH" | cut -d' ' -f1)" == "$BINARY_SHA" ]]
+          common=(--locked --offline --release --manifest-path platform/rust-local-ipc/Cargo.toml --no-default-features --lib)
+          # Real native pathname regressions; the official-engine-only test
+          # must remain ignored in the regular suite even with all features.
+          env -u LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH timeout --kill-after=10s 180s \
+            cargo test "${common[@]}" --all-features -- --test-threads=1 \
+            2>&1 | tee ci-control-fixture/ipc-pathname-tests.log
+          test_name=linux::broker::control_fixture::tests::actual_control_fixture_status_once
+          grep -Fx "test $test_name ... ignored, requires explicit verified native control fixture binary and Node" ci-control-fixture/ipc-pathname-tests.log
+          for name in real_pathname_composition_reuses_same_broker_and_real_offline_receipts \
+                      real_pathname_minted_read_client_roundtrip_real_offline_broker_states \
+                      read_client_refuses_replaced_endpoint_leaves_foreign_file_untouched \
+                      real_pathname_broker_publishes_exact_read_only_web_projection \
+                      revoked_or_replaced_web_client_never_calls_view_adapter \
+                      actual_private_host_entry_drop_replaces_nothing_and_valid_session_exits_cleanly; do
+            grep -Fx "test linux::broker::tests::$name ... ok" ci-control-fixture/ipc-pathname-tests.log
+          done
+          grep -E '^test result: ok\. 35 passed; 0 failed; 1 ignored;' ci-control-fixture/ipc-pathname-tests.log
+          # Only after real kernel/official host gates and pathname suite:
+          # explicitly execute that single real approved fixture test.
+          timeout --kill-after=10s 90s cargo test "${common[@]}" --features control-fixture-status \
+            "$test_name" -- --ignored --exact --test-threads=1 \
+            2>&1 | tee ci-control-fixture/ipc-official-control-test.log
+          grep -Fx "test $test_name ... ok" ci-control-fixture/ipc-official-control-test.log
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' ci-control-fixture/ipc-official-control-test.log
+          python3 -B - <<'PY'
+          import hashlib,json,os,re
+          from pathlib import Path
+          out=Path("ci-control-fixture")
+          host_bytes=(out/"control-only-receipt.json").read_bytes()
+          host=json.loads(host_bytes)
+          assert host["source_commit"]==os.environ["GITHUB_SHA"]
+          assert host["native_target"]==os.environ["NATIVE_TARGET"]
+          assert host["official_control_tests"]==3 and host["fresh_control_observation_verified"] is True
+          assert host["unix_only_kernel_fixture_passed"] is True and host["lifecycle_ready"] is False
+          binary=Path(os.environ["LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH"])
+          assert binary.stat().st_size==int(os.environ["BINARY_BYTES"])
+          digest=hashlib.sha256(binary.read_bytes()).hexdigest()
+          assert digest==host["binary_sha256"]==os.environ["BINARY_SHA"]
+          assert host["official_archive_sha256"]==os.environ["ARCHIVE_SHA"]
+          pathname=(out/"ipc-pathname-tests.log").read_text()
+          actual=(out/"ipc-official-control-test.log").read_text()
+          name="linux::broker::control_fixture::tests::actual_control_fixture_status_once"
+          assert f"test {name} ... ignored, requires explicit verified native control fixture binary and Node" in pathname.splitlines()
+          assert re.search(r"^test result: ok\. 35 passed; 0 failed; 1 ignored;",pathname,re.M)
+          assert f"test {name} ... ok" in actual.splitlines()
+          assert re.search(r"^test result: ok\. 1 passed; 0 failed; 0 ignored;",actual,re.M)
+          graph=json.loads((out/"graph-receipt.json").read_text())
+          lock=Path("platform/rust-local-ipc/Cargo.lock").read_bytes()
+          lock_sha=hashlib.sha256(lock).hexdigest()
+          assert lock_sha=="15e0386a5ec80c19e99b7cd6e5bd11efb30252b879cfb7cfe00fbaf6103a4be2"
+          receipt={"kind":"synthetic_native_control_observation_ipc",
+                   "source_commit":host["source_commit"],"native_target":host["native_target"],
+                   "host_control_receipt_sha256":hashlib.sha256(host_bytes).hexdigest(),
+                   "upstream_source_commit":host["upstream_source_commit"],
+                   "official_archive_sha256":host["official_archive_sha256"],"binary_sha256":digest,
+                   "ipc_lock_sha256":lock_sha,"ipc_graphs":{k:v for k,v in graph.items() if k.startswith("ipc-")},
+                   "node_version":(out/"node-version.txt").read_text().strip(),
+                   "ipc_all_feature_tests":35,"actual_named_pathname_tests":6,
+                   "official_fixture_intentionally_ignored_in_regular_suite":True,"official_native_control_observation_tests":3,
+                   "official_native_ipc_control_projection_tests":1,
+                   "fresh_capture_single_use_and_revocation_verified":True,
+                   "authenticated_native_status_and_web_projection_verified":True,
+                   "read_only_journal_unchanged_verified":True,"explicit_owner_cleanup_verified":True,
+                   "display_state_starting_not_ready":True,"lifecycle_ready":False,
+                   "release_signature_verified":False,"live_vpn_tested":False,"data_plane_verified":False,
+                   "external_network_probe_performed":False,"production_default":False,
+                   "published":False,"release_eligible":False}
+          (out/"control-observation-ipc-receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
+          print(json.dumps(receipt,sort_keys=True))
+          PY
+          cp platform/rust-local-ipc/Cargo.lock ci-control-fixture/ipc.lock
           (cd ci-control-fixture; sha256sum *.json *.txt *.log *.lock > SHA256SUMS)
           git diff --exit-code
       - uses: actions/upload-artifact@v7

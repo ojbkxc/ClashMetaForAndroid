@@ -7,5 +7,10 @@ publish = false
 license = "GPL-3.0-only"
 description = "Actual host-private Rust profile directory install, checkpoint and rollback"
 
+[features]
+runtime-settlement = ["dep:lxseek-rust-control", "dep:lxseek-rust-module-lifecycle"]
+
 [dependencies]
+lxseek-rust-control = { path = "../rust-control", optional = true }
+lxseek-rust-module-lifecycle = { path = "../rust-module-lifecycle", optional = true }
 sha2 = "=0.10.9"

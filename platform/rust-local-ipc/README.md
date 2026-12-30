@@ -413,3 +413,70 @@ the feature-gated actual pathname entry→mint→serve/drop cleanup/replacement
 scenario. No daemon registration, startup, system effects, traffic or
 history authority is added. Actual pathname tests still require an
 environment with Linux AF_UNIX socket support.
+
+## Optional actual control-only fixture source
+
+`control-fixture-status` is a deliberately separate native source variant
+of the same local broker. It forwards the existing rust-host control-fixture
+feature, but does not download or start a fixture, create a service, open
+another endpoint, or change the default graph. The trusted owner explicitly
+drives the existing fixed synthetic control fixture, including ordinary UID,
+durable claim/intent, native configuration validation, exact child launch,
+private authenticated Unix controller verification and eventual cleanup.
+Only the actual native `ControlFixtureHost` can capture and recheck
+`LiveControlObservation`; a raw ControlOnlyReceipt, externally supplied
+state, synthetic OfflineSupervisor or incoming IPC request cannot be used.
+
+After verified native control-only readback, under the actual owner/effect
+lock, construct `ControlFixtureReadSources::capture` from the original
+journal, lifecycle and mutable fixture host. The short-lived source exclusively
+borrows the host and binds the native capture identity, same actual owner,
+journal transaction/intent revision, native controller session and deadline.
+Use the actual owner's one ControlState (only initialize a new authority
+from `control_only_observation` once at trusted owner startup); construct its
+one `LocalReadBroker::new_control_fixture`, then explicitly supply the
+ordinary authenticated StatusRead grant via `begin_control_fixture_status_once`.
+Bind and serve using `bind_control_fixture` and `serve_control_fixture`.
+Never substitute a source or create a competing broker to reset the
+authoritative owner/replay identity. A fresh capture of the same native session
+cannot replace the captured identity of a prior authorization. Each native
+capture may authorize at most one successfully issued broker grant, even if
+abandoned or revoked; a new grant requires a new actual capture.
+
+All grant checks, owner/source identities, bounded replay set, single-client
+mint, endpoint/UID checks, deadlines, strict request, repeated native capture
+fence before sending each chunk, projection and read client are the existing
+broker/transport. Native monotonic deadline checks remain in rust-host; IPC
+uses its own existing CLOCK_MONOTONIC grant clock, not an invented conversion.
+This borrowed native scope deliberately provides **only Starting** during
+the real verified AwaitingReady phase. The unchanged wire retains profile
+null, generation zero, actual journal transaction version, mode null,
+no read/control capabilities, unknown access and not stopped-clean.
+No native IDs, controller details, paths, receipt, diagnostics or raw
+evidence are serialized. The separate host-capability supplement does not
+belong to this StatusRead-only wire. Retired/replaced/expired/unavailable
+native evidence denies the publication; there is no fallback or Ready claim.
+The owner explicitly revokes before dropping the source and performs native
+cleanup via its existing lifecycle, not via this adapter.
+
+Ordinary feature tests do not require the real native official asset.
+On a non-root native Linux runner with actual AF_UNIX pathname sockets,
+Node (existing Web model check), and the separately verified official
+architecture-matched control-only fixture executable, run:
+
+```sh
+LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH=/verified/absolute/native/fixture \
+  cargo test --locked --offline --release --manifest-path platform/rust-local-ipc/Cargo.toml \
+    --no-default-features --features control-fixture-status --lib \
+    linux::broker::control_fixture::tests::actual_control_fixture_status_once \
+    -- --ignored --exact --test-threads=1
+```
+
+The single explicit ignored test must actually be selected by that gate
+(and must fail if prerequisites are unavailable). It uses the original
+fixed, no-IP-network native fixture and exact real controller observation,
+actual bound private endpoint, existing authenticated terminal/native
+client, and ordinary existing Web JSON verified by the actual static model.
+No public listener, browser authentication bridge, proxy traffic or runtime
+readiness tests are implied. The historical ordinary IPC test suite should
+continue to run unchanged in default and opt-in feature builds.

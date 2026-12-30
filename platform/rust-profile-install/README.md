@@ -225,3 +225,68 @@ No decision to add an untracked table or bump Room's schema is made here.
 For unresolved pre-checkpoint legacy backups or uncertain/obsolete
 operations, keep all bytes and provide a separately explicit user-approved
 cleanup/recovery flow; never delete on a guessed successful upgrade.
+
+## Optional durable-install / runtime-settlement boundary (c9f98d4)
+
+The optional `runtime-settlement` module does not enable activation or reload.
+The existing installed-tree `Version`, checkpoint, metadata CAS and recovery
+remain the only installation transaction. `Scope::new` links the expected
+profile/installation revision to the original host's already associated
+lifecycle owner and exact control snapshot token (engine generation is a
+separate counter). The trusted host must hold its existing exclusive owner,
+edit and effect leases, fence pending/late metadata effects and provider/cache
+writers, and verify the authoritative owner/epoch association; this module
+neither authenticates clients nor creates a second authority. Observation
+captures the existing Lifecycle and authorized ControlState status, not a
+wire object. `inspect` brackets an existing read-only `project_installed`
+check with two independently fresh observations and returns no profile bytes.
+
+`MetadataUnknown` and `ScopeStale` make no positive installation claim.
+An already stale owner/token is rejected before inspecting the tree.
+Checkpoint, orphan backup, changed tree, or definitive metadata conflict
+preserve the existing typed projector failure. `InstalledVerified` means
+only the exact installed metadata and durable tree matched. Its runtime status
+separates unverified legacy identity, historical runtime mismatch, unresolved
+lifecycle/effect and unavailable native full applied configuration readback.
+No AppliedVerified/Ready result, write, retry, launch, rollback, or proof
+builder is exposed. Even exact historical ready identity, current scope and
+matching validated digest return NativeReadbackUnavailable, not success.
+The host may not expose these as a live traffic or startup receipt.
+
+Pinned Meow v0.34.1 commit 5ace53975cb654b8d26b7359bbe7390cb2c7ef61:
+`crates/meow-api/src/routes/config_reload.rs:177–189` commits in an owned
+spawned task which can outlive a disconnected requester; `443–568` installs
+in-memory configuration; `570–603` retains startup-only listeners/controller
+and geo schedule and can leave log-level unchanged. `1648–1678` does not return
+the complete effective configuration or operation-correlated revision, and
+`1449–1484` can return 204 despite retaining prior routing under force. The
+separate `/api/config/save` endpoint does not atomically settle the same effect.
+`crates/meow-config/src/persist.rs:313–357` may merge runtime deltas into an
+externally edited disk document; `private_file.rs:122–152,189–192,247–250`
+performs best-effort backup and rename rather than the existing installer's
+file + parent fsync and exact metadata transaction. Do not use these endpoints,
+file hashes, proxy counts, or an HTTP success response to infer active version.
+A future real native readback must prove the exact current owner, child,
+configuration, resources, generation and operation settlement independently.
+
+The existing installer retires .previous once durable installation commits;
+this does not promise restoration of the last running engine if later launch
+fails. Any future activation rollback requires separate authorized retention
+of the exact previous active version and reviewed host settlement. No changes
+to the existing installer recovery protocol were made.
+
+Validation on pinned Rust 1.100.1 Linux x86_64, offline: default 19/19 (13
+installer and 6 real synthetic SQLite recovery); with runtime-settlement
+Debug and Release each 27/27 (8 new actual filesystem and synthetic
+lifecycle/control tests, no ignored/filtered). Strict format and all-feature
+Clippy passed; default normalized dependency tree exactly unchanged (10 rows,
+including crate itself). New tests reject stale owner/profile/generation/token,
+changed observation, unclear metadata, unresolved checkpoint, old runtime with
+same displayed node name, tampered tree, unverified legacy identity and pending
+status. The synthetic Lifecycle fixture uses its real reducer transitions,
+not a live engine or process readiness; no proxy or network started. Native
+host ownership/reload and actual OS/engine settled full-readback remain pending.
+
+Reproduce: `cargo test --locked --offline --features runtime-settlement`,
+repeat with `--release`; default `cargo test --locked --offline --no-default-features`;
+`cargo clippy --locked --offline --all-features --all-targets -- -D warnings`.

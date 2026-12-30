@@ -10,6 +10,8 @@ description = "Single-session private Linux read-only IPC, not a management serv
 [features]
 # Explicit integration gate for environments allowing filesystem AF_UNIX bind.
 pathname-tests = []
+# Explicit native control-only fixture source, not a product service.
+control-fixture-status = ["lxseek-rust-host/control-fixture"]
 
 [dependencies]
 lxseek-rust-control = { path = "../rust-control" }

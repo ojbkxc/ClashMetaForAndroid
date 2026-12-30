@@ -282,7 +282,17 @@ mod actual {
             host.launch(&mut lc, &mut j, launch),
             Err(FixtureError::Busy)
         );
+        assert!(lc.admitted_awaiting_ready_identity(host.now_ms()).is_none());
+        assert!(matches!(
+            host.capture_control_observation(&lc, &j),
+            Err(FixtureError::NotLive)
+        ));
         let proof = host.verify_control(&mut lc, &mut j, verify).unwrap();
+        let admitted = lc.admitted_awaiting_ready_identity(host.now_ms()).unwrap();
+        assert_eq!(admitted.child, proof.child);
+        assert!(lc
+            .admitted_awaiting_ready_identity(admitted.deadline_ms)
+            .is_none());
         assert_eq!(proof.controller_version, "v0.34.1");
         assert!(proof.authenticated_unix_readback);
         assert_eq!(proof.fixed_config, fixed_config_digest());
@@ -292,10 +302,38 @@ mod actual {
             host.refresh_status(&lc, &j).unwrap(),
             ControlObservation::ControlOnlyVerified(proof)
         );
+        let observed = host.capture_control_observation(&lc, &j).unwrap();
+        assert_eq!(observed.owner(), who);
+        assert_eq!(observed.intent_revision(), lc.intent().revision);
+        assert_eq!(
+            observed.journal_transaction(),
+            j.snapshot().unwrap().transaction
+        );
+        assert_eq!(observed.launch(), proof.launch);
+        assert_eq!(observed.check(), admitted.check);
+        assert_eq!(observed.child(), proof.child);
+        assert_eq!(observed.control_session(), proof.control_session);
+        assert_eq!(observed.fixed_config(), proof.fixed_config);
+        assert_eq!(observed.requirements(), proof.requirements);
+        assert!(observed.observed_at_ms() < observed.valid_until_ms());
+        assert!(observed.valid_until_ms() <= admitted.deadline_ms);
+        host.recheck_control_observation(&lc, &j, &observed)
+            .unwrap();
+
         let stop = change(&host, &mut j, &mut lc, IntentChange::UserStop).unwrap();
+        // A durable UserStop alone retires publication immediately, even
+        // while the actual owned child still awaits exact physical cleanup.
+        assert!(host
+            .recheck_control_observation(&lc, &j, &observed)
+            .is_err());
+        assert!(host.capture_control_observation(&lc, &j).is_err());
         let settled = host.stop(&mut lc, &mut j, stop).unwrap();
         assert_eq!(settled.observed_child, Some(proof.child));
         assert_eq!(lc.phase(), Phase::Stopped);
+        assert!(host
+            .recheck_control_observation(&lc, &j, &observed)
+            .is_err());
+        assert!(host.capture_control_observation(&lc, &j).is_err());
         assert!(j.snapshot().unwrap().pending.is_empty());
         assert_eq!(fs::read_dir(&stage).unwrap().count(), 0);
         assert_eq!(
@@ -311,6 +349,79 @@ mod actual {
         let (_j, lc) = claim(&journal, &mut fresh, next);
         assert_eq!(lc.intent().desired, Desired::Stopped);
         assert_eq!(lc.phase(), Phase::Stopped);
+        assert!(!lc.is_ready());
+    }
+
+    #[test]
+    fn fresh_control_observation_is_not_replayable_and_expires() {
+        let root = Root::new();
+        let stage = root.dir("r");
+        let journal = root.dir("j");
+        let who = owner(1);
+        let mut host = ControlFixtureHost::new(
+            who,
+            OperatorSettings::new(
+                binary(),
+                OFFICIAL_CONTROL_FIXTURE_BINARY_SHA256,
+                stage.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let (mut j, mut lc) = claim(&journal, &mut host, who);
+        let launch = validate_launch(&mut host, &mut j, &mut lc);
+        let verify = host.launch(&mut lc, &mut j, launch).unwrap().unwrap();
+        let proof = host.verify_control(&mut lc, &mut j, verify).unwrap();
+
+        let first = host.capture_control_observation(&lc, &j).unwrap();
+        host.recheck_control_observation(&lc, &j, &first).unwrap();
+        let second = host.capture_control_observation(&lc, &j).unwrap();
+        assert_ne!(first.capture_id(), second.capture_id());
+        assert_eq!(first.control_session(), second.control_session());
+        assert_eq!(first.journal_transaction(), second.journal_transaction());
+        host.recheck_control_observation(&lc, &j, &second).unwrap();
+        assert_eq!(
+            host.recheck_control_observation(&lc, &j, &first),
+            Err(FixtureError::Stale)
+        );
+        // Even the newer observation is retired after a failed recheck.
+        assert_eq!(
+            host.recheck_control_observation(&lc, &j, &second),
+            Err(FixtureError::Stale)
+        );
+
+        let third = host.capture_control_observation(&lc, &j).unwrap();
+        assert_eq!(third.child(), proof.child);
+        assert_ne!(third.capture_id(), second.capture_id());
+        let wait = third.valid_until_ms().saturating_sub(host.now_ms());
+        assert!(wait <= READBACK_MS);
+        std::thread::sleep(Duration::from_millis(wait + 1));
+        assert_eq!(
+            host.recheck_control_observation(&lc, &j, &third),
+            Err(FixtureError::Deadline)
+        );
+        assert_eq!(
+            host.recheck_control_observation(&lc, &j, &third),
+            Err(FixtureError::Stale)
+        );
+
+        // New evidence can only come from another actual authenticated read.
+        let fourth = host.capture_control_observation(&lc, &j).unwrap();
+        assert_ne!(fourth.capture_id(), third.capture_id());
+        host.recheck_control_observation(&lc, &j, &fourth).unwrap();
+
+        // A different actual locked journal must never establish native proof.
+        let other = HostJournal::open(&root.dir("other")).unwrap();
+        assert!(host
+            .recheck_control_observation(&lc, &other, &fourth)
+            .is_err());
+        assert!(host.recheck_control_observation(&lc, &j, &fourth).is_err());
+        assert!(host.capture_control_observation(&lc, &j).is_err());
+        let stop = change(&host, &mut j, &mut lc, IntentChange::UserStop).unwrap();
+        host.stop(&mut lc, &mut j, stop).unwrap();
+        assert_eq!(lc.phase(), Phase::Stopped);
+        assert!(j.snapshot().unwrap().pending.is_empty());
+        assert_eq!(fs::read_dir(&stage).unwrap().count(), 0);
         assert!(!lc.is_ready());
     }
 

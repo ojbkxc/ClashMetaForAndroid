@@ -7,6 +7,11 @@ use lxseek_rust_control::{ActorId, ErrorCode, GrantEpoch, Observation, SnapshotT
 use lxseek_rust_host::offline_supervisor::{OfflineSupervisor, ProcessObservation};
 use lxseek_rust_module_lifecycle::{Child, Command, Manager, Ticket};
 
+#[cfg(feature = "control-fixture-status")]
+mod control_fixture;
+#[cfg(feature = "control-fixture-status")]
+pub use control_fixture::ControlFixtureReadSources;
+
 pub const MAX_BROKER_GRANTS: usize = 256;
 
 /// The trusted host's existing objects, borrowed under its owner/effect
@@ -37,6 +42,36 @@ impl HostReadSources<'_> {
     }
 }
 
+// Only these sealed native sources may enter the shared broker. The original
+// offline API is unchanged, with no alternate source when the feature is off.
+#[derive(Clone, Copy)]
+enum ReadSource<'s> {
+    Offline(HostReadSources<'s>),
+    #[cfg(feature = "control-fixture-status")]
+    ControlFixture(&'s dyn control_fixture::FixtureSource),
+}
+impl<'s> From<HostReadSources<'s>> for ReadSource<'s> {
+    fn from(source: HostReadSources<'s>) -> Self {
+        Self::Offline(source)
+    }
+}
+impl<'s> ReadSource<'s> {
+    fn journal(self) -> &'s HostJournal {
+        match self {
+            Self::Offline(s) => s.journal,
+            #[cfg(feature = "control-fixture-status")]
+            Self::ControlFixture(s) => s.journal(),
+        }
+    }
+    fn lifecycle(self) -> &'s Lifecycle {
+        match self {
+            Self::Offline(s) => s.lifecycle,
+            #[cfg(feature = "control-fixture-status")]
+            Self::ControlFixture(s) => s.lifecycle(),
+        }
+    }
+}
+
 /// Process-local wiring check, not a secret/authorization ID. The host
 /// keeps the authoritative objects at stable addresses for the owner lease;
 /// the actual journal lock, full owner and transaction remain authoritative.
@@ -54,17 +89,29 @@ impl std::fmt::Debug for ObjectId {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProcessSourceId {
+    Offline(ObjectId),
+    #[cfg(feature = "control-fixture-status")]
+    ControlFixture(ObjectId),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SourceIds {
     journal: ObjectId,
     lifecycle: ObjectId,
-    supervisor: ObjectId,
+    process: ProcessSourceId,
 }
 impl SourceIds {
-    fn from(source: HostReadSources<'_>) -> Self {
+    fn from<'s>(source: impl Into<ReadSource<'s>>) -> Self {
+        let source = source.into();
+        let process = match source {
+            ReadSource::Offline(s) => ProcessSourceId::Offline(ObjectId::of(s.supervisor)),
+            #[cfg(feature = "control-fixture-status")]
+            ReadSource::ControlFixture(s) => ProcessSourceId::ControlFixture(s.host_id()),
+        };
         Self {
-            journal: ObjectId::of(source.journal),
-            lifecycle: ObjectId::of(source.lifecycle),
-            supervisor: ObjectId::of(source.supervisor),
+            journal: ObjectId::of(source.journal()),
+            lifecycle: ObjectId::of(source.lifecycle()),
+            process,
         }
     }
 }
@@ -77,28 +124,48 @@ struct SourceStamp {
     blocked: bool,
     stop_unconfirmed: bool,
     slot: Option<(Ticket, ProcessObservation)>,
+    #[cfg(feature = "control-fixture-status")]
+    fixture_capture: Option<lxseek_rust_module_lifecycle::OpaqueId>,
 }
 impl SourceStamp {
-    fn capture(source: HostReadSources<'_>, owner: Owner) -> Result<Self, IpcError> {
-        let journal = journal_fence(source.journal, source.lifecycle, owner)?;
-        let (actual, slot) = source
-            .supervisor
-            .host_observation()
-            .map_err(|_| IpcError::Unavailable)?;
-        if actual != owner || slot.is_some_and(|(t, _)| t.owner != owner) {
-            return Err(IpcError::Stale);
-        }
+    fn capture<'s>(source: impl Into<ReadSource<'s>>, owner: Owner) -> Result<Self, IpcError> {
+        let source = source.into();
+        let journal = journal_fence(source.journal(), source.lifecycle(), owner)?;
+        #[cfg(feature = "control-fixture-status")]
+        let mut fixture_capture = None;
+        let slot = match source {
+            ReadSource::Offline(s) => {
+                let (actual, slot) = s
+                    .supervisor
+                    .host_observation()
+                    .map_err(|_| IpcError::Unavailable)?;
+                if actual != owner || slot.is_some_and(|(t, _)| t.owner != owner) {
+                    return Err(IpcError::Stale);
+                }
+                slot
+            }
+            #[cfg(feature = "control-fixture-status")]
+            ReadSource::ControlFixture(s) => {
+                s.recheck(owner, &journal)?;
+                fixture_capture = Some(s.capture_id());
+                // Distinct source; never manufacture an OfflineSupervisor slot.
+                None
+            }
+        };
         Ok(Self {
             ids: SourceIds::from(source),
             journal,
-            phase: source.lifecycle.phase(),
-            manager: source.lifecycle.observed_manager(),
-            blocked: source.lifecycle.admission_blocked(),
-            stop_unconfirmed: source.lifecycle.durable_stop_unconfirmed(),
+            phase: source.lifecycle().phase(),
+            manager: source.lifecycle().observed_manager(),
+            blocked: source.lifecycle().admission_blocked(),
+            stop_unconfirmed: source.lifecycle().durable_stop_unconfirmed(),
             slot,
+            #[cfg(feature = "control-fixture-status")]
+            fixture_capture,
         })
     }
-    fn recheck(&self, source: HostReadSources<'_>, owner: Owner) -> Result<(), IpcError> {
+    fn recheck<'s>(&self, source: impl Into<ReadSource<'s>>, owner: Owner) -> Result<(), IpcError> {
+        let source = source.into();
         if self.ids != SourceIds::from(source) || *self != Self::capture(source, owner)? {
             return Err(IpcError::Stale);
         }
@@ -113,6 +180,26 @@ impl SourceStamp {
     }
     fn verify_state(&self, state: EngineState) -> Result<(), IpcError> {
         use EngineState::*;
+        #[cfg(feature = "control-fixture-status")]
+        if self.fixture_capture.is_some() {
+            // Native recheck has already verified the exact durable launch,
+            // child, controller session and original readiness window.
+            return if state == Starting
+                && self.phase == Phase::AwaitingReady
+                && !self.journal.recovery_required
+                && self.journal.retired_owners.is_empty()
+                && !self.stop_unconfirmed
+                && !self.blocked
+                && matches!(self.journal.intent.desired, Desired::Running { .. })
+                && self.manager == Manager::Enabled
+                && self.journal.intent.manager == Manager::Enabled
+                && !self.journal.intent.resume_on_boot
+            {
+                Ok(())
+            } else {
+                Err(IpcError::Stale)
+            };
+        }
         if state == Unknown {
             return Ok(());
         }
@@ -207,17 +294,18 @@ struct BrokerScope {
     status: ReadStatus,
 }
 impl BrokerScope {
-    fn capture(
-        source: HostReadSources<'_>,
+    fn capture<'s>(
+        source: impl Into<ReadSource<'s>>,
         control: &mut ControlState,
         grant: &LocalReadGrant,
         due: Instant,
     ) -> Result<Self, IpcError> {
+        let source = source.into();
         let before = SourceStamp::capture(source, grant.owner)?;
         let status = control
             .read_status(&grant.grant, grant.active(due)?)
             .map_err(|_| IpcError::Unauthorized)?;
-        eligible(&status, &before.journal, source.lifecycle, grant.owner)?;
+        eligible(&status, &before.journal, source.lifecycle(), grant.owner)?;
         before.verify_status(&status)?;
         before.recheck(source, grant.owner)?;
         grant.active(due)?;
@@ -227,13 +315,14 @@ impl BrokerScope {
             status,
         })
     }
-    fn recheck_all(
+    fn recheck_all<'s>(
         &self,
-        source: HostReadSources<'_>,
+        source: impl Into<ReadSource<'s>>,
         control: &mut ControlState,
         grant: &LocalReadGrant,
         due: Instant,
     ) -> Result<(), IpcError> {
+        let source = source.into();
         if self.source.ids != SourceIds::from(source)
             || self.control != ObjectId::of(control)
             || *self != Self::capture(source, control, grant, due)?
@@ -258,8 +347,20 @@ pub struct LocalReadBroker {
 }
 impl LocalReadBroker {
     pub fn new(source: HostReadSources<'_>, control: &ControlState) -> Result<Self, IpcError> {
+        Self::new_source(source.into(), control)
+    }
+
+    #[cfg(feature = "control-fixture-status")]
+    pub fn new_control_fixture(
+        source: &ControlFixtureReadSources<'_>,
+        control: &ControlState,
+    ) -> Result<Self, IpcError> {
+        Self::new_source(ReadSource::ControlFixture(source), control)
+    }
+
+    fn new_source(source: ReadSource<'_>, control: &ControlState) -> Result<Self, IpcError> {
         let owner = source
-            .journal
+            .journal()
             .claimed_owner()
             .map_err(|_| IpcError::Unavailable)?;
         let original = SourceStamp::capture(source, owner)?;
@@ -295,6 +396,15 @@ impl LocalReadBroker {
         control: &mut ControlState,
         grant: &Grant,
     ) -> Result<ReadStatus, IpcError> {
+        self.refresh_source(source.into(), control, grant)
+    }
+
+    fn refresh_source(
+        &mut self,
+        source: ReadSource<'_>,
+        control: &mut ControlState,
+        grant: &Grant,
+    ) -> Result<ReadStatus, IpcError> {
         if self.source_ids != SourceIds::from(source) || self.control_id != ObjectId::of(control) {
             return Err(IpcError::Stale);
         }
@@ -317,7 +427,7 @@ impl LocalReadBroker {
             return Err(IpcError::Unsupported);
         }
         let before = SourceStamp::capture(source, self.owner)?;
-        let next = before.offline_candidate(source.lifecycle, self.owner)?;
+        let next = before.offline_candidate(source.lifecycle(), self.owner)?;
         before.recheck(source, self.owner)?;
         if next.token.state_version < current.token.state_version
             || (next.token.state_version == current.token.state_version
@@ -342,7 +452,7 @@ impl LocalReadBroker {
             return Err(IpcError::Stale);
         }
         before.recheck(source, self.owner)?;
-        eligible(&verified, &before.journal, source.lifecycle, self.owner)?;
+        eligible(&verified, &before.journal, source.lifecycle(), self.owner)?;
         before.verify_status(&verified)?;
         Ok(verified)
     }
@@ -360,6 +470,39 @@ impl LocalReadBroker {
         expected_uid: u32,
         grant: Grant,
     ) -> Result<(BrokerAuthorization, Revocation), IpcError> {
+        self.begin_source(source.into(), control, expected_uid, grant)
+    }
+
+    /// Requires an already-captured fresh native control-only observation,
+    /// not a receipt constructed by the caller. Existing replay/grant rules.
+    #[cfg(feature = "control-fixture-status")]
+    pub fn begin_control_fixture_status_once(
+        &mut self,
+        source: &ControlFixtureReadSources<'_>,
+        control: &mut ControlState,
+        expected_uid: u32,
+        grant: Grant,
+    ) -> Result<(BrokerAuthorization, Revocation), IpcError> {
+        if source.issued() {
+            return Err(IpcError::Unauthorized);
+        }
+        let result = self.begin_source(
+            ReadSource::ControlFixture(source),
+            control,
+            expected_uid,
+            grant,
+        )?;
+        source.mark_issued();
+        Ok(result)
+    }
+
+    fn begin_source(
+        &mut self,
+        source: ReadSource<'_>,
+        control: &mut ControlState,
+        expected_uid: u32,
+        grant: Grant,
+    ) -> Result<(BrokerAuthorization, Revocation), IpcError> {
         if expected_uid != unsafe { libc::geteuid() }
             || self.used.contains(&(grant.actor, grant.epoch))
             || grant.owner != owner_epoch(self.owner)?
@@ -372,8 +515,8 @@ impl LocalReadBroker {
         if self.used.len() >= MAX_BROKER_GRANTS {
             return Err(IpcError::Unavailable);
         }
-        self.refresh_offline_status(source, control, &grant)?;
-        self.authorize(source, control, expected_uid, grant)
+        self.refresh_source(source, control, &grant)?;
+        self.authorize_source(source, control, expected_uid, grant)
     }
 
     /// Explicit one-shot local endpoint admission by the trusted host.
@@ -401,6 +544,16 @@ impl LocalReadBroker {
     pub fn authorize(
         &mut self,
         source: HostReadSources<'_>,
+        control: &mut ControlState,
+        expected_uid: u32,
+        grant: Grant,
+    ) -> Result<(BrokerAuthorization, Revocation), IpcError> {
+        self.authorize_source(source.into(), control, expected_uid, grant)
+    }
+
+    fn authorize_source(
+        &mut self,
+        source: ReadSource<'_>,
         control: &mut ControlState,
         expected_uid: u32,
         grant: Grant,
@@ -460,11 +613,30 @@ impl BrokerAuthorization {
         source: HostReadSources<'_>,
         control: &mut ControlState,
     ) -> Result<BrokerSession, IpcError> {
+        self.bind_source(root, source.into(), control)
+    }
+
+    #[cfg(feature = "control-fixture-status")]
+    pub fn bind_control_fixture(
+        self,
+        root: &Path,
+        source: &ControlFixtureReadSources<'_>,
+        control: &mut ControlState,
+    ) -> Result<BrokerSession, IpcError> {
+        self.bind_source(root, ReadSource::ControlFixture(source), control)
+    }
+
+    fn bind_source(
+        self,
+        root: &Path,
+        source: ReadSource<'_>,
+        control: &mut ControlState,
+    ) -> Result<BrokerSession, IpcError> {
         let Self { scope, local, due } = self;
         let revoke = local.revoke.clone();
         let result = (|| {
             scope.recheck_all(source, control, &local, due)?;
-            let mut session = ReadSession::bind(root, source.journal, source.lifecycle, local)?;
+            let mut session = ReadSession::bind(root, source.journal(), source.lifecycle(), local)?;
             session.deadline = session.deadline.min(due);
             scope.recheck_all(source, control, &session.grant, session.deadline)?;
             Ok(BrokerSession {
@@ -507,14 +679,31 @@ impl BrokerSession {
         source: HostReadSources<'_>,
         control: &mut ControlState,
     ) -> Result<(), IpcError> {
+        self.serve_source(source.into(), control)
+    }
+
+    #[cfg(feature = "control-fixture-status")]
+    pub fn serve_control_fixture(
+        self,
+        source: &ControlFixtureReadSources<'_>,
+        control: &mut ControlState,
+    ) -> Result<(), IpcError> {
+        self.serve_source(ReadSource::ControlFixture(source), control)
+    }
+
+    fn serve_source(
+        self,
+        source: ReadSource<'_>,
+        control: &mut ControlState,
+    ) -> Result<(), IpcError> {
         let Self { scope, session, .. } = self;
         let revoke = session.grant.revoke.clone();
         let owner = session.grant.owner;
         let result = (|| {
             scope.recheck_all(source, control, &session.grant, session.deadline)?;
             session.serve_one_fenced(
-                source.journal,
-                source.lifecycle,
+                source.journal(),
+                source.lifecycle(),
                 control,
                 PublicationFence {
                     check: || scope.source.recheck(source, owner),

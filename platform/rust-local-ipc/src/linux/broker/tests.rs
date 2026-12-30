@@ -518,8 +518,15 @@ fn stale_owner_supervisor_and_unclaimed_journal_denied_and_grant_cap_never_evict
     );
     let (auth, _) = l.issue(40).unwrap();
     let dir = l.journal_path.clone();
-    drop(l.journal);
-    l.journal = Box::new(super::super::tests::reopen_after_fixture_drop(&dir));
+    // Exercise the unclaimed durable journal fence, not allocator reuse:
+    // keep the authority's original Box allocation while releasing the old
+    // file lock. A different object address is independently tested below.
+    let replacement = l._root.path().join("unclaimed-placeholder");
+    fs::create_dir(&replacement).unwrap();
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o700)).unwrap();
+    let original = std::mem::replace(&mut *l.journal, HostJournal::open(&replacement).unwrap());
+    drop(original);
+    *l.journal = super::super::tests::reopen_after_fixture_drop(&dir);
     let (r, w) = l.pair(auth, Duration::ZERO);
     assert_eq!(r, Err(IpcError::Unavailable));
     assert!(w.is_empty());
