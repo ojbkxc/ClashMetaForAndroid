@@ -160,3 +160,99 @@ without automatic replay. No plugin is executed, no devices/network
 services started, no secret account/subscription data used. These are
 standalone package/store tests, not a complete host control service,
 Android/Windows/macOS integration, actual permission UI, or public release.
+
+## Portable catalogue protocol and signed display-only data pack
+
+The platform-neutral `CatalogModel` and `CatalogDraft` are the **same**
+installation, upgrade, disabled, exact rollback/high-water, remove and
+reopen transitions consumed by the Linux store above. No second installation
+authority is introduced. The model encodes/decodes the *same exact* bounded
+canonical catalogue JSON. A draft exposes before/after digests and proposed
+operation, and the exact next metadata bytes. `compare_readback` returns
+only BeforeBytes, AfterBytes or Unknown; it cannot issue a durable receipt,
+claim filesystem ownership or prove worker retirement. The actual OS
+adapter must own the one lock, verify current approval and source under the
+host lease, stage/fsync exact signed artifacts, check the current stamp,
+write the new bytes, confirm durable atomic publication and read back the
+real file. No adapter can promote a synthetic model or copied bytes into
+actual installation success. Uncertain effects are never automatically
+replayed. Linux uses this shared planner through its actual entry points,
+and tests compare the plan bytes and real file byte for byte.
+
+The sole admitted typed `data_pack` payload format in this candidate is
+a compact canonical JSON object in this exact order:
+
+```json
+{"schema_version":1,"kind":"service_catalog_presentation","entries":[{"service_id":"demo-chat","locale":"en","label":"Example Chat"},{"service_id":"demo-chat","locale":"zh-Hans","label":"示例聊天"}]}
+```
+
+The manifest remains unchanged: kind=data_pack, abi=data_v1, no
+entrypoints/capabilities and zero execution ceilings. Payload at most
+256 KiB, 1..1024 unique entries ordered lexically by service_id then
+locale, finite locale enum en/zh-Hans/zh-Hant, canonical bounded lowercase
+stable service IDs and short inert label text (at most 64 Unicode scalars,
+192 UTF-8 bytes, no control/bidi/zero-width/markup punctuation). No URL or
+executable fields, domains, rules, icon path, endpoint, credential, script,
+HTML, navigation or arbitrary resource loader. Render the plain string as
+non-clickable text, never linkify, treat as command, AI instruction or
+security/permission message. Label validation is not a claim that a string
+is an official brand or immune to visual similarity; source review and
+trusted host approval remain necessary.
+
+Signed package verification commits to the exact canonical payload;
+installation/rollback/reopen additionally reject malformed or unrecognized
+data shape (signed arbitrary bytes alone no longer suffice for an installed
+data catalogue). `ApprovedServiceIds` is explicitly provisioned by the
+trusted host from its existing reviewed service registry (bounded 4096
+unique exact IDs, never derived from plugin text). Only
+`VerifiedDataCatalog::decode` of currently verified immutable signed
+bytes against that allowlist produces a display-only label projection;
+unknown service ID rejects the whole pack. The host may approve a label
+override only while the exact installed digest, current catalogue stamp,
+source trust and presentation permission remain current. No new service,
+domain equivalence, routing change or default activation occurs. A typed
+data pack does not link or start any WASM engine, and the ordinary APK
+still does not link this optional crate. The source format is independent
+of operating system; no platform install capability is inferred from
+successfully verifying a data signature or decoding label bytes.
+
+### Future Windows/macOS adapter acceptance (not enabled)
+
+- Windows: provision the service/user-specific private root with verified
+  owner SID and explicit DACL/ACL; reject reparse points, path aliases,
+  unexpected volume/mount and inherited write rights. Hold one OS-backed
+  exclusive lock per catalogue. Require source/replacement/optional backup
+  on one approved volume. Microsoft documents differing failure states of
+  [ReplaceFileW](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-replacefilew)
+  and separate [FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers);
+  test exact readback and recovery instead of assuming that a generic
+  rename is atomic/durable or weakening ACL checks. See
+  [file security and access rights](https://learn.microsoft.com/en-us/windows/desktop/FileIO/file-security-and-access-rights).
+  No administrator escalation solely for a data pack.
+- macOS: use the real process's approved app/container
+  [Application Support](https://developer.apple.com/documentation/foundation/url/applicationsupportdirectory)
+  directory via platform provisioning. Honor actual App Sandbox and OS
+  access; do not assume shell/home access. Verify ownership, no aliased
+  paths/symlinks and filesystem durability semantics, lock and exact
+  readback. Apple's [App Sandbox guidance](https://developer.apple.com/documentation/security/protecting-user-data-with-app-sandbox)
+  and [disk writes guidance](https://developer.apple.com/documentation/xcode/reducing-disk-writes)
+  distinguish storage access and best-effort persistence. Validate fsync/
+  stronger supported flush where needed without promising protection
+  against all power loss or adding background write churn.
+- Test on actual OS/ABI: simultaneous owner attempts, permission revocation,
+  unsafe ACL/symlink/reparse/mount, closed/open handle sharing conflicts,
+  locked file, disk full, process termination before staging/after staging/
+  after actual replace, current and previous version rollback, disabled
+  state across restart/update, uninstall/purge exact readback and preservation
+  of corrupt/ambiguous evidence without guessing. The portable model does
+  not provide these OS-specific guarantees. Until such implementation and
+  native test receipts exist, Windows/macOS/Android storage remains
+  unavailable; no fallback to Linux or unsandboxed filesystem operations.
+
+`filesystem_store_support()` explicitly reports Unsupported on non-Linux
+targets; LinuxCandidate means compiled adapter, not side effects, installed
+daemon or authorization. Actual Rust 1.100.1 `cargo check --locked --tests`
+was run for x86_64-pc-windows-msvc, aarch64-pc-windows-msvc,
+x86_64-apple-darwin and aarch64-apple-darwin; this verified compilation of
+portable library and test source only, not linking or running on these OSes.
+No native Windows/macOS store or permissions have been activated.

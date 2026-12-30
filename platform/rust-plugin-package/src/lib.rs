@@ -3,7 +3,26 @@
 //! network access, or a UI-facing authority to grant permissions.
 mod package;
 pub use package::*;
+mod catalog;
+pub use catalog::*;
+mod data_catalog;
+pub use data_catalog::*;
 #[cfg(target_os = "linux")]
 mod store;
 #[cfg(target_os = "linux")]
 pub use store::*;
+
+/// Compile-time adapter inventory, not an actual permission/readiness claim.
+/// A host must also verify the current store, trust and platform capability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilesystemStoreSupport {
+    LinuxCandidate,
+    Unsupported,
+}
+pub const fn filesystem_store_support() -> FilesystemStoreSupport {
+    if cfg!(target_os = "linux") {
+        FilesystemStoreSupport::LinuxCandidate
+    } else {
+        FilesystemStoreSupport::Unsupported
+    }
+}

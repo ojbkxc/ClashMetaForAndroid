@@ -1,10 +1,12 @@
 //! Linux-only private immutable artifact store. One locked catalogue is the
 //! sole durable installation authority; no runner or secondary owner.
-use crate::{Digest, PackageError, SourceId, TrustStore, VerifiedPluginPack, MAX_PACK};
-use lxseek_rust_plugin_contract::{PluginId, PluginVersion, SignerId};
-use serde::{Deserialize, Serialize};
+use crate::catalog::MAX_CATALOG;
+use crate::{
+    CatalogDraft, CatalogModel as Catalog, CatalogStamp, CommitPlan, Digest, InstallIntent,
+    InstallState, Inventory, PackageError, ReadbackMatch, Receipt, Settlement, SourceId,
+    StoreError, TrustStore, VerifiedPluginPack, MAX_PACK,
+};
 use std::{
-    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -14,189 +16,8 @@ use std::{
 const STATE: &str = "catalog.json";
 const NEXT: &str = "catalog.next";
 const LOCK: &str = "catalog.lock";
-const MAX_CATALOG: usize = 1024 * 1024;
-const MAX_IDENTITIES: usize = 128;
 const MAX_ARTIFACTS: usize = 256;
 const MAX_RETAINED_BYTES: u64 = 128 * 1024 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StoreError {
-    UnsafeRoot,
-    Busy,
-    Storage,
-    InvalidCatalog,
-    Conflict,
-    RecoveryRequired,
-    Downgrade,
-    SourceChange,
-    Capacity,
-    Disabled,
-    Missing,
-    Package(PackageError),
-    Uncertain(CommitPlan),
-}
-impl From<PackageError> for StoreError {
-    fn from(v: PackageError) -> Self {
-        Self::Package(v)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CatalogStamp {
-    pub revision: u64,
-    pub digest: Digest,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CommitPlan {
-    pub before: CatalogStamp,
-    pub after: CatalogStamp,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Settlement {
-    Committed,
-    NotCommitted,
-    Uncertain,
-}
-
-/// Host-only intent. The trusted controller binds the approved exact candidate,
-/// source, grant and actor before calling this store. Neither an install nor
-/// an update receipt grants execution, even if the manifest asks for a capability.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct InstallIntent {
-    pub expected: CatalogStamp,
-    pub previous_pack: Option<Digest>,
-    pub approved_pack: Digest,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Operation {
-    InstalledInactive,
-    UpdatedInactive,
-    UpdatedDisabled,
-    RolledBackInactive,
-    RolledBackDisabled,
-    Disabled,
-    ReopenedInactive,
-    Removed,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Receipt {
-    pub operation: Operation,
-    pub stamp: CatalogStamp,
-    pub pack: Digest,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum InstallState {
-    Inactive,
-    Disabled,
-    Removed,
-}
-
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Record {
-    pub version: String,
-    pub source_id: String,
-    pub signer_id: String,
-    pub signer_key_sha256: String,
-    pub pack_sha256: String,
-    pub manifest_sha256: String,
-    pub payload_sha256: String,
-    pub state: InstallState,
-    pub highest_version: String,
-    pub highest_pack_sha256: String,
-    pub rollback: Option<RollbackRecord>,
-}
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct RollbackRecord {
-    pub version: String,
-    pub pack_sha256: String,
-    pub manifest_sha256: String,
-    pub payload_sha256: String,
-}
-impl Record {
-    fn rollback_point(&self) -> RollbackRecord {
-        RollbackRecord {
-            version: self.version.clone(),
-            pack_sha256: self.pack_sha256.clone(),
-            manifest_sha256: self.manifest_sha256.clone(),
-            payload_sha256: self.payload_sha256.clone(),
-        }
-    }
-    fn valid_versions(&self) -> bool {
-        let (Ok(current), Ok(high)) = (
-            PluginVersion::parse(&self.version),
-            PluginVersion::parse(&self.highest_version),
-        ) else {
-            return false;
-        };
-        if current > high
-            || Digest::parse(&self.highest_pack_sha256).is_none()
-            || (current == high && self.pack_sha256 != self.highest_pack_sha256)
-        {
-            return false;
-        }
-        self.rollback.as_ref().is_none_or(|r| {
-            PluginVersion::parse(&r.version).is_ok_and(|v| v < current)
-                && Digest::parse(&r.pack_sha256).is_some()
-                && Digest::parse(&r.manifest_sha256).is_some()
-                && Digest::parse(&r.payload_sha256).is_some()
-        })
-    }
-}
-#[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-struct Catalog {
-    schema: u32,
-    revision: u64,
-    entries: BTreeMap<String, Record>,
-}
-#[derive(Debug, Clone)]
-pub struct Inventory {
-    pub stamp: CatalogStamp,
-    pub entries: BTreeMap<String, Record>,
-}
-impl Catalog {
-    fn encode(&self) -> Result<Vec<u8>, StoreError> {
-        if self.schema != 1
-            || self.entries.len() > MAX_IDENTITIES
-            || self.entries.iter().any(|(k, v)| {
-                PluginId::parse(k).is_err()
-                    || !v.valid_versions()
-                    || SourceId::new(&v.source_id).is_err()
-                    || SignerId::parse(&v.signer_id).is_err()
-                    || Digest::parse(&v.signer_key_sha256).is_none()
-                    || Digest::parse(&v.pack_sha256).is_none()
-                    || Digest::parse(&v.manifest_sha256).is_none()
-                    || Digest::parse(&v.payload_sha256).is_none()
-            })
-        {
-            return Err(StoreError::InvalidCatalog);
-        }
-        let bytes = serde_json::to_vec(self).map_err(|_| StoreError::InvalidCatalog)?;
-        if bytes.len() > MAX_CATALOG {
-            return Err(StoreError::Capacity);
-        }
-        Ok(bytes)
-    }
-    fn decode(bytes: &[u8]) -> Result<Self, StoreError> {
-        let result: Self = serde_json::from_slice(bytes).map_err(|_| StoreError::InvalidCatalog)?;
-        // Reject all duplicate object keys, ambiguous noncanonical numbers
-        // and unspecified fields (including hostile map reordering).
-        if result.encode()? != bytes {
-            return Err(StoreError::InvalidCatalog);
-        }
-        Ok(result)
-    }
-    fn stamp(&self) -> Result<CatalogStamp, StoreError> {
-        Ok(CatalogStamp {
-            revision: self.revision,
-            digest: Digest::of(&self.encode()?),
-        })
-    }
-}
 
 /// Host provisioning must create the existing root as a private directory.
 /// Same UID/root is the trust boundary. This detects aliases and unsafe
@@ -321,11 +142,7 @@ impl PluginStore {
                     return Err(StoreError::RecoveryRequired);
                 }
             }
-            let initial = Catalog {
-                schema: 1,
-                revision: 0,
-                entries: BTreeMap::new(),
-            };
+            let initial = Catalog::empty();
             new_file(&store.root.join(STATE), &initial.encode()?)?;
             sync_dir(&store.root)?;
         }
@@ -420,41 +237,34 @@ impl PluginStore {
         }
         Ok(())
     }
-    fn commit(
-        &self,
-        old: &Catalog,
-        new: &Catalog,
-        operation: Operation,
-        pack: Digest,
-    ) -> Result<Receipt, StoreError> {
-        let plan = CommitPlan {
-            before: old.stamp()?,
-            after: new.stamp()?,
-        };
+    fn commit(&self, draft: CatalogDraft) -> Result<Receipt, StoreError> {
+        let plan = draft.plan();
         if self.current()?.stamp() != Ok(plan.before) {
             return Err(StoreError::Conflict);
         }
         let next = self.root.join(NEXT);
-        let bytes = new.encode()?;
+        let bytes = draft.next_bytes();
         // Anything uncertain after attempting the durable stage must
         // preserve the candidate and must not be automatically re-executed.
         let perform = || -> Result<(), StoreError> {
-            new_file(&next, &bytes)?;
+            new_file(&next, bytes)?;
             if read_file(&next, MAX_CATALOG)? != bytes {
                 return Err(StoreError::RecoveryRequired);
             }
             fs::rename(&next, self.root.join(STATE)).map_err(|_| StoreError::Storage)?;
             sync_dir(&self.root)?;
-            if self.catalog()?.stamp() != Ok(plan.after) {
+            if draft.compare_readback(&read_file(&self.root.join(STATE), MAX_CATALOG)?)
+                != ReadbackMatch::AfterBytes
+            {
                 return Err(StoreError::RecoveryRequired);
             }
             Ok(())
         };
         perform().map_err(|_| StoreError::Uncertain(plan))?;
         Ok(Receipt {
-            operation,
+            operation: draft.proposed_operation(),
             stamp: plan.after,
-            pack,
+            pack: draft.pack(),
         })
     }
 
@@ -468,75 +278,10 @@ impl PluginStore {
         bytes: &[u8],
     ) -> Result<Receipt, StoreError> {
         let verified = trust.verify(source, bytes)?;
-        if verified.pack_digest() != intent.approved_pack {
-            return Err(StoreError::Conflict);
-        }
         let cat = self.current()?;
-        if cat.stamp() != Ok(intent.expected) {
-            return Err(StoreError::Conflict);
-        }
-        let id = verified.manifest().id().as_str();
-        let v = verified.manifest().version().as_str();
-        let signer = verified.manifest().signer_id().as_str();
-        let mut new = cat.clone();
-        let previous = cat.entries.get(id);
-        let mut operation = Operation::InstalledInactive;
-        let mut new_state = InstallState::Inactive;
-        let mut rollback = None;
-        if let Some(old) = previous {
-            if old.source_id != source.as_str()
-                || old.signer_id != signer
-                || old.signer_key_sha256 != verified.signer_key_digest().hex()
-            {
-                return Err(StoreError::SourceChange);
-            }
-            let old_digest = Digest::parse(&old.pack_sha256).ok_or(StoreError::InvalidCatalog)?;
-            let expected = (old.state != InstallState::Removed).then_some(old_digest);
-            if expected != intent.previous_pack {
-                return Err(StoreError::Conflict);
-            }
-            let old_v = PluginVersion::parse(&old.highest_version)
-                .map_err(|_| StoreError::InvalidCatalog)?;
-            let new_v = verified.manifest().version();
-            if new_v < &old_v
-                || (&old_v == new_v && old.highest_pack_sha256 != verified.pack_digest().hex())
-            {
-                return Err(StoreError::Downgrade);
-            }
-            if expected.is_some() {
-                if old_digest == verified.pack_digest() {
-                    return Err(StoreError::Conflict);
-                }
-                rollback = Some(old.rollback_point());
-                operation = Operation::UpdatedInactive;
-                if old.state == InstallState::Disabled {
-                    new_state = InstallState::Disabled;
-                    operation = Operation::UpdatedDisabled;
-                }
-            }
-        } else if intent.previous_pack.is_some() {
-            return Err(StoreError::Conflict);
-        }
-        new.entries.insert(
-            id.to_owned(),
-            Record {
-                version: v.to_owned(),
-                source_id: source.as_str().to_owned(),
-                signer_id: signer.to_owned(),
-                signer_key_sha256: verified.signer_key_digest().hex(),
-                pack_sha256: verified.pack_digest().hex(),
-                manifest_sha256: verified.manifest_digest().hex(),
-                payload_sha256: verified.payload_digest().hex(),
-                state: new_state,
-                highest_version: v.to_owned(),
-                highest_pack_sha256: verified.pack_digest().hex(),
-                rollback,
-            },
-        );
-        new.revision = new.revision.checked_add(1).ok_or(StoreError::Capacity)?;
-        new.encode()?;
+        let draft = cat.plan_install(&verified, intent)?;
         self.stage_pack(&verified)?;
-        self.commit(&cat, &new, operation, verified.pack_digest())
+        self.commit(draft)
     }
     /// Runtime owner must independently revoke leases and settle worker
     /// retirement; this changes only durable installation status.
@@ -546,13 +291,7 @@ impl PluginStore {
         id: &str,
         pack: Digest,
     ) -> Result<Receipt, StoreError> {
-        self.set_state(
-            expected,
-            id,
-            pack,
-            InstallState::Disabled,
-            Operation::Disabled,
-        )
+        self.commit(self.current()?.plan_disable(expected, id, pack)?)
     }
     /// Removes installation authority and retains a version tombstone and
     /// immutable artifact for explicit recovery/audited cleanup. No execution
@@ -563,37 +302,7 @@ impl PluginStore {
         id: &str,
         pack: Digest,
     ) -> Result<Receipt, StoreError> {
-        self.set_state(
-            expected,
-            id,
-            pack,
-            InstallState::Removed,
-            Operation::Removed,
-        )
-    }
-    fn set_state(
-        &self,
-        expected: CatalogStamp,
-        id: &str,
-        pack: Digest,
-        state: InstallState,
-        operation: Operation,
-    ) -> Result<Receipt, StoreError> {
-        let cat = self.current()?;
-        if cat.stamp() != Ok(expected) {
-            return Err(StoreError::Conflict);
-        }
-        let mut new = cat.clone();
-        let row = new.entries.get_mut(id).ok_or(StoreError::Missing)?;
-        if row.state == InstallState::Removed
-            || row.state == state
-            || Digest::parse(&row.pack_sha256) != Some(pack)
-        {
-            return Err(StoreError::Conflict);
-        }
-        row.state = state;
-        new.revision = new.revision.checked_add(1).ok_or(StoreError::Capacity)?;
-        self.commit(&cat, &new, operation, pack)
+        self.commit(self.current()?.plan_uninstall(expected, id, pack)?)
     }
 
     /// Explicit, one-step rollback to the exact retained immediately
@@ -624,30 +333,7 @@ impl PluginStore {
         }
         let bytes = read_file(&pack_path(&self.root, approved_previous), MAX_PACK)?;
         let verified = trust.verify(&SourceId::new(&row.source_id)?, &bytes)?;
-        if verified.pack_digest() != approved_previous
-            || verified.manifest().id().as_str() != id
-            || verified.manifest().version().as_str() != prior.version
-            || verified.manifest().signer_id().as_str() != row.signer_id
-            || verified.signer_key_digest().hex() != row.signer_key_sha256
-            || verified.manifest_digest().hex() != prior.manifest_sha256
-            || verified.payload_digest().hex() != prior.payload_sha256
-        {
-            return Err(StoreError::RecoveryRequired);
-        }
-        let mut new = cat.clone();
-        let revised = new.entries.get_mut(id).ok_or(StoreError::Conflict)?;
-        revised.version = prior.version.clone();
-        revised.pack_sha256 = prior.pack_sha256.clone();
-        revised.manifest_sha256 = prior.manifest_sha256.clone();
-        revised.payload_sha256 = prior.payload_sha256.clone();
-        revised.rollback = None;
-        let operation = if revised.state == InstallState::Disabled {
-            Operation::RolledBackDisabled
-        } else {
-            Operation::RolledBackInactive
-        };
-        new.revision = new.revision.checked_add(1).ok_or(StoreError::Capacity)?;
-        self.commit(&cat, &new, operation, approved_previous)
+        self.commit(cat.plan_rollback(&verified, expected, id, current_pack, approved_previous)?)
     }
 
     /// Re-read exact immutable artifact under the current catalogue/host
@@ -684,16 +370,7 @@ impl PluginStore {
         let bytes = read_file(&pack_path(&self.root, pack), MAX_PACK)?;
         let source = SourceId::new(&record.source_id)?;
         let verified = trust.verify(&source, &bytes)?;
-        if verified.pack_digest() != pack
-            || verified.manifest().id().as_str() != id
-            || verified.manifest().version().as_str() != record.version
-            || verified.manifest().signer_id().as_str() != record.signer_id
-            || verified.signer_key_digest().hex() != record.signer_key_sha256
-            || verified.manifest_digest().hex() != record.manifest_sha256
-            || verified.payload_digest().hex() != record.payload_sha256
-        {
-            return Err(StoreError::RecoveryRequired);
-        }
+        cat.check_record(&verified, expected, id, pack, state)?;
         Ok(InstalledArtifact {
             store: self,
             state,
@@ -713,14 +390,9 @@ impl PluginStore {
         id: &str,
         pack: Digest,
     ) -> Result<Receipt, StoreError> {
-        self.checked_artifact(trust, expected, id, pack, InstallState::Disabled)?;
-        self.set_state(
-            expected,
-            id,
-            pack,
-            InstallState::Inactive,
-            Operation::ReopenedInactive,
-        )
+        let artifact = self.checked_artifact(trust, expected, id, pack, InstallState::Disabled)?;
+        let verified = artifact.reverify(trust)?;
+        self.commit(self.current()?.plan_reopen(&verified, expected, id, pack)?)
     }
     /// Explicit cleanup only for a previously verified original package
     /// no longer referenced by any current installation. Tombstones remain

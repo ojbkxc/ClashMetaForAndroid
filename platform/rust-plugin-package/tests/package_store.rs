@@ -232,6 +232,228 @@ fn signed_data_pack_distinguished_from_wasm_and_has_no_entrypoint() {
     assert!(verified.manifest().entrypoints().is_empty());
     assert!(verified.manifest().required_capabilities().is_empty());
 }
+fn signed_data(v: &str, payload: &[u8]) -> Vec<u8> {
+    let canonical=format!(concat!(
+      "{{\"schema_version\":1,\"id\":\"blueplanet.rank\",\"version\":\"{}\",\"kind\":\"data_pack\",\"abi\":\"data_v1\",",
+      "\"host_api\":{{\"major\":1,\"min_minor\":0,\"max_minor\":2}},\"payload_bytes\":{},\"payload_sha256\":\"{}\",",
+      "\"signer_id\":\"release_test\",\"entrypoints\":[],\"required_capabilities\":[],\"optional_capabilities\":[],",
+      "\"ceilings\":{{\"input_bytes\":0,\"output_bytes\":0,\"memory_pages\":0,\"fuel\":0,\"wall_ms\":0}},",
+      "\"license\":\"MIT\",\"source_sha256\":\"{}\"}}"),
+      v,payload.len(),Digest::of(payload).hex(),Digest::of(b"synthetic source").hex());
+    let message = manifest_signing_message(canonical.as_bytes()).unwrap();
+    let sig = key(7).sign(&message).to_bytes();
+    assemble_verified(&trust(), &source(), canonical.as_bytes(), payload, sig).unwrap()
+}
+const LABELS: &str = concat!(
+    "{\"schema_version\":1,\"kind\":\"service_catalog_presentation\",\"entries\":[",
+    "{\"service_id\":\"demo-chat\",\"locale\":\"en\",\"label\":\"Example Chat\"},",
+    "{\"service_id\":\"demo-chat\",\"locale\":\"zh-Hans\",\"label\":\"示例聊天\"},",
+    "{\"service_id\":\"demo-chat\",\"locale\":\"zh-Hant\",\"label\":\"示例聊天\"}]}"
+);
+fn approved_services() -> ApprovedServiceIds {
+    ApprovedServiceIds::new(["demo-chat".to_string()]).unwrap()
+}
+#[test]
+fn signed_data_pack_projects_only_host_approved_labels_no_execution() {
+    let bytes = signed_data("1.0.0", LABELS.as_bytes());
+    let trust = trust();
+    let verified = trust.verify(&source(), &bytes).unwrap();
+    let approved = approved_services();
+    let view = VerifiedDataCatalog::decode(&verified, &approved).unwrap();
+    assert_eq!(view.pack_digest(), Digest::of(&bytes));
+    assert_eq!(view.payload_digest(), Digest::of(LABELS.as_bytes()));
+    assert_eq!(view.len(), 3);
+    assert_eq!(
+        view.label("demo-chat", LabelLocale::En),
+        Some("Example Chat")
+    );
+    assert_eq!(
+        view.label("demo-chat", LabelLocale::ZhHans),
+        Some("示例聊天")
+    );
+    assert_eq!(view.label("other", LabelLocale::En), None);
+    let unknown = ApprovedServiceIds::new(["existing-other".to_string()]).unwrap();
+    assert_eq!(
+        VerifiedDataCatalog::decode(&verified, &unknown).err(),
+        Some(DataCatalogError::UnapprovedService)
+    );
+    let wasm = package("1.0.0", LABELS.as_bytes());
+    let verified_wasm = trust.verify(&source(), &wasm).unwrap();
+    assert_eq!(
+        VerifiedDataCatalog::decode(&verified_wasm, &approved).err(),
+        Some(DataCatalogError::WrongKind)
+    );
+}
+#[test]
+fn data_payload_strictly_rejects_mutating_unbounded_or_ambiguous_content() {
+    let trust = trust();
+    let approved = approved_services();
+    for invalid in [
+        format!("{LABELS}\n"),
+        LABELS.replace(
+            "\"schema_version\":1",
+            "\"schema_version\":1,\"schema_version\":1",
+        ),
+        LABELS.replace(
+            "\"schema_version\":1",
+            "\"schema_version\":1,\"rule\":\"MATCH,DIRECT\"",
+        ),
+        LABELS.replace(
+            "\"label\":\"Example Chat\"",
+            "\"label\":\"Example Chat\",\"url\":\"https://fixture.invalid\"",
+        ),
+        LABELS.replace("Example Chat", "<script>"),
+        LABELS.replace("Example Chat", "www.fixture.invalid"),
+        LABELS.replace("Example Chat", "https://fixture.invalid"),
+        LABELS.replace("Example Chat", "Example\\u202e"),
+        LABELS.replace("Example Chat", &"a".repeat(65)),
+        LABELS.replace("\"zh-Hans\"", "\"en\""),
+        LABELS.replace("\"zh-Hant\"", "\"ja\""),
+        LABELS.replace("demo-chat", "../fixture"),
+        LABELS.replace("\"en\"", "\"EN\""),
+        "{\"schema_version\":1,\"kind\":\"service_catalog_presentation\",\"entries\":[]}"
+            .to_string(),
+    ] {
+        let pack = signed_data("1.0.0", invalid.as_bytes());
+        let verified = trust.verify(&source(), &pack).unwrap();
+        assert!(VerifiedDataCatalog::decode(&verified, &approved).is_err());
+        let model = CatalogModel::empty();
+        assert!(matches!(
+            model.plan_install(
+                &verified,
+                InstallIntent {
+                    expected: model.stamp().unwrap(),
+                    previous_pack: None,
+                    approved_pack: verified.pack_digest()
+                }
+            ),
+            Err(StoreError::DataCatalog(_))
+        ));
+    }
+    let too_large = vec![b'a'; MAX_CATALOG_PAYLOAD + 1];
+    let pack = signed_data("1.0.0", &too_large);
+    let verified = trust.verify(&source(), &pack).unwrap();
+    assert_eq!(
+        VerifiedDataCatalog::decode(&verified, &approved).err(),
+        Some(DataCatalogError::Size)
+    );
+    assert!(ApprovedServiceIds::new(Vec::<String>::new()).is_err());
+    assert!(ApprovedServiceIds::new(["demo-chat".to_string(), "demo-chat".to_string()]).is_err());
+}
+#[test]
+fn pure_portable_catalog_drafts_do_not_assert_commit_or_create_store_authority() {
+    let trust = trust();
+    let bytes = signed_data("1.0.0", LABELS.as_bytes());
+    let first = trust.verify(&source(), &bytes).unwrap();
+    let before = CatalogModel::empty();
+    let draft = before
+        .plan_install(
+            &first,
+            InstallIntent {
+                expected: before.stamp().unwrap(),
+                previous_pack: None,
+                approved_pack: first.pack_digest(),
+            },
+        )
+        .unwrap();
+    assert_eq!(draft.proposed_operation(), Operation::InstalledInactive);
+    assert_eq!(
+        draft.compare_readback(&before.encode().unwrap()),
+        ReadbackMatch::BeforeBytes
+    );
+    assert_eq!(
+        draft.compare_readback(draft.next_bytes()),
+        ReadbackMatch::AfterBytes
+    );
+    assert_eq!(
+        draft.compare_readback(b"fake or corrupt"),
+        ReadbackMatch::Unknown
+    );
+    // This creates a new predicted model only, not a live store receipt.
+    let after = CatalogModel::decode(draft.next_bytes()).unwrap();
+    let stamp = after.stamp().unwrap();
+    assert_eq!(stamp, draft.plan().after);
+    assert_eq!(before.stamp().unwrap(), draft.plan().before);
+    assert!(matches!(
+        after.plan_disable(
+            before.stamp().unwrap(),
+            "blueplanet.rank",
+            first.pack_digest()
+        ),
+        Err(StoreError::Conflict)
+    ));
+    let disabled = after
+        .plan_disable(stamp, "blueplanet.rank", first.pack_digest())
+        .unwrap();
+    let disabled_m = CatalogModel::decode(disabled.next_bytes()).unwrap();
+    let v2 = signed_data(
+        "2.0.0",
+        LABELS.replace("Example Chat", "Updated Chat").as_bytes(),
+    );
+    let second = trust.verify(&source(), &v2).unwrap();
+    let update = disabled_m
+        .plan_install(
+            &second,
+            InstallIntent {
+                expected: disabled_m.stamp().unwrap(),
+                previous_pack: Some(first.pack_digest()),
+                approved_pack: second.pack_digest(),
+            },
+        )
+        .unwrap();
+    assert_eq!(update.proposed_operation(), Operation::UpdatedDisabled);
+    let updated = CatalogModel::decode(update.next_bytes()).unwrap();
+    let rolled = updated
+        .plan_rollback(
+            &first,
+            updated.stamp().unwrap(),
+            "blueplanet.rank",
+            second.pack_digest(),
+            first.pack_digest(),
+        )
+        .unwrap();
+    assert_eq!(rolled.proposed_operation(), Operation::RolledBackDisabled);
+    let reverted = CatalogModel::decode(rolled.next_bytes()).unwrap();
+    let third = signed_data("1.5.0", LABELS.as_bytes());
+    let stale = trust.verify(&source(), &third).unwrap();
+    assert!(matches!(
+        reverted.plan_install(
+            &stale,
+            InstallIntent {
+                expected: reverted.stamp().unwrap(),
+                previous_pack: Some(first.pack_digest()),
+                approved_pack: stale.pack_digest()
+            }
+        ),
+        Err(StoreError::Downgrade)
+    ));
+    let reopened = reverted
+        .plan_reopen(
+            &first,
+            reverted.stamp().unwrap(),
+            "blueplanet.rank",
+            first.pack_digest(),
+        )
+        .unwrap();
+    assert_eq!(reopened.proposed_operation(), Operation::ReopenedInactive);
+    let reopened = CatalogModel::decode(reopened.next_bytes()).unwrap();
+    let removed = reopened
+        .plan_uninstall(
+            reopened.stamp().unwrap(),
+            "blueplanet.rank",
+            first.pack_digest(),
+        )
+        .unwrap();
+    let removed_model = CatalogModel::decode(removed.next_bytes()).unwrap();
+    let final_row = removed_model
+        .inventory()
+        .unwrap()
+        .entries
+        .remove("blueplanet.rank")
+        .unwrap();
+    assert_eq!(final_row.state, InstallState::Removed);
+    assert_eq!(final_row.highest_version, "2.0.0");
+}
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -739,4 +961,72 @@ mod linux {
         let forward = install(&store, &package("2.0.0", b"second"), Some(first.pack));
         assert_eq!(forward.operation, Operation::UpdatedDisabled);
     }
+
+    #[test]
+    fn same_portable_plan_real_linux_readback_and_data_without_worker() {
+        let root = TestRoot::new();
+        let store = PluginStore::open(root.path()).unwrap();
+        let trust = trust();
+        let bytes = signed_data("1.0.0", LABELS.as_bytes());
+        let verified = trust.verify(&source(), &bytes).unwrap();
+        let before = fs::read(root.path().join("catalog.json")).unwrap();
+        let model = CatalogModel::decode(&before).unwrap();
+        let intent = InstallIntent {
+            expected: model.stamp().unwrap(),
+            previous_pack: None,
+            approved_pack: verified.pack_digest(),
+        };
+        let draft = model.plan_install(&verified, intent).unwrap();
+        let actual = store.install(&trust, &source(), intent, &bytes).unwrap();
+        assert_eq!(actual.stamp, draft.plan().after);
+        let readback = fs::read(root.path().join("catalog.json")).unwrap();
+        assert_eq!(readback, draft.next_bytes());
+        assert_eq!(draft.compare_readback(&readback), ReadbackMatch::AfterBytes);
+        let artifact = store
+            .read_verified(&trust, actual.stamp, "blueplanet.rank", actual.pack)
+            .unwrap();
+        let proof = artifact.reverify(&trust).unwrap();
+        let catalog = VerifiedDataCatalog::decode(&proof, &approved_services()).unwrap();
+        assert_eq!(
+            catalog.label("demo-chat", LabelLocale::ZhHans),
+            Some("示例聊天")
+        );
+        // Even signed but invalid data never stages over this installed version.
+        let bad = signed_data("2.0.0", b"not a data catalogue");
+        assert!(matches!(
+            store.install(
+                &trust,
+                &source(),
+                InstallIntent {
+                    expected: actual.stamp,
+                    previous_pack: Some(actual.pack),
+                    approved_pack: Digest::of(&bad)
+                },
+                &bad
+            ),
+            Err(StoreError::DataCatalog(_))
+        ));
+        assert_eq!(store.inventory().unwrap().stamp, actual.stamp);
+        let disable = model.plan_disable(actual.stamp, "blueplanet.rank", actual.pack);
+        assert!(matches!(disable, Err(StoreError::Conflict))); // stale old model
+        let removed = store
+            .uninstall(actual.stamp, "blueplanet.rank", actual.pack)
+            .unwrap();
+        assert!(artifact.reverify(&trust).is_err());
+        assert_eq!(removed.operation, Operation::Removed);
+    }
+}
+
+#[test]
+fn portable_data_and_plan_do_not_advertise_unimplemented_native_store() {
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        filesystem_store_support(),
+        FilesystemStoreSupport::LinuxCandidate
+    );
+    #[cfg(not(target_os = "linux"))]
+    assert_eq!(
+        filesystem_store_support(),
+        FilesystemStoreSupport::Unsupported
+    );
 }
