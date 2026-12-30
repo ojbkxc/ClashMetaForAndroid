@@ -480,3 +480,38 @@ client, and ordinary existing Web JSON verified by the actual static model.
 No public listener, browser authentication bridge, proxy traffic or runtime
 readiness tests are implied. The historical ordinary IPC test suite should
 continue to run unchanged in default and opt-in feature builds.
+
+### Actual Chromium presentation check (manual AMD64 fixture only)
+
+The same explicitly selected native control-only test has an optional
+browser acceptance mode, `LXSEEK_TEST_CONTROL_BROWSER=1`. It starts a
+controlled, ephemeral pinned Chromium session before the fixture child is
+launched. The existing authenticated `LocalReadClient::read_web_projection`
+callback forwards the original bounded redacted v1 bytes and independently
+expected owner/version through a private, one-use test pipe. The browser
+loads only allowlisted static WebUI assets from an ephemeral loopback
+server. This server has **no host status or management endpoint**; it
+does not authenticate browsers or expose controller secrets. Existing
+production `main.mjs` remains offline, and the fixture is not deployable
+production UI. No new native or Android dependency or public listener.
+
+The actual browser test verifies the original shared projection fence and
+home renderer, OFFLINE before delivery, Starting (not Ready) and unknown
+access with no nodes, mode, traffic, write actions or animated Earth at
+320/844/1280px, light/dark, and rejects foreign and repeated projections.
+The read-only publication is labeled as a one-time, non-live control-only
+snapshot. Explicit retirement clears it to OFFLINE before another native
+capture; a single two-second browser-side fallback timer also closes the
+snapshot. Both native pipe deadlines and child process group cleanup are
+bounded; the final redacted marker is written exclusively after actual
+Chromium DOM/retirement checks and child exit.
+
+The manual `meow-control-fixture-check.yaml` AMD64 job provisions the same
+pinned Playwright wheel hashes and Chromium version/revision as the
+previous isolated browser gate, then runs the *same* named native IPC test
+once, requiring the independent marker as well as its original actual
+native test/readback/cleanup receipt. ARM64 still performs the original
+native IPC test and explicitly records browser untested, not passed.
+Browser-only synthetic-shape smoke tests cannot create that CI receipt
+or substitute for actual authenticated native IPC. There is no general
+browser transport, live VPN/data-plane proof, production startup or release.

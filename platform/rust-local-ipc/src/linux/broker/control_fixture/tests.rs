@@ -10,6 +10,9 @@ use lxseek_rust_host::{
 use lxseek_rust_module_lifecycle::IntentChange;
 use std::thread;
 
+mod browser;
+use browser::NativeBrowser;
+
 fn directory(root: &Path, name: &str) -> PathBuf {
     let path = root.join(name);
     fs::create_dir(&path).unwrap();
@@ -69,6 +72,8 @@ fn change(
 #[test]
 #[ignore = "requires explicit verified native control fixture binary and Node"]
 fn actual_control_fixture_status_once() {
+    // Explicit AMD64 browser mode preloads static assets before native launch.
+    let browser = NativeBrowser::maybe_start();
     let uid = unsafe { libc::geteuid() };
     assert_ne!(uid, 0);
     let root = tempfile::Builder::new()
@@ -222,25 +227,36 @@ fn actual_control_fixture_status_once() {
         Some(ClientError::Unauthorized)
     );
     let peer = thread::spawn(move || {
-        client.read_web_projection(|publication| {
-            assert_eq!(publication.view().owner(), expected.owner);
-            assert_eq!(publication.view().state_version(), expected.state_version);
-            assert_eq!(publication.view().state(), OfflineDisplayState::Starting);
-            assert!(!publication.view().stopped_clean() && !publication.view().write_pending());
-            super::super::super::web_fixture::assert_web_ui_publication(
-                expected,
-                OfflineDisplayState::Starting,
-                false,
-                false,
-                publication.json(),
-            );
-        })
+        let mut browser = browser;
+        client
+            .read_web_projection(|publication| {
+                assert_eq!(publication.view().owner(), expected.owner);
+                assert_eq!(publication.view().state_version(), expected.state_version);
+                assert_eq!(publication.view().state(), OfflineDisplayState::Starting);
+                assert!(!publication.view().stopped_clean() && !publication.view().write_pending());
+                super::super::super::web_fixture::assert_web_ui_publication(
+                    expected,
+                    OfflineDisplayState::Starting,
+                    false,
+                    false,
+                    publication.json(),
+                );
+                if let Some(browser) = browser.as_mut() {
+                    browser.publish(expected, publication.json());
+                }
+            })
+            .unwrap();
+        browser
     });
     session
         .serve_control_fixture(&source, &mut control)
         .unwrap();
-    peer.join().unwrap().unwrap();
+    let browser = peer.join().unwrap();
     assert_eq!(retired_after_read.check(), Err(IpcError::Revoked));
+    // Retire the publication-time presentation before another host capture.
+    if let Some(browser) = browser {
+        browser.retire();
+    }
     assert!(!socket.join(SOCKET_NAME).exists());
     assert_eq!(journal.snapshot().unwrap(), before);
     assert_eq!(

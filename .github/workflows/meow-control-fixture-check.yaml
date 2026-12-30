@@ -266,6 +266,54 @@ jobs:
           cp platform/rust-host/Cargo.lock ci-control-fixture/host.lock
           (cd ci-control-fixture; sha256sum *.json *.txt *.log *.lock > SHA256SUMS)
           git diff --exit-code
+      # Browser dependency provisioning is CI-only on an isolated native X64
+      # runner. Pin the actual wheel hashes/revisions; never use a system
+      # Chrome fallback or treat installation failure as an executed fixture.
+      - uses: actions/setup-python@v6
+        if: inputs.architecture == 'amd64'
+        with:
+          python-version: '3.12'
+      - name: Provision pinned AMD64 Playwright browser fixture dependencies
+        if: inputs.architecture == 'amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')" == 3.12 ]]
+          [[ "$(node --version)" == v24.24.0 ]]
+          venv="$RUNNER_TEMP/control-status-browser-venv"
+          python3 -m venv "$venv"
+          cat > "$RUNNER_TEMP/control-status-browser-wheels.txt" <<'REQ'
+          playwright==1.62.0 --hash=sha256:ba33bae6a13b3d9d354c751cb618af357d20fe1d57767cbcce52079bbef17ad3
+          pyee==13.0.1 --hash=sha256:af2f8fede4171ef667dfded53f96e2ed0d6e6bd7ee3bb46437f77e3b57689228
+          greenlet==3.5.5 --hash=sha256:147b25a42e5ca5be3d42356e8f608b37af715a1c196e9bf9d1627f3341adfe1d
+          typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+          REQ
+          "$venv/bin/python3" -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes --no-deps --index-url https://pypi.org/simple -r "$RUNNER_TEMP/control-status-browser-wheels.txt"
+          "$venv/bin/python3" -m pip check
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/control-status-browser-browser"
+          # System libraries here are CI-runner dependencies only; no
+          # installer, privilege elevation or system service in product.
+          "$venv/bin/python3" -m playwright install --with-deps chromium
+          browser="$("$venv/bin/python3" - <<'PYTHON'
+          import importlib.metadata as m,json,os,subprocess
+          from pathlib import Path
+          import playwright
+          from playwright.sync_api import sync_playwright
+          assert all(m.version(p)==v for p,v in {"playwright":"1.62.0","pyee":"13.0.1","greenlet":"3.5.5","typing-extensions":"4.16.0"}.items())
+          data=json.loads((Path(playwright.__file__).parent/"driver/package/browsers.json").read_text())
+          chromium=next(x for x in data["browsers"] if x["name"]=="chromium")
+          assert chromium["revision"]=="1234" and chromium["browserVersion"]=="151.0.7922.34"
+          with sync_playwright() as pw:
+              exe=Path(pw.chromium.executable_path).resolve(strict=True)
+              assert exe.is_relative_to(Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).resolve(strict=True))
+              version=subprocess.check_output([str(exe),"--version"],text=True,timeout=15).strip()
+              assert version.endswith(" 151.0.7922.34"), "unexpected Chromium version"
+              print(exe)
+          PYTHON
+          )"
+          printf '%s/bin\n' "$venv" >> "$GITHUB_PATH"
+          printf 'CONTROL_BROWSER_PYTHON=%s/bin/python3\nCHROMIUM_BINARY=%s\n' "$venv" "$browser" >> "$GITHUB_ENV"
       - name: Verify actual local IPC pathname and one-shot native control projection
         shell: bash
         env:
@@ -294,7 +342,15 @@ jobs:
           grep -E '^test result: ok\. 35 passed; 0 failed; 1 ignored;' ci-control-fixture/ipc-pathname-tests.log
           # Only after real kernel/official host gates and pathname suite:
           # explicitly execute that single real approved fixture test.
-          timeout --kill-after=10s 90s cargo test "${common[@]}" --features control-fixture-status \
+          browser_env=(env -u LXSEEK_TEST_CONTROL_BROWSER)
+          if [[ "$FIXTURE_ARCH" == amd64 ]]; then
+            [[ -x "$CONTROL_BROWSER_PYTHON" && -x "$CHROMIUM_BINARY" ]]
+            [[ "$("$CHROMIUM_BINARY" --version)" == *" 151.0.7922.34" ]]
+            receipt_dir="$RUNNER_TEMP/control-status-browser-receipt"
+            mkdir -m 700 "$receipt_dir"
+            browser_env=(env LXSEEK_TEST_CONTROL_BROWSER=1 "CONTROL_BROWSER_RECEIPT_DIR=$receipt_dir")
+          fi
+          "${browser_env[@]}" timeout --kill-after=10s 90s cargo test "${common[@]}" --features control-fixture-status \
             "$test_name" -- --ignored --exact --test-threads=1 \
             2>&1 | tee ci-control-fixture/ipc-official-control-test.log
           grep -Fx "test $test_name ... ok" ci-control-fixture/ipc-official-control-test.log
@@ -321,6 +377,16 @@ jobs:
           assert re.search(r"^test result: ok\. 35 passed; 0 failed; 1 ignored;",pathname,re.M)
           assert f"test {name} ... ok" in actual.splitlines()
           assert re.search(r"^test result: ok\. 1 passed; 0 failed; 0 ignored;",actual,re.M)
+          browser_verified=os.environ["FIXTURE_ARCH"]=="amd64"
+          browser_marker=Path(os.environ["RUNNER_TEMP"])/"control-status-browser-receipt/browser-verified.txt"
+          if browser_verified:
+              import subprocess
+              assert browser_marker.is_file() and not browser_marker.is_symlink()
+              assert browser_marker.read_bytes()==b"real authenticated native projection rendered in Chromium and retired PASS\n"
+              assert subprocess.check_output([os.environ["CHROMIUM_BINARY"],"--version"],text=True,timeout=15).strip().endswith(" 151.0.7922.34")
+              (out/"browser-verified.txt").write_bytes(browser_marker.read_bytes())
+          else:
+              assert not browser_marker.exists()
           graph=json.loads((out/"graph-receipt.json").read_text())
           lock=Path("platform/rust-local-ipc/Cargo.lock").read_bytes()
           lock_sha=hashlib.sha256(lock).hexdigest()
@@ -337,6 +403,11 @@ jobs:
                    "official_native_ipc_control_projection_tests":1,
                    "fresh_capture_single_use_and_revocation_verified":True,
                    "authenticated_native_status_and_web_projection_verified":True,
+                   "actual_native_projection_chromium_dom_verified":browser_verified,
+                   "chromium_browser_version":"151.0.7922.34" if browser_verified else None,
+                   "chromium_browser_revision":"1234" if browser_verified else None,
+                   "chromium_playwright_version":"1.62.0" if browser_verified else None,
+                   "browser_transport_api_enabled":False,
                    "read_only_journal_unchanged_verified":True,"explicit_owner_cleanup_verified":True,
                    "display_state_starting_not_ready":True,"lifecycle_ready":False,
                    "release_signature_verified":False,"live_vpn_tested":False,"data_plane_verified":False,
