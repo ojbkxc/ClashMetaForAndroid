@@ -1,0 +1,21 @@
+[package]
+name = "lxseek-rust-aigx-https"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "GPL-3.0-only"
+description = "Opt-in isolated loopback TLS fixture for the AIGX connector"
+
+[features]
+default = []
+loopback-fixture = ["dep:lxseek-rust-aigx-connector", "dep:lxseek-rust-control", "dep:rustls", "dep:serde_json"]
+loopback-tests = ["loopback-fixture", "dep:rcgen", "dep:lxseek-rust-plugin-contract"]
+
+[dependencies]
+lxseek-rust-aigx-connector = { path = "../rust-aigx-connector", optional = true }
+lxseek-rust-control = { path = "../rust-control", optional = true }
+lxseek-rust-plugin-contract = { path = "../rust-plugin-contract", optional = true }
+rustls = { version = "=0.23.49", default-features = false, features = ["std", "ring"], optional = true }
+serde_json = { version = "=1.0.157", optional = true }
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring"], optional = true }

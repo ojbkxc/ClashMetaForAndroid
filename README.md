@@ -10,7 +10,7 @@
 
 开发者与 AI 协作者请先阅读 [设计哲学](docs/DESIGN-PHILOSOPHY.md) 和 [接手规范](AGENTS.md)，避免重复开发、热路径插件化或误称实验结果已发布。
 
-新架构开发中：[WASM 隔离与发布验收](docs/WASM-PLUGIN-ISOLATION.md)；独立 [公共 ABI](platform/rust-plugin-contract/README.md)、[签名安装管理](platform/rust-plugin-package/README.md)、[受限运行时库](platform/rust-plugin-runtime/README.md) 已通过 Linux amd64 锁定测试，暂未接入 Android 底包或发布可安装宿主。[可选扩展跨端 UI 候选](docs/OPTIONAL-PLUGIN-PRESENTATION-ADAPTER.md) 已通过离线 Web/Kotlin 测试，真实宿主缺失时隐藏入口。 [AIGX 可选宿主连接器](platform/rust-aigx-connector/README.md) 已实现离线安全事务，真实 HTTPS/密钥库/上线仍需验收。 [独立 Linux 执行层](platform/rust-plugin-execution/README.md) 在非 root Linux amd64 的真实内核和签名测试通过；其他平台、实际管理服务和插件发行尚须独立验收。
+新架构开发中：[WASM 隔离与发布验收](docs/WASM-PLUGIN-ISOLATION.md)；独立 [公共 ABI](platform/rust-plugin-contract/README.md)、[签名安装管理](platform/rust-plugin-package/README.md)、[受限运行时库](platform/rust-plugin-runtime/README.md) 已通过 Linux amd64 锁定测试，暂未接入 Android 底包或发布可安装宿主。[可选扩展跨端 UI 候选](docs/OPTIONAL-PLUGIN-PRESENTATION-ADAPTER.md) 已通过离线 Web/Kotlin 测试，真实宿主缺失时隐藏入口。 [AIGX 可选宿主连接器](platform/rust-aigx-connector/README.md) 已实现离线安全事务，本机 [TLS 隔离测试](platform/rust-aigx-https/README.md) 已通过，真实网关/密钥库/上线仍需验收。 [独立 Linux 执行层](platform/rust-plugin-execution/README.md) 在非 root Linux amd64 的真实内核和签名测试通过；Linux ARM64 真实 CI 也已通过。独立 [Linux 管理器](platform/rust-plugin-manager/README.md) 验证了签名包、终端确认与持久化回读，尚未接生产 UI、启用执行或发行插件。
 
 ## 产品路线、开发进度与技术架构
 

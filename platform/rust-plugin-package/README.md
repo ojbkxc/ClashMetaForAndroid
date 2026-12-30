@@ -279,3 +279,22 @@ was run for x86_64-pc-windows-msvc, aarch64-pc-windows-msvc,
 x86_64-apple-darwin and aarch64-apple-darwin; this verified compilation of
 portable library and test source only, not linking or running on these OSes.
 No native Windows/macOS store or permissions have been activated.
+
+## Signed metadata for the optional manager
+
+`VerifiedPluginPack::summary()` produces a bounded read-only
+`VerifiedPackageSummary` with private fields and no public constructor or
+Deserialize. It contains actual manifest id/kind/ABI/version, source and
+signer id/key digest, pack/manifest/payload digests, exact required/optional
+capabilities and sorted capability union, and full LXWP byte length. It
+contains no payload, raw manifest, filename, filesystem path, URL or
+credential. `PluginStore::inspect_verified` obtains this summary only
+after verifying the current catalogue stamp, exact signature-backed
+record/source/digest, and immutable bytes under current trust; permits
+metadata inspection for both Inactive and Disabled without reopening or
+returning an executable lease. `review_model` is an actual read of the
+current canonical catalogue, not approval or a secondary authority.
+`review_reopen` and `review_rollback` return the existing shared pure
+draft plus actual signed metadata for host review only; no write, enable
+or worker operation. The separate runtime-facing `read_verified` still
+requires Inactive actual record and host execution permission.

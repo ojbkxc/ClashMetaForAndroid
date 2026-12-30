@@ -78,7 +78,7 @@ def check_graph(text, scope, target, root=None):
         need(target == ANDROID, "base Cargo graph must be actual Android ARM64 target")
         need(root is None and BASE_ROOT in names and "rust-profile-import" in names
              and "lxseek-rust-profile-stage" in names, "missing pure Android graph roots")
-        need(not any(runtime_family(n) or n.casefold().replace("_", "-").startswith(("lxseek-rust-plugin-", "lxseek-rust-aigx-connector", "lxseek-rust-plugin-execution")) for n in names),
+        need(not any(runtime_family(n) or n.casefold().replace("_", "-").startswith(("lxseek-rust-plugin-", "lxseek-rust-aigx-", "lxseek-rust-plugin-execution")) for n in names),
              "Optional WASM/plugin dependency in Android base")
     else:
         need(scope == "host" and target in TARGETS, "host proof must use supported native 64-bit target")

@@ -1,6 +1,7 @@
 //! Linux-only private immutable artifact store. One locked catalogue is the
 //! sole durable installation authority; no runner or secondary owner.
 use crate::catalog::MAX_CATALOG;
+use crate::VerifiedPackageSummary;
 use crate::{
     CatalogDraft, CatalogModel as Catalog, CatalogStamp, CommitPlan, Digest, InstallIntent,
     InstallState, Inventory, ReadbackMatch, Receipt, Settlement, SourceId, StoreError, TrustStore,
@@ -266,6 +267,78 @@ impl PluginStore {
             stamp: plan.after,
             pack: draft.pack(),
         })
+    }
+
+    /// Exact currently read, canonical metadata only; not an installation
+    /// receipt, runtime permission, or a second storage authority.
+    pub fn review_model(&self) -> Result<Catalog, StoreError> {
+        self.current()
+    }
+
+    /// Read verified metadata even when the record is Disabled. Never
+    /// return a disabled payload or reopen it just to show its identity.
+    pub fn inspect_verified(
+        &self,
+        trust: &TrustStore,
+        expected: CatalogStamp,
+        id: &str,
+        pack: Digest,
+    ) -> Result<VerifiedPackageSummary, StoreError> {
+        let model = self.current()?;
+        if model.stamp() != Ok(expected) {
+            return Err(StoreError::Conflict);
+        }
+        let state = model.entries.get(id).ok_or(StoreError::Missing)?.state;
+        if state == InstallState::Removed {
+            return Err(StoreError::Disabled);
+        }
+        let artifact = self.checked_artifact(trust, expected, id, pack, state)?;
+        let verified = artifact.reverify(trust)?;
+        Ok(verified.summary())
+    }
+    /// Only an exact immediate previous artifact that would pass the same
+    /// rollback admission can supply the signed review metadata. No write.
+    pub fn review_rollback(
+        &self,
+        trust: &TrustStore,
+        expected: CatalogStamp,
+        id: &str,
+        current: Digest,
+        previous: Digest,
+    ) -> Result<(CatalogDraft, VerifiedPackageSummary), StoreError> {
+        let model = self.current()?;
+        if model.stamp() != Ok(expected) {
+            return Err(StoreError::Conflict);
+        }
+        let row = model.entries.get(id).ok_or(StoreError::Missing)?;
+        if row.state == InstallState::Removed
+            || Digest::parse(&row.pack_sha256) != Some(current)
+            || row
+                .rollback
+                .as_ref()
+                .and_then(|r| Digest::parse(&r.pack_sha256))
+                != Some(previous)
+        {
+            return Err(StoreError::Conflict);
+        }
+        let bytes = read_file(&pack_path(&self.root, previous), MAX_PACK)?;
+        let verified = trust.verify(&SourceId::new(&row.source_id)?, &bytes)?;
+        let draft = model.plan_rollback(&verified, expected, id, current, previous)?;
+        Ok((draft, verified.summary()))
+    }
+    /// Same actual signed disabled record and exact proposed Inactive
+    /// metadata, suitable for a host review. Never activates or enables.
+    pub fn review_reopen(
+        &self,
+        trust: &TrustStore,
+        expected: CatalogStamp,
+        id: &str,
+        pack: Digest,
+    ) -> Result<(CatalogDraft, VerifiedPackageSummary), StoreError> {
+        let artifact = self.checked_artifact(trust, expected, id, pack, InstallState::Disabled)?;
+        let verified = artifact.reverify(trust)?;
+        let draft = self.current()?.plan_reopen(&verified, expected, id, pack)?;
+        Ok((draft, verified.summary()))
     }
 
     /// The caller holds the one host authorization/lifecycle lock across

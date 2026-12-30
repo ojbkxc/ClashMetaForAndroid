@@ -1,5 +1,8 @@
 use ed25519_dalek::{Signature, VerifyingKey};
-use lxseek_rust_plugin_contract::{PluginId, PluginManifestV1, Sha256Hex, SignerId};
+use lxseek_rust_plugin_contract::{
+    PluginAbi, PluginCapability, PluginId, PluginKind, PluginManifestV1, Sha256Hex, SignerId,
+};
+use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -276,5 +279,97 @@ impl<'a> VerifiedPluginPack<'a> {
     }
     pub fn bytes(&self) -> &'a [u8] {
         self.pack
+    }
+}
+
+/// Redacted signed package metadata for a trusted local management
+/// projection. No payload, manifest bytes, path or credential; there is
+/// deliberately no Deserialize or public constructor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct VerifiedPackageSummary {
+    id: String,
+    kind: PluginKind,
+    abi: PluginAbi,
+    version: String,
+    signer_id: String,
+    source_id: String,
+    signer_key_sha: String,
+    pack_sha: String,
+    manifest_sha: String,
+    payload_sha: String,
+    required_capabilities: Vec<PluginCapability>,
+    optional_capabilities: Vec<PluginCapability>,
+    capabilities: Vec<PluginCapability>,
+    bytes: u32,
+}
+impl VerifiedPackageSummary {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn kind(&self) -> PluginKind {
+        self.kind
+    }
+    pub fn abi(&self) -> PluginAbi {
+        self.abi
+    }
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+    pub fn signer_id(&self) -> &str {
+        &self.signer_id
+    }
+    pub fn source_id(&self) -> &str {
+        &self.source_id
+    }
+    pub fn signer_key_sha(&self) -> &str {
+        &self.signer_key_sha
+    }
+    pub fn pack_sha(&self) -> &str {
+        &self.pack_sha
+    }
+    pub fn manifest_sha(&self) -> &str {
+        &self.manifest_sha
+    }
+    pub fn payload_sha(&self) -> &str {
+        &self.payload_sha
+    }
+    pub fn required_capabilities(&self) -> &[PluginCapability] {
+        &self.required_capabilities
+    }
+    pub fn optional_capabilities(&self) -> &[PluginCapability] {
+        &self.optional_capabilities
+    }
+    pub fn capabilities(&self) -> &[PluginCapability] {
+        &self.capabilities
+    }
+    pub fn bytes(&self) -> u32 {
+        self.bytes
+    }
+}
+impl VerifiedPluginPack<'_> {
+    pub fn summary(&self) -> VerifiedPackageSummary {
+        let union: BTreeSet<_> = self
+            .manifest
+            .required_capabilities()
+            .iter()
+            .chain(self.manifest.optional_capabilities())
+            .copied()
+            .collect();
+        VerifiedPackageSummary {
+            id: self.manifest.id().as_str().to_owned(),
+            kind: self.manifest.kind(),
+            abi: self.manifest.abi(),
+            version: self.manifest.version().as_str().to_owned(),
+            signer_id: self.manifest.signer_id().as_str().to_owned(),
+            source_id: self.source.as_str().to_owned(),
+            signer_key_sha: self.signer_key_digest.hex(),
+            pack_sha: self.pack_digest.hex(),
+            manifest_sha: self.manifest_digest.hex(),
+            payload_sha: self.payload_digest.hex(),
+            required_capabilities: self.manifest.required_capabilities().to_vec(),
+            optional_capabilities: self.manifest.optional_capabilities().to_vec(),
+            capabilities: union.into_iter().collect(),
+            bytes: self.pack.len() as u32,
+        }
     }
 }
