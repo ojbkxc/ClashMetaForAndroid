@@ -186,13 +186,23 @@ jobs:
           dest=Path("ci-rank-guest")
           # Baseline canonical package/version/feature rows from the exact
           # pre-feature 5f841 manager manifest and lock, for each native target.
-          expected={
+          original_expected={
             "x86_64-unknown-linux-gnu":{
               "default":(36,"75587e0ff5d8ab46954c7bc66f67cd115cf3bf086410929a705926e140081c9e"),
               "cli":(36,"57ee1367b065429c5f731e7dd36b6c6e2b3528d1f88ddaad19c900293ab21466")},
             "aarch64-unknown-linux-gnu":{
               "default":(34,"4cf35ea4db5df8fe475c78d296f1d86ddb8513f36f79e68fe80dc71e2b1b5cc8"),
               "cli":(34,"dbf01f1b707c5365b022b0df2a00d41b7792279e11e7053ee62fe455938b4476")}}
+          # The newly declared contract default feature is exactly empty.
+          # Pin both the new literal graph and the original semantic graph.
+          assert tomllib.loads(Path("platform/rust-plugin-contract/Cargo.toml").read_text())["features"]["default"]==[]
+          expected={
+            "x86_64-unknown-linux-gnu":{
+              "default":(36,"a1d1c584ae871529f010fb2b2d878f0cb649b9c32ca3ba63739205e0076cdd11"),
+              "cli":(36,"852b32583f95011d64aec32d4f69f1dcf5b2b8629b79e41e1cde1c5a0a0a2e09")},
+            "aarch64-unknown-linux-gnu":{
+              "default":(34,"24e72861cc38457c3d65d67fb165bfb9cd1bf1302d3ccbc99bd8db373fd9dd4e"),
+              "cli":(34,"9b5d416258e3da4f743b57ff40e260d5c97932e9a8331d948fbfe20dccf98ba2")}}
           target=os.environ["TARGET"]
           lock=Path("platform/rust-plugin-manager/Cargo.lock").read_bytes()
           assert hashlib.sha256(lock).hexdigest()=="b8f27de5a452d041d42ba3468a3149464b729fdc1ab123e48325ecf7023b077c", "unreviewed manager lock"
@@ -210,12 +220,17 @@ jobs:
                   rows.add((m[1],m[2],features))
               rows=sorted(rows)
               names={r[0] for r in rows}
+              assert all("local-review" not in r[2].split(",") for r in rows), "local review activated in manager"
               assert not any(re.search(r"wasmi|wasmparser|wasmtime|wasi|wazero|^wat$|rust-plugin-runtime",n,re.I) for n in names), "manager interpreter dependency"
               assert "lxseek-rust-plugin-manager" in names and "lxseek-rust-plugin-package" in names
               wire=json.dumps(rows,separators=(",",":"),ensure_ascii=True).encode()
               digest=hashlib.sha256(wire).hexdigest()
               if mode in ("default","cli"):
                   assert (len(rows),digest)==expected[target][mode] and "lxseek-rust-plugin-execution" not in names, "base manager graph changed"
+                  assert [r[2] for r in rows if r[0]=="lxseek-rust-plugin-contract"]==["default"]
+                  semantic=sorted((n,v,"" if n=="lxseek-rust-plugin-contract" and f=="default" else f) for n,v,f in rows)
+                  original_digest=hashlib.sha256(json.dumps(semantic,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+                  assert (len(semantic),original_digest)==original_expected[target][mode], "base semantic graph changed"
               else:
                   assert [r[2] for r in rows if r[0]=="lxseek-rust-plugin-execution"]==["supervisor"], "not supervisor-only"
               graph[mode]={"identities":len(rows),"sha256":digest,"has_interpreter":False}
