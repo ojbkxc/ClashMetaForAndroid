@@ -65,7 +65,12 @@ internal class RustModeOverrideStore(
     }
 
     private fun readPersisted(): Stored = checkedStorage {
-        val parent = requireNotNull(file.absoluteFile.parentFile).canonicalFile
+        val directory = requireNotNull(file.absoluteFile.parentFile)
+        // Android may alias filesDir, but its private clash child must
+        // never redirect a read, temporary write or deletion elsewhere.
+        val root = requireNotNull(directory.parentFile).canonicalFile
+        val parent = root.resolve(directory.name)
+        check(directory.canonicalFile == parent)
         // Avoid turning a private mode preference read into a file traversal.
         check(file.canonicalFile == parent.resolve(file.name))
         if (!file.exists()) return@checkedStorage Stored(false, EMPTY)

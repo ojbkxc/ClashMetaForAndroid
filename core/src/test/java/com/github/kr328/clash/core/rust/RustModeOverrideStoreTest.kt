@@ -129,6 +129,31 @@ class RustModeOverrideStoreTest {
         assertTrue(Files.isSymbolicLink(path.toPath()))
     }
 
+    @Test fun redirectedPrivateDirectoryNeverReceivesModeOperations() {
+        val other = folder.newFolder("other")
+        val foreign = other.resolve("override.json").apply { writeText("""{"mode":"global"}""") }
+        val path = file()
+        Files.createSymbolicLink(path.parentFile!!.toPath(), other.toPath())
+        val store = RustModeOverrideStore(path)
+        assertThrows(IllegalStateException::class.java) { store.effectiveMode() }
+        assertThrows(IllegalStateException::class.java) { store.patch(true, "{}") {} }
+        assertThrows(IllegalStateException::class.java) { store.clear(true) }
+        assertEquals("""{"mode":"global"}""", foreign.readText())
+        assertTrue(foreign.delete())
+        assertThrows(IllegalStateException::class.java) { store.patch(true, "{}") {} }
+        assertTrue(other.list()!!.isEmpty())
+    }
+
+    @Test fun trustedFilesRootCanBeAnAndroidPathAlias() {
+        val actual = folder.newFolder("files")
+        val alias = folder.root.resolve("alias")
+        Files.createSymbolicLink(alias.toPath(), actual.toPath())
+        val store = RustModeOverrideStore(alias.resolve("clash/override.json"))
+        store.patch(true, """{"mode":"rule"}""") {}
+        assertEquals("rule", store.effectiveMode())
+        assertTrue(actual.resolve("clash/override.json").isFile)
+    }
+
     @Test fun rejectsAmbiguousOrUnsupportedModeWithoutAcceptingNewDefaults() {
         for(raw in listOf(
             """{"mode":"rule","mode":"global"}""",
