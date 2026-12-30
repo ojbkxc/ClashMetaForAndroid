@@ -3,14 +3,14 @@
 # No generic deletion path. The workflow verifies the signed APK before backup.
 set -Eeuo pipefail
 [[ "${GITHUB_REPOSITORY:-}" == ojbkxc/ClashMetaForAndroid ]]
-[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200046 ]]
+[[ "${TAG:-}" == v2.0.3 && "${CODE:-}" == 200047 ]]
 repo="repos/$GITHUB_REPOSITORY"
 target=$(git rev-parse HEAD)
 [[ "$target" == "$GITHUB_SHA" ]]
-old=d6bd02153c923ad4c6ec1033458ddded067a8509
-old_id=502343312
-old_hash=b8a65aa77b275ef910233f1a19583a9843ad043ecb7fb0c3e08ab5d29a7d39d8
-old_sidecar=31dd28e00f19390cc4c9a6443223bbdc27c1b23c3a9e47abe99f6791951ee9b8
+old=81d6a03c8387242ed17ad7b4e5c10e43c9ef48dc
+old_id=502384812
+old_hash=1ae1764494af77b75f77c2c3a0c39be340b87cf856283af9b202c371103688e4
+old_sidecar=f14a039acd9d9d90f2b1befba59f50231eae12a9d4f79a11d64490f47b362945
 apk="cmfa-$TAG-alpha-arm64-v8a.apk"
 backup="release-backup/$TAG"
 assert_main() { [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$target" ]]; }
@@ -22,16 +22,20 @@ assert_absent_tag() {
 }
 release_set() { gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e 'add'; }
 identity() { jq -S '{id,name,tag_name,target_commitish,body,draft,prerelease,assets: [.assets[] | {id,name,digest,size}] | sort_by(.id)}' "$1"; }
-old_metadata() {
-    local out=$1 expected_id=$2
-    gh api "$repo/releases/$expected_id" > "$out"
+verify_old_metadata() {
+    local expected_id=$1
     jq -e --argjson id "$expected_id" --arg tag "$TAG" --arg apk "$apk" --arg old "$old" \
       --arg hash "sha256:$old_hash" --arg sidecar "sha256:$old_sidecar" \
       '.id == $id and .tag_name == $tag and .target_commitish == $old and
        (.draft == false) and (.prerelease == false) and (.assets | length == 2) and
-       (.body | contains("<!-- android-version-code: 200045 -->")) and
-       any(.assets[]; .name == $apk and .size == 25293363 and .digest == $hash and .state == "uploaded") and
-       any(.assets[]; .name == ($apk + ".sha256") and .size == 98 and .digest == $sidecar and .state == "uploaded")' "$out"
+       (.body | contains("<!-- android-version-code: 200046 -->")) and
+       any(.assets[]; .name == $apk and .size == 25801165 and .digest == $hash and .state == "uploaded") and
+       any(.assets[]; .name == ($apk + ".sha256") and .size == 98 and .digest == $sidecar and .state == "uploaded")'
+}
+old_metadata() {
+    local out=$1 expected_id=$2
+    gh api "$repo/releases/$expected_id" > "$out"
+    verify_old_metadata "$expected_id" < "$out"
 }
 assert_original_set() {
     assert_main
@@ -54,6 +58,12 @@ verify_backup() {
       sha256sum -c "$apk.sha256"
     )
 }
+if [[ "${1:-}" == preflight ]]; then
+    assert_original_set
+    git merge-base --is-ancestor "$old" "$target"
+    gh api "$repo/releases/$old_id" | verify_old_metadata "$old_id"
+    exit 0
+fi
 if [[ "${1:-}" == backup ]]; then
     assert_original_set
     git merge-base --is-ancestor "$old" "$target"
@@ -74,15 +84,14 @@ assert_backup_unchanged
 [[ -f "dist/$apk" && -f "dist/$apk.sha256" ]]
 (cd dist && sha256sum -c "$apk.sha256")
 cat > notes.md <<'NOTES'
-<!-- android-version-code: 200046 -->
+<!-- android-version-code: 200047 -->
 
 ## 蓝星网络 v2.0.3
-Android ARM64 · com.lxseek.alpha · 200046
+Android ARM64 · com.lxseek.alpha · 200047
 
-- 分流服务按中国内地、香港、海外分组，可手动为内置银行及常用网站的指定域名选择线路，并使用本地图标。规则不覆盖整个银行应用。
-- 精简节点测速标签；首页节点按当前代理选择读取，不因列表排序显示其他线路。
-- 保留旧版 WebView 的原生登录备选，以及外部浏览器、手动导入方式。
-- 原包名、ARM64 与历史签名保持不变，支持覆盖安装。
+- 修复离线 Geo 数据安装中断后的恢复，保留现有自定义数据库。
+- 分流兼容状态提示更明确，保留现有规则和用户配置。
+- 正式版沿用 Go/Mihomo 内核，原包名、ARM64 与历史签名不变，支持覆盖安装。
 NOTES
 
 draft="staged-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -152,13 +161,24 @@ new_metadata() {
     gh api "$repo/releases/$id" > "$out"
     jq -e --argjson id "$id" --arg tag "$tag" --arg target "$target" --arg apk "$apk" --argjson draft "$is_draft" \
        '.id == $id and .draft == $draft and (.prerelease == false) and .tag_name == $tag and
-        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200046 -->")) and
+        .target_commitish == $target and (.body | contains("<!-- android-version-code: 200047 -->")) and
         (.assets | length == 2) and
         any(.assets[]; .name == $apk and .state == "uploaded") and
         any(.assets[]; .name == ($apk + ".sha256") and .state == "uploaded")' "$out"
     jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  dist/" + .name' "$out" | sha256sum -c -
 }
 new_metadata staged.json "$draft" true
+# Verify actual uploaded draft bytes, not just the advertised digest.
+# Numeric asset IDs are taken only from the already-validated owned draft.
+mkdir staged-download
+for member in "$apk" "$apk.sha256"; do
+    asset_id=$(jq -er --arg name "$member" '.assets[] | select(.name == $name) | .id' staged.json)
+    [[ "$asset_id" =~ ^[0-9]+$ ]]
+    gh api -H 'Accept: application/octet-stream' "$repo/releases/assets/$asset_id" > "staged-download/$member"
+done
+(cd staged-download && sha256sum -c "$apk.sha256")
+cmp "staged-download/$apk" "dist/$apk"
+cmp "staged-download/$apk.sha256" "dist/$apk.sha256"
 assert_main
 assert_backup_unchanged
 [[ "$(ref_sha "$TAG")" == "$old" ]]

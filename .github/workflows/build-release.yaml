@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       replace-existing:
-        description: 'Replace the sole verified v2.0.3 release with build 200046 after checks'
+        description: 'Replace the sole verified v2.0.3 release with build 200047 after checks'
         type: boolean
         default: false
 
@@ -91,8 +91,13 @@ jobs:
       - name: Verify purpose catalog consistency
         run: python3 -m unittest discover -s tools -p test_purpose_catalog.py
 
-      - name: Test route serializer verifier
-        run: python3 -m unittest discover -s tools -p test_purpose_serializer_gate.py
+      - name: Test release and APK verifier fixtures
+        run: |
+          python3 -m unittest discover -s tools -p test_stable_release_preflight.py
+          python3 -m unittest discover -s tools -p test_engine_apk.py
+          python3 -m unittest discover -s tools -p test_purpose_serializer_gate.py
+          python3 -m unittest discover -s tools -p test_app_policy_serializer_gate.py
+          python3 -m unittest discover -s tools -p test_home_globe_apk.py
 
       - name: Validate release and calculate Android build number
         id: version
@@ -105,8 +110,8 @@ jobs:
           name=$(awk -F'"' '/versionName = "/{print $2; exit}' build.gradle.kts)
           code=$(awk '/versionCode = [0-9]+/{print $3; exit}' build.gradle.kts)
           if [[ "$REPLACE" == true ]]; then
-            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200046 ]]
-            [[ "$(git rev-parse refs/tags/v2.0.3)" == d6bd02153c923ad4c6ec1033458ddded067a8509 ]]
+            [[ "$TAG" == v2.0.3 && "$name" == 2.0.3 && "$code" == 200047 ]]
+            [[ "$(git rev-parse refs/tags/v2.0.3)" == 81d6a03c8387242ed17ad7b4e5c10e43c9ef48dc ]]
             if git show-ref --verify --quiet refs/tags/v2.0.4; then exit 1; fi
           else
             if git show-ref --verify --quiet "refs/tags/$TAG"; then exit 1; fi
@@ -121,6 +126,14 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
+      - name: Preflight existing stable release lease
+        if: inputs.replace-existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release-tag }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: bash tools/consolidate_release.sh preflight
+
       - name: Signing properties
         env:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
@@ -133,10 +146,16 @@ jobs:
             "$SIGNING_STORE_PASSWORD" "$SIGNING_KEY_ALIAS" "$SIGNING_KEY_PASSWORD" > signing.properties
 
       - name: Test and build the signed APK
-        run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest common:testAlphaDebugUnitTest service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest app:assembleAlphaRelease
+        run: ./gradlew --no-daemon --stacktrace -PcmfaEngine=go -PcmfaRustNoGo=false -PcmfaGeoSeedExperiment=false app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest app:assembleAlphaRelease
 
-      - name: Verify minified route serializer
-        run: python3 .github/scripts/verify-purpose-serializer.py app/build/outputs/apk/alpha/release/*.apk
+      - name: Verify actual Go engine and minified APK gates
+        run: |
+          set -euo pipefail
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          python3 .github/scripts/verify-engine-apk.py --require-purpose-policy --engine go --aapt "$bt/aapt" app/build/outputs/apk/alpha/release/*.apk
+          python3 .github/scripts/verify-purpose-serializer.py app/build/outputs/apk/alpha/release/*.apk
+          python3 .github/scripts/verify-app-policy-serializer.py app/build/outputs/apk/alpha/release/*.apk
+          python3 .github/scripts/verify-home-globe-apk.py --aapt2 "$bt/aapt2" app/build/outputs/apk/alpha/release/*.apk
 
       - name: Report ARM64 APK footprint
         run: python3 .github/scripts/apk-size-report.py app/build/outputs/apk/alpha/release/*.apk
@@ -199,6 +218,10 @@ jobs:
             exit 1
           fi
           unzip -Z1 "$1" > files.txt
+          if grep -Eq '^assets/geo-seed-experiment/' files.txt; then
+            echo '::error::Unexpected experimental Geo seed payload in stable Go APK'
+            exit 1
+          fi
           abis=$(awk -F/ '/^lib\//{print $2}' files.txt | sort -u)
           printf 'APK native ABIs: %s\n' "$abis"
           if [[ "$abis" != arm64-v8a ]]; then
@@ -223,7 +246,7 @@ jobs:
         with:
           name: signed-arm64
           path: dist/*
-          retention-days: 7
+          retention-days: 30
           if-no-files-found: error
 
       - name: Back up the verified previous release
@@ -240,7 +263,7 @@ jobs:
         with:
           name: previous-stable-release
           path: release-backup/
-          retention-days: 7
+          retention-days: 30
           if-no-files-found: error
 
       - name: Publish a single stable APK
