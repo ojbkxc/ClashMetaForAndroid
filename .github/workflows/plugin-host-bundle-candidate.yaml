@@ -1,0 +1,110 @@
+name: Optional Linux plugin host bundle candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: optional-plugin-host-bundle-${{ github.sha }}-${{ github.run_attempt }}
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            machine: x86_64
+            target: x86_64-unknown-linux-gnu
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+      CARGO_BUILD_JOBS: 3
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      RUSTFLAGS: -C strip=symbols
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
+      MACHINE: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify exact native source and toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(uname -m)" == "$MACHINE" && "$(id -u)" != 0 ]]
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RUNNER_OS" == Linux ]]
+          printf 'CARGO_TARGET_DIR=%s/plugin-host-bundle-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
+          rustup toolchain install 1.100.1 --profile minimal --target "$TARGET"
+          rustup run 1.100.1 rustc --version --verbose
+          [[ "$(rustup run 1.100.1 rustc -vV | sed -n 's/^host: //p')" == "$TARGET" ]]
+          [[ "$(rustup run 1.100.1 rustc -vV | sed -n 's/^release: //p')" == 1.100.1 ]]
+          python3 -B -m unittest discover -s tools -p test_plugin_host_bundle.py -v
+      - name: Build exact locked optional executables, no signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --manifest-path platform/rust-plugin-manager/Cargo.toml --target "$TARGET" --no-default-features --features local-cli --bin lxseek-plugin-manager
+          cargo build --release --locked --manifest-path platform/rust-plugin-execution/Cargo.toml --target "$TARGET" --no-default-features --features worker --bin lxseek-plugin-worker
+          cargo build --release --locked --manifest-path platform/rust-plugin-package/Cargo.toml --target "$TARGET" --no-default-features --features offline-publisher --bin lxseek-plugin-publisher
+          # No guest/fixture feature, signing key, account or live service.
+          [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
+          git diff --exit-code
+      - name: Pack deterministic separate host and author-tool archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          out="$RUNNER_TEMP/plugin-bundles"
+          mkdir "$out"
+          root="$RUNNER_TEMP/plugin-host-xdg-test"
+          mkdir -m 700 "$root"
+          for kind in host publisher; do
+            name="lxseek-plugin-$kind-linux-$ARCH-v0.1.0-$GITHUB_SHA-candidate.tar"
+            args=(--kind "$kind" --arch "$ARCH" --source-commit "$GITHUB_SHA")
+            python3 -B tools/plugin_host_bundle.py create "${args[@]}" --source-root "$GITHUB_WORKSPACE" --bin-dir "$CARGO_TARGET_DIR/$TARGET/release" --archive "$out/$name"
+            python3 -B tools/plugin_host_bundle.py create "${args[@]}" --source-root "$GITHUB_WORKSPACE" --bin-dir "$CARGO_TARGET_DIR/$TARGET/release" --archive "$RUNNER_TEMP/repro-$kind.tar"
+            cmp -- "$out/$name" "$RUNNER_TEMP/repro-$kind.tar"
+            (cd "$out" && sha256sum "$name" > "$name.sha256")
+            digest="$(sha256sum "$out/$name" | cut -d' ' -f1)"
+            proof=( "${args[@]}" --archive "$out/$name" --expected-sha256 "$digest" --host-version 0.1.0 )
+            python3 -B tools/plugin_host_bundle.py verify "${proof[@]}" > "$out/$name.verify.json"
+            python3 -B tools/plugin_host_bundle.py install "${proof[@]}" --private-xdg-root "$root" > "$out/$name.install-receipt.json"
+            python3 -B tools/plugin_host_bundle.py verify-installed "${proof[@]}" --private-xdg-root "$root" > "$out/$name.readback.json"
+            if python3 -B tools/plugin_host_bundle.py install "${proof[@]}" --private-xdg-root "$root"; then
+              echo "Unexpected overwrite"; exit 1
+            fi
+            python3 -B tools/plugin_host_bundle.py verify-installed "${proof[@]}" --private-xdg-root "$root"
+          done
+          # Only explicit harmless native help probes, no worker invocation,
+          # no activation, no initialized trust catalogue, no test keys.
+          host="$root/lxseek-plugin-host-linux-$ARCH-v0.1.0-$GITHUB_SHA"
+          publisher="$root/lxseek-plugin-publisher-linux-$ARCH-v0.1.0-$GITHUB_SHA"
+          "$host/bin/lxseek-plugin-manager" --help > "$out/manager-help.txt"
+          "$publisher/bin/lxseek-plugin-publisher" --help > "$out/publisher-help.txt"
+          {
+            echo "source_commit=$GITHUB_SHA"
+            rustup run 1.100.1 rustc --version --verbose
+            uname -m
+            ldd --version
+            sha256sum "$host/bin/lxseek-plugin-manager" "$host/bin/lxseek-plugin-worker" "$publisher/bin/lxseek-plugin-publisher"
+          } > "$out/build-evidence.txt"
+          [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
+          git diff --exit-code
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lxseek-plugin-bundles-linux-${{ matrix.arch }}-${{ github.sha }}-candidate
+          path: ${{ runner.temp }}/plugin-bundles/
+          if-no-files-found: error
+          retention-days: 7
