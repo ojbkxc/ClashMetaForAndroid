@@ -13,7 +13,7 @@ use std::{
 // those fixture setup/teardown intervals disjoint; production still
 // returns Busy on an actual locked catalogue and never retries it blindly.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-fn serial() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL.lock().expect("fixture synchronization")
 }
 // Public, deliberately fixture-only signing material. Never enrolled in a

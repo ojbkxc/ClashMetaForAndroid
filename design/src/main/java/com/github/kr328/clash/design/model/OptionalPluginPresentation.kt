@@ -17,7 +17,7 @@ class OptionalPluginPresentation(private val owner: String, private val session:
     enum class Activation { Inactive, Starting, Active, Failed, Unknown }
     enum class Offer { Install, Update, Current, Unavailable }
     enum class Action { Install, Update, Enable, Disable, Remove }
-    enum class State { Available, Unavailable, InstalledInactive, Disabled, Starting, Active, Failed, Unverified, NeedsRecovery }
+    enum class State { Available, Unavailable, InstalledInactive, InstalledMetadataOnly, Disabled, Starting, Active, Failed, Unverified, NeedsRecovery }
     enum class Outcome { Applied, Failed, Unknown }
     enum class Settlement { Confirmed, Failed, Unknown, Ignored }
     enum class Dispatch { Unconfirmed, Pending, Confirmed, Failed }
@@ -26,22 +26,24 @@ class OptionalPluginPresentation(private val owner: String, private val session:
     data class PackageRef(
         val kind: Kind, val abi: Abi, val version: String, val packSha: String, val manifestSha: String,
         val signerId: String, val permissions: List<Permission>, val bytes: Long,
+        val requiredPermissions: List<Permission> = permissions, val optionalPermissions: List<Permission> = emptyList(),
     )
     data class Catalog(val offer: Offer, val pack: PackageRef)
     data class Installed(val state: Installation, val pack: PackageRef?)
     data class Activated(val state: Activation, val packSha: String, val manifestSha: String)
     data class Row(
         val id: String, val kind: Kind, val catalog: Catalog?, val installed: Installed?,
-        val activation: Activated?, val actions: List<Action>,
+        val activation: Activated?, val actions: List<Action>, val managementOnly: Boolean = false,
     )
     data class Snapshot(
         val owner: String, val session: String, val viewRevision: Long, val inventory: Stamp,
         val capability: Capability, val rows: List<Row>,
     )
-    data class Permissions(val added: List<Permission>, val retained: List<Permission>, val removed: List<Permission>)
+    data class Permissions(val added: List<Permission>, val retained: List<Permission>, val removed: List<Permission>,
+        val newlyRequired: List<Permission>, val noLongerRequired: List<Permission>)
     data class Proposal(
         val owner: String, val session: String, val viewRevision: Long, val inventory: Stamp,
-        val id: String, val kind: Kind, val action: Action, val previousState: Installation?,
+        val id: String, val kind: Kind, val action: Action, val managementOnly: Boolean, val previousState: Installation?,
         val previous: PackageRef?, val next: PackageRef?, val permissions: Permissions,
     )
     data class Request(val proposal: Proposal, val requestId: String)
@@ -106,11 +108,15 @@ class OptionalPluginPresentation(private val owner: String, private val session:
         }
         val oldPerm = before?.permissions.orEmpty()
         val newPerm = after?.permissions.orEmpty()
+        val oldRequired=before?.requiredPermissions.orEmpty()
+        val newRequired=after?.requiredPermissions.orEmpty()
         return Proposal(owner, session, s.viewRevision, s.inventory, row.id, row.kind,
-            action, row.installed?.state, before, after, Permissions(
+            action, row.managementOnly, row.installed?.state, before, after, Permissions(
                 frozen(newPerm.filterNot { it in oldPerm }),
                 frozen(newPerm.filter { it in oldPerm }),
                 frozen(oldPerm.filterNot { it in newPerm }),
+                frozen(newRequired.filterNot { it in oldRequired }),
+                frozen(oldRequired.filterNot { it in newRequired }),
             )).also { review = it }
     }
 
@@ -167,17 +173,18 @@ class OptionalPluginPresentation(private val owner: String, private val session:
         if (p.action == Action.Remove) return row == null || (row.installed == null && row.activation == null)
         row ?: return false
         val i = row.installed ?: return false
-        if (row.kind != p.kind || i.pack == null) return false
+        if (row.kind != p.kind || row.managementOnly != p.managementOnly || i.pack == null) return false
         val desired = if (p.action == Action.Install || p.action == Action.Update) p.next else p.previous
         if (i.pack != desired) return false
         return when (p.action) {
             Action.Install, Action.Update -> {
                 val expected = if (p.action == Action.Update && p.previousState == Installation.Disabled)
                     Installation.Disabled else Installation.Installed
-                i.state == expected && row.activation?.state == Activation.Inactive
+                i.state == expected && if (p.managementOnly) row.activation == null else row.activation?.state == Activation.Inactive
             }
             Action.Enable -> i.state == Installation.Installed && row.activation?.state == Activation.Active
-            Action.Disable -> i.state == Installation.Disabled && row.activation?.state == Activation.Inactive
+            Action.Disable -> i.state == Installation.Disabled &&
+                (if (p.managementOnly) row.activation == null else row.activation?.state == Activation.Inactive)
             Action.Remove -> false
         }
     }
@@ -194,9 +201,15 @@ class OptionalPluginPresentation(private val owner: String, private val session:
                 p.version.split('.').all { it.toLong() <= 4294967295L } && sha.matches(p.packSha) &&
                 sha.matches(p.manifestSha) && signer.matches(p.signerId) && p.bytes in 1..134217728 &&
                 p.permissions.size <= Permission.values().size && p.permissions.toSet().size == p.permissions.size &&
+                p.requiredPermissions.size <= Permission.values().size && p.requiredPermissions.toSet().size == p.requiredPermissions.size &&
+                p.optionalPermissions.size <= Permission.values().size && p.optionalPermissions.toSet().size == p.optionalPermissions.size &&
+                p.requiredPermissions.none { it in p.optionalPermissions } &&
+                (p.requiredPermissions+p.optionalPermissions).toSet()==p.permissions.toSet() &&
                 (p.kind != Kind.DataPack || p.permissions.isEmpty()) &&
                 p.abi == if (p.kind == Kind.DataPack) Abi.DataV1 else Abi.Core1V1)
-            return p.copy(permissions = frozen(p.permissions.sortedBy { it.name }))
+            return p.copy(permissions = frozen(p.permissions.sortedBy { it.name }),
+                requiredPermissions=frozen(p.requiredPermissions.sortedBy { it.name }),
+                optionalPermissions=frozen(p.optionalPermissions.sortedBy { it.name }))
         }
         private fun checked(raw: Snapshot?): Snapshot? {
             if (raw == null || raw.capability == Capability.Hidden) return null
@@ -213,6 +226,7 @@ class OptionalPluginPresentation(private val owner: String, private val session:
                     it.copy(pack = it.pack?.let(::checkedPackage))
                 }
                 val a = r.activation
+                require(!r.managementOnly || (a == null && Action.Enable !in r.actions))
                 if (a != null) {
                     val installed = requireNotNull(i)
                     val pkg = requireNotNull(installed.pack)
@@ -223,12 +237,12 @@ class OptionalPluginPresentation(private val owner: String, private val session:
                 require(i?.state != Installation.NeedsRecovery || r.actions.isEmpty())
                 if (Action.Install in r.actions) require(i == null && c?.offer == Offer.Install)
                 if (Action.Update in r.actions) require(i?.pack != null && c?.offer == Offer.Update &&
-                    i.pack != c.pack && i.pack.version != c.pack.version && a?.state == Activation.Inactive)
+                    i.pack != c.pack && i.pack.version != c.pack.version && (r.managementOnly || a?.state == Activation.Inactive))
                 if (Action.Enable in r.actions) require(i?.state in listOf(Installation.Installed, Installation.Disabled) &&
                     a?.state == Activation.Inactive)
                 if (Action.Disable in r.actions) require(i?.state == Installation.Installed &&
-                    a?.state in listOf(Activation.Active, Activation.Starting, Activation.Failed))
-                if (Action.Remove in r.actions) require(i?.pack != null && a?.state == Activation.Inactive)
+                    (r.managementOnly || a?.state in listOf(Activation.Active, Activation.Starting, Activation.Failed)))
+                if (Action.Remove in r.actions) require(i?.pack != null && (r.managementOnly || a?.state == Activation.Inactive))
                 r.copy(catalog = c, installed = i, actions = frozen(r.actions.sortedBy { it.name }))
             }
             return raw.copy(rows = frozen(rows))
@@ -238,6 +252,7 @@ class OptionalPluginPresentation(private val owner: String, private val session:
             row.installed?.state == Installation.NeedsRecovery -> State.NeedsRecovery
             row.installed == null -> if (row.catalog?.offer == Offer.Install) State.Available else State.Unavailable
             row.installed.state == Installation.Disabled -> State.Disabled
+            row.managementOnly -> State.InstalledMetadataOnly
             else -> when (row.activation?.state) {
                 Activation.Inactive -> State.InstalledInactive
                 Activation.Starting -> State.Starting

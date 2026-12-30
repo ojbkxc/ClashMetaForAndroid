@@ -3,18 +3,18 @@ import assert from "node:assert/strict";
 import {projectInventory,pluginStatus,PluginPageSession,PERMISSION_TEXT} from "../plugin-model.mjs";
 const id="blueplanet.ranking", owner="owner_1",session="session_1";
 const p1={kind:"core_wasm",abi:"core1_v1",version:"1.0.0",pack_sha:"a".repeat(64),manifest_sha:"b".repeat(64),
- signer_id:"reviewed_test_key",capabilities:["rank_hint"],bytes:"512"};
+ signer_id:"reviewed_test_key",capabilities:["rank_hint"],required_capabilities:["rank_hint"],optional_capabilities:[],bytes:"512"};
 const p2={...p1,version:"1.1.0",pack_sha:"c".repeat(64),manifest_sha:"d".repeat(64),
- capabilities:["rank_hint","read_reviewed_status"]};
+ capabilities:["rank_hint","read_reviewed_status"],required_capabilities:["rank_hint","read_reviewed_status"]};
 const off={schema:1,owner,session,revision:"0",inventory:{revision:"0",digest:"0".repeat(64)},capability:"hidden",rows:[]};
 function data(rows,revision="1",capability="manage"){
  return {schema:1,owner,session,revision,inventory:{revision,digest:typeof revision==="string" ? revision.padStart(64,"0") : "0".repeat(64)},capability,rows};
 }
 function available(packageRef=p1){return {id,kind:"core_wasm",catalog:{offer:"install",package:packageRef},
- installed:null,activation:null,actions:["install"]};}
+ installed:null,activation:null,management_only:false,actions:["install"]};}
 function installed(packageRef=p1,state="installed",activation="inactive",actions=["enable","remove"],catalog=null){
  return {id,kind:"core_wasm",catalog,installed:{state,package:packageRef},
- activation:{state:activation,pack_sha:packageRef.pack_sha,manifest_sha:packageRef.manifest_sha},actions};
+ activation:{state:activation,pack_sha:packageRef.pack_sha,manifest_sha:packageRef.manifest_sha},management_only:false,actions};
 }
 function ready(raw=data([available()])){
  const s=new PluginPageSession(owner,session);assert.equal(s.observe(raw),true);return s;
@@ -71,7 +71,7 @@ test("installed descriptor never implies active, missing receipt is unverified",
  assert.equal(projectInventory(data([disabled])).visible,false);
 });
 test("static data cannot acquire executable capabilities",()=>{
- const a=available({...p1,kind:"data_pack",abi:"data_v1",capabilities:[]});a.kind="data_pack";
+ const a=available({...p1,kind:"data_pack",abi:"data_v1",capabilities:[],required_capabilities:[],optional_capabilities:[]});a.kind="data_pack";
  assert.equal(projectInventory(data([a])).visible,true);
  assert.equal(projectInventory(data([{...available(),kind:"data_pack"}])).visible,false);
 });
@@ -90,7 +90,7 @@ test("review is immutable, exposes exact new package and explicit capabilities",
 test("update consent is based on actual permission diff and returns inactive",()=>{
  const old=installed(p1,"installed","inactive",["update","enable","remove"],{offer:"update",package:p2});
  const s=ready(data([old]));const plan=s.review(id,"update");
- assert.deepEqual(plan.permissions,{added:["read_reviewed_status"],retained:["rank_hint"],removed:[]});
+ assert.deepEqual(plan.permissions,{added:["read_reviewed_status"],retained:["rank_hint"],removed:[],newlyRequired:["read_reviewed_status"],noLongerRequired:[]});
  assert.equal(plan.previous.manifest_sha,p1.manifest_sha);assert.equal(plan.next.manifest_sha,p2.manifest_sha);
  const request=s.confirm(plan,"u1");
  assert.equal(s.settle(request,receipt(request),data([installed(p2)],"2")),"confirmed");
@@ -208,7 +208,7 @@ test("manifest identity grammar exactly follows the v1 signed manifest",()=>{
   assert.equal(projectInventory(data([available({...p1,signer_id})])).visible,false);
 });
 test("each installed/catalog manifest carries its own verified kind; mismatches cannot be relabeled",()=>{
- const dataPack={...p2,kind:"data_pack",abi:"data_v1",capabilities:[]};
+ const dataPack={...p2,kind:"data_pack",abi:"data_v1",capabilities:[],required_capabilities:[],optional_capabilities:[]};
  const old=installed(p1,"installed","inactive",["update"],{offer:"update",package:dataPack});
  assert.equal(projectInventory(data([old])).visible,false);
  assert.equal(projectInventory(data([{...available(dataPack),kind:"core_wasm"}])).visible,false);
@@ -231,4 +231,34 @@ test("failed receipt contradicting the newer applied state requires reconciliati
  const f=ready(),pp=f.review(id,"install"),qq=f.confirm(pp,"failure");
  assert.equal(f.settle(qq,receipt(qq,"failed"),data([available()],"1")),"failed");
  assert.equal(f.dispatchState(pp),"failed");
+});
+
+test("actual management-only host never fakes runtime inactive/active",()=>{
+ const offered={...available(),management_only:true};
+ const meta={...installed(),management_only:true,activation:null,actions:["disable","remove"]};
+ const s=ready(data([offered]));const q=s.confirm(s.review(id,"install"),"install-meta");
+ assert.equal(q.managementOnly,true);
+ assert.equal(s.settle(q,receipt(q),data([meta],"2")),"confirmed");
+ assert.equal(pluginStatus(s.snapshot.rows[0]),"installed_metadata_only");
+ assert.equal(s.review(id,"enable"),null);
+ const stop=s.confirm(s.review(id,"disable"),"disable-meta");
+ const disabled={...meta,installed:{state:"disabled",package:p1},actions:["remove"]};
+ assert.equal(s.settle(stop,receipt(stop),data([disabled],"3")),"confirmed");
+ assert.equal(pluginStatus(s.snapshot.rows[0]),"disabled");
+ const remove=s.confirm(s.review(id,"remove"),"remove-meta");
+ assert.equal(s.settle(remove,receipt(remove),data([],"4")),"confirmed");
+ assert.equal(projectInventory(data([{...meta,actions:["enable"]}])).visible,false);
+ assert.equal(projectInventory(data([{...installed(),management_only:true}])).visible,false);
+ const noProof=ready(data([offered]));const req=noProof.confirm(noProof.review(id,"install"),"install-meta2");
+ assert.equal(noProof.settle(req,receipt(req),data([installed()],"2")),"unknown");
+});
+
+test("optional capability becoming required is visible in exact review even without union change",()=>{
+ const previous={...p1,capabilities:["rank_hint","read_reviewed_status"],optional_capabilities:["read_reviewed_status"]};
+ const target={...p2};
+ const s=ready(data([installed(previous,"installed","inactive",["update"],{offer:"update",package:target})]));
+ const plan=s.review(id,"update");
+ assert.deepEqual(plan.permissions.added,[]);
+ assert.deepEqual(plan.permissions.newlyRequired,["read_reviewed_status"]);
+ assert.equal(projectInventory(data([available({...target,required_capabilities:["rank_hint"],optional_capabilities:[]})])).visible,false);
 });

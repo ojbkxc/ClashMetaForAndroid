@@ -43,20 +43,25 @@ function choices(v, allowed) {
   return Object.freeze(v.map(x=>literal(x,allowed)).sort());
 }
 function pack(v) {
-  exact(v,["kind","abi","version","pack_sha","manifest_sha","signer_id","capabilities","bytes"]);
+  exact(v,["kind","abi","version","pack_sha","manifest_sha","signer_id","capabilities","required_capabilities","optional_capabilities","bytes"]);
   require(decimal(v.bytes) !== "0" && BigInt(v.bytes) <= 134217728n);
   const kind=literal(v.kind,KINDS),capabilities=choices(v.capabilities,CAPS);
+  const required=choices(v.required_capabilities,CAPS),optional=choices(v.optional_capabilities,CAPS);
+  require(required.every(c=>!optional.includes(c)) &&
+    JSON.stringify([...required,...optional].sort())===JSON.stringify(capabilities));
   require(kind!=="data_pack" || !capabilities.length);
   const abi=literal(v.abi,[kind==="data_pack"?"data_v1":"core1_v1"]);
   return Object.freeze({kind,abi,version:version(v.version), pack_sha:hash(v.pack_sha),
     manifest_sha:hash(v.manifest_sha), signer_id:signer(v.signer_id),
-    capabilities,bytes:v.bytes});
+    capabilities,required_capabilities:required,optional_capabilities:optional,bytes:v.bytes});
 }
 function samePack(a,b) {
   return a!==null && b!==null && JSON.stringify(a)===JSON.stringify(b);
 }
 function row(raw, capability) {
-  exact(raw,["id","kind","catalog","installed","activation","actions"]);
+  exact(raw,["id","kind","catalog","installed","activation","management_only","actions"]);
+  require(typeof raw.management_only==="boolean");
+  const managementOnly=raw.management_only;
   const kind=literal(raw.kind,KINDS), actions=choices(raw.actions,ACTIONS);
   let catalog=null, installed=null, activation=null;
   if(raw.catalog!==null){
@@ -78,6 +83,7 @@ function row(raw, capability) {
     activation=Object.freeze({state,pack_sha:hash(raw.activation.pack_sha),manifest_sha:hash(raw.activation.manifest_sha)});
   }
   require(catalog!==null || installed!==null);
+  require(!managementOnly || (activation===null && !actions.includes("enable")));
   require([catalog?.package,installed?.package].every(p=>!p || p.kind===kind));
   require(capability==="manage" || !actions.length);
   require(installed?.state!=="needs_recovery" || !actions.length);
@@ -85,15 +91,15 @@ function row(raw, capability) {
     require(installed===null && catalog?.offer==="install");
   if(actions.includes("update"))
     require(installed?.package && catalog?.offer==="update" && !samePack(installed.package,catalog.package) &&
-      installed.package.version!==catalog.package.version && activation?.state==="inactive");
+      installed.package.version!==catalog.package.version && (managementOnly || activation?.state==="inactive"));
   if(actions.includes("enable"))
     require(installed?.state==="installed" || installed?.state==="disabled");
   if(actions.includes("enable")) require(activation?.state==="inactive");
   if(actions.includes("disable"))
-    require(installed?.state==="installed" && ["active","starting","failed"].includes(activation?.state));
+    require(installed?.state==="installed" && (managementOnly || ["active","starting","failed"].includes(activation?.state)));
   if(actions.includes("remove"))
-    require(installed?.package && activation?.state==="inactive");
-  return Object.freeze({id:id(raw.id),kind,catalog,installed,activation,actions});
+    require(installed?.package && (managementOnly || activation?.state==="inactive"));
+  return Object.freeze({id:id(raw.id),kind,catalog,installed,activation,management_only:managementOnly,actions});
 }
 // Input is a private presentation DTO from an authenticated host adapter;
 // it is never parsed directly from a catalog/plugin, and is not the wire schema.
@@ -120,6 +126,7 @@ export function pluginStatus(row) {
   if(row.installed?.state==="needs_recovery") return "needs_recovery";
   if(!row.installed) return row.catalog?.offer==="install"?"available":"unavailable";
   if(row.installed.state==="disabled") return "disabled";
+  if(row.management_only)return "installed_metadata_only";
   if(!row.activation || row.activation.state==="unknown") return "unverified";
   if(row.activation.state==="active") return "active";
   if(row.activation.state==="failed") return "failed";
@@ -128,20 +135,23 @@ export function pluginStatus(row) {
 }
 export function permissionDiff(previous,next) {
   const before=previous?.capabilities??[], after=next?.capabilities??[];
+  const br=previous?.required_capabilities??[], ar=next?.required_capabilities??[];
   return Object.freeze({added:Object.freeze(after.filter(x=>!before.includes(x))),
     retained:Object.freeze(after.filter(x=>before.includes(x))),
-    removed:Object.freeze(before.filter(x=>!after.includes(x)))});
+    removed:Object.freeze(before.filter(x=>!after.includes(x))),
+    newlyRequired:Object.freeze(ar.filter(x=>!br.includes(x))),
+    noLongerRequired:Object.freeze(br.filter(x=>!ar.includes(x)))});
 }
 function effectMatches(plan,target) {
   if(plan.action==="remove") return (!target || (target.installed===null && target.activation===null));
-  if(!target?.installed?.package || target.kind!==plan.kind) return false;
+  if(!target?.installed?.package || target.kind!==plan.kind || target.management_only!==plan.managementOnly) return false;
   const expected=plan.action==="install"||plan.action==="update"?plan.next:plan.previous;
   if(!samePack(expected,target.installed.package)) return false;
   if(plan.action==="install"||plan.action==="update")
-    return target.installed.state===(plan.action==="update"&&plan.previousState==="disabled"?"disabled":"installed") && target.activation?.state==="inactive";
+    return target.installed.state===(plan.action==="update"&&plan.previousState==="disabled"?"disabled":"installed") && (plan.managementOnly?target.activation===null:target.activation?.state==="inactive");
   if(plan.action==="enable")
     return target.installed.state==="installed" && target.activation?.state==="active";
-  return plan.action==="disable" && target.installed.state==="disabled" && target.activation?.state==="inactive";
+  return plan.action==="disable" && target.installed.state==="disabled" && (plan.managementOnly?target.activation===null:target.activation?.state==="inactive");
 }
 // No storage, polling, download, IPC, credential or host action. A UI controller
 // may call these pure methods around a separately authorized native proposal.
@@ -180,9 +190,11 @@ export class PluginPageSession {
     const next=action==="install"||action==="update"?row.catalog.package:
       action==="remove"?null:previous;
     const p=Object.freeze({owner:this.#owner,session:this.#session,revision:this.#snapshot.revision,inventory:this.#snapshot.inventory,
-      id:row.id,kind:row.kind,action,previousState:row.installed?.state??null,previous,next,permissions:permissionDiff(previous,next)});
+      id:row.id,kind:row.kind,action,managementOnly:row.management_only,previousState:row.installed?.state??null,previous,next,permissions:permissionDiff(previous,next)});
     this.#review=p;return p;
   }
+  isCurrentReview(plan){return !this.#closed&&!this.#pending&&plan!==null&&plan===this.#review&&
+    this.#snapshot.manageable&&plan.revision===this.#snapshot.revision;}
   dismiss(plan){if(plan===this.#review)this.#review=null;}
   confirm(plan,requestId){
     if(this.#closed || this.#pending || this.#review===null || plan!==this.#review ||

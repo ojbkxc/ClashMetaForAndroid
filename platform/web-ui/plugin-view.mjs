@@ -3,7 +3,7 @@
 import {pluginStatus,PERMISSION_TEXT,PluginPageSession} from "./plugin-model.mjs";
 const STATUS=Object.freeze({
  available:"可安装",unavailable:"当前不可用",installed_inactive:"已安装 · 未启用",
- disabled:"已停用",starting:"等待启用确认",active:"已启用",
+ disabled:"已停用",installed_metadata_only:"已安装 · 尚无使用宿主",starting:"等待启用确认",active:"已启用",
  failed:"启用异常",unverified:"状态未验证",needs_recovery:"需要恢复检查",
 });
 const KIND=Object.freeze({data_pack:"数据扩展",core_wasm:"执行扩展"});
@@ -30,7 +30,7 @@ function packageBlock(pkg,title){
  const digests=el("details","plugin-digests");digests.append(el("summary",null,"验证摘要（SHA-256）"),line("包 SHA-256",pkg.pack_sha),line("清单 SHA-256",pkg.manifest_sha));
  const list=el("ul","plugin-permissions");
  if(!pkg.capabilities.length)list.append(el("li",null,pkg.kind==="data_pack"?"静态数据，不授予执行权限":"未声明额外能力"));
- else for(const c of pkg.capabilities)list.append(el("li",null,PERMISSION_TEXT[c]));
+ else for(const c of pkg.capabilities)list.append(el("li",null,(pkg.required_capabilities.includes(c)?"必需 · ":"可选 · ")+PERMISSION_TEXT[c]));
  node.append(el("h3",null,"声明的能力"),list,digests);return node;
 }
 function message(text){const p=el("p","notice",text);p.setAttribute("role","status");return p;}
@@ -70,7 +70,7 @@ export function createPluginCenter({session,onReview=null,preview=false}={}){
   if(plan.previous&&plan.next&&plan.previous.signer_id!==plan.next.signer_id)
     body.append(message("签名者发生变化，必须由可信宿主重新验证授权。"));
   const changes=el("section","plugin-package");changes.append(el("h3",null,"权限变化"));
-  for(const [key,label] of [["added","新增"],["retained","保留"],["removed","取消"]]){
+  for(const [key,label] of [["added","新增"],["retained","保留"],["removed","取消"],["newlyRequired","新增必需"],["noLongerRequired","不再必需"]]){
     const values=plan.permissions[key],group=el("div","plugin-permission-group");
     group.append(el("span","small",label+" "+values.length));
     for(const item of values)group.append(el("p",null,PERMISSION_TEXT[item]));
@@ -81,6 +81,7 @@ export function createPluginCenter({session,onReview=null,preview=false}={}){
   if(plan.next && (action==="install"||action==="update"))body.append(packageBlock(plan.next,"目标版本"));
   if(action==="install"||action==="update")
     body.append(message("安装或更新后不会自动启用；原先停用的扩展继续保持停用。"));
+  if(action==="disable"&&plan.managementOnly)body.append(message("停用安装授权，不代表停止正在运行的任务；此宿主没有执行能力。"));
   if(action==="remove")
     body.append(message("只撤销该扩展的安装授权；订阅、已保存分流和基础软件不受影响。文件清理由宿主另行确认。"));
   if(preview)body.append(message("离线合成预览：不会下载、安装、提交或执行任何扩展。"));
@@ -141,12 +142,13 @@ export function createPluginCenter({session,onReview=null,preview=false}={}){
      row.catalog.package.pack_sha!==row.installed.package.pack_sha))
     detail.append(packageBlock(row.catalog.package,"目录候选"));
   if(row.installed?.state==="needs_recovery")detail.append(message("实际安装状态需要恢复检查。在可信宿主完成恢复前不提供操作。"));
+  if(row.management_only)detail.append(message("当前宿主仅管理签名扩展与安装授权，未提供使用或执行能力。"));
   if(pluginStatus(row)==="unverified")detail.append(message("已安装不等于已启用。当前没有匹配的实际运行回执。"));
   if(pluginStatus(row)==="failed")detail.append(message("扩展运行异常，不影响基础软件。"));
   const actions=el("div","plugin-actions");
   if((preview||onReview)&&!submitting&&!session.pending)
     for(const a of row.actions) {
-      const b=btn((preview?"预览":"")+ACTION[a],"btn"+(a==="install"||a==="enable"?" strong":""),()=>showReview(row,a,b));
+      const b=btn((preview?"预览":"")+(row.management_only&&a==="disable"?"停用授权":ACTION[a]),"btn"+(a==="install"||a==="enable"?" strong":""),()=>showReview(row,a,b));
       actions.append(b);
     }
   if(actions.children.length)detail.append(actions);

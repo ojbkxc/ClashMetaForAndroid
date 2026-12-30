@@ -4,11 +4,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import argparse
 import os
+import json
 import threading
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 ALLOWED={"styles.css","plugin-view.css","plugin-view.mjs","plugin-model.mjs",
- "tests/plugin-view-preview.html","tests/plugin-view-preview.mjs"}
+ "tests/plugin-view-preview.html","tests/plugin-view-preview.mjs","plugin-local-port.mjs"}
 @contextmanager
 def site():
  class Handler(BaseHTTPRequestHandler):
@@ -34,7 +35,7 @@ def inspect(page,url):
  assert page.locator(".plugin-row").count()==4
  assert all(v["height"]>=48 for v in page.locator(".plugin-tab,.plugin-row,.plugin-actions button").evaluate_all("(ns)=>ns.filter(n=>!!n.getClientRects().length).map(n=>({height:n.getBoundingClientRect().height}))"))
 def main():
- p=argparse.ArgumentParser();p.add_argument("--screenshots",type=Path);a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument("--screenshots",type=Path);p.add_argument("--manager-fixture",type=Path);a=p.parse_args()
  checks=0
  with site() as url,sync_playwright() as pw:
   chrome=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_BINARY"),headless=True,args=["--no-sandbox"])
@@ -151,6 +152,94 @@ def main():
   page.get_by_role("button",name="交由宿主确认",exact=True).click()
   page.get_by_text("当前扩展状态未确认",exact=False).wait_for()
   assert page.locator(".plugin-actions button").count()==0 and page.locator(".plugin-row").count()==0
-  chrome.close();checks+=1
+  checks+=1
+  # Actual component->local port flow, only a synthetic in-process native
+  # adapter. No network, authenticated endpoint, real install or runtime.
+  page.evaluate("""async()=>{
+    const f=await import("./plugin-view-preview.mjs");
+    const {createPluginCenter}=await import("../plugin-view.mjs");
+    const {PluginLocalHostPort}=await import("../plugin-local-port.mjs");
+    const candidate=f.rows.find(r=>!r.installed),offered={...candidate,management_only:true};
+    const pkg=offered.catalog.package;
+    const meta={...offered,catalog:null,installed:{state:"installed",package:pkg},activation:null,actions:["disable","remove"]};
+    const disabled={...meta,installed:{state:"disabled",package:pkg},actions:["remove"]};
+    let current=f.snapshot([offered],"1"),plan=null,serial=0;
+    const calls=[];
+    const bridge={
+      read:async(scope)=>{calls.push("read");return current;},
+      review:async(scope,p)=>{calls.push("native-reviewed");plan=p;
+        return {...scope,decision:"approved",requestId:"native-"+(++serial),reviewed:p};},
+      commit:async(scope,requestId)=>{calls.push("native-commit");if(!plan||requestId!=="native-"+serial)throw new Error("fixture");
+        const next=plan.action==="install"?[meta]:plan.action==="disable"?[disabled]:[];
+        current=f.snapshot(next,String(serial+1));plan=null;
+        return {receipt:{...scope,requestId,outcome:"applied"},projection:current};},
+      retire:()=>{calls.push("retired");}
+    };
+    const port=new PluginLocalHostPort(bridge,current.owner,current.session);
+    const stage=document.querySelector("#fixture-stage");stage.replaceChildren();
+    await port.read();
+    const view=createPluginCenter({session:port.presentation,onReview:p=>port.review(p)});
+    stage.append(view.element);window.calls=calls;window.port=port;window.v=view;
+  }""")
+  page.get_by_role("button",name="可发现",exact=True).click()
+  page.get_by_role("button",name="安装",exact=True).click()
+  page.get_by_role("button",name="交由宿主确认",exact=True).click()
+  page.get_by_role("button",name="已安装",exact=True).click()
+  page.get_by_text("已安装 · 尚无使用宿主",exact=True).wait_for()
+  assert page.get_by_role("button",name="启用",exact=True).count()==0
+  page.get_by_role("button",name="停用授权",exact=True).click()
+  page.get_by_role("button",name="交由宿主确认",exact=True).click()
+  page.get_by_text("已停用",exact=True).wait_for()
+  page.get_by_role("button",name="移除扩展",exact=True).click()
+  page.get_by_role("button",name="交由宿主确认",exact=True).click()
+  page.get_by_text("尚未安装扩展",exact=True).wait_for()
+  assert page.evaluate("calls.filter(x=>x==='native-commit').length")==3
+  page.evaluate("port.close();v.refresh()")
+  assert page.locator(".plugin-row").count()==0
+  checks+=1
+  if a.manager_fixture:
+   # Rust generates these test-only projections by actual signed Store /
+   # LocalManager install, disable, remove. Replay the immutable test readbacks
+   # through the real Web port; never issue another mutation from the browser.
+   fixture=json.loads(a.manager_fixture.read_text())
+   page.evaluate("""async(fixture)=>{
+     const {createPluginCenter}=await import("../plugin-view.mjs");
+     const {PluginLocalHostPort}=await import("../plugin-local-port.mjs");
+     let step=0,current=fixture.initial,pending=false;
+     const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?
+       Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+     const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+     const scope={owner:current.owner,session:current.session};
+     const bridge={
+       read:async(s)=>{if(!equal(s,scope))throw new Error("scope");return current;},
+       review:async(s,p)=>{if(pending||!equal(s,scope)||!equal(p,fixture.steps[step].proposal))throw new Error("review");
+         pending=true;return fixture.steps[step].review;},
+       commit:async(s,id)=>{const exact=fixture.steps[step];if(!pending||!equal(s,scope)||id!==exact.review.requestId)throw new Error("commit");
+         pending=false;step++;window.realFixtureStep=step;current=exact.result.projection;return exact.result;},
+       retire:()=>{pending=false;}
+     };
+     window.realFixtureStep=0;
+     const port=new PluginLocalHostPort(bridge,scope.owner,scope.session);
+     const stage=document.querySelector("#fixture-stage");stage.replaceChildren();
+     if(!await port.read())throw new Error("real fixture projection invalid");
+     const view=createPluginCenter({session:port.presentation,onReview:p=>port.review(p)});
+     stage.append(view.element);window.realFixturePort=port;
+   }""",fixture)
+   page.get_by_role("button",name="可发现",exact=True).click()
+   page.get_by_role("button",name="安装",exact=True).click()
+   page.get_by_role("button",name="交由宿主确认",exact=True).click()
+   page.get_by_role("button",name="已安装",exact=True).click()
+   page.get_by_text("已安装 · 尚无使用宿主",exact=True).wait_for()
+   assert page.get_by_role("button",name="启用",exact=True).count()==0
+   page.get_by_role("button",name="停用授权",exact=True).click()
+   page.get_by_role("button",name="交由宿主确认",exact=True).click()
+   page.get_by_text("已停用",exact=True).wait_for()
+   page.get_by_role("button",name="移除扩展",exact=True).click()
+   page.get_by_role("button",name="交由宿主确认",exact=True).click()
+   page.get_by_text("尚未安装扩展",exact=True).wait_for()
+   assert page.evaluate("realFixtureStep")==len(fixture["steps"])
+   page.evaluate("realFixturePort.close()")
+   checks+=1
+  chrome.close()
  print(f"PASS: {checks} Chromium scenarios; all fixtures local/synthetic, no host execution")
 if __name__=="__main__":main()

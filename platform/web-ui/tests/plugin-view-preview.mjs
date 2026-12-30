@@ -4,14 +4,14 @@ import {createPluginCenter} from "../plugin-view.mjs";
 const owner="fixture-owner",sessionId="fixture-session";
 function pkg(version,hash,capabilities=[],bytes="512000",kind=capabilities.length?"core_wasm":"data_pack"){
  return {kind,abi:kind==="data_pack"?"data_v1":"core1_v1",version,pack_sha:hash.repeat(64),manifest_sha:(hash==="a"?"f":"a").repeat(64),
-  signer_id:"fixture-reviewed-key",capabilities,bytes};
+  signer_id:"fixture-reviewed-key",capabilities,required_capabilities:capabilities,optional_capabilities:[],bytes};
 }
 function available(id,kind,packageRef){
- return {id,kind,catalog:{offer:"install",package:packageRef},installed:null,activation:null,actions:["install"]};
+ return {id,kind,catalog:{offer:"install",package:packageRef},installed:null,activation:null,management_only:false,actions:["install"]};
 }
 function installed(id,kind,packageRef,activation="inactive",state="installed",actions=["enable","remove"],catalog=null){
  return {id,kind,catalog,installed:{state,package:packageRef},
-  activation:{state:activation,pack_sha:packageRef.pack_sha,manifest_sha:packageRef.manifest_sha},actions};
+  activation:{state:activation,pack_sha:packageRef.pack_sha,manifest_sha:packageRef.manifest_sha},management_only:false,actions};
 }
 export const rows=[
  installed("blueplanet.ranking-hint","core_wasm",pkg("1.0.0","a",["rank_hint"]),

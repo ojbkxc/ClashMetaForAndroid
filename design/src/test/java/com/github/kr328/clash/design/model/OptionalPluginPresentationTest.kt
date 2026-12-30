@@ -10,7 +10,8 @@ class OptionalPluginPresentationTest {
     private val id = "blueplanet.ranking-hint"
     private val p = PackageRef(Kind.CoreWasm,Abi.Core1V1,"1.0.0", "a".repeat(64), "b".repeat(64), "fixture-key", listOf(Permission.RankHint), 512)
     private val p2 = p.copy(version = "1.1.0", packSha = "c".repeat(64), manifestSha = "d".repeat(64),
-        permissions = listOf(Permission.RankHint, Permission.ReadReviewedStatus))
+        permissions = listOf(Permission.RankHint, Permission.ReadReviewedStatus),
+        requiredPermissions=listOf(Permission.RankHint,Permission.ReadReviewedStatus))
     private fun snapshot(rows: List<Row>, revision: Long = 1, capability: Capability = Capability.Manage,
                          stamp: Stamp = Stamp(revision, revision.toString().padStart(64,'0'))) =
         Snapshot(owner, session, revision, stamp, capability, rows)
@@ -133,7 +134,7 @@ class OptionalPluginPresentationTest {
             assertFalse(OptionalPluginPresentation(owner,session).observe(snapshot(listOf(available(p.copy(signerId=value))))))
     }
     @Test fun IndependentManifestKindsCannotBeRelabeled() {
-        val data = p2.copy(kind=Kind.DataPack,abi=Abi.DataV1,permissions=emptyList())
+        val data = p2.copy(kind=Kind.DataPack,abi=Abi.DataV1,permissions=emptyList(),requiredPermissions=emptyList())
         val mixed=installed(actions=listOf(Action.Update),catalog=Catalog(Offer.Update,data))
         assertFalse(OptionalPluginPresentation(owner,session).observe(snapshot(listOf(mixed))))
         assertFalse(OptionalPluginPresentation(owner,session).observe(snapshot(listOf(available(data)))))
@@ -161,5 +162,29 @@ class OptionalPluginPresentationTest {
         val qq=y.expect(pp,"failure")!!
         assertEquals(Settlement.Failed,y.settle(qq,receipt(qq,Outcome.Failed),snapshot(listOf(available()))))
         assertEquals(Dispatch.Failed,y.dispatchState(pp))
+    }
+
+    @Test fun MetadataOnlyAuthorityDoesNotInventRuntimeEvidence() {
+        val offered=available().copy(managementOnly=true)
+        val installed=installed().copy(managementOnly=true,activation=null,actions=listOf(Action.Disable,Action.Remove))
+        val x=ready(snapshot(listOf(offered)));val q=x.expect(x.review(id,Action.Install)!!,"install-meta")!!
+        assertEquals(Settlement.Confirmed,x.settle(q,receipt(q),snapshot(listOf(installed),2)))
+        assertEquals(State.InstalledMetadataOnly,OptionalPluginPresentation.state(x.snapshot!!.rows.single()))
+        assertNull(x.review(id,Action.Enable))
+        val q2=x.expect(x.review(id,Action.Disable)!!,"disable-meta")!!
+        val disabled=installed.copy(installed=Installed(Installation.Disabled,p),actions=listOf(Action.Remove))
+        assertEquals(Settlement.Confirmed,x.settle(q2,receipt(q2),snapshot(listOf(disabled),3)))
+        assertEquals(State.Disabled,OptionalPluginPresentation.state(x.snapshot!!.rows.single()))
+        assertFalse(OptionalPluginPresentation(owner,session).observe(snapshot(listOf(installed.copy(actions=listOf(Action.Enable))))))
+    }
+
+    @Test fun OptionalToRequiredChangeIsNotInvisiblePermissionUpdate() {
+        val previous=p2.copy(version="1.0.0",packSha=p.packSha,manifestSha=p.manifestSha,
+            requiredPermissions=listOf(Permission.RankHint),optionalPermissions=listOf(Permission.ReadReviewedStatus))
+        val row=installed(previous,actions=listOf(Action.Update),catalog=Catalog(Offer.Update,p2))
+        val x=ready(snapshot(listOf(row)));val plan=x.review(id,Action.Update)!!
+        assertTrue(plan.permissions.added.isEmpty())
+        assertEquals(listOf(Permission.ReadReviewedStatus),plan.permissions.newlyRequired)
+        assertFalse(OptionalPluginPresentation(owner,session).observe(snapshot(listOf(available(p2.copy(requiredPermissions=listOf(Permission.RankHint)))))))
     }
 }

@@ -1,0 +1,139 @@
+name: Optional compiled Rust guest checks (manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: optional-rust-rank-guest-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  compiled-guest:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    name: Compiled rank guest kernel fixture ${{ matrix.target }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            runner_arch: X64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            runner_arch: ARM64
+    env:
+      TARGET: ${{ matrix.target }}
+      EXPECTED_ARCH: ${{ matrix.runner_arch }}
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify source and native runner; provision exact public toolchain and lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == "$EXPECTED_ARCH" ]]
+          [[ "$(id -u)" != 0 && "$(id -u)" == "$(id -ru)" && "$(id -g)" == "$(id -rg)" ]]
+          mkdir -p ci-rank-guest
+          {
+            id -u
+            uname -srm
+            grep -E '^(Cap(Inh|Prm|Eff)|NoNewPrivs|Seccomp):' /proc/self/status
+          } | tee ci-rank-guest/runner.txt
+          awk '/^Cap(Inh|Prm|Eff):/ { if ($2 !~ /^0+$/) exit 1; checked++ } END { if (checked != 3) exit 1 }' /proc/self/status
+          tc="1.100.1-$TARGET"
+          rustup toolchain install "$tc" --profile minimal --component rustfmt --component clippy
+          rustup target add --toolchain "$tc" wasm32-unknown-unknown
+          rustc "+$tc" -vV | tee ci-rank-guest/compiler.txt
+          [[ "$(sed -n 's/^host: //p' ci-rank-guest/compiler.txt)" == "$TARGET" ]]
+          [[ "$(sed -n 's/^release: //p' ci-rank-guest/compiler.txt)" == 1.100.1 ]]
+          runner_var="CARGO_TARGET_$(printf '%s' "$TARGET" | tr '[:lower:]-' '[:upper:]_')_RUNNER"
+          if printenv "$runner_var" >/dev/null; then exit 1; fi
+          echo "WASM_TC=$tc" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/optional-rank-guest-target" >> "$GITHUB_ENV"
+          cargo "+$tc" fetch --locked --manifest-path platform/rust-plugin-execution/Cargo.toml
+      - name: Build exact dependency-free WASM and validate export normalization
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          cd platform/rust-plugin-rank-guest
+          cargo "+$WASM_TC" fmt --check
+          cargo "+$WASM_TC" clippy --locked --offline --all-targets -- -D warnings
+          cargo "+$WASM_TC" test --locked --offline 2>&1 | tee "$root/ci-rank-guest/guest-debug.log"
+          cargo "+$WASM_TC" test --locked --offline --release 2>&1 | tee "$root/ci-rank-guest/guest-release.log"
+          cargo "+$WASM_TC" tree --locked --offline --target wasm32-unknown-unknown --edges normal,build --prefix none > "$root/ci-rank-guest/guest-graph.txt"
+          [[ "$(wc -l < "$root/ci-rank-guest/guest-graph.txt")" == 1 ]]
+          grep -E '^lxseek-rust-plugin-rank-guest v0\.1\.0' "$root/ci-rank-guest/guest-graph.txt"
+          # Do not replace this crate's release profile with native worker settings.
+          cargo "+$WASM_TC" build --locked --offline --release --target wasm32-unknown-unknown
+          (cd tools; python3 -B -m unittest -v test_normalize_exports.py) 2>&1 | tee "$root/ci-rank-guest/normalizer-tests.log"
+          raw="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/lxseek_rust_plugin_rank_guest.wasm"
+          normalized="$RUNNER_TEMP/candidate-rank-hint.wasm"
+          python3 -B tools/normalize_exports.py "$raw" "$normalized" | tee "$root/ci-rank-guest/guest-artifact-receipt.txt"
+          [[ -s "$normalized" ]]
+          echo "LXSEEK_RANK_GUEST_WASM=$normalized" >> "$GITHUB_ENV"
+          echo "LXSEEK_RANK_GUEST_SOURCE=$PWD/src/lib.rs" >> "$GITHUB_ENV"
+      - name: Execute freshly compiled guest through the signed synthetic kernel worker
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: 3
+        run: |
+          set -euo pipefail
+          manifest=platform/rust-plugin-execution/Cargo.toml
+          common=(--locked --offline --target "$TARGET" --manifest-path "$manifest" --no-default-features)
+          cargo "+$WASM_TC" fmt --manifest-path "$manifest" --all -- --check
+          cargo "+$WASM_TC" clippy "${common[@]}" --all-targets --features compiled-guest -- -D warnings
+          cargo "+$WASM_TC" test "${common[@]}" --release --features compiled-guest --test compiled_rank_guest --no-run
+          timeout --kill-after=10s 90s cargo "+$WASM_TC" test "${common[@]}" --release --features compiled-guest --test compiled_rank_guest -- --nocapture --test-threads=1 \
+            2>&1 | tee ci-rank-guest/worker-guest-tests.log
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' ci-rank-guest/worker-guest-tests.log
+          python3 -B - <<'PY'
+          import hashlib,json,os,re
+          from pathlib import Path
+          dest=Path("ci-rank-guest")
+          text=(dest/"worker-guest-tests.log").read_text()
+          pattern=r"synthetic rows=(\d+) wasm_bytes=(\d+) fuel=(\d+) interpreter_ms=(\d+) full_worker_elapsed_us=(\d+)"
+          cases=[dict(zip(("rows","wasm_bytes","fuel","interpreter_ms","full_worker_elapsed_us"), map(int,m))) for m in re.findall(pattern,text)]
+          wasm=Path(os.environ["LXSEEK_RANK_GUEST_WASM"]).read_bytes()
+          digest=hashlib.sha256(wasm).hexdigest()
+          assert [c["rows"] for c in cases]==[1,5,128,128,128], "missing worst/tie/random fixture"
+          assert all(c["wasm_bytes"]==len(wasm) and 0<c["fuel"]<=1_000_000 for c in cases)
+          assert re.findall(r"candidate_wasm_sha256=([0-9a-f]{64})",text)==[digest]
+          source=Path(os.environ["LXSEEK_RANK_GUEST_SOURCE"]).read_bytes()
+          receipt={"source_commit":os.environ["GITHUB_SHA"],"native_target":os.environ["TARGET"],
+                   "toolchain":"1.100.1","guest_target":"wasm32-unknown-unknown",
+                   "guest_source_sha256":hashlib.sha256(source).hexdigest(),
+                   "guest":{"bytes":len(wasm),"sha256":digest},"cases":cases,
+                   "signed_fixture_verified":True,"fixture_key_only":True,"release_eligible":False,
+                   "device_verified":False,"base_apk_rebuilt":False}
+          (dest/"receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
+          print(json.dumps(receipt,sort_keys=True))
+          PY
+          cp platform/rust-plugin-rank-guest/Cargo.lock ci-rank-guest/guest.lock
+          cp platform/rust-plugin-execution/Cargo.lock ci-rank-guest/execution.lock
+          (cd ci-rank-guest; sha256sum *.json *.txt *.log *.lock > SHA256SUMS)
+          git diff --exit-code
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-compiled-rank-guest-check-${{ github.sha }}-${{ matrix.target }}
+          path: ci-rank-guest/
+          if-no-files-found: error
+          retention-days: 7

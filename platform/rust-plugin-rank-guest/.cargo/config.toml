@@ -1,0 +1,8 @@
+[target.wasm32-unknown-unknown]
+rustflags = [
+    "-C", "link-arg=-zstack-size=32768",
+    "-C", "link-arg=--initial-memory=131072",
+    "-C", "link-arg=--max-memory=524288",
+    "-C", "link-arg=--export-memory",
+    "-C", "link-arg=--no-entry",
+]

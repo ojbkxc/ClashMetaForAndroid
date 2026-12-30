@@ -9,6 +9,7 @@ description = "Optional private one-shot plugin worker protocol and Linux superv
 
 [features]
 default = []
+compiled-guest = ["worker", "supervisor"]
 worker = ["dep:lxseek-rust-plugin-runtime", "dep:libc"]
 supervisor = ["dep:lxseek-rust-plugin-package", "dep:lxseek-rust-control", "dep:sha2", "dep:tempfile", "dep:libc"]
 
@@ -27,6 +28,11 @@ libc = { version = "=0.2.192", optional = true }
 name = "lxseek-plugin-worker"
 path = "src/bin/worker.rs"
 required-features = ["worker"]
+
+[[test]]
+name = "compiled_rank_guest"
+path = "tests/compiled_rank_guest.rs"
+required-features = ["compiled-guest"]
 
 [dev-dependencies]
 wat = { version = "=1.228.0", default-features = false }
