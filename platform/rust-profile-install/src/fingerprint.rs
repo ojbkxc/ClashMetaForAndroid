@@ -29,7 +29,8 @@ impl TreeFingerprint {
         self.primary_sha256 != [0; 32] && self.tree_sha256 != [0; 32]
     }
 }
-struct Scan {
+struct Scan<'a> {
+    capture: Option<&'a mut Vec<u8>>,
     hasher: Sha256,
     primary: Option<[u8; 32]>,
     entries: usize,
@@ -85,12 +86,12 @@ fn entry_name(raw: &std::ffi::OsStr) -> Result<String, Error> {
     }
     Ok(s.to_owned())
 }
-fn frame(scan: &mut Scan, tag: u8, path: &str) {
+fn frame(scan: &mut Scan<'_>, tag: u8, path: &str) {
     scan.hasher.update([tag]);
     scan.hasher.update((path.len() as u32).to_le_bytes());
     scan.hasher.update(path.as_bytes());
 }
-fn walk(path: &Path, label: &str, depth: usize, scan: &mut Scan) -> Result<(), Error> {
+fn walk(path: &Path, label: &str, depth: usize, scan: &mut Scan<'_>) -> Result<(), Error> {
     if depth > MAX_DEPTH || label.len() > MAX_PATH {
         return Err(Error::Invalid);
     }
@@ -168,6 +169,9 @@ fn walk(path: &Path, label: &str, depth: usize, scan: &mut Scan) -> Result<(), E
             return Err(Error::Changed);
         }
         digest.update(&buffer[..n]);
+        if let (true, Some(bytes)) = (primary, &mut scan.capture) {
+            bytes.extend_from_slice(&buffer[..n]);
+        }
     }
     if scan.sync {
         reader.get_ref().sync_all().map_err(|_| Error::Storage)?;
@@ -191,12 +195,17 @@ fn walk(path: &Path, label: &str, depth: usize, scan: &mut Scan) -> Result<(), E
     }
     Ok(())
 }
-fn scan(path: &Path, sync: bool) -> Result<TreeFingerprint, Error> {
+pub(super) fn scan(
+    path: &Path,
+    sync: bool,
+    capture: Option<&mut Vec<u8>>,
+) -> Result<TreeFingerprint, Error> {
     let m = fs::symlink_metadata(path).map_err(|_| Error::Storage)?;
     if !m.is_dir() || m.file_type().is_symlink() {
         return Err(Error::Invalid);
     }
     let mut scan = Scan {
+        capture,
         hasher: Sha256::new(),
         primary: None,
         entries: 0,
@@ -216,10 +225,10 @@ fn scan(path: &Path, sync: bool) -> Result<TreeFingerprint, Error> {
 /// Never follows symlinks or Unix hardlinks. The host must exclude hostile
 /// same-UID writers/ancestors and hold current profile edit/owner generation.
 pub fn fingerprint(path: &Path) -> Result<TreeFingerprint, Error> {
-    scan(path, false)
+    scan(path, false, None)
 }
 pub(crate) fn sync_tree(path: &Path) -> Result<(), Error> {
-    scan(path, true).map(|_| ())
+    scan(path, true, None).map(|_| ())
 }
 pub(crate) fn read_tree(path: &Path) -> Result<Option<TreeFingerprint>, Error> {
     match fs::symlink_metadata(path) {

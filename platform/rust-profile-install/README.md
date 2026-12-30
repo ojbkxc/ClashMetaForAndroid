@@ -157,3 +157,12 @@ cross-process host edit-lock integration, Device/ARM64 JNI, Windows/macOS
 native manager, Android upgrade/schema migration, APK or production release
 tested or changed. All remain pending before removing the old path or
 enabling the new version's production profile installation.
+
+### Reading a committed profile
+
+Under the same exclusive lease, pass fresh authoritative metadata and the
+expected version to `project_installed`. The existing bounded fingerprint
+scan captures only the primary bytes as it hashes them. A pending checkpoint,
+stale metadata or changed cache prevents the projection from running. Return
+only the display fields needed by the host and keep credentials local.
+Ordinary fingerprint and sync calls retain no file contents.

@@ -409,3 +409,36 @@ pub fn recover(
     clear_marker(&root, &c)?;
     Ok(Recovery::RolledBack)
 }
+
+/// Project the exact installed primary under the caller's exclusive profile
+/// lease. Keep that lease through the callback. No raw bytes reach the caller
+/// until the whole tree matches its independently recorded version.
+pub fn project_installed<T>(
+    root: &Path,
+    profile: [u8; 16],
+    expected: Version,
+    observed: MetadataObservation,
+    project: impl FnOnce(&[u8]) -> T,
+) -> Result<T, Error> {
+    if profile == [0; 16] || !expected.valid() {
+        return Err(Error::Invalid);
+    }
+    if !metadata_matches(observed, profile, Some(expected)) {
+        return Err(Error::Conflict);
+    }
+    let root = root_dir(root)?;
+    if read_marker(&root)?.is_some() {
+        return Err(Error::CheckpointRequired);
+    }
+    match fs::symlink_metadata(root.join(PREVIOUS)) {
+        Ok(_) => return Err(Error::CheckpointRequired),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(Error::Storage),
+    }
+    let mut bytes = Vec::new();
+    let tree = fingerprint::scan(&root.join(INSTALLED), false, Some(&mut bytes))?;
+    if tree != expected.tree {
+        return Err(Error::Changed);
+    }
+    Ok(project(&bytes))
+}

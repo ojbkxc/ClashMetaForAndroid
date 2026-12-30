@@ -523,3 +523,31 @@ fn real_process_exit_after_durable_checkpoint_or_placement_reopens_and_recovers(
         f.clean();
     }
 }
+
+#[test]
+fn projection_reads_only_verified_installed_bytes() {
+    let f = Fixture::new();
+    let (old, new) = f.initial();
+    let current = seen(Some(old));
+    let read = |obs| project_installed(f.root(), PROFILE, old, obs, |b| b == b"old-fixture");
+    assert_eq!(read(current), Ok(true));
+    assert_eq!(read(seen(Some(new))), Err(Error::Conflict));
+    assert_eq!(read(MetadataObservation::Unknown), Err(Error::Conflict));
+    let pending = prepare(f.root(), PROFILE, Some(old), new, current).unwrap();
+    assert_eq!(read(current), Err(Error::CheckpointRequired));
+    let _ = pending.place(current).unwrap();
+    assert_eq!(read(current), Err(Error::CheckpointRequired));
+}
+
+#[test]
+fn projection_never_exposes_bytes_from_a_changed_tree() {
+    for path in ["config.yaml", "providers/cache.yaml"] {
+        let f = Fixture::new();
+        let (old, _) = f.initial();
+        fs::write(f.path(INSTALLED).join(path), b"replacement").unwrap();
+        let result = project_installed::<()>(f.root(), PROFILE, old, seen(Some(old)), |_| {
+            panic!("unverified content reached projection")
+        });
+        assert_eq!(result, Err(Error::Changed));
+    }
+}
