@@ -138,13 +138,35 @@ jobs:
           out="$RUNNER_TEMP/plugin-bundles"
           fixture="$RUNNER_TEMP/plugin-installed-rank-fixture"
           mkdir -m 700 "$fixture"
-          unset RUSTFLAGS
           guest_crate="$GITHUB_WORKSPACE/platform/rust-plugin-rank-guest"
           guest_source="$guest_crate/src/lib.rs"
-          cargo build --locked --offline --release --manifest-path "$guest_crate/Cargo.toml" --target wasm32-unknown-unknown
+          # Cargo discovers .cargo/config.toml from cwd, not manifest-path.
+          # Use the same guest-local linker flags as the compiled guest gate;
+          # isolate native strip flags and all higher-priority Rustflag vars
+          # to this build only. The normalizer must still reject unbounded memory.
+          (
+            cd "$guest_crate"
+            env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_RUSTFLAGS \
+              -u CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS -u CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER \
+              cargo build --locked --offline --release --target wasm32-unknown-unknown
+          )
           raw="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/lxseek_rust_plugin_rank_guest.wasm"
           guest="$fixture/candidate-rank-hint.wasm"
-          python3 -B "$guest_crate/tools/normalize_exports.py" "$raw" "$guest"
+          python3 -B "$guest_crate/tools/normalize_exports.py" "$raw" "$guest" | tee "$out/guest-artifact-receipt.txt"
+          python3 -B - "$raw" "$guest" "$out/guest-artifact-receipt.txt" <<'PYTHON'
+          import hashlib,sys
+          from pathlib import Path
+          raw,guest,receipt=map(Path,sys.argv[1:])
+          rows=receipt.read_text().splitlines()
+          expected=[]
+          for kind,p in (("compiler",raw),("candidate",guest)):
+              size=p.stat().st_size
+              assert 0<size<=2*1024*1024
+              data=p.read_bytes()
+              assert len(data)==size
+              expected.append(f"{kind}_bytes={size} {kind}_sha256={hashlib.sha256(data).hexdigest()}")
+          assert rows[:2]==expected and len(rows)==3
+          PYTHON
           cargo test --locked --offline --release --manifest-path platform/rust-plugin-manager/Cargo.toml --target "$TARGET" --no-default-features --features installed-host-fixture --test local_cli --no-run --message-format=json > "$fixture/test-artifacts.jsonl"
           export FIXTURE="$fixture"
           test_exe="$(python3 -B - <<'PYTHON'
