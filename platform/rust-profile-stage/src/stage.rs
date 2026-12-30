@@ -232,7 +232,7 @@ pub fn prepare_download(
     previous: PrimaryState,
     operation: [u8; 16],
     expected_len: Option<u64>,
-    mut reader: impl Read,
+    reader: impl Read,
 ) -> Result<DownloadStage, StageError> {
     if operation == [0; 16] || expected_len.is_some_and(|n| n == 0 || n > MAX_PROFILE_BYTES) {
         return Err(StageError::Invalid);
@@ -261,7 +261,11 @@ pub fn prepare_download(
     let transfer = (|| {
         let mut hash = Sha256::new();
         let mut count = 0u64;
-        let mut buffer = vec![0; BUFFER_BYTES];
+        // One extra byte detects overrun without draining an entire
+        // additional network buffer after the declared length.
+        let limit = expected_len.unwrap_or(MAX_PROFILE_BYTES);
+        let mut reader = reader.take(limit + 1);
+        let mut buffer = vec![0; BUFFER_BYTES.min((limit + 1) as usize)];
         loop {
             let n = reader.read(&mut buffer).map_err(|_| StageError::Network)?;
             if n == 0 {

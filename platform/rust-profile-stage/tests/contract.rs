@@ -347,3 +347,61 @@ fn http_receipt_accepts_only_complete_success_before_staging() {
     }
     assert_eq!(check_primary_status(0), Err(StageError::Invalid));
 }
+
+#[test]
+fn response_rejects_early_and_stops_at_first_extra_byte() {
+    let f = Fixture::new();
+    let mut body = Cursor::new(b"excess bytes");
+    for (status, expected) in [(401, StageError::Http(401)), (206, StageError::Invalid)] {
+        let response = PrimaryResponse {
+            status,
+            userinfo: &["total=123"],
+            interval: &[],
+            decoded_len: None,
+            body: &mut body,
+        };
+        let result = prepare_response(f.dir(), PrimaryState::Absent, [1; 16], response);
+        assert_eq!(result.err(), Some(expected));
+        assert_eq!(body.position(), 0);
+    }
+    err(
+        prepare_download(f.dir(), PrimaryState::Absent, [1; 16], Some(2), &mut body),
+        StageError::Invalid,
+    );
+    assert_eq!(body.position(), 3);
+    assert_eq!(f.entries(), 0);
+}
+
+#[test]
+fn metadata_stays_bound_to_the_complete_published_response() {
+    let f = Fixture::new();
+    let stage = || {
+        let response = PrimaryResponse {
+            status: 200,
+            userinfo: &["unknown=private; total=500; download=35"],
+            interval: &["6"],
+            decoded_len: Some(3),
+            body: &b"new"[..],
+        };
+        let prior = primary_state(f.dir()).unwrap();
+        prepare_response(f.dir(), prior, [2; 16], response).unwrap()
+    };
+    let stale = stage();
+    f.write(b"other");
+    assert_eq!(stale.publish().err(), Some(StageError::Changed));
+    f.assert_primary(b"other");
+    assert_eq!(f.entries(), 1);
+    let published = stage().publish().unwrap();
+    assert_eq!(published.published().state, state(b"new"));
+    assert_eq!(published.into_metadata(state(b"other")), None);
+    let current = stage().publish().unwrap();
+    let metadata = current.into_metadata(state(b"new"));
+    #[cfg(unix)]
+    {
+        let metadata = metadata.unwrap();
+        assert_eq!(metadata.user_info(), "download=35;total=500");
+        assert_eq!(metadata.interval(), "6");
+    }
+    #[cfg(not(unix))]
+    assert_eq!(metadata, None);
+}

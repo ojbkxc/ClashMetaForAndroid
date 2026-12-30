@@ -126,3 +126,14 @@ No Android ARM64 JNI, Windows/macOS native file behavior, real network,
 account/real subscription, real parser/Meow activation, actual native
 durability/power-loss, final install or cross-process lock race integration
 has been tested. No Go binary or old release was removed or updated.
+
+### Single-response staging
+
+Use `prepare_response` for a primary HTTP response. Rejected status codes
+and oversized headers stop before body reads. A declared length overrun
+consumes at most one extra decoded byte. The move-only receipt retains only
+normalized numeric metadata and the processing-file identity. Keep the
+receipt within the same profile, operation and generation lease. After
+validation and a confirmed install, call `into_metadata` with the original
+source state recorded for that operation. A mismatch or uncertain directory
+flush yields no metadata. No network or Android adapter is activated here.
