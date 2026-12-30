@@ -121,3 +121,12 @@
 -keep class com.github.kr328.clash.service.traffic.TrafficHistoryWireRank { public static final com.github.kr328.clash.service.traffic.TrafficHistoryWireRank$Companion Companion; }
 -keep class com.github.kr328.clash.service.traffic.TrafficHistoryWireRank$Companion { public kotlinx.serialization.KSerializer serializer(); }
 -keep class com.github.kr328.clash.service.traffic.TrafficHistoryWireRank$$serializer { *; }
+
+# Service-only history view heartbeat travels in the existing rank Parcelable.
+-keep class com.github.kr328.clash.core.model.ActiveTrafficRanking {
+    public static final com.github.kr328.clash.core.model.ActiveTrafficRanking$CREATOR CREATOR;
+    public boolean getHistoryViewRenewed();
+    public void writeToParcel(android.os.Parcel, int);
+}
+-keep class com.github.kr328.clash.core.model.ActiveTrafficRanking$CREATOR { *; }
+-keep class com.github.kr328.clash.core.model.ActiveTrafficRanking$$serializer { *; }

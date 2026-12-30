@@ -75,3 +75,57 @@ IP literals and no queries or engine startup. Validator and static source
 inspection are not device proof or promises about resolution, cache/host
 environment, DNS policy or network availability. No actual subscription,
 user profile, TLS/transport security behavior or release is modified.
+
+## Fixed field diagnostics (e2789308 candidate)
+
+Admission is unchanged. The generic Rust contract still reports
+`dns_options` through `ImportError::code()`; only the private UI-facing
+diagnostic reports one of eleven finite codes. These identify the first
+recognized failing category, not all errors: enable, enhanced-mode, fake-ip
+range, listen, IPv6, filter, main/default/node resolver list, policy, or
+generic DNS settings. Unknown keys, values, resolver URLs, credentials,
+domains and raw parser errors never enter the diagnostic. This is a
+compatibility rejection, not evidence of a network failure.
+
+The original JNI op 1/2 remains raw normalized primary or null. Private ops
+9/10 perform the same bounded primary-only normalization once and return
+byte 0 + exact nonempty primary (at most 8 MiB) or byte 1 + a fixed ASCII
+DNS error (or generic format). Op 3 now returns the same finite field
+diagnostic for installed primaries. Kotlin accepts only exact finite codes,
+rejects malformed/oversized/unknown frames before creating a storage temp
+file, writes only bytes after the success marker, and erases the buffer.
+An older component returning null or an unknown frame cannot be treated as
+an imported profile. No second normalization, write retry, or fallback
+engine is introduced. The original profile/install transaction and previous
+usable subscription are preserved on rejection.
+
+Further compatibility requires actual pinned validator and paired Go
+semantic fixtures, not acceptance based merely on RawDns having a field:
+
+- The FFI enforces its in-process resolver with fake-IP reverse domain
+  mapping (engine.rs 605–635, 777–852). It strips the listener and sniffer.
+  The actual Android TUN reader handles only IPv4 UDP DNS packets;
+  TCP/53 flows are not implemented by that DNS path (tun2socks.rs
+  297, 392–439, 924–987). DNS upstream address family, AAAA response
+  permission and Android VPN address family are distinct.
+- The core does model other ranges, resolver modes, filter patterns and
+  encrypted DNS (meow-config/src/raw.rs 1276–1328,
+  dns_parser.rs 379–399, 581–679, 680–853; meow-dns/src/upstream.rs).
+  That is not proof that current Android or old Go behavior is equivalent.
+  For each candidate, compare exact authored/effective DNS and
+  rules, live resolver setting receipt, and old Go interpretation before
+  enabling it. Different defaults, implicit bootstrap, filter matcher
+  ordering, cache lifetime, or hidden system resolver use are blockers.
+- Host tests should use only reserved IP literals and synthetic domain
+  labels: enabled/disabled and omitted options, each resolver list,
+  policy/filter conflict and malformed entries, exact TLS endpoint/identity
+  preservation, storage rollback, IPv6-disabled/unknown states, and range
+  overlap rejection. Verify actual startup-equivalent FFI transform with
+  captive portal disabled; the old nativeValidateConfig path defaults that
+  policy differently, so native parser success alone is not a device
+  startup receipt. Do not enable any unsupported field or change the user's
+  DNS choices to avoid a validation failure.
+
+The reduced JNI JVM test exercises the actual parser adapter under
+`-ea -Xcheck:jni`; it does not load the Android VPN runtime or issue DNS
+requests. Full pinned native Android and device validation remain separate.

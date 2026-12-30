@@ -17,8 +17,9 @@ import org.junit.Test
 class HomeTrafficHistoryPortTest {
     private val scope = TrafficHistoryScope(ConnectionEngine.RUST, UUID(1, 1))
     private val other = TrafficHistoryScope(ConnectionEngine.GO, UUID(2, 1))
-    private fun ranking(s: TrafficHistoryScope) =
-        ActiveTrafficRanking(s.profileId.toString(), 1L, true, emptyList(), emptyList(), emptyList())
+    private fun ranking(s: TrafficHistoryScope, renewed: Boolean = true) =
+        ActiveTrafficRanking(s.profileId.toString(), 1L, true, emptyList(), emptyList(), emptyList(),
+            historyViewRenewed = renewed)
 
     private inner class Manager : HistoryBoundManager {
         var current = true
@@ -206,4 +207,24 @@ class HomeTrafficHistoryPortTest {
         assertEquals(2, m.reads)
         assertTrue(m.samples.isEmpty())
     }
+    @Test fun liveOrdinaryFallbackDoesNotRenewExpiredHistoryViewAndDoesNotFlicker() = runBlocking {
+        val h = Harness(); val m = h.manager
+        assertNotNull(h.port.sampleActiveRanking(scope))
+        h.elapsed = 30_000
+        m.answer = { ranking(it, renewed = false) }
+        assertNotNull(h.port.sampleActiveRanking(scope))
+        assertEquals(1, m.opens.size)
+        h.elapsed = 40_001
+        assertNotNull(h.port.sampleActiveRanking(scope))
+        assertEquals(2, m.opens.size)
+        assertEquals(listOf(m.opens.first()), m.closes)
+        assertEquals(3, m.samples.size) // no fallback duplication
+        m.answer = { ranking(it, renewed = true) }
+        h.elapsed = 70_000
+        assertNotNull(h.port.sampleActiveRanking(scope))
+        h.elapsed = 99_000
+        assertNotNull(h.port.sampleActiveRanking(scope))
+        assertEquals(2, m.opens.size) // valid heartbeat retains baseline beyond 40s absolute age
+    }
+
 }

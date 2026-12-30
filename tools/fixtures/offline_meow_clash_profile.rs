@@ -67,14 +67,7 @@ fn ordinary_static_clash_profile_reaches_pinned_offline_loader() {
     meow_config::set_offline_validate(true);
     // Empty maps are explicit and must survive both source and runtime
     // preparation. They configure no provider and no payload or path I/O.
-    use sha2::{Digest, Sha256};
-    assert_eq!(
-        format!(
-            "{:x}",
-            Sha256::digest(format!("{STATIC}{SAFE_OPTIONS}").as_bytes())
-        ),
-        "c25b9719c18f28404f9e7a2df2d117bbf73699afd5896db913e389793515ad0b"
-    );
+    // The host driver checks the exact shared Go/Rust fixture bytes and SHA.
     let source = format!("{STATIC}{SAFE_OPTIONS}proxy-providers: {{}}\nrule-providers: {{}}\n");
     let source_bytes = source.as_bytes();
     for origin in [Origin::LocalFile, Origin::Fetched] {

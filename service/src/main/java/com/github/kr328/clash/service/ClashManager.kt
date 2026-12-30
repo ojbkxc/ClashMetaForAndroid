@@ -128,6 +128,7 @@ class ClashManager(private val context: Context) : IClashManager,
                 }
                 val snapshot = if (viewId == null) {
                     Clash.queryActiveTrafficRanking(expectedProfileId, generation, liveSite, verifyApplication = verifyDisplay)
+                        .copy(historyViewRenewed = false)
                 } else {
                     historyAwareRank(expectedProfileId, viewId, generation, liveSite, verifyDisplay) { callContext.ensureActive() }
                 }
@@ -157,10 +158,14 @@ class ClashManager(private val context: Context) : IClashManager,
             if (retry != TrafficHistoryCoordinator.Outcome.RETRY_EXACT) retireHistorySources()
             ensureActive()
             return Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay)
+                .copy(historyViewRenewed = false)
         }
         ensureActive()
-        val permit = history.prepareCapture(profile, viewId)
-            ?: return Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay)
+        val admission = history.prepareCapture(profile, viewId)
+        fun renewed(snapshot: ActiveTrafficRanking?): ActiveTrafficRanking? =
+            snapshot?.copy(historyViewRenewed = admission?.renewal?.let(history::confirmRenewal) == true)
+        val permit = admission?.permit
+            ?: return renewed(Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay))
         var finished = false
         var retire: (() -> Unit)? = null
         try {
@@ -185,7 +190,7 @@ class ClashManager(private val context: Context) : IClashManager,
                 val capture = rustHistory.begin(permit, currentScope, currentEpoch,
                     { RustTrafficCaptureRequest.CaptureClock(System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos()) },
                     verifyHistoryApp, strictSite, verifyLeaf, ensureActive)
-                    ?: return Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay)
+                    ?: return renewed(Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay))
                 retire = { rustHistory.retire(capture) }
                 snapshot = Clash.queryActiveTrafficRanking(profile, generation, liveSite,
                     historyCapture = capture.request, verifyApplication = verifyDisplay)
@@ -195,21 +200,21 @@ class ClashManager(private val context: Context) : IClashManager,
                 val capture = goHistory.begin(permit, currentScope, currentEpoch,
                     { GoTrafficCaptureRequest.CaptureClock(System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos()) },
                     verifyHistoryApp, strictSite, verifyLeaf, ensureActive)
-                    ?: return Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay)
+                    ?: return renewed(Clash.queryActiveTrafficRanking(profile, generation, liveSite, verifyApplication = verifyDisplay))
                 retire = { goHistory.retire(capture) }
                 snapshot = capture.request.readRanking(profile, generation, verifyDisplay)
                 ensureActive()
                 receipt = goHistory.receipt(capture, currentScope(), currentEpoch())
             }
             if (snapshot == null || snapshot.profileId != profile || snapshot.generation != generation || receipt == null)
-                return snapshot
+                return renewed(snapshot)
             val result = history.complete(permit, receipt)
             when (result) {
                 TrafficHistoryCoordinator.Outcome.CONFIRMED,
                 TrafficHistoryCoordinator.Outcome.RETRY_EXACT -> finished = true
                 else -> Unit
             }
-            return snapshot
+            return renewed(snapshot)
         } finally {
             if (!finished) {
                 history.cancelCapture(permit)

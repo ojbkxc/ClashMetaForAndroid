@@ -32,4 +32,14 @@
     <string name="subscription_issue_rust_options">This Rust build does not yet support the subscription’s local listener or other advanced options. Use a compatible configuration or the Go build. Your existing subscription is unchanged.</string>
     <string name="subscription_issue_rust_format">The Rust core could not validate this subscription. Your existing subscription is unchanged.</string>
     <string name="subscription_issue_rust_core">The Rust core is unavailable for subscription validation. Check the installed app and use a verified build. Your existing subscription is unchanged.</string>
+    <string name="subscription_issue_rust_dns_enable">This Rust preview cannot apply the subscription’s DNS enable (dns.enable). Your existing subscription is unchanged. Use the Go build.</string>
+    <string name="subscription_issue_rust_dns_enhanced_mode">This Rust preview cannot apply the subscription’s DNS mode (dns.enhanced-mode). Your existing subscription is unchanged. Use the Go build.</string>
+    <string name="subscription_issue_rust_dns_fake_ip_range">This Rust preview cannot apply the subscription’s DNS address pool (dns.fake-ip-range). Your existing subscription is unchanged. Use the Go build.</string>
+    <string name="subscription_issue_rust_dns_listen">This Rust preview cannot apply the subscription’s DNS listener (dns.listen). Your existing subscription is unchanged. Use the Go build.</string>
+    <string name="subscription_issue_rust_dns_ipv6">This Rust preview cannot apply the subscription’s DNS IPv6 settings. Your existing subscription is unchanged. Use the Go build.</string>
+    <string name="subscription_issue_rust_dns_filter">This Rust preview cannot apply the subscription’s DNS domain filter (dns.fake-ip-filter). Your existing subscription is unchanged. Use the Go build.</string>
+    <string name="subscription_issue_rust_dns_nameserver">This Rust preview cannot apply the subscription’s Main DNS servers (dns.nameserver). Your existing subscription is unchanged. Use the Go build.</string>
+    <string name="subscription_issue_rust_dns_default_nameserver">This Rust preview cannot apply the subscription’s Bootstrap DNS servers (dns.default-nameserver). Your existing subscription is unchanged. Use the Go build.</string>
+    <string name="subscription_issue_rust_dns_proxy_server_nameserver">This Rust preview cannot apply the subscription’s Node DNS servers (dns.proxy-server-nameserver). Your existing subscription is unchanged. Use the Go build.</string>
+    <string name="subscription_issue_rust_dns_policy">This Rust preview cannot apply the subscription’s DNS resolver policy or fallback settings. Your existing subscription is unchanged. Use the Go build.</string>
 </resources>

@@ -28,23 +28,30 @@ fn profile(dns: Value) -> Vec<u8> {
 }
 fn reject(value: Value) {
     let bytes = profile(value);
-    assert_eq!(checked_runtime(&bytes).err(), Some(ImportError::DnsOptions));
     assert_eq!(
-        checked_native_tree(&bytes).err(),
-        Some(ImportError::DnsOptions)
+        checked_runtime(&bytes).err().map(ImportError::code),
+        Some("dns_options")
     );
     assert_eq!(
-        project_home_regions(&bytes, |_| panic!("invalid profile reached presentation")).err(),
-        Some(ImportError::DnsOptions)
+        checked_native_tree(&bytes).err().map(ImportError::code),
+        Some("dns_options")
+    );
+    assert_eq!(
+        project_home_regions(&bytes, |_| panic!("invalid profile reached presentation"))
+            .err()
+            .map(ImportError::code),
+        Some("dns_options")
     );
     for origin in [Origin::Fetched, Origin::LocalFile] {
         assert_eq!(
-            normalize(&bytes, origin).err(),
-            Some(ImportError::DnsOptions)
+            normalize(&bytes, origin).err().map(ImportError::code),
+            Some("dns_options")
         );
         assert_eq!(
-            normalize_primary_bytes(&bytes, origin).err(),
-            Some(ImportError::DnsOptions)
+            normalize_primary_bytes(&bytes, origin)
+                .err()
+                .map(ImportError::code),
+            Some("dns_options")
         );
     }
 }
@@ -183,4 +190,55 @@ fn yaml_and_wrapped_native_dns_remain_exact_and_duplicate_policy_rejected() {
         .replace("  enable: true", "  enable: true\n  enable: false");
     assert!(checked_native_tree(duplicate.as_bytes()).is_err());
     assert!(normalize_primary_bytes(duplicate.as_bytes(), Origin::Fetched).is_err());
+}
+
+#[test]
+fn diagnostics_are_fixed_categories_not_authored_values() {
+    for (key, value, expected) in [
+        ("enable", json!(false), "dns_enable"),
+        ("enhanced-mode", json!("private-value"), "dns_enhanced_mode"),
+        ("fake-ip-range", json!("private-value"), "dns_fake_ip_range"),
+        ("listen", json!("private-value"), "dns_listen"),
+        ("ipv6", json!(true), "dns_ipv6"),
+        ("fake-ip-filter", json!(["private.invalid"]), "dns_filter"),
+        (
+            "nameserver",
+            json!(["https://secret@private.invalid/private"]),
+            "dns_nameserver",
+        ),
+        (
+            "default-nameserver",
+            json!(["private.invalid"]),
+            "dns_default_nameserver",
+        ),
+        (
+            "proxy-server-nameserver",
+            json!(["private.invalid"]),
+            "dns_proxy_server_nameserver",
+        ),
+        (
+            "nameserver-policy",
+            json!({"private.invalid":"private-value"}),
+            "dns_policy",
+        ),
+        ("private.invalid", json!("secret"), "dns_options"),
+    ] {
+        let mut v = dns();
+        v[key] = value;
+        let bytes = profile(v);
+        let wrapped = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes);
+        let error = checked_runtime(&bytes).unwrap_err();
+        assert_eq!(error.code(), "dns_options");
+        assert_eq!(error.diagnostic_code(), expected);
+        for input in [&bytes[..], wrapped.as_bytes()] {
+            for origin in [Origin::Fetched, Origin::LocalFile] {
+                assert_eq!(
+                    normalize_primary_bytes(input, origin)
+                        .unwrap_err()
+                        .diagnostic_code(),
+                    expected
+                );
+            }
+        }
+    }
 }

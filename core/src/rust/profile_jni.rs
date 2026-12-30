@@ -13,7 +13,7 @@ fn execute(op: jint, source: &[u8], request: &[u8]) -> Option<Vec<u8>> {
     if source.len() > profile::MAX_BYTES
         || request.len() > MAX_REQUEST
         || (op == 8) != source.is_empty()
-        || (op <= 4) != request.is_empty()
+        || (op <= 4 || matches!(op, 9 | 10)) != request.is_empty()
     {
         return None;
     }
@@ -28,7 +28,7 @@ fn execute(op: jint, source: &[u8], request: &[u8]) -> Option<Vec<u8>> {
         }
         3 => match profile::checked_runtime(source) {
             Ok(runtime) => format!("ok:{runtime}").into_bytes(),
-            Err(error) => error.code().as_bytes().to_vec(),
+            Err(error) => error.diagnostic_code().as_bytes().to_vec(),
         },
         4 => {
             profile::project_home_regions(source, |names| serde_json::to_vec(names).ok()).ok()??
@@ -55,6 +55,32 @@ fn execute(op: jint, source: &[u8], request: &[u8]) -> Option<Vec<u8>> {
             let metadata =
                 lxseek_rust_profile_stage::clean_subscription_metadata(&info, &hours).ok()?;
             serde_json::to_vec(&[metadata.user_info(), metadata.interval()]).ok()?
+        }
+        // Private framed import. Previous 1/2 callers retain their raw/null
+        // contract. Only fixed DNS diagnostics leave a failed parser.
+        9 | 10 => {
+            let origin = if op == 9 {
+                profile::Origin::LocalFile
+            } else {
+                profile::Origin::Fetched
+            };
+            match profile::normalize_primary_bytes(source, origin) {
+                Ok(mut primary) => {
+                    primary.insert(0, 0);
+                    primary
+                }
+                Err(error) => {
+                    let code = if error.code() == "dns_options" {
+                        error.diagnostic_code()
+                    } else {
+                        "format"
+                    };
+                    let mut receipt = Vec::with_capacity(code.len() + 1);
+                    receipt.push(1);
+                    receipt.extend_from_slice(code.as_bytes());
+                    receipt
+                }
+            }
         }
         _ => return None,
     };

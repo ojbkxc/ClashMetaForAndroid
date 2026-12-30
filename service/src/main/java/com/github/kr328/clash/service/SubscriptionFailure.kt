@@ -16,6 +16,16 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     RustWebsiteRoutes(R.string.subscription_issue_rust_website_routes),
     RustProviders(R.string.subscription_issue_rust_providers),
     RustDns(R.string.subscription_issue_rust_dns),
+    RustDnsEnable(R.string.subscription_issue_rust_dns_enable),
+    RustDnsMode(R.string.subscription_issue_rust_dns_enhanced_mode),
+    RustDnsRange(R.string.subscription_issue_rust_dns_fake_ip_range),
+    RustDnsListen(R.string.subscription_issue_rust_dns_listen),
+    RustDnsIpv6(R.string.subscription_issue_rust_dns_ipv6),
+    RustDnsFilter(R.string.subscription_issue_rust_dns_filter),
+    RustDnsNameserver(R.string.subscription_issue_rust_dns_nameserver),
+    RustDnsDefaultNameserver(R.string.subscription_issue_rust_dns_default_nameserver),
+    RustDnsProxyNameserver(R.string.subscription_issue_rust_dns_proxy_server_nameserver),
+    RustDnsPolicy(R.string.subscription_issue_rust_dns_policy),
     RustOptions(R.string.subscription_issue_rust_options),
     RustFormat(R.string.subscription_issue_rust_format),
     RustCore(R.string.subscription_issue_rust_core),
@@ -31,7 +41,10 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     Unknown(R.string.subscription_issue_unknown);
 
     val rustCompatibility: Boolean get() = this in setOf(
-        RustCredentials, RustProtocol, RustRules, RustAppRoutes, RustWebsiteRoutes, RustProviders, RustDns, RustOptions, RustFormat, RustCore
+        RustCredentials, RustProtocol, RustRules, RustAppRoutes, RustWebsiteRoutes, RustProviders,
+        RustDns, RustDnsEnable, RustDnsMode, RustDnsRange, RustDnsListen, RustDnsIpv6, RustDnsFilter,
+        RustDnsNameserver, RustDnsDefaultNameserver, RustDnsProxyNameserver, RustDnsPolicy,
+        RustOptions, RustFormat, RustCore
     )
 
     /** Keep a disabled schedule disabled; permanent failures retry on the normal interval. */
@@ -100,6 +113,16 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
                 "subscription:rust:website-routes" -> RustWebsiteRoutes
                 "subscription:rust:providers" -> RustProviders
                 "subscription:rust:dns" -> RustDns
+                "subscription:rust:dns:enable" -> RustDnsEnable
+                "subscription:rust:dns:enhanced-mode" -> RustDnsMode
+                "subscription:rust:dns:fake-ip-range" -> RustDnsRange
+                "subscription:rust:dns:listen" -> RustDnsListen
+                "subscription:rust:dns:ipv6" -> RustDnsIpv6
+                "subscription:rust:dns:filter" -> RustDnsFilter
+                "subscription:rust:dns:nameserver" -> RustDnsNameserver
+                "subscription:rust:dns:default-nameserver" -> RustDnsDefaultNameserver
+                "subscription:rust:dns:proxy-server-nameserver" -> RustDnsProxyNameserver
+                "subscription:rust:dns:policy" -> RustDnsPolicy
                 "subscription:rust:options" -> RustOptions
                 "subscription:rust:format" -> RustFormat
                 "subscription:rust:core" -> RustCore

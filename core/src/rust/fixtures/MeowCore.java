@@ -69,6 +69,26 @@ public final class MeowCore {
         assert !new String(call(7, primary, "{}"), UTF_8).contains("fixture");
         String meta = new String(call(8, empty, "[[\"upload=1;unknown=private;total=120\"],[\"6\"]]"), UTF_8);
         assert meta.equals("[\"upload=1;total=120\",\"6\"]");
+        // Same primary-only result for old and new import operations.
+        for (int op : new int[]{9, 10}) {
+            byte[] framed = call(op, largeEnvelope, "");
+            assert framed[0] == 0;
+            assert Arrays.equals(largePrimary, Arrays.copyOfRange(framed, 1, framed.length));
+            String dns = "{\"enable\":true,\"enhanced-mode\":\"fake-ip\","
+                + "\"fake-ip-range\":\"28.0.0.0/8\",\"ipv6\":false,\"fake-ip-filter\":[],"
+                + "\"nameserver\":[\"https://secret@private.invalid/fixture\"],"
+                + "\"default-nameserver\":[\"192.0.2.53\"],\"proxy-server-nameserver\":[\"203.0.113.53\"]}";
+            byte[] denied = ("{\"mode\":\"rule\",\"rules\":[\"MATCH,REJECT\"],"
+                + "\"proxies\":[{\"name\":\"test\",\"type\":\"anytls\",\"server\":\"example.invalid\","
+                + "\"port\":443,\"password\":\"fixture\"}],\"dns\":" + dns + "}").getBytes(UTF_8);
+            byte[] refused = call(op, denied, "");
+            assert refused[0] == 1 && new String(refused, 1, refused.length - 1, UTF_8).equals("dns_nameserver");
+            assert new String(call(3, denied, ""), UTF_8).equals("dns_nameserver");
+            assert call(op - 8, denied, "") == null;
+            byte[] unknown = call(op, "bad profile".getBytes(UTF_8), "");
+            assert unknown[0] == 1 && new String(unknown, 1, unknown.length - 1, UTF_8).equals("format");
+            assert call(op, denied, "extra") == null;
+        }
         assert call(0, primary, "") == null;
         assert call(4, new byte[(8 << 20) + 1], "") == null;
         assert nativeProfile(7, primary, new byte[384 * 1024 + 1]) == null;

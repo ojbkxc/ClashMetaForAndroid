@@ -5,7 +5,8 @@ import tempfile
 import unittest
 
 from test_pure_meow_loader import (LEGACY_PRIMARIES, LEGACY_SOURCE, LOADER_TESTS,
-                                   OFFLINE_CLASH_TESTS, stage_legacy_primaries, verify_results)
+                                   OFFLINE_CLASH_TESTS, ROOT, stage_legacy_primaries, verify_results,
+                                   verify_empty_provider_fixture)
 
 
 def receipt(names=LOADER_TESTS, summary="4 passed; 0 failed; 0 ignored; 0 measured;"):
@@ -52,6 +53,27 @@ class LoaderReceiptTest(unittest.TestCase):
         ):
             with self.subTest(transcript=transcript), self.assertRaises(RuntimeError):
                 verify_results(transcript)
+
+
+class EmptyProviderFixtureTest(unittest.TestCase):
+    def test_exact_shared_synthetic_fixture(self):
+        verify_empty_provider_fixture()
+
+    def test_either_side_or_both_changed_rejected(self):
+        paths = ("tools/fixtures/offline_meow_clash_profile.rs",
+                 "core/src/main/golang/native/config/rust_empty_providers_test.go")
+        for changed in ((0,), (1,), (0, 1)):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for i, path in enumerate(paths):
+                    source = (ROOT / path).read_bytes()
+                    if i in changed:
+                        source = source.replace(b"192.0.2.9", b"192.0.2.8", 1)
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(source)
+                with self.assertRaises(RuntimeError):
+                    verify_empty_provider_fixture(root)
 
 
 class LegacyFixtureStageTest(unittest.TestCase):

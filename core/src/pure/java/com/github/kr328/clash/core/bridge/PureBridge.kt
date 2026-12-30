@@ -25,6 +25,8 @@ internal object PureProfiles {
     const val EXPORT = 6
     const val POLICY = 7
     const val HEADERS = 8
+    const val LOCAL_FRAMED = 9
+    const val FETCHED_FRAMED = 10
 
     fun primary(path: String, staging: Boolean): File {
         check(Looper.myLooper() != Looper.getMainLooper())

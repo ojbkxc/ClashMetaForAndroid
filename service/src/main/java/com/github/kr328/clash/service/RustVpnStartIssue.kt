@@ -16,6 +16,16 @@ object RustVpnStartIssue {
         "subscription:rust:rules", "subscription:rust:app-routes",
         "subscription:rust:website-routes", "subscription:rust:options",
         "subscription:rust:providers", "subscription:rust:dns", "subscription:rust:format",
+        "subscription:rust:dns:enable",
+        "subscription:rust:dns:enhanced-mode",
+        "subscription:rust:dns:fake-ip-range",
+        "subscription:rust:dns:listen",
+        "subscription:rust:dns:ipv6",
+        "subscription:rust:dns:filter",
+        "subscription:rust:dns:nameserver",
+        "subscription:rust:dns:default-nameserver",
+        "subscription:rust:dns:proxy-server-nameserver",
+        "subscription:rust:dns:policy",
         "subscription:storage:recovery", "subscription:storage",
     )
     private val runtimeCodes = setOf(PROFILE_RELOAD, "subscription:rust:core", RUNTIME)

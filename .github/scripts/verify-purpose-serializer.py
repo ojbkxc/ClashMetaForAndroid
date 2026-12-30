@@ -210,9 +210,14 @@ HISTORY_VALUES = tuple("Lcom/github/kr328/clash/service/traffic/" + name + ";" f
 ))
 
 
+RANK_HEARTBEAT = "Lcom/github/kr328/clash/core/model/ActiveTrafficRanking;"
+RANK_CREATOR = RANK_HEARTBEAT[:-1] + "$CREATOR;"
+RANK_SERIALIZER = RANK_HEARTBEAT[:-1] + "$$serializer;"
+
+
 def verify_traffic_history_wire(apk):
     """Require concrete generated serializer classes/entrypoints, not pool references."""
-    required = set()
+    required = {RANK_HEARTBEAT, RANK_CREATOR, RANK_SERIALIZER}
     for value in HISTORY_VALUES:
         required.update((value, value[:-1] + "$Companion;", value[:-1] + "$$serializer;"))
     definitions = read_definitions(apk, required)
@@ -233,6 +238,30 @@ def verify_traffic_history_wire(apk):
                 errors.append("missing concrete history wire serialize: " + value)
             if not any(("deserialize", typ, (DECODER,)) in methods for typ in (value, OBJECT)):
                 errors.append("missing concrete history wire deserialize: " + value)
+    # The heartbeat is a typed member of the existing rank Parcelable,
+    # not a guessed state from the live display. Check concrete definitions.
+    if RANK_HEARTBEAT in definitions:
+        fields, methods = definitions[RANK_HEARTBEAT]
+        if ("CREATOR", RANK_CREATOR) not in fields:
+            errors.append("missing history rank CREATOR field")
+        if ("getHistoryViewRenewed", "Z", ()) not in methods:
+            errors.append("missing concrete history view renewal getter")
+        if ("writeToParcel", "V", (PARCEL, "I")) not in methods:
+            errors.append("missing concrete history rank writeToParcel")
+    if RANK_CREATOR in definitions:
+        methods = definitions[RANK_CREATOR][1]
+        if ("serializer", KSERIALIZER, ()) not in methods:
+            errors.append("missing concrete history rank CREATOR.serializer")
+        if not any(("createFromParcel", typ, (PARCEL,)) in methods for typ in (RANK_HEARTBEAT, OBJECT)):
+            errors.append("missing concrete history rank CREATOR.createFromParcel")
+    if RANK_SERIALIZER in definitions:
+        fields, methods = definitions[RANK_SERIALIZER]
+        if ("INSTANCE", RANK_SERIALIZER) not in fields:
+            errors.append("missing history rank serializer INSTANCE")
+        if not any(("serialize", "V", (ENCODER, typ)) in methods for typ in (RANK_HEARTBEAT, OBJECT)):
+            errors.append("missing concrete history rank serialize")
+        if not any(("deserialize", typ, (DECODER,)) in methods for typ in (RANK_HEARTBEAT, OBJECT)):
+            errors.append("missing concrete history rank deserialize")
     return errors
 
 

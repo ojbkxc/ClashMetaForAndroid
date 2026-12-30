@@ -223,4 +223,21 @@ class TrafficHistoryCoordinatorTest {
         assertEquals(TrafficHistoryCoordinator.Outcome.STALE, complete(f, p, 30_000))
     }
 
+    @Test fun viewRenewalRequiresExactCurrentScopeAndSurvivesCadenceWithoutPermit() {
+        val f = Fixture(); open(f)
+        val first = f.coordinator.preflightWithRenewal(view, selected, scope, zone, wall, 0, 0)
+        assertNotNull(first.renewal); assertNotNull(first.permit)
+        assertTrue(f.coordinator.renewalCurrent(first.renewal!!, selected, scope, 0))
+        complete(f, first.permit!!)
+        val second = f.coordinator.preflightWithRenewal(view, selected, scope, zone, wall + 3_000, 3_000, 3_000_000_000L)
+        assertNull(second.permit); assertNotNull(second.renewal)
+        assertFalse(f.coordinator.renewalCurrent(first.renewal, selected, scope, 3_000))
+        assertTrue(f.coordinator.renewalCurrent(second.renewal!!, selected, scope, 3_000))
+        assertFalse(f.coordinator.renewalCurrent(second.renewal, selected, scope.copy(generation = 2), 3_001))
+        assertFalse(f.coordinator.renewalCurrent(second.renewal, selected, scope, 48_001))
+        val expired = f.coordinator.preflightWithRenewal(view, selected, scope, zone, wall + 48_002, 48_002, 48_002_000_000L)
+        assertNull(expired.renewal); assertNull(expired.permit)
+        assertEquals(1, f.blobs.writes)
+    }
+
 }

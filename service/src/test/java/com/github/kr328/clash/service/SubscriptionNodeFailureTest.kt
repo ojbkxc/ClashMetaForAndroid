@@ -76,4 +76,28 @@ class SubscriptionNodeFailureTest {
         assertEquals(SubscriptionFailure.RustOptions,
             SubscriptionFailure.from(IllegalStateException("subscription:rust:options")))
     }
+
+    @Test fun specificDnsFieldsAreCompatibilityNotNetworkFailures() {
+        val cases = mapOf(
+            "subscription:rust:dns:enable" to SubscriptionFailure.RustDnsEnable,
+            "subscription:rust:dns:enhanced-mode" to SubscriptionFailure.RustDnsMode,
+            "subscription:rust:dns:fake-ip-range" to SubscriptionFailure.RustDnsRange,
+            "subscription:rust:dns:listen" to SubscriptionFailure.RustDnsListen,
+            "subscription:rust:dns:ipv6" to SubscriptionFailure.RustDnsIpv6,
+            "subscription:rust:dns:filter" to SubscriptionFailure.RustDnsFilter,
+            "subscription:rust:dns:nameserver" to SubscriptionFailure.RustDnsNameserver,
+            "subscription:rust:dns:default-nameserver" to SubscriptionFailure.RustDnsDefaultNameserver,
+            "subscription:rust:dns:proxy-server-nameserver" to SubscriptionFailure.RustDnsProxyNameserver,
+            "subscription:rust:dns:policy" to SubscriptionFailure.RustDnsPolicy,
+        )
+        for ((code, expected) in cases) {
+            assertEquals(expected, SubscriptionFailure.from(IllegalStateException(code)))
+            assertTrue(expected.rustCompatibility)
+            assertFalse(expected.transient)
+            assertEquals(code, RustVpnStartIssue.configurationReason(code))
+            assertEquals(RustVpnStartIssue.Kind.Profile, RustVpnStartIssue.classify("rust", code))
+            assertEquals(SubscriptionFailure.Unknown, SubscriptionFailure.from(IllegalStateException("$code?secret=fixture")))
+            assertEquals(RustVpnStartIssue.RUNTIME, RustVpnStartIssue.configurationReason("$code?secret=fixture"))
+        }
+    }
 }

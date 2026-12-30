@@ -28,6 +28,25 @@ LEGACY_PRIMARIES = ("native-static", "old-singbox-nodes")
 LEGACY_SOURCE = ROOT / "platform/rust-profile-import/tests/fixtures/legacy_go"
 
 
+def verify_empty_provider_fixture(root=ROOT):
+    # The pinned FFI does not directly depend on sha2. Verify the exact
+    # synthetic Go/Rust oracle input before staging any Rust host tests.
+    rust = (root / "tools/fixtures/offline_meow_clash_profile.rs").read_bytes()
+    go = (root / "core/src/main/golang/native/config/rust_empty_providers_test.go").read_bytes()
+    parts = []
+    for name in (b"STATIC", b"SAFE_OPTIONS"):
+        found = re.findall(rb'(?m)^const ' + name + rb': &str = r#"([^"]*)"#;$', rust)
+        if len(found) != 1:
+            raise RuntimeError("Missing exact synthetic Rust oracle input")
+        parts.append(found[0])
+    found = re.findall(rb'(?m)^const emptyProviderStaticFixture = `([^`]*)`$', go)
+    combined = b"".join(parts)
+    if (len(found) != 1 or combined != found[0] or
+            hashlib.sha256(combined).hexdigest() !=
+            "c25b9719c18f28404f9e7a2df2d117bbf73699afd5896db913e389793515ad0b"):
+        raise RuntimeError("Empty-provider oracle inputs no longer exactly match")
+
+
 def stage_legacy_primaries(crate, source=LEGACY_SOURCE):
     # Never import arbitrary files or unsupported profiles into this fixture.
     # Check both exact source commitments before exposing any fixture bytes
@@ -58,6 +77,7 @@ def verify_results(stdout, expected=LOADER_TESTS):
 
 
 def main():
+    verify_empty_provider_fixture()
     with tempfile.TemporaryDirectory() as workspace:
         tmp = Path(workspace)
         source = os.getenv("MEOW_ANDROID_SOURCE")

@@ -39,9 +39,9 @@ internal class ScopedHomeTrafficHistoryPort(
     private val closeOwner: (HistoryBoundManager, UUID) -> Unit,
     private val elapsedMillis: () -> Long,
 ) : HomeTrafficHistoryPort {
-    // The service's view expires after 45s without a valid preflight. A
-    // suspended/backgrounded UI should reopen on a later foreground poll
-    // before that deadline, not silently use an expired nonce forever.
+    // Service view expiry is independent of live ranking availability.
+    // Only an explicit exact-renewal heartbeat advances this deadline;
+    // stale nonce ordinary fallback must eventually reopen.
     private val reopenGapMillis = 40_000L
     private class View(
         val scope: TrafficHistoryScope, val manager: HistoryBoundManager, val id: UUID,
@@ -166,7 +166,7 @@ internal class ScopedHomeTrafficHistoryPort(
                 (snapshot != null && snapshot.profileId != candidate.scope.profileId.toString())) return null
             val now = elapsedMillis()
             if (now < candidate.lastConfirmedAt) return null
-            if (snapshot != null) candidate.lastConfirmedAt = now
+            if (snapshot?.historyViewRenewed == true) candidate.lastConfirmedAt = now
             keep = true // a bounded read returning null is not proof the view was retired
             return snapshot
         } finally {

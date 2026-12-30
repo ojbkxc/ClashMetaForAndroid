@@ -20,6 +20,16 @@ internal class TrafficHistoryCoordinator(private val store: TrafficHistoryStore)
         override fun toString() = "TrafficHistoryCoordinator.Permit(<redacted>)"
     }
 
+    /** This tiny token proves a current foreground view was renewed, even when
+     * capture cadence or unsupported storage deliberately yields no permit.
+     * It is private to the service; only its validated boolean is returned. */
+    internal class Renewal internal constructor(
+        val view: UUID, val scope: ConnectionScope,
+    ) {
+        override fun toString() = "TrafficHistoryCoordinator.Renewal(<redacted>)"
+    }
+    internal class Admission internal constructor(val permit: Permit?, val renewal: Renewal?)
+
     /** Internal receipt holds only already aggregated deltas. The confirm callback
      * advances the exact source window's in-memory baseline and must not perform
      * I/O, read a profile lock, query a controller, or retry a native action. */
@@ -37,6 +47,7 @@ internal class TrafficHistoryCoordinator(private val store: TrafficHistoryStore)
         var nextSequence = 0L
         var permit: Permit? = null
         var pending: SourceReceipt? = null
+        var renewal: Renewal? = null
     }
     private var view: View? = null
 
@@ -84,31 +95,50 @@ internal class TrafficHistoryCoordinator(private val store: TrafficHistoryStore)
     private fun matches(v: View, ready: ConnectionScope?): Boolean =
         ready != null && ready.engine == v.selected.engine && ready.profileId == v.selected.profileId
 
-    /** Called by existing foreground rank poll before its actual native read.
-     * A 30s cadence check uses no disk, and any pending uncertain commit must
-     * be settled under the exact same permit before a new native capture. */
-    @Synchronized
+    /** Existing fixture/source entrypoint: retain the permit-only contract. */
     fun preflight(
         id: UUID, selected: TrafficHistoryScope?, ready: ConnectionScope?, zone: String,
         wallMs: Long, elapsedMs: Long, elapsedNanos: Long,
-    ): Permit? {
-        val v = current(id, selected, elapsedMs) ?: return null
+    ): Permit? = preflightWithRenewal(id, selected, ready, zone, wallMs, elapsedMs, elapsedNanos).permit
+
+    /** Called by existing foreground rank poll before its actual native read.
+     * A 30s cadence check uses no disk, and any pending uncertain commit must
+     * be settled under the exact same permit before a new native capture.
+     * Renewal is not inferred from a successful ordinary rank response. */
+    @Synchronized
+    fun preflightWithRenewal(
+        id: UUID, selected: TrafficHistoryScope?, ready: ConnectionScope?, zone: String,
+        wallMs: Long, elapsedMs: Long, elapsedNanos: Long,
+    ): Admission {
+        val v = current(id, selected, elapsedMs) ?: return Admission(null, null)
+        if (!matches(v, ready) || ready == null) {
+            reset(v); v.renewal = null; return Admission(null, null)
+        }
         v.expires = deadline(elapsedMs)
-        if (!matches(v, ready) || ready == null) { reset(v); return null }
+        val renewed = Renewal(v.id, ready).also { v.renewal = it }
         if (v.lease?.scope != ready || v.lease?.zoneId != zone) {
             reset(v)
-            val activated = store.activate(ready, zone, wallMs) ?: return null
+            val activated = store.activate(ready, zone, wallMs) ?: return Admission(null, renewed)
             v.lease = activated
             v.nextSequence = activated.nextSequence
         }
-        val lease = v.lease ?: return null
+        val lease = v.lease ?: return Admission(null, renewed)
         val existing = v.permit
         if (existing != null) {
             if (elapsedMs < existing.issuedElapsedMs || elapsedMs - existing.issuedElapsedMs > CAPTURE_LEASE_MS) reset(v)
-            return null
+            return Admission(null, renewed)
         }
-        if (!store.canCapture(lease, wallMs, elapsedNanos)) return null
-        return Permit(v.id, lease, v.nextSequence, elapsedMs).also { v.permit = it }
+        if (!store.canCapture(lease, wallMs, elapsedNanos)) return Admission(null, renewed)
+        val permit = Permit(v.id, lease, v.nextSequence, elapsedMs).also { v.permit = it }
+        return Admission(permit, renewed)
+    }
+
+    /** Read-only post-response validation; never renews the deadline itself. */
+    @Synchronized
+    fun renewalCurrent(renewal: Renewal, selected: TrafficHistoryScope?, ready: ConnectionScope?,
+                       elapsedMs: Long): Boolean {
+        val v = current(renewal.view, selected, elapsedMs) ?: return false
+        return v.renewal === renewal && renewal.scope == ready && matches(v, ready)
     }
 
     @Synchronized

@@ -91,28 +91,54 @@ pub(super) fn check(value: &Value) -> Result<(), ImportError> {
         "use-hosts",
         "use-system-hosts",
     ];
-    if dns.keys().any(|k| !ALLOW.contains(&k.as_str()))
-        // Pinned Android FFI always forces enable=true, no listen socket,
-        // mode=fake-ip, CIDR=28/8. Missing authored mode/range with DNS
-        // enabled differs from Go defaults, so require exact matches.
-        || dns.get("enable").and_then(Value::as_bool) != Some(true)
-        || dns.get("enhanced-mode").and_then(Value::as_str) != Some("fake-ip")
-        || dns.get("fake-ip-range").and_then(Value::as_str) != Some("28.0.0.0/8")
-        || dns.get("listen").is_some_and(|v| v.as_str() != Some(""))
-        // Go's default dns.IPv6 is false; Meow otherwise inherits the
-        // Android global setting. Do not infer or change this choice.
-        || dns.get("ipv6").and_then(Value::as_bool) != Some(false)
-        // The historical default Go filter contains implicit host entries
-        // while Meow's list is initially empty. Only explicit no filter
-        // is admitted here, not names or wildcard policies.
-        || !empty_list(dns.get("fake-ip-filter"))
-        || dns.get("fake-ip-filter-mode").is_some_and(|v| v.as_str() != Some("blacklist"))
-        || !exact_upstreams(dns.get("nameserver"))
-        || !exact_upstreams(dns.get("default-nameserver"))
-        // Both engines use an explicit separate node-resolution list;
-        // omission has different engine-owned defaults.
-        || !exact_upstreams(dns.get("proxy-server-nameserver"))
-        || dns.contains_key("fallback") && !empty_list(dns.get("fallback"))
+    // Known fields get fixed diagnostic categories. An arbitrary unknown
+    // name or malformed shape never escapes from the parser.
+    if let Some(key) = dns.keys().find(|k| !ALLOW.contains(&k.as_str())) {
+        return Err(match key.as_str() {
+            "fake-ip-range6" => ImportError::DnsIpv6,
+            "nameserver-policy"
+            | "proxy-server-nameserver-policy"
+            | "direct-nameserver"
+            | "direct-nameserver-follow-policy"
+            | "fallback-filter"
+            | "nameserver-policy-exclusive"
+            | "response-rules" => ImportError::DnsPolicy,
+            _ => ImportError::DnsOptions,
+        });
+    }
+    // Preserve the exact existing admission predicate, including defaults.
+    if dns.get("enable").and_then(Value::as_bool) != Some(true) {
+        return Err(ImportError::DnsEnable);
+    }
+    if dns.get("enhanced-mode").and_then(Value::as_str) != Some("fake-ip") {
+        return Err(ImportError::DnsMode);
+    }
+    if dns.get("fake-ip-range").and_then(Value::as_str) != Some("28.0.0.0/8") {
+        return Err(ImportError::DnsRange);
+    }
+    if dns.get("listen").is_some_and(|v| v.as_str() != Some("")) {
+        return Err(ImportError::DnsListen);
+    }
+    if dns.get("ipv6").and_then(Value::as_bool) != Some(false) {
+        return Err(ImportError::DnsIpv6);
+    }
+    if !empty_list(dns.get("fake-ip-filter"))
+        || dns
+            .get("fake-ip-filter-mode")
+            .is_some_and(|v| v.as_str() != Some("blacklist"))
+    {
+        return Err(ImportError::DnsFilter);
+    }
+    for (key, error) in [
+        ("nameserver", ImportError::DnsNameserver),
+        ("default-nameserver", ImportError::DnsDefaultNameserver),
+        ("proxy-server-nameserver", ImportError::DnsProxyNameserver),
+    ] {
+        if !exact_upstreams(dns.get(key)) {
+            return Err(error);
+        }
+    }
+    if dns.contains_key("fallback") && !empty_list(dns.get("fallback"))
         || ["respect-rules", "prefer-h3"]
             .iter()
             .any(|key| dns.get(*key).is_some_and(|v| v.as_bool() != Some(false)))
@@ -120,7 +146,7 @@ pub(super) fn check(value: &Value) -> Result<(), ImportError> {
             .iter()
             .any(|key| dns.get(*key).is_some_and(|v| v.as_bool() != Some(true)))
     {
-        return Err(ImportError::DnsOptions);
+        return Err(ImportError::DnsPolicy);
     }
     Ok(())
 }

@@ -13,12 +13,11 @@ internal object RustProfile {
             catch (_: LinkageError) { throw IllegalStateException("subscription:rust:core") }
         // The success value is sensitive; only fixed messages may leave this method.
         require(prepared.startsWith("ok:")) {
-            when (prepared) {
+            RustDnsDiagnostic.reason(prepared) ?: when (prepared) {
                 "credentials", "reality" -> "subscription:rust:credentials"
                 "protocol", "node_options" -> "subscription:rust:protocol"
                 "rules", "groups" -> "subscription:rust:rules"
                 "provider_options" -> "subscription:rust:providers"
-                "dns_options" -> "subscription:rust:dns"
                 "profile_options", "mode" -> "subscription:rust:options"
                 else -> "subscription:rust:format"
             }

@@ -3,6 +3,7 @@ package com.github.kr328.clash.core.bridge
 import android.net.Uri
 import android.system.Os
 import com.github.kr328.clash.common.Global
+import com.github.kr328.clash.core.RustDnsDiagnostic
 import com.github.kr328.clash.core.model.FetchStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -177,17 +178,24 @@ internal object PureTransfer {
         val primary = PureProfiles.primary(path, true)
         report(FetchStatus.Action.FetchConfiguration)
         val received = receive(primary, url, force, owner)
-        val op = if (!force && url.isEmpty()) PureProfiles.LOCAL else PureProfiles.FETCHED
+        val op = if (!force && url.isEmpty()) PureProfiles.LOCAL_FRAMED else PureProfiles.FETCHED_FRAMED
         val normalized = try {
             owner?.ensureActive()
             PureProfiles.call(op, received.data)
         } finally {
             received.data.fill(0)
-        } ?: throw Failed("subscription:rust:format")
+        }
+        val failure = RustDnsDiagnostic.importFailure(normalized, PureProfiles.MAX)
+        if (failure != null) {
+            normalized?.fill(0)
+            throw Failed(failure)
+        }
+        // Validation above requires a nonempty success frame.
+        val framed = checkNotNull(normalized)
         try {
             val temp = File.createTempFile("primary-", ".tmp", primary.parentFile)
             try {
-                temp.outputStream().use { it.write(normalized); it.fd.sync() }
+                temp.outputStream().use { it.write(framed, 1, framed.size - 1); it.fd.sync() }
                 require(PureProfiles.primary(path, true) == primary)
                 owner?.ensureActive()
                 Os.rename(temp.path, primary.path)
@@ -199,7 +207,7 @@ internal object PureTransfer {
         } catch (_: Exception) {
             throw Failed("subscription:storage")
         } finally {
-            normalized.fill(0)
+            framed.fill(0)
         }
         report(FetchStatus.Action.Verifying)
         // A complete GET owns its metadata, including the absence of headers.

@@ -69,6 +69,15 @@ def fixture(omitted_class=None, omitted_field=None, omitted_method=None, wire=Fa
             methods.extend(((companion, "serializer", gate.KSERIALIZER, ()),
                             (serializer, "serialize", "V", (ENCODER, value)),
                             (serializer, "deserialize", value, (DECODER,))))
+        classes.extend((gate.RANK_HEARTBEAT, gate.RANK_CREATOR, gate.RANK_SERIALIZER))
+        fields.extend(((gate.RANK_HEARTBEAT, "CREATOR", gate.RANK_CREATOR),
+                       (gate.RANK_SERIALIZER, "INSTANCE", gate.RANK_SERIALIZER)))
+        methods.extend(((gate.RANK_HEARTBEAT, "getHistoryViewRenewed", "Z", ()),
+                        (gate.RANK_HEARTBEAT, "writeToParcel", "V", (gate.PARCEL, "I")),
+                        (gate.RANK_CREATOR, "serializer", gate.KSERIALIZER, ()),
+                        (gate.RANK_CREATOR, "createFromParcel", gate.RANK_HEARTBEAT, (gate.PARCEL,)),
+                        (gate.RANK_SERIALIZER, "serialize", "V", (ENCODER, gate.RANK_HEARTBEAT)),
+                        (gate.RANK_SERIALIZER, "deserialize", gate.RANK_HEARTBEAT, (DECODER,))))
     types = list(dict.fromkeys(classes + [f[2] for f in fields] +
                                [v for m in methods for v in (m[2], *m[3])]))
     strings = list(dict.fromkeys(types + [f[1] for f in fields] + [m[1] for m in methods]))
@@ -143,6 +152,16 @@ class HistorySerializerGateTests(unittest.TestCase):
                 self.assertTrue(self.check(fixture(omitted_field=field, history=True)))
             for method in ((companion, "serializer"), (serializer, "serialize"), (serializer, "deserialize")):
                 self.assertTrue(self.check(fixture(omitted_method=method, history=True)))
+
+
+    def test_history_rank_heartbeat_required_as_actual_definition(self):
+        for klass in (gate.RANK_HEARTBEAT, gate.RANK_CREATOR, gate.RANK_SERIALIZER):
+            self.assertTrue(self.check(fixture(omitted_class=klass, history=True)))
+        for method in ((gate.RANK_HEARTBEAT, "getHistoryViewRenewed"),
+                       (gate.RANK_HEARTBEAT, "writeToParcel"),
+                       (gate.RANK_CREATOR, "serializer"), (gate.RANK_CREATOR, "createFromParcel"),
+                       (gate.RANK_SERIALIZER, "serialize"), (gate.RANK_SERIALIZER, "deserialize")):
+            self.assertTrue(self.check(fixture(omitted_method=method, history=True)))
 
 
 class PurposeSerializerGateTests(unittest.TestCase):

@@ -36,6 +36,16 @@ pub enum ImportError {
     UnsupportedFormat,
     ProfileOptions,
     DnsOptions,
+    DnsEnable,
+    DnsMode,
+    DnsRange,
+    DnsListen,
+    DnsIpv6,
+    DnsFilter,
+    DnsNameserver,
+    DnsDefaultNameserver,
+    DnsProxyNameserver,
+    DnsPolicy,
     ProviderOptions,
     Mode,
     Proxies,
@@ -53,7 +63,17 @@ impl ImportError {
             Self::Format => "format",
             Self::UnsupportedFormat => "unsupported-format",
             Self::ProfileOptions => "profile_options",
-            Self::DnsOptions => "dns_options",
+            Self::DnsOptions
+            | Self::DnsEnable
+            | Self::DnsMode
+            | Self::DnsRange
+            | Self::DnsListen
+            | Self::DnsIpv6
+            | Self::DnsFilter
+            | Self::DnsNameserver
+            | Self::DnsDefaultNameserver
+            | Self::DnsProxyNameserver
+            | Self::DnsPolicy => "dns_options",
             Self::ProviderOptions => "provider_options",
             Self::Mode => "mode",
             Self::Proxies => "proxies",
@@ -63,6 +83,22 @@ impl ImportError {
             Self::Reality => "reality",
             Self::Groups => "groups",
             Self::Rules => "rules",
+        }
+    }
+    /// Fixed privacy-safe diagnostic; never derived from the authored value.
+    pub fn diagnostic_code(self) -> &'static str {
+        match self {
+            Self::DnsEnable => "dns_enable",
+            Self::DnsMode => "dns_enhanced_mode",
+            Self::DnsRange => "dns_fake_ip_range",
+            Self::DnsListen => "dns_listen",
+            Self::DnsIpv6 => "dns_ipv6",
+            Self::DnsFilter => "dns_filter",
+            Self::DnsNameserver => "dns_nameserver",
+            Self::DnsDefaultNameserver => "dns_default_nameserver",
+            Self::DnsProxyNameserver => "dns_proxy_server_nameserver",
+            Self::DnsPolicy => "dns_policy",
+            _ => self.code(),
         }
     }
 }

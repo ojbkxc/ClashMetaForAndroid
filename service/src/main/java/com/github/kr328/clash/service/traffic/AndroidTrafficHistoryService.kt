@@ -133,17 +133,25 @@ internal class AndroidTrafficHistoryService(context: Context) {
         existing()?.close(owned.serviceNonce)
     }
 
-    private class Preflight(val permit: TrafficHistoryCoordinator.Permit?)
-    suspend fun prepareCapture(expectedProfileId: String, viewId: String): TrafficHistoryCoordinator.Permit? =
+    private class Preflight(val admission: TrafficHistoryCoordinator.Admission?)
+    suspend fun prepareCapture(expectedProfileId: String, viewId: String): TrafficHistoryCoordinator.Admission? =
         admitted(Preflight(null)) {
             val expected = parseId(expectedProfileId) ?: return@admitted Preflight(null)
             val view = parseId(viewId)?.let(::nonce) ?: return@admitted Preflight(null)
             val c = existing() ?: return@admitted Preflight(null) // read-only/unsupported won't create writer
             val selection = selected(expected)
             val zone = TimeZone.getDefault().id.let { if (it == "GMT") "UTC" else it }
-            Preflight(c.preflight(view, selection, ready(expected), zone,
+            Preflight(c.preflightWithRenewal(view, selection, ready(expected), zone,
                 System.currentTimeMillis(), SystemClock.elapsedRealtime(), SystemClock.elapsedRealtimeNanos()))
-        }.permit
+        }.admission
+
+    /** Confirm the exact preflight renewal after ordinary/native result; no
+     * network, database read, new lease or deadline extension. */
+    fun confirmRenewal(renewal: TrafficHistoryCoordinator.Renewal): Boolean {
+        val actual = currentReadyScope(renewal.scope.profileId.toString()) ?: return false
+        val selected = TrafficHistoryScope(actual.engine, actual.profileId)
+        return existing()?.renewalCurrent(renewal, selected, actual, SystemClock.elapsedRealtime()) == true
+    }
 
     /** Used solely as same-response core source pre/post callbacks. Never
      * query Room or hold a profile lock during the engine/controller request. */

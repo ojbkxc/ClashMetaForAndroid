@@ -1,0 +1,48 @@
+name: Portable shared Rust contracts (manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-contracts:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.target }} synthetic contracts
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+    defaults:
+      run:
+        shell: bash
+    env:
+      PORTABLE_CONTRACT_TARGET: ${{ matrix.target }}
+      CARGO_TARGET_DIR: ${{ runner.temp }}/portable-rust-contract-target
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify native host, install pinned compiler and fetch locked dependencies
+        run: bash .github/scripts/check-portable-rust-contracts.sh bootstrap
+      - name: Run native synthetic shared domain tests, not platform adapters
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: bash .github/scripts/check-portable-rust-contracts.sh verify

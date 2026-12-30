@@ -24,6 +24,9 @@ data class ActiveTrafficRanking(
     val nodes: List<ActiveTrafficRankRow>,
     val sampled: Boolean = false,
     val sessionNodes: Boolean = false,
+    /** Service-only acknowledgement of the exact foreground history view's
+     * renewal. Ordinary live ranking and native reducers never set this. */
+    val historyViewRenewed: Boolean = false,
 ) : Parcelable {
     init {
         require(profileId.isNotBlank() && profileId.length <= 64 && generation > 0)
