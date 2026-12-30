@@ -166,6 +166,11 @@ jobs:
               --manifest-path "platform/$crate/Cargo.toml" 2>&1 | tee "ci-wasm-host/$crate-release-test.log"
             cp -- "platform/$crate/Cargo.lock" "ci-wasm-host/$crate.lock"
           done
+          # Explicit local untrusted suggestion review; native Plans only, no guest effects.
+          review_manifest=platform/rust-plugin-contract/Cargo.toml
+          cargo "+$toolchain" clippy --locked --offline --target "$TARGET" --manifest-path "$review_manifest" --all-targets --features local-review -- -D warnings
+          cargo "+$toolchain" test --locked --offline --target "$TARGET" --manifest-path "$review_manifest" --features local-review 2>&1 | tee ci-wasm-host/local-suggestion-review-test.log
+          cargo "+$toolchain" test --locked --offline --release --target "$TARGET" --manifest-path "$review_manifest" --features local-review 2>&1 | tee ci-wasm-host/local-suggestion-review-release-test.log
           # Pure destination admission tests on each native target, no sockets or DNS.
           tls_manifest=platform/rust-aigx-https/Cargo.toml
           cargo "+$toolchain" clippy --locked --offline --target "$TARGET" --manifest-path "$tls_manifest" --all-targets --features destination-policy -- -D warnings

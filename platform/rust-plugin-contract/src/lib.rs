@@ -2,6 +2,10 @@
 //! I/O, secrets, engine effect or approval evidence. The normal core is not a
 //! client of this crate. Only explicitly authorized optional hosts consume it.
 #![forbid(unsafe_code)]
+#[cfg(feature = "local-review")]
+mod local_review;
+#[cfg(feature = "local-review")]
+pub use local_review::*;
 mod manifest;
 mod proposal;
 pub use manifest::*;

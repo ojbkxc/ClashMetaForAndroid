@@ -540,3 +540,48 @@ fn negotiated_offer_cannot_cross_manifest_identity_even_with_same_module() {
     }
     assert!(!format!("{offer:?}").contains("blueplanet.rank"));
 }
+
+#[cfg(feature = "local-review")]
+#[test]
+fn existing_plugin_draft_can_be_manually_imported_as_untrusted_native_preview_only() {
+    use lxseek_rust_control::{Request, RequestEnvelope, CONTRACT_VERSION};
+    use PluginCapability::*;
+    let m = multi_manifest();
+    let caps = [RankHint, ReadReviewedStatus, ProposeSetMode];
+    let offer = negotiate(
+        &m,
+        &host(&[EntryPoint::RankHint, EntryPoint::DraftMode], &caps),
+        &grant(&caps),
+    )
+    .unwrap();
+    let (mut control, auth, status) = control();
+    let review = LocalSuggestionReview::capture(&mut control, &auth, Counter(1)).unwrap();
+    let raw=serde_json::json!({"version":1,"kind":"draft_mode","proposal":{"expected":status.token,"change":{"kind":"set_mode","mode":"global"}}}).to_string();
+    let proposal = decode_draft(&m, &offer, &status, raw.as_bytes()).unwrap();
+    // The optional host, only after explicit local import, wraps the existing
+    // typed proposal in the native envelope. This is not plugin execution,
+    // signature/activation proof or authorization to automate a write.
+    let native = serde_json::to_vec(&RequestEnvelope {
+        version: CONTRACT_VERSION,
+        request: Request::Plan(proposal),
+    })
+    .unwrap();
+    let suggested = review
+        .review_plan_envelope(&mut control, &auth, &native, Counter(2))
+        .unwrap();
+    assert_eq!(control.audit_events().count(), 0);
+    let plan = suggested
+        .create_native_preview(
+            &mut control,
+            &auth,
+            PlanId::new([78; 16]).unwrap(),
+            Counter(3),
+        )
+        .unwrap();
+    assert_eq!(plan.before, Change::SetMode { mode: Mode::Rule });
+    assert_eq!(plan.change, Change::SetMode { mode: Mode::Global });
+    assert_eq!(
+        control.read_status(&auth, Counter(4)).unwrap().mode,
+        Some(Mode::Rule)
+    );
+}

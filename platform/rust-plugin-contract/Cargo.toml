@@ -7,6 +7,10 @@ publish = false
 license = "GPL-3.0-only"
 description = "Optional bounded BluePlanet plugin ABI v1, without execution or I/O"
 
+[features]
+default = []
+local-review = []
+
 [dependencies]
 lxseek-rust-control = { path = "../rust-control" }
 serde = { version = "=1.0.230", features = ["derive"] }
