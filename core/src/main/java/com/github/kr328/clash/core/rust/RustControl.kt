@@ -149,7 +149,9 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
         return found
     }
     private data class Target(val group: String, val url: String, val expected: String)
-    private data class Reading(val delay: Int?, val nanos: Long)
+    private class Reading(
+        val delay: Int?, val nanos: Long, val provider: String, val type: String,
+    )
     private class Batch(val ep: RustControllerEndpoint, val target: Target) {
         val values = ConcurrentHashMap<String, Reading>()
         val canceled = AtomicBoolean(false)
@@ -166,16 +168,19 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
     }
     private fun row(p: JsonObject, batch: Batch? = null, shareId: String = ""): Proxy {
         val name = p.str("name") ?: controlError("invalid_member")
+        val type = p.str("type") ?: controlError("invalid_member")
         val reading = batch?.values?.get(name)?.takeIf {
-            !batch.canceled.get() && batch.ep === active()
+            "all" !in p && it.type == type && it.provider == p.str("provider-name").orEmpty() &&
+                !batch.canceled.get() && batch.ep === active()
         }
         val remaining = reading?.let { (60_000 - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it.nanos)).coerceIn(0, 60_000) } ?: 0L
         // Generic Meow history doesn't identify the tested URL; only exact-target receipts qualify.
-        return Proxy(name, name, "", p.str("type") ?: controlError("invalid_member"),
+        return Proxy(name, name, "", type,
             reading?.delay?.takeIf { remaining > 0 } ?: 0xffff, p["all"] is JsonArray,
             routeFreshForMs = remaining, nodeShareId = shareId, routeTestFailed = reading != null && remaining > 0 && reading.delay == null)
     }
     override fun queryGroup(name: String, sort: ProxySort): ProxyGroup {
+        val epoch = generation
         val ep = endpoint()
         val routes = routes(ep)
         val group = routes[name]?.obj() ?: controlError("group_missing")
@@ -191,11 +196,13 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
                 nodeShares?.idFor(ep, name, member, item.str("type").orEmpty()).orEmpty() else ""
             row(item, batch, shareId)
         }
-        return ProxyGroup(group.str("type") ?: controlError("invalid_group"), when (sort) {
+        val result = ProxyGroup(group.str("type") ?: controlError("invalid_group"), when (sort) {
             ProxySort.Default -> data
             ProxySort.Title -> data.sortedBy { it.title }
             ProxySort.Delay -> data.sortedBy { it.delay }
         }, group.choice(members).orEmpty(), test != null && data.isNotEmpty())
+        if (generation != epoch || active() !== ep) controlError("engine_changed")
+        return result
     }
     override fun queryProxyGroupSelections(parent: String, names: List<String>): List<String> {
         if (names.isEmpty()) return emptyList()
@@ -327,6 +334,7 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
                     if (batch.canceled.get() || active() !== ep) controlError("engine_changed")
                     val item = nodes[i]
                     val node = item.str("name") ?: controlError("invalid_member")
+                    val type = item.str("type") ?: controlError("invalid_member")
                     val escaped = controlSegment(node)
                     val provider = item.str("provider-name").orEmpty()
                     val path = if (provider.isEmpty()) "/proxies/$escaped/delay" else
@@ -342,7 +350,7 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
                         if (e.status == 503 || e.status == 504) null else throw e
                     } finally { probeSlots.release() }
                     if (batch.canceled.get() || active() !== ep) controlError("engine_changed")
-                    batch.values[node] = Reading(delay, System.nanoTime())
+                    batch.values[node] = Reading(delay, System.nanoTime(), provider, type)
                 }
             } }
             futures.forEach { it.get() }

@@ -172,6 +172,31 @@ class RustControlTest {
         }
     }
 
+    @Test fun sameNameDoesNotCarryMeasurementsAcrossProtocolsProvidersOrGroups() {
+        val snapshot = java.util.concurrent.atomic.AtomicReference(base())
+        Stub { r -> when (r.path) {
+            "/proxies" -> Resp(body = snapshot.get())
+            "/providers/proxies" -> Resp(body = """{"providers":{}}""")
+            else -> Resp(body = """{"delay":27}""")
+        } }.use { s ->
+            fun member() = s.client.queryGroup("auto", ProxySort.Default).proxies.single()
+            s.client.healthCheck("auto")
+            assertEquals(27, member().delay)
+            for (replacement in listOf(
+                leaf("line").replace("Hysteria2", "AnyTLS"),
+                leaf("line").replace("provider-name\":\"\"", "provider-name\":\"new\""),
+                """{"name":"line","type":"Hysteria2","all":[]}""",
+            )) {
+                snapshot.set(base().replace(leaf("line"), replacement))
+                val row = member()
+                assertEquals(0xffff, row.delay)
+                assertEquals(0L, row.routeFreshForMs)
+                assertFalse(row.routeTestFailed)
+            }
+            assertEquals(1, s.calls.count { "/delay?" in it.path })
+        }
+    }
+
     @Test fun networkChangeWithSameControllerRetiresReadingsAndInFlightPlans() {
         val started = java.util.concurrent.CountDownLatch(1)
         val resume = java.util.concurrent.CountDownLatch(1)
