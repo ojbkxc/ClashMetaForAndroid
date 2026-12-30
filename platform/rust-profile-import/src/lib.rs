@@ -127,7 +127,10 @@ pub fn project_home_regions<T>(
 // The top-level allowlist excludes runtime switches. Borrow the validated
 // subtrees so the import and local policy paths share the same sorted bytes
 // without copying every credential, proxy, group and rule.
-fn runtime_json(tree: &Value) -> Option<String> {
+fn with_runtime_fields<T>(
+    tree: &Value,
+    f: impl FnOnce(&std::collections::BTreeMap<&str, &Value>) -> Option<T>,
+) -> Option<T> {
     let mut fields = std::collections::BTreeMap::new();
     for (key, value) in tree.as_object()? {
         fields.insert(key.as_str(), value);
@@ -139,7 +142,40 @@ fn runtime_json(tree: &Value) -> Option<String> {
     fields.insert("logbook", &disabled);
     fields.insert("traffic-ledger", &disabled);
     fields.insert("connection-notes", &notes);
-    serde_json::to_string(&fields).ok()
+    f(&fields)
+}
+
+fn runtime_json(tree: &Value) -> Option<String> {
+    with_runtime_fields(tree, |fields| serde_json::to_string(fields).ok())
+}
+#[derive(Default)]
+struct CountBytes(usize);
+impl std::io::Write for CountBytes {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.checked_add(bytes.len()).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "runtime size overflow")
+        })?;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+fn prepare_primary_bytes(
+    primary: Vec<u8>,
+    tree: Value,
+    _: ImportKind,
+) -> Result<Vec<u8>, ImportError> {
+    gate::check(&tree)?;
+    let mut count = CountBytes::default();
+    with_runtime_fields(&tree, |fields| {
+        serde_json::to_writer(&mut count, fields).ok()
+    })
+    .ok_or(ImportError::Format)?;
+    if primary.len() > MAX_BYTES || count.0 > MAX_BYTES {
+        return Err(ImportError::Size);
+    }
+    Ok(primary)
 }
 
 fn prepare(
@@ -182,6 +218,18 @@ fn native_envelope(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 /// Caller proves origin and validates exact prepared runtime bytes with pinned Meow before commit.
 pub fn normalize(bytes: &[u8], origin: Origin) -> Result<PreparedProfile, ImportError> {
+    normalize_with(bytes, origin, prepare)
+}
+/// Same gate and serialized runtime byte boundary as normalize; returns only the checked primary.
+/// The host must still validate the exact runtime configuration before installation.
+pub fn normalize_primary_bytes(bytes: &[u8], origin: Origin) -> Result<Vec<u8>, ImportError> {
+    normalize_with(bytes, origin, prepare_primary_bytes)
+}
+fn normalize_with<T>(
+    bytes: &[u8],
+    origin: Origin,
+    finish: impl FnOnce(Vec<u8>, Value, ImportKind) -> Result<T, ImportError>,
+) -> Result<T, ImportError> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err(ImportError::Size);
     }
@@ -195,17 +243,17 @@ pub fn normalize(bytes: &[u8], origin: Origin) -> Result<PreparedProfile, Import
         }
         let tree = local_share::parse(text)?;
         let primary = serde_json::to_vec(&tree).map_err(|_| ImportError::Format)?;
-        return prepare(primary, tree, ImportKind::ExactLocalShare);
+        return finish(primary, tree, ImportKind::ExactLocalShare);
     }
     match tree::parse(bytes) {
-        Ok(v) if v.is_object() => return prepare(bytes.to_vec(), v, ImportKind::Native),
+        Ok(v) if v.is_object() => return finish(bytes.to_vec(), v, ImportKind::Native),
         Err(ImportError::Size) => return Err(ImportError::Size),
         _ => {}
     }
     if let Some(decoded) = native_envelope(bytes) {
         let parsed = tree::parse(&decoded)?;
         if parsed.is_object() {
-            return prepare(decoded, parsed, ImportKind::NativeBase64);
+            return finish(decoded, parsed, ImportKind::NativeBase64);
         }
     }
     Err(ImportError::UnsupportedFormat)

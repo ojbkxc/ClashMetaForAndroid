@@ -414,3 +414,57 @@ fn local_export_requires_matching_direct_member_source_and_row() {
         }
     }
 }
+
+#[test]
+fn primary_only_is_exactly_equivalent_to_full_normalize() {
+    use rust_profile_import::normalize_primary_bytes;
+    let wrapped = general_purpose::STANDARD.encode(YAML.as_bytes());
+    let duplicate = YAML.replace("mode: rule", "mode: rule\nmode: global");
+    let disallowed = YAML.replace("udp: true", "udp: true, dialer-proxy: another");
+    let fixtures = [
+        "",
+        "<html>not a profile</html>",
+        HY,
+        ANY,
+        VL,
+        YAML,
+        wrapped.as_str(),
+        duplicate.as_str(),
+        disallowed.as_str(),
+    ];
+    for input in fixtures {
+        for origin in [Origin::Fetched, Origin::LocalFile] {
+            let old = normalize(input.as_bytes(), origin).map(|p| p.primary_bytes().to_vec());
+            assert_eq!(normalize_primary_bytes(input.as_bytes(), origin), old);
+        }
+    }
+    let oversized = vec![b'a'; MAX_BYTES + 1];
+    assert_eq!(
+        normalize_primary_bytes(&oversized, Origin::Fetched),
+        Err(ImportError::Size)
+    );
+}
+#[test]
+fn primary_only_preserves_runtime_json_expansion_limit() {
+    use rust_profile_import::normalize_primary_bytes;
+    // YAML single quotes preserve backslashes, whereas JSON doubles each one.
+    let password = "\\".repeat(48_000);
+    for (rows, fits) in [(80, true), (100, false)] {
+        let mut input = String::from("mode: rule\nproxies:\n");
+        for i in 0..rows {
+            input.push_str(&format!("  - {{name: node{i}, type: anytls, server: example.invalid, port: 443, password: '{password}', udp: true}}\n"));
+        }
+        input.push_str("rules: ['MATCH,node0']\n");
+        assert!(input.len() < MAX_BYTES);
+        let old = normalize(input.as_bytes(), Origin::Fetched);
+        if fits {
+            assert_eq!(old.as_ref().unwrap().primary_bytes(), input.as_bytes());
+        } else {
+            assert_eq!(old.as_ref().err(), Some(&ImportError::Size));
+        }
+        assert_eq!(
+            normalize_primary_bytes(input.as_bytes(), Origin::Fetched),
+            old.map(|p| p.primary_bytes().to_vec())
+        );
+    }
+}

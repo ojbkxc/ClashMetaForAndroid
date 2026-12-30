@@ -5,21 +5,39 @@ on:
   push:
     branches: [main]
     paths:
+      # Shared Android code/resources, Gradle inputs and shrinker rules can
+      # change the pure APK even though no legacy native code is built.
       - '.github/workflows/build-pure-rust.yaml'
       - '.github/scripts/verify-pure-rust-apk.py'
+      - '.github/scripts/verify-engine-apk.py'
+      - '.github/scripts/verify-home-globe-apk.py'
+      - '.github/scripts/verify-connection-jni.py'
+      - '.github/scripts/verify-purpose-serializer.py'
       - 'build.gradle.kts'
-      - 'core/build.gradle.kts'
-      - 'core/src/pure*/**'
-      - 'core/src/rust/**'
-      - 'core/src/main/java/**'
-      - 'app/build.gradle.kts'
-      - 'app/src/main/AndroidManifest.xml'
-      - 'service/src/main/java/com/github/kr328/clash/service/BundledGeo.kt'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'buildSrc/**'
+      - 'app/**'
+      - 'service/**'
+      - 'design/**'
+      - 'common/**'
+      - 'v2board/**'
+      - 'hideapi/**'
+      - 'core/**'
+      - '!core/src/main/golang/**'
+      - '!core/src/foss/golang/**'
+      - '!core/src/main/cpp/**'
       - 'platform/rust-profile-import/**'
       - 'platform/rust-profile-stage/**'
       - 'tools/*meow_ffi.py'
       - 'tools/prepare_pure_profile.py'
       - 'tools/test_pure_rust_apk.py'
+      - 'tools/test_home_globe_apk.py'
+      - 'tools/test_purpose_serializer_gate.py'
+      - 'tools/test_pure_rust_workflow.py'
 
 permissions:
   contents: read
@@ -64,6 +82,7 @@ jobs:
           echo "CMAKE=$ANDROID_HOME/cmake/3.22.1/bin/cmake" >> "$GITHUB_ENV"
       - name: Exercise actual JNI entry on synthetic profiles
         run: |
+          python3 -B -m unittest discover -s tools -p test_pure_rust_workflow.py
           python3 -B core/src/rust/test_build.py
           python3 -B core/src/rust/test_profile_jni.py
           python3 -B -m unittest discover -s tools -p test_pure_rust_apk.py

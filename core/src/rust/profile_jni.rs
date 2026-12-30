@@ -24,10 +24,7 @@ fn execute(op: jint, source: &[u8], request: &[u8]) -> Option<Vec<u8>> {
             } else {
                 profile::Origin::Fetched
             };
-            profile::normalize(source, origin)
-                .ok()?
-                .primary_bytes()
-                .to_vec()
+            profile::normalize_primary_bytes(source, origin).ok()?
         }
         3 => match profile::checked_runtime(source) {
             Ok(runtime) => format!("ok:{runtime}").into_bytes(),
