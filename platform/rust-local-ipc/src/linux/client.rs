@@ -63,6 +63,43 @@ pub struct LocalReadClient {
     deadline: Instant,
     revoke: Revocation,
 }
+/// An exact, bounded Web projection received while a one-shot local grant
+/// was authorized. Only a successfully authenticated LocalReadClient can
+/// expose one. This is a publication-time snapshot, not live authority,
+/// an independent owner, or a new token for subsequent requests. The local
+/// host must retire its presentation when the owner/session changes.
+pub struct LocalWebPublication<'a> {
+    view: LocalStatusView,
+    json: &'a [u8],
+}
+
+impl LocalWebPublication<'_> {
+    pub fn view(&self) -> LocalStatusView {
+        self.view
+    }
+
+    /// Borrow the original validated Web projection, not a reconstructed
+    /// JSON schema or the controller's response. No grant or raw config
+    /// is included. The caller is a trusted, local, read-only view adapter.
+    pub fn json(&self) -> &[u8] {
+        self.json
+    }
+}
+
+struct ValidatedReply {
+    view: LocalStatusView,
+    json: Vec<u8>,
+}
+
+impl ValidatedReply {
+    fn publish<T>(self, publish: impl FnOnce(LocalWebPublication<'_>) -> T) -> T {
+        publish(LocalWebPublication {
+            view: self.view,
+            json: &self.json,
+        })
+    }
+}
+
 impl LocalReadClient {
     pub(super) fn mint(session: &ReadSession, status: &ReadStatus) -> Result<Self, ClientError> {
         let expected = status.token;
@@ -116,6 +153,23 @@ impl LocalReadClient {
     /// fixed ReadStatus then half-closes and validates the bounded one-frame
     /// response plus EOF. Never retains/caches a previous display.
     pub fn read_status(self) -> Result<LocalStatusView, ClientError> {
+        self.read_verified().map(|reply| reply.view)
+    }
+
+    /// Consume this exact client once and synchronously hand an already
+    /// verified projection to a trusted local view callback. There is no
+    /// alternate transport, raw input, caching or retry. The normal broker
+    /// retires its grant after emission, so this is explicitly a snapshot
+    /// at authorized publication, not continuing authentication. The borrowed
+    /// bytes cannot be retained by reference after the callback returns.
+    pub fn read_web_projection<T>(
+        self,
+        publish: impl FnOnce(LocalWebPublication<'_>) -> T,
+    ) -> Result<T, ClientError> {
+        Ok(self.read_verified()?.publish(publish))
+    }
+
+    fn read_verified(self) -> Result<ValidatedReply, ClientError> {
         check_time(self.deadline, self.expiry)?;
         self.revoke.check().map_err(map_ipc)?;
         // Handle is an in-process capability, not a transferable credential
@@ -133,11 +187,12 @@ impl LocalReadClient {
         // The exact connected socket is retained; we do not resolve the
         // pathname again or reconnect. Server normally unlinks its pathname
         // after a valid one-shot reply, so post-EOF absence is not a failure.
-        let view = exchange(stream, self.expected, self.deadline, self.expiry, || {
+        let reply = exchange(stream, self.expected, self.deadline, self.expiry, || {
             self.revoke.check().map_err(map_ipc)?;
             self.endpoint.check()
         })?;
-        check_expected_view(view, self.expected_state, self.expected_pending)
+        check_expected_view(reply.view, self.expected_state, self.expected_pending)?;
+        Ok(reply)
     }
 }
 fn check_expected_view(
@@ -271,7 +326,7 @@ fn exchange(
     due: Instant,
     expiry: Counter,
     before_request: impl FnOnce() -> Result<(), ClientError>,
-) -> Result<LocalStatusView, ClientError> {
+) -> Result<ValidatedReply, ClientError> {
     stream.set_nonblocking(true).map_err(|_| ClientError::Io)?;
     check_time(due, expiry)?;
     before_request()?;
@@ -317,7 +372,7 @@ fn exchange(
     check_time(due, expiry)?;
     let view = decode_local_status(&data, expected)?;
     check_time(due, expiry)?;
-    Ok(view)
+    Ok(ValidatedReply { view, json: data })
 }
 fn write_bounded(
     stream: &mut UnixStream,

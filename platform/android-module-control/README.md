@@ -147,7 +147,31 @@ that transaction. Mode/node selection, plan/apply/verify/undo stay in
 the existing rust-control library with their own authorization and
 single-owner semantics.
 
-Cross-crate integration tests required **before runtime exposure**:
+### Actual reducer-to-status candidate (read only)
+
+`lifecycle_projection::project_read_only` now consumes the actual
+`rust-module-lifecycle::Lifecycle` reducer, not a second copy of its state
+machine. Its host-only input must be assembled under the authoritative
+owner lock: exact lifecycle owner and opaque shared epoch, selected
+profile/revision and config digest, current verified ownership/privilege,
+and monotonic observation times. It rejects a mismatched lease/profile or
+invalid state version. Evidence older than 2 seconds (or future-dated) is
+never treated as current. A Ready projection requires both the reducer's
+retained verified identity and fresh host proof of exactly the same
+child incarnation, control session, effective config, required resources,
+profile and generation. Process absence alone does not prove cleanup;
+unresolved launch/cleanup or unconfirmed durable stop is explicitly Unknown.
+Retained identities and digests are never serialized in module status.
+
+The candidate exposes **only ReadStatus**, even if the supplied grant
+includes validate/start/stop. It does not perform a probe, authorize a
+new effect, mint a grant, execute a command, install a module, or implement
+a persistent owner/approval ledger. Tests drive the actual reducer through
+its synthetic claim, recovery, validation, launch, readiness, stop and
+cleanup transitions; no process is launched. The host is still responsible
+for fresh authenticated observations, owner fencing, monotonic state
+versions, and a real durable CAS/journal. The following integration tests
+remain required **before runtime exposure**:
 
 1. Project the actual lifecycle owner/revision/phase and actual
    engine observation into a module status; refuse fake Ready even when
@@ -186,8 +210,9 @@ stale owner/authorization, unknown/disabled/other ownership start refusal,
 and stop-only-own-durable-intent semantics. Recheck tests reject stale
 revision and changed observation even if a host forgets the version bump.
 
-This crate contains no engine I/O or actual lifecycle dependency yet;
-integration with the separate lifecycle candidate and all real Android,
+This crate contains no engine I/O. The actual lifecycle reducer dependency
+is used only for the read-only projection above; all real Android,
 Magisk/KernelSU/APatch, root permissions, boot, service/route ownership,
-platform broker and delegated lifecycle journal remain unverified. No
-listener or real privileged action was run in these tests.
+platform broker and delegated lifecycle journal remain unverified. There
+is still no installable module or flashing ZIP. No listener or real
+privileged action was run in these tests.

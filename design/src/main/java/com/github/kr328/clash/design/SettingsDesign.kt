@@ -22,7 +22,6 @@ class SettingsDesign(
         StartOverride,
         StartMetaFeature,
         OpenLogs,
-        OpenConnections,
         StartRoot,
     }
 

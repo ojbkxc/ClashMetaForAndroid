@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
-from build_meow_ffi import (DEFAULT_RELEASE_PROFILE, check_elf, profile_target_dir,
+from build_meow_ffi import (DEFAULT_RELEASE_PROFILE, build, check_elf, profile_target_dir,
                             release_profile_environment, release_profile_overrides)
 from prepare_meow_ffi import ANDROID_REV, PATCHED_LIB, digest, prepare, repository
 
@@ -41,10 +41,27 @@ class ReleaseProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported Meow release profile"):
             release_profile_environment("../x", ambient)
 
+    def test_pure_opt_size_has_exactly_one_additional_override(self):
+        baseline = release_profile_overrides("thin-lto-strip")
+        self.assertEqual({**baseline, "CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"},
+                         release_profile_overrides("thin-lto-strip-s"))
+        ambient = {"CARGO_PROFILE_RELEASE_PANIC": "abort", "CARGO_PROFILE_RELEASE_LTO": "fat"}
+        self.assertEqual(release_profile_overrides("thin-lto-strip-s"),
+                         release_profile_environment("thin-lto-strip-s", ambient))
+        self.assertEqual({"CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"},
+                         release_profile_overrides("opt-size"))
+
+    def test_experimental_opt_size_rejects_hybrid_and_geo_decoder(self):
+        from types import SimpleNamespace
+        for pure, geo in ((False, False), (True, True)):
+            with self.subTest(pure=pure, geo=geo), self.assertRaisesRegex(ValueError, "raw-Geo pure"):
+                build(SimpleNamespace(release_profile="thin-lto-strip-s", pure_profile=pure,
+                                      geo_seed_experiment=geo))
+
     def test_target_cache_is_profile_scoped(self):
         cache = Path("/fixture-cache")
-        paths = [profile_target_dir(cache, p) for p in ("original", "thin-lto-strip", "opt-size")]
-        self.assertEqual(3, len(set(paths)))
+        paths = [profile_target_dir(cache, p) for p in ("original", "thin-lto-strip", "opt-size", "thin-lto-strip-s")]
+        self.assertEqual(4, len(set(paths)))
         self.assertTrue(all(p.parent == cache for p in paths))
         with self.assertRaisesRegex(ValueError, "unsupported Meow release profile"):
             profile_target_dir(cache, "../x")

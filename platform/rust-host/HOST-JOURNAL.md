@@ -82,9 +82,21 @@ authorizes replay or promotes its data to current state.
    Launch only after process exit or proven absence and cleanup. It must
    agree with any recorded child identity; mismatched/contradictory exit
    evidence is refused. If a related cleanup command is required, record
-   that exact command before removing the Launch. Independently attest
-   non-launch terminal attempts only once their effects cannot recur.
-   The real host must feed its actual lifecycle results separately.
+   that exact command before removing the Launch. For an explicit durable
+   Stopped intent, prefer `reconcile_explicit_offline_stop`: the host passes
+   the exact recorded CancelLaunch or Cleanup under its existing effect lock,
+   and the method reads the same-owner live supervisor's actual Settled slot.
+   It atomically removes the matched launch and stop attempts in one
+   transaction, preserving all unrelated attempts and replay high-water
+   marks. A pending or stale receipt and failed durable write do not permit
+   retiring the slot. Feed the returned actual result into the same lifecycle
+   (NotLaunched only means no child/resources/deferred launch remain, including
+   an already reaped child; exact Cleanup needs the exact observed identity)
+   and then retire. An unconfirmed write must remain a recovery-required
+   operation, never a successful durable stop. Independently attest other
+   non-launch terminal attempts only once their effects cannot recur. This
+   narrow method does not itself advance the reducer or prove all resources
+   of a future real proxy gone.
 7. Capacity is bounded (128 attempts, 128 retired owners; a normal attempt
    reserves one recovery slot). Overflow blocks new work, rather than
    silently dropping unresolved evidence. Repeated unresolved crashes can
@@ -118,7 +130,14 @@ fixture, write failure/poison, corruption, missing state, symlink/permission,
 lock inode replacement, stale transaction, prior owner preservation through
 repeated recovery and no automatic effects. The existing pinned offline
 synthetic child is supervised through the real journal recorder and actual
-child/stop/reap/cleanup observation. Nothing launches a real proxy, opens
+child/stop/reap/cleanup observation. Atomic explicit-stop tests include a
+late CancelLaunch receipt after its settlement deadline, exact-owner and
+transaction fences, retained live receipt plus both committed attempts after
+an actual staging-write failure, and a synthetic host subprocess exiting
+before or after the single durable reconciliation transaction (both only
+after its own direct child was reaped). Reopen still requires a new claim
+and recovery; no implicit startup. These tests exercise unprivileged
+Linux x86_64 with fixture data, not a real daemon or power loss. Nothing launches a real proxy, opens
 a network listener, installs or elevates a service. Synthetic recovery proof
 tests only prove the contract rejects unverified outcomes. An abrupt process
 exit is tested but not simulated system power loss, real device/Android

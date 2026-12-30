@@ -1,0 +1,66 @@
+package com.github.kr328.clash
+
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.*
+import org.junit.Test
+import org.w3c.dom.Element
+
+/** Wiring checks for the shared Android surface. Not a device/view-inflation test. */
+class HomeActiveConnectionsEntryTest {
+    private val repo = generateSequence(File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
+        .first { it.resolve("settings.gradle.kts").isFile && it.resolve("design/src/main/res").isDirectory }
+    private val app = repo.resolve("app/src/main/java/com/github/kr328/clash")
+    private val design = repo.resolve("design/src/main/java/com/github/kr328/clash/design")
+    private val card = design.resolve("view/HomeTrafficRankingCard.kt").readText()
+    private val main = app.resolve("MainActivity.kt").readText()
+
+    @Test fun onlyHomeCanLaunchExistingNonExportedReadOnlyPageOnExplicitClick() {
+        assertEquals(listOf("MainActivity.kt"), app.walkTopDown().filter { it.extension == "kt" }
+            .filter { it.readText().contains("startActivity(ConnectionsActivity::class.intent)") }
+            .map { it.name }.toList())
+        assertTrue(design.resolve("MainDesign.kt").readText().contains(
+            "binding.homeTrafficRanking.setOnOpenConnectionsListener { request(Request.OpenConnections) }"))
+        val action = main.substringAfter("MainDesign.Request.OpenConnections -> {")
+            .substringBefore("MainDesign.Request.OpenExitIp ->")
+        assertTrue(action.contains("!connectionsLaunchPending && !isFinishing && !isDestroyed"))
+        assertTrue(action.contains("design.trafficRankingVisibleNow()"))
+        assertTrue(action.contains("design.canOpenActiveConnections(homeReadback.activeProfileId)"))
+        assertTrue(action.contains("connectionsLaunchPending = true"))
+        assertFalse(action.contains("Clash.isRust"))
+        assertTrue(main.substringAfter("Event.ActivityStart -> {").substringBefore("design.markHomeRouteUnconfirmed()")
+            .contains("connectionsLaunchPending = false"))
+        val ns = "http://schemas.android.com/apk/res/android"
+        val nodes = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(repo.resolve("app/src/main/AndroidManifest.xml")).getElementsByTagName("activity")
+        val page = (0 until nodes.length).map { nodes.item(it) as Element }
+            .single { it.getAttributeNS(ns, "name") == ".ConnectionsActivity" }
+        assertEquals("false", page.getAttributeNS(ns, "exported"))
+        val existing = app.resolve("ConnectionsActivity.kt").readText()
+        assertTrue(existing.contains("FLAG_SECURE"))
+        assertTrue(existing.contains("Event.ActivityStart -> request(page, ConnectionsDesign.Request.Refresh)"))
+        assertTrue(existing.contains("Event.ClashStop, Event.ActivityStop -> retire"))
+    }
+
+    @Test fun rankingHeaderUsesRealAccessibleButtonAndKeepsExistingScopeTabsAndExpansion() {
+        val button = card.substringAfter("private val openConnections = Button(context).apply {")
+            .substringBefore("private val hint")
+        assertTrue(button.contains("setText(R.string.connection_tools_connections)"))
+        assertTrue(button.contains("minWidth = dp(48)"))
+        assertTrue(button.contains("minHeight = dp(48)"))
+        assertTrue(button.contains("isFocusable = true"))
+        assertTrue(button.contains("isClickable = true"))
+        assertTrue(button.contains("visibility = GONE"))
+        assertTrue(card.contains("addView(HomeAdaptiveSummaryRow(context).apply"))
+        assertTrue(card.contains("addView(title)"))
+        assertTrue(card.contains("addView(scope)"))
+        assertTrue(card.contains("openConnections.visibility = if (data == null) GONE else VISIBLE"))
+        assertTrue(card.contains("presentation.canOpenConnections(profileId, isShown)"))
+        assertTrue(card.contains("presentation.observe(snapshot)"))
+        assertTrue(card.contains("openConnections.isEnabled = live"))
+        assertTrue(card.contains("!live -> R.string.home_rank_previous_sample"))
+        assertTrue(card.contains("visibility = if (data == null) GONE else VISIBLE"))
+        assertTrue(card.contains("setOnClickListener { expanded = !expanded; render() }"))
+        assertTrue(card.contains("if (presentation.live && isShown) onClick()"))
+    }
+}

@@ -701,3 +701,6 @@ pub use broker::*;
 
 mod client;
 pub use client::*;
+
+#[cfg(test)]
+mod web_fixture;

@@ -2,7 +2,7 @@
 
 蓝星网络是一款集成 V2Board 账户与订阅管理的网络代理客户端，源自 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid)。项目采用双内核路线：原 Go/Mihomo 继续稳定维护 Android ARM64 版本；新 Rust/[Meow](https://github.com/meow-rs/meow-rs) 以共享后台服务、版本化控制 API 和管理页面为基础，逐步扩展至多平台。现有 Android 用户配置、订阅与升级兼容性仍是优先保障事项。
 
-**当前版本 v2.0.3** · [下载正式版](https://github.com/ojbkxc/ClashMetaForAndroid/releases/latest) · Android ARM64 正式版
+**当前版本 v2.0.3（200048）** · [同一发布页](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/v2.0.3) · [Go 正式 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.3/cmfa-v2.0.3-alpha-arm64-v8a.apk) · [纯 Rust 手动试用 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.3/cmfa-v2.0.3-rust-pure-alpha-arm64-v8a-manual-preview.apk)
 
 ## 产品路线、开发进度与技术架构
 
@@ -13,20 +13,20 @@
 | 版本 / 平台 | 开发状态与方向 |
 |---|---|
 | Android APK（Go/Mihomo） | **已实现、稳定维护**，仅 `arm64-v8a`；现有包名 `com.lxseek.alpha`、签名/用户配置、V2Board 与订阅升级兼容继续保留，不增加 Go 桌面/服务端产品。 |
-| Android APK（混合版 Rust/Meow） | **开发中、预览版**，独立 ARM64 测试 APK；与 Go APK 是两种替代安装版本，同包名，正式分发须使用既有签名；两 APK 不能同时安装，不能自动跨内核更新。Rust 支持范围以实际配置与协议验收为准。 |
-| Android APK（纯 Rust 内核） | **实验版**。仅 ARM64，保留 Kotlin 界面、两份离线 Geo 数据和原包名。配置处理和 Meow 内核共用一个原生库。[构建与验收](docs/PURE-RUST-PARITY.md) · [未签名构建](https://github.com/ojbkxc/ClashMetaForAndroid/actions/workflows/build-pure-rust.yaml) |
+| Android APK（历史混合版 Rust/Meow） | **历史实验基线**，曾含 Go 导入辅助库；不是当前正式页下载项。 |
+| Android APK（纯 Rust 内核） | **已签名手动试用版**：200048，ARM64，保留 Kotlin 界面、两份离线 Geo 与原包名/签名；配置处理和 Meow 共用一个原生库，无 Go 内核或辅助库。与 Go 不能同时安装，Rust 不会自动更新替换 Go；部分旧配置及分流仍不兼容，真机全功能未验收。[构建与验收](docs/PURE-RUST-PARITY.md) |
 | Android Magisk / KernelSU（Rust/Meow） | **开发中、P0 独立候选**，计划新增第三种可选 ARM64 模块 ZIP：`Android-Magisk-v2.0.3-arm64-v8a.zip`。只为用户已授权的 Root 管理环境设计，不修改或取代两个 APK，不内置 Go 引擎，不添加权限规避；未进行真实 Root 装机/系统路由验证，未发布。 |
 | Linux 无桌面服务（Rust/Meow） | **开发中**：独立服务、CLI、同源响应式 WebUI，计划 amd64/arm64 分包；已审核固定 Meow 上游服务和 CLI 主机构建与合成测试，不等于蓝星正式 Linux 产品。 |
 | Linux 桌面、Windows、macOS（Rust/Meow） | **规划中**：原生 amd64/arm64 目标，分别适配系统网络、系统服务、权限、驱动、签名与安装卸载。 |
 | Docker/NAS/OpenWrt、Android TV、iOS/iPadOS、HarmonyOS NEXT | **规划中**：基于通用核心选择平台适配，具体64位 ABI、设备能力、许可、分发及构建逐个平台验收。 |
 
-当前正式下载入口仍是上方已有的 GitHub Release。开发候选、测试 APK 与 Root ZIP 不等同正式版。只支持 arm64-v8a 的 Android 构建保持现有 SDK 兼容要求，其余平台的最低版本未在本项目完成验收前不作承诺。
+当前唯一 GitHub v2.0.3 Release 同时包含 Go 正式包和纯 Rust 手动试用包；自动更新仍对应 Go。安装 Rust 前请断开 VPN、暂时关闭开机自启并备份设置，遇到不兼容配置不应清空设置。同构建号 Go 包保留供手动回退。开发候选、测试 APK 与 Root ZIP 不等同正式版。只支持 arm64-v8a 的 Android 构建保持现有 SDK 兼容要求，其余平台的最低版本未在本项目完成验收前不作承诺。
 
 ### 当前开发进度（核对基线，不是实时 CI 仪表盘）
 
 - **已合入 main：** 基线 [d53c8dc](https://github.com/ojbkxc/ClashMetaForAndroid/commit/d53c8dce795039f745b96f80fbc16d415548bd19) 已完善双内核共享订阅管理、V2Board 绑定、工具/连接详情与真实活跃流量排行，并隐藏无真实正流量时的首页排行。Go 本地网站/应用分流及部分控制能力已进入代码和编译验收；Rust 本地分流目前仍有生产启用门槛，不因候选代码存在而宣称全部可用。相关功能以实际版本能力为准。
-- **已验证与进行中：** 上述基线的 Go CI 核对成功；[双 APK 验证工作流 52561154381](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52561154381) 已成功完成。该同一提交的未签名 ARM64 测试 APK 实测 Go 24.75 MiB、Rust 41.98 MiB；Rust 预览仍含 Go 导入辅助库，不能宣称比 Go 更小或纯 Rust。真实装机、整体协议/分流、网络切换、电量等设备验证另行记录。
-- **最新开发：** 数字延迟卡片 [b0b01be](https://github.com/ojbkxc/ClashMetaForAndroid/commit/b0b01be534ba14d307db0edabe50a8462cdc6b3f) 已合入 main 并通过 Go CI；无有效测量时留空，详情保留真实诊断。共享国家/地区分类、严格同地区成员与健康证据、分流选择展示模型和 Rust 私有路由合同已完成候选代码及 47 项联合主机测试；原浏览筛选语义保留，真实内核路由仍未接线，生产用户不可使用未验证的地区自动故障转移。Linux 离线验证 host、Android Magisk 生命周期/控制/桥接纯模型已完成独立实现与合成验证，尚未连接实际 Root 宿主，也未验证真机。Android standalone CLI 本机应用代理实验已通过 ARM64/API24 构建与 ELF 校验，不包含 TUN/透明代理/系统服务，不是可安装 Magisk 模块；未进行设备验证。数字地球首页按钮已合入 Android 共用设计，依订阅标签和真实选中节点展示，未通过真机验收。Rust APK A/B 两产物已构建但发现 Go checksum 输入差异，隔离后需重新严格对照，默认构建未改变。
+- **已发布与核验：** 同源码 [5899033](https://github.com/ojbkxc/ClashMetaForAndroid/commit/58990338a3ce1a1eb9c546afd4cb53c6d56253ff)、同历史签名及 build 200048 的实际公开 ARM64 APK：Go 26,055,951 B；纯 Rust 25,860,573 B（小 0.75%）。两包、SHA-256 sidecar、ABI和历史签名已独立下载复验；纯 Rust 仅 Meow 原生库，未包含 Go。真机全功能、覆盖安装和协议/分流等仍待验收；之前 40 MiB 级混合包为历史基线。
+- **非 APK 实证进展：** Linux x86_64 的离线验证、typed control、生命周期/日志恢复、私有只读 IPC 已有真实主机 CI；响应式 Web UI 和投影合同已有离线 CI。尚未连接生产 HTTP 服务或完成 Linux 系统网络/服务集成；Linux ARM64 需真实交叉编译及设备验收。Android Magisk/KernelSU 有独立生命周期/控制候选和 ARM64 API24 明确 build-only CLI 证据，不包含 TUN/透明代理/系统服务，不能刷入。Windows、macOS、iOS、HarmonyOS NEXT 仍为平台适配目标，尚无可安装产品。
 - **发布边界：** 保留现有版本号、tag、包名、签名及升级逻辑；本轮文档/候选验证不触发正式发布。后续只有实际 ARM64 构建、完整性/身份验收和相应设备测试完成，才评审新增发布资产。Android Magisk ZIP 不由 APK 更新器安装。
 
 ### 整体架构与实现方案

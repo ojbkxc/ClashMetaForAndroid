@@ -215,6 +215,16 @@ pub struct ReadyReceipt {
     pub required_resources_verified: bool,
 }
 
+/// Host-only identity of a previously verified loaded runtime. This is
+/// historical reducer evidence, not proof that the process still exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifiedReadyIdentity {
+    pub child: Child,
+    pub control_session: OpaqueId,
+    pub effective_config: Digest,
+    pub requirements: Digest,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CleanupOutcome {
     /// Trusted proof: launch settled; exact child gone; only own resources
@@ -344,6 +354,8 @@ enum Stage {
     Ready {
         child: Child,
         control: OpaqueId,
+        config: Digest,
+        requirements: Digest,
     },
     Cleaning {
         op: Ticket,
@@ -462,6 +474,29 @@ impl Lifecycle {
     pub fn is_ready(&self) -> bool {
         matches!(self.stage, Stage::Ready { .. }) && self.may_run()
     }
+    /// Read the exact identity accepted by ready_result, only while this
+    /// reducer still admits Ready. The caller must independently verify
+    /// the same live child, controller, and owned resources before display.
+    pub fn verified_ready_identity(&self) -> Option<VerifiedReadyIdentity> {
+        if !self.is_ready() {
+            return None;
+        }
+        match self.stage {
+            Stage::Ready {
+                child,
+                control,
+                config,
+                requirements,
+            } => Some(VerifiedReadyIdentity {
+                child,
+                control_session: control,
+                effective_config: config,
+                requirements,
+            }),
+            _ => None,
+        }
+    }
+
     /// Last admission check for the exact issued command. This is NOT a lease
     /// or an effect executor. The host must hold its real owner/effect lock,
     /// recheck authorization/manager state and generation, and durably record
@@ -990,6 +1025,8 @@ impl Lifecycle {
             self.stage = Stage::Ready {
                 child,
                 control: r.control_session,
+                config: r.effective_config,
+                requirements: r.actual_requirements,
             };
             Ok(None)
         } else {
@@ -1006,7 +1043,9 @@ impl Lifecycle {
         now: u64,
     ) -> Result<Option<Command>, Error> {
         self.clock(now)?;
-        if self.stage != (Stage::Ready { child, control }) {
+        if !matches!(self.stage, Stage::Ready { child: expected_child, control: expected_control, .. }
+            if expected_child == child && expected_control == control)
+        {
             return Err(Error::Stale);
         }
         self.begin_cleanup(child, Finish::Failed(Failure::RuntimeFailed), now)

@@ -61,7 +61,8 @@ class HomeResponsiveChromeTest {
         assertTrue(poll.contains("root.getGlobalVisibleRect"))
         assertFalse(poll.contains("homeTrafficRanking"))
         val card = repo.resolve("design/src/main/java/com/github/kr328/clash/design/view/HomeTrafficRankingCard.kt").readText()
-        assertTrue(card.contains("visibleSnapshot(snapshot) ?: return clear()"))
+        assertTrue(card.contains("presentation.observe(snapshot)"))
+        assertTrue(card.contains("val observed = presentation.snapshot"))
         assertTrue(card.contains("visibility = if (data == null) GONE else VISIBLE"))
     }
 

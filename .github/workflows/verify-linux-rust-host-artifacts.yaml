@@ -1,0 +1,99 @@
+name: Linux Rust host library artifacts (build only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-host-library-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  host-library:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            target: x86_64-unknown-linux-gnu
+            native_tests: true
+          - arch: arm64
+            target: aarch64-unknown-linux-gnu
+            native_tests: false
+    env:
+      RUST_VERSION: '1.100.1'
+      TARGET: ${{ matrix.target }}
+      ARCH: ${{ matrix.arch }}
+      NATIVE_TESTS: '${{ matrix.native_tests }}'
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Fetch pinned toolchain and locked dependencies
+        working-directory: platform/rust-host
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/linux-host-target" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt --component clippy --target "$TARGET"
+          cargo +"$RUST_VERSION" fetch --locked --target "$TARGET"
+      - name: Native x86_64 synthetic host tests (no real engine or system service)
+        if: matrix.native_tests
+        working-directory: platform/rust-host
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          cargo +"$RUST_VERSION" fmt --all -- --check
+          cargo +"$RUST_VERSION" clippy --locked --offline --target "$TARGET" --all-targets -- -D warnings
+          cargo +"$RUST_VERSION" test --locked --offline --target "$TARGET"
+          cargo +"$RUST_VERSION" test --locked --offline --target "$TARGET" --release
+      - name: Build only Rust library for the exact Linux target
+        working-directory: platform/rust-host
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          cargo +"$RUST_VERSION" build --locked --offline --lib --release --target "$TARGET"
+          git diff --exit-code -- Cargo.toml Cargo.lock src tests ../rust-module-lifecycle
+      - name: Verify architecture of all library members and stage evidence
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_verify_linux_rust_host_archive.py'
+          PYTHONPATH=tools PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, subprocess
+          from verify_linux_rust_host_archive import verify_archive
+          target=os.environ['TARGET']; arch=os.environ['ARCH']
+          tests=os.environ['NATIVE_TESTS']=='true'
+          if (target,arch,tests) not in {('x86_64-unknown-linux-gnu','amd64',True),('aarch64-unknown-linux-gnu','arm64',False)}:
+              raise ValueError('unexpected matrix coordinates')
+          project=pathlib.Path('platform/rust-host')
+          source=pathlib.Path(os.environ['CARGO_TARGET_DIR'])/target/'release/liblxseek_rust_host.rlib'
+          out=pathlib.Path(os.environ['RUNNER_TEMP'])/'linux-host-library-evidence'; out.mkdir()
+          dest=out/source.name
+          shutil.copyfile(source,dest); dest.chmod(0o644)
+          checked=verify_archive(dest,target)
+          shutil.copyfile('LICENSE',out/'LICENSE')
+          shutil.copyfile(project/'Cargo.lock',out/'Cargo.lock')
+          (out/'elf.txt').write_text(subprocess.check_output(['readelf','--wide','--file-header',str(dest)],encoding='utf-8',timeout=30))
+          def sha(path):
+              with path.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+          manifest={'project_commit':os.environ['GITHUB_SHA'],'rust':subprocess.check_output(['rustup','run',os.environ['RUST_VERSION'],'rustc','--version'],text=True).strip(),
+                    'target':target,'arch':arch,'crate':'lxseek-rust-host','kind':'rust-rlib','profile':'release','artifact':dest.name,
+                    'bytes':dest.stat().st_size,'sha256':sha(dest),'cargo_lock_sha256':sha(out/'Cargo.lock'),
+                    'synthetic_native_tests_executed':tests,'build_only':True,'standalone_linkable':False,'installable':False,'daemon':False,
+                    'engine_linked':False,'data_plane_verified':False,'device_verified':False,**checked}
+          (out/'source-manifest.json').write_text(json.dumps(manifest,indent=2,sort_keys=True)+'\n')
+          print(json.dumps(manifest,indent=2,sort_keys=True))
+          PY
+          (cd "$RUNNER_TEMP/linux-host-library-evidence" && sha256sum liblxseek_rust_host.rlib LICENSE Cargo.lock elf.txt source-manifest.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-host-validation-library-${{ matrix.arch }}-build-only-${{ github.sha }}
+          path: ${{ runner.temp }}/linux-host-library-evidence/
+          if-no-files-found: error
+          retention-days: 7

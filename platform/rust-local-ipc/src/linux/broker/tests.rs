@@ -822,3 +822,107 @@ fn read_client_refuses_replaced_endpoint_leaves_foreign_file_untouched() {
     drop(session);
     assert_eq!(fs::read(&path).unwrap(), b"mint rejected fixture");
 }
+
+#[cfg(feature = "pathname-tests")]
+#[test]
+fn real_pathname_broker_publishes_exact_read_only_web_projection() {
+    let mut l = Lab::new(false);
+    let expected = SnapshotToken {
+        owner: owner_epoch(l.owner).unwrap(),
+        profile: None,
+        generation: Counter(0),
+        state_version: Counter(l.journal.snapshot().unwrap().transaction),
+    };
+    let (auth, _) = l.issue(75).unwrap();
+    let mut session = auth
+        .bind(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+        )
+        .unwrap();
+    let client = session.local_read_client().unwrap();
+    let before = l.journal.snapshot().unwrap();
+    let bytes = fs::read(l.journal_path.join("journal.state")).unwrap();
+    let peer = thread::spawn(move || {
+        client.read_web_projection(|publication| {
+            assert_eq!(publication.view().owner(), expected.owner);
+            assert_eq!(publication.view().state_version(), expected.state_version);
+            super::super::web_fixture::assert_web_ui_publication(
+                expected,
+                crate::OfflineDisplayState::Stopped,
+                false,
+                true,
+                publication.json(),
+            );
+        })
+    });
+    session
+        .serve_one(
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+        )
+        .unwrap();
+    peer.join().unwrap().unwrap();
+    assert_eq!(l.journal.snapshot().unwrap(), before);
+    assert_eq!(
+        fs::read(l.journal_path.join("journal.state")).unwrap(),
+        bytes
+    );
+    assert!(!l.socket_root.join(SOCKET_NAME).exists());
+}
+
+#[cfg(feature = "pathname-tests")]
+#[test]
+fn revoked_or_replaced_web_client_never_calls_view_adapter() {
+    let mut l = Lab::new(false);
+    let (auth, revoke) = l.issue(76).unwrap();
+    let mut session = auth
+        .bind(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+        )
+        .unwrap();
+    let client = session.local_read_client().unwrap();
+    revoke.revoke().unwrap();
+    assert_eq!(
+        client.read_web_projection(|_| panic!("revoked publication reached Web view")),
+        Err(crate::ClientError::Revoked)
+    );
+    drop(session);
+    let (auth, _) = l.issue(77).unwrap();
+    let mut session = auth
+        .bind(
+            &l.socket_root,
+            HostReadSources {
+                journal: &l.journal,
+                lifecycle: &l.lifecycle,
+                supervisor: &l.supervisor,
+            },
+            &mut l.control,
+        )
+        .unwrap();
+    let client = session.local_read_client().unwrap();
+    let path = session.socket_path().to_owned();
+    fs::rename(&path, l.socket_root.join("obsolete.sock")).unwrap();
+    fs::write(&path, b"foreign fixture").unwrap();
+    assert_eq!(
+        client.read_web_projection(|_| panic!("replaced endpoint reached Web view")),
+        Err(crate::ClientError::UnsafeEndpoint)
+    );
+    drop(session);
+    assert_eq!(fs::read(&path).unwrap(), b"foreign fixture");
+}

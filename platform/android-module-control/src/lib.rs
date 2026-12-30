@@ -5,6 +5,8 @@
 //! authoritative durable CAS/ownership and idempotency transaction.
 #![forbid(unsafe_code)]
 
+pub mod lifecycle_projection;
+
 use lxseek_rust_control::{
     ActorId, ApprovalId, Counter, EngineState, ErrorCode, GrantEpoch, IdempotencyKey, OwnerEpoch,
     ProfileId, ProfileRevision, SnapshotToken,

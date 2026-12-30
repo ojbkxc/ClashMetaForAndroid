@@ -46,6 +46,23 @@ class HomeSummaryGeometryTest {
         assertFalse(HomeSummaryGeometry.arrange(356, 96, 140, 8).stacked)
     }
 
+    @Test fun rankingHeadingProtectsConnectionActionAtNarrowWidthsAndLargeText() {
+        for (screen in widths) for (scale in fontScales) for (estimatedLabel in listOf(76, 128, 190)) {
+            val available = screen - 32 - 24
+            val trailing = ((estimatedLabel * scale).roundToInt() + 16).coerceAtMost(available)
+            val minimum = (104 * scale).roundToInt()
+            val result = HomeSummaryGeometry.arrange(available, trailing, minimum, 8)
+            assertTrue(trailing >= 48)
+            if (result.stacked) assertEquals(available, result.primaryWidth)
+            else {
+                assertTrue(result.primaryWidth >= minimum)
+                assertEquals(available, result.primaryWidth + trailing + result.inlineGap)
+            }
+        }
+        assertTrue(HomeSummaryGeometry.arrange(264, 208, 156, 8).stacked)
+        assertFalse(HomeSummaryGeometry.arrange(356, 92, 104, 8).stacked)
+    }
+
     @Test fun unknownLatencyDoesNotReserveAnyBlankSpace() {
         for (screen in widths) for (scale in fontScales) {
             val available = screen - 110

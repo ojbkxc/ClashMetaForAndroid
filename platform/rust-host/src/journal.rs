@@ -2,7 +2,9 @@
 //! execution, side effects, authentication broker, or automatic replay.
 //! The trusted caller holds this journal for the entire lifecycle incarnation
 //! and rechecks actual operator authorization under its own admission lock.
-use crate::offline_supervisor::{EffectAttemptRecorder, Settlement, SupervisorError};
+use crate::offline_supervisor::{
+    EffectAttemptRecorder, OfflineSupervisor, ProcessObservation, Settlement, SupervisorError,
+};
 use lxseek_rust_module_lifecycle::{
     Child, CleanupOutcome, Command, Desired, Intent, IntentChange, Lifecycle, Manager, Owner,
     Ticket,
@@ -29,6 +31,7 @@ pub enum JournalError {
     RecoveryRequired,
     InvalidCommand,
     Capacity,
+    ProcessUnsettled,
 }
 impl std::fmt::Display for JournalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -395,12 +398,98 @@ impl HostJournal {
         if self.record.recovering {
             return Err(JournalError::RecoveryRequired);
         }
+        let position = self.settlement_position(owner, settlement)?;
+        let mut next = self.record.clone();
+        next.attempts.remove(position);
+        self.commit_record(next)
+    }
+
+    /// Atomically reconcile an explicit durably Stopped intent's two exact
+    /// effect attempts, using only a genuine settled worker observation from
+    /// the current owner's live supervisor. No numeric PID actions, automatic
+    /// recovery, or external/client supplied receipt. The caller holds its
+    /// authoritative lifecycle/effect lock throughout.
+    ///
+    /// The stop and launch rows are removed in one journal transaction. If
+    /// the write fails or the process has not settled, the supervisor retains
+    /// its slot and evidence. The caller must feed the returned result into
+    /// the same lifecycle and only then retire the slot; neither this receipt
+    /// nor a terminal process proves engine readiness. No other attempt rows
+    /// are removed here. A successful atomic journal commit can precede a host
+    /// crash, so reopening still requires a fresh claim and genuine recovery.
+    pub fn reconcile_explicit_offline_stop(
+        &mut self,
+        expected: u64,
+        supervisor: &OfflineSupervisor,
+        stop: Command,
+    ) -> Result<Settlement, JournalError> {
+        let owner = self.require_claim()?;
+        self.exact(expected)?;
+        if self.record.recovering {
+            return Err(JournalError::RecoveryRequired);
+        }
+        if self.record.intent.desired != Desired::Stopped {
+            return Err(JournalError::InvalidCommand);
+        }
+        let launch = match stop {
+            Command::CancelLaunch { launch, .. } => launch,
+            Command::Cleanup {
+                operation, child, ..
+            } if operation.owner == owner => child.launch,
+            _ => return Err(JournalError::InvalidCommand),
+        };
+        if launch.owner != owner {
+            return Err(JournalError::WrongOwner);
+        }
+        let stop_position = self
+            .record
+            .attempts
+            .iter()
+            .position(|a| a.command == stop)
+            .ok_or(JournalError::Stale)?;
+        let (actual_owner, slot) = supervisor
+            .host_observation()
+            .map_err(|_| JournalError::ProcessUnsettled)?;
+        if actual_owner != owner {
+            return Err(JournalError::WrongOwner);
+        }
+        let Some((ticket, state)) = slot else {
+            return Err(JournalError::Stale);
+        };
+        if ticket != launch {
+            return Err(JournalError::Stale);
+        }
+        let ProcessObservation::Settled(settlement) = state else {
+            return Err(JournalError::ProcessUnsettled);
+        };
+        if settlement.launch != launch {
+            return Err(JournalError::InvalidCommand);
+        }
+        if let Command::Cleanup { child, .. } = stop {
+            if settlement.observed_child != Some(child) {
+                return Err(JournalError::InvalidCommand);
+            }
+        }
+        let launch_position = self.settlement_position(owner, settlement)?;
+        let mut next = self.record.clone();
+        // Remove exactly the two proven terminal rows, preserving the
+        // order of all other attempts and both replay high-water marks.
+        next.attempts.remove(stop_position.max(launch_position));
+        next.attempts.remove(stop_position.min(launch_position));
+        self.commit_record(next)?;
+        Ok(settlement)
+    }
+
+    fn settlement_position(
+        &self,
+        owner: Owner,
+        settlement: Settlement,
+    ) -> Result<usize, JournalError> {
         if settlement.launch.owner != owner {
             return Err(JournalError::WrongOwner);
         }
-        let mut next = self.record.clone();
-        let position=next.attempts.iter().position(|a| matches!(a.command,Command::Launch{operation,..} if operation==settlement.launch)).ok_or(JournalError::Stale)?;
-        let attempt = next.attempts[position];
+        let position=self.record.attempts.iter().position(|a| matches!(a.command,Command::Launch{operation,..} if operation==settlement.launch)).ok_or(JournalError::Stale)?;
+        let attempt = self.record.attempts[position];
         let Command::Launch { spec, .. } = attempt.command else {
             return Err(JournalError::Corrupt);
         };
@@ -427,8 +516,7 @@ impl HostJournal {
         {
             return Err(JournalError::InvalidCommand);
         }
-        next.attempts.remove(position);
-        self.commit_record(next)
+        Ok(position)
     }
 
     /// The *only* recovery gate. Trusted host verifies prior-owner fence,

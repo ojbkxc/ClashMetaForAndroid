@@ -22,6 +22,10 @@ object HomeTrafficRankingDisplay {
             it.applications.any(::isPositive) || it.websites.any(::isPositive) || it.nodes.any(::isPositive)
         }
 
+    /** Navigation is available only from a real positive ranking for this profile. */
+    fun canOpenConnections(snapshot: ActiveTrafficRanking?, profileId: String?, visible: Boolean): Boolean =
+        visible && profileId != null && visibleSnapshot(snapshot)?.profileId == profileId
+
     fun visibleCount(available: Int, expanded: Boolean): Int =
         available.coerceIn(0, if (expanded) maxRows else collapsedRows)
 

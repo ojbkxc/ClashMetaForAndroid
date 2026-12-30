@@ -43,6 +43,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         Disconnect,
         OpenProxy,
         OpenExitIp,
+        OpenConnections,
         OpenPurposeRecovery,
         RefreshPurposeRecovery,
         SavePurposeRecovery,
@@ -207,7 +208,14 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
     fun showTrafficRanking(snapshot: com.github.kr328.clash.core.model.ActiveTrafficRanking?) =
         binding.homeTrafficRanking.show(snapshot)
 
-    fun clearTrafficRanking() = binding.homeTrafficRanking.clear()
+    fun pauseTrafficRanking() = binding.homeTrafficRanking.pause()
+
+    fun confirmTrafficRankingProfile(profileId: String?) = binding.homeTrafficRanking.confirmProfile(profileId)
+
+    fun invalidateTrafficRankingProfile() = binding.homeTrafficRanking.invalidateProfileConfirmation()
+
+    fun canOpenActiveConnections(profileId: String?): Boolean =
+        trafficRankingVisible() && binding.homeTrafficRanking.hasVisibleRanking(profileId)
 
     private var headerAccountLoggedIn = false
     private var headerSignInHero = false
@@ -278,7 +286,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
                 routeReadable = false
                 resetHomeNode()
                 modePending = false
-                clearTrafficRanking()
+                pauseTrafficRanking()
                 binding.hasTrafficReading = false
                 lastTraffic = null
                 binding.trafficUpload.setTextIfChanged("")
@@ -306,7 +314,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
             if (targetRunning != null) connectionIssue = HomeStartIssue.None
             this@MainDesign.targetRunning = targetRunning
             updateExitIpActionEnabled()
-            clearTrafficRanking()
+            pauseTrafficRanking()
             renderHero()
         }
     }
@@ -879,6 +887,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         binding.executePendingBindings()
         binding.statusTitle.background = modeTitlePressBackground()
         binding.statusTitle.setOnClickListener { onStatusModeClicked() }
+        binding.homeTrafficRanking.setOnOpenConnectionsListener { request(Request.OpenConnections) }
         binding.homeHeader.limitReadableWidth()
         binding.homeReadableBody.limitReadableWidth()
         // Unlike node summaries, the subscription row also owns the leading

@@ -173,7 +173,7 @@ old frame is refused. Before each nonblocking frame write, recheck the
 sources outside the revocation mutex; a snapshot cannot guarantee that
 the underlying worker never changes immediately after an authorized write,
 and already-sent bytes cannot be recalled. Incomplete responses must be
-discarded. No generic callback or socketpair transport is public.
+discarded. No generic transport callback or socketpair transport is public.
 
 Positive non-Ready states have additional conservative checks: Validating
 requires exactly its recorded validation attempt and no process slot;
@@ -292,3 +292,42 @@ receipts in both Debug and Release on the integrated commit before
 claiming concrete client pathname roundtrip success. No new dependencies
 versions were selected; Serde/serde_json are existing pinned wire
 libraries promoted for the portable pure decoder.
+
+
+## One-shot local Web publication adapter
+
+The same minted `LocalReadClient` can now consume its single authorized
+session through `read_web_projection`. The trusted local host supplies a
+synchronous presentation callback. It receives a borrowed
+`LocalWebPublication` with the exact already-validated original Web JSON
+and its redacted `LocalStatusView`. This is not a new serializer, schema,
+transport, authority or alternate client constructor. The ordinary
+`read_status` uses the same common verified exchange. Incomplete, malformed,
+stale, other-owner, wrong-peer/endpoint or rejected responses never invoke
+the presentation callback.
+
+The broker's normal one-shot retirement after successful emission still
+applies. This is a snapshot at authorized publication, not evidence of
+a continuous connection, live grant, currently running engine or future
+permission. The trusted host remains responsible for its existing owner
+lock, current view/session identity, discarding outdated publications and
+closing its WebUI projection fence on owner or authorization change. No
+automatic polling/reconnect, file-writing, raw frame submission, HTTP,
+WebSocket, browser IPC, separate-process trust, daemon or engine is added.
+The borrowed JSON cannot be retained by reference after the callback;
+copying an authorized snapshot does not extend its authority.
+
+The new host fixture hands the exact bytes from a real kernel Unix
+socketpair through the existing reply decoder to the actual WebUI
+`ProjectionSessionFence` and static display model using local Node 24.24.0.
+It checks an independently supplied expected owner/version, read-only
+home-only status, rejects foreign/duplicate frames and closes the retired
+fence. This socketpair test verifies framing/decoder integration only.
+The `pathname-tests` feature adds the same actual broker/client → Web
+model handoff, journal byte preservation, and rejected revoke/replaced
+endpoint callbacks over a real private pathname; it requires an execution
+environment permitting AF_UNIX bind. The same workflow requires actual
+pathname tests in Debug and Release: no socketpair substitute or skip.
+The Node process exists only in the test fixture, not the library/runtime,
+and production static UI entry remains offline. No real Meow, traffic,
+service registration or device is started.

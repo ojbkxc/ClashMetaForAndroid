@@ -186,6 +186,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private var trafficRankingJob: Job? = null
+    private var connectionsLaunchPending = false
     private val trafficRankingPoll = TrafficRankingPollGate()
 
     private fun stopTrafficRanking() {
@@ -193,7 +194,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         trafficRankingJob?.cancel()
         // Keep the Job reference until it completes; Binder cancellation cannot
         // interrupt a synchronous server transaction that is already in progress.
-        design?.clearTrafficRanking()
+        design?.pauseTrafficRanking()
     }
 
     private fun MainDesign.trafficRankingVisibleNow(): Boolean =
@@ -220,8 +221,8 @@ class MainActivity : BaseActivity<MainDesign>() {
             if (readbackEpoch == homeReadback.epoch &&
                 trafficRankingPoll.accepts(ticket, trafficRankingVisibleNow(),
                     homeReadback.activeProfileId, null)) {
-                // A current but mismatched response is unavailable, not a reason
-                // to keep the previous ranking visible. Old tickets still lose.
+                // A current failure/mismatch pauses the last verified sample.
+                // The card labels cached rows as past data; old tickets still lose.
                 showTrafficRanking(snapshot?.takeIf { it.profileId == ticket.profile })
             }
         }
@@ -262,6 +263,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                 events.onReceive {
                     when (it) {
                         Event.ActivityStart -> {
+                            connectionsLaunchPending = false
                             design.markHomeRouteUnconfirmed()
                             design.fetch()
                             design.scheduleUpdateCheck(allowAutoConnect = true)
@@ -329,6 +331,14 @@ class MainActivity : BaseActivity<MainDesign>() {
                         }
                         MainDesign.Request.OpenProxy ->
                             startActivity(ProxyActivity::class.intent)
+                        MainDesign.Request.OpenConnections -> {
+                            if (!connectionsLaunchPending && !isFinishing && !isDestroyed &&
+                                design.trafficRankingVisibleNow() &&
+                                design.canOpenActiveConnections(homeReadback.activeProfileId)) {
+                                connectionsLaunchPending = true
+                                startActivity(ConnectionsActivity::class.intent)
+                            }
+                        }
                         MainDesign.Request.OpenExitIp -> {
                             if (activityStarted && clashRunning && design.canDetectExitIp &&
                                 connectionTimeout?.isActive != true && pendingMode == null)
@@ -783,6 +793,9 @@ class MainActivity : BaseActivity<MainDesign>() {
         homeConnectionSettled = false
         if (routeReset) pendingMode = null
         setAccountInfo(account.loggedIn, account.email, account.balanceFen)
+        // Display scope is the selected imported profile even while disconnected.
+        // The live polling gate above still requires the running, loaded profile.
+        confirmTrafficRankingProfile(active?.takeIf { it.imported }?.uuid?.toString())
         setHeroState(
             activeTun = activeTun,
             running = running,
@@ -905,6 +918,7 @@ class MainActivity : BaseActivity<MainDesign>() {
 
     override fun onProfileChanged() {
         design?.clearRustStartIssue()
+        design?.invalidateTrafficRankingProfile()
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
@@ -913,6 +927,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onProfileLoaded() {
+        design?.invalidateTrafficRankingProfile()
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()

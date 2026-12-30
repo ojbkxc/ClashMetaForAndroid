@@ -21,7 +21,7 @@ class SettingsSurfaceTest {
                 "http://schemas.android.com/apk/res/android", "onClick",
             ))?.groupValues?.get(1)
         }
-        assertEquals(listOf("StartApp", "StartNetwork", "OpenConnections", "OpenLogs", "OpenAbout",
+        assertEquals(listOf("StartApp", "StartNetwork", "OpenLogs", "OpenAbout",
             "StartOverride", "StartMetaFeature", "StartRoot"), actions)
         val appSettings = repo.resolve("design/src/main/java/com/github/kr328/clash/design/AppSettingsDesign.kt").readText()
         assertFalse(appSettings.contains("Request.CheckUpdate"))
@@ -44,10 +44,13 @@ class SettingsSurfaceTest {
         assertTrue(home.contains("HomeConnectionState.Connected -> Request.Disconnect"))
     }
 
-    @Test fun settingsOpenConnectionsAndAvoidEmptyLogArchives() {
+    @Test fun settingsNoLongerDuplicateHomeConnectionsAndAvoidEmptyLogArchives() {
         val src = repo.resolve("app/src/main/java/com/github/kr328/clash")
         val activity = src.resolve("SettingsActivity.kt").readText()
-        assertTrue(activity.contains("startActivity(ConnectionsActivity::class.intent)"))
+        assertFalse(activity.contains("startActivity(ConnectionsActivity::class.intent)"))
+        assertFalse(activity.contains("OpenConnections"))
+        assertFalse(repo.resolve("design/src/main/java/com/github/kr328/clash/design/SettingsDesign.kt")
+            .readText().contains("OpenConnections"))
         assertFalse(repo.resolve("app/src/main/AndroidManifest.xml").readText().contains(".ToolsActivity"))
         assertTrue(activity.contains("LogsActivity.destination("))
         assertTrue(src.resolve("LogsActivity.kt").readText().contains("if (savedLogs(context).any())"))

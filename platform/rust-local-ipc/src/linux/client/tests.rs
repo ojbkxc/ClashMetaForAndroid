@@ -39,7 +39,7 @@ fn roundtrip(
         || Ok(()),
     );
     thread.join().unwrap();
-    r
+    r.map(|reply| reply.view)
 }
 #[test]
 fn actual_kernel_pair_fixed_read_status_request_and_exact_reply_eof() {
@@ -155,4 +155,32 @@ fn valid_same_token_but_different_state_or_pending_is_not_reviewed_scope() {
         check_expected_view(view, OfflineDisplayState::Starting, true),
         Err(ClientError::Stale)
     );
+}
+
+#[test]
+fn actual_kernel_pair_preserves_exact_web_frame_for_existing_static_model() {
+    let body = serde_json::to_vec(&value("starting", false)).unwrap();
+    let expected_body = body.clone();
+    let (client, mut peer) = UnixStream::pair().unwrap();
+    let writer = std::thread::spawn(move || {
+        read_request_exact(&mut peer);
+        peer.write_all(&framed(&body)).unwrap();
+    });
+    let due = Instant::now() + Duration::from_secs(3);
+    let expiry = Counter(monotonic_ms().unwrap().0 + 3000);
+    // Kernel pair verifies the exact shared exchange, not pathname/peer
+    // authentication. The separate real broker test covers that boundary.
+    let received = exchange(client, token(), due, expiry, || Ok(())).unwrap();
+    writer.join().unwrap();
+    received.publish(|publication| {
+        assert_eq!(publication.json(), expected_body);
+        assert_eq!(publication.view().state(), OfflineDisplayState::Starting);
+        super::super::web_fixture::assert_web_ui_publication(
+            token(),
+            OfflineDisplayState::Starting,
+            false,
+            false,
+            publication.json(),
+        );
+    });
 }

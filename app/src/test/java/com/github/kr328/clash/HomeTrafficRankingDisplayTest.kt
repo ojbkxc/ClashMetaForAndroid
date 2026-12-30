@@ -62,6 +62,21 @@ class HomeTrafficRankingDisplayTest {
         assertNull(HomeTrafficRankingDisplay.visibleSnapshot(null)) // failed follow-up
     }
 
+    @Test fun connectionsActionNeedsVisiblePositiveRankingOfCurrentProfile() {
+        val row = ActiveTrafficRankRow("fixture", 1, 0)
+        for (positive in listOf(sample(apps = listOf(row)), sample(websites = listOf(row)),
+            sample(nodes = listOf(row)), sample(apps = listOf(row), complete = false))) {
+            assertTrue(HomeTrafficRankingDisplay.canOpenConnections(positive, "profile-a", true))
+            assertFalse(HomeTrafficRankingDisplay.canOpenConnections(positive, "profile-b", true))
+            assertFalse(HomeTrafficRankingDisplay.canOpenConnections(positive, null, true))
+            assertFalse(HomeTrafficRankingDisplay.canOpenConnections(positive, "profile-a", false))
+        }
+        for (empty in listOf(null, sample(), sample(complete = false),
+            sample(apps = listOf(ActiveTrafficRankRow("zero", 0, 0))))) {
+            assertFalse(HomeTrafficRankingDisplay.canOpenConnections(empty, "profile-a", true))
+        }
+    }
+
     @Test fun collapsedAndExpandedUseActualRowCountWithBound() {
         for (n in listOf(0, 1, 3, 4, 5, 6, 20, 500, 4096)) {
             assertEquals(minOf(n, 5), HomeTrafficRankingDisplay.visibleCount(n, false))

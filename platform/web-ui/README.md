@@ -148,3 +148,16 @@ screenshots are synthetic visual acceptance, not device or daemon tests.
 - The synthetic fixture screenshots are not connected-service/device
   evidence. No Android, Magisk, system proxy, network engine, Linux daemon,
   Windows/macOS host or authenticated controller has been launched.
+
+
+### Exact local IPC publication fixture
+
+`tests/local-ipc-publication.mjs` consumes only the bounded, already-verified
+projection of a synthetic Rust local IPC test on stdin. The expected owner
+and state version are provided independently by that trusted test host;
+the frame cannot choose its own fence. The test exercises the same
+`ProjectionSessionFence`, static model, home-only page selection and
+retirement behavior as above. It is not a browser bridge or production
+adapter. Do not add the test file to the static deploy allowlist. The
+separate production entry remains OFFLINE until a reviewed host provides
+a real authorized transport.

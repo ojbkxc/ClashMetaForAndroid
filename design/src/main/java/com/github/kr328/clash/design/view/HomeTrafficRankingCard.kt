@@ -11,6 +11,7 @@ import android.util.AttributeSet
 import android.util.LruCache
 import android.view.Gravity
 import android.view.View
+import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -20,6 +21,7 @@ import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.model.HomeAllowanceFormat
 import com.github.kr328.clash.design.model.HomeTrafficRankingDisplay
+import com.github.kr328.clash.design.model.HomeTrafficRankingPresentation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,7 +44,9 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private val idleBg = context.resolveThemedColor(R.attr.colorSubtlePill)
     private var group = Group.Apps
     private var expanded = false
+    private val presentation = HomeTrafficRankingPresentation()
     private var snapshot: ActiveTrafficRanking? = null
+    private var live = false
 
     private data class AppInfo(val label: String, val icon: Bitmap?)
     private val apps = LruCache<String, AppInfo>(32)
@@ -50,6 +54,29 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
 
     private val tabs: List<TextView>
     private val scope = text(12f, muted)
+    private val openConnections = Button(context).apply {
+        setText(R.string.connection_tools_connections)
+        isAllCaps = false
+        textSize = 13f
+        setTextColor(primary)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        minWidth = dp(48)
+        minimumWidth = dp(48)
+        minHeight = dp(48)
+        minimumHeight = dp(48)
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        background = RippleDrawable(
+            ColorStateList.valueOf(primary and 0x1fffffff),
+            GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(idleBg)
+            },
+            null,
+        )
+        isFocusable = true
+        isClickable = true
+        visibility = GONE
+    }
     private val hint = text(12f, muted)
     private val list = LinearLayout(context).apply { orientation = VERTICAL }
     private val more = text(13f, primary, medium = true)
@@ -65,13 +92,16 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             setText(R.string.home_rank_title)
             androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
         }
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(scope, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(8)
+        addView(HomeAdaptiveSummaryRow(context).apply {
+            primaryTextWidthDp = 104f
+            addView(LinearLayout(context).apply {
+                orientation = VERTICAL
+                addView(title)
+                addView(scope)
             })
-        })
+            addView(openConnections, android.view.ViewGroup.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val selector = LinearLayout(context).apply { orientation = HORIZONTAL }
         tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites, R.string.home_rank_nodes)
             .mapIndexed { index, label ->
@@ -108,26 +138,50 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         render()
     }
 
-    fun clear() {
-        if (snapshot == null && visibility == GONE) return
-        visibility = GONE
-        snapshot = null
-        expanded = false
-        render()
+    fun setOnOpenConnectionsListener(onClick: () -> Unit) {
+        openConnections.setOnClickListener {
+            if (presentation.live && isShown) onClick()
+        }
+    }
+
+    fun hasVisibleRanking(profileId: String?): Boolean =
+        presentation.canOpenConnections(profileId, isShown)
+
+    fun confirmProfile(profileId: String?) {
+        presentation.confirmProfile(profileId)
+        renderPresentation()
+    }
+
+    fun invalidateProfileConfirmation() {
+        presentation.invalidateProfileConfirmation()
+        renderPresentation()
+    }
+
+    fun pause() {
+        presentation.pause()
+        renderPresentation()
     }
 
     fun show(snapshot: ActiveTrafficRanking?) {
-        val observed = HomeTrafficRankingDisplay.visibleSnapshot(snapshot) ?: return clear()
-        if (this.snapshot == observed) return
-        val previous = this.snapshot
-        if (previous != null && (previous.profileId != observed.profileId || previous.generation != observed.generation)) {
-            clear()
+        presentation.observe(snapshot)
+        renderPresentation()
+    }
+
+    private fun renderPresentation() {
+        val observed = presentation.snapshot
+        val observedLive = presentation.live
+        if (snapshot == observed && live == observedLive) return
+        val previous = snapshot
+        if (observed == null || previous == null || previous.profileId != observed.profileId ||
+            previous.generation != observed.generation) {
+            expanded = false
+            if (observed != null && ranked(observed, group).isEmpty()) {
+                // A newly observed scope starts on a category with real data.
+                group = Group.values().first { ranked(observed, it).isNotEmpty() }
+            }
         }
-        if (this.snapshot == null && ranked(observed, group).isEmpty()) {
-            // A newly shown card should start on a category with actual data.
-            group = Group.values().first { ranked(observed, it).isNotEmpty() }
-        }
-        this.snapshot = observed
+        snapshot = observed
+        live = observedLive
         render()
     }
 
@@ -157,8 +211,15 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         }
         previousTabState = tabState
         val data = snapshot
+        openConnections.visibility = if (data == null) GONE else VISIBLE
+        openConnections.isEnabled = live
+        openConnections.setTextColor(if (live) primary else muted)
         val sampled = data?.sampled == true && !(group == Group.Nodes && data.sessionNodes)
-        scope.setText(if (sampled) R.string.home_rank_scope else R.string.home_rank_session)
+        scope.setText(when {
+            !live -> R.string.home_rank_previous_sample
+            sampled -> R.string.home_rank_scope
+            else -> R.string.home_rank_session
+        })
         val valid = data?.let { ranked(it, group) }.orEmpty()
         val shown = valid.take(HomeTrafficRankingDisplay.visibleCount(valid.size, expanded))
         val status = when {

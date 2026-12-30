@@ -207,6 +207,24 @@ fn journal_subprocess_fixture() {
             sync_file(&root.join("journal.next"), b"partial interrupted staging");
             std::process::exit(73);
         }
+        "settled-before-commit" | "settled-after-commit" => {
+            let (mut l, mut h, cancel, receipt) = stopped_fixture(&root, &mut j);
+            let stored = j.snapshot().unwrap();
+            assert_eq!(stored.pending.len(), 2);
+            if mode == "settled-after-commit" {
+                assert_eq!(
+                    j.reconcile_explicit_offline_stop(stored.transaction, &h, cancel),
+                    Ok(receipt)
+                );
+                assert_eq!(j.snapshot().unwrap().transaction, stored.transaction + 1);
+                assert!(j.snapshot().unwrap().pending.is_empty());
+            }
+            // Deliberately exit after the real child has reaped, before
+            // either reducer acknowledgement or supervisor retirement.
+            // The old owner cannot resume and a new claim is mandatory.
+            let _ = (&mut l, &mut h);
+            std::process::exit(74);
+        }
         _ => panic!("unknown fixture mode"),
     }
 }
@@ -356,7 +374,9 @@ fn actual_offline_worker_uses_durable_recorder_and_exact_settlement() {
         .iter()
         .any(|a| a.command == cleanup));
     wait_for(&h, t, |x| matches!(x, ProcessObservation::Settled(_)));
-    let settlement = h.retire(t).unwrap();
+    let ProcessObservation::Settled(settlement) = h.snapshot(t).unwrap() else {
+        panic!("expected settlement");
+    };
     assert_eq!(settlement.observed_child, Some(c));
     assert_eq!(settlement.signal, Some(libc::SIGKILL));
     let mut fabricated = settlement;
@@ -365,17 +385,51 @@ fn actual_offline_worker_uses_durable_recorder_and_exact_settlement() {
         j.attest_offline_settlement(tx(&j), fabricated),
         Err(JournalError::InvalidCommand)
     );
-    j.attest_offline_settlement(tx(&j), settlement).unwrap();
+    let life::Command::Cleanup {
+        operation,
+        deadline_ms,
+        ..
+    } = cleanup
+    else {
+        unreachable!();
+    };
+    let before = j.snapshot().unwrap();
     assert_eq!(
-        j.snapshot().unwrap().pending,
-        [Attempt {
-            command: cleanup,
-            observed: None
-        }]
+        j.reconcile_explicit_offline_stop(
+            before.transaction,
+            &h,
+            life::Command::Cleanup {
+                operation,
+                child: wrong,
+                deadline_ms
+            }
+        ),
+        Err(JournalError::Stale)
     );
-    j.attest_nonlaunch_terminal(tx(&j), cleanup).unwrap();
+    assert_eq!(
+        j.reconcile_explicit_offline_stop(before.transaction - 1, &h, cleanup),
+        Err(JournalError::Stale)
+    );
+    assert_eq!(j.snapshot().unwrap(), before);
+    assert_eq!(
+        j.reconcile_explicit_offline_stop(before.transaction, &h, cleanup),
+        Ok(settlement)
+    );
+    assert_eq!(j.snapshot().unwrap().transaction, before.transaction + 1);
+    assert!(j.snapshot().unwrap().pending.is_empty());
+    assert_eq!(
+        j.reconcile_explicit_offline_stop(tx(&j), &h, cleanup),
+        Err(JournalError::Stale)
+    );
+    assert_eq!(j.record_attempt(launch), Err(JournalError::Stale));
+    assert_eq!(j.record_attempt(cleanup), Err(JournalError::Stale));
+    assert_eq!(
+        h.snapshot(t).unwrap(),
+        ProcessObservation::Settled(settlement)
+    );
     l.cleanup_result(op(cleanup), c, life::CleanupOutcome::VerifiedClean, 7)
         .unwrap();
+    assert_eq!(h.retire(t), Ok(settlement));
     assert_eq!(l.phase(), life::Phase::Stopped);
     assert!(j.snapshot().unwrap().pending.is_empty());
     assert_eq!(fs::read_dir(engine_dir).unwrap().count(), 0);
@@ -593,4 +647,197 @@ fn repeated_recovery_crashes_retain_even_owners_with_no_attempts() {
     assert!(j.snapshot().unwrap().retired_owners.is_empty());
     assert!(j.snapshot().unwrap().pending.is_empty());
     assert!(!newest_l.is_ready());
+}
+
+/// Actual direct synthetic child remains unacknowledged by the lifecycle.
+/// Stop therefore produces CancelLaunch, not Cleanup. The genuine receipt
+/// arrives after the domain's timeout and must still settle the exact launch.
+fn stopped_fixture(
+    base: &Path,
+    j: &mut HostJournal,
+) -> (
+    life::Lifecycle,
+    OfflineSupervisor,
+    life::Command,
+    Settlement,
+) {
+    let engine_dir = base.join("engine");
+    fs::create_dir(&engine_dir).unwrap();
+    fs::set_permissions(&engine_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let executable = base.join("synthetic");
+    fixture_exe(&executable);
+    let sha = digest(&fs::read(&executable).unwrap());
+    let own = owner(1, 42);
+    let (mut l, recover) = claim(j, own, 0);
+    recovered(j, &mut l, recover, 0);
+    let cfg = b"fixture: timeout";
+    let launch = admitted_launch(j, &mut l, cfg, sha, 3);
+    let mut h = OfflineSupervisor::new(
+        own,
+        OperatorSettings::new(executable, sha.bytes(), engine_dir.clone()).unwrap(),
+    );
+    let t = h
+        .start(&mut l, launch, TrustedLocalConfig::new(cfg).unwrap(), 4, j)
+        .unwrap();
+    let x = wait_for(&h, t, |x| !matches!(x, ProcessObservation::Pending));
+    let ProcessObservation::Observed(child) = x else {
+        panic!("no actual direct child: {x:?}");
+    };
+    // Do not send Owned to the lifecycle yet; record the exact OS identity.
+    j.observe_child(tx(j), child).unwrap();
+    let cancel = persist(j, &mut l, life::IntentChange::UserStop, 5).unwrap();
+    let life::Command::CancelLaunch { deadline_ms, .. } = cancel else {
+        panic!("cancel");
+    };
+    assert_eq!(
+        j.reconcile_explicit_offline_stop(tx(j), &h, cancel),
+        Err(JournalError::Stale) // stop request not yet admitted/recorded
+    );
+    h.request_stop(&mut l, cancel, 5, j).unwrap();
+    assert_eq!(l.tick(deadline_ms).unwrap(), None);
+    assert_eq!(l.phase(), life::Phase::CleanupRequired);
+    let ProcessObservation::Settled(receipt) =
+        wait_for(&h, t, |x| matches!(x, ProcessObservation::Settled(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!(receipt.observed_child, Some(child));
+    assert_eq!(receipt.signal, Some(libc::SIGKILL));
+    assert_eq!(receipt.reason, ExitReason::StopRequested);
+    assert_eq!(fs::read_dir(engine_dir).unwrap().count(), 0);
+    assert!(!l.is_ready());
+    (l, h, cancel, receipt)
+}
+
+#[test]
+fn late_cancel_receipt_commits_before_reducer_and_retire_and_preserves_opt_out() {
+    let tmp = root();
+    let mut j = open_after_fixture_exit(tmp.path()).unwrap();
+    let (mut l, mut h, cancel, receipt) = stopped_fixture(tmp.path(), &mut j);
+    let old = j.snapshot().unwrap();
+    assert_eq!(old.pending.len(), 2);
+    let other = OfflineSupervisor::new(
+        owner(2, 43),
+        OperatorSettings::new(
+            tmp.path().join("synthetic"),
+            receipt.observed_child.unwrap().executable.bytes(),
+            tmp.path().join("engine"),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        j.reconcile_explicit_offline_stop(old.transaction, &other, cancel),
+        Err(JournalError::WrongOwner)
+    );
+    assert_eq!(j.snapshot().unwrap(), old);
+    assert_eq!(
+        j.reconcile_explicit_offline_stop(old.transaction, &h, cancel),
+        Ok(receipt)
+    );
+    let actual = j.snapshot().unwrap();
+    assert_eq!(actual.transaction, old.transaction + 1);
+    assert!(actual.pending.is_empty());
+    assert_eq!(actual.intent.desired, life::Desired::Stopped);
+    assert!(!actual.intent.resume_on_boot);
+    assert_eq!(
+        h.snapshot(receipt.launch).unwrap(),
+        ProcessObservation::Settled(receipt)
+    );
+    let life::Command::CancelLaunch { deadline_ms, .. } = cancel else {
+        unreachable!();
+    };
+    assert_eq!(
+        l.launch_result(
+            receipt.launch,
+            life::LaunchOutcome::NotLaunched,
+            deadline_ms + 1
+        )
+        .unwrap(),
+        None
+    );
+    assert_eq!(l.phase(), life::Phase::Stopped);
+    assert_eq!(h.retire(receipt.launch), Ok(receipt));
+}
+
+#[test]
+fn failed_atomic_stop_write_retains_both_attempts_and_live_settlement_evidence() {
+    let tmp = root();
+    let mut j = open_after_fixture_exit(tmp.path()).unwrap();
+    let (l, h, cancel, receipt) = stopped_fixture(tmp.path(), &mut j);
+    let old = j.snapshot().unwrap();
+    sync_file(
+        &tmp.path().join("journal.next"),
+        b"synthetic interrupted write",
+    );
+    assert_eq!(
+        j.reconcile_explicit_offline_stop(old.transaction, &h, cancel),
+        Err(JournalError::Uncertain)
+    );
+    assert_eq!(j.snapshot().err(), Some(JournalError::Uncertain));
+    assert_eq!(
+        h.snapshot(receipt.launch).unwrap(),
+        ProcessObservation::Settled(receipt)
+    );
+    assert_eq!(l.phase(), life::Phase::CleanupRequired);
+    // Leave the supervisor slot intact until old owner recovery is handled;
+    // do not report success or retry a poisoned journal.
+    drop(j);
+    let reopened = open_after_fixture_exit(tmp.path())
+        .unwrap()
+        .snapshot()
+        .unwrap();
+    assert!(reopened.recovery_required);
+    assert_eq!(reopened.pending, old.pending);
+    assert_eq!(reopened.transaction, old.transaction);
+    assert_eq!(reopened.intent, old.intent);
+}
+
+#[test]
+fn actual_host_crash_before_and_after_atomic_reconcile_never_replays_stopped_intent() {
+    for (mode, pending) in [("settled-before-commit", 2), ("settled-after-commit", 0)] {
+        let tmp = root();
+        let mut child = subprocess(tmp.path(), mode);
+        let until = Instant::now() + Duration::from_secs(15);
+        let result = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= until {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("synthetic host fixture timed out");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(result.code(), Some(74), "{mode}");
+        let mut j = open_after_fixture_exit(tmp.path()).unwrap();
+        let stored = j.snapshot().unwrap();
+        assert!(stored.recovery_required);
+        assert_eq!(stored.pending.len(), pending);
+        assert_eq!(stored.intent.desired, life::Desired::Stopped);
+        assert!(!stored.intent.resume_on_boot);
+        assert_eq!(fs::read_dir(tmp.path().join("engine")).unwrap().count(), 0);
+        // Even a clean record cannot be used as recovery proof.
+        let (mut l, recover) = claim(&mut j, owner(2, 44), 10);
+        assert_eq!(j.snapshot().unwrap().retired_owners, [owner(1, 42)]);
+        assert!(!l.is_ready());
+        assert_eq!(
+            j.persist_intent(
+                tx(&j),
+                &l,
+                life::IntentChange::UserStart {
+                    config: digest(b"fixture: timeout"),
+                    resume_on_boot: false,
+                }
+            ),
+            Err(JournalError::RecoveryRequired)
+        );
+        // Here the parent actually collected the synthetic host exit; the
+        // host fixture exited only after its owned child reaped and staging
+        // removal (assertions checked before process::exit above).
+        recovered(&mut j, &mut l, recover, 10);
+        assert_eq!(l.phase(), life::Phase::Stopped);
+        assert!(!l.is_ready());
+        assert!(j.snapshot().unwrap().pending.is_empty());
+    }
 }

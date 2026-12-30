@@ -2,6 +2,7 @@
     <string name="home_rank_title">Traffic ranking</string>
     <string name="home_rank_session">This session</string>
     <string name="home_rank_scope">Home samples</string>
+    <string name="home_rank_previous_sample">Previous sample</string>
     <string name="home_rank_apps">Apps</string>
     <string name="home_rank_websites">Sites</string>
     <string name="home_rank_nodes">Nodes</string>
