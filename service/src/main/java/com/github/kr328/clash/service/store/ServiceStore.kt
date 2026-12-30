@@ -4,6 +4,7 @@ import android.content.Context
 import com.github.kr328.clash.common.store.Store
 import com.github.kr328.clash.common.store.asStoreProvider
 import com.github.kr328.clash.service.PreferenceProvider
+import com.github.kr328.clash.service.RustVpnStartIssue
 import com.github.kr328.clash.service.model.AccessControlMode
 import java.util.*
 
@@ -19,7 +20,7 @@ class ServiceStore(context: Context) {
 
 
     val needsRustNetworkRepair: Boolean
-        get() = !dnsHijacking || systemProxy || tunStackMode != "system"
+        get() = RustVpnStartIssue.needsRepair(dnsHijacking, systemProxy, tunStackMode)
 
     fun repairRustNetwork(): Boolean = preferences.edit()
         .putBoolean("dns_hijacking", true)

@@ -21,6 +21,7 @@
     <string name="settings_logs_entry">Logs &amp; diagnostics</string>
     <string name="settings_root_cleanup">Clean up Root rules</string>
     <string name="rust_network_conflict">Incompatible network settings</string>
+    <string name="rust_network_start_blocked">Rust VPN blocked by network settings. Nothing changed.</string>
     <string name="rust_network_repair">Repair network settings</string>
     <string name="rust_network_changes">Enable DNS interception, turn off the system proxy and use the system stack. Other settings stay unchanged.</string>
     <string name="rust_network_apply">Repair</string>

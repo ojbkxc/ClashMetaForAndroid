@@ -55,6 +55,21 @@ class RustLocalPolicyServiceTest {
         assertEquals(fp, go.routes.single().fingerprint)
     }
 
+    @Test fun unwiredWebsiteSnapshotIsReadOnlyEvenWithSavedRowsOrNoRows() {
+        for (rows in listOf(emptyList(), listOf("unsupported"), listOf("invalid"), listOf("applied"))) {
+            assertEquals("unsupported", RustLocalPolicyService.websiteSnapshotStatus(null, true, false, rows, null))
+            assertEquals("unsupported", RustLocalPolicyService.websiteSnapshotStatus(null, true, false, rows, "rule"))
+        }
+        assertEquals("unavailable", RustLocalPolicyService.websiteSnapshotStatus(null, false, false, emptyList(), null))
+        assertEquals("failed", RustLocalPolicyService.websiteSnapshotStatus("failed", true, false, emptyList(), null))
+        // Existing wired states are not changed by the presentation fix.
+        assertEquals("follow_subscription", RustLocalPolicyService.websiteSnapshotStatus(null, true, true, emptyList(), null))
+        assertEquals("invalid", RustLocalPolicyService.websiteSnapshotStatus(null, true, true, listOf("invalid"), "rule"))
+        assertEquals("pending", RustLocalPolicyService.websiteSnapshotStatus(null, true, true, listOf("pending"), null))
+        assertEquals("inactive", RustLocalPolicyService.websiteSnapshotStatus(null, true, true, listOf("applied"), "global"))
+        assertEquals("applied", RustLocalPolicyService.websiteSnapshotStatus(null, true, true, listOf("applied"), "rule"))
+    }
+
     @Test fun trueReadbackFlagsInvalidSiblingAndDormantGlobal() {
         val rows = listOf(site, site.copy(purpose = "google", fingerprint = "e".repeat(64)))
         val names = mapOf("leaf" to fp)

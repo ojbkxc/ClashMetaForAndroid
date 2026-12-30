@@ -1,6 +1,7 @@
 package com.github.kr328.clash
 
 import android.app.ActivityManager
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +18,9 @@ import com.github.kr328.clash.design.Design
 import com.github.kr328.clash.design.model.DarkMode
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.design.ui.DayNight
+import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.service.RustVpnStartIssue
+import com.github.kr328.clash.design.R as DesignR
 import com.github.kr328.clash.design.util.resolveThemedBoolean
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.util.showExceptionToast
@@ -189,7 +193,21 @@ abstract class BaseActivity<D : Design<*>> : AppCompatActivity(),
 
         if (cause != null && activityStarted) {
             launch {
-                design?.showExceptionToast(ClashException(cause))
+                if (RustVpnStartIssue.isNetworkSettings(BuildConfig.CORE_ENGINE, cause)) {
+                    val current = design ?: return@launch
+                    if (!activityStarted || isFinishing || isDestroyed || clashRunning) return@launch
+                    current.showToast(DesignR.string.rust_network_start_blocked, ToastDuration.Long) {
+                        if (this@BaseActivity !is NetworkSettingsActivity) setAction(DesignR.string.network) {
+                            // The failure may outlive the visible window or a
+                            // newer connection. Only navigate on a valid tap;
+                            // the repair itself remains a separate confirmation.
+                            if (activityStarted && !isFinishing && !isDestroyed && !clashRunning && design === current)
+                                startActivity(Intent(this@BaseActivity, NetworkSettingsActivity::class.java))
+                        }
+                    }
+                } else {
+                    design?.showExceptionToast(ClashException(cause))
+                }
             }
         }
     }

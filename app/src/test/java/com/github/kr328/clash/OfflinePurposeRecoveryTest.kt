@@ -104,4 +104,12 @@ class OfflinePurposeRecoveryTest {
         assertEquals(LocalPurposeRecovery.Outcome.Unconfirmed, LocalPurposeRecovery.outcome(before, LocalPurposeKind.Claude,
             childCleared.copy(status = LocalPurposeStatus.FollowSubscription)))
     }
+    @Test fun disabledRustReceiptNeverAllowsOrConfirmsOfflineRecovery() {
+        val old = snapshot(LocalPurposeStatus.Invalid, mapOf(LocalPurposeKind.Google to "old"))
+        val disabled = old.copy(status = LocalPurposeStatus.Unsupported)
+        assertFalse(LocalPurposeRecovery.canClear(disabled, LocalPurposeKind.Google, "", offline = true))
+        val apparent = disabled.copy(routes = emptyMap(), revision = "next")
+        assertEquals(LocalPurposeRecovery.Outcome.Unconfirmed,
+            LocalPurposeRecovery.outcome(old, LocalPurposeKind.Google, apparent))
+    }
 }

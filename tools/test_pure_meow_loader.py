@@ -1,4 +1,6 @@
 """Compile the pinned Android adapter on Linux and exercise its actual loader."""
+import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -14,8 +16,30 @@ LOADER_TESTS = {
     "pure_meow_loader::strict_import_and_meow_loader_agree_on_mobile_protocols",
     "pure_meow_loader::prepared_runtime_starts_and_stops_on_a_one_mb_caller_stack",
     "pure_meow_node_feeds::direct_helpers_validate_exact_runtime",
+    "pure_meow_legacy_primary::accepted_installed_legacy_primaries_validate_without_conversion",
 }
-LOADER_MODULES = ("pure_meow_loader", "pure_meow_node_feeds")
+LOADER_MODULES = ("pure_meow_loader", "pure_meow_node_feeds", "pure_meow_legacy_primary")
+LEGACY_PRIMARIES = ("native-static", "old-singbox-nodes")
+LEGACY_SOURCE = ROOT / "platform/rust-profile-import/tests/fixtures/legacy_go"
+
+
+def stage_legacy_primaries(crate, source=LEGACY_SOURCE):
+    # Never import arbitrary files or unsupported profiles into this fixture.
+    # Check both exact source commitments before exposing any fixture bytes
+    # to the prepared host crate. No converter or user data is involved.
+    manifest = json.loads((source / "manifest.json").read_text())
+    checked = []
+    for name in LEGACY_PRIMARIES:
+        data = (source / f"{name}.config").read_bytes()
+        receipt = manifest[name]
+        if (receipt["old_preview"] != "ok" or
+                hashlib.sha256(data).hexdigest() != receipt["primary_sha256"]):
+            raise RuntimeError("Legacy primary does not match the frozen fixture receipt")
+        checked.append((name, data))
+    target = crate / "legacy-primary-fixtures"
+    target.mkdir()
+    for name, data in checked:
+        (target / f"{name}.config").write_bytes(data)
 
 
 def verify_results(stdout):
@@ -23,9 +47,9 @@ def verify_results(stdout):
     # Insist on the exact named successful receipts and zero ignored tests.
     names = re.findall(r"^test (pure_meow_\S+) \.\.\. ok$", stdout, re.MULTILINE)
     if (len(names) != len(LOADER_TESTS) or set(names) != LOADER_TESTS or
-            not re.search(r"^test result: ok\. 3 passed; 0 failed; 0 ignored; 0 measured;",
+            not re.search(rf"^test result: ok\. {len(LOADER_TESTS)} passed; 0 failed; 0 ignored; 0 measured;",
                           stdout, re.MULTILINE)):
-        raise RuntimeError("Expected all three pinned Meow loader tests")
+        raise RuntimeError("Expected every exact pinned Meow loader test")
 
 
 def main():
@@ -36,8 +60,9 @@ def main():
         crate = tmp / "crate"
         prepare(repo, crate)
         attach(crate)
-        # Both test modules share this exact prepared source and one Cargo
-        # invocation. The new node-feed fixture is validation-only.
+        # All test modules share this exact prepared source and one Cargo
+        # invocation. Both conversion/legacy primary fixtures are validation-only.
+        stage_legacy_primaries(crate)
         with (crate / "src/lib.rs").open("a") as lib:
             for module in LOADER_MODULES:
                 shutil.copyfile(ROOT / f"tools/fixtures/{module}.rs",

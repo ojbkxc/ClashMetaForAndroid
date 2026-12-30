@@ -50,11 +50,9 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     private val runtime = clashRuntime(onFinished = ::onRuntimeFinished) {
         TS.RUNTIME_ENTERED.record()
         val store = ServiceStore(self)
-        if (Clash.isRust) {
-            check(store.dnsHijacking) { "Rust 版目前需要启用 DNS 接管，请使用原内核或调整网络设置" }
-            check(!store.systemProxy) { "Rust 版暂不支持系统 HTTP 代理，请关闭该选项或使用原内核" }
-            check(store.tunStackMode == "system") { "Rust 版暂不支持自定义 TUN 栈，原设置未修改" }
-        }
+        // Same exact compatibility predicate as the existing settings
+        // repair entry. No automatic changes to saved VPN options.
+        if (Clash.isRust) check(!store.needsRustNetworkRepair) { RustVpnStartIssue.NETWORK_SETTINGS }
 
         // Native resources belong to this parent even if an asynchronous child
         // never reaches its first instruction before cancellation.

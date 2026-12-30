@@ -12,6 +12,7 @@
     <string name="local_purpose_confirm">Save %2$s for %1$s? Subscription rules take precedence.</string>
     <string name="local_purpose_saving">Saving and verifying…</string>
     <string name="local_purpose_status_unavailable">No active profile or core receipt.</string>
+    <string name="local_purpose_status_unsupported">Website routing is not available in this Rust preview. Saved settings are preserved; use the Go build to manage them.</string>
     <string name="local_purpose_status_pending">Saved; waiting for core load.</string>
     <string name="local_purpose_status_applied">Local supplement loaded. Subscription rules still take precedence.</string>
     <string name="local_purpose_status_inactive">Inactive outside rule mode.</string>

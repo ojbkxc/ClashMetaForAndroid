@@ -1,0 +1,50 @@
+{
+  "native-dns-option": {
+    "old_preview": "profile_options",
+    "primary_sha256": "bde032d57796b682f4d77614b0a776ec0e8e5d6616c1a671fa62c2e136262a74",
+    "runtime_sha256": "-",
+    "target_sha256": "-"
+  },
+  "native-provider": {
+    "old_preview": "profile_options",
+    "primary_sha256": "355e64b18664409319b35fcb49484cce1905fabf581f79e33022091d0c8c5918",
+    "runtime_sha256": "-",
+    "target_sha256": "-"
+  },
+  "native-static": {
+    "old_preview": "ok",
+    "primary_sha256": "8e108138243ad8ad0f27c779a825cea17d7399d7dd47be48ee8265fa3d49d63e",
+    "runtime_sha256": "56b5a68412b019b8a89ba0f5592abb79bb79c5b72b50b549f8cdf9eda29cbe32",
+    "target_sha256": "7347c8a9d0fd5392a0b6d598d56784ec3cf194953c1fbe95b076eea8519c1b1a"
+  },
+  "old-anytls-uri": {
+    "old_preview": "node_options",
+    "primary_sha256": "79c2c511844b957e03aeb0a247204093aab2cc21367c7819b86537e0f9bcdf85",
+    "runtime_sha256": "-",
+    "target_sha256": "-"
+  },
+  "old-hy2-uri": {
+    "old_preview": "node_options",
+    "primary_sha256": "2c0602bff6d7aa18c9b5320810c2a8bcfa0346da3e6f5979052fbc64c412c010",
+    "runtime_sha256": "-",
+    "target_sha256": "-"
+  },
+  "old-mixed-uri": {
+    "old_preview": "node_options",
+    "primary_sha256": "d181545175be88a73c4602ac5ea89c3231308b40e6a2975e2dfdecececc86d13",
+    "runtime_sha256": "-",
+    "target_sha256": "-"
+  },
+  "old-singbox-nodes": {
+    "old_preview": "ok",
+    "primary_sha256": "90cc0c931a7ff9a4933212a1988032400ea401fc4861aecce6c9f503bd66b4ec",
+    "runtime_sha256": "def417113491ab571ddf727e6344808ca1d107dc297a63aa36457666250d59e7",
+    "target_sha256": "7b14544715012cfe8701ea8aee112f7b1b3bb49e6425337b15f3b916afc2c096"
+  },
+  "old-sip008": {
+    "old_preview": "protocol",
+    "primary_sha256": "1a66b13f5a5c28d398a998261452c8f35c1cc7e154d01f86b00b4deedc39d2a0",
+    "runtime_sha256": "-",
+    "target_sha256": "-"
+  }
+}

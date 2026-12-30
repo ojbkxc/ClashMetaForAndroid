@@ -37,6 +37,20 @@ internal object RustLocalPolicyService {
             }
         }.toString().also { require(it.toByteArray(Charsets.UTF_8).size <= 384 * 1024) }
 
+    /** A preserved, read-only overlay must not look editable merely because
+     * the preview has saved rows or an empty policy. */
+    fun websiteSnapshotStatus(error: String?, profilePresent: Boolean, wiringEnabled: Boolean,
+                              statuses: List<String>, liveMode: String?): String = error ?: when {
+        !profilePresent -> "unavailable"
+        !wiringEnabled -> "unsupported"
+        statuses.any { it == "invalid" } -> "invalid"
+        statuses.isEmpty() -> "follow_subscription"
+        liveMode == null -> "pending"
+        liveMode != "rule" -> "inactive"
+        statuses.all { it == "applied" } -> "applied"
+        else -> "pending"
+    }
+
     fun websiteStatus(live: RustPurposeLoadedReceipt, rows: List<LocalPurposeBinding>, index: Int): String =
         websiteStatus(live.mode, live.websiteStatus, live.sourceTargetFingerprints, rows, index)
 

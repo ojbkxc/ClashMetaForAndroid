@@ -320,23 +320,15 @@ internal object LocalPurposeRoutes {
         val rows = input?.policy?.routes.orEmpty()
         val statuses = rows.mapIndexed { i, row ->
             when {
+                !Clash.rustPurposeWiringEnabled -> "unsupported"
                 input == null || row.source != input.source || row.fingerprint.isEmpty() ||
                     row.fingerprint == RustLocalPolicyService.STALE -> "invalid"
-                !Clash.rustPurposeWiringEnabled -> "inactive"
                 live == null -> "pending"
                 else -> RustLocalPolicyService.websiteStatus(live, rows, i)
             }
         }
-        val status = error ?: when {
-            input == null -> "unavailable"
-            !Clash.rustPurposeWiringEnabled -> if (rows.isEmpty()) "follow_subscription" else "invalid"
-            statuses.any { it == "invalid" } -> "invalid"
-            rows.isEmpty() -> "follow_subscription"
-            live == null -> "pending"
-            live.mode != "rule" -> "inactive"
-            statuses.all { it == "applied" } -> "applied"
-            else -> "pending"
-        }
+        val status = RustLocalPolicyService.websiteSnapshotStatus(error, input != null,
+            Clash.rustPurposeWiringEnabled, statuses, live?.mode)
         val targets = live?.takeIf { it.mode == "rule" }?.sourceTargetFingerprints.orEmpty().keys
             .filter { LocalAppPolicy.validGroup(it) }
         fun build(includeTargets: Boolean) = buildJsonObject {

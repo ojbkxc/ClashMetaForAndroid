@@ -98,7 +98,8 @@ object LocalPurposeBrowse {
 
     internal fun state(snapshot: LocalPurposeRoutes, purposeId: String, validReceipt: Boolean,
                        offered: (String) -> Boolean): LocalPurposeRouteState {
-        if (!validReceipt) return LocalPurposeRouteState.Unverified
+        if (!validReceipt || snapshot.status == LocalPurposeStatus.Unsupported)
+            return LocalPurposeRouteState.Unverified
         val kind = LocalPurposeKind.fromWire(purposeId)
         if (kind == null && CustomWebsiteRoute.host(purposeId) == null) return LocalPurposeRouteState.Unverified
         val group = kind?.let(snapshot::effectiveLocalGroup) ?: snapshot.group(purposeId)

@@ -21,6 +21,7 @@
     <string name="settings_logs_entry">診斷記錄</string>
     <string name="settings_root_cleanup">清理 Root 規則</string>
     <string name="rust_network_conflict">目前設定會阻止連線</string>
+    <string name="rust_network_start_blocked">目前網路設定阻止 Rust 連線，原設定未修改。</string>
     <string name="rust_network_repair">修復網路設定</string>
     <string name="rust_network_changes">開啟 DNS 攔截，關閉系統代理，使用系統通訊協定堆疊。其他設定不變。</string>
     <string name="rust_network_apply">修復</string>

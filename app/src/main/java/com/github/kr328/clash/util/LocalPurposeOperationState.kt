@@ -16,7 +16,7 @@ internal fun classifyPurposeSave(
 ): PurposeSaveResult {
     if (observed == null) return PurposeSaveResult.Unverified
     if (observed.status in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict,
-            LocalPurposeStatus.Unavailable)) return if (directReply) PurposeSaveResult.Rejected
+            LocalPurposeStatus.Unavailable, LocalPurposeStatus.Unsupported)) return if (directReply) PurposeSaveResult.Rejected
         else PurposeSaveResult.Unverified
     if (observed.acknowledges(before, purpose, group)) return PurposeSaveResult.Saved
     if (observed.status == LocalPurposeStatus.Invalid && observed.sameRevision(before) &&

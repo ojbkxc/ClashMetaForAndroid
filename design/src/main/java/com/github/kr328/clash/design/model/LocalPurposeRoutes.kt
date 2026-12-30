@@ -209,7 +209,7 @@ enum class LocalPurposeKind(val wireName: String, val section: LocalPurposeSecti
 }
 
 enum class LocalPurposeStatus(val wireName: String) {
-    Unavailable("unavailable"), Pending("pending"), Applied("applied"), Inactive("inactive"),
+    Unavailable("unavailable"), Unsupported("unsupported"), Pending("pending"), Applied("applied"), Inactive("inactive"),
     Invalid("invalid"), FollowSubscription("follow_subscription"), Conflict("conflict"), Failed("failed");
 
     companion object {
@@ -273,9 +273,10 @@ data class LocalPurposeRoutes(
 
     /** Verify the acknowledged edit without assuming that a saved rule is loaded. */
     fun acknowledges(before: LocalPurposeRoutes, purposeId: String, target: String): Boolean {
-        if (!hasRevision || profileId != before.profileId || generation != before.generation ||
+        if (before.status == LocalPurposeStatus.Unsupported || !hasRevision ||
+            profileId != before.profileId || generation != before.generation ||
             revision == before.revision || status in setOf(LocalPurposeStatus.Conflict,
-                LocalPurposeStatus.Failed, LocalPurposeStatus.Unavailable)) return false
+                LocalPurposeStatus.Failed, LocalPurposeStatus.Unavailable, LocalPurposeStatus.Unsupported)) return false
         if (purposeId == RESET_ALL) return target.isEmpty() && routes.isEmpty() && customRoutes.isEmpty()
         val oldRoutes = before.routes.filterValues { it.isNotEmpty() }
         val newRoutes = routes.filterValues { it.isNotEmpty() }

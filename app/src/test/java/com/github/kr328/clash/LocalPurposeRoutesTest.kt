@@ -31,6 +31,44 @@ class LocalPurposeRoutesTest {
         }
     }
 
+    @Test fun unsupportedReceiptRetainsRowsButNeverAuthorizesEditOrRestore() {
+        assertEquals(LocalPurposeStatus.Unsupported, LocalPurposeStatus.fromWire("unsupported"))
+        val state = snapshot(LocalPurposeStatus.Unsupported, "old-group", listOf("actual-group"))
+            .copy(customRoutes = mapOf("website:example.com" to "actual-group"))
+        assertEquals("old-group", state.group(LocalPurposeKind.Google))
+        assertEquals("actual-group", state.group("website:example.com"))
+        assertFalse(state.canEdit)
+        assertFalse(state.canRestore)
+        assertFalse(state.canResetAll)
+        assertFalse(state.canChoose(LocalPurposeKind.Google))
+        assertFalse(state.canChange(LocalPurposeKind.Google, "actual-group"))
+        assertFalse(state.canChange(LocalPurposeKind.Google, ""))
+        assertFalse(state.canChange("website:example.com", ""))
+        assertFalse(state.canChange(LocalPurposeRoutes.RESET_ALL, ""))
+        assertFalse(state.copy(routes = emptyMap(), customRoutes = emptyMap()).canEdit)
+        val apparentEdit = state.copy(revision = "next", routes = emptyMap())
+        assertFalse(apparentEdit.acknowledges(state, "google", ""))
+        assertFalse(apparentEdit.copy(status = LocalPurposeStatus.Applied).acknowledges(state, "google", ""))
+    }
+
+    @Test fun unsupportedExplanationExistsInEveryWebsiteRouteLocale() {
+        val repo = generateSequence(java.io.File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
+            .first { it.resolve("settings.gradle.kts").isFile && it.resolve("design/src/main/res").isDirectory }
+        val locales = repo.resolve("design/src/main/res").listFiles().orEmpty().filter {
+            it.isDirectory && it.name.startsWith("values") && it.resolve("local_purpose_routes.xml").isFile
+        }
+        assertTrue(locales.map { it.name }.containsAll(listOf("values","values-zh","values-zh-rHK","values-zh-rTW")))
+        for (locale in locales) {
+            val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(locale.resolve("local_purpose_routes.xml"))
+            val strings = doc.getElementsByTagName("string")
+            val matches = (0 until strings.length).map { strings.item(it) as org.w3c.dom.Element }
+                .filter { it.getAttribute("name") == "local_purpose_status_unsupported" }
+            assertEquals(locale.name, 1, matches.size)
+            assertTrue(locale.name, matches.single().textContent.isNotBlank())
+        }
+    }
+
     @Test fun conflictInactiveOrMissingRevisionCannotWrite() {
         for (status in listOf(LocalPurposeStatus.Conflict, LocalPurposeStatus.Failed,
             LocalPurposeStatus.Inactive, LocalPurposeStatus.Unavailable)) {

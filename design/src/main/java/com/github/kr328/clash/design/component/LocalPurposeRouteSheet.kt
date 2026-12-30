@@ -738,6 +738,7 @@ internal class LocalPurposeRouteSheet(
 
     private fun statusLabel(status: LocalPurposeStatus): Int = when (status) {
         LocalPurposeStatus.Unavailable -> R.string.local_purpose_status_unavailable
+        LocalPurposeStatus.Unsupported -> R.string.local_purpose_status_unsupported
         LocalPurposeStatus.Pending -> R.string.local_purpose_status_pending
         LocalPurposeStatus.Applied -> R.string.local_purpose_status_applied
         LocalPurposeStatus.Inactive -> R.string.local_purpose_status_inactive
@@ -822,8 +823,10 @@ internal class LocalPurposeRouteSheet(
         addButton.visibility = if (!fullPage && !restoreOnly && snapshot?.hasRevision == true) View.VISIBLE else View.GONE
         addButton.isEnabled = !busy && !failed
         addButton.alpha = if (addButton.isEnabled) 1f else .55f
-        customButton.visibility = if (!restoreOnly && (fullPage || catalogOpen) && snapshot?.hasRevision == true) View.VISIBLE else View.GONE
-        resetButton.visibility = if (!fullPage && !restoreOnly && snapshot != null && hasConfigured(snapshot)) View.VISIBLE else View.GONE
+        customButton.visibility = if (!restoreOnly && (fullPage || catalogOpen) && snapshot?.hasRevision == true &&
+            snapshot.status != LocalPurposeStatus.Unsupported) View.VISIBLE else View.GONE
+        resetButton.visibility = if (!fullPage && !restoreOnly && snapshot != null &&
+            snapshot.status != LocalPurposeStatus.Unsupported && hasConfigured(snapshot)) View.VISIBLE else View.GONE
         resetButton.isEnabled = !busy && !failed && snapshot?.canResetAll == true
         resetButton.alpha = if (resetButton.isEnabled) 1f else .55f
         secondaryActions.visibility = if (customButton.visibility == View.VISIBLE || resetButton.visibility == View.VISIBLE)
@@ -847,7 +850,8 @@ internal class LocalPurposeRouteSheet(
         statusView.visibility = if (!restoreOnly && !busy && !failed && normalReceipt &&
             snapshot?.failure == null && !lastResetReceipt) View.GONE else View.VISIBLE
         search.visibility = if (snapshot != null && (fullPage || catalogOpen || hasConfigured(snapshot))) View.VISIBLE else View.GONE
-        compactActions.visibility = if (fullPage && snapshot?.hasRevision == true) View.VISIBLE else View.GONE
+        compactActions.visibility = if (fullPage && snapshot?.hasRevision == true &&
+            snapshot.status != LocalPurposeStatus.Unsupported) View.VISIBLE else View.GONE
         search.setHint(when {
             fullPage -> R.string.local_purpose_search_compact
             catalogOpen -> R.string.local_purpose_search_all
@@ -910,7 +914,7 @@ internal class LocalPurposeRouteSheet(
                     val saving = sending && pendingPurpose == purpose.wireName
                     val detail = if (saving) context.getString(R.string.local_purpose_saving)
                     else if (failed || snapshot.status in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict,
-                        LocalPurposeStatus.Unavailable)) {
+                        LocalPurposeStatus.Unavailable, LocalPurposeStatus.Unsupported)) {
                         if (group.isEmpty()) context.getString(R.string.local_purpose_unverified_empty)
                         else routeDetail(LocalPurposeRouteState.Unverified, group)
                     } else routeDetail(state, group)
@@ -984,7 +988,7 @@ internal class LocalPurposeRouteSheet(
         val status = when {
             saving -> context.getString(R.string.local_purpose_saving)
             failed || snapshot.status in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict,
-                LocalPurposeStatus.Unavailable) -> if (group.isEmpty())
+                LocalPurposeStatus.Unavailable, LocalPurposeStatus.Unsupported) -> if (group.isEmpty())
                     context.getString(R.string.local_purpose_unverified_empty)
                 else routeDetail(LocalPurposeRouteState.Unverified, group)
             group.isEmpty() && snapshot.customRoutes.size >= CustomWebsiteRoute.MAX_ROUTES ->

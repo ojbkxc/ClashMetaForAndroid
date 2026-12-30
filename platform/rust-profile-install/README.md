@@ -23,10 +23,13 @@ profile/account/source, previous valid tree retained until definite metadata
 success, restore on definite failure, never notify/activate before the
 transaction settles. A process/power interruption after directory rename
 but before the DB commit can leave both old backup and new installed tree.
-The next Android replace currently treats an existing backup plus installed
-directory as a prior successful transaction; mere file presence is not
-evidence that the paired metadata commit happened. This candidate makes
-that uncertain state explicit instead of guessing/retrying.
+The original Android baseline treated an existing backup plus installed
+directory as a prior successful transaction. Since 6a52242/499d773,
+Android ProfileStorage.requireSettled instead refuses an unresolved backup
+and preserves both directories; there is still no authoritative Android
+recovery or first-install receipt. Mere file presence is not evidence that
+paired metadata committed. This candidate makes that uncertain state explicit
+instead of guessing/retrying.
 
 ## Actual layout and authority
 
@@ -166,3 +169,59 @@ scan captures only the primary bytes as it hashes them. A pending checkpoint,
 stale metadata or changed cache prevents the projection from running. Return
 only the display fields needed by the host and keep credentials local.
 Ordinary fingerprint and sync calls retain no file contents.
+
+
+## Actual SQLite recovery fixture (f533a07)
+
+A test-only integration harness, `tests/sqlite_recovery.rs` and
+`tests/fixtures/sqlite_authority.py`, exercises the unchanged Rust
+filesystem transaction with real SQLite transactions through Python 3
+stdlib sqlite3. Run on a private host workspace:
+
+    cargo test --locked --offline --test sqlite_recovery
+    cargo test --locked --offline --release --test sqlite_recovery
+
+The synthetic database models the legacy Imported and Pending field names
+and Selection tuples. A fixture-only additive receipt table stores the
+operation, exact version (generation, source/primary/tree/runtime digests,
+nonce) and row digest. The same SQLite transaction updates Imported,
+removes Pending and inserts this receipt after checking the expected
+row, draft, account-generation fence and absent receipt. It deliberately
+models refreshes with identical old/new Imported field values: row
+equality alone can never prove commit. Reopening SQLite independently,
+with writer exclusion, checks the actual row/receipt/nonce before supplying
+a definitive old/new observation to the existing Rust recovery function.
+
+Coverage includes:
+
+* Process exit after actual durable marker, first directory rename, complete
+  placement and first reverse rename; fresh import and existing profile.
+* Actual SQLite writer exits after row/draft changes before receipt, after
+  receipt before commit, and after successful commit with response lost.
+  A different process opens the DB again and independently reads evidence.
+* A competing live SQLite write lock refuses a definitive observation; after
+  fencing and rollback, recovery can safely settle the old version.
+* Stale nonce, third row, different pending draft and revoked synthetic
+  account generation; all retain or roll back based on actual authority,
+  never a stale successful callback.
+* Partial backup remains untouched even with a committed receipt. Already
+  retired verified backup can finalize only with the exact new receipt.
+  The existing 13 contract tests cover corrupt/checksum/orphan and additional
+  exact filesystem cases.
+
+Only the test scratch tree is touched. No actual profile, user account,
+configuration parser, network, OS service, Android database migration or
+product receipt table is installed. The fixture uses a clearly synthetic
+Room identity value and checks unchanged SQLite user_version, the stored
+identity field, legacy column read and selection—not actual Room's generated
+schema validation, old APK reopening or Android signing/update behavior.
+Version encoding and sample row/account constants are fixture-only.
+A production adapter must prove same-transaction receipt durability in
+actual Room, exact imported/pending/account/source generations, active
+profile and ownership fencing, private per-profile candidate staging before
+durable checkpoint, matching old/new Go+Rust schema compatibility, and
+recovery before startup/read/import or global processing reuse.
+No decision to add an untracked table or bump Room's schema is made here.
+For unresolved pre-checkpoint legacy backups or uncertain/obsolete
+operations, keep all bytes and provide a separately explicit user-approved
+cleanup/recovery flow; never delete on a guessed successful upgrade.

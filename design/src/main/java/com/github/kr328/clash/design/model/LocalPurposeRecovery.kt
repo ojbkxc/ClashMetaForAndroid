@@ -18,7 +18,8 @@ object LocalPurposeRecovery {
         if (after.status == LocalPurposeStatus.Conflict ||
             (after.profileId.isNotBlank() && before.profileId != after.profileId) ||
             (after.generation.isNotBlank() && before.generation != after.generation)) return Outcome.Conflict
-        if (after.status in setOf(LocalPurposeStatus.Unavailable, LocalPurposeStatus.Failed) ||
+        if (after.status in setOf(LocalPurposeStatus.Unavailable, LocalPurposeStatus.Failed,
+                LocalPurposeStatus.Unsupported) ||
             !canClear(before, purposeId, "", offline = true) ||
             after.profileId != before.profileId || after.generation != before.generation ||
             after.revision.isBlank() || after.revision == before.revision) return Outcome.Unconfirmed

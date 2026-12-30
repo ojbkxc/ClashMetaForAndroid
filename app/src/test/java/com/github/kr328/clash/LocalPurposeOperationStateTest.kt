@@ -37,6 +37,16 @@ class LocalPurposeOperationStateTest {
             before.copy(status = LocalPurposeStatus.Failed), host, "route", true))
     }
 
+    @Test fun unsupportedRefreshCannotSubmitOrAcknowledgeQueuedWrites() {
+        val disabled = before.copy(status = LocalPurposeStatus.Unsupported)
+        assertFalse(canSubmitPurposeChoice(before, disabled, host, "route"))
+        assertFalse(canSubmitPurposeChoice(before, disabled, "google", ""))
+        val apparent = disabled.copy(revision = "next", customRoutes = mapOf(host to "route"))
+        assertEquals(PurposeSaveResult.Rejected, classifyPurposeSave(before, apparent, host, "route", true))
+        assertEquals(PurposeSaveResult.Unverified, classifyPurposeSave(before, apparent, host, "route", false))
+        assertNull(PurposePendingReads().token(disabled))
+    }
+
     @Test fun profileChangeOrDifferentRuleMapCannotAcknowledgeAnEdit() {
         val saved = before.copy(revision = "revision-2", customRoutes = mapOf(host to "route"))
         for (different in listOf(saved.copy(profileId = "other"),

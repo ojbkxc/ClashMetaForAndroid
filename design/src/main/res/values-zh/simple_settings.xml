@@ -21,6 +21,7 @@
     <string name="settings_logs_entry">诊断日志</string>
     <string name="settings_root_cleanup">清理 Root 规则</string>
     <string name="rust_network_conflict">当前设置会阻止连接</string>
+    <string name="rust_network_start_blocked">当前网络设置阻止 Rust 连接，原设置未修改。</string>
     <string name="rust_network_repair">修复网络设置</string>
     <string name="rust_network_changes">开启 DNS 接管，关闭系统代理，使用系统协议栈。其他设置不变。</string>
     <string name="rust_network_apply">修复</string>

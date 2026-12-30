@@ -40,6 +40,7 @@ internal class ObservedTrafficWindow {
         val sites = Axis(2048)
         val nodes = Axis(512)
         var counterReset = false
+        var historyLost = false
         var lastNodes: List<ActiveTrafficRankRow>? = null
     }
 
@@ -53,8 +54,26 @@ internal class ObservedTrafficWindow {
         val current = session?.takeIf { it.profile == profile && it.generation == generation }
             ?: Session(profile, generation).also { session = it }
         with(current) {
+            // Protect the retained live IDs before any insertions. The source
+            // caps each snapshot at MAX_CONNECTIONS, half the history capacity.
+            for (flow in flows) previous[flow.id]
             for (flow in flows) {
-                val last = previous.getOrPut(flow.id, ::Counts)
+                val known = previous[flow.id]
+                val last = if (known != null) known else {
+                    if (previous.size >= 2 * ActiveTrafficReducer.MAX_CONNECTIONS) {
+                        val oldest = previous.keys.iterator()
+                        oldest.next()
+                        oldest.remove()
+                        historyLost = true
+                    }
+                    // Once an ID was discarded, any unknown ID could be a
+                    // previously observed tracker. Its current cumulative bytes
+                    // cannot safely be added again. Baseline it, then count only
+                    // later observed positive deltas. This is a partial sample.
+                    val fresh = if (historyLost) Counts(flow.up, flow.down) else Counts()
+                    previous[flow.id] = fresh
+                    fresh
+                }
                 val up = flow.up - last.up
                 val down = flow.down - last.down
                 if (up < 0 || down < 0) counterReset = true
@@ -65,19 +84,13 @@ internal class ObservedTrafficWindow {
                 sites.add(flow.site, maxOf(up, 0), maxOf(down, 0))
                 nodes.add(flow.node, maxOf(up, 0), maxOf(down, 0))
             }
-            // Retain every active id and a bounded tail of recently absent ids.
-            val oldest = previous.keys.iterator()
-            while (previous.size > 2 * ActiveTrafficReducer.MAX_CONNECTIONS) {
-                oldest.next()
-                oldest.remove()
-            }
             // /statistics already includes active bytes. Never add tracker deltas
             // to it or sum the separate hops of a chained route into one bill.
             if (!nodeTotals.isNullOrEmpty()) lastNodes = nodeTotals
             val staleNodes = lastNodes != null && nodeTotals.isNullOrEmpty()
             return ActiveTrafficRanking(
                 profile, generation,
-                complete && !counterReset && !apps.truncated && !sites.truncated &&
+                complete && !counterReset && !historyLost && !apps.truncated && !sites.truncated &&
                     !(if (lastNodes == null) nodes.truncated else staleNodes),
                 apps.top(), sites.top(), lastNodes ?: nodes.top(),
                 sampled = true, sessionNodes = lastNodes != null,

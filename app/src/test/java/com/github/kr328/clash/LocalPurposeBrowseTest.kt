@@ -112,4 +112,13 @@ class LocalPurposeBrowseTest {
         assertTrue(LocalPurposeBrowse.visible(missing, LocalPurposeFilter.All, "", false) { it.wireName }.isEmpty())
         assertEquals(LocalPurposeRouteState.Unverified, LocalPurposeBrowse.state(missing, LocalPurposeKind.OpenAI))
     }
+    @Test fun unsupportedReceiptNeverLooksLoadedOrOffersActions() {
+        val disabled = snapshot.copy(status = LocalPurposeStatus.Unsupported)
+        assertEquals(LocalPurposeRouteState.Unverified, LocalPurposeBrowse.state(disabled, LocalPurposeKind.Google))
+        val targets = com.github.kr328.clash.design.model.LocalPurposeTargets(disabled, restoreOnly = false)
+        assertFalse(targets.hasNewTarget)
+        assertFalse(targets.canAddWebsite)
+        assertFalse(targets.canChoose("google"))
+        assertTrue(targets.choices("google").isEmpty())
+    }
 }
