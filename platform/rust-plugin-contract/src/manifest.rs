@@ -253,6 +253,60 @@ struct ManifestWire {
     source_sha256: Sha256Hex,
 }
 
+/// Explicit, already syntactically validated rank-only release metadata.
+/// This is a design/build input, not authority or source attestation.
+pub struct RankManifestFields {
+    pub id: PluginId,
+    pub version: PluginVersion,
+    pub signer_id: SignerId,
+    pub license: LicenseId,
+    pub kind: PluginKind,
+    pub abi: PluginAbi,
+    pub entrypoint: EntryPoint,
+    pub capability: PluginCapability,
+    pub host_api: HostApiRange,
+    pub ceilings: Ceilings,
+}
+
+/// Encode the exact same canonical private v1 schema used by admission.
+/// The caller must hash its actual payload/source artifacts; this pure
+/// helper cannot supply trust, signature, executable verification or provenance.
+/// Only a single rank_hint entrypoint/capability; no implicit broader grants.
+pub fn encode_rank_manifest(
+    fields: RankManifestFields,
+    payload_bytes: u32,
+    payload_sha256: Sha256Hex,
+    source_sha256: Sha256Hex,
+) -> Result<Vec<u8>, ContractError> {
+    if fields.kind != PluginKind::CoreWasm
+        || fields.abi != PluginAbi::Core1V1
+        || fields.entrypoint != EntryPoint::RankHint
+        || fields.capability != PluginCapability::RankHint
+    {
+        return Err(ContractError::InvalidManifest);
+    }
+    let wire = ManifestWire {
+        schema_version: ABI_VERSION,
+        id: fields.id,
+        version: fields.version,
+        kind: fields.kind,
+        abi: fields.abi,
+        host_api: fields.host_api,
+        payload_bytes,
+        payload_sha256,
+        signer_id: fields.signer_id,
+        entrypoints: vec![fields.entrypoint],
+        required_capabilities: vec![fields.capability],
+        optional_capabilities: Vec::new(),
+        ceilings: fields.ceilings,
+        license: fields.license,
+        source_sha256,
+    };
+    let canonical = serde_json::to_vec(&wire).map_err(|_| ContractError::Malformed)?;
+    PluginManifestV1::decode_canonical(&canonical)?;
+    Ok(canonical)
+}
+
 /// Validated canonical shape only, NOT signature trust/admission/installation.
 /// No Serialize/Deserialize or unchecked constructor at this boundary.
 pub struct PluginManifestV1(ManifestWire, Arc<[u8]>);

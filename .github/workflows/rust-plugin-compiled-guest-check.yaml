@@ -63,6 +63,7 @@ jobs:
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/optional-rank-guest-target" >> "$GITHUB_ENV"
           cargo "+$tc" fetch --locked --manifest-path platform/rust-plugin-execution/Cargo.toml
           cargo "+$tc" fetch --locked --manifest-path platform/rust-plugin-manager/Cargo.toml
+          cargo "+$tc" fetch --locked --manifest-path platform/rust-plugin-release-prep/Cargo.toml
       - name: Build exact dependency-free WASM and validate export normalization
         shell: bash
         env:
@@ -271,6 +272,75 @@ jobs:
           print(json.dumps(receipt,sort_keys=True))
           PY
           cp platform/rust-plugin-manager/Cargo.lock ci-rank-guest/manager.lock
+          (cd ci-rank-guest; sha256sum *.json *.txt *.log *.lock > SHA256SUMS)
+          git diff --exit-code
+      - name: Prepare unsigned canonical rank manifest from freshly compiled guest
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: 3
+        run: |
+          set -euo pipefail
+          [[ -s "$LXSEEK_RANK_GUEST_WASM" && -s "$LXSEEK_RANK_GUEST_SOURCE" ]]
+          export LXSEEK_PREP_RANK_WASM="$LXSEEK_RANK_GUEST_WASM"
+          export LXSEEK_PREP_RANK_SOURCE="$LXSEEK_RANK_GUEST_SOURCE"
+          manifest=platform/rust-plugin-release-prep/Cargo.toml
+          common=(--locked --offline --target "$TARGET" --manifest-path "$manifest" --no-default-features)
+          cargo "+$WASM_TC" fmt --manifest-path "$manifest" --all -- --check
+          cargo "+$WASM_TC" tree "${common[@]}" --edges normal,build --prefix none > ci-rank-guest/prep-default-graph.txt
+          [[ "$(wc -l < ci-rank-guest/prep-default-graph.txt)" == 1 ]]
+          grep -E '^lxseek-rust-plugin-release-prep v0\.1\.0' ci-rank-guest/prep-default-graph.txt
+          cargo "+$WASM_TC" clippy "${common[@]}" --all-targets --features compiled-guest-check -- -D warnings
+          for mode in debug release; do
+            flags=()
+            if [[ "$mode" == release ]]; then flags=(--release); fi
+            # This optional feature requires the actual fresh WASM and explicit
+            # source input. Compiler/ABI static validation only; no guest run.
+            cargo "+$WASM_TC" test "${common[@]}" "${flags[@]}" --features compiled-guest-check \
+              -- --nocapture --test-threads=1 2>&1 | tee "ci-rank-guest/prep-$mode-tests.log"
+          done
+          python3 -B - <<'PY'
+          import hashlib,json,os,re
+          from pathlib import Path
+          dest=Path("ci-rank-guest")
+          prior=json.loads((dest/"receipt.json").read_text())
+          assert prior["source_commit"]==os.environ["GITHUB_SHA"] and prior["native_target"]==os.environ["TARGET"]
+          def artifact(path):
+              b=Path(path).read_bytes()
+              return {"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()}
+          actual_guest=artifact(os.environ["LXSEEK_PREP_RANK_WASM"])
+          explicit_source=artifact(os.environ["LXSEEK_PREP_RANK_SOURCE"])
+          assert actual_guest==prior["guest"] and explicit_source["sha256"]==prior["guest_source_sha256"]
+          pattern=(r"actual compiled payload=(\d+) sha256=([0-9a-f]{64}) explicit source=(\d+) sha256=([0-9a-f]{64}) "
+                   r"manifest=(\d+) sha256=([0-9a-f]{64}) unsigned_message=(\d+) sha256=([0-9a-f]{64})")
+          values=[]
+          for mode in ("debug","release"):
+              text=(dest/f"prep-{mode}-tests.log").read_text()
+              counts=re.findall(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored;",text,re.M)
+              assert sorted(map(int,counts))==[0,0,1,5], "incomplete unsigned material tests"
+              matches=re.findall(pattern,text)
+              assert len(matches)==1, "actual compiled artifact not tested"
+              m=matches[0]
+              artifacts=[{"bytes":int(m[i]),"sha256":m[i+1]} for i in range(0,8,2)]
+              guest,source,manifest,message=artifacts
+              assert guest==actual_guest and source==explicit_source
+              assert 0<manifest["bytes"]<=65536 and message["bytes"]==manifest["bytes"]+len(b"lxseek-plugin-pack-v1\0")
+              values.append((manifest,message))
+          assert values[0]==values[1], "native D/R material mismatch"
+          manifest,message=values[0]
+          receipt={"source_commit":os.environ["GITHUB_SHA"],"native_target":os.environ["TARGET"],
+                   "guest":actual_guest,"explicit_source_artifact":explicit_source,
+                   "canonical_manifest":manifest,"unsigned_signing_message":message,
+                   "tests":{"debug":6,"release":6,"failed":0,"ignored":0},
+                   "static_preflight_verified":True,"signature_created":False,
+                   "source_provenance_verified":False,"guest_executed_by_prep":False,"release_eligible":False}
+          (dest/"prep-receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
+          print(json.dumps(receipt,sort_keys=True))
+          PY
+          cp platform/rust-plugin-release-prep/Cargo.lock ci-rank-guest/prep.lock
           (cd ci-rank-guest; sha256sum *.json *.txt *.log *.lock > SHA256SUMS)
           git diff --exit-code
       - uses: actions/upload-artifact@v7

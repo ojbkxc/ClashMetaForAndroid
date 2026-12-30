@@ -14,7 +14,7 @@ use std::fmt;
 use std::time::{Duration, Instant};
 use wasmi::{
     CompilationMode, Config, EnforcedLimits, Engine, ExternType, Linker, Module, Store,
-    StoreLimits, StoreLimitsBuilder, TrapCode,
+    StoreLimits, StoreLimitsBuilder, TrapCode, ValType,
 };
 
 pub const ENTRY_EXPORT: &str = "lxseek_transform";
@@ -127,16 +127,7 @@ pub fn evaluate_rank_hint(
     if !ceiling.valid_wasm() {
         return Err(RuntimeError::Limit);
     }
-    if module.is_empty()
-        || module.len() > MAX_MODULE_BYTES as usize
-        || module.len() != manifest.payload_bytes() as usize
-        || !module.starts_with(b"\0asm\x01\0\0\0")
-    {
-        return Err(RuntimeError::InvalidModule);
-    }
-    if <[u8; 32]>::from(Sha256::digest(module)) != manifest.payload_sha256().bytes() {
-        return Err(RuntimeError::DigestMismatch);
-    }
+    validate_payload(manifest, module)?;
     let encoded = input.encode().map_err(|_| RuntimeError::Limit)?;
     let (raw, fuel_used) = interpret(module, &encoded, ceiling, started)?;
     let output = RankHintOutput::decode(input, &raw).map_err(|_| RuntimeError::InvalidOutput)?;
@@ -148,29 +139,68 @@ pub fn evaluate_rank_hint(
     })
 }
 
-/// Binary Core Wasm only, exact ABI export set, no import definitions, no
-/// start function, one bounded 32-bit memory, appended two disjoint pages.
-/// Raw output never leaves typed wrapper. Fresh engine/module/store/instance
-/// per invocation; no module code cache or mutable guest state across calls.
-fn interpret(
+fn validate_payload(manifest: &PluginManifestV1, module: &[u8]) -> Result<(), RuntimeError> {
+    if module.is_empty()
+        || module.len() > MAX_MODULE_BYTES as usize
+        || module.len() != manifest.payload_bytes() as usize
+        || !module.starts_with(b"\0asm\x01\0\0\0")
+    {
+        return Err(RuntimeError::InvalidModule);
+    }
+    if <[u8; 32]>::from(Sha256::digest(module)) != manifest.payload_sha256().bytes() {
+        return Err(RuntimeError::DigestMismatch);
+    }
+    Ok(())
+}
+
+/// Offline structural preflight of a real rank artifact. Shares the exact
+/// pinned interpreter's module compilation/import/export/ABI/memory gate.
+/// Does not instantiate a store/linker/guest, call code or prove behavior,
+/// signer trust, source provenance, execution permission or runtime readiness.
+/// The caller must independently review the offline input and limits.
+pub fn preflight_rank_artifact(
+    manifest: &PluginManifestV1,
     bytes: &[u8],
-    input: &[u8],
-    ceiling: Ceilings,
-    started: Instant,
-) -> Result<(Vec<u8>, u64), RuntimeError> {
-    if input.is_empty() || input.len() > ceiling.input_bytes as usize {
+) -> Result<(), RuntimeError> {
+    let started = Instant::now();
+    if manifest.kind() != PluginKind::CoreWasm
+        || manifest.abi() != PluginAbi::Core1V1
+        || manifest.entrypoints() != [EntryPoint::RankHint]
+        || manifest.required_capabilities()
+            != [lxseek_rust_plugin_contract::PluginCapability::RankHint]
+        || !manifest.optional_capabilities().is_empty()
+    {
+        return Err(RuntimeError::Unauthorized);
+    }
+    let ceiling = manifest.ceilings().intersect(LOCAL_CEILINGS);
+    if !ceiling.valid_wasm() || ceiling != manifest.ceilings() {
         return Err(RuntimeError::Limit);
     }
-    deadline(started, ceiling.wall_ms)?;
+    validate_payload(manifest, bytes)?;
     let engine = engine();
-    let module = Module::new(&engine, bytes).map_err(|_| RuntimeError::InvalidModule)?;
+    let _module = checked_module(&engine, bytes, ceiling, started)?;
+    deadline(started, ceiling.wall_ms)
+}
+
+fn checked_module(
+    engine: &Engine,
+    bytes: &[u8],
+    ceiling: Ceilings,
+    started: Instant,
+) -> Result<Module, RuntimeError> {
+    deadline(started, ceiling.wall_ms)?;
+    let module = Module::new(engine, bytes).map_err(|_| RuntimeError::InvalidModule)?;
     deadline(started, ceiling.wall_ms)?;
     if module.imports().next().is_some() {
         return Err(RuntimeError::ForbiddenImport);
     }
-    if module.exports().count() != 2
-        || !matches!(module.get_export(ENTRY_EXPORT), Some(ExternType::Func(_)))
-    {
+    if module.exports().count() != 2 {
+        return Err(RuntimeError::InvalidExports);
+    }
+    let Some(ExternType::Func(func)) = module.get_export(ENTRY_EXPORT) else {
+        return Err(RuntimeError::InvalidExports);
+    };
+    if func.params() != [ValType::I32; 4] || func.results() != [ValType::I32] {
         return Err(RuntimeError::InvalidExports);
     }
     let Some(ExternType::Memory(memory_type)) = module.get_export(MEMORY_EXPORT) else {
@@ -189,6 +219,25 @@ fn interpret(
     {
         return Err(RuntimeError::MemoryLimit);
     }
+    Ok(module)
+}
+
+/// Binary Core Wasm only, exact ABI export set, no import definitions, no
+/// start function, one bounded 32-bit memory, appended two disjoint pages.
+/// Raw output never leaves typed wrapper. Fresh engine/module/store/instance
+/// per invocation; no module code cache or mutable guest state across calls.
+fn interpret(
+    bytes: &[u8],
+    input: &[u8],
+    ceiling: Ceilings,
+    started: Instant,
+) -> Result<(Vec<u8>, u64), RuntimeError> {
+    if input.is_empty() || input.len() > ceiling.input_bytes as usize {
+        return Err(RuntimeError::Limit);
+    }
+    deadline(started, ceiling.wall_ms)?;
+    let engine = engine();
+    let module = checked_module(&engine, bytes, ceiling, started)?;
     let cap_bytes = usize::from(ceiling.memory_pages)
         .checked_mul(WASM_PAGE_BYTES)
         .ok_or(RuntimeError::Limit)?;

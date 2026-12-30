@@ -55,6 +55,7 @@ class PluginIsolationTests(unittest.TestCase):
         for altered in (
             BASE+"wasmi v2.0.6|std\n",BASE+"lxseek-rust-plugin-runtime v0.1.0|\n",
             BASE+"lxseek-rust-plugin-contract v0.1.0|\n",BASE+"lxseek-rust-plugin-package v0.1.0|\n",
+            BASE+"lxseek-rust-plugin-release-prep v0.1.0|\n",
             BASE+"lxseek-rust-aigx-connector v0.1.0|\n",BASE+"lxseek-rust-aigx-https v0.1.0|\n",
             BASE+"lxseek-rust-macos-store-probe v0.1.0|\n",
             BASE+"lxseek-rust-windows-store-probe v0.1.0|\n",
