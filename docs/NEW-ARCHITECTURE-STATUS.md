@@ -1,0 +1,48 @@
+# 新架构研发与验收状态
+
+记录时间：2026-12-31（UTC+08:00）。本页是研发证据索引，不是发布说明；具体构建以链接中的源提交、原生架构和实际产物为准。本页不代替 [设计哲学](DESIGN-PHILOSOPHY.md) 或 [接手规范](../AGENTS.md)。
+
+## 核心设计
+
+- 旧 Go/Mihomo 仍维护 Android ARM64 APK；新 Rust 核心向 Android、Linux（含无桌面服务）、Windows、macOS 等 64 位平台演进。普通连接、协议、规则、DNS、真实流量计数等热路径保持原生，不能为了插件化或减小包体牺牲基本能力。
+- 新架构采用共享核心与类型明确的控制 API、独立平台适配、可复用响应式界面。静态数据扩展与低频执行扩展分开，WASM 独立选装，不与 Android 基础 APK 共同编译或默认后台驻留。
+- 任何安装、授权、执行、真实引擎就绪及发布都是不同状态；按真实回执展示。AI 建议只进入原生 Plan 审阅，不绕过用户确认或实际配置 CAS。
+
+## 已取得的可复核证据
+
+| 方向 | 当前验收 | 证据 |
+| --- | --- | --- |
+| Android 基础包隔离 | 同源 Go、纯 Rust、Web CI 成功；两个实际 ARM64 APK 独立逐成员核验，未增加可选宿主或 WASM 载荷 | [Go](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52841804071) · [Rust](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52841804074) · [Web](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52841804164)；源 5f841b9 |
+| 可选宿主依赖图和库 | Android target-resolved 基础依赖图通过；Linux amd64/arm64、Windows amd64/arm64、Intel Mac 原生库通过。macOS arm64 作业被取消，不能计入成功 | [隔离 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52843538504)；源 7ed04f3 |
+| Linux 隔离执行与期限 | 非 root amd64/arm64 原生 worker Debug/Release 各 15 项通过，实际签名测试包、进程清理和原绝对审批期限验证通过 | [内核 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52845529792)；源 3c944b3 |
+| Rust WASM 样本 | amd64/arm64 独立编译产生完全相同的 6,412 字节 guest；10 个实际签名隔离样本最高 812,797 / 1,000,000 fuel。双架构 Manager/CLI Debug/Release 各 28 项、默认管理命令隔离、严格依赖图及无签名材料 6 项均通过 | [完整执行 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52848338262)；源 ea38008 |
+| 独立 Linux 安装包 | 同源 amd64/arm64 三包候选真实非 root 安装，各 9/9 安装后签名测试、真实 TTY 授权、worker 执行、结果回读及归档复验。实际产物独立验核 | [安装包 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52849972905)；源 96714f8 |
+| macOS 私有持久化原语 | Intel Mac 原生 Debug/Release 各 7 项通过（APFS 原语、ACL、锁、无覆盖、交换、完整同步及读回）。ARM64 交叉检查通过，但原生 CI 取消 | [macOS CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52845629220)；源 3c944b3 |
+| Windows 私有持久化原语 | 两架构交叉检查及托管机器原生编译成功；普通用户 gate 拒绝 elevated runner，linked token 不存在、restricted CreateProcess 返回 access denied。不降低生产检查，不宣称存储已支持 | [初次 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52847069932) · [低权限 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52850041869) |
+
+### 实际同源 Linux 候选安装包体积（原始 tar，非压缩下载 ZIP）
+
+| 候选工具包 | AMD64 | ARM64 |
+| --- | ---: | ---: |
+| 仅管理 host | 3,082,240 B | 2,877,440 B |
+| 离线人工执行 rank-host | 3,317,760 B | 3,072,000 B |
+| 独立离线 publisher | 686,080 B | 634,880 B |
+
+这些是可选工具包，不是 Linux VPN/代理应用，也不是 Android APK。三个归档均不含测试密钥、测试 guest、测试可执行文件或用户配置；不同 host 使用相同签名校验后的 worker。真实旧版本升级未测试，原生代理流量、生产信任登记和发行签名均未验收。正式发布须独立授权的发布者密钥与可信工件来源；现有公开测试密钥永远不能作为正式信任根。
+
+## 已实现的可复用模块
+
+- [公共 ABI](../platform/rust-plugin-contract/README.md)、[签名、持久化与离线发行工具](../platform/rust-plugin-package/README.md)、[受限运行时](../platform/rust-plugin-runtime/README.md)、[独立 worker](../platform/rust-plugin-execution/README.md)、[排行 guest](../platform/rust-plugin-rank-guest/README.md)、[纯内存无签名材料准备](../platform/rust-plugin-release-prep/README.md)。
+- [Linux 管理器](../platform/rust-plugin-manager/README.md)、[单次授权执行](../platform/rust-plugin-manager/RANK-EXECUTION.md)、[显式人工离线 rank-once](../platform/rust-plugin-manager/RANK-CLI.md)、[独立安装包](OPTIONAL-LINUX-PLUGIN-HOST-BUNDLE.md)、[安装后测试](TEST-INSTALLED-RANK-HOST.md)。普通管理工具默认不具备执行权限。
+- [可选扩展跨端呈现](OPTIONAL-PLUGIN-PRESENTATION-ADAPTER.md)、[真实本地管理回执桥](OPTIONAL-PLUGIN-LOCAL-PRESENTATION-BRIDGE.md)、[Linux 只读 IPC](../platform/rust-plugin-local-ipc/README.md)。服务端 pathname 已在 Linux 两架构原生验证。客户端及生产页面认证、实时撤销接线仍需对应原生验收；页面缺失真实宿主时隐藏入口。
+- [AIGX 可选连接器](../platform/rust-aigx-connector/README.md)、[本机 TLS](../platform/rust-aigx-https/README.md)、[目的地安全策略](../platform/rust-aigx-https/PRODUCTION-ADMISSION.md)、[虚构凭据授权测试](../platform/rust-aigx-https/VAULT-FIXTURE.md)。仅真实本机 TLS 与合成数据；真实网关、平台密钥库和公网生产连接保持未启用。原生本地建议审阅接口仅生成待确认的 Plan。
+- [macOS](../platform/rust-macos-store-probe/README.md) 与 [Windows](../platform/rust-windows-store-probe/README.md) 私有存储原语探针，不是生产存储，不能宣称具备完整崩溃恢复或抗恶意同 UID 并发属性。
+
+## 下一阶段验收顺序
+
+1. 真实 Linux 后台核心服务控制面：受信引擎身份、实际进程生命周期、独立控制器认证、真实状态读取及停止/清理。进程存在不代表 VPN 或数据面可用。不同构建的 SHA 不可混称或静默改 pin。
+2. 真实 Linux 本机管理页面：可信原生 owner/session 接线、撤销、最小化的只读 HTTP/IPC，之后再逐项验证原生用户授权操作；无默认公网/LAN 监听、无浏览器直接审批。
+3. 独立插件发布与升级：正式独立发布者授权、可信来源/可复现构建材料、真实旧包独立 slot 和业务状态迁移、实际发布签名、撤销与回滚。未验证不得将实验 Actions 归档当作正式 Release。
+4. 其他平台：可用的 macOS ARM64 原生 runner、真正普通 Windows 用户环境；随后独立生产存储/生命周期、平台 API、安全适配、横竖屏及 Web。Android 真机、网络和资源消耗必须以真实测试衡量；iOS/HarmonyOS 等不得仅凭共享源码承诺支持。
+
+更新此页时分别记录实际编译、实际设备/原生行为、同源完整产物与正式发布。实验中断、runner 不可用与失败都要保留实际结论，不得降级通过或借版本号推断证据。
