@@ -417,11 +417,7 @@ pub fn prepare_local_policy(
 
     let map = tree.as_object_mut().ok_or(PolicyError::Format)?;
     map.insert("rules".into(), Value::Array(raw));
-    map.insert("strict".into(), json!(true));
-    map.insert("logbook".into(), json!({"enable":false}));
-    map.insert("traffic-ledger".into(), json!({"enable":false}));
-    map.insert("connection-notes".into(), json!(false));
-    let yaml = serde_json::to_string(&tree).map_err(|_| PolicyError::Format)?;
+    let yaml = crate::runtime_json(&tree).ok_or(PolicyError::Format)?;
     if yaml.len() > MAX_INPUT {
         return Err(PolicyError::TooLarge);
     }

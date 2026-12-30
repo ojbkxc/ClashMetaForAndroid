@@ -113,19 +113,31 @@ pub fn project_home_regions<T>(
     Ok(classify(&names))
 }
 
+// The top-level allowlist excludes runtime switches. Borrow the validated
+// subtrees so the import and local policy paths share the same sorted bytes
+// without copying every credential, proxy, group and rule.
+fn runtime_json(tree: &Value) -> Option<String> {
+    let mut fields = std::collections::BTreeMap::new();
+    for (key, value) in tree.as_object()? {
+        fields.insert(key.as_str(), value);
+    }
+    let disabled = json!({"enable":false});
+    let strict = Value::Bool(true);
+    let notes = Value::Bool(false);
+    fields.insert("strict", &strict);
+    fields.insert("logbook", &disabled);
+    fields.insert("traffic-ledger", &disabled);
+    fields.insert("connection-notes", &notes);
+    serde_json::to_string(&fields).ok()
+}
+
 fn prepare(
     primary: Vec<u8>,
     tree: Value,
     kind: ImportKind,
 ) -> Result<PreparedProfile, ImportError> {
     gate::check(&tree)?;
-    let mut runtime = tree.clone();
-    let map = runtime.as_object_mut().ok_or(ImportError::Format)?;
-    map.insert("strict".into(), json!(true));
-    map.insert("logbook".into(), json!({"enable":false}));
-    map.insert("traffic-ledger".into(), json!({"enable":false}));
-    map.insert("connection-notes".into(), json!(false));
-    let runtime = serde_json::to_vec(&runtime).map_err(|_| ImportError::Format)?;
+    let runtime = runtime_json(&tree).ok_or(ImportError::Format)?.into_bytes();
     if primary.len() > MAX_BYTES || runtime.len() > MAX_BYTES {
         return Err(ImportError::Size);
     }
@@ -138,34 +150,24 @@ fn prepare(
 }
 fn native_envelope(bytes: &[u8]) -> Option<Vec<u8>> {
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-    let compact: Vec<u8> = bytes
-        .iter()
-        .copied()
-        .filter(|b| !matches!(*b, b' ' | b'\t' | b'\r' | b'\n'))
-        .collect();
-    if compact.is_empty()
-        || !compact
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'+' | b'/' | b'-' | b'_' | b'='))
-    {
-        return None;
-    }
-    for engine in [
-        &general_purpose::STANDARD,
-        &general_purpose::STANDARD_NO_PAD,
-        &general_purpose::URL_SAFE,
-        &general_purpose::URL_SAFE_NO_PAD,
-    ] {
-        if let Ok(decoded) = engine.decode(&compact) {
-            if !decoded.is_empty()
-                && decoded.len() <= MAX_BYTES
-                && std::str::from_utf8(&decoded).is_ok()
-            {
-                return Some(decoded);
-            }
-        }
-    }
-    None
+    let whitespace = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
+    let compact: Vec<u8>;
+    let input = if bytes.iter().any(whitespace) {
+        compact = bytes.iter().copied().filter(|b| !whitespace(b)).collect();
+        compact.as_slice()
+    } else {
+        bytes
+    };
+    let url_safe = input.iter().any(|b| matches!(b, b'-' | b'_'));
+    let engine = match (url_safe, input.ends_with(b"=")) {
+        (true, true) => general_purpose::URL_SAFE,
+        (true, false) => general_purpose::URL_SAFE_NO_PAD,
+        (false, true) => general_purpose::STANDARD,
+        (false, false) => general_purpose::STANDARD_NO_PAD,
+    };
+    let decoded = engine.decode(input).ok()?;
+    (!decoded.is_empty() && decoded.len() <= MAX_BYTES && std::str::from_utf8(&decoded).is_ok())
+        .then_some(decoded)
 }
 /// Caller proves origin and validates exact prepared runtime bytes with pinned Meow before commit.
 pub fn normalize(bytes: &[u8], origin: Origin) -> Result<PreparedProfile, ImportError> {

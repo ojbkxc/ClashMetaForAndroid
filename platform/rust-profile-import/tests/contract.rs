@@ -45,11 +45,14 @@ fn native_bytes_are_lossless_and_runtime_policy_only() {
         serde_json::from_slice::<Value>(out.runtime_bytes()).unwrap(),
         expected
     );
+    assert_eq!(out.runtime_bytes(), serde_json::to_vec(&expected).unwrap());
     let json_bytes = serde_json::to_vec(source).unwrap();
     let out = normalize(&json_bytes, Origin::LocalFile).unwrap();
     assert_eq!(out.primary_bytes(), &json_bytes);
     for e in [
         &general_purpose::STANDARD,
+        &general_purpose::STANDARD_NO_PAD,
+        &general_purpose::URL_SAFE,
         &general_purpose::URL_SAFE_NO_PAD,
     ] {
         let encoded = e.encode(YAML.as_bytes());
@@ -277,5 +280,27 @@ fn installed_globe_projection_checks_identity_and_skips_conversion() {
     let wrapped = general_purpose::STANDARD.encode(YAML);
     for invalid in [HY, ANY, wrapped.as_str()] {
         assert!(project_home_regions(invalid.as_bytes(), |_| panic!("unexpected label")).is_err());
+    }
+}
+
+#[test]
+fn wrapped_unicode_preserves_bytes_with_either_alphabet() {
+    let text = format!("#  🌐🌐\n{YAML}");
+    for engine in [
+        general_purpose::STANDARD,
+        general_purpose::STANDARD_NO_PAD,
+        general_purpose::URL_SAFE,
+        general_purpose::URL_SAFE_NO_PAD,
+    ] {
+        let encoded = engine.encode(&text);
+        let folded = format!("\u{feff}{} \r\n\t{}", &encoded[..7], &encoded[7..]);
+        for input in [&encoded, &folded] {
+            let profile = normalize(input.as_bytes(), Origin::Fetched).unwrap();
+            assert_eq!(profile.primary_bytes(), text.as_bytes());
+        }
+    }
+    let encoded = general_purpose::STANDARD.encode(&text);
+    for invalid in [format!("{encoded}="), format!("{encoded}\u{b}")] {
+        assert!(normalize(invalid.as_bytes(), Origin::Fetched).is_err());
     }
 }
