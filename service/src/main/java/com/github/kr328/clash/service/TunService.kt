@@ -147,7 +147,8 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         if (!StatusProvider.quiesce(this, clearRestartPreference = failure != null || reason != null)) return
         try {
             if (failure != null) {
-                reason = reason ?: failure.message ?: "VPN runtime failed"
+                reason = reason ?: if (Clash.isRust) RustVpnStartIssue.runtimeReason(failure.message)
+                    else failure.message ?: "VPN runtime failed"
                 TS.RUNTIME_EXCEPTION.record()
                 D.recordServiceException(D.Source.TUN, failure)
                 Log.e("Create clash runtime failed")

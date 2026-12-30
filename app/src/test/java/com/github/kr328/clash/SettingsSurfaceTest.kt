@@ -21,7 +21,7 @@ class SettingsSurfaceTest {
                 "http://schemas.android.com/apk/res/android", "onClick",
             ))?.groupValues?.get(1)
         }
-        assertEquals(listOf("StartApp", "StartNetwork", "OpenExitIp", "OpenConnections", "OpenLogs", "OpenAbout",
+        assertEquals(listOf("StartApp", "StartNetwork", "OpenConnections", "OpenLogs", "OpenAbout",
             "StartOverride", "StartMetaFeature", "StartRoot"), actions)
         val appSettings = repo.resolve("design/src/main/java/com/github/kr328/clash/design/AppSettingsDesign.kt").readText()
         assertFalse(appSettings.contains("Request.CheckUpdate"))
@@ -59,8 +59,9 @@ class SettingsSurfaceTest {
         val app = design.resolve("AppSettingsDesign.kt").readText()
         val settings = repo.resolve("design/src/main/res/layout/design_settings.xml").readText()
         val settingsActivity = repo.resolve("app/src/main/java/com/github/kr328/clash/SettingsActivity.kt").readText()
-        assertEquals(1, Regex("Request.OpenExitIp").findAll(settings).count())
-        assertTrue(settingsActivity.contains("ExitIpDialog.show(this@SettingsActivity)"))
+        assertFalse(settings.contains("Request.OpenExitIp"))
+        assertFalse(settingsActivity.contains("ExitIpDialog.show"))
+        assertFalse(design.resolve("SettingsDesign.kt").readText().contains("OpenExitIp"))
         assertEquals(1, Regex("value = srvStore::allowIpv6").findAll(net).count())
         assertTrue(net.indexOf("value = srvStore::allowIpv6") in 0 until net.indexOf("advanced {"))
         assertTrue(net.contains("configure = vpnDependencies::add"))

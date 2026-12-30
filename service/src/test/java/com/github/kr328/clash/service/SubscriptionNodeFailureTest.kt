@@ -53,4 +53,27 @@ class SubscriptionNodeFailureTest {
         assertTrue(failure.rustCompatibility)
         assertFalse(failure.transient)
     }
+    @Test fun dnsCompatibilityUsesOnlyTheExactRedactedCode() {
+        val code = "subscription:rust:dns"
+        val failure = SubscriptionFailure.from(IllegalStateException(code))
+        assertEquals(SubscriptionFailure.RustDns, failure)
+        assertEquals(R.string.subscription_issue_rust_dns, failure.messageId)
+        assertTrue(failure.rustCompatibility)
+        assertFalse(failure.transient)
+        assertEquals(SubscriptionFailure.Unknown,
+            SubscriptionFailure.from(IllegalStateException("$code?fixture=redacted")))
+    }
+
+    @Test fun providerCompatibilityUsesOnlyTheExactRedactedCode() {
+        val code = "subscription:rust:providers"
+        val failure = SubscriptionFailure.from(IllegalStateException(code))
+        assertEquals(SubscriptionFailure.RustProviders, failure)
+        assertEquals(R.string.subscription_issue_rust_providers, failure.messageId)
+        assertTrue(failure.rustCompatibility)
+        assertFalse(failure.transient)
+        assertEquals(SubscriptionFailure.Unknown,
+            SubscriptionFailure.from(IllegalStateException("$code?fixture=redacted")))
+        assertEquals(SubscriptionFailure.RustOptions,
+            SubscriptionFailure.from(IllegalStateException("subscription:rust:options")))
+    }
 }

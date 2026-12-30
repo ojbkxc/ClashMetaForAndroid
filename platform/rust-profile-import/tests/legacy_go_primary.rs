@@ -60,7 +60,10 @@ fn exact_legacy_go_primary_and_rust_static_compatibility_receipts() {
             receipt["primary_sha256"].as_str().unwrap(),
             "{name}: original bytes"
         );
-        let expected = receipt["old_preview"].as_str().unwrap();
+        let expected = receipt
+            .get("pure_preview")
+            .and_then(Value::as_str)
+            .unwrap_or(receipt["old_preview"].as_str().unwrap());
         if expected == "ok" {
             supported += 1;
             assert!(checked_native_tree(primary).is_ok());

@@ -14,6 +14,8 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     RustRules(R.string.subscription_issue_rust_rules),
     RustAppRoutes(R.string.subscription_issue_rust_app_routes),
     RustWebsiteRoutes(R.string.subscription_issue_rust_website_routes),
+    RustProviders(R.string.subscription_issue_rust_providers),
+    RustDns(R.string.subscription_issue_rust_dns),
     RustOptions(R.string.subscription_issue_rust_options),
     RustFormat(R.string.subscription_issue_rust_format),
     RustCore(R.string.subscription_issue_rust_core),
@@ -29,7 +31,7 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     Unknown(R.string.subscription_issue_unknown);
 
     val rustCompatibility: Boolean get() = this in setOf(
-        RustCredentials, RustProtocol, RustRules, RustAppRoutes, RustWebsiteRoutes, RustOptions, RustFormat, RustCore
+        RustCredentials, RustProtocol, RustRules, RustAppRoutes, RustWebsiteRoutes, RustProviders, RustDns, RustOptions, RustFormat, RustCore
     )
 
     /** Keep a disabled schedule disabled; permanent failures retry on the normal interval. */
@@ -96,6 +98,8 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
                 "subscription:rust:rules" -> RustRules
                 "subscription:rust:app-routes" -> RustAppRoutes
                 "subscription:rust:website-routes" -> RustWebsiteRoutes
+                "subscription:rust:providers" -> RustProviders
+                "subscription:rust:dns" -> RustDns
                 "subscription:rust:options" -> RustOptions
                 "subscription:rust:format" -> RustFormat
                 "subscription:rust:core" -> RustCore

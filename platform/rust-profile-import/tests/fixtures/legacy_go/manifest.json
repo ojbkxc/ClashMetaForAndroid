@@ -1,12 +1,14 @@
 {
   "native-dns-option": {
     "old_preview": "profile_options",
+    "pure_preview": "dns_options",
     "primary_sha256": "bde032d57796b682f4d77614b0a776ec0e8e5d6616c1a671fa62c2e136262a74",
     "runtime_sha256": "-",
     "target_sha256": "-"
   },
   "native-provider": {
     "old_preview": "profile_options",
+    "pure_preview": "provider_options",
     "primary_sha256": "355e64b18664409319b35fcb49484cce1905fabf581f79e33022091d0c8c5918",
     "runtime_sha256": "-",
     "target_sha256": "-"

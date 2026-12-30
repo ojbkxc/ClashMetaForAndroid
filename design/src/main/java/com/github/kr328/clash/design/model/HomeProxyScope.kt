@@ -14,13 +14,34 @@ enum class HomeProxyScope {
     }
 }
 
+/** A classified startup issue is not inferred from a missing readiness receipt. */
+enum class HomeStartIssue { None, LegacyNetwork, RustNetwork, RustProfile, RustRuntime }
 
 /** Normal ready/confirmed TUN states need no troubleshooting chrome. */
 object HomeHeroChrome {
-    fun showIssueDetails(state: HomeConnectionState, scope: HomeProxyScope, connectionIssue: Boolean): Boolean =
-        (state == HomeConnectionState.Ready && connectionIssue) ||
+    fun unclassifiedIssue(rustPreview: Boolean): HomeStartIssue =
+        if (rustPreview) HomeStartIssue.RustRuntime else HomeStartIssue.LegacyNetwork
+
+    fun mergeRustIssue(current: HomeStartIssue, observed: HomeStartIssue): HomeStartIssue =
+        if (observed == HomeStartIssue.None || observed == HomeStartIssue.LegacyNetwork) current
+        else if (current == HomeStartIssue.None || current == HomeStartIssue.RustRuntime) observed
+        else current
+
+    fun showIssueDetails(state: HomeConnectionState, scope: HomeProxyScope, connectionIssue: HomeStartIssue): Boolean =
+        (state == HomeConnectionState.Ready && connectionIssue != HomeStartIssue.None) ||
             (state == HomeConnectionState.Connected && scope != HomeProxyScope.Tun)
 
+    fun showNetworkSettings(state: HomeConnectionState, scope: HomeProxyScope, connectionIssue: HomeStartIssue): Boolean =
+        (state == HomeConnectionState.Ready && (connectionIssue == HomeStartIssue.LegacyNetwork || connectionIssue == HomeStartIssue.RustNetwork)) ||
+            (state == HomeConnectionState.Connected && scope != HomeProxyScope.Tun)
+
+    fun showProfiles(state: HomeConnectionState, connectionIssue: HomeStartIssue): Boolean =
+        state == HomeConnectionState.Ready && connectionIssue == HomeStartIssue.RustProfile
+
+    // Preserve the existing Go presentation contract and its tests.
+    fun showIssueDetails(state: HomeConnectionState, scope: HomeProxyScope, connectionIssue: Boolean): Boolean =
+        showIssueDetails(state, scope, if (connectionIssue) HomeStartIssue.LegacyNetwork else HomeStartIssue.None)
+
     fun showNetworkSettings(state: HomeConnectionState, scope: HomeProxyScope, connectionIssue: Boolean): Boolean =
-        showIssueDetails(state, scope, connectionIssue)
+        showNetworkSettings(state, scope, if (connectionIssue) HomeStartIssue.LegacyNetwork else HomeStartIssue.None)
 }

@@ -9,6 +9,7 @@ import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.service.ensureBundledGeo
 import com.github.kr328.clash.service.StatusProvider
 import com.github.kr328.clash.service.ProfileProcessor
+import com.github.kr328.clash.service.RustVpnStartIssue
 import com.github.kr328.clash.service.route.LocalPurposeRoutes
 import com.github.kr328.clash.service.data.ImportedDao
 import com.github.kr328.clash.service.data.SelectionDao
@@ -79,7 +80,8 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
             try {
                 attempted = store.activeProfile
                 identityKnown = true
-                val current = attempted ?: throw NullPointerException("No profile selected")
+                val current = attempted ?: throw NullPointerException(
+                    if (Clash.isRust) RustVpnStartIssue.PROFILE_MISSING else "No profile selected")
 
                 if (current == loaded && changed != null && changed != loaded)
                     continue
@@ -88,11 +90,12 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
                     val requested = store.activeProfile
                     if (requested != current) return@edit null
                     val profile = ImportedDao().queryByUUID(current)
-                        ?: throw NullPointerException("No profile selected")
+                        ?: throw NullPointerException(
+                            if (Clash.isRust) RustVpnStartIssue.PROFILE_MISSING else "No profile selected")
                     service.ensureBundledGeo()
                     if (Clash.isRust) {
                         checkNotNull(attachRust) { "Rust 版需要使用 VPN 模式" }
-                        check(loaded == null) { "Rust 配置已变更，请重新连接以载入" }
+                        check(loaded == null) { RustVpnStartIssue.PROFILE_RELOAD }
                     }
                     LocalPurposeRoutes.load(service, profile)
 
@@ -104,7 +107,7 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
                         .map { it.proxy }
                     if (remove.isNotEmpty()) {
                         // Never delete valid Go selections just because this engine lacks a group.
-                        check(!Clash.isRust) { "Rust 版无法恢复已保存的线路，请使用原内核" }
+                        check(!Clash.isRust) { RustVpnStartIssue.PROFILE_SELECTION }
                         SelectionDao().removeSelections(profile.uuid, remove)
                     }
 
@@ -146,7 +149,10 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
                 if (Clash.isRust) Clash.stopTun()
                 D.recordServiceException(D.Source.PROFILE, e)
                 val subscriptionFailure = com.github.kr328.clash.service.SubscriptionFailure.from(e)
-                val message = if (subscriptionFailure.rustCompatibility ||
+                // Preserve finite typed Rust admission reasons until the UI
+                // localizes them; never pass unknown native exception text.
+                val message = if (Clash.isRust) RustVpnStartIssue.configurationReason(e.message)
+                else if (subscriptionFailure.rustCompatibility ||
                     subscriptionFailure == com.github.kr328.clash.service.SubscriptionFailure.StorageRecovery)
                     com.github.kr328.clash.service.SubscriptionFailure.message(service, e)
                 else e.message ?: "Unknown"

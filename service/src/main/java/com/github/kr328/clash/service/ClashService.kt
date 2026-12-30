@@ -64,7 +64,8 @@ class ClashService : BaseService() {
         if (!StatusProvider.quiesce(this)) return
         try {
             if (failure != null) {
-                reason = reason ?: failure.message ?: "Proxy runtime failed"
+                reason = reason ?: if (BuildConfig.CORE_ENGINE == "rust") RustVpnStartIssue.runtimeReason(failure.message)
+                    else failure.message ?: "Proxy runtime failed"
                 D.recordServiceException(D.Source.PROXY, failure)
                 Log.e("Create clash runtime failed")
             }

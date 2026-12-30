@@ -17,6 +17,8 @@ internal object RustProfile {
                 "credentials", "reality" -> "subscription:rust:credentials"
                 "protocol", "node_options" -> "subscription:rust:protocol"
                 "rules", "groups" -> "subscription:rust:rules"
+                "provider_options" -> "subscription:rust:providers"
+                "dns_options" -> "subscription:rust:dns"
                 "profile_options", "mode" -> "subscription:rust:options"
                 else -> "subscription:rust:format"
             }

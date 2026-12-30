@@ -35,7 +35,7 @@ digest and old target fingerprint digest; acceptance is static only.
 | Legacy converted sing-box node-only export | accepts | accepts, exact runtime/target digests |
 | Legacy converted SIP008 export | protocol | protocol |
 | Native static profile with DNS option | profile_options | profile_options |
-| Native profile with local provider declaration | profile_options | profile_options |
+| Native profile with local provider declaration | profile_options | provider_options (precise rejection) |
 
 The old ordinary Go URI converter really emits string-valued ports and
 other fields such as empty fingerprint/obfuscation/bandwidth placeholders;

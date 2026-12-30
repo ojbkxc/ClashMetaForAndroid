@@ -205,6 +205,26 @@ abstract class BaseActivity<D : Design<*>> : AppCompatActivity(),
                                 startActivity(Intent(this@BaseActivity, NetworkSettingsActivity::class.java))
                         }
                     }
+                } else if (BuildConfig.CORE_ENGINE == "rust") {
+                    val current = design ?: return@launch
+                    if (!activityStarted || isFinishing || isDestroyed || clashRunning) return@launch
+                    val safeReason = RustVpnStartIssue.safeReason(cause)
+                    val profileIssue = RustVpnStartIssue.classify(BuildConfig.CORE_ENGINE, cause) ==
+                        RustVpnStartIssue.Kind.Profile
+                    val message = when (safeReason) {
+                        RustVpnStartIssue.PROFILE_MISSING -> getString(DesignR.string.home_rust_profile_missing)
+                        RustVpnStartIssue.PROFILE_SELECTION -> getString(DesignR.string.home_rust_profile_selection)
+                        RustVpnStartIssue.PROFILE_RELOAD -> getString(DesignR.string.home_rust_profile_reload)
+                        RustVpnStartIssue.RUNTIME -> getString(DesignR.string.home_rust_runtime_failed)
+                        else -> com.github.kr328.clash.service.SubscriptionFailure.message(
+                            this@BaseActivity, IllegalStateException(safeReason))
+                    }
+                    current.showToast(message, ToastDuration.Long) {
+                        if (profileIssue && this@BaseActivity !is ProfilesActivity) setAction(DesignR.string.profiles) {
+                            if (activityStarted && !isFinishing && !isDestroyed && !clashRunning && design === current)
+                                startActivity(Intent(this@BaseActivity, ProfilesActivity::class.java))
+                        }
+                    }
                 } else {
                     design?.showExceptionToast(ClashException(cause))
                 }

@@ -54,11 +54,30 @@ fn proto_opts(kind: &str) -> Option<&'static [&'static str]> {
     })
 }
 pub(super) fn check(tree: &Value) -> Result<(), E> {
-    let top = only(
-        tree,
-        &["mode", "log-level", "proxies", "proxy-groups", "rules"],
-    )
-    .ok_or(E::ProfileOptions)?;
+    // Providers need a verified payload/cache lifecycle. Recognize the exact
+    // declaration without evaluating paths, URLs, or dropping the authored data.
+    let top = tree.as_object().ok_or(E::ProfileOptions)?;
+    if top.contains_key("proxy-providers") || top.contains_key("rule-providers") {
+        return Err(E::ProviderOptions);
+    }
+    if !top.keys().all(|k| {
+        [
+            "mode",
+            "log-level",
+            "proxies",
+            "proxy-groups",
+            "rules",
+            "dns",
+        ]
+        .contains(&k.as_str())
+            || crate::static_options::KEYS.contains(&k.as_str())
+    }) {
+        return Err(E::ProfileOptions);
+    }
+    crate::static_options::check(top)?;
+    if let Some(dns) = top.get("dns") {
+        crate::dns_gate::check(dns)?;
+    }
     if top
         .get("mode")
         .is_some_and(|v| !matches!(v.as_str(), Some("rule" | "global")))

@@ -27,7 +27,9 @@
     <string name="subscription_issue_rust_rules">This Rust build does not yet support the subscription’s groups or routing rules. Use a compatible configuration or the Go build. Your existing subscription is unchanged.</string>
     <string name="subscription_issue_rust_app_routes">This Rust build cannot apply the saved app routing rules for this subscription. Your settings are unchanged. Use the Go build or a profile without these rules.</string>
     <string name="subscription_issue_rust_website_routes">This Rust build cannot apply the saved website routing rules for this subscription. Your settings are unchanged. Use the Go build or a profile without these rules.</string>
-    <string name="subscription_issue_rust_options">This Rust build does not yet support the subscription’s DNS, providers, or advanced options. Use a compatible configuration or the Go build. Your existing subscription is unchanged.</string>
+    <string name="subscription_issue_rust_providers">This Rust preview cannot yet load proxy or rule providers. Your existing subscription is unchanged. Use the Go build for this provider-based profile.</string>
+    <string name="subscription_issue_rust_dns">This Rust preview cannot yet apply the DNS settings in this subscription. Use a compatible configuration or the Go build. Your existing subscription is unchanged.</string>
+    <string name="subscription_issue_rust_options">This Rust build does not yet support the subscription’s local listener or other advanced options. Use a compatible configuration or the Go build. Your existing subscription is unchanged.</string>
     <string name="subscription_issue_rust_format">The Rust core could not validate this subscription. Your existing subscription is unchanged.</string>
     <string name="subscription_issue_rust_core">The Rust core is unavailable for subscription validation. Check the installed app and use a verified build. Your existing subscription is unchanged.</string>
 </resources>

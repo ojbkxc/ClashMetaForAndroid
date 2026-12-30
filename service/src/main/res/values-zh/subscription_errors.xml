@@ -27,7 +27,9 @@
     <string name="subscription_issue_rust_rules">Rust 版暂不支持订阅中的分组或规则，请使用兼容配置或 Go 版。原订阅未修改。</string>
     <string name="subscription_issue_rust_app_routes">当前 Rust 版无法应用此订阅已保存的应用分流。原设置未修改，请使用 Go 版或没有此类分流的订阅。</string>
     <string name="subscription_issue_rust_website_routes">当前 Rust 版无法应用此订阅已保存的网站分流。原设置未修改，请使用 Go 版或没有此类分流的订阅。</string>
-    <string name="subscription_issue_rust_options">Rust 版暂不支持订阅中的 DNS、提供方或其他高级选项，请使用兼容配置或 Go 版。原订阅未修改。</string>
+    <string name="subscription_issue_rust_providers">Rust 预览版暂不支持代理或规则提供方。原订阅未修改，此类配置请暂用 Go 版。</string>
+    <string name="subscription_issue_rust_dns">Rust 预览版暂不支持此订阅的 DNS 设置。原订阅未修改，此类配置请暂用 Go 版。</string>
+    <string name="subscription_issue_rust_options">Rust 版暂不支持订阅中的 本地监听或其他高级选项，请使用兼容配置或 Go 版。原订阅未修改。</string>
     <string name="subscription_issue_rust_format">Rust 内核未通过订阅校验。原订阅未修改。</string>
     <string name="subscription_issue_rust_core">Rust 内核无法进行订阅校验，请检查安装包并使用已验证版本。原订阅未修改。</string>
 </resources>

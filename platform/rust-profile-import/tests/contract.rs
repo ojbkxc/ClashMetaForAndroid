@@ -90,7 +90,7 @@ fn legacy_preview_gate_does_not_strip_options_or_rules() {
     let extra = YAML.replace("mode: rule", "mode: rule\nproxy-providers: {}");
     assert_eq!(
         checked_native_tree(extra.as_bytes()).err(),
-        Some(ImportError::ProfileOptions)
+        Some(ImportError::ProviderOptions)
     );
     let extra = YAML.replace("udp: true", "udp: true, dialer-proxy: another");
     assert_eq!(

@@ -10,4 +10,9 @@
     <string name="home_scope_unknown">VPN 状态未确认。</string>
     <string name="home_scope_network_settings">网络设置 ›</string>
     <string name="home_scope_ready_failed">连接失败，请检查网络设置。</string>
+    <string name="home_rust_profile_failed">当前订阅无法载入，请检查订阅。</string>
+    <string name="home_rust_runtime_failed">未能建立连接，请重试。</string>
+    <string name="home_rust_profile_missing">请先选择已导入的订阅。</string>
+    <string name="home_rust_profile_selection">Rust 版无法恢复已保存的线路，请使用 Go 版或兼容的订阅。</string>
+    <string name="home_rust_profile_reload">配置已变更，请重新连接以载入。</string>
 </resources>

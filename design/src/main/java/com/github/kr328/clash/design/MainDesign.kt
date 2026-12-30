@@ -25,6 +25,7 @@ import com.github.kr328.clash.design.databinding.DesignMainBinding
 import com.github.kr328.clash.design.model.HomeConnectionState
 import com.github.kr328.clash.design.model.HomeProxyScope
 import com.github.kr328.clash.design.model.HomeHeroChrome
+import com.github.kr328.clash.design.model.HomeStartIssue
 import com.github.kr328.clash.design.model.HomeAccountHeader
 import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
@@ -36,11 +37,12 @@ import com.github.kr328.clash.design.util.root
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
+class MainDesign(context: Context, private val rustPreview: Boolean = false) : Design<MainDesign.Request>(context) {
     enum class Request {
         Connect,
         Disconnect,
         OpenProxy,
+        OpenExitIp,
         OpenPurposeRecovery,
         RefreshPurposeRecovery,
         SavePurposeRecovery,
@@ -108,9 +110,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
 
     private var heroAction: Request? = null
     private var toggleRequested = false
-    private var lastHero: Triple<HomeConnectionState, HomeProxyScope, Boolean>? = null
+    private var lastHero: Triple<HomeConnectionState, HomeProxyScope, HomeStartIssue>? = null
     private var lastHeroMode: TunnelState.Mode? = null
-    private var connectionIssue = false
+    private var connectionIssue = HomeStartIssue.None
     private var proxyScope = HomeProxyScope.Unknown
     private var loaded = false
     private var running = false
@@ -259,9 +261,10 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             this@MainDesign.proxyScope = HomeProxyScope.resolve(running, activeTun)
             this@MainDesign.loggedIn = loggedIn
             this@MainDesign.hasActiveProfile = hasActiveProfile
-            if (running || !hasActiveProfile) connectionIssue = false
+            if (running || !hasActiveProfile) connectionIssue = HomeStartIssue.None
             if (connectionSettled) {
-                if (targetRunning == true && !running && hasActiveProfile) connectionIssue = true
+                if (targetRunning == true && !running && hasActiveProfile && connectionIssue == HomeStartIssue.None)
+                    connectionIssue = unclassifiedConnectionIssue()
                 toggleRequested = false
                 targetRunning = null
             }
@@ -300,21 +303,48 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     suspend fun setConnectionTarget(targetRunning: Boolean?) {
         withContext(Dispatchers.Main) {
             toggleRequested = false
-            if (targetRunning != null) connectionIssue = false
+            if (targetRunning != null) connectionIssue = HomeStartIssue.None
             this@MainDesign.targetRunning = targetRunning
+            updateExitIpActionEnabled()
             clearTrafficRanking()
+            renderHero()
+        }
+    }
+
+    private fun unclassifiedConnectionIssue() = HomeHeroChrome.unclassifiedIssue(rustPreview)
+
+    // Broadcast callbacks are delivered on main before the settled-state
+    // readback. Keep a typed result; a duplicate/unknown stop cannot replace
+    // a more specific known failure from this attempt.
+    fun recordRustStartIssue(issue: HomeStartIssue) {
+        if (rustPreview) connectionIssue = HomeHeroChrome.mergeRustIssue(connectionIssue, issue)
+    }
+
+    fun clearRustStartIssue() {
+        if (rustPreview) {
+            connectionIssue = HomeStartIssue.None
             renderHero()
         }
     }
 
     suspend fun showConnectionIssue() = withContext(Dispatchers.Main) {
         if (!running) {
-            connectionIssue = true
+            if (!rustPreview || connectionIssue == HomeStartIssue.None)
+                connectionIssue = unclassifiedConnectionIssue()
             renderHero()
         }
     }
 
+    fun onIssueShortcutClicked() {
+        val state = HomeConnectionState.resolve(loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning)
+        when {
+            HomeHeroChrome.showProfiles(state, connectionIssue) -> request(Request.OpenProfiles)
+            HomeHeroChrome.showNetworkSettings(state, proxyScope, connectionIssue) -> request(Request.OpenNetworkSettings)
+        }
+    }
+
     private fun renderHero() {
+        updateExitIpActionEnabled()
         val state = HomeConnectionState.resolve(
             loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning
         )
@@ -400,8 +430,13 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             HomeConnectionState.SignIn -> context.getString(R.string.home_first_subscription_hint)
             HomeConnectionState.GetRoutes -> context.getString(R.string.home_routes_hint)
             HomeConnectionState.Ready ->
-                if (HomeHeroChrome.showIssueDetails(state, proxyScope, connectionIssue))
-                    context.getString(R.string.home_scope_ready_failed) else ""
+                when (connectionIssue) {
+                    HomeStartIssue.LegacyNetwork -> context.getString(R.string.home_scope_ready_failed)
+                    HomeStartIssue.RustNetwork -> context.getString(R.string.rust_network_start_blocked)
+                    HomeStartIssue.RustProfile -> context.getString(R.string.home_rust_profile_failed)
+                    HomeStartIssue.RustRuntime -> context.getString(R.string.home_rust_runtime_failed)
+                    HomeStartIssue.None -> ""
+                }
             HomeConnectionState.Connected -> when (proxyScope) {
                 HomeProxyScope.Local -> context.getString(R.string.home_scope_local_active)
                 HomeProxyScope.Tun -> ""
@@ -474,7 +509,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             statusSubtitle.text = subtitle
             statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
             statusSubtitle.setTextColor(if (
-                state == HomeConnectionState.Ready && connectionIssue
+                state == HomeConnectionState.Ready && connectionIssue != HomeStartIssue.None
             ) colorError else colorTextSecondary)
             // A short settling transition only when the observed state changes.
             // Pending states remain explicitly labelled and power remains disabled.
@@ -484,8 +519,11 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 statusIcon.scaleY = 0.94f
                 statusIcon.animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
             }
-            networkSettingsShortcut.visibility = if (HomeHeroChrome.showNetworkSettings(state, proxyScope, connectionIssue))
-                View.VISIBLE else View.GONE
+            val profileRecovery = HomeHeroChrome.showProfiles(state, connectionIssue)
+            networkSettingsShortcut.setText(if (profileRecovery) R.string.profiles else R.string.home_scope_network_settings)
+            networkSettingsShortcut.visibility =
+                if (profileRecovery || HomeHeroChrome.showNetworkSettings(state, proxyScope, connectionIssue))
+                    View.VISIBLE else View.GONE
             statusActionPill.visibility = if (cta == null) View.GONE else View.VISIBLE
             if (cta != null) statusActionPill.setText(cta)
         }
@@ -602,6 +640,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
         button(binding.homeModeRule, TunnelState.Mode.Rule)
         button(binding.homeModeGlobal, TunnelState.Mode.Global)
+        updateExitIpActionEnabled()
     }
 
     suspend fun setModePending(pending: Boolean) = withContext(Dispatchers.Main) {
@@ -670,6 +709,14 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         renderHomeNode()
     }
 
+    val canDetectExitIp: Boolean
+        get() = running && routeReadable && !modePending && targetRunning == null &&
+            !toggleRequested && proxyScope == HomeProxyScope.Tun
+
+    private fun updateExitIpActionEnabled() {
+        binding.homeNodeIp.isEnabled = canDetectExitIp
+    }
+
     fun clearHomeExitIp() {
         if (homeNodeIp == null) return
         homeNodeIp = null
@@ -683,8 +730,11 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val delay = binding.homeNodeDelay
         val ip = binding.homeNodeIp
         val ipLabel = homeNodeIp?.takeIf { name != null }?.let { context.getString(R.string.home_observed_ip, it) }
-        ip.setTextIfChanged(ipLabel)
-        ip.setVisibilityIfChanged(if (ipLabel == null) View.GONE else View.VISIBLE)
+        ip.setTextIfChanged(ipLabel ?: context.getString(R.string.settings_exit_ip_entry))
+        ip.setDescriptionIfChanged(listOfNotNull(
+            context.getString(R.string.settings_exit_ip_entry_summary), ipLabel,
+        ).joinToString(" · "))
+        updateExitIpActionEnabled()
         val directLatency = homeNodeDelay.takeIf { name != null }
         delay.setTextIfChanged(directLatency?.let { context.getString(R.string.home_node_delay_ms, it) })
         delay.setVisibilityIfChanged(if (directLatency == null) View.GONE else View.VISIBLE)
@@ -707,7 +757,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         val description = if (directLatency != null) {
             context.getString(R.string.home_node_delay_description, fullTitle, directLatency)
         } else fullTitle
-        binding.cardProxy.setDescriptionIfChanged(listOfNotNull(description, ipLabel).joinToString(" · "))
+        binding.cardProxy.setDescriptionIfChanged(description)
     }
 
     suspend fun setProfileCard(
@@ -798,9 +848,11 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         if (action == Request.Connect || action == Request.Disconnect) {
             if (toggleRequested) return
             toggleRequested = true
+            updateExitIpActionEnabled()
             renderHero()
             if (!requests.trySend(action).isSuccess) {
                 toggleRequested = false
+                updateExitIpActionEnabled()
                 renderHero()
             }
             return
@@ -809,6 +861,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     }
 
     fun request(request: Request) {
+        if (request == Request.OpenExitIp && !canDetectExitIp) return
         val modeRequest = request == Request.ModeRule || request == Request.ModeGlobal
         if (modeRequest) {
             val desired = if (request == Request.ModeRule) TunnelState.Mode.Rule else TunnelState.Mode.Global

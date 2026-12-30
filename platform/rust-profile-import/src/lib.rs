@@ -2,9 +2,11 @@
 //! Pure bounded import candidate, no I/O/network/runtime startup.
 use base64::{engine::general_purpose, Engine as _};
 use serde_json::{json, Value};
+mod dns_gate;
 mod foreign_singbox;
 mod gate;
 mod node_feeds;
+mod static_options;
 pub use foreign_singbox::prepare_singbox_nodes;
 pub use node_feeds::{prepare_remote_uri_list, FeedFailure, FeedProtocol};
 mod local_share;
@@ -33,6 +35,8 @@ pub enum ImportError {
     Format,
     UnsupportedFormat,
     ProfileOptions,
+    DnsOptions,
+    ProviderOptions,
     Mode,
     Proxies,
     Protocol,
@@ -49,6 +53,8 @@ impl ImportError {
             Self::Format => "format",
             Self::UnsupportedFormat => "unsupported-format",
             Self::ProfileOptions => "profile_options",
+            Self::DnsOptions => "dns_options",
+            Self::ProviderOptions => "provider_options",
             Self::Mode => "mode",
             Self::Proxies => "proxies",
             Self::Protocol => "protocol",
@@ -318,7 +324,7 @@ fn fetched_chunk(bytes: &[u8]) -> Result<FetchedChunk, ImportError> {
             return Ok(FetchedChunk::Converted(
                 foreign_singbox::singbox_tree(bytes, &v).map_err(|e| e.reason)?,
                 ImportKind::ForeignSingBox,
-            ))
+            ));
         }
         Ok(v) if v.is_object() => return Ok(FetchedChunk::Native(v)),
         Ok(_) => None,

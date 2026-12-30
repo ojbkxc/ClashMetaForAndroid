@@ -1,0 +1,186 @@
+use rust_profile_import::{
+    checked_native_tree, checked_runtime, normalize, normalize_primary_bytes, project_home_regions,
+    ImportError, Origin,
+};
+use serde_json::{json, Value};
+
+fn dns() -> Value {
+    // Documentation-only IP literals; no resolver query or proxy is started.
+    json!({
+        "enable": true,
+        "listen": "",
+        "ipv6": false,
+        "enhanced-mode": "fake-ip",
+        "fake-ip-range": "28.0.0.0/8",
+        "fake-ip-filter": [],
+        "nameserver": ["192.0.2.53","tcp://198.51.100.53:53"],
+        "default-nameserver": ["192.0.2.53"],
+        "proxy-server-nameserver": ["203.0.113.53"]
+    })
+}
+fn profile(dns: Value) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "mode": "rule",
+        "proxies": [{"name":"Fixture","type":"anytls","server":"example.invalid","port":443,"password":"fixture"}],
+        "rules": ["MATCH,REJECT"],
+        "dns": dns
+    })).unwrap()
+}
+fn reject(value: Value) {
+    let bytes = profile(value);
+    assert_eq!(checked_runtime(&bytes).err(), Some(ImportError::DnsOptions));
+    assert_eq!(
+        checked_native_tree(&bytes).err(),
+        Some(ImportError::DnsOptions)
+    );
+    assert_eq!(
+        project_home_regions(&bytes, |_| panic!("invalid profile reached presentation")).err(),
+        Some(ImportError::DnsOptions)
+    );
+    for origin in [Origin::Fetched, Origin::LocalFile] {
+        assert_eq!(
+            normalize(&bytes, origin).err(),
+            Some(ImportError::DnsOptions)
+        );
+        assert_eq!(
+            normalize_primary_bytes(&bytes, origin).err(),
+            Some(ImportError::DnsOptions)
+        );
+    }
+}
+
+#[test]
+fn exact_ordinary_dns_fields_preserve_primary_runtime_rules_and_order() {
+    let mut value = dns();
+    value["nameserver"] = json!([
+        "192.0.2.53",
+        "udp://198.51.100.53:5353",
+        "tcp://203.0.113.53"
+    ]);
+    value["respect-rules"] = json!(false);
+    value["prefer-h3"] = json!(false);
+    value["use-hosts"] = json!(true);
+    value["use-system-hosts"] = json!(true);
+    value["fake-ip-filter-mode"] = json!("blacklist");
+    value["fallback"] = json!([]);
+    let bytes = profile(value.clone());
+    let original: Value = serde_json::from_slice(&bytes).unwrap();
+    let runtime = checked_runtime(&bytes).unwrap();
+    let decoded: Value = serde_json::from_str(&runtime).unwrap();
+    assert_eq!(decoded["dns"], value);
+    assert_eq!(decoded["rules"], original["rules"]);
+    assert_eq!(decoded["proxies"], original["proxies"]);
+    assert_eq!(checked_native_tree(&bytes).unwrap(), original);
+    for origin in [Origin::LocalFile, Origin::Fetched] {
+        let result = normalize(&bytes, origin).unwrap();
+        assert_eq!(result.primary_bytes(), bytes);
+        assert_eq!(result.runtime_bytes(), runtime.as_bytes());
+        assert_eq!(normalize_primary_bytes(&bytes, origin).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn missing_or_conflicting_android_plumbing_is_never_silently_replaced() {
+    for key in [
+        "enable",
+        "ipv6",
+        "enhanced-mode",
+        "fake-ip-range",
+        "fake-ip-filter",
+        "nameserver",
+        "default-nameserver",
+        "proxy-server-nameserver",
+    ] {
+        let mut v = dns();
+        v.as_object_mut().unwrap().remove(key);
+        reject(v);
+    }
+    for (key, value) in [
+        ("enable", json!(false)),
+        ("enable", json!("true")),
+        ("ipv6", json!(true)),
+        ("enhanced-mode", json!("redir-host")),
+        ("fake-ip-range", json!("198.18.0.1/16")),
+        ("listen", json!("0.0.0.0:53")),
+        ("fake-ip-filter", json!(["*.example.invalid"])),
+        ("fake-ip-filter-mode", json!("whitelist")),
+        ("respect-rules", json!(true)),
+        ("prefer-h3", json!(true)),
+        ("use-hosts", json!(false)),
+        ("use-system-hosts", json!(false)),
+        ("fallback", json!(["192.0.2.53"])),
+        ("nameserver-policy", json!({"example.invalid":"192.0.2.53"})),
+        ("fallback-filter", json!({})),
+        ("direct-nameserver", json!(["192.0.2.53"])),
+        ("proxy-server-nameserver-policy", json!({})),
+        ("fake-ip-range6", json!("fd00::/8")),
+        ("nftset", json!({})),
+        ("store-fake-ip", json!(true)),
+        ("unknown", json!(true)),
+    ] {
+        let mut v = dns();
+        v[key] = value;
+        reject(v);
+    }
+    reject(json!({ "enable": false }));
+    reject(json!([]));
+}
+#[test]
+fn malformed_empty_ambiguous_or_nonordinary_resolver_lists_fail_closed() {
+    for field in [
+        "nameserver",
+        "default-nameserver",
+        "proxy-server-nameserver",
+    ] {
+        let oversized = (1..=65).map(|i| format!("192.0.2.{i}")).collect::<Vec<_>>();
+        let mut v = dns();
+        v[field] = json!(oversized);
+        reject(v);
+        for invalid in [
+            json!([]),
+            json!("192.0.2.53"),
+            json!([53]),
+            json!(["192.0.2.53#PROXY"]),
+            json!(["udp://192.0.2.53?proxy=PROXY"]),
+            json!(["https://example.invalid/dns-query"]),
+            json!(["tls://example.invalid"]),
+            json!(["system://"]),
+            json!(["example.invalid"]),
+            json!(["::1"]),
+            json!(["127.0.0.1"]),
+            json!(["169.254.1.1"]),
+            json!(["28.0.0.1"]),
+            json!(["0.0.0.0"]),
+            json!(["224.0.0.1"]),
+            json!(["255.255.255.255"]),
+            json!(["192.0.2.53:0"]),
+            json!(["192.0.2.53:65536"]),
+            json!(["192.0.2.53:053"]),
+            json!(["192.000.2.53"]),
+            json!(["192.0.2.53", "udp://192.0.2.53:53"]),
+            json!(["192.0.2.53 "]),
+        ] {
+            let mut v = dns();
+            v[field] = invalid;
+            reject(v);
+        }
+    }
+}
+
+#[test]
+fn yaml_and_wrapped_native_dns_remain_exact_and_duplicate_policy_rejected() {
+    use base64::{engine::general_purpose, Engine as _};
+    let raw = b"mode: rule\nproxies:\n  - {name: Fixture, type: anytls, server: example.invalid, port: 443, password: fixture}\nrules: ['MATCH,REJECT']\ndns:\n  enable: true\n  ipv6: false\n  enhanced-mode: fake-ip\n  fake-ip-range: 28.0.0.0/8\n  fake-ip-filter: []\n  nameserver: [192.0.2.53]\n  default-nameserver: [192.0.2.53]\n  proxy-server-nameserver: [203.0.113.53]\n";
+    let runtime = checked_runtime(raw).unwrap();
+    let wrapped = general_purpose::STANDARD.encode(raw);
+    for origin in [Origin::Fetched, Origin::LocalFile] {
+        let result = normalize(wrapped.as_bytes(), origin).unwrap();
+        assert_eq!(result.primary_bytes(), raw);
+        assert_eq!(result.runtime_bytes(), runtime.as_bytes());
+    }
+    let duplicate = String::from_utf8(raw.to_vec())
+        .unwrap()
+        .replace("  enable: true", "  enable: true\n  enable: false");
+    assert!(checked_native_tree(duplicate.as_bytes()).is_err());
+    assert!(normalize_primary_bytes(duplicate.as_bytes(), Origin::Fetched).is_err());
+}

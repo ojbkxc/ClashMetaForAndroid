@@ -19,7 +19,6 @@ class SettingsDesign(
         StartApp,
         OpenAbout,
         StartNetwork,
-        OpenExitIp,
         StartOverride,
         StartMetaFeature,
         OpenLogs,

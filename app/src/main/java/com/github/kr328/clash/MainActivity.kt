@@ -26,6 +26,8 @@ import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.MainDesign
 import com.github.kr328.clash.design.model.HomeAccountPresentation
+import com.github.kr328.clash.design.model.HomeStartIssue
+import com.github.kr328.clash.service.RustVpnStartIssue
 import com.github.kr328.clash.design.model.HomeAllowanceFormat
 import com.github.kr328.clash.design.model.HomeProxyCardTitle
 import com.github.kr328.clash.design.model.RouteLatencyLabel
@@ -226,7 +228,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override suspend fun main() {
-        val design = MainDesign(this)
+        val design = MainDesign(this, rustPreview = BuildConfig.CORE_ENGINE == "rust")
         // A saved current session is an account, not a new sign-in, even before
         // the first profile load. Wait for the existing refresh to confirm its email.
         accountSnapshot(V2BoardSync.getInstance(this).session).let {
@@ -327,6 +329,11 @@ class MainActivity : BaseActivity<MainDesign>() {
                         }
                         MainDesign.Request.OpenProxy ->
                             startActivity(ProxyActivity::class.intent)
+                        MainDesign.Request.OpenExitIp -> {
+                            if (activityStarted && clashRunning && design.canDetectExitIp &&
+                                connectionTimeout?.isActive != true && pendingMode == null)
+                                ExitIpDialog.show(this@MainActivity)
+                        }
                         MainDesign.Request.OpenPurposeRecovery -> {
                             if (activityStarted && !clashRunning && connectionTimeout?.isActive != true)
                                 design.openPurposeRecovery()
@@ -897,6 +904,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     private fun formatBytes(bytes: Long): String = HomeAllowanceFormat.bytes(bytes)
 
     override fun onProfileChanged() {
+        design?.clearRustStartIssue()
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
@@ -913,6 +921,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onServiceRecreated() {
+        design?.clearRustStartIssue()
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
@@ -922,6 +931,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onStarted() {
+        design?.clearRustStartIssue()
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
@@ -931,6 +941,12 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onStopped(cause: String?) {
+        when (RustVpnStartIssue.classify(BuildConfig.CORE_ENGINE, cause)) {
+            RustVpnStartIssue.Kind.Network -> design?.recordRustStartIssue(HomeStartIssue.RustNetwork)
+            RustVpnStartIssue.Kind.Profile -> design?.recordRustStartIssue(HomeStartIssue.RustProfile)
+            RustVpnStartIssue.Kind.Runtime -> design?.recordRustStartIssue(HomeStartIssue.RustRuntime)
+            null -> Unit
+        }
         invalidateGlobeCatalogue()
         design?.clearHomeExitIp()
         stopTrafficRanking()
