@@ -135,6 +135,7 @@ struct DraftWire {
 /// the exact current generation, authorization and actual target membership in
 /// ControlState::plan; human confirmation is independent. No mutation here.
 pub fn decode_draft(
+    manifest: &PluginManifestV1,
     offer: &NegotiatedOffer,
     current: &ReadStatus,
     bytes: &[u8],
@@ -158,7 +159,7 @@ pub fn decode_draft(
         }
         _ => return Err(ContractError::Malformed),
     };
-    if !offer.allows(entry) {
+    if !offer.allows(manifest, entry) {
         return Err(ContractError::NotAuthorized);
     }
     if current.version != lxseek_rust_control::CONTRACT_VERSION
@@ -206,6 +207,7 @@ pub struct AigxIntent {
     pub disclosure: AigxDisclosure,
 }
 pub fn decode_aigx_intent(
+    manifest: &PluginManifestV1,
     offer: &NegotiatedOffer,
     bytes: &[u8],
 ) -> Result<AigxIntent, ContractError> {
@@ -215,7 +217,7 @@ pub fn decode_aigx_intent(
     {
         return Err(ContractError::Limit);
     }
-    if !offer.allows(EntryPoint::AigxConnector) {
+    if !offer.allows(manifest, EntryPoint::AigxConnector) {
         return Err(ContractError::NotAuthorized);
     }
     let w: AigxWire = serde_json::from_slice(bytes).map_err(|_| ContractError::Malformed)?;

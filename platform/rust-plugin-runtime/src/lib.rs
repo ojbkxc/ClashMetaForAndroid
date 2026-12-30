@@ -116,7 +116,7 @@ pub fn evaluate_rank_hint(
     if manifest.kind() != PluginKind::CoreWasm
         || manifest.abi() != PluginAbi::Core1V1
         || !manifest.entrypoints().contains(&EntryPoint::RankHint)
-        || !offer.allows(EntryPoint::RankHint)
+        || !offer.allows(manifest, EntryPoint::RankHint)
     {
         return Err(RuntimeError::Unauthorized);
     }

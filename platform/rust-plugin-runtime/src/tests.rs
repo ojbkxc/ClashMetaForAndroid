@@ -246,3 +246,36 @@ fn manifest_and_offer_intersection_never_raises_budgets() {
     let expired = now.checked_sub(Duration::from_millis(50)).unwrap();
     assert_eq!(deadline(expired, 1).unwrap_err(), RuntimeError::Deadline);
 }
+
+#[test]
+fn negotiated_offer_cannot_be_replayed_for_another_manifest_or_payload() {
+    let module = returning(RESULT.as_bytes());
+    let original = manifest_for(&module, CAP);
+    let grant = offer_for(&original, CAP);
+    // Even identical module bytes with a different canonical limit grant
+    // belong to a different manifest; intersection alone is insufficient.
+    let changed = manifest_for(
+        &module,
+        Ceilings {
+            fuel: CAP.fuel - 1,
+            ..CAP
+        },
+    );
+    assert_eq!(
+        evaluate_rank_hint(&changed, &grant, &module, &test_input()).unwrap_err(),
+        RuntimeError::Unauthorized
+    );
+    let other_module = returning(br#"{"version":1,"kind":"rank_hint","order":[1,2]}"#);
+    let other = manifest_for(&other_module, CAP);
+    assert_eq!(
+        evaluate_rank_hint(&other, &grant, &other_module, &test_input()).unwrap_err(),
+        RuntimeError::Unauthorized
+    );
+    assert_eq!(
+        evaluate_rank_hint(&original, &grant, &module, &test_input())
+            .unwrap()
+            .output
+            .order(),
+        &[2, 1]
+    );
+}

@@ -2,6 +2,7 @@ use crate::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::Arc;
 
 fn canonical_id(s: &str) -> bool {
     !s.is_empty()
@@ -254,7 +255,7 @@ struct ManifestWire {
 
 /// Validated canonical shape only, NOT signature trust/admission/installation.
 /// No Serialize/Deserialize or unchecked constructor at this boundary.
-pub struct PluginManifestV1(ManifestWire);
+pub struct PluginManifestV1(ManifestWire, Arc<[u8]>);
 impl fmt::Debug for PluginManifestV1 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("PluginManifestV1(validated shape)")
@@ -277,7 +278,7 @@ impl PluginManifestV1 {
         if canonical != input {
             return Err(ContractError::NonCanonical);
         }
-        let m = Self(wire);
+        let m = Self(wire, Arc::from(canonical));
         m.validate()?;
         Ok(m)
     }
@@ -392,15 +393,28 @@ pub struct HostOffer {
 /// Pure eligibility result, NOT a signed admission grant or operation approval.
 /// Host must bind verified pack digest, invocation ID, owner/current scope,
 /// expiry and fresh revocation check around actual dispatch.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct NegotiatedOffer {
+    // Exact immutable canonical manifest bytes, shared with its validated
+    // shape. A payload digest alone would omit signed permissions/limits.
+    manifest: Arc<[u8]>,
     capabilities: BTreeSet<PluginCapability>,
     entrypoints: BTreeSet<EntryPoint>,
     ceilings: Ceilings,
 }
+impl fmt::Debug for NegotiatedOffer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("NegotiatedOffer(manifest-bound eligibility)")
+    }
+}
 impl NegotiatedOffer {
-    pub fn allows(&self, entrypoint: EntryPoint) -> bool {
-        self.entrypoints.contains(&entrypoint)
+    /// Not signature verification: the caller must still use its exact
+    /// currently verified installed manifest and recheck live grants.
+    pub fn matches_manifest(&self, manifest: &PluginManifestV1) -> bool {
+        self.manifest.as_ref() == manifest.1.as_ref()
+    }
+    pub fn allows(&self, manifest: &PluginManifestV1, entrypoint: EntryPoint) -> bool {
+        self.matches_manifest(manifest) && self.entrypoints.contains(&entrypoint)
     }
     pub fn capabilities(&self) -> &BTreeSet<PluginCapability> {
         &self.capabilities
@@ -471,6 +485,7 @@ pub fn negotiate(
         return Err(ContractError::Limit);
     }
     Ok(NegotiatedOffer {
+        manifest: Arc::clone(&manifest.1),
         capabilities: effective,
         entrypoints,
         ceilings,

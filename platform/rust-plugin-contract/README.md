@@ -58,7 +58,7 @@ eligible. `negotiate` intersects signed declared capabilities, actual local
 platform/channel offer and fresh authenticated user's grant. Missing required
 capability or actual usable entrypoint fails; optional unavailable capability
 is omitted, not implicitly granted. Return effective lower ceilings and only
-capabilities reachable from eligible entrypoints. Negotiation is pure, not
+capabilities reachable from eligible entrypoints. The resulting offer retains exact canonical manifest bytes, and every `allows` / draft / AIGX intent check requires the current validated manifest to match them exactly. Identical payload hashes with differing signed fields do not share eligibility. Negotiation is pure, not
 admission/installation/signature trust, authentication or human approval.
 Trusted host must bind exact verified active manifest+payload digest, signer,
 installed version, invocation identity, owner/profile/generation/revision,

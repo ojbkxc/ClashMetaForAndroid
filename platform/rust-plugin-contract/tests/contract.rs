@@ -175,7 +175,7 @@ fn host_api_required_caps_user_and_actual_entrypoint_fence() {
     let mut h = host(&[EntryPoint::RankHint], &[RankHint]);
     let g = grant(&[RankHint]);
     let n = negotiate(&m, &h, &g).unwrap();
-    assert!(n.allows(EntryPoint::RankHint));
+    assert!(n.allows(&m, EntryPoint::RankHint));
     assert_eq!(
         n.ceilings(),
         Ceilings {
@@ -241,8 +241,8 @@ fn optional_capabilities_do_not_expand_entrypoint_permissions() {
     )
     .unwrap();
     assert_eq!(n.capabilities(), &grant(&[RankHint]));
-    assert!(!n.allows(EntryPoint::DraftMode));
-    assert!(!n.allows(EntryPoint::AigxConnector));
+    assert!(!n.allows(&m, EntryPoint::DraftMode));
+    assert!(!n.allows(&m, EntryPoint::AigxConnector));
     let n = negotiate(
         &m,
         &host(
@@ -252,7 +252,7 @@ fn optional_capabilities_do_not_expand_entrypoint_permissions() {
         &grant(&[RankHint, ReadReviewedStatus]),
     )
     .unwrap();
-    assert!(!n.allows(EntryPoint::AigxConnector));
+    assert!(!n.allows(&m, EntryPoint::AigxConnector));
 }
 #[test]
 fn canonical_rank_wire_and_exact_result_permutation() {
@@ -344,7 +344,7 @@ fn proposal_uses_current_native_contract_but_never_produces_an_effect() {
     .unwrap();
     let (mut control, auth, status) = control();
     let payload=serde_json::json!({"version":1,"kind":"draft_mode","proposal":{"expected":status.token,"change":{"kind":"set_mode","mode":"global"}}}).to_string();
-    let p = decode_draft(&offer, &status, payload.as_bytes()).unwrap();
+    let p = decode_draft(&m, &offer, &status, payload.as_bytes()).unwrap();
     assert_eq!(p.change, Change::SetMode { mode: Mode::Global });
     let plan = control
         .plan(&auth, PlanId::new([9; 16]).unwrap(), p, Counter(2))
@@ -357,7 +357,7 @@ fn proposal_uses_current_native_contract_but_never_produces_an_effect() {
     let mut stale = status.clone();
     stale.token.state_version = Counter(6);
     assert_eq!(
-        decode_draft(&offer, &stale, payload.as_bytes()).unwrap_err(),
+        decode_draft(&m, &offer, &stale, payload.as_bytes()).unwrap_err(),
         ContractError::Stale
     );
     let tiny = negotiate(
@@ -367,13 +367,14 @@ fn proposal_uses_current_native_contract_but_never_produces_an_effect() {
     )
     .unwrap();
     assert_eq!(
-        decode_draft(&tiny, &status, payload.as_bytes()).unwrap_err(),
+        decode_draft(&m, &tiny, &status, payload.as_bytes()).unwrap_err(),
         ContractError::NotAuthorized
     );
     let mut value: serde_json::Value = serde_json::from_str(&payload).unwrap();
     value["proposal"]["approval"] = serde_json::json!("forged");
-    assert!(decode_draft(&offer, &status, value.to_string().as_bytes()).is_err());
+    assert!(decode_draft(&m, &offer, &status, value.to_string().as_bytes()).is_err());
     assert!(decode_draft(
+        &m,
         &offer,
         &status,
         br#"{"version":1,"method":"apply","params":{}}"#
@@ -389,16 +390,16 @@ fn aigx_intent_is_only_finite_shape_never_a_destination_or_secret() {
     let offer = negotiate(&m, &host, &grant(&caps)).unwrap();
     let raw=br#"{"version":1,"kind":"aigx_connector","operation":"chat_completion","disclosure":"reviewed_status"}"#;
     assert_eq!(
-        decode_aigx_intent(&offer, raw).unwrap(),
+        decode_aigx_intent(&m, &offer, raw).unwrap(),
         AigxIntent {
             operation: AigxOperation::ChatCompletion,
             disclosure: AigxDisclosure::ReviewedStatus
         }
     );
-    for bad in [br#"{"version":1,"kind":"aigx_connector","operation":"chat_completion","disclosure":"reviewed_status","url":"https://example.invalid"}"#.as_slice(),br#"{"version":1,"kind":"aigx_connector","operation":"chat_completion","disclosure":"account_secret"}"#,br#"{"version":1,"kind":"aigx_connector","operation":"arbitrary_request","disclosure":"reviewed_status"}"#,br#"{"version":1,"kind":"aigx_connector","operation":"chat_completion","disclosure":"reviewed_status","headers":{}}"#] { assert!(decode_aigx_intent(&offer,bad).is_err()); }
+    for bad in [br#"{"version":1,"kind":"aigx_connector","operation":"chat_completion","disclosure":"reviewed_status","url":"https://example.invalid"}"#.as_slice(),br#"{"version":1,"kind":"aigx_connector","operation":"chat_completion","disclosure":"account_secret"}"#,br#"{"version":1,"kind":"aigx_connector","operation":"arbitrary_request","disclosure":"reviewed_status"}"#,br#"{"version":1,"kind":"aigx_connector","operation":"chat_completion","disclosure":"reviewed_status","headers":{}}"#] { assert!(decode_aigx_intent(&m, &offer,bad).is_err()); }
     let denied = negotiate(&m, &host, &grant(&[RankHint])).unwrap();
     assert_eq!(
-        decode_aigx_intent(&denied, raw).unwrap_err(),
+        decode_aigx_intent(&m, &denied, raw).unwrap_err(),
         ContractError::NotAuthorized
     );
 }
@@ -448,8 +449,8 @@ fn selector_draft_never_overrides_native_membership_or_grant() {
     let draft = |target: TargetId| {
         serde_json::json!({"version":1,"kind":"draft_selection","proposal":{"expected":native_status.token,"change":{"kind":"select_target","group":group,"target":target}}}).to_string()
     };
-    let good = decode_draft(&offer, &native_status, draft(valid).as_bytes()).unwrap();
-    let wrong = decode_draft(&offer, &native_status, draft(bad).as_bytes()).unwrap();
+    let good = decode_draft(&m, &offer, &native_status, draft(valid).as_bytes()).unwrap();
+    let wrong = decode_draft(&m, &offer, &native_status, draft(bad).as_bytes()).unwrap();
     assert_eq!(
         native
             .plan(&auth, PlanId::new([31; 16]).unwrap(), good, Counter(2))
@@ -477,4 +478,65 @@ fn selector_draft_never_overrides_native_membership_or_grant() {
         native.read_status(&auth, Counter(5)).unwrap().token,
         native_status.token
     );
+}
+
+#[test]
+fn negotiated_offer_cannot_cross_manifest_identity_even_with_same_module() {
+    use PluginCapability::*;
+    let m = multi_manifest();
+    let caps = [
+        RankHint,
+        ReadReviewedStatus,
+        ProposeSetMode,
+        RequestConfiguredAigx,
+    ];
+    let offer = negotiate(
+        &m,
+        &host(
+            &[
+                EntryPoint::RankHint,
+                EntryPoint::DraftMode,
+                EntryPoint::AigxConnector,
+            ],
+            &caps,
+        ),
+        &grant(&caps),
+    )
+    .unwrap();
+    let identical = multi_manifest();
+    assert!(offer.matches_manifest(&identical));
+    assert!(offer.allows(&identical, EntryPoint::AigxConnector));
+    // All these are separately valid manifests: matching only the module,
+    // ID/version, or displayed capability name would launder the offer.
+    let original=canonical(&[("\"entrypoints\":[\"rank_hint\"]","\"entrypoints\":[\"aigx_connector\",\"draft_mode\",\"rank_hint\"]"),("\"optional_capabilities\":[]","\"optional_capabilities\":[\"propose_set_mode\",\"read_reviewed_status\",\"request_configured_aigx\"]")]);
+    let (_, _, status) = control();
+    let draft=serde_json::json!({"version":1,"kind":"draft_mode","proposal":{"expected":status.token,"change":{"kind":"set_mode","mode":"global"}}}).to_string();
+    let request=br#"{"version":1,"kind":"aigx_connector","operation":"chat_completion","disclosure":"reviewed_status"}"#;
+    for altered in [
+        original.replace("blueplanet.rank", "blueplanet.other"),
+        original.replace("1.2.3", "1.2.4"),
+        original.replace("release_test", "another_signer"),
+        original.replace("\"payload_bytes\":512", "\"payload_bytes\":513"),
+        original.replace("\"wall_ms\":1200", "\"wall_ms\":1000"),
+        original.replace("\"max_minor\":2", "\"max_minor\":3"),
+        original.replace(
+            "2222222222222222222222222222222222222222222222222222222222222222",
+            "3333333333333333333333333333333333333333333333333333333333333333",
+        ),
+        RANK.to_owned(),
+    ] {
+        let other = manifest(&altered);
+        assert_eq!(other.payload_sha256(), m.payload_sha256());
+        assert!(!offer.matches_manifest(&other));
+        assert!(!offer.allows(&other, EntryPoint::RankHint));
+        assert_eq!(
+            decode_draft(&other, &offer, &status, draft.as_bytes()).unwrap_err(),
+            ContractError::NotAuthorized
+        );
+        assert_eq!(
+            decode_aigx_intent(&other, &offer, request).unwrap_err(),
+            ContractError::NotAuthorized
+        );
+    }
+    assert!(!format!("{offer:?}").contains("blueplanet.rank"));
 }
