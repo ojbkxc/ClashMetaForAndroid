@@ -3,6 +3,10 @@
 //! controller client, or proof that host-provided observations are truthful.
 #![forbid(unsafe_code)]
 pub mod traffic_periods;
+use lxseek_rust_control::host_capability::{
+    control_offer_from_authorized_status, AdapterDeclaration, CapabilityAvailability,
+    HostCapabilitySnapshot, HostCapabilityView, HostFeature, NativeCapabilityReceipt,
+};
 use lxseek_rust_control::{
     ActorId, Capability, ControlState, Counter, EngineState, ErrorCode, Grant, GrantEpoch, Mode,
     OwnerEpoch, Permission, ProfileId, ReadStatus, SnapshotToken, TargetId, CONTRACT_VERSION,
@@ -631,6 +635,70 @@ impl<T> Scoped<T> {
     }
 }
 
+/// Supplemental, host-internal capability capture using the existing finite
+/// host-capability contract and the same authenticated Web read identity.
+/// No new Web wire member, permission, operation or maturity model.
+/// The trusted host supplies actual feature-specific native evidence; a
+/// ControlOnlyReceipt by itself is not authorization, nor proof of Ready.
+pub struct ScopedHostCapabilities(Scoped<HostCapabilitySnapshot>);
+impl ScopedHostCapabilities {
+    pub fn capture(
+        scope: &ReadScope,
+        declarations: impl IntoIterator<Item = AdapterDeclaration>,
+        receipts: impl IntoIterator<Item = NativeCapabilityReceipt>,
+    ) -> Result<Self> {
+        // StatusRead has already been checked by ReadScope::capture; the
+        // selected host must additionally offer its existing Diagnostics
+        // presentation capability. Do not infer access from an enum row.
+        if !scope
+            .identity
+            .capabilities
+            .contains(&ReadCapability::Diagnostics)
+        {
+            return Err(ProjectionError::Unsupported);
+        }
+        let snapshot = HostCapabilitySnapshot::capture(
+            scope.token(),
+            scope.observed_at(),
+            declarations,
+            receipts,
+        )?;
+        Ok(Self(Scoped::from_host_capture(scope, snapshot)))
+    }
+    fn view(
+        self,
+        before: &ReadScope,
+        after: &ReadScope,
+        now: Counter,
+    ) -> Result<HostCapabilityView> {
+        let mut snapshot = self.0.within(before, after)?;
+        let view = snapshot.view_at(after.token(), now)?;
+        if view.token() != before.token() {
+            return Err(ProjectionError::Stale);
+        }
+        // Current control offers are independently observable from the
+        // actual authorized ReadStatus. An asserted Verified control row
+        // must not contradict it (including non-Ready and pending writes).
+        // Descriptive implemented/experimental declarations remain just
+        // descriptive, never a control permission or write grant.
+        for row in view.rows() {
+            if let HostFeature::Control(capability) = row.feature() {
+                if row.availability() == CapabilityAvailability::Verified
+                    && control_offer_from_authorized_status(
+                        &after.identity.status,
+                        capability,
+                        now,
+                    )?
+                    .is_none()
+                {
+                    return Err(ProjectionError::InvalidData);
+                }
+            }
+        }
+        Ok(view)
+    }
+}
+
 #[derive(Default)]
 pub struct ReadData {
     pub access: Option<Scoped<AccessState>>,
@@ -795,8 +863,38 @@ impl ProjectionSession {
         after: &ReadScope,
         now: Counter,
     ) -> Result<Vec<u8>> {
-        use ReadCapability::*;
         self.check(before, after, now)?;
+        self.project_checked(before, data, after)
+    }
+
+    /// One authorized current capture, one projection-session emission:
+    /// the existing Web v1 frame stays byte-for-byte unchanged, plus the
+    /// existing typed host capability view for trusted native consumers.
+    /// Both are returned together or neither. This does not expose the
+    /// supplement on Web/Binder/HTTP, or allow it to turn Starting into
+    /// Ready. Caller still owns actual authentication/revocation/owner
+    /// lock and must never pass old native evidence as a fresh capture.
+    pub fn project_with_host_capabilities_at(
+        &mut self,
+        before: &ReadScope,
+        data: ReadData,
+        capabilities: ScopedHostCapabilities,
+        after: &ReadScope,
+        now: Counter,
+    ) -> Result<(Vec<u8>, HostCapabilityView)> {
+        self.check(before, after, now)?;
+        let view = capabilities.view(before, after, now)?;
+        let frame = self.project_checked(before, data, after)?;
+        Ok((frame, view))
+    }
+
+    fn project_checked(
+        &mut self,
+        before: &ReadScope,
+        data: ReadData,
+        after: &ReadScope,
+    ) -> Result<Vec<u8>> {
+        use ReadCapability::*;
         let status = &before.identity.status;
         let caps = &before.identity.capabilities;
         let sample = |cap| {

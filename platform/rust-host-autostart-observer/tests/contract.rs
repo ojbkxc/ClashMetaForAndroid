@@ -154,7 +154,7 @@ fn exact_persistent_on_off_for_both_namespaces() {
             };
             assert_eq!(scope, a.scope);
             assert_eq!(sequence, 2);
-            assert_eq!(sampled_at_ms, 101);
+            assert_eq!(sampled_at_ms, 100);
             assert_eq!(actual_enabled, enabled);
             assert!(unique && complete_effective_policy);
             assert_eq!(descriptor, l.descriptor(enabled));
@@ -435,4 +435,101 @@ fn fixed_read_only_interface_never_falls_back_or_treats_errors_as_absence() {
         Outcome::Unknown
     );
     assert_eq!(reader.calls, 2);
+}
+
+// A synthetic bridge to the existing startup contract. In production only an
+// independently authorized host can supply capability/operation provenance.
+fn fixture_observation(
+    result: Outcome,
+    operation: Option<OpaqueId>,
+) -> lxseek_rust_host_autostart::Observation {
+    let Outcome::Observed {
+        scope,
+        sequence,
+        sampled_at_ms,
+        registration,
+    } = result
+    else {
+        panic!("expected the complete fixture pair");
+    };
+    lxseek_rust_host_autostart::Observation {
+        scope,
+        sequence,
+        observed_at_ms: sampled_at_ms,
+        capability: lxseek_rust_host_autostart::Capability::Authorized,
+        registration: *registration,
+        settled_operation: operation,
+    }
+}
+
+#[test]
+fn old_pair_evidence_cannot_extend_startup_admission() {
+    use lxseek_rust_host_autostart::{plan, status, Error, Status, MAX_OBSERVATION_AGE_MS};
+    let (l, n, a, mut b) = setup(false, false);
+    b.sampled_at_ms = a.sampled_at_ms + MAX_CAPTURE_WINDOW_MS;
+    let preference = Preference::after_product_authorization();
+    let intent = Intent::initial()
+        .claim(a.scope.owner, Manager::Enabled)
+        .unwrap();
+    let deadline = a.sampled_at_ms + MAX_OBSERVATION_AGE_MS;
+    let pair = fixture_observation(inspect_pair(&l, a.scope, n, &a, &b, deadline, 0), None);
+    assert_eq!(pair.sequence, b.sequence);
+    assert_eq!(
+        status(&l, preference, intent, &pair, deadline),
+        Status::AwaitingRegistration
+    );
+    let prepared = plan(&l, preference, intent, &pair, id(10), deadline).unwrap();
+    assert_eq!(
+        status(&l, preference, intent, &pair, deadline + 1),
+        Status::Unknown
+    );
+    assert!(matches!(
+        prepared.admit(&l, preference, intent, &pair, deadline + 1),
+        Err(Error::Stale)
+    ));
+}
+
+#[test]
+fn operation_readback_must_not_straddle_admission_boundary() {
+    use lxseek_rust_host_autostart::{plan, Error, Status};
+    let (l, n, a, b) = setup(false, false);
+    let preference = Preference::after_product_authorization();
+    let intent = Intent::initial()
+        .claim(a.scope.owner, Manager::Enabled)
+        .unwrap();
+    let before = fixture_observation(inspect_pair(&l, a.scope, n, &a, &b, 102, 0), None);
+    let admission_time = 200;
+    let operation = id(10);
+    let (_, _, mut x, mut y) = setup(false, true);
+    x.sequence = 3;
+    y.sequence = 4;
+    x.sampled_at_ms = admission_time - 1;
+    y.sampled_at_ms = admission_time + 1;
+    let straddling = fixture_observation(
+        inspect_pair(&l, a.scope, n, &x, &y, 202, before.sequence),
+        Some(operation),
+    );
+    let admitted = plan(&l, preference, intent, &before, operation, admission_time)
+        .unwrap()
+        .admit(&l, preference, intent, &before, admission_time)
+        .unwrap();
+    assert_eq!(
+        admitted.settle(&l, preference, intent, &straddling, true, 202),
+        Err(Error::Stale)
+    );
+    // A completely later verified pair remains eligible for settlement.
+    x.sampled_at_ms = admission_time + 1;
+    y.sampled_at_ms = admission_time + 2;
+    let after = fixture_observation(
+        inspect_pair(&l, a.scope, n, &x, &y, 203, before.sequence),
+        Some(operation),
+    );
+    let admitted = plan(&l, preference, intent, &before, operation, admission_time)
+        .unwrap()
+        .admit(&l, preference, intent, &before, admission_time)
+        .unwrap();
+    assert_eq!(
+        admitted.settle(&l, preference, intent, &after, true, 203),
+        Ok(Status::Enabled)
+    );
 }

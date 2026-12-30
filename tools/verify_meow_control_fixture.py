@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Offline verifier for the separately approved official x86_64 Meow control
-fixture ONLY. This is not the project's prior source-built offline pin, a
+"""Offline verifier for separately approved official native GNU Linux Meow
+control fixtures ONLY. This is not the project's prior source-built offline pin, a
 release installer, a downloader, or an executable runner.
 """
 import argparse
+from dataclasses import dataclass
 import gzip
 import hashlib
 import io
@@ -33,6 +34,46 @@ MEMBERS = {
     PREFIX + "/meow": (0o755, BINARY_BYTES, BINARY_SHA256),
     PREFIX + "/meow-cli": (0o755, 2_046_920, "d2f05fcbf54f045596b63ecd30d862ed653c4c71669b8b9dfea77bca51522623"),
     PREFIX + "/LICENSE": (0o644, 1_057, "b7a39018faacfd98597da373045fbacf2c3f134fd755e553894a6a9adad38db5"),
+}
+
+# Fixed independently checked official identities. Never infer one archive's
+# architecture from its contents or try the other architecture on rejection.
+ARM64_PREFIX = "meow-v0.34.1-aarch64-unknown-linux-gnu"
+ARM64_ARCHIVE_BYTES = 10_782_788
+ARM64_ARCHIVE_SHA256 = "59e2fbeea367a99e6312672a2954a2ee11be7c3e8e11594f4489c6727b72c26e"
+ARM64_TAR_BYTES = 21_534_720
+ARM64_BINARY_BYTES = 19_712_152
+ARM64_BINARY_SHA256 = "14bcacaf6d761400135dc1a25a2959df177472419d746401b3b443cf6d2d3a96"
+ARM64_MEMBERS = {
+    ARM64_PREFIX: (0o755, 0, None),
+    ARM64_PREFIX + "/README.md": (0o644, 41_823, "2a003007df540e7b2120b917bec9294641548b0290516ccbb5d369edb95f986b"),
+    ARM64_PREFIX + "/skills": (0o755, 0, None),
+    ARM64_PREFIX + "/skills/meow-cli": (0o755, 0, None),
+    ARM64_PREFIX + "/skills/meow-cli/SKILL.md": (0o644, 13_759, "1ae28cdcb4da2c1a5325360d25a1c3c7651aa6be9fd1475891d8b387df421647"),
+    ARM64_PREFIX + "/meow": (0o755, ARM64_BINARY_BYTES, ARM64_BINARY_SHA256),
+    ARM64_PREFIX + "/meow-cli": (0o755, 1_755_824, "9bc9723aaf1bdfe2d1899cc126273c666830f048a2c483c6b6f3085e38657fbf"),
+    ARM64_PREFIX + "/LICENSE": (0o644, 1_057, "b7a39018faacfd98597da373045fbacf2c3f134fd755e553894a6a9adad38db5"),
+}
+
+
+@dataclass(frozen=True)
+class FixturePin:
+    prefix: str
+    archive_bytes: int
+    archive_sha256: str
+    tar_bytes: int
+    binary_bytes: int
+    binary_sha256: str
+    elf_machine: int
+    members: dict
+
+
+PINS = {
+    "amd64": FixturePin(PREFIX, ARCHIVE_BYTES, ARCHIVE_SHA256, TAR_BYTES,
+                        BINARY_BYTES, BINARY_SHA256, 62, MEMBERS),
+    "arm64": FixturePin(ARM64_PREFIX, ARM64_ARCHIVE_BYTES, ARM64_ARCHIVE_SHA256,
+                        ARM64_TAR_BYTES, ARM64_BINARY_BYTES,
+                        ARM64_BINARY_SHA256, 183, ARM64_MEMBERS),
 }
 
 
@@ -85,39 +126,50 @@ def inspect_tar(raw, members, wanted):
     return payload
 
 
-def verified_binary(compressed):
-    require(len(compressed) == ARCHIVE_BYTES and sha(compressed) == ARCHIVE_SHA256,
+def selected_pin(arch):
+    require(arch in PINS, "unsupported fixed fixture architecture")
+    return PINS[arch]
+
+
+def verify_elf(binary, pin):
+    require(len(binary) >= 64 and binary.startswith(b"\x7fELF\x02\x01\x01")
+            and struct.unpack_from("<H", binary, 18)[0] == pin.elf_machine
+            and struct.unpack_from("<H", binary, 16)[0] in (2, 3),
+            "unexpected ELF64 native artifact")
+
+
+def verified_binary(compressed, arch="amd64"):
+    pin = selected_pin(arch)
+    require(len(compressed) == pin.archive_bytes and sha(compressed) == pin.archive_sha256,
             "official compressed archive identity mismatch")
     # Never stream arbitrary compressed input into a filesystem. Read only the
     # exact pinned archive and bound the inflated bytes before tar parsing.
     with gzip.GzipFile(fileobj=io.BytesIO(compressed), mode="rb") as f:
-        raw = f.read(TAR_BYTES + 1)
-        require(len(raw) == TAR_BYTES and f.read(1) == b"", "official expanded size mismatch")
-    binary = inspect_tar(raw, MEMBERS, PREFIX + "/meow")
-    require(len(binary) == BINARY_BYTES and sha(binary) == BINARY_SHA256,
+        raw = f.read(pin.tar_bytes + 1)
+        require(len(raw) == pin.tar_bytes and f.read(1) == b"", "official expanded size mismatch")
+    binary = inspect_tar(raw, pin.members, pin.prefix + "/meow")
+    require(len(binary) == pin.binary_bytes and sha(binary) == pin.binary_sha256,
             "official binary identity mismatch")
-    require(binary.startswith(b"\x7fELF\x02\x01\x01")
-            and struct.unpack_from("<H", binary, 18)[0] == 62
-            and struct.unpack_from("<H", binary, 16)[0] in (2, 3),
-            "unexpected ELF64 x86_64 native artifact")
+    verify_elf(binary, pin)
     return binary
 
 
-def exact_archive(path):
+def exact_archive(path, arch="amd64"):
+    pin = selected_pin(arch)
     require(path.is_absolute() and path.resolve(strict=True) == path, "explicit canonical archive required")
     flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
     fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as f:
         before = os.fstat(f.fileno())
-        require(stat.S_ISREG(before.st_mode) and before.st_size == ARCHIVE_BYTES, "archive size/type")
-        data = f.read(ARCHIVE_BYTES + 1)
+        require(stat.S_ISREG(before.st_mode) and before.st_size == pin.archive_bytes, "archive size/type")
+        data = f.read(pin.archive_bytes + 1)
         after = os.fstat(f.fileno())
         named = path.lstat()
         require((before.st_dev, before.st_ino, before.st_size, before.st_mode)
                 == (after.st_dev, after.st_ino, after.st_size, after.st_mode)
                 == (named.st_dev, named.st_ino, named.st_size, named.st_mode),
                 "archive identity changed")
-    return verified_binary(data)
+    return verified_binary(data, arch)
 
 
 def private_parent(path):
@@ -135,9 +187,10 @@ def private_parent(path):
     return m
 
 
-def publish(path, binary):
+def publish(path, binary, arch="amd64"):
+    pin = selected_pin(arch)
     parent = private_parent(path)
-    require(len(binary) == BINARY_BYTES and sha(binary) == BINARY_SHA256, "binary prepublish mismatch")
+    require(len(binary) == pin.binary_bytes and sha(binary) == pin.binary_sha256, "binary prepublish mismatch")
     # Fresh private sibling, verify complete bytes before granting execute,
     # then atomic no-overwrite hard link in our single owner-only directory.
     # No archive extraction or overwrite; failed publication keeps the old file.
@@ -150,7 +203,7 @@ def publish(path, binary):
             f.flush()
             os.fsync(f.fileno())
             f.seek(0)
-            require(sha(f.read(BINARY_BYTES + 1)) == BINARY_SHA256, "staged binary readback mismatch")
+            require(sha(f.read(pin.binary_bytes + 1)) == pin.binary_sha256, "staged binary readback mismatch")
             os.fchmod(f.fileno(), 0o500)
             os.fsync(f.fileno())
             before = os.fstat(f.fileno())
@@ -168,9 +221,9 @@ def publish(path, binary):
             require(stat.S_ISREG(actual.st_mode) and actual.st_uid == os.geteuid()
                     and actual.st_nlink == 1 and stat.S_IMODE(actual.st_mode) == 0o500
                     and (actual.st_dev, actual.st_ino) == (before.st_dev, before.st_ino)
-                    and actual.st_size == BINARY_BYTES, "published binary identity changed")
+                    and actual.st_size == pin.binary_bytes, "published binary identity changed")
             f.seek(0)
-            require(sha(f.read(BINARY_BYTES + 1)) == BINARY_SHA256, "published binary readback mismatch")
+            require(sha(f.read(pin.binary_bytes + 1)) == pin.binary_sha256, "published binary readback mismatch")
         parent_fd = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
         try:
             os.fsync(parent_fd)
@@ -192,21 +245,23 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--archive", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--arch", choices=("amd64", "arm64"), default="amd64")
     a = p.parse_args()
+    pin = selected_pin(a.arch)
     try:
-        binary = exact_archive(a.archive)
-        publish(a.output, binary)
+        binary = exact_archive(a.archive, a.arch)
+        publish(a.output, binary, a.arch)
     except (Reject, OSError, EOFError, tarfile.TarError, gzip.BadGzipFile) as e:
         sys.exit(str(e) if isinstance(e, Reject) else "official control fixture verification failed")
     print(json.dumps({
         "kind": "official_public_control_fixture",
         "source_commit": SOURCE,
         "version": VERSION,
-        "arch": "amd64",
-        "archive_bytes": ARCHIVE_BYTES,
-        "archive_sha256": ARCHIVE_SHA256,
-        "binary_bytes": BINARY_BYTES,
-        "binary_sha256": BINARY_SHA256,
+        "arch": a.arch,
+        "archive_bytes": pin.archive_bytes,
+        "archive_sha256": pin.archive_sha256,
+        "binary_bytes": pin.binary_bytes,
+        "binary_sha256": pin.binary_sha256,
         "production_default": False,
         "old_source_build_equivalent": False,
         "executed": False,

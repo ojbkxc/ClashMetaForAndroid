@@ -22,15 +22,33 @@ use std::{
 mod process;
 use process::{Run, SpawnResult};
 
-/// Independent public v0.34.1 release artifact identity for this synthetic
-/// x86_64 fixture only. NOT the prior source-built offline validator binary.
-/// Official signed tag commit 5ace53975cb654b8d26b7359bbe7390cb2c7ef61.
+/// Distinct public v0.34.1 GNU Linux artifacts for this synthetic fixture.
+/// These are native compile-target pins, NOT the prior source-built offline
+/// validator binary. Official tagged commit 5ace53975cb654b8d26b7359bbe7390cb2c7ef61.
+#[cfg(target_arch = "x86_64")]
 pub const OFFICIAL_CONTROL_FIXTURE_ARCHIVE_SHA256: &str =
     "d67704df941b612aa70fdc93a61bd3dfac850c6d3a6c69ee75f5b7efb0edf7a3";
-pub const OFFICIAL_CONTROL_FIXTURE_BINARY_SHA256: [u8; 32] = [
+#[cfg(target_arch = "aarch64")]
+pub const OFFICIAL_CONTROL_FIXTURE_ARCHIVE_SHA256: &str =
+    "59e2fbeea367a99e6312672a2954a2ee11be7c3e8e11594f4489c6727b72c26e";
+#[cfg(target_arch = "x86_64")]
+pub const OFFICIAL_CONTROL_FIXTURE_BINARY_BYTES: usize = 23_846_056;
+#[cfg(target_arch = "aarch64")]
+pub const OFFICIAL_CONTROL_FIXTURE_BINARY_BYTES: usize = 19_712_152;
+#[cfg(any(test, target_arch = "x86_64"))]
+const AMD64_CONTROL_FIXTURE_BINARY_SHA256: [u8; 32] = [
     0xb6, 0x97, 0x3d, 0x00, 0x0b, 0x28, 0x53, 0x43, 0xdb, 0x52, 0x7a, 0x00, 0x15, 0xa7, 0x5d, 0x69,
     0x20, 0x3d, 0x35, 0x32, 0x18, 0xc6, 0xa2, 0x6f, 0x34, 0xf8, 0xbb, 0x78, 0x14, 0x2e, 0xdf, 0xca,
 ];
+#[cfg(any(test, target_arch = "aarch64"))]
+const ARM64_CONTROL_FIXTURE_BINARY_SHA256: [u8; 32] = [
+    0x14, 0xbc, 0xac, 0xaf, 0x6d, 0x76, 0x14, 0x00, 0x13, 0x5d, 0xc1, 0xa2, 0x5a, 0x29, 0x59, 0xdf,
+    0x17, 0x74, 0x72, 0x41, 0x9d, 0x74, 0x64, 0x01, 0xb3, 0xb4, 0x43, 0xcf, 0x6d, 0x2d, 0x3a, 0x96,
+];
+#[cfg(target_arch = "x86_64")]
+pub const OFFICIAL_CONTROL_FIXTURE_BINARY_SHA256: [u8; 32] = AMD64_CONTROL_FIXTURE_BINARY_SHA256;
+#[cfg(target_arch = "aarch64")]
+pub const OFFICIAL_CONTROL_FIXTURE_BINARY_SHA256: [u8; 32] = ARM64_CONTROL_FIXTURE_BINARY_SHA256;
 /// No inbound TCP/UDP/TUN, upstream node, URL, provider, UI, script or
 /// persistent traffic collection. MATCH REJECT plus AF_UNIX-only sandbox.
 pub const FIXED_CONFIG: &[u8] = br#"strict: true
@@ -204,12 +222,12 @@ fn journal_error(error: JournalError) -> FixtureError {
 }
 
 impl ControlFixtureHost {
-    /// Only the separately approved official x86_64 fixture binary is admitted.
+    /// Only the separately approved native official fixture binary is admitted.
     /// Unsupported artifact/platform fails closed, even with another valid
     /// Meow version. Own a dedicated, already created private stage directory,
     /// separate from the actual HostJournal's private locked directory.
     pub fn new(owner: Owner, settings: OperatorSettings) -> Result<Self, FixtureError> {
-        if !cfg!(target_arch = "x86_64") {
+        if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
             return Err(FixtureError::UnsupportedPlatform);
         }
         ordinary_uid()?;

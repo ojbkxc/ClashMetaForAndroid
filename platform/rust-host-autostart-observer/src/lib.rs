@@ -179,6 +179,8 @@ pub enum Outcome {
     Observed {
         scope: Scope,
         sequence: u64,
+        /// Oldest contributing evidence time: freshness/settlement must
+        /// cover both captures. The sequence still identifies the newer one.
         sampled_at_ms: u64,
         registration: Box<Registration>,
     },
@@ -257,11 +259,11 @@ fn bounded(unit: &InstalledUnit) -> bool {
         .all(|(v, limit)| v.len() <= 8 && v.iter().all(|s| s.len() <= *limit))
 }
 
-fn reduce(launcher: &Launcher, b: &Capture) -> Outcome {
+fn reduce(launcher: &Launcher, b: &Capture, oldest_sampled_at_ms: u64) -> Outcome {
     let observed = |registration| Outcome::Observed {
         scope: b.scope,
         sequence: b.sequence,
-        sampled_at_ms: b.sampled_at_ms,
+        sampled_at_ms: oldest_sampled_at_ms,
         registration: Box::new(registration),
     };
     if matches!(b.inventory, Audit::Conflict)
@@ -395,7 +397,7 @@ pub fn inspect_pair(
     {
         return Outcome::Unknown;
     }
-    reduce(launcher, b)
+    reduce(launcher, b, a.sampled_at_ms)
 }
 
 /// Collect two bounded samples through the read-only interface. The caller

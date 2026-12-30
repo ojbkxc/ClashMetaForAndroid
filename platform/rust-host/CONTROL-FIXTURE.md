@@ -10,7 +10,7 @@ introduced.
 
 ## Exact engine identity
 
-The new test-only x86_64 fixture is the public official v0.34.1 artifact from
+The test-only native x86_64 and aarch64 fixtures are distinct public official v0.34.1 artifacts from
 pinned tagged commit `5ace53975cb654b8d26b7359bbe7390cb2c7ef61`:
 
 * Official GNU Linux x86_64 archive
@@ -19,14 +19,24 @@ pinned tagged commit `5ace53975cb654b8d26b7359bbe7390cb2c7ef61`:
 * Exact `meow` member, 23,846,056 bytes, SHA256
   `b6973d000b285343db527a0015a75d69203d353218c6a26f34f8bb78142edfca`.
 
+* Official GNU Linux aarch64 archive
+  `meow-v0.34.1-aarch64-unknown-linux-gnu.tar.gz`, 10,782,788 bytes,
+  SHA256 `59e2fbeea367a99e6312672a2954a2ee11be7c3e8e11594f4489c6727b72c26e`.
+  Exact `meow` member, 19,712,152 bytes, SHA256
+  `14bcacaf6d761400135dc1a25a2959df177472419d746401b3b443cf6d2d3a96`.
+  ELF64 AArch64, machine 183, GNU dynamic loader. Its independent public
+  checksum sidecar is 112 bytes, SHA256
+  `9a64a52525d2bb92dfc699ef44ed61a45777461b03774d6ab07a3dd6d4c6b608`.
+
 The prior offline validation test's source-built binary
 `990dffabee8b03994992c3f51073dfefcf394e86c08b249fd47a7b2e470080bc`
-is DIFFERENT and is not replaced or considered equivalent. The official
-archive/sidecar and tag were separately checked. The fixture verifier is
-offline and accepts that one archive only; no implicit download or fallback
-binary. It checks exact compressed and expanded size/digest, all eight
+is DIFFERENT from both official artifacts and is not replaced or considered equivalent. The official
+archives/sidecars and tag were separately checked. The fixture verifier is
+offline and accepts exactly the chosen architecture's pinned archive. The
+existing default is amd64; ARM64 requires explicit `--arch arm64`. No auto
+detection, implicit download or fallback binary. It checks exact compressed and expanded size/digest, all eight
 regular/directory member types, modes, sizes and digests, no hidden/link/
-PAX/sparse/trailing data, native ELF64 x86_64 and exact approved binary.
+PAX/sparse/trailing data, the chosen native ELF64 machine and exact approved binary.
 It writes only the verified binary with a fixed name, complete 0500 bytes
 in an explicitly created 0700 owner directory, without overwriting an
 existing file. The verifier does not execute it.
@@ -41,9 +51,10 @@ locked `HostJournal`, matching owner, durable intent, explicit admitted
 command and exact journal receipt. A dedicated private canonical staging
 directory has its own exclusive nonblocking flock, also checked by inode
 before effects; no different journal may launch into that root concurrently.
-Only the fixed reviewed synthetic profile and exact official x86_64 digest
-are allowed. Ordinary non-root real/effective identity and zero process
-capabilities required. ARM64 does not have an approved engine fixture yet.
+Only the fixed reviewed synthetic profile and exact official digest selected
+at compile time by the native architecture are allowed. An opposite-architecture
+or old source-build digest is explicitly rejected. Ordinary non-root real/effective
+identity and zero process capabilities required.
 
 1. Fresh claim and actual recovery are mandatory. Only a clean dedicated
    stage and empty previous pending-attempt set allow this fixture to
@@ -105,9 +116,10 @@ cargo +1.100.1 test --locked --offline --features control-fixture -- --test-thre
 ```
 The opt-in tests check actual Linux AF_UNIX server acceptance/AF_INET and
 outbound-connect denial, real pidfd watchdog termination and bounded HTTP/
-projection validation. For the separately authorized official x86_64 test
-fixture only, after verifying the archive with
-`tools/verify_meow_control_fixture.py` against the above exact digest:
+projection validation. For a separately authorized official native test
+fixture only, after verifying the matching archive with
+`tools/verify_meow_control_fixture.py` against the above exact digest and explicit `--arch amd64` or `--arch arm64`:
+
 ```sh
 LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH=/absolute/private/meow-control-fixture \
 cargo +1.100.1 test --locked --offline --features control-fixture-pinned-engine \
@@ -169,5 +181,17 @@ the report explicitly keeps `lifecycle_ready=false`,
 `data_plane_verified=false`, no live VPN, no publication, and no
 production default. Logs and redacted receipts only; no engine binary,
 secrets, fixture configs or test executable are retained as CI assets.
-Native Linux arm64 requires its own separately reviewed exact official
-binary and runtime gate, not this amd64 fixture.
+The workflow now has an explicit `architecture` choice (default amd64 keeps
+the original job's selection). ARM64 must use the native GitHub-hosted
+ARM64 GNU Linux runner, native compiler/host and matching uname; it is not
+a cross-build or emulated execution. Both architecture selections retain
+the exact lock/default and optional graph gates and require actual native
+cross-architecture/old-pin rejection, Unix-only isolation and both
+authenticated control tests before emitting a control-only receipt. The
+ARM64 official archive was separately statically verified in memory at
+its exact compressed size/digest, all eight member identities and native
+ELF machine; the shared verifier passed 4/4 synthetic tests and actually
+rejected both real archives when selected for the opposite architecture.
+There was no ARM64 execution, publication or production readiness proof
+in that verification. A native runner must pass the real tests; failure
+or an unsupported kernel remains a failed gate, not a synthetic receipt.

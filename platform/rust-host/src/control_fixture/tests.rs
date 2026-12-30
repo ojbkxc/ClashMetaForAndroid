@@ -25,7 +25,7 @@ impl Root {
     fn path(&self) -> &Path {
         self.0.path()
     }
-    #[cfg(all(feature = "control-fixture-pinned-engine", target_arch = "x86_64"))]
+    #[cfg(feature = "control-fixture-pinned-engine")]
     fn dir(&self, name: &str) -> std::path::PathBuf {
         let p = self.path().join(name);
         fs::create_dir(&p).unwrap();
@@ -40,6 +40,34 @@ impl Drop for Guard {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
+    }
+}
+
+#[test]
+fn rejects_other_architecture_and_prior_source_build_pin() {
+    ordinary_uid().expect("run control fixture tests as ordinary UID with zero capabilities");
+    #[cfg(target_arch = "x86_64")]
+    let other = ARM64_CONTROL_FIXTURE_BINARY_SHA256;
+    #[cfg(target_arch = "aarch64")]
+    let other = AMD64_CONTROL_FIXTURE_BINARY_SHA256;
+    let old_source_build = [
+        0x99, 0x0d, 0xff, 0xab, 0xee, 0x8b, 0x03, 0x99, 0x49, 0x92, 0xc3, 0xf5, 0x10, 0x73, 0xdf,
+        0xef, 0xcf, 0x39, 0x4e, 0x86, 0xc0, 0x8b, 0x24, 0x9f, 0xd4, 0x7a, 0x7b, 0x2e, 0x47, 0x00,
+        0x80, 0xbc,
+    ];
+    let owner = Owner {
+        boot: OpaqueId::new([7; 16]).unwrap(),
+        nonce: OpaqueId::new([8; 16]).unwrap(),
+        serial: 1,
+    };
+    assert_ne!(other, OFFICIAL_CONTROL_FIXTURE_BINARY_SHA256);
+    for digest in [other, old_source_build] {
+        let settings =
+            OperatorSettings::new("/not-a-fixture".into(), digest, "/not-a-stage".into()).unwrap();
+        assert!(matches!(
+            ControlFixtureHost::new(owner, settings),
+            Err(FixtureError::Integrity)
+        ));
     }
 }
 
@@ -130,7 +158,7 @@ fn kernel_unix_only_filter() {
     }
 }
 
-#[cfg(all(feature = "control-fixture-pinned-engine", target_arch = "x86_64"))]
+#[cfg(feature = "control-fixture-pinned-engine")]
 mod actual {
     use super::*;
     use lxseek_rust_module_lifecycle::{IntentChange, Manager};
@@ -155,7 +183,7 @@ mod actual {
             .take(crate::MAX_ENGINE_BYTES + 1)
             .read_to_end(&mut bytes)
             .unwrap();
-        assert_eq!(bytes.len(), 23_846_056);
+        assert_eq!(bytes.len(), OFFICIAL_CONTROL_FIXTURE_BINARY_BYTES);
         let hash: [u8; 32] = Sha256::digest(&bytes).into();
         assert_eq!(hash, OFFICIAL_CONTROL_FIXTURE_BINARY_SHA256);
         path

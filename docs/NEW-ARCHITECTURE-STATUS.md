@@ -17,6 +17,8 @@
 | Linux 隔离执行与期限 | 非 root amd64/arm64 原生 worker Debug/Release 各 15 项通过，实际签名测试包、进程清理和原绝对审批期限验证通过 | [内核 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52845529792)；源 3c944b3 |
 | Rust WASM 样本 | amd64/arm64 独立编译产生完全相同的 6,412 字节 guest；10 个实际签名隔离样本最高 812,797 / 1,000,000 fuel。双架构 Manager/CLI Debug/Release 各 28 项、默认管理命令隔离、严格依赖图及无签名材料 6 项均通过 | [完整执行 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52848338262)；源 ea38008 |
 | 独立 Linux 安装包 | 同源 amd64/arm64 三包候选真实非 root 安装，各 9/9 安装后签名测试、真实 TTY 授权、worker 执行、结果回读及归档复验。实际产物独立验核 | [安装包 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52849972905)；源 96714f8 |
+| Linux 本地 Web 网关 | amd64/arm64 原生 default Debug/Release 各22，gateway 各27，共196项；AMD64 实际 Chromium/Playwright 通过。ARM64 浏览器未测试；仅授权合成插件清单，不是生产 core 管理认证 | [Web 网关 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52852032313)；源 6d3490e |
+| Linux 真实内核控制实验 | AMD64 非 root 官方 Meow v0.34.1：旧离线24项、合成进程3项、真实 Unix-only 门禁1项、验包3项、真实内核启停/认证读回及异常拒绝2项通过。仅控制验证（AwaitingReady），不代表代理、TUN 或数据面可用 | [控制实验 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52853402240)；源 18c3a8f；[控制设计](../platform/rust-host/CONTROL-FIXTURE.md) |
 | macOS 私有持久化原语 | Intel Mac 原生 Debug/Release 各 7 项通过（APFS 原语、ACL、锁、无覆盖、交换、完整同步及读回）。ARM64 交叉检查通过，但原生 CI 取消 | [macOS CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52845629220)；源 3c944b3 |
 | Windows 私有持久化原语 | 两架构交叉检查及托管机器原生编译成功；普通用户 gate 拒绝 elevated runner，linked token 不存在、restricted CreateProcess 返回 access denied。不降低生产检查，不宣称存储已支持 | [初次 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52847069932) · [低权限 CI](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52850041869) |
 
@@ -34,13 +36,13 @@
 
 - [公共 ABI](../platform/rust-plugin-contract/README.md)、[签名、持久化与离线发行工具](../platform/rust-plugin-package/README.md)、[受限运行时](../platform/rust-plugin-runtime/README.md)、[独立 worker](../platform/rust-plugin-execution/README.md)、[排行 guest](../platform/rust-plugin-rank-guest/README.md)、[纯内存无签名材料准备](../platform/rust-plugin-release-prep/README.md)。
 - [Linux 管理器](../platform/rust-plugin-manager/README.md)、[单次授权执行](../platform/rust-plugin-manager/RANK-EXECUTION.md)、[显式人工离线 rank-once](../platform/rust-plugin-manager/RANK-CLI.md)、[独立安装包](OPTIONAL-LINUX-PLUGIN-HOST-BUNDLE.md)、[安装后测试](TEST-INSTALLED-RANK-HOST.md)。普通管理工具默认不具备执行权限。
-- [可选扩展跨端呈现](OPTIONAL-PLUGIN-PRESENTATION-ADAPTER.md)、[真实本地管理回执桥](OPTIONAL-PLUGIN-LOCAL-PRESENTATION-BRIDGE.md)、[Linux 只读 IPC](../platform/rust-plugin-local-ipc/README.md)。服务端 pathname 已在 Linux 两架构原生验证。客户端及生产页面认证、实时撤销接线仍需对应原生验收；页面缺失真实宿主时隐藏入口。
+- [可选扩展跨端呈现](OPTIONAL-PLUGIN-PRESENTATION-ADAPTER.md)、[真实本地管理回执桥](OPTIONAL-PLUGIN-LOCAL-PRESENTATION-BRIDGE.md)、[Linux 只读 IPC](../platform/rust-plugin-local-ipc/README.md)。服务端 pathname 已在 Linux 两架构原生验证。客户端及生产页面认证、实时撤销接线仍需对应原生验收；页面缺失真实宿主时隐藏入口。新增只读共享能力投影候选复用现有授权与状态版本、期限，实验性控制验证不会提升为 Ready 或操作权限；现有 Web wire 不变。
 - [AIGX 可选连接器](../platform/rust-aigx-connector/README.md)、[本机 TLS](../platform/rust-aigx-https/README.md)、[目的地安全策略](../platform/rust-aigx-https/PRODUCTION-ADMISSION.md)、[虚构凭据授权测试](../platform/rust-aigx-https/VAULT-FIXTURE.md)。仅真实本机 TLS 与合成数据；真实网关、平台密钥库和公网生产连接保持未启用。原生本地建议审阅接口仅生成待确认的 Plan。
 - [macOS](../platform/rust-macos-store-probe/README.md) 与 [Windows](../platform/rust-windows-store-probe/README.md) 私有存储原语探针，不是生产存储，不能宣称具备完整崩溃恢复或抗恶意同 UID 并发属性。
 
 ## 下一阶段验收顺序
 
-1. 真实 Linux 后台核心服务控制面：受信引擎身份、实际进程生命周期、独立控制器认证、真实状态读取及停止/清理。进程存在不代表 VPN 或数据面可用。不同构建的 SHA 不可混称或静默改 pin。
+1. Linux 内核控制面：AMD64 固定合成配置已真实验收；ARM64 独立官方归档、架构绑定及严格目标依赖图完成静态核验，实际原生启停仍待验收。下一步连接真实同 owner 的只读状态、运行资源证明与受控生命周期。不同构建的 SHA 不可混称或静默改 pin；进程存在不代表 VPN 或数据面可用。普通 Meow REST 写入不提供原子条件更新保证，生产写入须证明单一写入者或引擎原生代际 CAS，并进行真实同范围结算。
 2. 真实 Linux 本机管理页面：可信原生 owner/session 接线、撤销、最小化的只读 HTTP/IPC，之后再逐项验证原生用户授权操作；无默认公网/LAN 监听、无浏览器直接审批。
 3. 独立插件发布与升级：正式独立发布者授权、可信来源/可复现构建材料、真实旧包独立 slot 和业务状态迁移、实际发布签名、撤销与回滚。未验证不得将实验 Actions 归档当作正式 Release。
 4. 其他平台：可用的 macOS ARM64 原生 runner、真正普通 Windows 用户环境；随后独立生产存储/生命周期、平台 API、安全适配、横竖屏及 Web。Android 真机、网络和资源消耗必须以真实测试衡量；iOS/HarmonyOS 等不得仅凭共享源码承诺支持。

@@ -158,3 +158,54 @@ used in validation. Future host integration must independently verify
 attachment and cleanup, actual config/group/profile identities, measured
 traffic and read authorization before exposing these data. The combined
 WebUI production bootstrap stays offline.
+
+## Optional typed host-capability supplement (no new Web wire)
+
+The existing finite `rust-control::host_capability` contract is reused by
+`ScopedHostCapabilities`. This is a trusted in-process capture, not a
+public capability registry or renderer input. The real `ReadScope` has
+already called authorized `ControlState::read_status`; its existing
+`ReadCapability::Diagnostics` must be offered by the authenticated host.
+Capture takes only actual reviewed adapter declarations and native
+capability receipts under that exact token and monotonic observation time,
+using the original HostCapabilitySnapshot freshness/duplicate rules.
+A ControlOnlyReceipt or a declared experimental feature cannot itself
+authenticate an operator, authorize a read, grant any operation, or
+establish Ready. The actual host must recheck native evidence, owner
+identity and current permissions, revoke/drop stale scopes and never
+relabel old receipt fields as a fresh host capture.
+
+`ProjectionSession::project_with_host_capabilities_at` consumes that
+capture in the same current before/after ReadScope as normal projection,
+with the existing full status/grant/host identity and publication
+deadline/expiry/high-water fence. Both the unchanged ordinary Web v1
+bytes and the typed existing HostCapabilityView are returned together,
+or neither. An invalid supplement cannot count as a successful frame
+emission; a valid after-read still advances the existing high-water
+marks. A successful pair consumes the same state-version emission as
+ordinary project_at. Old grant rotation/change, owner/profile/generation/
+state-version replacement, out-of-window scope or expired grant are refused
+using the shared checks. Expired underlying feature evidence becomes
+Unknown according to the original bounded snapshot rules, not silently
+rejuvenated. A Verified control capability row must also match the
+actual current authorized control offer; non-Ready, missing offer or
+write-pending cannot be upgraded by supplemental evidence.
+
+Control-only verification stays descriptive ExperimentalControlOnly
+with its ExperimentalProbePassed/Blocked provenance from the existing
+maturity model; the actual Starting Web status remains Starting,
+unknown access, no mode/target/traffic/data-plane readiness. The pure
+fixture does not mint a ControlOnlyReceipt or call a native probe. Actual
+physical evidence remains the separately tested native host's job.
+No changes to the existing Web wire, JS model, production UI, transports,
+credentials, device/Android features or startup. The typed supplement
+is returned to a trusted native consumer only; it is not registered as
+an HTTP/Binder/Web field or a permission to disclose protected data.
+
+Run the pure paired-projection fixtures:
+`cargo test --locked --offline --test host_capability_supplement`.
+They use actual in-memory ControlState authorized ReadStatus and synthetic
+host evidence only, including exact ordinary-frame byte equality,
+experimental non-Ready, no grant/read-capability boost, scope/clock/
+expiry/grant rotation, actual pure plan's unresolved dispatch (never
+executed), and all-or-nothing projection. No real engine/network/effect.

@@ -79,7 +79,11 @@ and the state distinctions in
 
 `read_snapshot` performs at most two calls, always the same exact
 namespace/scope. Failure returns Unknown immediately; another manager is
-never queried. The actual native adapter must bound IO/cancellation and
+never queried. A positive pair retains the newer sequence, but reports
+the older sample time so downstream freshness and post-operation settlement
+checks apply to all contributing evidence. A later sample must not refresh
+an earlier one.
+The actual native adapter must bound IO/cancellation and
 payload cardinality before decoding/allocation (goal <=2s total; two
 sample times <=2s apart, oldest sample <=15s old); the reducer also rejects
 oversized fragment/path/vector data, stale replay, owner changes, future
@@ -111,7 +115,8 @@ cargo test --locked --offline --release
 cargo build --locked --offline --release
 ```
 
-9/9 Debug and 9/9 Release, zero ignored, strict Clippy, fmt and Release build
+11/11 Debug and 11/11 Release (including oldest-evidence expiration and
+post-admission readback regression tests), zero ignored, strict Clippy, fmt and Release build
 passed in an offline Linux host environment. No verified native D-Bus
 decode, actual OS inspection, real file provenance, actual stability
 barrier, launch, permission, logon, boot, registration, OS mutation,

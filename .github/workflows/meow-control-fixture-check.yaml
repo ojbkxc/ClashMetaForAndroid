@@ -1,17 +1,25 @@
 name: Optional Meow private control fixture (manual)
 on:
   workflow_dispatch:
+    inputs:
+      architecture:
+        description: Native official control-only test fixture (no proxy/VPN)
+        type: choice
+        required: true
+        default: amd64
+        options: [amd64, arm64]
 permissions:
   contents: read
 concurrency:
-  group: optional-meow-control-fixture-${{ github.sha }}
+  group: optional-meow-control-fixture-${{ github.sha }}-${{ inputs.architecture }}
   cancel-in-progress: false
 jobs:
   control-fixture:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     env:
+      FIXTURE_ARCH: ${{ inputs.architecture }}
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: never
@@ -32,7 +40,25 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
-          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          case "$FIXTURE_ARCH" in
+            amd64)
+              target=x86_64-unknown-linux-gnu; runner_arch=X64; machine=x86_64
+              archive_bytes=11432991; sidecar_bytes=111; binary_bytes=23846056
+              archive_sha=d67704df941b612aa70fdc93a61bd3dfac850c6d3a6c69ee75f5b7efb0edf7a3
+              sidecar_sha=1c885b4daee3c9553bbf5db51c680ac6bbda267060f6d8d3a4d72d65d90caf43
+              binary_sha=b6973d000b285343db527a0015a75d69203d353218c6a26f34f8bb78142edfca
+              ;;
+            arm64)
+              target=aarch64-unknown-linux-gnu; runner_arch=ARM64; machine=aarch64
+              archive_bytes=10782788; sidecar_bytes=112; binary_bytes=19712152
+              archive_sha=59e2fbeea367a99e6312672a2954a2ee11be7c3e8e11594f4489c6727b72c26e
+              sidecar_sha=9a64a52525d2bb92dfc699ef44ed61a45777461b03774d6ab07a3dd6d4c6b608
+              binary_sha=14bcacaf6d761400135dc1a25a2959df177472419d746401b3b443cf6d2d3a96
+              ;;
+            *) exit 1 ;;
+          esac
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == "$runner_arch" ]]
+          [[ "$(uname -m)" == "$machine" ]]
           [[ "$(id -u)" != 0 && "$(id -u)" == "$(id -ru)" && "$(id -g)" == "$(id -rg)" ]]
           mkdir -p ci-control-fixture
           {
@@ -41,12 +67,23 @@ jobs:
             grep -E '^(Cap(Inh|Prm|Eff|Amb)|NoNewPrivs|Seccomp):' /proc/self/status
           } | tee ci-control-fixture/runner.txt
           awk '/^Cap(Inh|Prm|Eff|Amb):/ { if ($2 !~ /^0+$/) exit 1; checked++ } END { if (checked != 4) exit 1 }' /proc/self/status
-          tc=1.100.1-x86_64-unknown-linux-gnu
+          tc=1.100.1-$target
           rustup toolchain install "$tc" --profile minimal --component rustfmt --component clippy
           rustc "+$tc" -vV | tee ci-control-fixture/compiler.txt
-          [[ "$(sed -n 's/^host: //p' ci-control-fixture/compiler.txt)" == x86_64-unknown-linux-gnu ]]
+          [[ "$(sed -n 's/^host: //p' ci-control-fixture/compiler.txt)" == "$target" ]]
           [[ "$(sed -n 's/^release: //p' ci-control-fixture/compiler.txt)" == 1.100.1 ]]
-          if printenv CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER >/dev/null; then exit 1; fi
+          for key in CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER; do
+            if printenv "$key" >/dev/null; then exit 1; fi
+          done
+          {
+            echo "NATIVE_TARGET=$target"
+            echo "ARCHIVE_BYTES=$archive_bytes"
+            echo "SIDECAR_BYTES=$sidecar_bytes"
+            echo "BINARY_BYTES=$binary_bytes"
+            echo "ARCHIVE_SHA=$archive_sha"
+            echo "SIDECAR_SHA=$sidecar_sha"
+            echo "BINARY_SHA=$binary_sha"
+          } >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$tc" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/optional-meow-control-target" >> "$GITHUB_ENV"
           cargo "+$tc" fetch --locked --manifest-path platform/rust-host/Cargo.toml
@@ -65,8 +102,8 @@ jobs:
             cargo check "${common[@]}" --all-targets "${flags[@]}"
             cargo clippy "${common[@]}" --all-targets "${flags[@]}" -- -D warnings
           done
-          cargo tree "${common[@]}" --target x86_64-unknown-linux-gnu --edges normal,build --prefix none --format '{p}|{f}' > ci-control-fixture/default-graph.txt
-          cargo tree "${common[@]}" --target x86_64-unknown-linux-gnu --edges normal,build --prefix none --format '{p}|{f}' --features control-fixture-pinned-engine > ci-control-fixture/fixture-graph.txt
+          cargo tree "${common[@]}" --target "$NATIVE_TARGET" --edges normal,build --prefix none --format '{p}|{f}' > ci-control-fixture/default-graph.txt
+          cargo tree "${common[@]}" --target "$NATIVE_TARGET" --edges normal,build --prefix none --format '{p}|{f}' --features control-fixture-pinned-engine > ci-control-fixture/fixture-graph.txt
           python3 -B - <<'PY'
           import hashlib,json,re,tomllib
           from pathlib import Path
@@ -111,6 +148,10 @@ jobs:
             grep -Ex "test control_fixture::process::tests::${test} \.\.\. ok" ci-control-fixture/synthetic-process-tests.log
           done
           grep -E '^test result: ok\. 3 passed; 0 failed; 0 ignored;' ci-control-fixture/synthetic-process-tests.log
+          timeout --kill-after=10s 30s cargo test "${common[@]}" --features control-fixture --lib \
+            control_fixture::tests::rejects_other_architecture_and_prior_source_build_pin -- --exact --test-threads=1 \
+            2>&1 | tee ci-control-fixture/identity-test.log
+          grep -Ex 'test control_fixture::tests::rejects_other_architecture_and_prior_source_build_pin \.\.\. ok' ci-control-fixture/identity-test.log
           timeout --kill-after=10s 45s cargo test "${common[@]}" --features control-fixture --lib \
             control_fixture::tests::kernel_unix_only_filter -- --exact --test-threads=1 \
             2>&1 | tee ci-control-fixture/unix-kernel-test.log
@@ -124,17 +165,17 @@ jobs:
           root="$RUNNER_TEMP/meow-private-control-fixture"
           mkdir -m 700 "$root" "$root/bin"
           base=https://github.com/meow-rs/meow-rs/releases/download/v0.34.1
-          name=meow-v0.34.1-x86_64-unknown-linux-gnu.tar.gz
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 --max-filesize 11432991 --output "$root/$name" "$base/$name"
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 45 --max-filesize 111 --output "$root/$name.sha256" "$base/$name.sha256"
-          [[ "$(wc -c < "$root/$name")" == 11432991 && "$(wc -c < "$root/$name.sha256")" == 111 ]]
-          printf '%s  %s\n' d67704df941b612aa70fdc93a61bd3dfac850c6d3a6c69ee75f5b7efb0edf7a3 "$root/$name" | sha256sum -c
-          printf '%s  %s\n' 1c885b4daee3c9553bbf5db51c680ac6bbda267060f6d8d3a4d72d65d90caf43 "$root/$name.sha256" | sha256sum -c
+          name="meow-v0.34.1-$NATIVE_TARGET.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 --max-filesize "$ARCHIVE_BYTES" --output "$root/$name" "$base/$name"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 45 --max-filesize "$SIDECAR_BYTES" --output "$root/$name.sha256" "$base/$name.sha256"
+          [[ "$(wc -c < "$root/$name")" == "$ARCHIVE_BYTES" && "$(wc -c < "$root/$name.sha256")" == "$SIDECAR_BYTES" ]]
+          printf '%s  %s\n' "$ARCHIVE_SHA" "$root/$name" | sha256sum -c
+          printf '%s  %s\n' "$SIDECAR_SHA" "$root/$name.sha256" | sha256sum -c
           (cd "$root"; sha256sum -c "$name.sha256")
           (cd tools; python3 -B -m unittest -v test_verify_meow_control_fixture.py) 2>&1 | tee ci-control-fixture/verifier-tests.log
-          python3 -B tools/verify_meow_control_fixture.py --archive "$root/$name" --output "$root/bin/meow-control-fixture" \
+          python3 -B tools/verify_meow_control_fixture.py --arch "$FIXTURE_ARCH" --archive "$root/$name" --output "$root/bin/meow-control-fixture" \
             | tee ci-control-fixture/official-static-receipt.json
-          [[ "$(sha256sum "$root/bin/meow-control-fixture" | cut -d' ' -f1)" == b6973d000b285343db527a0015a75d69203d353218c6a26f34f8bb78142edfca ]]
+          [[ "$(sha256sum "$root/bin/meow-control-fixture" | cut -d' ' -f1)" == "$BINARY_SHA" ]]
           [[ "$(stat -c %a "$root/bin/meow-control-fixture")" == 500 ]]
           echo "LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH=$root/bin/meow-control-fixture" >> "$GITHUB_ENV"
       - name: Run official control-only fixture after verified kernel gate
@@ -144,7 +185,7 @@ jobs:
         run: |
           set -euo pipefail
           unset LXSEEK_TEST_MEOW_PATH
-          [[ "$(sha256sum "$LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH" | cut -d' ' -f1)" == b6973d000b285343db527a0015a75d69203d353218c6a26f34f8bb78142edfca ]]
+          [[ "$(sha256sum "$LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH" | cut -d' ' -f1)" == "$BINARY_SHA" ]]
           common=(--locked --offline --release --manifest-path platform/rust-host/Cargo.toml --no-default-features --features control-fixture-pinned-engine --lib)
           cargo test "${common[@]}" --no-run
           timeout --kill-after=10s 90s cargo test "${common[@]}" control_fixture::tests::actual:: -- --test-threads=1 \
@@ -158,10 +199,11 @@ jobs:
           out=Path("ci-control-fixture")
           static=json.loads((out/"official-static-receipt.json").read_text())
           binary=Path(os.environ["LXSEEK_TEST_MEOW_CONTROL_FIXTURE_PATH"])
-          assert binary.stat().st_size==23846056
+          assert binary.stat().st_size==int(os.environ["BINARY_BYTES"])
           digest=hashlib.sha256(binary.read_bytes()).hexdigest()
-          assert digest==static["binary_sha256"]=="b6973d000b285343db527a0015a75d69203d353218c6a26f34f8bb78142edfca"
-          assert static["archive_sha256"]=="d67704df941b612aa70fdc93a61bd3dfac850c6d3a6c69ee75f5b7efb0edf7a3" and static["old_source_build_equivalent"] is False
+          assert digest==static["binary_sha256"]==os.environ["BINARY_SHA"]
+          assert static["archive_sha256"]==os.environ["ARCHIVE_SHA"] and static["old_source_build_equivalent"] is False
+          assert static["arch"]==os.environ["FIXTURE_ARCH"] and static["archive_bytes"]==int(os.environ["ARCHIVE_BYTES"])
           default=(out/"default-tests.log").read_text()
           counts=re.findall(r"^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;",default,re.M)
           assert sum(int(x) for x,_ in counts)==24 and sum(int(y) for _,y in counts)==1
@@ -169,17 +211,19 @@ jobs:
           assert re.search(r"^test result: ok\. 3 passed; 0 failed; 0 ignored;",process,re.M)
           for name in ("fixed_pidfd_watchdog_expires_actual_child","http_parser_bounded_and_exact","readiness_projection_cannot_be_version_only"):
               assert re.search(r"^test control_fixture::process::tests::"+name+r" \.\.\. ok$",process,re.M)
+          identity=(out/"identity-test.log").read_text()
+          assert re.search(r"^test control_fixture::tests::rejects_other_architecture_and_prior_source_build_pin \.\.\. ok$",identity,re.M)
           kernel=(out/"unix-kernel-test.log").read_text()
           assert re.search(r"^test control_fixture::tests::kernel_unix_only_filter \.\.\. ok$",kernel,re.M)
           actual=(out/"official-control-tests.log").read_text()
           for name in ("actual_official_control_only_start_readback_stop_clean_restart","wrong_engine_bytes_and_unresolved_restart_fail_closed"):
               assert re.search(r"^test control_fixture::tests::actual::"+name+r" \.\.\. ok$",actual,re.M)
-          receipt={"source_commit":os.environ["GITHUB_SHA"],"native_target":"x86_64-unknown-linux-gnu",
+          receipt={"source_commit":os.environ["GITHUB_SHA"],"native_target":os.environ["NATIVE_TARGET"],
                    "kind":"synthetic_private_control_only_fixture","upstream_source_commit":static["source_commit"],
                    "official_archive_sha256":static["archive_sha256"],"binary_sha256":digest,
                    "archive_hash_verified":True,"release_signature_verified":False,"old_source_build_equivalent":False,
                    "default_tests":24,"old_source_build_test_intentionally_ignored":True,
-                   "synthetic_process_tests":3,"unix_only_kernel_fixture_passed":True,"official_control_tests":2,
+                   "synthetic_process_tests":3,"cross_architecture_and_old_pin_rejected":True,"unix_only_kernel_fixture_passed":True,"official_control_tests":2,
                    "authenticated_unix_control_only_readback_verified":True,"stop_clean_restart_verified":True,
                    "unresolved_restart_rejected":True,"lifecycle_ready":False,
                    "live_vpn_tested":False,"data_plane_verified":False,"external_network_probe_performed":False,
@@ -193,7 +237,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: CMFA-private-control-fixture-check-${{ github.sha }}-amd64
+          name: CMFA-private-control-fixture-check-${{ github.sha }}-${{ inputs.architecture }}
           path: ci-control-fixture/
           if-no-files-found: ignore
           retention-days: 7
