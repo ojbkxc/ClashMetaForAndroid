@@ -305,13 +305,13 @@ def verify_native(z, jni, *, geo_decoder=False):
         require(jni<=exports,"DEX native method does not have actual Meow JNI export")
 
 
-def verify(apk,aapt2,code,version, *, geo_experiment=False, geo_decoder=False):
+def _verify_payload(apk,aapt2,code,version, *, unsigned, geo_experiment=False, geo_decoder=False):
     require(Path(apk).stat().st_size<=MAX_APK,"oversized APK")
     def dump(*args):
         return subprocess.check_output([str(aapt2),"dump",*args],text=True)
     verify_manifest(dump("badging",str(apk)),dump("xmltree",str(apk),"--file","AndroidManifest.xml"),code,version)
     with ZipFile(apk) as z:
-        verify_inventory(z, geo_experiment=geo_experiment)
+        verify_inventory(z, unsigned=unsigned, geo_experiment=geo_experiment)
         native=verify_dex(z, geo_decoder=geo_decoder or geo_experiment)
         verify_native(z,native,geo_decoder=geo_decoder or geo_experiment)
         records=globe.parse_resources(dump("resources",str(apk)))
@@ -320,6 +320,10 @@ def verify(apk,aapt2,code,version, *, geo_experiment=False, geo_decoder=False):
     require(not dex_gate.verify(apk) and not dex_gate.verify_connection_wire(apk),
             "purpose/connection serializer/CREATOR regression")
     require(not module("verify-app-policy-serializer").verify(apk),"app policy serializer regression")
+
+
+def verify(apk,aapt2,code,version, *, geo_experiment=False, geo_decoder=False):
+    _verify_payload(apk,aapt2,code,version,unsigned=True,geo_experiment=geo_experiment,geo_decoder=geo_decoder)
     print("PASS: experimental unsigned pure Rust APK packaging/ABI/DEX/JNI/globe gate; not protocol parity or device proof")
 
 

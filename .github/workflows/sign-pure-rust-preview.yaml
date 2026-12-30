@@ -1,0 +1,318 @@
+# Manual preview: sign exact verified bytes, then append two separately approved assets.
+name: Sign and publish manual Rust Android preview
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Sign verified APK or publish verified signed preview"
+        required: true
+        type: choice
+        default: sign
+        options: [sign, publish]
+      source-sha:
+        description: "Exact verified pure Android and stable Go source SHA"
+        required: true
+        type: string
+      source-run-id:
+        description: "Successful Verify pure Rust Android run ID"
+        required: true
+        type: string
+      source-artifact-id:
+        description: "Unsigned pure APK artifact ID from that run"
+        required: true
+        type: string
+      unsigned-apk-sha256:
+        description: "Independently verified unsigned APK SHA-256"
+        required: true
+        type: string
+      confirm-artifact-reader-access:
+        description: "I understand signed preview Actions artifacts are downloadable by repository readers"
+        required: true
+        type: boolean
+        default: false
+      signed-run-id:
+        description: "Successful sign operation run ID (publish only)"
+        required: false
+        type: string
+      signed-artifact-id:
+        description: "Exact signed preview artifact ID (publish only)"
+        required: false
+        type: string
+      signed-apk-sha256:
+        description: "Independently verified signed preview APK SHA-256 (publish only)"
+        required: false
+        type: string
+      confirm-public-preview:
+        description: "Append publicly accessible manual Rust preview to existing stable release"
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ inputs.operation == 'publish' && 'android-stable-release' || 'pure-rust-signed-non-release-preview' }}
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'sign' && inputs.confirm-artifact-reader-access
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_SHA: ${{ inputs.source-sha }}
+      SOURCE_RUN: ${{ inputs.source-run-id }}
+      SOURCE_ARTIFACT: ${{ inputs.source-artifact-id }}
+      SOURCE_APK_SHA: ${{ inputs.unsigned-apk-sha256 }}
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install pinned APK inspection tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Verify exact source run, artifact and rollback lease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ && "$SOURCE_ARTIFACT" =~ ^[1-9][0-9]*$ && "$SOURCE_APK_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
+          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          if [[ "$SOURCE_SHA" != "$GITHUB_SHA" ]]; then
+            git diff --no-renames --name-only -z "$SOURCE_SHA" "$GITHUB_SHA" | python3 -E -B -c 'import sys; p=sys.stdin.buffer.read().split(b"\0"); assert p[-1]==b""; p=p[:-1]; assert len(p)==4 and set(p)=={b".github/workflows/sign-pure-rust-preview.yaml",b".github/scripts/verify-pure-rust-apk.py",b".github/scripts/verify-signed-rust-preview.py",b"tools/test_signed_rust_preview.py"}'
+          fi
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+          version=$(sed -n 's/^ *versionName = "\([^"]*\)"$/\1/p' build.gradle.kts)
+          code=$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' build.gradle.kts)
+          [[ "$version" == 2.0.3 && "$code" =~ ^[1-9][0-9]*$ ]]
+          printf 'PREVIEW_CODE=%s\nPREVIEW_VERSION=%s\n' "$code" "$version" >> "$GITHUB_ENV"
+          dir="$RUNNER_TEMP/verified-preview"
+          mkdir "$dir"
+          gh api "$repo/actions/workflows/build-pure-rust.yaml" > "$dir/workflow.json"
+          wid=$(jq -er 'select(.path == ".github/workflows/build-pure-rust.yaml") | .id' "$dir/workflow.json")
+          gh api "$repo/actions/runs/$SOURCE_RUN" > "$dir/run.json"
+          jq -e --argjson wid "$wid" --argjson rid "$SOURCE_RUN" --arg source "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" \
+            '.id == $rid and .workflow_id == $wid and .head_sha == $source and .head_branch == "main" and
+             (.status == "completed") and (.conclusion == "success") and
+             (.event == "push" or .event == "workflow_dispatch") and
+             .repository.full_name == $repo and .head_repository.full_name == $repo' "$dir/run.json"
+          gh api "$repo/actions/artifacts/$SOURCE_ARTIFACT" > "$dir/artifact.json"
+          jq -e --argjson aid "$SOURCE_ARTIFACT" --argjson rid "$SOURCE_RUN" --arg source "$SOURCE_SHA" \
+            '.id == $aid and .name == "CMFA-rust-pure-unsigned-arm64-v8a" and (.expired == false) and
+             .workflow_run.id == $rid and .workflow_run.head_sha == $source and .workflow_run.head_branch == "main" and
+             (.digest | test("^sha256:[0-9a-f]{64}$")) and .size_in_bytes > 0 and .size_in_bytes <= 167772160' "$dir/artifact.json"
+          gh api -H 'Accept: application/octet-stream' "$repo/actions/artifacts/$SOURCE_ARTIFACT/zip" > "$dir/source.zip"
+          python3 -E -B - <<'PY'
+          import hashlib,json,os,pathlib,zipfile,shutil,re
+          d=pathlib.Path(os.environ["RUNNER_TEMP"])/"verified-preview"
+          meta=json.loads((d/"artifact.json").read_text())
+          outer=d/"source.zip"
+          assert outer.stat().st_size==meta["size_in_bytes"]<=160<<20
+          with outer.open("rb") as f:
+              assert "sha256:"+hashlib.file_digest(f,"sha256").hexdigest()==meta["digest"]
+          name="cmfa-v2.0.3-rust-pure-alpha-arm64-v8a-unsigned.apk"
+          expected=os.environ["SOURCE_APK_SHA"]
+          with zipfile.ZipFile(outer) as z:
+              assert sorted(z.namelist())==["SHA256SUMS",name]
+              assert z.getinfo("SHA256SUMS").file_size<=256
+              assert z.read("SHA256SUMS")==f"{expected}  {name}\n".encode()
+              entry=z.getinfo(name)
+              assert 0<entry.file_size<=128<<20
+              with z.open(entry) as src,(d/"unsigned.apk").open("xb") as out:
+                  shutil.copyfileobj(src,out)
+          with (d/"unsigned.apk").open("rb") as f:
+              assert hashlib.file_digest(f,"sha256").hexdigest()==expected
+          with zipfile.ZipFile(d/"unsigned.apk") as z:
+              src=z.getinfo("META-INF/version-control-info.textproto")
+              assert src.file_size<=65536
+              assert re.search(r'(?m)^\s*revision: "'+re.escape(os.environ["SOURCE_SHA"])+r'"\s*$',z.read(src).decode("utf-8"))
+          PY
+          gh api "$repo/releases/latest" > "$dir/rollback.json"
+          jq -e --arg marker "<!-- android-version-code: $code -->" --arg source "$SOURCE_SHA" \
+            '.tag_name == "v2.0.3" and .target_commitish == $source and (.draft == false) and (.prerelease == false) and
+             (.body | [scan("<!-- android-version-code: [0-9]+ -->")] == [$marker]) and
+             (.body | test("<!-- android-rust(?:-pure)?-version-code:") | not) and
+             (.assets | length == 2) and
+             ([.assets[].name] | sort) == ["cmfa-v2.0.3-alpha-arm64-v8a.apk","cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256"] and
+             all(.assets[]; .state == "uploaded" and (.digest | test("^sha256:[0-9a-f]{64}$")) and .size > 0)' "$dir/rollback.json"
+          gh api "$repo/git/ref/tags/v2.0.3" > "$dir/rollback-ref.json"
+          [[ "$(jq -er '.object | select(.type == "commit") | .sha' "$dir/rollback-ref.json")" == "$SOURCE_SHA" ]]
+          gh release download v2.0.3 --dir "$dir/rollback" --pattern 'cmfa-v2.0.3-alpha-arm64-v8a.apk' --pattern 'cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256'
+          python3 -E -B - <<'PY'
+          import hashlib,json,os,pathlib
+          d=pathlib.Path(os.environ["RUNNER_TEMP"])/"verified-preview"
+          meta=json.loads((d/"rollback.json").read_text())
+          files={a["name"]:a for a in meta["assets"]}
+          name="cmfa-v2.0.3-alpha-arm64-v8a.apk"
+          for n in (name,name+".sha256"):
+              p=d/"rollback"/n
+              assert p.stat().st_size==files[n]["size"]<=128<<20
+              with p.open("rb") as f: assert "sha256:"+hashlib.file_digest(f,"sha256").hexdigest()==files[n]["digest"]
+          assert (d/"rollback"/(name+".sha256")).read_bytes()==f"{files[name]['digest'][7:]}  {name}\n".encode()
+          PY
+      - name: Verify no-Go unsigned source and signed stable rollback before secrets
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/verified-preview"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          python3 -B -m unittest discover -s tools -p test_pure_rust_apk.py
+          python3 -B -m unittest discover -s tools -p test_signed_rust_preview.py
+          python3 -B .github/scripts/verify-pure-rust-apk.py --aapt2 "$bt/aapt2" --version-code "$PREVIEW_CODE" --version-name "$PREVIEW_VERSION" "$dir/unsigned.apk"
+          python3 -B .github/scripts/verify-signed-rust-preview.py --version-code "$PREVIEW_CODE" --version-name "$PREVIEW_VERSION" rollback \
+            --aapt "$bt/aapt" --apksigner "$bt/apksigner" --apk "$dir/rollback/cmfa-v2.0.3-alpha-arm64-v8a.apk"
+      - name: Recheck unchanged controller and stable release before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          dir="$RUNNER_TEMP/verified-preview"
+          [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+          gh api "$repo/releases/latest" > "$dir/rollback-current.json"
+          for file in rollback rollback-current; do
+            jq -S '{id,name,tag_name,target_commitish,body,draft,prerelease,assets:[.assets[]|{id,name,size,digest,state}]|sort_by(.id)}' "$dir/$file.json" > "$dir/$file.identity"
+          done
+          cmp "$dir/rollback.identity" "$dir/rollback-current.identity"
+          [[ "$(gh api "$repo/git/ref/tags/v2.0.3" --jq .object.sha)" == "$SOURCE_SHA" ]]
+      - name: Sign verified bytes using historical Android CI signing inputs
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${SIGNING_STORE_PASSWORD:?}" "${SIGNING_KEY_ALIAS:?}" "${SIGNING_KEY_PASSWORD:?}"
+          [[ ! -e signing.properties ]]
+          dir="$RUNNER_TEMP/verified-preview"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          echo "$SOURCE_APK_SHA  $dir/unsigned.apk" | sha256sum --check --strict
+          "$bt/zipalign" -P 16 -f 4 "$dir/unsigned.apk" "$dir/aligned.apk"
+          "$bt/apksigner" sign --ks release.keystore --ks-key-alias "$SIGNING_KEY_ALIAS" \
+            --ks-pass env:SIGNING_STORE_PASSWORD --key-pass env:SIGNING_KEY_PASSWORD \
+            --min-sdk-version 21 --v1-signing-enabled true --v2-signing-enabled true \
+            --v3-signing-enabled false --v4-signing-enabled false \
+            --out "$dir/signed.apk" "$dir/aligned.apk"
+      - name: Verify signed package and exact non-signature payload equality
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/verified-preview"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir preview-dist
+          python3 -B .github/scripts/verify-signed-rust-preview.py --version-code "$PREVIEW_CODE" --version-name "$PREVIEW_VERSION" preview \
+            --aapt2 "$bt/aapt2" --apksigner "$bt/apksigner" --zipalign "$bt/zipalign" \
+            --unsigned "$dir/unsigned.apk" --unsigned-sha256 "$SOURCE_APK_SHA" --signed "$dir/signed.apk" \
+            | tee preview-dist/verification.json
+          name="cmfa-v${PREVIEW_VERSION}-rust-pure-alpha-arm64-v8a-signed-non-release-preview.apk"
+          cp "$dir/signed.apk" "preview-dist/$name"
+          (cd preview-dist && sha256sum "$name" > SHA256SUMS)
+          cp "$dir/artifact.json" preview-dist/source-artifact.json
+          cp "$dir/rollback.identity" preview-dist/stable-rollback-identity.json
+          printf 'Source commit: %s\nBuild: %s\nThis signed preview replaces the same package; it cannot coexist with stable Go. No device or protocol parity claim. Disconnect, disable boot restore before switching, and back up settings before testing. Repository readers can download this non-release artifact.\n' "$SOURCE_SHA" "$PREVIEW_CODE" > preview-dist/PREVIEW.txt
+      - name: Recheck stable rollback and main immediately before upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          dir="$RUNNER_TEMP/verified-preview"
+          [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+          gh api "$repo/releases/latest" | jq -S '{id,name,tag_name,target_commitish,body,draft,prerelease,assets:[.assets[]|{id,name,size,digest,state}]|sort_by(.id)}' > "$dir/rollback-final.identity"
+          cmp "$dir/rollback.identity" "$dir/rollback-final.identity"
+          [[ "$(gh api "$repo/git/ref/tags/v2.0.3" --jq .object.sha)" == "$SOURCE_SHA" ]]
+          (cd preview-dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        id: preview_upload
+        with:
+          name: CMFA-rust-pure-signed-non-release-preview-${{ github.sha }}
+          path: preview-dist/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Verify exact uploaded non-release artifact bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_ARTIFACT_ID: ${{ steps.preview_upload.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          [[ "$PREVIEW_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          dir="$RUNNER_TEMP/verified-preview"
+          gh api "$repo/actions/artifacts/$PREVIEW_ARTIFACT_ID" > "$dir/uploaded.json"
+          jq -e --argjson id "$PREVIEW_ARTIFACT_ID" --argjson run "$GITHUB_RUN_ID" --arg source "$GITHUB_SHA" \
+            '.id == $id and .workflow_run.id == $run and .workflow_run.head_sha == $source and (.expired == false) and
+             .name == ("CMFA-rust-pure-signed-non-release-preview-" + $source) and
+             (.digest | test("^sha256:[0-9a-f]{64}$")) and .size_in_bytes > 0 and .size_in_bytes <= 167772160' "$dir/uploaded.json"
+          gh api -H 'Accept: application/octet-stream' "$repo/actions/artifacts/$PREVIEW_ARTIFACT_ID/zip" > "$dir/uploaded.zip"
+          python3 -E -B - <<'PY'
+          import hashlib,json,os,pathlib,zipfile
+          d=pathlib.Path(os.environ['RUNNER_TEMP'])/'verified-preview'
+          meta=json.loads((d/'uploaded.json').read_text())
+          archive=d/'uploaded.zip'
+          assert archive.stat().st_size==meta['size_in_bytes']<=160<<20
+          with archive.open('rb') as f: assert 'sha256:'+hashlib.file_digest(f,'sha256').hexdigest()==meta['digest']
+          expected={p.name:p for p in pathlib.Path('preview-dist').iterdir() if p.is_file()}
+          with zipfile.ZipFile(archive) as z:
+              assert sorted(z.namelist())==sorted(expected)
+              for n,p in expected.items():
+                  assert z.getinfo(n).file_size==p.stat().st_size
+                  with z.open(n) as src,p.open('rb') as local:
+                      assert hashlib.file_digest(src,'sha256').hexdigest()==hashlib.file_digest(local,'sha256').hexdigest()
+          print('Verified uploaded non-release preview artifact and all members')
+          PY
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'publish' && inputs.confirm-public-preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      SOURCE_SHA: ${{ inputs.source-sha }}
+      SOURCE_RUN: ${{ inputs.source-run-id }}
+      SOURCE_ARTIFACT: ${{ inputs.source-artifact-id }}
+      SOURCE_APK_SHA: ${{ inputs.unsigned-apk-sha256 }}
+      SIGNED_RUN: ${{ inputs.signed-run-id }}
+      SIGNED_ARTIFACT: ${{ inputs.signed-artifact-id }}
+      SIGNED_APK_SHA: ${{ inputs.signed-apk-sha256 }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install pinned APK inspection tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Test and append only exact verified manual preview assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid && ! -e signing.properties ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_APK_SHA" =~ ^[0-9a-f]{64}$ && "$SIGNED_APK_SHA" =~ ^[0-9a-f]{64}$ ]]
+          for id in "$SOURCE_RUN" "$SOURCE_ARTIFACT" "$SIGNED_RUN" "$SIGNED_ARTIFACT"; do [[ "$id" =~ ^[1-9][0-9]*$ ]]; done
+          version=$(sed -n 's/^ *versionName = "\([^"]*\)"$/\1/p' build.gradle.kts)
+          code=$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' build.gradle.kts)
+          [[ "$version" == 2.0.3 && "$code" =~ ^[1-9][0-9]*$ ]]
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          python3 -B -m unittest discover -s tools -p test_pure_rust_apk.py
+          python3 -B -m unittest discover -s tools -p test_signed_rust_preview.py
+          python3 -B .github/scripts/verify-signed-rust-preview.py --version-code "$code" --version-name "$version" publish \
+            --confirm-public-preview --source-sha "$SOURCE_SHA" --source-run "$SOURCE_RUN" \
+            --source-artifact "$SOURCE_ARTIFACT" --unsigned-sha256 "$SOURCE_APK_SHA" \
+            --signed-run "$SIGNED_RUN" --signed-artifact "$SIGNED_ARTIFACT" --signed-sha256 "$SIGNED_APK_SHA" \
+            --aapt "$bt/aapt" --aapt2 "$bt/aapt2" --apksigner "$bt/apksigner" --zipalign "$bt/zipalign"
