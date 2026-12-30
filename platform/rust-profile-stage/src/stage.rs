@@ -78,6 +78,24 @@ fn checked_dir(dir: &Path) -> Result<PathBuf, StageError> {
     Ok(canonical)
 }
 fn read_exact_state(path: &Path, limit: u64) -> Result<PrimaryState, StageError> {
+    scan(path, limit, None)
+}
+
+pub(super) fn source(dir: &Path, expected: PrimaryState) -> Result<Vec<u8>, StageError> {
+    let path = checked_dir(dir)?.join(PRIMARY);
+    let mut bytes = Vec::new();
+    let state = scan(&path, MAX_PROFILE_BYTES, Some(&mut bytes))?;
+    if state == PrimaryState::Absent || state != expected {
+        return Err(StageError::Changed);
+    }
+    Ok(bytes)
+}
+
+fn scan(
+    path: &Path,
+    limit: u64,
+    mut capture: Option<&mut Vec<u8>>,
+) -> Result<PrimaryState, StageError> {
     let before = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(PrimaryState::Absent),
@@ -90,6 +108,9 @@ fn read_exact_state(path: &Path, limit: u64) -> Result<PrimaryState, StageError>
     let first = f.metadata().map_err(|_| StageError::Storage)?;
     if !first.is_file() || !same_file(&before, &first) {
         return Err(StageError::Changed);
+    }
+    if let Some(bytes) = &mut capture {
+        bytes.reserve_exact(before.len() as usize);
     }
     let mut reader = f.take(limit + 1);
     let mut hash = Sha256::new();
@@ -105,6 +126,9 @@ fn read_exact_state(path: &Path, limit: u64) -> Result<PrimaryState, StageError>
             return Err(StageError::Invalid);
         }
         hash.update(&buffer[..n]);
+        if let Some(bytes) = &mut capture {
+            bytes.extend_from_slice(&buffer[..n]);
+        }
     }
     let after = fs::symlink_metadata(path).map_err(|_| StageError::Changed)?;
     let end = reader
@@ -180,7 +204,7 @@ pub struct Published {
 /// Incomplete bytes stay inaccessible as a primary. Move-only stage, own
 /// temporary cleanup, exact source/digest receipt; no user payload in Debug.
 pub struct DownloadStage {
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     temp: Temp,
     prior: PrimaryState,
     candidate: PrimaryState,

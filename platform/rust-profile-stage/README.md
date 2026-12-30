@@ -137,3 +137,10 @@ receipt within the same profile, operation and generation lease. After
 validation and a confirmed install, call `into_metadata` with the original
 source state recorded for that operation. A mismatch or uncertain directory
 flush yields no metadata. No network or Android adapter is activated here.
+
+Use `StagedResponse::project_source` to parse a durable primary under the
+processing lease. The parser sees only the exact bytes hashed in the same
+bounded read. A replaced file, unknown durability or missing primary stops
+before parsing. The offline integration test in rust-profile-import covers
+wrapped input, exact decoded installation, uncertain metadata and rollback.
+It uses synthetic host metadata and does not activate an engine.

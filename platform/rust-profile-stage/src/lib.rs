@@ -48,13 +48,16 @@ pub fn prepare_response(
 /// This receipt describes processing bytes only. The host must retain its
 /// exclusive lease and complete validation, installation and database CAS.
 pub struct StagedResponse {
+    dir: std::path::PathBuf,
     published: Published,
     metadata: SubscriptionMetadata,
 }
 
 impl ResponseStage {
     pub fn publish(self) -> Result<StagedResponse, StageError> {
+        let dir = self.download.dir.clone();
         Ok(StagedResponse {
+            dir,
             published: self.download.publish()?,
             metadata: self.metadata,
         })
@@ -62,6 +65,16 @@ impl ResponseStage {
 }
 
 impl StagedResponse {
+    /// Only hand the parser the bounded bytes checked against this response.
+    /// The caller retains its exclusive processing lease during the read.
+    pub fn project_source<T>(&self, parse: impl FnOnce(&[u8]) -> T) -> Result<T, StageError> {
+        if self.published.durability != Durability::FileAndDirectorySynced {
+            return Err(StageError::Storage);
+        }
+        let bytes = stage::source(&self.dir, self.published.state)?;
+        Ok(parse(&bytes))
+    }
+
     pub fn published(&self) -> Published {
         self.published
     }

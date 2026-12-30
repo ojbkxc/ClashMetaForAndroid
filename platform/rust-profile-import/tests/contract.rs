@@ -304,3 +304,74 @@ fn wrapped_unicode_preserves_bytes_with_either_alphabet() {
         assert!(normalize(invalid.as_bytes(), Origin::Fetched).is_err());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn staged_response_to_installed_profile_and_recovery() {
+    use lxseek_rust_profile_install as install;
+    use lxseek_rust_profile_stage as stage;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("profile-flow-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let profile = [1; 16];
+    let source = general_purpose::STANDARD.encode(YAML);
+    let operation = [2; 16];
+    let response = stage::PrimaryResponse {
+        status: 200,
+        userinfo: &["total=120;download=10"],
+        interval: &["3"],
+        decoded_len: Some(source.len() as u64),
+        body: source.as_bytes(),
+    };
+    let temp = root.join("processing");
+    fs::create_dir(&temp).unwrap();
+    let receipt = stage::prepare_response(&temp, stage::PrimaryState::Absent, operation, response)
+        .unwrap()
+        .publish()
+        .unwrap();
+    let state = stage::primary_state(&temp).unwrap();
+    let parsed = receipt
+        .project_source(|bytes| normalize(bytes, Origin::Fetched))
+        .unwrap()
+        .unwrap();
+    assert_eq!(parsed.primary_bytes(), YAML.as_bytes());
+    let candidate = root.join(install::STAGED);
+    fs::create_dir(&candidate).unwrap();
+    fs::write(candidate.join("config.yaml"), parsed.primary_bytes()).unwrap();
+
+    // Synthetic host metadata only. The digest does not stand in for Meow validation.
+    let mut version = install::Version {
+        generation: 1,
+        source_binding_sha256: [3; 32],
+        tree: install::fingerprint(&candidate).unwrap(),
+        runtime_sha256: Some(Sha256::digest(parsed.runtime_bytes()).into()),
+        operation: Some(operation),
+    };
+    let seen = |installed| install::MetadataObservation::Settled { profile, installed };
+    for commit in [false, true] {
+        version.operation = Some(if commit { [5; 16] } else { [4; 16] });
+        let prepared = install::prepare(&root, profile, None, version, seen(None)).unwrap();
+        let request = prepared.place(seen(None)).unwrap().into_request();
+        assert_eq!(request, (profile, None, version));
+        let unknown = install::MetadataObservation::Unknown;
+        let unresolved = install::recover(&root, profile, unknown).unwrap();
+        assert_eq!(unresolved, install::Recovery::Uncertain);
+        let observed = seen(commit.then_some(version));
+        let result = install::recover(&root, profile, observed).unwrap();
+        if commit {
+            assert_eq!(result, install::Recovery::Committed);
+        } else {
+            assert_eq!(result, install::Recovery::RolledBack);
+            assert!(!root.join(install::INSTALLED).exists());
+        }
+    }
+    let file = root.join(install::INSTALLED).join("config.yaml");
+    assert_eq!(fs::read(file).unwrap(), YAML.as_bytes());
+    fs::write(temp.join("config.yaml"), b"replacement").unwrap();
+    let changed = receipt.project_source::<()>(|_| panic!("stale bytes reached parser"));
+    assert_eq!(changed, Err(stage::StageError::Changed));
+    assert_eq!(receipt.into_metadata(state).unwrap().download, Some(10));
+    fs::remove_dir_all(root).unwrap();
+}
