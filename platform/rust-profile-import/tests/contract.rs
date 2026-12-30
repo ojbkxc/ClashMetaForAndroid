@@ -236,3 +236,46 @@ fn globe_names_only_preserve_static_order_across_wrapping() {
         assert_eq!(local.home_region_names().unwrap(), ["Shared node"]);
     }
 }
+
+#[test]
+fn installed_globe_projection_checks_identity_and_skips_conversion() {
+    use lxseek_rust_profile_install::{
+        fingerprint, project_installed, Error, MetadataObservation, Version, INSTALLED,
+    };
+    use rust_profile_import::project_home_regions;
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("globe-fixture-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let dir = root.join(INSTALLED);
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("config.yaml");
+    fs::write(&file, YAML).unwrap();
+    let profile = [7; 16];
+    let version = Version {
+        generation: 1,
+        source_binding_sha256: [2; 32],
+        tree: fingerprint(&dir).unwrap(),
+        runtime_sha256: None,
+        operation: None,
+    };
+    let observed = MetadataObservation::Settled {
+        profile,
+        installed: Some(version),
+    };
+    let read = |id| {
+        project_installed(&root, id, version, observed, |bytes| {
+            project_home_regions(bytes, |names| names == ["Japan 1"])
+        })
+    };
+    assert_eq!(read(profile), Ok(Ok(true)));
+    assert_eq!(read([8; 16]), Err(Error::Conflict));
+    fs::write(&file, YAML.replace("Japan 1", "Japan 2")).unwrap();
+    assert_eq!(read(profile), Err(Error::Changed));
+    fs::remove_dir_all(&root).unwrap();
+
+    let wrapped = general_purpose::STANDARD.encode(YAML);
+    for invalid in [HY, ANY, wrapped.as_str()] {
+        assert!(project_home_regions(invalid.as_bytes(), |_| panic!("unexpected label")).is_err());
+    }
+}

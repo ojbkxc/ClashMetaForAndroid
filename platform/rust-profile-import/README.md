@@ -79,3 +79,11 @@ order from the checked tree. A control character invalidates the entire list.
 This skips a second parse and excludes group labels and connection fields.
 Keep names local to the existing region classifier. Android still needs to
 bind the read to the locked installed profile before replacing the Go call.
+
+For an installed native profile, call `project_home_regions` inside the
+installer's `project_installed` callback under the same profile lease. The
+inner callback receives borrowed static labels for local classification.
+It skips download conversion and runtime serialization. Treat either error
+as unavailable. The installer is a test dependency only. The Android JNI
+adapter still uses its existing reader until its profile store has this lease
+and an authoritative installed version.

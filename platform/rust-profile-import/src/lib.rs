@@ -80,13 +80,7 @@ impl PreparedProfile {
     /// The import gate already bounds rows and validates unique labels.
     /// Reject the whole projection if any label cannot cross the UI boundary.
     pub fn home_region_names(&self) -> Option<Vec<&str>> {
-        let rows = self.tree.get("proxies")?.as_array()?;
-        rows.iter()
-            .map(|row| {
-                let name = row.get("name")?.as_str()?;
-                (!name.chars().any(char::is_control)).then_some(name)
-            })
-            .collect()
+        leaf_names(&self.tree)
     }
     pub fn checked_tree(&self) -> &Value {
         &self.tree
@@ -97,6 +91,28 @@ pub fn checked_native_tree(bytes: &[u8]) -> Result<Value, ImportError> {
     gate::check(&value)?;
     Ok(value)
 }
+fn leaf_names(tree: &Value) -> Option<Vec<&str>> {
+    let rows = tree.get("proxies")?.as_array()?;
+    rows.iter()
+        .map(|row| {
+            let name = row.get("name")?.as_str()?;
+            (!name.chars().any(char::is_control)).then_some(name)
+        })
+        .collect()
+}
+
+/// Pass this callback the verified installed primary, never a download.
+/// Borrow labels only for the projection. Skip runtime serialization, cloning
+/// the credential tree, and envelope or local-share conversion on UI reads.
+pub fn project_home_regions<T>(
+    primary: &[u8],
+    classify: impl FnOnce(&[&str]) -> T,
+) -> Result<T, ImportError> {
+    let tree = checked_native_tree(primary)?;
+    let names = leaf_names(&tree).ok_or(ImportError::Proxies)?;
+    Ok(classify(&names))
+}
+
 fn prepare(
     primary: Vec<u8>,
     tree: Value,
