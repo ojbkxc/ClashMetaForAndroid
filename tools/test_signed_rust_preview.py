@@ -73,8 +73,36 @@ class PublicPreviewLeaseTest(unittest.TestCase):
     def test_source_changes_only_exact_allowlist(self):
         gate.validate_source_paths(self.SOURCE,self.SOURCE,[])
         gate.validate_source_paths(self.SOURCE,self.CONTROLLER,list(gate.PREVIEW_FILES))
-        for paths in ([],["app/build.gradle.kts"],list(gate.PREVIEW_FILES)+["app/src/main/res/drawable/icon.png"],list(gate.PREVIEW_FILES)[:-1]):
+        for path in gate.PREVIEW_FILES:gate.validate_source_paths(self.SOURCE,self.CONTROLLER,[path])
+        for paths in ([],["app/build.gradle.kts"],list(gate.PREVIEW_FILES)+["app/src/main/res/drawable/icon.png"],[next(iter(gate.PREVIEW_FILES))]*2):
             with self.assertRaises(ValueError):gate.validate_source_paths(self.SOURCE,self.CONTROLLER,paths)
+    def test_canonical_public_asset_url_and_redirect_hosts(self):
+        for name in (gate.GO_NAME,gate.GO_NAME+".sha256",gate.PUBLIC_NAME,gate.PUBLIC_NAME+".sha256"):
+            asset=dict(self.LEASE["assets"][0],name=name,browser_download_url=f"https://github.com/{gate.REPO}/releases/download/v2.0.3/{name}")
+            self.assertEqual(gate.public_asset_url(asset),asset["browser_download_url"])
+            for url in ("http://github.com/"+name,"https://evil.example/"+name,
+                        asset["browser_download_url"]+"?redirect=evil",
+                        asset["browser_download_url"].replace("v2.0.3","v2.0.4")):
+                with self.assertRaises(ValueError):gate.public_asset_url(dict(asset,browser_download_url=url))
+        for url in ("https://github.com/a","https://objects.githubusercontent.com/a?token=x",
+                    "https://release-assets.githubusercontent.com/a?sig=fixture"):
+            self.assertEqual(gate.allowed_public_https(url),url)
+        for url in ("http://github.com/a","https://github.com.evil.example/a",
+                    "https://user@github.com/a","https://github.com:444/a","https://github.com/a#frag"):
+            with self.assertRaises(ValueError):gate.allowed_public_https(url)
+
+    def test_bounded_public_asset_copy_requires_exact_bytes(self):
+        import hashlib
+        data=b"fixture-bytes"
+        digest="sha256:"+hashlib.sha256(data).hexdigest()
+        dst=io.BytesIO()
+        gate.copy_verified_asset(io.BytesIO(data),dst,len(data),digest)
+        self.assertEqual(dst.getvalue(),data)
+        for src,size,sha in ((data[:-1],len(data),digest),(data+b"X",len(data),digest),
+                             (data,len(data),"sha256:"+"0"*64),(data,0,digest),
+                             (data,gate.pure.MAX_APK+1,digest)):
+            with self.assertRaises(ValueError):gate.copy_verified_asset(io.BytesIO(src),io.BytesIO(),size,sha)
+
     def test_stable_lease_and_notes_preserve_go_updater(self):
         import copy
         lease=self.LEASE

@@ -88,7 +88,7 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
           git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
           if [[ "$SOURCE_SHA" != "$GITHUB_SHA" ]]; then
-            git diff --no-renames --name-only -z "$SOURCE_SHA" "$GITHUB_SHA" | python3 -E -B -c 'import sys; p=sys.stdin.buffer.read().split(b"\0"); assert p[-1]==b""; p=p[:-1]; assert len(p)==4 and set(p)=={b".github/workflows/sign-pure-rust-preview.yaml",b".github/scripts/verify-pure-rust-apk.py",b".github/scripts/verify-signed-rust-preview.py",b"tools/test_signed_rust_preview.py"}'
+            git diff --no-renames --name-only -z "$SOURCE_SHA" "$GITHUB_SHA" | python3 -E -B -c 'import sys; p=sys.stdin.buffer.read().split(b"\0"); assert p[-1]==b""; p=p[:-1]; assert 0<len(p)==len(set(p)) and set(p)<={b".github/workflows/sign-pure-rust-preview.yaml",b".github/scripts/verify-pure-rust-apk.py",b".github/scripts/verify-signed-rust-preview.py",b"tools/test_signed_rust_preview.py"}'
           fi
           repo="repos/$GITHUB_REPOSITORY"
           [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
@@ -111,7 +111,7 @@ jobs:
             '.id == $aid and .name == "CMFA-rust-pure-unsigned-arm64-v8a" and (.expired == false) and
              .workflow_run.id == $rid and .workflow_run.head_sha == $source and .workflow_run.head_branch == "main" and
              (.digest | test("^sha256:[0-9a-f]{64}$")) and .size_in_bytes > 0 and .size_in_bytes <= 167772160' "$dir/artifact.json"
-          gh api -H 'Accept: application/octet-stream' "$repo/actions/artifacts/$SOURCE_ARTIFACT/zip" > "$dir/source.zip"
+          gh api "$repo/actions/artifacts/$SOURCE_ARTIFACT/zip" > "$dir/source.zip"
           python3 -E -B - <<'PY'
           import hashlib,json,os,pathlib,zipfile,shutil,re
           d=pathlib.Path(os.environ["RUNNER_TEMP"])/"verified-preview"
@@ -147,15 +147,19 @@ jobs:
              all(.assets[]; .state == "uploaded" and (.digest | test("^sha256:[0-9a-f]{64}$")) and .size > 0)' "$dir/rollback.json"
           gh api "$repo/git/ref/tags/v2.0.3" > "$dir/rollback-ref.json"
           [[ "$(jq -er '.object | select(.type == "commit") | .sha' "$dir/rollback-ref.json")" == "$SOURCE_SHA" ]]
-          gh release download v2.0.3 --dir "$dir/rollback" --pattern 'cmfa-v2.0.3-alpha-arm64-v8a.apk' --pattern 'cmfa-v2.0.3-alpha-arm64-v8a.apk.sha256'
           python3 -E -B - <<'PY'
-          import hashlib,json,os,pathlib
+          import hashlib,importlib.util,json,os,pathlib
+          spec=importlib.util.spec_from_file_location("preview_gate",pathlib.Path(".github/scripts/verify-signed-rust-preview.py"))
+          gate=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(gate)
           d=pathlib.Path(os.environ["RUNNER_TEMP"])/"verified-preview"
+          (d/"rollback").mkdir()
           meta=json.loads((d/"rollback.json").read_text())
           files={a["name"]:a for a in meta["assets"]}
           name="cmfa-v2.0.3-alpha-arm64-v8a.apk"
           for n in (name,name+".sha256"):
               p=d/"rollback"/n
+              gate.download_public_asset(files[n],p)
               assert p.stat().st_size==files[n]["size"]<=128<<20
               with p.open("rb") as f: assert "sha256:"+hashlib.file_digest(f,"sha256").hexdigest()==files[n]["digest"]
           assert (d/"rollback"/(name+".sha256")).read_bytes()==f"{files[name]['digest'][7:]}  {name}\n".encode()
@@ -252,7 +256,7 @@ jobs:
             '.id == $id and .workflow_run.id == $run and .workflow_run.head_sha == $source and (.expired == false) and
              .name == ("CMFA-rust-pure-signed-non-release-preview-" + $source) and
              (.digest | test("^sha256:[0-9a-f]{64}$")) and .size_in_bytes > 0 and .size_in_bytes <= 167772160' "$dir/uploaded.json"
-          gh api -H 'Accept: application/octet-stream' "$repo/actions/artifacts/$PREVIEW_ARTIFACT_ID/zip" > "$dir/uploaded.zip"
+          gh api "$repo/actions/artifacts/$PREVIEW_ARTIFACT_ID/zip" > "$dir/uploaded.zip"
           python3 -E -B - <<'PY'
           import hashlib,json,os,pathlib,zipfile
           d=pathlib.Path(os.environ['RUNNER_TEMP'])/'verified-preview'

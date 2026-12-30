@@ -122,7 +122,7 @@ def checked_id(value):
 def validate_source_paths(source, controller, changed):
     require(re.fullmatch(r"[0-9a-f]{40}", source) and re.fullmatch(r"[0-9a-f]{40}", controller), "invalid source SHA")
     require((source == controller and not changed) or
-            (source != controller and set(changed) == PREVIEW_FILES and len(changed) == len(PREVIEW_FILES)),
+            (source != controller and 0 < len(changed) == len(set(changed)) and set(changed) <= PREVIEW_FILES),
             "current controller differs from verified source outside exact preview files")
 
 def source_controller(source, controller):
@@ -136,6 +136,55 @@ def source_controller(source, controller):
 
 def asset_identity(asset):
     return {k: asset[k] for k in ("id", "name", "size", "digest", "state")}
+
+def public_asset_url(asset):
+    checked_id(asset["id"])
+    name=asset["name"]
+    require(name in (GO_NAME,GO_NAME+".sha256",PUBLIC_NAME,PUBLIC_NAME+".sha256") and
+            type(asset["size"]) is int and 0<asset["size"]<=pure.MAX_APK and
+            asset["state"]=="uploaded" and re.fullmatch(r"sha256:[0-9a-f]{64}",asset["digest"]), "invalid public asset metadata")
+    expected=f"https://github.com/{REPO}/releases/download/v2.0.3/{name}"
+    require(asset.get("browser_download_url")==expected,"noncanonical public asset URL")
+    return expected
+
+def allowed_public_https(url):
+    from urllib.parse import urlsplit
+    p=urlsplit(url)
+    require(p.scheme=="https" and p.netloc in {"github.com","objects.githubusercontent.com","release-assets.githubusercontent.com"} and not p.fragment,
+            "unexpected public asset redirect")
+    return url
+
+def copy_verified_asset(src,dst,size,digest):
+    require(type(size) is int and 0<size<=pure.MAX_APK and re.fullmatch(r"sha256:[0-9a-f]{64}",digest),"invalid download size/digest")
+    remaining=size
+    measured=hashlib.sha256()
+    while remaining:
+        chunk=src.read(min(remaining,1024*1024))
+        require(0<len(chunk)<=remaining,"truncated or oversized public asset")
+        measured.update(chunk);dst.write(chunk);remaining-=len(chunk)
+    require(src.read(1)==b"" and "sha256:"+measured.hexdigest()==digest,"public asset size or hash differs")
+
+def download_public_asset(asset,target):
+    import urllib.request
+    class RestrictedRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            allowed_public_https(newurl)
+            return super().redirect_request(req,fp,code,msg,headers,newurl)
+    url=public_asset_url(asset)
+    request=urllib.request.Request(url,headers={"User-Agent":"cmfa-release-asset-verify"})
+    created=False
+    try:
+        with urllib.request.build_opener(RestrictedRedirect()).open(request,timeout=90) as response:
+            allowed_public_https(response.geturl())
+            require(response.status==200,"unexpected public asset status")
+            length=response.headers.get("Content-Length")
+            require(length is None or (length.isdecimal() and int(length)==asset["size"]),"public asset Content-Length mismatch")
+            with target.open("xb") as dst:
+                created=True
+                copy_verified_asset(response,dst,asset["size"],asset["digest"])
+    except BaseException:
+        if created:target.unlink(missing_ok=True)
+        raise
 
 def release_identity(release):
     result = {k: release[k] for k in LEASE_FIELDS}
@@ -190,9 +239,13 @@ class PreviewGitHub:
         raw = subprocess.check_output(command, input=json.dumps(payload).encode() if payload is not None else None)
         return json.loads(raw)
     def download(self, path, target):
+        require(re.fullmatch(r"actions/artifacts/[1-9][0-9]*/zip",path),"not an Actions artifact ZIP endpoint")
         with target.open("xb") as dst:
-            subprocess.run(["gh","api","-H","Accept: application/octet-stream",self.repo+"/"+path],
-                           stdout=dst, check=True)
+            subprocess.run(["gh","api",self.repo+"/"+path],stdout=dst,check=True)
+    def download_public(self,asset,target):
+        current=self.api(f"releases/assets/{asset['id']}")
+        require(asset_identity(current)==asset,"public asset lease changed")
+        download_public_asset(current,target)
     def assert_lease(self, lease, owned, body):
         require(self.api("commits/main")["sha"] == self.controller, "main changed")
         ref = self.api("git/ref/tags/v2.0.3")["object"]
@@ -297,7 +350,7 @@ def public_preview(api, args, work):
     rollback_dir=work/"rollback"; rollback_dir.mkdir()
     for a in lease["assets"]:
         p=rollback_dir/a["name"]
-        api.download(f"releases/assets/{a['id']}",p)
+        api.download_public(a,p)
         require(p.stat().st_size==a["size"] and "sha256:"+file_sha(p)==a["digest"],"Go rollback asset mismatch")
     require((rollback_dir/(GO_NAME+".sha256")).read_bytes()==f"{file_sha(rollback_dir/GO_NAME)}  {GO_NAME}\n".encode(),
             "Go rollback checksum mismatch")
@@ -316,7 +369,7 @@ def public_preview(api, args, work):
             owned.append(a)
             api.assert_lease(lease,owned,lease["body"])
             copy=work/("verified-"+member.name)
-            api.download(f"releases/assets/{a['id']}",copy)
+            api.download_public(a,copy)
             require(copy.stat().st_size==member.stat().st_size and file_sha(copy)==file_sha(member),
                     "public asset readback changed")
         newbody=preview_notes(lease["body"],args.version_code,source)
