@@ -1,0 +1,162 @@
+# Optional signed plugin packages and private installation (candidate)
+
+Baseline 76c69863e4a7009d0e40c805100b753703a1ef01. The optional
+`lxseek-rust-plugin-package` crate consumes the separately reviewed
+`lxseek-rust-plugin-contract` manifest, with actual Ed25519 verification
+(ed25519-dalek 2.2.0, strict verification and weak-key refusal). It does
+not contain WASM execution, a network downloader, an activation lease,
+permissions broker, CLI/server/Android integration or signing private
+keys. Neither Android base APK should depend on this crate, its cryptography,
+manifest crate or WASM host. The Go edition remains unchanged. Linux
+64-bit host private-file store tested on the current Linux host; store APIs
+are only compiled on Linux. Other OS/platform storage is not implemented
+or advertised. The signer/manifest/frame code is portable Rust.
+
+## Portable independent package v1
+
+One opaque file `<plugin-id>-<canonical-version>.lxwp` (suggested distribution
+name only; never derive authority or installed path from the filename).
+No ZIP, decompression, shell, symlink, scripts, arbitrary path or archive
+extraction. A producer supplies the canonical v1 UTF-8 manifest bytes
+(precisely the common contract's field order and canonical serialization),
+exact WASM module or inert data payload, and detached Ed25519 signature.
+
+| Offset | Field |
+|--:|--|
+| 0..8 | ASCII LXWP + 00 01 00 00 |
+| 8..12 | big-endian u32 manifest length, 1..65536 |
+| 12..16 | big-endian u32 payload length, 1..16777216 |
+| 16..80 | raw 64-byte detached Ed25519 signature |
+| 80.. | exact canonical manifest followed by exact payload |
+
+The manifest itself limits actual core WASM to 2 MiB; data_pack is at
+most 16 MiB and has no invocation entrypoint. Frame length must equal
+80 + manifest_len + payload_len exactly; extra/truncated/ambiguous input
+is rejected. No allocation/parse of unbounded length. Signature message
+is the fixed domain bytes `lxseek-plugin-pack-v1\0` then exact manifest
+bytes; the manifest commits to the exact payload length and SHA-256, ABI,
+identity/version, resource ceilings, capability declarations, signer id,
+license identifier and source digest. The full serialized frame has its
+own SHA-256. Signature verification is against an externally selected
+trusted source, never a key supplied by the pack. Signer id and plugin id
+must match the source's fixed key and allowlist; empty allowlist denies.
+The host owns trusted source provisioning, key revocation, trust snapshot
+version, and authorization. Do not trust a self-reported hash, by itself,
+as approval. Store also binds actual signer public-key digest so a same-name
+key replacement cannot silently update the installed package. A reviewed
+key-rotation trust migration is a future independent operation, not an
+implicit downgrade or source switch.
+
+`manifest_signing_message` supplies public signing bytes, not any private
+key. Release tooling must use its own protected signing environment and
+return a detached signature. `assemble_verified` reconstructs exact
+pack bytes and performs real admission. Publish the artifact, SHA256SUMS,
+publisher key fingerprint/channel and reviewed legal/license/source
+commitments independently of the APK. The package layer verifies signed
+identity and bytes; a license string/source hash in a manifest alone does
+not prove redistribution authorization or correspondence to source. Catalog
+delivery and trust-root enrollment are separate reviewed host operations.
+No publisher/private key was generated, accessed or used except the
+deliberately public deterministic synthetic test key. Do not trust that
+fixture key in any real host.
+
+## Single-authority private Linux store
+
+Existing canonical operator-owned 0700 root, protected ancestors, fixed
+0600 files, no symlink/hardlink-follow or alternate path. Same UID or root
+is the trust boundary of the private store; this is not protection against a
+compromised trusted local account. Existing `catalog.lock` is protected by
+one OS file lock for the lifetime of the store. Host owns a single
+lifecycle/approval lock around short admission and edits; lock order:
+host lifecycle/approval lock -> store lock. Release both before long
+execution. No guest, remote user, AI tool or Web page receives direct store
+access. Pack objects are immutable content-addressed regular files
+`pack-<exact-sha256>.lxwp`. Repeated install verifies/copies only authorized
+bytes. Catalog is authoritative, never an inferred installed state from
+file presence; pack orphans alone are not executable.
+
+One canonical bounded `catalog.json` records a revision, identity/source,
+signer actual key digest, current exact pack/manifest/payload digests and
+version, installation state and highest accepted version+pack digest, with
+at most one exact previous rollback record. Max 128 identities including
+removed tombstones, max 256 retained artifact objects, max 128 MiB total
+artifact bytes. This ensures storing signed uploads can't grow indefinitely
+without explicit owner review. The catalogue is one authority, not a
+second Android database. A missing catalogue in a nonempty root is not
+silently reinitialized.
+
+The trusted broker's exact approved intent includes before revision + state
+digest, current installed pack digest and explicitly approved new pack
+digest. It must separately confirm actor/scope/current grant/manifest
+capability diff and user approval before this library is called. These
+types are host-only domain data; a guest cannot mint an approval by passing
+JSON to a store that it cannot reach. Installation/default update returns
+**InstalledInactive/UpdatedInactive**, not active/running or granted
+permissions. Disabled user intent survives upgrades. Even an inactive
+record provides no invocation approval. The host must separately check the
+current trust snapshot, actual supported ABI/entrypoint/ceilings/caps,
+specific permission, scope/grant epoch, lease and readiness. No automatic
+enable or OS registration. `read_verified` reopens exact object bytes,
+cryptographic rechecks under current trust and consistent catalogue; the
+result is bound to the locked catalogue and `reverify` rejects after
+revision/state moves. Runtime must bind its own current approval/lease
+before dispatch and ignore stale outputs.
+
+Upgrade stages verified immutable objects, fsyncs/readbacks exact bytes,
+then writes and fsyncs `catalog.next`, verifies exact canonical bytes,
+atomically renames it over the catalog, fsyncs directory and reads exact
+catalogue stamp back. Only then is an installation receipt issued. A
+conflict, invalid signature, tamper, changed source or failed object stage
+leaves prior catalogue authority untouched. A staged metadata failure is
+uncertain, not success; caller must not blindly retry. Before rename, the
+previous authoritative catalogue remains. If a complete unpublished
+candidate is present after restart, reads/edits are blocked;
+`pending_recovery` returns exact old/new digests and revision, and only
+explicit reviewed `discard_unpublished` removes that metadata stage with
+readback of unchanged authority. It never automatically commits/replays
+the candidate. Invalid/partial/unknown pending files are held for
+operator review rather than guessed; after rename without pending, exact
+current catalogue stamp settles a known previous attempt. Tests simulate
+abrupt real process exit before publication and after actual publication.
+
+One explicit `rollback` can restore the exact retained immediately prior
+version if still cryptographically trusted; it is an approved transaction
+with catalogue CAS and exact current/previous digests, preserves Disabled,
+consumes the rollback record and leaves the highest accepted version+pack
+digest unchanged. It never automatically downgrades on failed runtime
+admission; no arbitrary older version or changed equal-version bytes may
+be reinstalled. Future runtime permission checks remain separate. Before
+disabling, updating, rolling back or uninstalling, the trusted broker must
+revoke/drain actual worker leases under its lifecycle authority. Store
+receipts attest metadata changes, not worker termination. Reopening a
+Disabled item is an explicit verified transition only to Inactive. Uninstall
+removes installation authority and keeps version tombstone. Immutable
+objects may remain for recovery, so removal receipt is not physical erase.
+Explicit `purge_unreferenced` may remove exact independently reviewed
+content-addressed bytes no current/rollback install references, with
+fsync/readback; never delete unrelated or ambiguous paths. Retention and
+purge policy should be surfaced to the operator. This candidate stores no
+plugin credentials or source URLs.
+
+## Tests and acceptance
+
+In isolated optional host CI with Rust 1.100.1 and exact Cargo.lock:
+
+```sh
+cargo fmt --check --manifest-path platform/rust-plugin-package/Cargo.toml
+cargo clippy --locked --all-targets --manifest-path platform/rust-plugin-package/Cargo.toml -- -D warnings
+cargo test --locked --manifest-path platform/rust-plugin-package/Cargo.toml
+cargo test --release --locked --manifest-path platform/rust-plugin-package/Cargo.toml
+```
+
+Public deterministic test fixtures prove actual Ed25519, raw manifest/payload
+tamper rejection, canonical parsing and fixed framing, wrong signer/scope/
+revocation, detached publisher/installer agreement, typed data-only pack,
+real private Linux store/CAS/lock/reopen, staged corruption and symlink
+refusal, stale re-verification, update and disabled preservation, approved
+exact rollback/high-water checks, tombstone/purge/reinstall, and real
+child process exits before metadata publication and after actual commit
+without automatic replay. No plugin is executed, no devices/network
+services started, no secret account/subscription data used. These are
+standalone package/store tests, not a complete host control service,
+Android/Windows/macOS integration, actual permission UI, or public release.

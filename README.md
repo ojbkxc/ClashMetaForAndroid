@@ -6,9 +6,11 @@
 
 ## 设计哲学与接手规范
 
-**原生集成优先、可选扩展预留。** 迁移 Rust 的核心目标是同等功能下更强的真实运行性能、更少 CPU/内存/后台资源和更小实际安装体积。普通规则及已支持的基础功能原生内置；未来 WASM 宿主独立选装，AI/AIGX 网关对接为可选插件，核心只预留受控接口。
+**原生集成优先、可选扩展预留。** 迁移 Rust 的核心目标是同等功能下更强的真实运行性能、更少 CPU/内存/后台资源和更小实际安装体积。普通规则及已支持的基础功能原生内置；按新架构优先开发独立选装的 WASM 宿主和签名数据包，AI/AIGX 网关以可选连接器方式对接，核心只提供受控接口。
 
 开发者与 AI 协作者请先阅读 [设计哲学](docs/DESIGN-PHILOSOPHY.md) 和 [接手规范](AGENTS.md)，避免重复开发、热路径插件化或误称实验结果已发布。
+
+新架构开发中：[WASM 隔离与发布验收](docs/WASM-PLUGIN-ISOLATION.md)；独立 [公共 ABI](platform/rust-plugin-contract/README.md)、[签名安装管理](platform/rust-plugin-package/README.md)、[受限运行时库](platform/rust-plugin-runtime/README.md) 已通过 Linux amd64 锁定测试，暂未接入 Android 底包或发布可安装宿主。
 
 ## 产品路线、开发进度与技术架构
 

@@ -1,0 +1,16 @@
+[package]
+name = "lxseek-rust-plugin-runtime"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "GPL-3.0-only"
+description = "Optional isolated bounded interpreter candidate for typed low-frequency plugins"
+
+[dependencies]
+lxseek-rust-plugin-contract = { path = "../rust-plugin-contract" }
+sha2 = "=0.10.9"
+wasmi = { version = "=2.0.6", default-features = false, features = ["stable", "std", "validate", "extra-checks", "portable-dispatch"] }
+
+[dev-dependencies]
+wat = { version = "=1.228.0", default-features = false }

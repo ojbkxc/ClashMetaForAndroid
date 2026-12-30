@@ -1,0 +1,202 @@
+# Manual artifact-only isolation/contracts; never sign or publish Android or plugin installers.
+name: Optional WASM host isolation checks (manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: optional-wasm-host-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  base-graph:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Test isolation refusal fixtures
+        run: python3 -B -m unittest discover -s tools -p test_plugin_isolation.py
+      - name: Resolve the actual pinned Android base graph (no Android build)
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
+          rustup toolchain install 1.100.1 --profile minimal
+          upstream="$RUNNER_TEMP/meow-android"
+          crate="$RUNNER_TEMP/base-meow-profile"
+          git init -q "$upstream"
+          git -C "$upstream" fetch --quiet --no-tags --depth=1 \
+            https://github.com/meow-rs/meow-android.git e182554db37682b81204f56c4960fec6e677ef6e
+          git -C "$upstream" update-ref HEAD FETCH_HEAD
+          python3 -B tools/prepare_meow_ffi.py --source "$upstream" --dest "$crate" --offline
+          PYTHONPATH=tools python3 -B - "$crate" <<'PY'
+          import sys
+          from pathlib import Path
+          from prepare_pure_profile import attach
+          attach(Path(sys.argv[1]))
+          PY
+          cargo +1.100.1 fetch --locked --manifest-path "$crate/Cargo.toml"
+          mkdir -p ci-wasm-base
+          cargo +1.100.1 tree --locked --offline --manifest-path "$crate/Cargo.toml" \
+            --target aarch64-linux-android --edges normal,build --prefix none --format '{p}|{f}' > ci-wasm-base/android-base-graph.txt
+          cp -- "$crate/Cargo.lock" ci-wasm-base/base-Cargo.lock
+          python3 -B tools/verify_plugin_isolation.py graph --scope base --target aarch64-linux-android \
+            --tree ci-wasm-base/android-base-graph.txt | tee ci-wasm-base/base-isolation.json
+          {
+            echo "source_commit=$GITHUB_SHA"
+            rustup run 1.100.1 rustc -Vv
+            sha256sum ci-wasm-base/base-Cargo.lock ci-wasm-base/android-base-graph.txt ci-wasm-base/base-isolation.json
+          } > ci-wasm-base/input-receipt.txt
+          git diff --exit-code
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-wasm-base-isolation-${{ github.sha }}
+          path: ci-wasm-base/
+          if-no-files-found: error
+          retention-days: 7
+
+  host-native-contracts:
+    needs: base-graph
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    name: Optional host library tests ${{ matrix.target }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      RUSTUP_TOOLCHAIN: 1.100.1
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Install exact native compiler and fetch checked lockfiles
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
+          # Match the actual hosted runner OS/architecture and the compiler.
+          # Never silently substitute x86 or an emulated target.
+          case "$TARGET" in
+            x86_64-unknown-linux-gnu) os=Linux; arch=X64; native_os=linux; native_arch=x86_64 ;;
+            aarch64-unknown-linux-gnu) os=Linux; arch=ARM64; native_os=linux; native_arch=aarch64 ;;
+            x86_64-pc-windows-msvc) os=Windows; arch=X64; native_os=windows; native_arch=x86_64 ;;
+            aarch64-pc-windows-msvc) os=Windows; arch=ARM64; native_os=windows; native_arch=aarch64 ;;
+            x86_64-apple-darwin) os=macOS; arch=X64; native_os=macos; native_arch=x86_64 ;;
+            aarch64-apple-darwin) os=macOS; arch=ARM64; native_os=macos; native_arch=aarch64 ;;
+            *) exit 1 ;;
+          esac
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RUNNER_OS" == "$os" && "$RUNNER_ARCH" == "$arch" ]]
+          toolchain="1.100.1-$TARGET"
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
+          host_info="$(rustc "+$toolchain" -vV | tr -d '\r')"
+          [[ "$(printf '%s\n' "$host_info" | sed -n 's/^host: //p')" == "$TARGET" ]]
+          [[ "$(printf '%s\n' "$host_info" | sed -n 's/^release: //p')" == 1.100.1 ]]
+          runner_var="CARGO_TARGET_$(printf '%s' "$TARGET" | tr '[:lower:]-' '[:upper:]_')_RUNNER"
+          if printenv "$runner_var" >/dev/null; then exit 1; fi
+          printf 'CARGO_TARGET_DIR=%s/optional-wasm-host-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'WASM_NATIVE_TOOLCHAIN=%s\nWASM_NATIVE_OS=%s\nWASM_NATIVE_ARCH=%s\n' \
+            "$toolchain" "$native_os" "$native_arch" >> "$GITHUB_ENV"
+          for crate in rust-plugin-contract rust-plugin-package rust-plugin-runtime; do
+            test -s "platform/$crate/Cargo.lock"
+            cargo "+$toolchain" fetch --locked --manifest-path "platform/$crate/Cargo.toml"
+          done
+      - name: Run actual offline synthetic contracts and optional runtime library build
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ci-wasm-host
+          if command -v python3 >/dev/null; then py=python3; else py=python; fi
+          "$py" -c 'import sys; assert sys.version_info >= (3,11)'
+          "$py" -B -m unittest discover -s tools -p test_plugin_isolation.py
+          toolchain="$WASM_NATIVE_TOOLCHAIN"
+          tmp="$(mktemp -d "${TMPDIR:-/tmp}/lxseek-wasm-probe.XXXXXXXX")"
+          trap 'rm -rf "$tmp"' EXIT
+          cat > "$tmp/native.rs" <<'RS'
+          fn main() { println!("{}|{}|{}", std::env::consts::OS, std::env::consts::ARCH, usize::BITS); }
+          RS
+          probe="$tmp/native"
+          if [[ "$RUNNER_OS" == Windows ]]; then probe="$probe.exe"; fi
+          rustc "+$toolchain" --target "$TARGET" "$tmp/native.rs" -o "$probe"
+          [[ "$("$probe" | tr -d '\r')" == "$WASM_NATIVE_OS|$WASM_NATIVE_ARCH|64" ]]
+          "$py" -B tools/verify_plugin_isolation.py worker-header --target "$TARGET" "$probe" > ci-wasm-host/native-probe-header.json
+          for crate in rust-plugin-contract rust-plugin-package rust-plugin-runtime; do
+            # Run true native host tests with locked dependencies. No data-plane,
+            # user configuration, signer secrets, or mobile/desktop service.
+            cargo "+$toolchain" fmt --manifest-path "platform/$crate/Cargo.toml" --all -- --check
+            cargo "+$toolchain" clippy --locked --offline --target "$TARGET" --manifest-path "platform/$crate/Cargo.toml" --all-targets -- -D warnings
+            cargo "+$toolchain" test --locked --offline --target "$TARGET" \
+              --manifest-path "platform/$crate/Cargo.toml" 2>&1 | tee "ci-wasm-host/$crate-test.log"
+            cargo "+$toolchain" test --locked --offline --release --target "$TARGET" \
+              --manifest-path "platform/$crate/Cargo.toml" 2>&1 | tee "ci-wasm-host/$crate-release-test.log"
+            cp -- "platform/$crate/Cargo.lock" "ci-wasm-host/$crate.lock"
+          done
+          cargo "+$toolchain" build --release --lib --locked --offline --target "$TARGET" \
+            --manifest-path platform/rust-plugin-runtime/Cargo.toml
+          cargo "+$toolchain" tree --locked --offline --target "$TARGET" --edges normal,build \
+            --prefix none --format '{p}|{f}' --manifest-path platform/rust-plugin-runtime/Cargo.toml \
+            > ci-wasm-host/runtime-production-graph.txt
+          "$py" -B tools/verify_plugin_isolation.py graph --scope host --target "$TARGET" \
+            --root lxseek-rust-plugin-runtime --tree ci-wasm-host/runtime-production-graph.txt \
+            | tee ci-wasm-host/runtime-isolation.json
+          PYTHONPATH=tools "$py" -B - <<'PY'
+          import json, os
+          from pathlib import Path
+          from verify_plugin_isolation import file_receipt
+          # A measured rlib is not a runnable or installable host. Do not upload it.
+          target=os.environ["TARGET"]
+          lib=Path(os.environ["CARGO_TARGET_DIR"])/target/"release/liblxseek_rust_plugin_runtime.rlib"
+          data={"source_commit":os.environ["GITHUB_SHA"],"target":target,
+                "kind":"native library build only (not worker executable or installer)",
+                "rlib":file_receipt(lib,128<<20),"runtime_os_isolation_verified":False,
+                "worker_binary_bytes":None,"installable_package_bytes":None,
+                "base_package_delta_bytes":None,"device_verified":False,"release_eligible":False}
+          Path("ci-wasm-host/library-size.json").write_text(json.dumps(data,sort_keys=True,indent=2)+"\n",encoding="utf-8")
+          PY
+          {
+            echo "source_commit=$GITHUB_SHA"
+            rustc "+$toolchain" -Vv
+            sha256sum ci-wasm-host/*.lock ci-wasm-host/*-graph.txt ci-wasm-host/*.json
+          } > ci-wasm-host/input-receipt.txt
+          git diff --exit-code
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-wasm-host-library-check-${{ github.sha }}-${{ matrix.target }}
+          path: ci-wasm-host/
+          if-no-files-found: error
+          retention-days: 7
