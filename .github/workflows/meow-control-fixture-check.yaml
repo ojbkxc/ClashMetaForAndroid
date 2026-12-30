@@ -344,8 +344,26 @@ jobs:
           # explicitly execute that single real approved fixture test.
           browser_env=(env -u LXSEEK_TEST_CONTROL_BROWSER)
           if [[ "$FIXTURE_ARCH" == amd64 ]]; then
-            [[ -x "$CONTROL_BROWSER_PYTHON" && -x "$CHROMIUM_BINARY" ]]
-            [[ "$("$CHROMIUM_BINARY" --version)" == *" 151.0.7922.34" ]]
+            # Match the already-verified provisioning/receipt normalization:
+            # shell command substitution strips newlines, not trailing spaces.
+            python3 -B - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          for key in ("CONTROL_BROWSER_PYTHON","CHROMIUM_BINARY"):
+              path=Path(os.environ.get(key,""))
+              if not path.is_absolute() or not path.is_file() or not os.access(path,os.X_OK):
+                  raise SystemExit(f"Browser preflight: {key} missing or not executable")
+          try:
+              version=subprocess.check_output(
+                  [os.environ["CHROMIUM_BINARY"],"--version"],
+                  text=True,timeout=15,stderr=subprocess.DEVNULL,
+              ).strip()
+          except (OSError,subprocess.SubprocessError,UnicodeError):
+              raise SystemExit("Browser preflight: Chromium version read failed")
+          if not version.endswith(" 151.0.7922.34"):
+              raise SystemExit("Browser preflight: Chromium version pin mismatch")
+          print("Browser preflight: pinned executable and version verified")
+          PY
             receipt_dir="$RUNNER_TEMP/control-status-browser-receipt"
             mkdir -m 700 "$receipt_dir"
             browser_env=(env LXSEEK_TEST_CONTROL_BROWSER=1 "CONTROL_BROWSER_RECEIPT_DIR=$receipt_dir")

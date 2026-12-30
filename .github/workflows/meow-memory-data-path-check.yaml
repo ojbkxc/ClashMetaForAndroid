@@ -1,0 +1,149 @@
+name: Optional pinned Meow memory data path (manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: optional-meow-memory-data-path-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  native-memory-probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+      CLANG_PATH: /usr/bin/clang-18
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Install native build tooling and verify exact source and lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ "$(uname -m)" == x86_64 ]]
+          # Runner tool preparation only. The independent fixture is later
+          # built and executed as the ordinary user with zero capabilities.
+          sudo apt-get update -qq
+          sudo apt-get install -y libclang-18-dev clang-18 ninja-build cmake make perl pkg-config
+          [[ "$(id -u)" != 0 && "$(id -u)" == "$(id -ru)" && "$(id -g)" == "$(id -rg)" ]]
+          awk '/^Cap(Inh|Prm|Eff|Amb):/ { if ($2 !~ /^0+$/) exit 1; n++ } END { if (n!=4) exit 1 }' /proc/self/status
+          evidence="$RUNNER_TEMP/ci-meow-memory"
+          source="$RUNNER_TEMP/meow-memory-upstream"
+          mkdir -m 700 "$evidence" "$source"
+          tc=1.100.1-x86_64-unknown-linux-gnu
+          rustup toolchain install "$tc" --profile minimal --component rustfmt
+          rustc "+$tc" -vV | tee "$evidence/rustc.txt"
+          [[ "$(sed -n 's/^release: //p' "$evidence/rustc.txt")" == 1.100.1 ]]
+          [[ "$(sed -n 's/^host: //p' "$evidence/rustc.txt")" == x86_64-unknown-linux-gnu ]]
+          {
+            id -u
+            uname -srm
+            grep -E '^(Cap(Inh|Prm|Eff|Amb)|NoNewPrivs|Seccomp):' /proc/self/status
+            cargo "+$tc" --version
+            cc --version
+            clang-18 --version
+            cmake --version
+          } > "$evidence/build-tools.txt"
+          pin=5ace53975cb654b8d26b7359bbe7390cb2c7ef61
+          git -C "$source" init --quiet
+          git -C "$source" remote add origin https://github.com/meow-rs/meow-rs.git
+          git -C "$source" fetch --depth=1 --no-tags origin "$pin"
+          git -C "$source" checkout --quiet --detach FETCH_HEAD
+          [[ "$(git -C "$source" rev-parse HEAD)" == "$pin" && -z "$(git -C "$source" status --porcelain --untracked-files=all)" ]]
+          [[ "$(git hash-object "$source/Cargo.lock")" == 2166648bc4305c0fa00ef213b46ef27d9fb71083 ]]
+          printf '%s  %s\n' 65d4fa822d42eb4d9557edf2fd4130bc1289d480da514075767f0138a7912422 "$source/Cargo.lock" | sha256sum -c
+          cp "$source/Cargo.lock" "$evidence/meow.lock"
+          rustfmt "+$tc" --edition 2024 --check tools/fixtures/rust-data-plane-memory/pinned_meow_duplex_probe.rs
+          bash -n tools/fixtures/rust-data-plane-memory/run_pinned_meow_duplex_probe.sh
+          sha256sum tools/fixtures/rust-data-plane-memory/{pinned_meow_duplex_probe.rs,run_pinned_meow_duplex_probe.sh,README.md} \
+            tools/fixtures/rust-region-private/deny_network_linux_x86_64.c > "$evidence/source-inputs.sha256"
+          # Fetch phase is intentionally separate and online. Fetch the
+          # complete fixed workspace lock; a target-filtered fetch alone
+          # need not resolve every later native build dependency.
+          (cd "$source"; cargo "+$tc" fetch --locked)
+          [[ "$(git -C "$source" rev-parse HEAD)" == "$pin" && -z "$(git -C "$source" status --porcelain --untracked-files=all)" ]]
+          cmp "$source/Cargo.lock" "$evidence/meow.lock"
+          echo "MEOW_MEMORY_SOURCE=$source" >> "$GITHUB_ENV"
+      - name: Compile actual pinned source and execute only under socket denial
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/ci-meow-memory"
+          export TMPDIR="$RUNNER_TEMP"
+          # Cargo is locked/offline after successful prefetch. This trusted
+          # source build is NOT an OS network-isolation test. The actual
+          # executable alone is run under the inherited no-socket filter.
+          timeout --kill-after=15s 30m bash tools/fixtures/rust-data-plane-memory/run_pinned_meow_duplex_probe.sh "$MEOW_MEMORY_SOURCE" \
+            | tee "$evidence/probe-receipt.log"
+          sha256sum -c "$evidence/source-inputs.sha256"
+          cmp "$MEOW_MEMORY_SOURCE/Cargo.lock" "$evidence/meow.lock"
+          [[ "$(git -C "$MEOW_MEMORY_SOURCE" rev-parse HEAD)" == 5ace53975cb654b8d26b7359bbe7390cb2c7ef61 ]]
+          [[ -z "$(git -C "$MEOW_MEMORY_SOURCE" status --porcelain --untracked-files=all)" ]]
+          python3 -B - "$evidence" <<'PY'
+          import hashlib,json,os,re
+          from pathlib import Path
+          import sys
+          out=Path(sys.argv[1])
+          lines=(out/"probe-receipt.log").read_text().splitlines()
+          assert len(lines)==3, "missing or ambiguous actual source probe output"
+          assert lines[0]=="socket creation/connect/bind/send forbidden by inherited seccomp; synthetic fixture only"
+          assert lines[1]=="pinned_memory_rule_relay_verified: prefix=true bidirectional=true half_close=true counters=true reject=true cleanup=true sockets=false"
+          proof=json.loads(lines[2])
+          sha=lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+          assert proof["kind"]=="pinned_meow_source_memory_conformance"
+          assert proof["source_commit"]=="5ace53975cb654b8d26b7359bbe7390cb2c7ef61"
+          assert proof["source_lock_sha256"]==sha(out/"meow.lock")=="65d4fa822d42eb4d9557edf2fd4130bc1289d480da514075767f0138a7912422"
+          assert proof["fixture_sha256"]==sha("tools/fixtures/rust-data-plane-memory/pinned_meow_duplex_probe.rs")
+          assert proof["network_denial_wrapper_sha256"]==sha("tools/fixtures/rust-region-private/deny_network_linux_x86_64.c")
+          assert proof["native_target"]=="x86_64-unknown-linux-gnu"
+          assert re.fullmatch("[0-9a-f]{64}",proof["probe_sha256"])
+          deps=proof["dependencies"]
+          wanted={"meow_common","meow_dns","meow_proxy","meow_rules","meow_tunnel","tokio","async_trait"}
+          assert set(deps)==wanted
+          for name,record in deps.items():
+              assert set(record)=={"package","sha256"}
+              assert isinstance(record["package"],str) and record["package"]
+              assert re.fullmatch("[0-9a-f]{64}",record["sha256"])
+              if name.startswith("meow_"):
+                  crate=name.replace("_","-")
+                  expected=(Path(os.environ["MEOW_MEMORY_SOURCE"])/"crates"/crate).resolve().as_uri()
+                  package=record["package"]
+                  assert package in ("path+"+expected+"#0.34.1","path+"+expected+"#"+crate+"@0.34.1")
+              else:
+                  expected={"tokio":"tokio@1.54.1","async_trait":"async-trait@0.1.92"}[name]
+                  assert record["package"]=="registry+https://github.com/rust-lang/crates.io-index#"+expected
+          assert proof["actual_rule_relay_half_close_counters_reject_cleanup"] is True
+          assert proof["kernel_socket_denial_verified"] is True
+          for key in ("real_tcp_listener","official_binary_executed","production_default","live_vpn_verified",
+                      "performance_claim","data_plane_service_ready"):
+              assert proof[key] is False
+          receipt={"repository_source_commit":os.environ["GITHUB_SHA"],
+                   "upstream_source_proof":proof,
+                   "trusted_build_mode":"cargo_locked_offline_after_prefetch",
+                   "build_os_network_isolation_verified":False,
+                   "execution_socket_denial_verified":True,
+                   "actual_data_path":"fixed_backpressured_duplex_only",
+                   "external_network_probe_performed":False,
+                   "production_default":False,"published":False,"release_eligible":False}
+          (out/"memory-source-receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
+          PY
+          (cd "$evidence"; sha256sum *.json *.log *.lock *.txt *.sha256 > SHA256SUMS)
+          git diff --exit-code
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: CMFA-pinned-memory-rule-relay-source-check-${{ github.sha }}-amd64
+          path: ${{ runner.temp }}/ci-meow-memory/
+          if-no-files-found: ignore
+          retention-days: 7
