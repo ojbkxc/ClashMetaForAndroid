@@ -19,6 +19,19 @@ public final class MeowCore {
         assert primary != null && !Arrays.equals(link, primary);
         assert call(2, link, "") == null;
         assert Arrays.equals(primary, call(2, Base64.getEncoder().encode(primary), ""));
+        StringBuilder large = new StringBuilder("{\"mode\":\"rule\",\"proxies\":[");
+        for (int i = 0; i < 500; i++) {
+            if (i != 0) large.append(',');
+            large.append("{\"name\":\"fixture ").append(i).append(' ').append("x".repeat(96))
+                .append("\",\"type\":\"anytls\",\"server\":\"example.invalid\",\"port\":443,\"password\":\"synthetic fixture only\",\"udp\":true}");
+        }
+        byte[] largePrimary = large.append("],\"rules\":[\"MATCH,REJECT\"]}").toString().getBytes(UTF_8);
+        byte[] largeEnvelope = Base64.getEncoder().encode(largePrimary);
+        assert largeEnvelope.length > 65_536;
+        assert Arrays.equals(largePrimary, call(2, largeEnvelope, ""));
+        assert Arrays.equals(largePrimary, call(1, largeEnvelope, ""));
+        assert new String(call(3, largePrimary, ""), UTF_8).startsWith("ok:");
+        assert call(3, largeEnvelope, "") != null && !new String(call(3, largeEnvelope, ""), UTF_8).startsWith("ok:");
         assert !new String(call(3, link, ""), UTF_8).startsWith("ok:");
         assert new String(call(3, primary, ""), UTF_8).startsWith("ok:");
         assert new String(call(4, primary, ""), UTF_8).equals("[\"Shared node\"]");

@@ -12,6 +12,7 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     RustCredentials(R.string.subscription_issue_rust_credentials),
     RustProtocol(R.string.subscription_issue_rust_protocol),
     RustRules(R.string.subscription_issue_rust_rules),
+    RustAppRoutes(R.string.subscription_issue_rust_app_routes),
     RustOptions(R.string.subscription_issue_rust_options),
     RustFormat(R.string.subscription_issue_rust_format),
     RustCore(R.string.subscription_issue_rust_core),
@@ -21,12 +22,13 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     Format(R.string.subscription_issue_format),
     PanelResponse(R.string.subscription_issue_panel_response),
     Storage(R.string.subscription_issue_storage),
+    StorageRecovery(R.string.subscription_issue_storage_recovery),
     Changed(R.string.subscription_issue_changed),
     Draft(R.string.subscription_issue_draft),
     Unknown(R.string.subscription_issue_unknown);
 
     val rustCompatibility: Boolean get() = this in setOf(
-        RustCredentials, RustProtocol, RustRules, RustOptions, RustFormat, RustCore
+        RustCredentials, RustProtocol, RustRules, RustAppRoutes, RustOptions, RustFormat, RustCore
     )
 
     /** Keep a disabled schedule disabled; permanent failures retry on the normal interval. */
@@ -91,6 +93,7 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
                 "subscription:rust:credentials" -> RustCredentials
                 "subscription:rust:protocol" -> RustProtocol
                 "subscription:rust:rules" -> RustRules
+                "subscription:rust:app-routes" -> RustAppRoutes
                 "subscription:rust:options" -> RustOptions
                 "subscription:rust:format" -> RustFormat
                 "subscription:rust:core" -> RustCore
@@ -99,6 +102,7 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
                 "subscription:invalid", "Invalid subscription URL", "Unsupported subscription URL scheme" -> Format
                 "panel:html", "panel:invalid" -> PanelResponse
                 "subscription:storage" -> Storage
+                "subscription:storage:recovery" -> StorageRecovery
                 "subscription:changed", "Account changed" -> Changed
                 "subscription:draft" -> Draft
                 else -> {

@@ -208,6 +208,7 @@ class ProfileManager(private val context: Context) : IProfileManager,
         ProfileProcessor.tryRead {
             if (store.activeProfile != expectedProfile) return@tryRead ""
             val dir = context.importedDir.resolve(expectedProfile.toString())
+            if (ProfileStorage.hasUnresolvedBackup(dir)) return@tryRead ""
             if (runCatching { dir.canonicalFile != dir.absoluteFile }.getOrDefault(true)) return@tryRead ""
             if (!current()) return@tryRead ""
             val names = com.github.kr328.clash.core.Clash.queryHomeRegionNames(dir) ?: return@tryRead ""
@@ -260,6 +261,7 @@ class ProfileManager(private val context: Context) : IProfileManager,
         val s = context.importedDir.resolve(source.toString())
         val t = context.pendingDir.resolve(target.toString())
 
+        ProfileStorage.requireSettled(s)
         if (!s.exists())
             throw FileNotFoundException("profile $source not found")
 

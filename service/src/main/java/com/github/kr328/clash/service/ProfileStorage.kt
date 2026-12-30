@@ -60,26 +60,36 @@ object ProfileStorage {
         }
     }
 
+    private fun previous(destination: File): File =
+        File(requireNotNull(destination.parentFile), ".${destination.name}.previous")
+
+    /** A backup found outside this call is not proof of a committed Room row.
+     * It may predate the second rename, or the process may have died between
+     * the second rename and persistence. With no transaction record there is
+     * no authority to choose either directory. Callers hold the profile edit lock.
+     */
+    fun hasUnresolvedBackup(destination: File): Boolean = previous(destination).exists()
+
+    fun requireSettled(destination: File) {
+        if (hasUnresolvedBackup(destination)) throw IOException("subscription:storage:recovery")
+    }
+
     /**
      * A subscription was last refreshed when its primary config was installed,
      * not when a cached rule/proxy provider happened to update. This matches the
-     * scheduler's clock and requires one stat regardless of the provider count.
+     * scheduler's clock without walking provider files; unknown interrupted
+     * installs do not advertise a successful update time.
      */
     fun subscriptionUpdatedAt(profileDir: File): Long =
-        profileDir.resolve("config.yaml").lastModified().takeIf { it > 0 } ?: -1L
+        if (hasUnresolvedBackup(profileDir)) -1L
+        else profileDir.resolve("config.yaml").lastModified().takeIf { it > 0 } ?: -1L
 
     suspend fun replace(staged: File, destination: File, persist: suspend () -> Unit) {
         require(staged.isDirectory)
         val dir = requireNotNull(destination.parentFile)
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Missing profile directory")
-        val backup = File(dir, ".${destination.name}.previous")
-        if (backup.exists()) {
-            if (!destination.exists()) {
-                if (!backup.renameTo(destination)) throw IOException("Cannot restore previous profile")
-            } else if (!backup.deleteRecursively()) {
-                throw IOException("Cannot prepare profile backup")
-            }
-        }
+        val backup = previous(destination)
+        requireSettled(destination)
         val hadPrevious = destination.exists()
         if (hadPrevious && !destination.renameTo(backup)) throw IOException("Cannot back up profile")
         var installed = false

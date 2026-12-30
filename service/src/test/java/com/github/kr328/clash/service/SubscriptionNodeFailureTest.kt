@@ -26,4 +26,20 @@ class SubscriptionNodeFailureTest {
             assertEquals(SubscriptionFailure.Unknown, SubscriptionFailure.from(Exception(text)))
         }
     }
+    @Test fun interruptedInstallHasAnExplicitStorageRecoveryMessage() {
+        val error = java.io.IOException("subscription:storage:recovery")
+        val recovery = SubscriptionFailure.from(error)
+        assertEquals(SubscriptionFailure.StorageRecovery, recovery)
+        assertEquals(R.string.subscription_issue_storage_recovery, recovery.messageId)
+        assertFalse(recovery.transient)
+        assertEquals(SubscriptionFailure.Storage, SubscriptionFailure.from(java.io.IOException("subscription:storage")))
+    }
+
+    @Test fun disabledRustAppRoutesHaveAnActionableCompatibilityMessage() {
+        val failure = SubscriptionFailure.from(IllegalStateException("subscription:rust:app-routes"))
+        assertEquals(SubscriptionFailure.RustAppRoutes, failure)
+        assertEquals(R.string.subscription_issue_rust_app_routes, failure.messageId)
+        assertTrue(failure.rustCompatibility)
+        assertFalse(failure.transient)
+    }
 }

@@ -468,3 +468,90 @@ fn primary_only_preserves_runtime_json_expansion_limit() {
         );
     }
 }
+
+#[test]
+fn large_strict_base64_mappings_use_decoded_tree_bounds() {
+    use rust_profile_import::normalize_primary_bytes;
+    for n in [500, 4096] {
+        let rows: Vec<Value>=(0..n).map(|i|json!({"name":format!("Japan fixture {i:04} {}","x".repeat(64)),"type":"anytls","server":"example.invalid","port":443,"password":"synthetic fixture only","udp":true})).collect();
+        let source =
+            serde_json::to_vec(&json!({"mode":"rule","proxies":rows,"rules":["MATCH,REJECT"]}))
+                .unwrap();
+        assert_eq!(
+            normalize(&source, Origin::Fetched).unwrap().kind(),
+            ImportKind::Native
+        );
+        let wrapped = general_purpose::STANDARD.encode(&source);
+        assert!(wrapped.len() > 65_536 && wrapped.len() <= MAX_BYTES);
+        let prepared = normalize(wrapped.as_bytes(), Origin::Fetched).unwrap();
+        assert_eq!(prepared.kind(), ImportKind::NativeBase64);
+        assert_eq!(prepared.primary_bytes(), source);
+        assert_eq!(
+            normalize_primary_bytes(wrapped.as_bytes(), Origin::Fetched).unwrap(),
+            source
+        );
+        assert_eq!(
+            prepared.runtime_bytes(),
+            normalize(&source, Origin::Fetched).unwrap().runtime_bytes()
+        );
+        if n == 500 {
+            assert!(normalize(format!("{wrapped}=").as_bytes(), Origin::Fetched).is_err());
+            let invalid = wrapped.replacen(&wrapped[..1], "%", 1);
+            assert!(normalize(invalid.as_bytes(), Origin::Fetched).is_err());
+        } else {
+            let url = general_purpose::URL_SAFE_NO_PAD.encode(&source);
+            let folded = format!("\u{feff}{} \r\n\t{}", &url[..70], &url[70..]);
+            assert_eq!(
+                normalize_primary_bytes(folded.as_bytes(), Origin::LocalFile).unwrap(),
+                source
+            );
+        }
+    }
+}
+#[test]
+fn long_non_envelope_or_bad_decoded_tree_does_not_bypass_limits() {
+    use rust_profile_import::normalize_primary_bytes;
+    let oversized_scalar = "a".repeat(65_537);
+    let non_mapping = general_purpose::STANDARD.encode("synthetic scalar ".repeat(5_000));
+    let mapping = YAML.replace("'000000'", &format!("'{oversized_scalar}'"));
+    let oversized_wrapped = general_purpose::STANDARD.encode(mapping.as_bytes());
+    for invalid in [
+        oversized_scalar.as_str(),
+        non_mapping.as_str(),
+        mapping.as_str(),
+        oversized_wrapped.as_str(),
+    ] {
+        for origin in [Origin::Fetched, Origin::LocalFile] {
+            assert_eq!(
+                normalize(invalid.as_bytes(), origin).err(),
+                Some(ImportError::Size)
+            );
+            assert_eq!(
+                normalize_primary_bytes(invalid.as_bytes(), origin),
+                Err(ImportError::Size)
+            );
+        }
+    }
+    let raw = vec![b'a'; MAX_BYTES + 1];
+    let envelope = general_purpose::STANDARD.encode(&raw);
+    assert!(envelope.len() > MAX_BYTES);
+    for input in [raw.as_slice(), envelope.as_bytes()] {
+        assert_eq!(
+            normalize(input, Origin::Fetched).err(),
+            Some(ImportError::Size)
+        );
+        assert_eq!(
+            normalize_primary_bytes(input, Origin::Fetched),
+            Err(ImportError::Size)
+        );
+    }
+    let mut rejected = String::from("# ");
+    rejected.push_str(&"padding".repeat(12_000));
+    rejected.push('\n');
+    rejected.push_str(&YAML.replace("type: anytls", "type: unsupported"));
+    let wrapped = general_purpose::STANDARD.encode(rejected.as_bytes());
+    assert_eq!(
+        normalize(wrapped.as_bytes(), Origin::Fetched).err(),
+        Some(ImportError::Protocol)
+    );
+}

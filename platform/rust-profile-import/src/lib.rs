@@ -198,6 +198,12 @@ fn prepare(
 fn native_envelope(bytes: &[u8]) -> Option<Vec<u8>> {
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
     let whitespace = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
+    // Reject non-envelope input before allocating a compacted copy.
+    if !bytes.iter().all(|b| {
+        b.is_ascii_alphanumeric() || whitespace(b) || matches!(b, b'+' | b'/' | b'-' | b'_' | b'=')
+    }) {
+        return None;
+    }
     let compact: Vec<u8>;
     let input = if bytes.iter().any(whitespace) {
         compact = bytes.iter().copied().filter(|b| !whitespace(b)).collect();
@@ -247,7 +253,19 @@ fn normalize_with<T>(
     }
     match tree::parse(bytes) {
         Ok(v) if v.is_object() => return finish(bytes.to_vec(), v, ImportKind::Native),
-        Err(ImportError::Size) => return Err(ImportError::Size),
+        Err(ImportError::Size) => {
+            // An encoded native profile may itself exceed the YAML scalar
+            // limit. Only retry a strict envelope that decodes to a mapping;
+            // the same decoded tree, profile, and runtime bounds still apply.
+            if let Some(decoded) = native_envelope(bytes) {
+                if let Ok(v) = tree::parse(&decoded) {
+                    if v.is_object() {
+                        return finish(decoded, v, ImportKind::NativeBase64);
+                    }
+                }
+            }
+            return Err(ImportError::Size);
+        }
         _ => {}
     }
     if let Some(decoded) = native_envelope(bytes) {

@@ -71,10 +71,7 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
     {
         return Err(E::ProfileOptions);
     }
-    let mut names: BTreeSet<String> = ["DIRECT", "REJECT", "GLOBAL"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut names: BTreeSet<&str> = ["DIRECT", "REJECT", "GLOBAL"].into_iter().collect();
     let rows = seq(top.get("proxies"))
         .filter(|p| !p.is_empty() && p.len() <= MAX_NODES)
         .ok_or(E::Proxies)?;
@@ -89,7 +86,7 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             return Err(E::NodeOptions);
         }
         let name = label(m.get("name")).ok_or(E::Proxies)?;
-        if !names.insert(name.to_owned())
+        if !names.insert(name)
             || string(m.get("server")).is_none_or(|v| v.trim().is_empty())
             || m.get("port")
                 .and_then(Value::as_u64)
@@ -181,7 +178,7 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             )
             .ok_or(E::Groups)?;
             let name = label(m.get("name")).ok_or(E::Groups)?;
-            if !names.insert(name.to_owned())
+            if !names.insert(name)
                 || !matches!(
                     string(m.get("type")),
                     Some("select" | "url-test" | "fallback")

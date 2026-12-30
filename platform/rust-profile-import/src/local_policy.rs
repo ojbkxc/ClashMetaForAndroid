@@ -351,12 +351,18 @@ pub fn prepare_local_policy(
     }
     applied_apps.sort_by(|a, b| a.package_name.cmp(&b.package_name));
 
-    let mut raw = rules[..rules.len() - 1].to_vec();
+    // The parsed tree is private. Move its already-validated authored rules
+    // rather than cloning every rule and retaining the original array.
+    let mut raw = std::mem::take(
+        tree.get_mut("rules")
+            .and_then(Value::as_array_mut)
+            .ok_or(PolicyError::Format)?,
+    );
+    let last = raw.pop().ok_or(PolicyError::Format)?;
     let mut expected = raw
         .iter()
         .map(|v| authored(v.as_str().ok_or(PolicyError::Format)?, false))
         .collect::<Result<Vec<_>, _>>()?;
-    let last = rules.last().ok_or(PolicyError::Format)?.clone();
     let terminal = authored(last.as_str().ok_or(PolicyError::Format)?, true)?;
 
     // BTreeMap orders custom exact hosts lexically as Go sort.Strings did.

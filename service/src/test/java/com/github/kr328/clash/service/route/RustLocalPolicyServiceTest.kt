@@ -88,4 +88,32 @@ class RustLocalPolicyServiceTest {
         assertEquals(128, RustLocalPolicyService.projectApps(original).routes.size)
         assertEquals(128, original.routes.size)
     }
+
+    @Test fun unwiredRustRejectsCurrentSavedAppOnlyPolicyWithoutChangingGoBytes() {
+        val original = LocalAppPolicy.empty(id).edit(app.packageName, app)
+        val bytes = LocalAppPolicyCodec.encode(id, original)
+        val projected = RustLocalPolicyService.projectApps(LocalAppPolicyCodec.decode(id, bytes))
+        val failure = runCatching { projected.requireUnwiredRustCompatible(source) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals("subscription:rust:app-routes", failure?.message)
+        // No app UID lookup, fingerprint rewrite or implicit reset on load.
+        assertArrayEquals(bytes, LocalAppPolicyCodec.encode(id, original))
+        assertEquals(fp, original.routes.single().fingerprint)
+        assertEquals(RustLocalPolicyService.STALE, projected.routes.single().fingerprint)
+    }
+
+    @Test fun unwiredRustOnlyProtectsPoliciesForTheExactCurrentSource() {
+        val empty = LocalAppPolicy.empty(id, "rust")
+        empty.requireUnwiredRustCompatible(source)
+        val unrelated = empty.edit(app.packageName, app.copy(source = "f".repeat(64)))
+        unrelated.requireUnwiredRustCompatible(source)
+        assertEquals(1, unrelated.routes.size)
+        val current = unrelated.edit(app.packageName, app)
+        val restored = LocalAppPolicyCodec.decode(id, LocalAppPolicyCodec.encode(id, current, "rust"), "rust")
+        assertEquals("subscription:rust:app-routes",
+            runCatching { restored.requireUnwiredRustCompatible(source) }.exceptionOrNull()?.message)
+        restored.reset().requireUnwiredRustCompatible(source)
+        assertEquals(1, restored.routes.size)
+        assertTrue(runCatching { empty.requireUnwiredRustCompatible("unknown") }.isFailure)
+    }
 }

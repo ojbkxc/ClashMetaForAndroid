@@ -113,4 +113,81 @@ class ProfileStorageLightweightTest {
         assertTrue(config.delete())
         assertEquals(-1L, ProfileStorage.subscriptionUpdatedAt(installed))
     }
+
+    @Test fun interruptedDirectorySwapNeverDeletesEitherVersionOrCommitsAnother() = runBlocking {
+        val installed = fixture()
+        val backup = File(folder.root, ".installed.previous").apply { mkdirs() }
+        backup.resolve("config.yaml").writeText("previous-known-config")
+        backup.resolve("provider").writeText("previous-provider")
+        installed.resolve("config.yaml").writeText("uncertain-new-config")
+        val stage = folder.newFolder("processing")
+        stage.resolve("config.yaml").writeText("next-candidate")
+        var commits = 0
+        try {
+            ProfileStorage.replace(stage, installed) { commits++ }
+            fail("An ambiguous prior swap must not be overwritten")
+        } catch (error: IOException) {
+            assertEquals("subscription:storage:recovery", error.message)
+        }
+        assertEquals(0, commits)
+        assertEquals("previous-known-config", backup.resolve("config.yaml").readText())
+        assertEquals("previous-provider", backup.resolve("provider").readText())
+        assertEquals("uncertain-new-config", installed.resolve("config.yaml").readText())
+        assertEquals("next-candidate", stage.resolve("config.yaml").readText())
+    }
+
+    @Test fun backupOnlyLayoutPreservesEvidenceWithoutGuessingMetadata() = runBlocking {
+        val installed = File(folder.root, "installed")
+        val backup = File(folder.root, ".installed.previous").apply { mkdirs() }
+        backup.resolve("config.yaml").writeText("prior-config")
+        val stage = folder.newFolder("processing")
+        stage.resolve("config.yaml").writeText("new-candidate")
+        var commits = 0
+        try {
+            ProfileStorage.replace(stage, installed) { commits++ }
+            fail("No authoritative previous metadata receipt")
+        } catch (error: IOException) {
+            assertEquals("subscription:storage:recovery", error.message)
+        }
+        assertEquals(0, commits)
+        assertFalse(installed.exists())
+        assertEquals("prior-config", backup.resolve("config.yaml").readText())
+        assertEquals("new-candidate", stage.resolve("config.yaml").readText())
+    }
+
+    @Test fun ambiguousPrimaryCannotAdvertiseFreshnessAndCleanProfilesStillWork() = runBlocking {
+        val installed = fixture()
+        assertFalse(ProfileStorage.hasUnresolvedBackup(installed))
+        ProfileStorage.requireSettled(installed)
+        assertTrue(ProfileStorage.subscriptionUpdatedAt(installed) > 0)
+        val backup = File(folder.root, ".installed.previous").apply { mkdirs() }
+        backup.resolve("config.yaml").writeText("old")
+        assertTrue(ProfileStorage.hasUnresolvedBackup(installed))
+        assertEquals(-1L, ProfileStorage.subscriptionUpdatedAt(installed))
+        try {
+            ProfileStorage.requireSettled(installed)
+            fail("Ambiguous primary must not load")
+        } catch (error: IOException) {
+            assertEquals("subscription:storage:recovery", error.message)
+        }
+        assertTrue(backup.resolve("config.yaml").isFile)
+        assertTrue(installed.resolve("config.yaml").isFile)
+    }
+
+    @Test fun ordinarySuccessfulCommitCleansTheBackupAndKeepsRefreshAvailable() = runBlocking {
+        val installed = fixture()
+        val stage = folder.newFolder("processing")
+        stage.resolve("config.yaml").writeText("fully-validated-candidate")
+        var commits = 0
+        ProfileStorage.replace(stage, installed) {
+            commits++
+            assertTrue(ProfileStorage.hasUnresolvedBackup(installed))
+        }
+        assertEquals(1, commits)
+        assertFalse(ProfileStorage.hasUnresolvedBackup(installed))
+        ProfileStorage.requireSettled(installed)
+        assertEquals("fully-validated-candidate", installed.resolve("config.yaml").readText())
+        assertTrue(ProfileStorage.subscriptionUpdatedAt(installed) > 0)
+        assertFalse(stage.exists())
+    }
 }

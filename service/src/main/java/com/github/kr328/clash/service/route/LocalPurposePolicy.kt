@@ -125,6 +125,7 @@ internal object LocalPurposePolicyCodec {
         require(bytes.size <= LocalPurposePolicy.MAX_POLICY_BYTES)
         // Malformed UTF-8 must not silently change a saved route identifier.
         val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        LocalPolicyJsonKeys.requireUnique(text)
         return json.decodeFromString(LocalPurposePolicy.serializer(), text).validate(id)
     }
 }

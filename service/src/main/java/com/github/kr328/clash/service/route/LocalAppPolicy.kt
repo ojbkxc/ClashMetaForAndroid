@@ -42,6 +42,16 @@ internal data class LocalAppPolicy(
         return copy(revision = UUID.randomUUID().toString(), routes = next).validate(UUID.fromString(profileId), engine)
     }
 
+    /** Disabled Rust routing cannot silently omit a saved same-source app
+     * rule, including a legacy Go binding projected as needing re-selection.
+     * Explicit empty Rust policy or rules for a different source are not claims
+     * about the current profile. No UID lookup or policy write is performed.
+     */
+    fun requireUnwiredRustCompatible(source: String) {
+        require(engine == "rust" && isDigest(source))
+        check(routes.none { it.source == source }) { "subscription:rust:app-routes" }
+    }
+
     fun reset(): LocalAppPolicy = if (routes.isEmpty()) this else
         copy(revision = UUID.randomUUID().toString(), routes = emptyList())
 
@@ -66,6 +76,7 @@ internal object LocalAppPolicyCodec {
     fun decode(id: UUID, data: ByteArray, engine: String = "go"): LocalAppPolicy {
         require(data.size <= LocalAppPolicy.MAX_BYTES)
         val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(data)).toString()
+        LocalPolicyJsonKeys.requireUnique(text)
         return json.decodeFromString(LocalAppPolicy.serializer(), text).validate(id, engine)
     }
 }

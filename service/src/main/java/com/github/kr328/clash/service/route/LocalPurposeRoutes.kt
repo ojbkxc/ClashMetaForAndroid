@@ -104,8 +104,11 @@ internal object LocalPurposeRoutes {
 
     private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it.toInt() and 255) }
 
-    fun configDigest(context: Context, id: UUID): String =
-        generation(context.importedDir.resolve(id.toString()).resolve("config.yaml"))
+    fun configDigest(context: Context, id: UUID): String {
+        val directory = context.importedDir.resolve(id.toString())
+        com.github.kr328.clash.service.ProfileStorage.requireSettled(directory)
+        return generation(directory.resolve("config.yaml"))
+    }
 
     private fun generation(path: File): String {
         val limit = 8L * 1024 * 1024

@@ -111,3 +111,35 @@ fn overflow_never_removes_authored_default_or_partial_rules() {
     assert!(out.get("yaml").is_none());
     assert!(out["expected"].is_null());
 }
+
+#[test]
+fn maximum_authored_rule_set_is_preserved_without_overlay_or_reordering() {
+    let mut authored: Vec<String> = (0..16383)
+        .map(|i| format!("DOMAIN-SUFFIX,Node{i}.example.invalid,Test"))
+        .collect();
+    authored.push("MATCH,REJECT".into());
+    let source = serde_json::to_vec(&json!({"mode":"rule","proxies":[{"name":"Test","type":"anytls","server":"example.invalid","port":443,"password":"synthetic"}],"rules":authored})).unwrap();
+    let req = LocalPolicyRequest {
+        profile_id: "11111111-1111-4111-8111-111111111111".into(),
+        revision: "22222222-2222-4222-8222-222222222222".into(),
+        source_digest: digest(&source),
+        websites: vec![],
+        apps: vec![],
+    };
+    let prepared = prepare_local_policy(&source, &req).unwrap();
+    let parsed: Value = serde_json::from_slice(prepared.runtime_bytes()).unwrap();
+    let original: Value = serde_json::from_slice(&source).unwrap();
+    assert_eq!(parsed["rules"], original["rules"]);
+    assert_eq!(prepared.expected.len(), 16384);
+    for (i, rule) in prepared.expected.iter().take(16383).enumerate() {
+        assert_eq!(rule.kind, "DomainSuffix");
+        assert_eq!(rule.payload, format!("node{i}.example.invalid"));
+        assert_eq!(rule.proxy, "Test");
+    }
+    let last = &prepared.expected[16383];
+    assert_eq!(last.kind, "Match");
+    assert_eq!(last.payload, "");
+    assert_eq!(last.proxy, "REJECT");
+    assert_eq!(prepared.source_digest, digest(&source));
+    assert_eq!(prepared.runtime_digest, digest(prepared.runtime_bytes()));
+}

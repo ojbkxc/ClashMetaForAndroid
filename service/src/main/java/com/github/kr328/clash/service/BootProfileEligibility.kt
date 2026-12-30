@@ -10,6 +10,8 @@ import com.github.kr328.clash.service.util.importedDir
 suspend fun hasBootEligibleProfile(context: Context): Boolean = ProfileProcessor.edit {
     val id = ServiceStore(context).activeProfile ?: return@edit false
     val imported = ImportedDao().queryByUUID(id) ?: return@edit false
-    val config = context.importedDir.resolve(id.toString()).resolve("config.yaml")
+    val dir = context.importedDir.resolve(id.toString())
+    if (ProfileStorage.hasUnresolvedBackup(dir)) return@edit false
+    val config = dir.resolve("config.yaml")
     bootProfileUsable(config.isFile && config.length() > 0L, imported.expire, System.currentTimeMillis())
 }

@@ -146,7 +146,8 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
                 if (Clash.isRust) Clash.stopTun()
                 D.recordServiceException(D.Source.PROFILE, e)
                 val subscriptionFailure = com.github.kr328.clash.service.SubscriptionFailure.from(e)
-                val message = if (subscriptionFailure.rustCompatibility)
+                val message = if (subscriptionFailure.rustCompatibility ||
+                    subscriptionFailure == com.github.kr328.clash.service.SubscriptionFailure.StorageRecovery)
                     com.github.kr328.clash.service.SubscriptionFailure.message(service, e)
                 else e.message ?: "Unknown"
                 val failure = LoadException(message, attempted, identityKnown)

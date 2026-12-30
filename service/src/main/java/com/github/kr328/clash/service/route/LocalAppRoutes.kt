@@ -129,10 +129,17 @@ internal object LocalAppRoutes {
      * subscription. Bad or missing package identity is skipped per binding. */
     fun prepare(context: Context, id: UUID, source: String, generation: String,
                 runtimeRevision: String = UUID.randomUUID().toString()): Plan? {
-        if (Clash.isRust && !Clash.rustPurposeWiringEnabled) return null
+        val unwiredRust = Clash.isRust && !Clash.rustPurposeWiringEnabled
         invalidate()
         val current = try { read(context, id) } catch (error: Exception) {
             if (Clash.isRust) throw IllegalStateException("Rust 应用分流设置无法读取，原配置未修改")
+            return null
+        }
+        if (unwiredRust) {
+            // Keep the existing website-equivalent fail-closed admission:
+            // missing Rust policies may project Go intent; do not start a
+            // Rust tunnel while a same-source app rule would be ignored.
+            current.requireUnwiredRustCompatible(source)
             return null
         }
         val candidates = current.routes.mapNotNull { binding ->
