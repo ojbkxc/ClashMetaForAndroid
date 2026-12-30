@@ -25,6 +25,8 @@ default = []
 local-cli = []
 rank-execution = ["dep:lxseek-rust-control", "dep:lxseek-rust-plugin-execution"]
 rank-execution-fixture = ["rank-execution"]
+rank-cli = ["local-cli", "rank-execution"]
+rank-cli-fixture = ["rank-cli"]
 
 [[bin]]
 name = "lxseek-plugin-manager"

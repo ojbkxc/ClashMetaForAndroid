@@ -138,7 +138,7 @@ jobs:
           cp platform/rust-plugin-execution/Cargo.lock ci-rank-guest/execution.lock
           (cd ci-rank-guest; sha256sum *.json *.txt *.log *.lock > SHA256SUMS)
           git diff --exit-code
-      - name: Verify reviewed local-owner PTY and supervisor-only rank path
+      - name: Verify reviewed local-owner PTY and optional offline rank CLI
         shell: bash
         env:
           CARGO_NET_OFFLINE: 'true'
@@ -158,24 +158,35 @@ jobs:
           manifest=platform/rust-plugin-manager/Cargo.toml
           common=(--locked --offline --target "$TARGET" --manifest-path "$manifest" --no-default-features)
           cargo "+$WASM_TC" fmt --manifest-path "$manifest" --all -- --check
-          cargo "+$WASM_TC" clippy "${common[@]}" --all-targets --features local-cli,rank-execution-fixture -- -D warnings
+          cargo "+$WASM_TC" clippy "${common[@]}" --all-targets --features rank-execution-fixture,rank-cli-fixture -- -D warnings
           for mode in debug release; do
             flags=()
             if [[ "$mode" == release ]]; then flags=(--release); fi
-            cargo "+$WASM_TC" test "${common[@]}" "${flags[@]}" --all-targets --features local-cli,rank-execution-fixture --no-run
-            timeout --kill-after=10s 90s cargo "+$WASM_TC" test "${common[@]}" "${flags[@]}" --all-targets --features local-cli,rank-execution-fixture \
+            cargo "+$WASM_TC" test "${common[@]}" "${flags[@]}" --all-targets --features rank-execution-fixture,rank-cli-fixture --no-run
+            timeout --kill-after=10s 90s cargo "+$WASM_TC" test "${common[@]}" "${flags[@]}" --all-targets --features rank-execution-fixture,rank-cli-fixture \
               -- --test-threads=1 2>&1 | tee "ci-rank-guest/owner-$mode-tests.log"
             for test in completed_consumption_is_bound_to_exact_input_and_snapshot exact_installed_state_drop_and_pinned_scope expired_stale_cancelled_and_wrong_confirmation_fail_closed final_consumption_rejects_authority_return_after_approval_expiry live::actual_signed_owner_tty_fixture real_owner_scope_denial_and_replay_no_worker; do
               grep -Ex "test rank_execution::tests::${test} \.\.\. ok" "ci-rank-guest/owner-$mode-tests.log"
             done
+            for test in rank_cli_tests::actual_rank_cli_changed_restored_inputs_and_wrong_digest_fail_closed rank_cli_tests::actual_rank_cli_pty_signed_worker_and_reopen_readback rank_command_help_is_feature_scoped; do
+              grep -Ex "test ${test} \.\.\. ok" "ci-rank-guest/owner-$mode-tests.log"
+            done
             if grep -Eq '^test result: ok\..*[1-9][0-9]* ignored' "ci-rank-guest/owner-$mode-tests.log"; then exit 1; fi
           done
-          for mode in default cli rank fixture; do
+          # Exercise the original metadata CLI with no rank feature. Its help
+          # and parser must not expose the optional rank-once command.
+          cargo "+$WASM_TC" test "${common[@]}" --features local-cli --test local_cli --no-run
+          timeout --kill-after=10s 90s cargo "+$WASM_TC" test "${common[@]}" --features local-cli --test local_cli rank_command_help_is_feature_scoped -- --exact --test-threads=1 \
+            2>&1 | tee ci-rank-guest/owner-metadata-only-tests.log
+          grep -Ex 'test rank_command_help_is_feature_scoped \.\.\. ok' ci-rank-guest/owner-metadata-only-tests.log
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' ci-rank-guest/owner-metadata-only-tests.log
+          for mode in default cli rank rank-cli fixture; do
             case "$mode" in
               default) f=();;
               cli) f=(--features local-cli);;
               rank) f=(--features rank-execution);;
-              fixture) f=(--features local-cli,rank-execution-fixture);;
+              rank-cli) f=(--features rank-cli);;
+              fixture) f=(--features rank-execution-fixture,rank-cli-fixture);;
             esac
             cargo "+$WASM_TC" tree "${common[@]}" "${f[@]}" --edges normal,build --prefix none --format '{p}|{f}' \
               > "ci-rank-guest/owner-$mode-graph.txt"
@@ -208,7 +219,7 @@ jobs:
           assert hashlib.sha256(lock).hexdigest()=="b8f27de5a452d041d42ba3468a3149464b729fdc1ab123e48325ecf7023b077c", "unreviewed manager lock"
           assert len(tomllib.loads(lock.decode())["package"])==58
           graph={}
-          for mode in ("default","cli","rank","fixture"):
+          for mode in ("default","cli","rank","rank-cli","fixture"):
               rows=set()
               raw=(dest/f"owner-{mode}-graph.txt").read_text()
               for line in raw.splitlines():
@@ -244,13 +255,17 @@ jobs:
           for mode in ("debug","release"):
               logs=(dest/f"owner-{mode}-tests.log").read_text()
               sums=re.findall(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored;",logs,re.M)
-              assert [int(n) for n in sums]==[20,0,5], "incomplete manager or CLI tests"
-              results[mode]={"passed":25,"failed":0,"ignored":0}
+              assert [int(n) for n in sums]==[20,0,8], "incomplete manager or CLI tests"
+              results[mode]={"passed":28,"failed":0,"ignored":0}
+          old_cli=(dest/"owner-metadata-only-tests.log").read_text()
+          assert re.search(r"^test rank_command_help_is_feature_scoped \.\.\. ok$",old_cli,re.M)
+          assert re.findall(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored;",old_cli,re.M)==["1"]
           receipt={"source_commit":os.environ["GITHUB_SHA"],"native_target":target,
                    "guest":{"bytes":len(guest),"sha256":guest_hash},
                    "worker":{"bytes":len(worker),"sha256":hashlib.sha256(worker).hexdigest()},
                    "manager_graph":graph,"tests":results,"real_owner_pty_fixture_verified":True,
-                   "same_catalogue_inactive_receipt_verified":True,"production_activation":False,
+                    "same_catalogue_inactive_receipt_verified":True,"production_activation":False,
+                   "foreground_rank_cli_fixture_verified":True,"metadata_only_help_and_rejection_verified":True,
                    "fixture_key_only":True,"device_verified":False,"release_eligible":False}
           (dest/"owner-receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
           print(json.dumps(receipt,sort_keys=True))

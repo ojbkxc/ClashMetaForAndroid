@@ -124,6 +124,14 @@ impl Drop for ChildGuard {
     }
 }
 fn tty(cmd: &mut Command, approve: bool, before_confirmation: impl FnOnce()) -> Output {
+    tty_review(cmd, approve, before_confirmation, true)
+}
+fn tty_review(
+    cmd: &mut Command,
+    approve: bool,
+    before_confirmation: impl FnOnce(),
+    management_only: bool,
+) -> Output {
     let (mut master, mut slave) = (-1, -1);
     // SAFETY: valid writable fd pointers, no terminal config outputs.
     assert_eq!(
@@ -177,13 +185,29 @@ fn tty(cmd: &mut Command, approve: bool, before_confirmation: impl FnOnce()) -> 
         if let Ok(text) = std::str::from_utf8(&prompt) {
             if let Some(line) = text
                 .lines()
-                .find(|l| l.starts_with("Type approve ") && l.ends_with("then Enter:"))
+                .find(|l| l.contains("Type approve ") && l.ends_with("then Enter:"))
             {
-                let sha = line.split_whitespace().nth(2).unwrap();
+                let sha = line
+                    .split_once("Type approve ")
+                    .unwrap()
+                    .1
+                    .split_whitespace()
+                    .next()
+                    .unwrap();
                 assert_eq!(sha.len(), 64);
-                let detail: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+                let detail: Value = text
+                    .lines()
+                    .find_map(|l| serde_json::from_str::<Value>(l).ok())
+                    .expect("typed local review");
                 assert_eq!(detail["review_sha"], sha);
-                assert_eq!(detail["detail"]["management_only"], true);
+                if management_only {
+                    assert_eq!(detail["detail"]["management_only"], true);
+                } else {
+                    assert_eq!(detail["detail"]["action"], "rank_hint_once");
+                    assert_eq!(detail["detail"]["persistent_grant"], false);
+                    assert!(detail["detail"].get("upload").is_none());
+                    assert!(detail["detail"].get("download").is_none());
+                }
                 break sha.to_owned();
             }
         }
@@ -371,3 +395,30 @@ fn actual_cli_lock_busy_and_permissions_bounds() {
     assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
     assert_eq!(f.output(&["list", SOURCE, s(&fifo)]).status.code(), Some(2));
 }
+
+#[test]
+fn rank_command_help_is_feature_scoped() {
+    let out = Command::new(env!("CARGO_BIN_EXE_lxseek-plugin-manager"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let help = String::from_utf8(out.stdout).unwrap();
+    #[cfg(feature = "rank-cli")]
+    assert!(help.contains("rank-once") && help.contains("not live VPN"));
+    #[cfg(not(feature = "rank-cli"))]
+    {
+        assert!(!help.contains("rank-once"));
+        let f = Fixture::new();
+        assert_eq!(f.output(&["rank-once", ID]).status.code(), Some(2));
+    }
+}
+
+#[cfg(all(
+    feature = "rank-cli-fixture",
+    target_pointer_width = "64",
+    target_endian = "little",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[path = "local_cli/rank_cli_tests.rs"]
+mod rank_cli_tests;

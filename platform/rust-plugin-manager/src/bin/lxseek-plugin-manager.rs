@@ -1,4 +1,4 @@
-//! Optional, foreground, management-only local CLI. No execution or downloads.
+//! Foreground local CLI: management by default; separate rank-cli feature for\n//! explicitly approved one-shot offline ranking. No downloads or background service.
 #[cfg(not(target_os = "linux"))]
 fn main() {
     eprintln!("unsupported_platform");
@@ -45,15 +45,15 @@ mod linux {
         offer: Option<(SourceId, PathBuf)>,
         rollback: Option<Digest>,
     }
-    fn parse(args: &[String]) -> Result<Args, Failure> {
-        if !(7..=10).contains(&args.len())
+    fn parse_base(args: &[String]) -> Result<Args, Failure> {
+        if args.len() < 6
             || args[0] != "--store"
             || args[2] != "--trust"
             || args[4] != "--trust-sha256"
         {
             return Err(Failure::Invalid);
         }
-        let mut parsed = Args {
+        let parsed = Args {
             root: args[1].clone().into(),
             trust: args[3].clone().into(),
             digest: Digest::parse(&args[5]).ok_or(Failure::Invalid)?,
@@ -70,6 +70,13 @@ mod linux {
         {
             return Err(Failure::Invalid);
         }
+        Ok(parsed)
+    }
+    fn parse(args: &[String]) -> Result<Args, Failure> {
+        if !(7..=10).contains(&args.len()) {
+            return Err(Failure::Invalid);
+        }
+        let mut parsed = parse_base(args)?;
         let make_offer = |s: &str, p: &str| {
             let path = PathBuf::from(p);
             if !path.is_absolute() || path.starts_with(&parsed.root) || path == parsed.trust {
@@ -350,16 +357,59 @@ mod linux {
             Failure::RecoveryRequired => 6,
         }
     }
+    #[cfg(all(
+        feature = "rank-cli",
+        target_pointer_width = "64",
+        target_endian = "little",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    mod rank_once;
+
+    fn dispatch(args: &[String]) -> Result<u8, Failure> {
+        #[cfg(all(
+            feature = "rank-cli",
+            target_pointer_width = "64",
+            target_endian = "little",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        if args.get(6).is_some_and(|command| command == "rank-once") {
+            return rank_once::run(args);
+        }
+        parse(args).and_then(run)
+    }
+
     pub fn main() -> u8 {
         let args = std::env::args_os()
             .skip(1)
             .map(|s| s.into_string().map_err(|_| Failure::Invalid))
             .collect::<Result<Vec<_>, _>>();
         if args.as_ref().is_ok_and(|a| a.as_slice() == ["--help"]) {
+            #[cfg(not(all(
+                feature = "rank-cli",
+                target_pointer_width = "64",
+                target_endian = "little",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )))]
             print!("{HELP}");
+            #[cfg(all(
+                feature = "rank-cli",
+                target_pointer_width = "64",
+                target_endian = "little",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ))]
+            {
+                print!(
+                    "{}",
+                    HELP.replace(
+                        "Metadata only; no plugin execution.",
+                        "Metadata commands do not execute plugins."
+                    )
+                );
+                print!("{}", rank_once::HELP);
+            }
             return 0;
         }
-        match args.and_then(|a| parse(&a)).and_then(run) {
+        match args.and_then(|a| dispatch(&a)) {
             Ok(code) => code,
             Err(failure) => {
                 // Stable redacted code only. No raw paths, file contents or
