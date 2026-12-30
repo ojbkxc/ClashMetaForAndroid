@@ -186,3 +186,94 @@ but FAILED with TransportUnavailable at pathname bind, exit101; no child
 positive connection claimed. Full feature suite on capable Linux CI
 remains required:
 `cargo test --locked --offline --features pathname-tests --lib`.
+
+## Optional one-use native localhost Web read adapter
+
+The independent `local-web-gateway` feature is **off by default**. It
+shares the existing strict projection parser and actual authenticated
+LocalManager/LocalPresentation. Unix IPC path, permissions and dependency
+pins remain unchanged. No default executable, listener, daemon, browser
+runtime, service registration, proxy/TUN, root or polling; no actual
+host-status/Ready claim. Static production WebUI remains OFFLINE and
+inert; headless status/readiness remains the separate host evidence
+pipeline.
+
+A trusted native host must explicitly authenticate its local operator
+and authorize this one read before calling
+`LocalWebGateway::bind_host_authorized` with a real, dedicated LocalOwner,
+original LocalManager and exact non-root real/effective UID. It constructs
+an actual read-only LocalPresentation (manage=false, not caller-provided)
+and actual 127.0.0.1 ephemeral TCP listener. No caller-chosen listen
+address, hostname or port. The move-only NativeWebReadHandoff contains a
+unique 256-bit native-only CSPRNG read secret, independent 128-bit CSRF,
+exact owner/session and independent 128-bit epoch. Never serialize,
+persist, log, place credentials in page/URL/cookies/DOM/browser storage or
+deliver them to an untrusted renderer. Only independently authenticated
+trusted native transport may inject the exact request headers. No
+production native launcher/authenticated handoff is implemented here;
+until one exists real browser access remains unsupported. Loopback
+alone is not authentication; TCP has no same-UID peer proof. The native
+host must retain authorization, independently verify actual current server/
+scope on publication and discard old views on retirement. Loopback
+port reuse/response trust are not solved by HTTP headers alone.
+
+One absolute 8-second deadline starts before bind. At most two connections:
+optional one harmless neutral GET / (no data, secret, startup or arbitrary
+static files), then one authenticated read-only POST /v1/plugin-inventory.
+POST requires exact Host/Origin, exact Content-Length: 0, no body, unique
+owner/session/epoch/CSRF/secret headers. GET allows absent or exact Origin,
+no credentials/body. Deny wrong/duplicate Host, missing/wrong/foreign/null
+Origin for POST, malformed/oversized headers, unrecognized names,
+queries, arbitrary methods/path, cookies, forwarded/proxy headers,
+transfer-encoding, partial data, already buffered surplus and wrong
+authorization. Browser Sec-Fetch-Site/Mode/Dest when present must match
+same-origin read. No OPTIONS/CORS/redirects, URL tokens or alternate
+transport; late pipelined bytes are never parsed and each connection
+closes after one response. Actual peer and local accepted socket must be
+IPv4 loopback. Local invalid connections can consume the short grant
+(no local DoS availability guarantee).
+
+Only after authorization obtains actual LocalPresentation.read, then
+uses strict common projection proof: exact schema/scope/stamp,
+read_only, management_only, activation null, no actions. No fabricated
+status or management action. Response max256 KiB JSON, exact length,
+no-store, no-referrer, no CORS, same-origin resource/opener policy,
+nosniff, denied frames and restrictive CSP. No reflected errors.
+Nonblocking I/O under one deadline; revocation gates writes. On failure,
+expiry, abandoned or successful read, gateway drops, revokes its gate
+and retires dedicated actual LocalPresentation/LocalOwner. Already
+delivered bytes cannot be recalled; native host must not treat a stale
+snapshot as current authorization. Trusted filesystem calls may not be
+interruptible; no output after discovering expiry/revocation. No defense
+claimed against host/root compromise, privileged interception or a
+compromised native adapter. Never use this as a browser write/approval
+or production authorization bridge.
+
+Verification (explicit feature and Linux non-root host):
+
+    cargo test --locked --offline --features local-web-gateway --lib
+    cargo test --locked --offline --release --features local-web-gateway --lib
+    cargo clippy --locked --offline --all-targets --all-features -- -D warnings
+    CHROMIUM_BINARY=/path/to/chromium cargo run --locked --offline --features local-web-gateway --example local_web_gateway_browser_fixture
+
+Example is explicit synthetic test only, not installed or packaged, and
+requires Python Playwright, Chromium and Node. Actual signed fixture store
+uses public test-only key and private temporary files. Actual Chromium
+navigates real localhost neutral GET and fetches real POST over TCP.
+Isolated fixture-only Playwright route continuation injects native headers
+into the exact HTTP request (never route fulfillment/fake response, page
+code, URL, storage or secret output). It checks no replay and consumes
+actual received read-only inventory in existing strict WebUI model in
+isolated Node with independent expected scope. No actual plugin execution,
+external network or production browser authentication. Example is not
+run by ordinary unit test/all-features CI; no fixture in product.
+Unix pathname tests remain distinct and require host support.
+
+Actual restored-source Debug 27/27 (22 previous IPC + 5 new HTTP
+tests, including 23 invalid request scenarios) and default-feature 22/22
+passed. The earlier temporary source before executor reset ran actual
+Chromium GET/POST, no replay, existing Web model and unchanged store
+successfully; browser fixture was reconstructed and now passes expected
+scope through stdin rather than command args. Final rebuilt Release,
+all-feature Clippy and Chromium acceptance remain to be run rather than
+assuming the earlier temporary evidence covers the reconstructed version.

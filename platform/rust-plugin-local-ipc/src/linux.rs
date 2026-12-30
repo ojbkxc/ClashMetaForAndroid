@@ -24,6 +24,10 @@ use std::{
 
 mod client;
 pub use client::*;
+#[cfg(feature = "local-web-gateway")]
+mod web_gateway;
+#[cfg(feature = "local-web-gateway")]
+pub use web_gateway::*;
 
 pub const SOCKET_NAME: &str = "plugins-read.sock";
 pub const MAX_SESSION_MS: u64 = 1_500;
