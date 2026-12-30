@@ -73,8 +73,11 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           seed="$RUNNER_TEMP/geo-seed-source/cmfa-v2.0.3-rust-pure-alpha-arm64-v8a-unsigned.apk"
+          # Keep all Gradle-generated project cache files outside the tracked
+          # checkout; both cells share one cache and the source diff stays strict.
           args=(-PcmfaEngine=rust -PcmfaRustNoGo=true -PcmfaGeoSeedExperiment=true
-                -PcmfaRustReleaseProfile=thin-lto-strip "-PcmfaGeoSeedSourceApk=$seed" --max-workers=3 --no-daemon)
+                -PcmfaRustReleaseProfile=thin-lto-strip "-PcmfaGeoSeedSourceApk=$seed" --max-workers=3 --no-daemon
+                --project-cache-dir "$RUNNER_TEMP/cmfa-geo-project-cache")
           mkdir -p ci-geo-experiment
           for mode in raw zstd; do
             tasks=(:app:assembleAlphaRelease)

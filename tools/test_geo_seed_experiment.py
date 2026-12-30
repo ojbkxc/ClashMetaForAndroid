@@ -77,6 +77,41 @@ class GeoExperimentTests(unittest.TestCase):
                 command = "apk=(fixture.apk); " + guard
                 self.assertNotEqual(subprocess.run(["bash", "-c", command], cwd=work, env=env).returncode, 0)
 
+    def test_workflow_all_gradle_invocations_share_external_project_cache(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/experiment-geo-seed.yaml").read_text()
+        args = workflow[workflow.index("args=("):workflow.index("mkdir -p ci-geo-experiment")]
+        calls = [line.strip() for line in workflow.splitlines()
+                 if line.strip().startswith("./gradlew ")]
+        self.assertEqual(len(calls), 2)
+        self.assertIn("--dry-run", calls[0])
+        self.assertIn("--stacktrace", calls[1])
+        # Preserve the full source-change check; don't exclude tracked caches.
+        self.assertIn("\n          git diff --exit-code\n", workflow)
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            work = temp / "checkout"
+            runner = temp / "runner temp"
+            work.mkdir()
+            runner.mkdir()
+            (work / "ci-geo-experiment").mkdir()
+            # Exercise actual workflow shell expansions using a recording shim,
+            # not claiming to execute Gradle or an Android build.
+            shim = work / "gradlew"
+            shim.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+            shim.chmod(0o700)
+            env = {**os.environ, "RUNNER_TEMP": str(runner)}
+            expected = str(runner / "cmfa-geo-project-cache")
+            for mode in ("raw", "zstd"):
+                for call in calls:
+                    command = ('set -euo pipefail; seed=fixture.apk; mode=' + mode +
+                               '; tasks=(:app:assembleAlphaRelease); ' + args + '\n' + call)
+                    actual = subprocess.check_output(["bash", "-c", command],
+                                                     cwd=work, env=env, text=True).splitlines()
+                    self.assertEqual(actual.count("--project-cache-dir"), 1)
+                    self.assertEqual(actual[actual.index("--project-cache-dir") + 1], expected)
+                    self.assertIn("-PcmfaGeoExperimentMode=" + mode, actual)
+
     def test_gradle_refuses_signing_configuration_only_in_experiment(self):
         source = (Path(__file__).resolve().parents[1] / "build.gradle.kts").read_text()
         guard = source[source.index('require(!geoSeedExperiment || ('):
