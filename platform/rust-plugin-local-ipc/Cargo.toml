@@ -1,0 +1,24 @@
+[package]
+name = "lxseek-rust-plugin-local-ipc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+publish = false
+license = "GPL-3.0-only"
+description = "Optional one-shot private Linux read-only plugin inventory IPC"
+
+[features]
+default = []
+pathname-tests = []
+
+[target.'cfg(target_os = "linux")'.dependencies]
+lxseek-rust-plugin-manager = { path = "../rust-plugin-manager" }
+lxseek-rust-plugin-contract = { path = "../rust-plugin-contract" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+getrandom = "=0.2.17"
+libc = "=0.2.192"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+lxseek-rust-plugin-package = { path = "../rust-plugin-package" }
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std","zeroize"] }

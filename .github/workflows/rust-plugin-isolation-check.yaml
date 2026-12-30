@@ -131,7 +131,7 @@ jobs:
           printf 'CARGO_TARGET_DIR=%s/optional-wasm-host-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           printf 'WASM_NATIVE_TOOLCHAIN=%s\nWASM_NATIVE_OS=%s\nWASM_NATIVE_ARCH=%s\n' \
             "$toolchain" "$native_os" "$native_arch" >> "$GITHUB_ENV"
-          for crate in rust-plugin-contract rust-plugin-package rust-plugin-runtime rust-aigx-connector rust-aigx-https rust-plugin-manager; do
+          for crate in rust-plugin-contract rust-plugin-package rust-plugin-runtime rust-aigx-connector rust-aigx-https rust-plugin-manager rust-plugin-local-ipc; do
             test -s "platform/$crate/Cargo.lock"
             cargo "+$toolchain" fetch --locked --manifest-path "platform/$crate/Cargo.toml"
           done
@@ -155,7 +155,7 @@ jobs:
           rustc "+$toolchain" --target "$TARGET" "$tmp/native.rs" -o "$probe"
           [[ "$("$probe" | tr -d '\r')" == "$WASM_NATIVE_OS|$WASM_NATIVE_ARCH|64" ]]
           "$py" -B tools/verify_plugin_isolation.py worker-header --target "$TARGET" "$probe" > ci-wasm-host/native-probe-header.json
-          for crate in rust-plugin-contract rust-plugin-package rust-plugin-runtime rust-aigx-connector rust-aigx-https rust-plugin-manager; do
+          for crate in rust-plugin-contract rust-plugin-package rust-plugin-runtime rust-aigx-connector rust-aigx-https rust-plugin-manager rust-plugin-local-ipc; do
             # Run true native host tests with locked dependencies. No data-plane,
             # user configuration, signer secrets, or mobile/desktop service.
             cargo "+$toolchain" fmt --manifest-path "platform/$crate/Cargo.toml" --all -- --check
@@ -181,6 +181,12 @@ jobs:
             cargo "+$toolchain" clippy --locked --offline --target "$TARGET" --manifest-path "$publisher_manifest" --all-targets --features offline-publisher -- -D warnings
             cargo "+$toolchain" test --locked --offline --target "$TARGET" --manifest-path "$publisher_manifest" --features offline-publisher 2>&1 | tee ci-wasm-host/plugin-publisher-test.log
             cargo "+$toolchain" test --locked --offline --release --target "$TARGET" --manifest-path "$publisher_manifest" --features offline-publisher 2>&1 | tee ci-wasm-host/plugin-publisher-release-test.log
+            # Unlike the restricted local development container, native runners must
+            # actually bind a private pathname and authenticate the real child peer.
+            ipc_manifest=platform/rust-plugin-local-ipc/Cargo.toml
+            cargo "+$toolchain" clippy --locked --offline --target "$TARGET" --manifest-path "$ipc_manifest" --all-targets --all-features -- -D warnings
+            cargo "+$toolchain" test --locked --offline --target "$TARGET" --manifest-path "$ipc_manifest" --features pathname-tests 2>&1 | tee ci-wasm-host/plugin-ipc-pathname-test.log
+            cargo "+$toolchain" test --locked --offline --release --target "$TARGET" --manifest-path "$ipc_manifest" --features pathname-tests 2>&1 | tee ci-wasm-host/plugin-ipc-pathname-release-test.log
             # Optional CLI has real local TTY/subprocess tests and no default runtime.
             manager_manifest=platform/rust-plugin-manager/Cargo.toml
             cargo "+$toolchain" clippy --locked --offline --target "$TARGET" --manifest-path "$manager_manifest" --all-targets --features local-cli -- -D warnings
