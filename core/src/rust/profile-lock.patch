@@ -1,0 +1,50 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1967,6 +1967,13 @@
+ ]
+
+ [[package]]
++name = "lxseek-rust-profile-stage"
++version = "0.1.0"
++dependencies = [
++ "sha2",
++]
++
++[[package]]
+ name = "managed"
+ version = "0.8.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -2049,6 +2056,7 @@
+  "libc",
+  "log",
+  "lwip",
++ "lxseek-rust-profile-stage",
+  "maxminddb",
+  "meow-api",
+  "meow-common",
+@@ -2062,6 +2070,7 @@
+  "parking_lot",
+  "rand 0.9.5",
+  "redb",
++ "rust-profile-import",
+  "serde",
+  "serde_json",
+  "serde_yaml",
+@@ -3006,6 +3015,17 @@
+ ]
+
+ [[package]]
++name = "rust-profile-import"
++version = "0.1.0"
++dependencies = [
++ "base64 0.22.1",
++ "granit-parser",
++ "serde",
++ "serde_json",
++ "sha2",
++]
++
++[[package]]
+ name = "rustc-hash"
+ version = "1.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"

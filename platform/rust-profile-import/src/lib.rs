@@ -92,6 +92,16 @@ pub fn checked_native_tree(bytes: &[u8]) -> Result<Value, ImportError> {
     gate::check(&value)?;
     Ok(value)
 }
+/// Installed primaries must be native. Only import may decode envelopes
+/// and local share links.
+pub fn checked_runtime(bytes: &[u8]) -> Result<String, ImportError> {
+    let tree = checked_native_tree(bytes)?;
+    let runtime = runtime_json(&tree).ok_or(ImportError::Format)?;
+    if runtime.len() > MAX_BYTES {
+        return Err(ImportError::Size);
+    }
+    Ok(runtime)
+}
 fn leaf_names(tree: &Value) -> Option<Vec<&str>> {
     let rows = tree.get("proxies")?.as_array()?;
     rows.iter()

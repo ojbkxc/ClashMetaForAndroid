@@ -1,0 +1,45 @@
+package io.github.madeye.meow.core;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
+
+// Same class and JVM descriptor as the Android binding. No network or live nodes.
+public final class MeowCore {
+    private native byte[] nativeProfile(int op, byte[] primary, byte[] request);
+    private byte[] call(int op, byte[] input, String request) {
+        return nativeProfile(op, input, request.getBytes(UTF_8));
+    }
+    private void exercise() throws Exception {
+        byte[] empty = new byte[0];
+        byte[] link = "anytls://fixture%3A%40%2F%23%3F%E5%AF%86@example.invalid:8443?sni=example.invalid#Shared%20node".getBytes(UTF_8);
+        byte[] primary = call(1, link, "");
+        assert primary != null && !Arrays.equals(link, primary);
+        assert call(2, link, "") == null;
+        assert Arrays.equals(primary, call(2, Base64.getEncoder().encode(primary), ""));
+        assert !new String(call(3, link, ""), UTF_8).startsWith("ok:");
+        assert new String(call(3, primary, ""), UTF_8).startsWith("ok:");
+        assert new String(call(4, primary, ""), UTF_8).equals("[\"Shared node\"]");
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(primary));
+        String args = "[\"PROXY\",\"Shared node\",\"" + digest + "\"";
+        String row = new String(call(5, primary, args + "]"), UTF_8);
+        assert row.matches("[0-9a-f]{64}");
+        assert Arrays.equals(link, call(6, primary, args + ",\"" + row + "\"]"));
+        assert call(6, primary, args + ",\"stale\"]") == null;
+        assert call(5, primary, args + ",\"" + row + "\"]") == null;
+        assert !new String(call(7, primary, "{}"), UTF_8).contains("fixture");
+        String meta = new String(call(8, empty, "[[\"upload=1;unknown=private;total=120\"],[\"6\"]]"), UTF_8);
+        assert meta.equals("[\"upload=1;total=120\",\"6\"]");
+        assert call(0, primary, "") == null;
+        assert call(4, new byte[(8 << 20) + 1], "") == null;
+        assert nativeProfile(7, primary, new byte[384 * 1024 + 1]) == null;
+        assert call(3, primary, "extra") == null;
+        System.out.println("Rust JNI profile checks passed");
+    }
+    public static void main(String[] args) throws Exception {
+        System.load(args[0]);
+        new MeowCore().exercise();
+    }
+}
