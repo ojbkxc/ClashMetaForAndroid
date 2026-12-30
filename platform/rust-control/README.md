@@ -182,3 +182,89 @@ No production executable is generated; library archive size is not a
 comparable daemon/APK or runtime memory measurement. No real engine,
 operating-system service, authorization UI, remote API or cross-platform
 device was run by these tests. Real integration is a separate milestone.
+
+## Supplemental host capability description (not control authority)
+
+`host_capability` adds an independent bounded presentation contract; the
+existing version-1 control `ReadStatus`, `Request`, `Grant`, approval,
+operation and effect-readback contracts are unchanged. Linux service/Web
+and later native Windows/macOS adapters may use it to describe **what is
+implemented and currently observed**, without inferring capability from an
+OS name, successful compilation, a design document, or an unverified test.
+
+The host supplies an adapter declaration for each supported feature (finite
+stable feature identifiers, reusing the existing mode/select `Capability`)
+and a *separate* actual feature-specific native availability receipt. They
+are in-process trusted typed inputs, intentionally not Deserialize/wire
+authority. Both bind the exact existing `SnapshotToken` (owner, profile
+revision, generation and state version) and producer monotonic capture
+milliseconds. Mismatched, duplicate, future, stale, contradictory or
+undeclared receipt inputs reject the whole capture. Receipts may not predate
+their declaration. The oldest evidence time owns a 5-second lifetime; later
+capture/read does not extend it. Missing or expired evidence projects
+Unknown. A changed token/clock regression retires that snapshot, rather
+than reusing an older successful row. The host must still recapture and
+discard on live grant/adapter changes; never keep this as a persistent
+capability registry.
+
+Read-only availability and provenance are deliberately distinct:
+
+| Input evidence | Presentation | Meaning |
+| --- | --- | --- |
+| No current declaration | Unknown | No evidence from this selected host |
+| Explicitly known absent adapter | Unsupported | Positive implementation knowledge, not inferred from OS |
+| Registered implemented adapter, no current check | Supported | Implemented only, not yet verified available |
+| Implemented adapter, actual current native availability | Verified | Availability evidence only, not actual operation or route success |
+| Implemented adapter, actual known OS consent gate | PermissionRequired | Consent check observed, not consent granted |
+| Implemented adapter, ambiguous/failed check | Unknown | Do not invent permission status from a generic error |
+| Experimental control-only candidate | ExperimentalControlOnly | Candidate, never a production-ready or permission action |
+| Experimental pass or block | ExperimentalControlOnly | Independent pass/block provenance, never production Verified |
+
+The view schema is separate, read-only, and exposes only finite enums and
+existing opaque snapshot identity. It is *not* yet added to the Web Frame,
+IPC, Android APK or any production UI. Existing authoritative checks and
+grant/projection fences always apply: the renderer may not construct
+receipts or use an availability display to grant read or write access.
+
+### Existing source boundaries
+
+- The current control `Capability` set and Ready evidence already gate
+  planning/apply. `control_offer_from_authorized_status` reuses a positive
+  actual current StatusRead offer (and does not infer negative support
+  from a missing flag/stopped state/pending unsettled action). It cannot
+  give the StatusRead-only reader a plan/apply grant or selected target.
+- `rust-host-autostart` already represents Unsupported/NeedsPermission/
+  Authorized and separate actual Registration/readback Status. Keep that
+  authoritative in its adapter. A local startup descriptor generator
+  alone is experimental; actual native authorization/availability can
+  describe a feature only when independently checked. Do not equate
+  readiness with Enabled registration, user preference or boot resume.
+- `rust-web-projection` already scopes `ReadCapability`, authenticated
+  grant, capture window, AccessState and cleanup evidence. Keep its
+  existing host applicability/permission/transport validation; the new
+  descriptor must not relax them. A Web or native screen may later
+  consume a host-captured view from its own authorized current scope
+  without using HostKind as an implicit implementation gate.
+- `rust-host` offline ValidationReceipt and lifecycle synthetic process
+  receipts establish only the actually exercised operation. They do not
+  prove daemon startup, working data plane, network reachability or user
+  authorization. The existing package filesystem support marks Linux a
+  candidate; optional macOS/Windows synthetic private-store probes also
+  explicitly keep production-store availability false.
+
+**Current native Windows evidence:** actual dual-architecture hosted run
+52847069932 linked/compiled but the ordinary-owner guard failed before
+storage primitives (0/1, nine fixtures did not run). Exact ordinary-child
+run 52850041869 observed NoLinkedToken and restricted process creation
+Win32 5 on both AMD64/ARM64, again no ordinary native fixture executed.
+Neither result is native storage readiness, nor proof that the user's
+Windows host cannot support it. Leave the Windows production adapter
+unavailable and probe experimental/blocked; future validation requires a
+real ordinary non-elevated Windows environment. No further runner
+permission/account/desktop changes or retries in that known blocked setup.
+
+These contracts are platform-neutral pure model tests. Native adapters
+must still supply actual permission and capability evidence before a
+consumer exposes a corresponding operation. Transitional tool/experimental
+receipts cannot be promoted across the feature, ownership, generation,
+maturity or grant boundaries.

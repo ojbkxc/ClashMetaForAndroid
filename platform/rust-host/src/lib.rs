@@ -173,3 +173,13 @@ pub mod offline_supervisor;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub mod journal;
+
+/// Optional pinned private Unix control-only engine fixture; not a VPN daemon.
+#[cfg(all(
+    feature = "control-fixture",
+    target_os = "linux",
+    target_pointer_width = "64",
+    target_endian = "little",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub mod control_fixture;

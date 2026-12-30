@@ -64,7 +64,7 @@ fn spawn(binary: &Path, dir: &Path) -> io::Result<OsChild> {
 const MAX_TEXT_BUSY_RETRIES: usize = 2;
 const TEXT_BUSY_RETRY_DELAY: Duration = Duration::from_millis(15);
 
-fn staged_identity(m: &fs::Metadata, uid: u32) -> Result<(u64, u64, u64), HostError> {
+pub(crate) fn staged_identity(m: &fs::Metadata, uid: u32) -> Result<(u64, u64, u64), HostError> {
     if !m.is_file()
         || m.uid() != uid
         || m.mode() & 0o777 != 0o500
@@ -77,7 +77,7 @@ fn staged_identity(m: &fs::Metadata, uid: u32) -> Result<(u64, u64, u64), HostEr
     Ok((m.dev(), m.ino(), m.len()))
 }
 
-fn reverify_staged(
+pub(crate) fn reverify_staged(
     binary: &Path,
     dir: &Path,
     expected: (u64, u64, u64),
@@ -168,7 +168,7 @@ fn spawn_text_busy(
     unreachable!()
 }
 
-fn pidfd(pid: u32) -> Result<OwnedFd, HostError> {
+pub(crate) fn pidfd(pid: u32) -> Result<OwnedFd, HostError> {
     // SAFETY: owned direct child has not been reaped; PID cannot be reused
     // while zombie. pidfd_open returns a new owned descriptor or -1.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) };
@@ -178,7 +178,7 @@ fn pidfd(pid: u32) -> Result<OwnedFd, HostError> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
 }
 
-fn identity(
+pub(crate) fn identity(
     pid: u32,
     binary: &Path,
     launch: Ticket,
@@ -223,7 +223,7 @@ fn identity(
     })
 }
 
-fn cancel(child: &mut OsChild, fd: Option<&OwnedFd>) {
+pub(crate) fn cancel(child: &mut OsChild, fd: Option<&OwnedFd>) {
     if let Some(fd) = fd {
         // SAFETY: only exact pidfd from our unreaped, direct child. No PID
         // lookup, process group, arbitrary user signal or foreign process.

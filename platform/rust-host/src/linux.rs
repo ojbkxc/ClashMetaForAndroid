@@ -199,6 +199,55 @@ pub(super) fn sandbox_filter() -> Vec<libc::sock_filter> {
     f
 }
 
+/// Control-only fixture isolation, separate from the offline filter above.
+/// Only local AF_UNIX sockets can be created; outbound connect, IP sockets,
+/// external process creation and io_uring are denied. No inherited socket
+/// survives exec. This is a trusted pinned engine with fixed configuration,
+/// not a general untrusted filesystem/syscall sandbox.
+#[cfg(feature = "control-fixture")]
+pub(super) fn unix_control_filter() -> Vec<libc::sock_filter> {
+    let mut f = vec![
+        stmt(LD_WORD_ABS, 4),
+        jump(JEQ, AUDIT_ARCH, 1, 0),
+        stmt(RET, RET_KILL),
+        stmt(LD_WORD_ABS, 0),
+    ];
+    #[cfg(target_arch = "x86_64")]
+    f.extend([jump(JSET, 0x40000000, 0, 1), stmt(RET, RET_KILL)]);
+    for nr in [libc::SYS_socket, libc::SYS_socketpair] {
+        f.extend([
+            jump(JEQ, nr as u32, 0, 4),
+            stmt(LD_WORD_ABS, 16),
+            jump(JEQ, libc::AF_UNIX as u32, 1, 0),
+            stmt(RET, EPERM_RET),
+            stmt(RET, RET_ALLOW),
+        ]);
+    }
+    for nr in [
+        libc::SYS_connect,
+        libc::SYS_io_uring_setup,
+        libc::SYS_io_uring_enter,
+        libc::SYS_io_uring_register,
+    ] {
+        f.extend([jump(JEQ, nr as u32, 0, 1), stmt(RET, EPERM_RET)]);
+    }
+    #[cfg(target_arch = "x86_64")]
+    for nr in [libc::SYS_fork, libc::SYS_vfork] {
+        f.extend([jump(JEQ, nr as u32, 0, 1), stmt(RET, EPERM_RET)]);
+    }
+    f.extend([
+        jump(JEQ, libc::SYS_clone3 as u32, 0, 1),
+        stmt(RET, ENOSYS_RET),
+        jump(JEQ, libc::SYS_clone as u32, 0, 4),
+        stmt(LD_WORD_ABS, 16),
+        jump(JSET, libc::CLONE_THREAD as u32, 1, 0),
+        stmt(RET, EPERM_RET),
+        stmt(RET, RET_ALLOW),
+        stmt(RET, RET_ALLOW),
+    ]);
+    f
+}
+
 /// SAFETY: pre_exec runs after fork, before exec. Only async-signal-safe
 /// syscalls, stack values and already-allocated filter storage are used.
 pub(super) fn isolate(filter: &[libc::sock_filter]) -> io::Result<()> {

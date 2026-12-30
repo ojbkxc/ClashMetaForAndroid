@@ -5,3 +5,5 @@ mod control;
 mod model;
 pub use control::*;
 pub use model::*;
+
+pub mod host_capability;

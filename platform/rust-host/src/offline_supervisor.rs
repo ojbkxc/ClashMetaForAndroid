@@ -358,4 +358,4 @@ fn elapsed(start: Instant) -> u64 {
     target_endian = "little",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
-mod linux_worker;
+pub(crate) mod linux_worker;

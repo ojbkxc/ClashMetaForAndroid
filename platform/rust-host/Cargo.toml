@@ -7,6 +7,11 @@ publish = false
 license = "GPL-3.0-only"
 description = "Operator-trusted host validation adapter, no service or network"
 
+[features]
+default = []
+control-fixture = ["dep:serde_json"]
+control-fixture-pinned-engine = ["control-fixture"]
+
 [dependencies]
 lxseek-rust-module-lifecycle = { path = "../rust-module-lifecycle" }
 
@@ -14,3 +19,4 @@ lxseek-rust-module-lifecycle = { path = "../rust-module-lifecycle" }
 libc = "=0.2.191"
 sha2 = "=0.10.9"
 tempfile = "=3.27.0"
+serde_json = { version = "=1.0.157", optional = true }
