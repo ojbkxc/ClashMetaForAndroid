@@ -5,6 +5,11 @@ use lxseek_rust_module_lifecycle as life;
 use serde_json::Value;
 use std::{fs, net::Shutdown, os::unix::fs::PermissionsExt, process::Command as OsCommand, thread};
 
+// Each real lab compiles a fixture and spawns a sandboxed worker. Keep
+// independent compiler/worker launches apart while preserving all racing
+// peers, deadlines and isolation checks inside each scenario.
+static REAL_LAB: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn id(x: u8) -> life::OpaqueId {
     life::OpaqueId::new([x; 16]).unwrap()
 }
@@ -407,6 +412,7 @@ fn assert_state(bytes: &[u8], state: &str) {
 
 #[test]
 fn actual_offline_child_exact_read_starting_stopping_and_clean_stopped() {
+    let _guard = REAL_LAB.lock().unwrap();
     let mut l = Lab::new(true);
     let (initial, _) = l.issue(10).unwrap();
     l.clean_response(initial, "stopped");
@@ -470,6 +476,7 @@ fn superseded_grant_replay_manager_change_and_broker_drop_revoked() {
 
 #[test]
 fn worker_changes_actual_slot_during_request_no_old_frame() {
+    let _guard = REAL_LAB.lock().unwrap();
     let mut l = Lab::new(true);
     let ticket = l.launch(Some(800));
     let child = l.wait_child(ticket);
@@ -607,6 +614,7 @@ fn assert_path_read(l: &mut Lab, epoch: u8, state: &str) {
 #[cfg(feature = "pathname-tests")]
 #[test]
 fn real_pathname_composition_reuses_same_broker_and_real_offline_receipts() {
+    let _guard = REAL_LAB.lock().unwrap();
     let mut l = Lab::new(true);
     let ticket = l.launch(None);
     let child = l.observe_child(ticket, 5);
@@ -748,6 +756,7 @@ fn trusted_client_read(l: &mut Lab, epoch: u8, state: crate::OfflineDisplayState
 #[cfg(feature = "pathname-tests")]
 #[test]
 fn real_pathname_minted_read_client_roundtrip_real_offline_broker_states() {
+    let _guard = REAL_LAB.lock().unwrap();
     let mut l = Lab::new(true);
     let ticket = l.launch(None);
     let child = l.observe_child(ticket, 5);

@@ -76,6 +76,18 @@ impl PreparedProfile {
     ) -> Result<std::collections::BTreeMap<String, LocalTarget>, LocalTargetError> {
         local_targets::checked_static_targets(&self.tree)
     }
+    /// Display-only static leaf names in source order for the Android globe.
+    /// The import gate already bounds rows and validates unique labels.
+    /// Reject the whole projection if any label cannot cross the UI boundary.
+    pub fn home_region_names(&self) -> Option<Vec<&str>> {
+        let rows = self.tree.get("proxies")?.as_array()?;
+        rows.iter()
+            .map(|row| {
+                let name = row.get("name")?.as_str()?;
+                (!name.chars().any(char::is_control)).then_some(name)
+            })
+            .collect()
+    }
     pub fn checked_tree(&self) -> &Value {
         &self.tree
     }

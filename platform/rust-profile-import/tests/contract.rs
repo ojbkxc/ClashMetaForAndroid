@@ -211,3 +211,28 @@ fn go_plain_merge_and_short_timestamp_cannot_synthesize_an_identity() {
         );
     }
 }
+
+#[test]
+fn globe_names_only_preserve_static_order_across_wrapping() {
+    let mut doc = share_doc(expected_row("anytls"));
+    let mut first = expected_row("hysteria2");
+    first["name"] = json!("東京 2");
+    doc["proxies"].as_array_mut().unwrap().insert(0, first);
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    let wrapped = general_purpose::STANDARD.encode(&bytes);
+    for input in [bytes.as_slice(), wrapped.as_bytes()] {
+        let profile = normalize(input, Origin::Fetched).unwrap();
+        let names = profile.home_region_names().unwrap();
+        assert_eq!(names, ["東京 2", "Shared node"]);
+        assert_eq!(profile.primary_bytes(), bytes);
+    }
+    doc["proxies"][0]["name"] = json!("unsafe\nlabel");
+    let unsafe_bytes = serde_json::to_vec(&doc).unwrap();
+    if let Ok(profile) = normalize(&unsafe_bytes, Origin::Fetched) {
+        assert!(profile.home_region_names().is_none());
+    }
+    for uri in [HY, ANY] {
+        let local = normalize(uri.as_bytes(), Origin::LocalFile).unwrap();
+        assert_eq!(local.home_region_names().unwrap(), ["Shared node"]);
+    }
+}

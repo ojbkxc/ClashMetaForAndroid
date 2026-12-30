@@ -71,3 +71,11 @@ differential checks are described in LOCAL-TARGET-MIGRATION.md. A separate
 actual pinned Meow final config validation, Android ARM64 build, JNI
 registration, device install/reload and complete foreign-format parity are
 **not** demonstrated by these host tests.
+
+### Home globe projection
+
+`PreparedProfile::home_region_names` borrows only static leaf names in source
+order from the checked tree. A control character invalidates the entire list.
+This skips a second parse and excludes group labels and connection fields.
+Keep names local to the existing region classifier. Android still needs to
+bind the read to the locked installed profile before replacing the Go call.
