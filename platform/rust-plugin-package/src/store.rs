@@ -3,8 +3,8 @@
 use crate::catalog::MAX_CATALOG;
 use crate::{
     CatalogDraft, CatalogModel as Catalog, CatalogStamp, CommitPlan, Digest, InstallIntent,
-    InstallState, Inventory, PackageError, ReadbackMatch, Receipt, Settlement, SourceId,
-    StoreError, TrustStore, VerifiedPluginPack, MAX_PACK,
+    InstallState, Inventory, ReadbackMatch, Receipt, Settlement, SourceId, StoreError, TrustStore,
+    VerifiedPluginPack, MAX_PACK,
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -280,6 +280,22 @@ impl PluginStore {
         let verified = trust.verify(source, bytes)?;
         let cat = self.current()?;
         let draft = cat.plan_install(&verified, intent)?;
+        // An update must not use an altered catalogue row as identity proof.
+        // Re-open the previous exact signed artifact before any candidate
+        // staging. Removed tombstones may have been explicitly purged;
+        // their durable kind/ABI and high-water identity remain authoritative.
+        if let Some(prior) = cat.entries.get(verified.manifest().id().as_str()) {
+            let old_pack = Digest::parse(&prior.pack_sha256).ok_or(StoreError::InvalidCatalog)?;
+            if prior.state != InstallState::Removed || exists(&pack_path(&self.root, old_pack))? {
+                self.checked_artifact(
+                    trust,
+                    intent.expected,
+                    verified.manifest().id().as_str(),
+                    old_pack,
+                    prior.state,
+                )?;
+            }
+        }
         self.stage_pack(&verified)?;
         self.commit(draft)
     }
@@ -483,17 +499,8 @@ impl InstalledArtifact<'_> {
         // catalogue advances or disables/removes it. The actual runtime
         // host must still bind its separate consent and live lease.
         let cat = self.store.current()?;
-        if cat.stamp()? != self.stamp
-            || cat.entries.get(&self.id).is_none_or(|r| {
-                r.state != self.state || Digest::parse(&r.pack_sha256) != Some(self.pack)
-            })
-        {
-            return Err(StoreError::Conflict);
-        }
         let verified = trust.verify(&self.source, &self.bytes)?;
-        if verified.pack_digest() != self.pack {
-            return Err(StoreError::Package(PackageError::Integrity));
-        }
+        cat.check_record(&verified, self.stamp, &self.id, self.pack, self.state)?;
         Ok(verified)
     }
     pub fn stamp(&self) -> CatalogStamp {

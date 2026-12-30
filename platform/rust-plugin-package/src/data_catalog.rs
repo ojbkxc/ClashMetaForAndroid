@@ -4,11 +4,12 @@
 use crate::{Digest, VerifiedPluginPack};
 use lxseek_rust_plugin_contract::{PluginAbi, PluginKind};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 pub const MAX_CATALOG_PAYLOAD: usize = 256 * 1024;
 pub const MAX_LABEL_ROWS: usize = 1024;
 pub const MAX_HOST_SERVICES: usize = 4096;
+const MAX_HOST_LABELS: usize = 3 * MAX_HOST_SERVICES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DataCatalogError {
@@ -36,12 +37,12 @@ fn service_id(value: &str) -> bool {
 /// A short display label, never a hyperlink, selector, rule, executable or
 /// credential. No bidi/zero-width/control characters or markup punctuation.
 /// The renderer must display it as inert plain text even after these checks.
-fn label(value: &str) -> bool {
+fn bounded_plain_text(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 192
         && value.chars().count() <= 64
         && value.trim() == value
-        && !value.to_ascii_lowercase().contains("www.")
+        && value.chars().any(char::is_alphanumeric)
         && value.chars().all(|c| {
             c.is_alphanumeric()
                 || matches!(
@@ -61,9 +62,13 @@ fn label(value: &str) -> bool {
                         | '、'
                 )
         })
-        && value.chars().any(char::is_alphanumeric)
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+fn label(value: &str) -> bool {
+    // Native labels may contain punctuation in actual official display
+    // names; a supplemental plugin label may not contain URL/path syntax.
+    bounded_plain_text(value) && !value.contains(['.', '/'])
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum LabelLocale {
     #[serde(rename = "en")]
     En,
@@ -144,40 +149,111 @@ pub(crate) fn validate_if_data(pack: &VerifiedPluginPack<'_>) -> Result<(), Data
     }
     Ok(())
 }
-/// Trusted host-provisioned stable IDs, not IDs parsed from a package.
-/// A missing/unknown ID never makes a new service or expands routing rules.
-pub struct ApprovedServiceIds(BTreeSet<String>);
-impl ApprovedServiceIds {
-    pub fn new(ids: impl IntoIterator<Item = String>) -> Result<Self, DataCatalogError> {
-        let mut set = BTreeSet::new();
-        for id in ids {
-            if !service_id(&id) || set.len() >= MAX_HOST_SERVICES || !set.insert(id) {
+/// A host-provisioned stable ID, locale and actual canonical native label,
+/// never supplied by a plugin. This does not grant routing permission.
+pub struct NativeServiceLabel {
+    id: String,
+    locale: LabelLocale,
+    text: String,
+}
+impl NativeServiceLabel {
+    pub fn new(
+        id: String,
+        locale: LabelLocale,
+        canonical_native_label: String,
+    ) -> Result<Self, DataCatalogError> {
+        if !service_id(&id) || !bounded_plain_text(&canonical_native_label) {
+            return Err(DataCatalogError::Format);
+        }
+        Ok(Self {
+            id,
+            locale,
+            text: canonical_native_label,
+        })
+    }
+}
+/// Exact native label/locale registry from the trusted host, not any
+/// label, identity or scope parsed from an untrusted pack.
+pub struct ApprovedNativeLabels(BTreeMap<String, BTreeMap<LabelLocale, String>>);
+impl ApprovedNativeLabels {
+    pub fn new(
+        rows: impl IntoIterator<Item = NativeServiceLabel>,
+    ) -> Result<Self, DataCatalogError> {
+        let mut result: BTreeMap<String, BTreeMap<LabelLocale, String>> = BTreeMap::new();
+        let mut count = 0usize;
+        for row in rows {
+            count += 1;
+            if count > MAX_HOST_LABELS
+                || (!result.contains_key(&row.id) && result.len() >= MAX_HOST_SERVICES)
+            {
+                return Err(DataCatalogError::Format);
+            }
+            if result
+                .entry(row.id)
+                .or_default()
+                .insert(row.locale, row.text)
+                .is_some()
+            {
                 return Err(DataCatalogError::Format);
             }
         }
-        if set.is_empty() {
+        if result.is_empty() {
             return Err(DataCatalogError::Format);
         }
-        Ok(Self(set))
+        Ok(Self(result))
+    }
+    fn get(&self, id: &str, locale: LabelLocale) -> Option<(&str, &str)> {
+        let (native_id, localized) = self.0.get_key_value(id)?;
+        Some((native_id.as_str(), localized.get(&locale)?.as_str()))
     }
 }
-/// Pure display projection bound to immutable signed bytes. This cannot
-/// change the actual catalog, service identity, matching or any network rule.
-pub struct VerifiedDataCatalog {
+/// Paired, separately marked display values. The stable primary identity
+/// and native label are always supplied by the approved host catalogue,
+/// never replaced or returned by the plugin. Render supplemental label
+/// inertly and separately. Do not linkify or interpret it as identity.
+pub struct SupplementalServiceLabel<'a> {
+    native_id: &'a str,
+    native_label: &'a str,
+    locale: LabelLocale,
+    supplemental: &'a str,
+    source_pack: Digest,
+}
+impl<'a> SupplementalServiceLabel<'a> {
+    pub fn native_id(&self) -> &'a str {
+        self.native_id
+    }
+    pub fn canonical_native_label(&self) -> &'a str {
+        self.native_label
+    }
+    pub fn locale(&self) -> LabelLocale {
+        self.locale
+    }
+    pub fn signed_supplemental_text(&self) -> &'a str {
+        self.supplemental
+    }
+    pub fn source_pack_digest(&self) -> Digest {
+        self.source_pack
+    }
+}
+/// Pure display projection bound to exact signed bytes and reviewed immutable
+/// native label registry. The trusted host retires it when either scope changes.
+/// It cannot change actual service identity, matching or network rules.
+pub struct VerifiedDataCatalog<'a> {
     pack: Digest,
     payload: Digest,
     entries: Vec<Row>,
+    approved: &'a ApprovedNativeLabels,
 }
-impl VerifiedDataCatalog {
+impl<'a> VerifiedDataCatalog<'a> {
     pub fn decode(
         pack: &VerifiedPluginPack<'_>,
-        approved: &ApprovedServiceIds,
+        approved: &'a ApprovedNativeLabels,
     ) -> Result<Self, DataCatalogError> {
         let parsed = decode(pack)?;
         if parsed
             .entries
             .iter()
-            .any(|r| !approved.0.contains(&r.service_id))
+            .any(|row| approved.get(&row.service_id, row.locale).is_none())
         {
             return Err(DataCatalogError::UnapprovedService);
         }
@@ -185,6 +261,7 @@ impl VerifiedDataCatalog {
             pack: pack.pack_digest(),
             payload: pack.payload_digest(),
             entries: parsed.entries,
+            approved,
         })
     }
     pub fn pack_digest(&self) -> Digest {
@@ -193,13 +270,25 @@ impl VerifiedDataCatalog {
     pub fn payload_digest(&self) -> Digest {
         self.payload
     }
-    pub fn label(&self, id: &str, locale: LabelLocale) -> Option<&str> {
-        self.entries
+    pub fn supplemental_label(
+        &self,
+        id: &str,
+        locale: LabelLocale,
+    ) -> Option<SupplementalServiceLabel<'_>> {
+        let index = self
+            .entries
             .binary_search_by(|r| {
                 (r.service_id.as_str(), r.locale.as_str()).cmp(&(id, locale.as_str()))
             })
-            .ok()
-            .map(|i| self.entries[i].label.as_str())
+            .ok()?;
+        let (native_id, native_label) = self.approved.get(id, locale)?;
+        Some(SupplementalServiceLabel {
+            native_id,
+            native_label,
+            locale,
+            supplemental: self.entries[index].label.as_str(),
+            source_pack: self.pack,
+        })
     }
     pub fn len(&self) -> usize {
         self.entries.len()

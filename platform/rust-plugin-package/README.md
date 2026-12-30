@@ -75,7 +75,8 @@ access. Pack objects are immutable content-addressed regular files
 bytes. Catalog is authoritative, never an inferred installed state from
 file presence; pack orphans alone are not executable.
 
-One canonical bounded `catalog.json` records a revision, identity/source,
+One canonical bounded `catalog.json` (local schema 2) records a revision,
+verified immutable kind/ABI, identity/source,
 signer actual key digest, current exact pack/manifest/payload digests and
 version, installation state and highest accepted version+pack digest, with
 at most one exact previous rollback record. Max 128 identities including
@@ -179,6 +180,19 @@ actual installation success. Uncertain effects are never automatically
 replayed. Linux uses this shared planner through its actual entry points,
 and tests compare the plan bytes and real file byte for byte.
 
+Stable package identity includes signed manifest kind and ABI in addition to
+source, signer key and plugin id. A new version of the same id cannot
+transition between DataPack and CoreWasm or change ABI, even after
+uninstall/tombstone; use a distinct reviewed identity for a different kind.
+Actual upgrade re-verifies the current installed immutable signed artifact
+before staging (a deliberately purged removed tombstone preserves its
+prior durable verified kind and anti-rollback identity); all reads/reopen/
+rollback verify signed kind/ABI against the actual catalogue. Local schema
+1 lacked that proof and was never released to production users. It is
+rejected without auto-rewriting, deleting or guessing kind from byte names;
+preserve old/current/pending files for separately reviewed recovery. A
+valid schema 2 pending stage still obeys exact before/after receipt rules.
+
 The sole admitted typed `data_pack` payload format in this candidate is
 a compact canonical JSON object in this exact order:
 
@@ -202,14 +216,23 @@ trusted host approval remain necessary.
 Signed package verification commits to the exact canonical payload;
 installation/rollback/reopen additionally reject malformed or unrecognized
 data shape (signed arbitrary bytes alone no longer suffice for an installed
-data catalogue). `ApprovedServiceIds` is explicitly provisioned by the
-trusted host from its existing reviewed service registry (bounded 4096
-unique exact IDs, never derived from plugin text). Only
+data catalogue). `ApprovedNativeLabels` is explicitly provisioned by the trusted host
+from the existing reviewed registry (bounded 4096 stable IDs and at most
+three exact locale labels per ID, never derived from plugin text). Only
 `VerifiedDataCatalog::decode` of currently verified immutable signed
-bytes against that allowlist produces a display-only label projection;
-unknown service ID rejects the whole pack. The host may approve a label
-override only while the exact installed digest, current catalogue stamp,
-source trust and presentation permission remain current. No new service,
+bytes against that exact native-label registry produces a display-only
+projection; an unknown service ID or missing exact locale rejects the whole
+pack. `supplemental_label` returns an inseparable typed pairing of the
+canonical native ID and primary label with signed pack digest and separately
+marked supplementary text. The supplementary field excludes URL/path
+punctuation (including dot, slash, colon, @); the renderer must not linkify
+it. Unicode lookalikes cannot be reliably eliminated by string validation,
+so the host must always retain native identity and primary canonical label,
+display signed text as a distinct optional supplement, never as the primary
+label or an identity, routing target or security prompt. The host keeps
+the exact installed digest, current catalogue stamp, source trust,
+native-label registry and presentation permission current and retires the
+projection if any change. No new service,
 domain equivalence, routing change or default activation occurs. A typed
 data pack does not link or start any WASM engine, and the ordinary APK
 still does not link this optional crate. The source format is independent

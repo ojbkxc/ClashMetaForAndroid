@@ -2,11 +2,12 @@
 //! adapter that actually owns the store lock and durable publication can
 //! issue a committed receipt. A model or byte comparison is not authority.
 use crate::{Digest, PackageError, SourceId, VerifiedPluginPack};
-use lxseek_rust_plugin_contract::{PluginId, PluginVersion, SignerId};
+use lxseek_rust_plugin_contract::{PluginAbi, PluginId, PluginKind, PluginVersion, SignerId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub(crate) const MAX_CATALOG: usize = 1024 * 1024;
 const MAX_IDENTITIES: usize = 128;
+const CATALOG_SCHEMA: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreError {
@@ -18,6 +19,7 @@ pub enum StoreError {
     RecoveryRequired,
     Downgrade,
     SourceChange,
+    KindChange,
     Capacity,
     Disabled,
     Missing,
@@ -87,6 +89,8 @@ pub enum InstallState {
 #[serde(deny_unknown_fields)]
 pub struct Record {
     pub version: String,
+    pub kind: PluginKind,
+    pub abi: PluginAbi,
     pub source_id: String,
     pub signer_id: String,
     pub signer_key_sha256: String,
@@ -116,6 +120,13 @@ impl Record {
         }
     }
     fn valid_versions(&self) -> bool {
+        if !matches!(
+            (self.kind, self.abi),
+            (PluginKind::CoreWasm, PluginAbi::Core1V1) | (PluginKind::DataPack, PluginAbi::DataV1)
+        ) {
+            return false;
+        }
+
         let (Ok(current), Ok(high)) = (
             PluginVersion::parse(&self.version),
             PluginVersion::parse(&self.highest_version),
@@ -150,7 +161,7 @@ pub struct Inventory {
 }
 impl CatalogModel {
     pub fn encode(&self) -> Result<Vec<u8>, StoreError> {
-        if self.schema != 1
+        if self.schema != CATALOG_SCHEMA
             || self.entries.len() > MAX_IDENTITIES
             || self.entries.iter().any(|(k, v)| {
                 PluginId::parse(k).is_err()
@@ -235,7 +246,7 @@ impl CatalogModel {
     /// root when an actual adapter durably initializes it.
     pub fn empty() -> Self {
         Self {
-            schema: 1,
+            schema: CATALOG_SCHEMA,
             revision: 0,
             entries: BTreeMap::new(),
         }
@@ -290,6 +301,12 @@ impl CatalogModel {
         let mut new_state = InstallState::Inactive;
         let mut rollback = None;
         if let Some(old) = previous {
+            // The canonical stable plugin id fixes its code/data kind and ABI,
+            // including tombstones. A signed new version cannot convert it
+            // into executable code (or the reverse) under old identity.
+            if old.kind != verified.manifest().kind() || old.abi != verified.manifest().abi() {
+                return Err(StoreError::KindChange);
+            }
             if old.source_id != verified.source().as_str()
                 || old.signer_id != signer
                 || old.signer_key_sha256 != verified.signer_key_digest().hex()
@@ -327,6 +344,8 @@ impl CatalogModel {
             id.to_owned(),
             Record {
                 version: v.to_owned(),
+                kind: verified.manifest().kind(),
+                abi: verified.manifest().abi(),
                 source_id: verified.source().as_str().to_owned(),
                 signer_id: signer.to_owned(),
                 signer_key_sha256: verified.signer_key_digest().hex(),
@@ -421,6 +440,8 @@ impl CatalogModel {
             || verified.source().as_str() != row.source_id
             || verified.manifest().id().as_str() != id
             || verified.manifest().version().as_str() != prior.version
+            || verified.manifest().kind() != row.kind
+            || verified.manifest().abi() != row.abi
             || verified.manifest().signer_id().as_str() != row.signer_id
             || verified.signer_key_digest().hex() != row.signer_key_sha256
             || verified.manifest_digest().hex() != prior.manifest_sha256
@@ -484,6 +505,8 @@ impl CatalogModel {
             || verified.source().as_str() != record.source_id
             || verified.manifest().id().as_str() != id
             || verified.manifest().version().as_str() != record.version
+            || verified.manifest().kind() != record.kind
+            || verified.manifest().abi() != record.abi
             || verified.manifest().signer_id().as_str() != record.signer_id
             || verified.signer_key_digest().hex() != record.signer_key_sha256
             || verified.manifest_digest().hex() != record.manifest_sha256

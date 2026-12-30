@@ -250,8 +250,16 @@ const LABELS: &str = concat!(
     "{\"service_id\":\"demo-chat\",\"locale\":\"zh-Hans\",\"label\":\"示例聊天\"},",
     "{\"service_id\":\"demo-chat\",\"locale\":\"zh-Hant\",\"label\":\"示例聊天\"}]}"
 );
-fn approved_services() -> ApprovedServiceIds {
-    ApprovedServiceIds::new(["demo-chat".to_string()]).unwrap()
+fn native_label(id: &str, locale: LabelLocale, text: &str) -> NativeServiceLabel {
+    NativeServiceLabel::new(id.to_owned(), locale, text.to_owned()).unwrap()
+}
+fn approved_services() -> ApprovedNativeLabels {
+    ApprovedNativeLabels::new([
+        native_label("demo-chat", LabelLocale::En, "Canonical Native Chat"),
+        native_label("demo-chat", LabelLocale::ZhHans, "原生聊天"),
+        native_label("demo-chat", LabelLocale::ZhHant, "原生聊天繁體"),
+    ])
+    .unwrap()
 }
 #[test]
 fn signed_data_pack_projects_only_host_approved_labels_no_execution() {
@@ -263,16 +271,25 @@ fn signed_data_pack_projects_only_host_approved_labels_no_execution() {
     assert_eq!(view.pack_digest(), Digest::of(&bytes));
     assert_eq!(view.payload_digest(), Digest::of(LABELS.as_bytes()));
     assert_eq!(view.len(), 3);
-    assert_eq!(
-        view.label("demo-chat", LabelLocale::En),
-        Some("Example Chat")
-    );
-    assert_eq!(
-        view.label("demo-chat", LabelLocale::ZhHans),
-        Some("示例聊天")
-    );
-    assert_eq!(view.label("other", LabelLocale::En), None);
-    let unknown = ApprovedServiceIds::new(["existing-other".to_string()]).unwrap();
+    let english = view
+        .supplemental_label("demo-chat", LabelLocale::En)
+        .unwrap();
+    assert_eq!(english.native_id(), "demo-chat");
+    assert_eq!(english.canonical_native_label(), "Canonical Native Chat");
+    assert_eq!(english.signed_supplemental_text(), "Example Chat");
+    assert_eq!(english.source_pack_digest(), Digest::of(&bytes));
+    let chinese = view
+        .supplemental_label("demo-chat", LabelLocale::ZhHans)
+        .unwrap();
+    assert_eq!(chinese.canonical_native_label(), "原生聊天");
+    assert_eq!(chinese.signed_supplemental_text(), "示例聊天");
+    assert!(view.supplemental_label("other", LabelLocale::En).is_none());
+    let unknown = ApprovedNativeLabels::new([native_label(
+        "existing-other",
+        LabelLocale::En,
+        "Existing Other",
+    )])
+    .unwrap();
     assert_eq!(
         VerifiedDataCatalog::decode(&verified, &unknown).err(),
         Some(DataCatalogError::UnapprovedService)
@@ -304,6 +321,8 @@ fn data_payload_strictly_rejects_mutating_unbounded_or_ambiguous_content() {
         ),
         LABELS.replace("Example Chat", "<script>"),
         LABELS.replace("Example Chat", "www.fixture.invalid"),
+        LABELS.replace("Example Chat", "fixture.invalid"),
+        LABELS.replace("Example Chat", "fixture/path"),
         LABELS.replace("Example Chat", "https://fixture.invalid"),
         LABELS.replace("Example Chat", "Example\\u202e"),
         LABELS.replace("Example Chat", &"a".repeat(65)),
@@ -337,8 +356,12 @@ fn data_payload_strictly_rejects_mutating_unbounded_or_ambiguous_content() {
         VerifiedDataCatalog::decode(&verified, &approved).err(),
         Some(DataCatalogError::Size)
     );
-    assert!(ApprovedServiceIds::new(Vec::<String>::new()).is_err());
-    assert!(ApprovedServiceIds::new(["demo-chat".to_string(), "demo-chat".to_string()]).is_err());
+    assert!(ApprovedNativeLabels::new(Vec::<NativeServiceLabel>::new()).is_err());
+    assert!(ApprovedNativeLabels::new([
+        native_label("demo-chat", LabelLocale::En, "A"),
+        native_label("demo-chat", LabelLocale::En, "B")
+    ])
+    .is_err());
 }
 #[test]
 fn pure_portable_catalog_drafts_do_not_assert_commit_or_create_store_authority() {
@@ -453,6 +476,85 @@ fn pure_portable_catalog_drafts_do_not_assert_commit_or_create_store_authority()
         .unwrap();
     assert_eq!(final_row.state, InstallState::Removed);
     assert_eq!(final_row.highest_version, "2.0.0");
+}
+
+#[test]
+fn canonical_native_identity_is_never_replaced_even_by_signed_lookalike_text() {
+    // Cyrillic Е (not ASCII E) is deliberately retained as supplemental
+    // text only. Unicode visual similarity must not become service identity.
+    let text = LABELS.replace("Example Chat", "Еxample Chat");
+    let raw = signed_data("1.0.0", text.as_bytes());
+    let proof = trust().verify(&source(), &raw).unwrap();
+    let approved = approved_services();
+    let catalog = VerifiedDataCatalog::decode(&proof, &approved).unwrap();
+    let pair = catalog
+        .supplemental_label("demo-chat", LabelLocale::En)
+        .unwrap();
+    assert_eq!(pair.native_id(), "demo-chat");
+    assert_eq!(pair.canonical_native_label(), "Canonical Native Chat");
+    assert_eq!(pair.signed_supplemental_text(), "Еxample Chat");
+    assert_eq!(pair.locale(), LabelLocale::En);
+    let missing_locale =
+        ApprovedNativeLabels::new([native_label("demo-chat", LabelLocale::En, "Canonical Chat")])
+            .unwrap();
+    assert_eq!(
+        VerifiedDataCatalog::decode(&proof, &missing_locale).err(),
+        Some(DataCatalogError::UnapprovedService)
+    );
+}
+
+#[test]
+fn same_identity_cannot_change_kind_or_abi_even_after_removal() {
+    use lxseek_rust_plugin_contract::{PluginAbi, PluginKind};
+    let policy = trust();
+    let data_v1 = signed_data("1.0.0", LABELS.as_bytes());
+    let core_v1 = package("1.0.0", b"core fixture");
+    let data_v2 = signed_data("2.0.0", LABELS.as_bytes());
+    let core_v2 = package("2.0.0", b"core fixture");
+    for (old, next, kind, abi) in [
+        (&data_v1, &core_v2, PluginKind::DataPack, PluginAbi::DataV1),
+        (&core_v1, &data_v2, PluginKind::CoreWasm, PluginAbi::Core1V1),
+    ] {
+        let first = policy.verify(&source(), old).unwrap();
+        let changed = policy.verify(&source(), next).unwrap();
+        let empty = CatalogModel::empty();
+        let install = empty
+            .plan_install(
+                &first,
+                InstallIntent {
+                    expected: empty.stamp().unwrap(),
+                    previous_pack: None,
+                    approved_pack: first.pack_digest(),
+                },
+            )
+            .unwrap();
+        let current = CatalogModel::decode(install.next_bytes()).unwrap();
+        let native = current.inventory().unwrap();
+        assert_eq!(native.entries["blueplanet.rank"].kind, kind);
+        assert_eq!(native.entries["blueplanet.rank"].abi, abi);
+        let change = InstallIntent {
+            expected: native.stamp,
+            previous_pack: Some(first.pack_digest()),
+            approved_pack: changed.pack_digest(),
+        };
+        assert!(matches!(
+            current.plan_install(&changed, change),
+            Err(StoreError::KindChange)
+        ));
+        let removed = current
+            .plan_uninstall(native.stamp, "blueplanet.rank", first.pack_digest())
+            .unwrap();
+        let removed = CatalogModel::decode(removed.next_bytes()).unwrap();
+        let change = InstallIntent {
+            expected: removed.stamp().unwrap(),
+            previous_pack: None,
+            approved_pack: changed.pack_digest(),
+        };
+        assert!(matches!(
+            removed.plan_install(&changed, change),
+            Err(StoreError::KindChange)
+        ));
+    }
 }
 #[cfg(target_os = "linux")]
 mod linux {
@@ -986,11 +1088,14 @@ mod linux {
             .read_verified(&trust, actual.stamp, "blueplanet.rank", actual.pack)
             .unwrap();
         let proof = artifact.reverify(&trust).unwrap();
-        let catalog = VerifiedDataCatalog::decode(&proof, &approved_services()).unwrap();
-        assert_eq!(
-            catalog.label("demo-chat", LabelLocale::ZhHans),
-            Some("示例聊天")
-        );
+        let approved = approved_services();
+        let catalog = VerifiedDataCatalog::decode(&proof, &approved).unwrap();
+        let paired = catalog
+            .supplemental_label("demo-chat", LabelLocale::ZhHans)
+            .unwrap();
+        assert_eq!(paired.native_id(), "demo-chat");
+        assert_eq!(paired.canonical_native_label(), "原生聊天");
+        assert_eq!(paired.signed_supplemental_text(), "示例聊天");
         // Even signed but invalid data never stages over this installed version.
         let bad = signed_data("2.0.0", b"not a data catalogue");
         assert!(matches!(
@@ -1014,6 +1119,140 @@ mod linux {
             .unwrap();
         assert!(artifact.reverify(&trust).is_err());
         assert_eq!(removed.operation, Operation::Removed);
+    }
+    #[test]
+    fn linux_kind_change_cannot_stage_even_after_uninstall() {
+        let root = TestRoot::new();
+        let store = PluginStore::open(root.path()).unwrap();
+        let data = signed_data("1.0.0", LABELS.as_bytes());
+        let old = install(&store, &data, None);
+        let core = package("2.0.0", b"valid signed different kind");
+        let before = fs::read_dir(root.path()).unwrap().count();
+        assert!(matches!(
+            store.install(
+                &trust(),
+                &source(),
+                InstallIntent {
+                    expected: old.stamp,
+                    previous_pack: Some(old.pack),
+                    approved_pack: Digest::of(&core)
+                },
+                &core
+            ),
+            Err(StoreError::KindChange)
+        ));
+        assert_eq!(store.inventory().unwrap().stamp, old.stamp);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), before);
+        let removed = store
+            .uninstall(old.stamp, "blueplanet.rank", old.pack)
+            .unwrap();
+        assert!(matches!(
+            store.install(
+                &trust(),
+                &source(),
+                InstallIntent {
+                    expected: removed.stamp,
+                    previous_pack: None,
+                    approved_pack: Digest::of(&core)
+                },
+                &core
+            ),
+            Err(StoreError::KindChange)
+        ));
+        assert_eq!(store.inventory().unwrap().stamp, removed.stamp);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), before);
+    }
+
+    #[test]
+    fn old_schema_and_unresolved_legacy_stage_are_not_guessed_or_overwritten() {
+        let root = TestRoot::new();
+        let initial;
+        {
+            let store = PluginStore::open(root.path()).unwrap();
+            install(&store, &package("1.0.0", b"fixture"), None);
+            initial = fs::read_to_string(root.path().join("catalog.json")).unwrap();
+        }
+        let legacy = initial
+            .replace("\"schema\":2", "\"schema\":1")
+            .replace("\"kind\":\"core_wasm\",", "")
+            .replace("\"abi\":\"core1_v1\",", "");
+        assert!(CatalogModel::decode(legacy.as_bytes()).is_err());
+        fs::write(root.path().join("catalog.json"), legacy.as_bytes()).unwrap();
+        assert!(matches!(
+            PluginStore::open(root.path()),
+            Err(StoreError::InvalidCatalog)
+        ));
+        assert_eq!(
+            fs::read_to_string(root.path().join("catalog.json")).unwrap(),
+            legacy
+        );
+        // Restore fixture authority only, then stage historical schema.
+        fs::write(root.path().join("catalog.json"), initial.as_bytes()).unwrap();
+        write(&root.path().join("catalog.next"), legacy.as_bytes());
+        let store = PluginStore::open(root.path()).unwrap();
+        assert!(matches!(
+            store.inventory(),
+            Err(StoreError::RecoveryRequired)
+        ));
+        assert!(store.pending_recovery().is_err());
+        assert_eq!(
+            fs::read_to_string(root.path().join("catalog.next")).unwrap(),
+            legacy
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("catalog.json")).unwrap(),
+            initial
+        );
+    }
+
+    #[test]
+    fn actual_signed_payload_readback_rejects_mismatched_catalog_kind_record() {
+        let root = TestRoot::new();
+        let disabled;
+        {
+            let store = PluginStore::open(root.path()).unwrap();
+            let installed = install(&store, &package("1.0.0", b"core fixture"), None);
+            disabled = store
+                .disable(installed.stamp, "blueplanet.rank", installed.pack)
+                .unwrap();
+        }
+        let original = fs::read_to_string(root.path().join("catalog.json")).unwrap();
+        let invalid = original.replace("\"kind\":\"core_wasm\"", "\"kind\":\"data_pack\"");
+        assert!(CatalogModel::decode(invalid.as_bytes()).is_err());
+        let structurally_valid = invalid.replace("\"abi\":\"core1_v1\"", "\"abi\":\"data_v1\"");
+        assert!(CatalogModel::decode(structurally_valid.as_bytes()).is_ok());
+        fs::write(
+            root.path().join("catalog.json"),
+            structurally_valid.as_bytes(),
+        )
+        .unwrap();
+        let store = PluginStore::open(root.path()).unwrap();
+        let stamp = store.inventory().unwrap().stamp;
+        assert!(store
+            .reopen_inactive(&trust(), stamp, "blueplanet.rank", disabled.pack)
+            .is_err());
+        // The changed metadata claims a data pack. Even a correctly signed
+        // data update cannot bypass the previous actual core-kind receipt.
+        let candidate = signed_data("2.0.0", LABELS.as_bytes());
+        let files_before = fs::read_dir(root.path()).unwrap().count();
+        assert!(store
+            .install(
+                &trust(),
+                &source(),
+                InstallIntent {
+                    expected: stamp,
+                    previous_pack: Some(disabled.pack),
+                    approved_pack: Digest::of(&candidate)
+                },
+                &candidate
+            )
+            .is_err());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), files_before);
+
+        assert_eq!(
+            fs::read_to_string(root.path().join("catalog.json")).unwrap(),
+            structurally_valid
+        );
     }
 }
 
