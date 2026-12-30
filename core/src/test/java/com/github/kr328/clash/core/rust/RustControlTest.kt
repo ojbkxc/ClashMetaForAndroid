@@ -288,6 +288,54 @@ class RustControlTest {
     private fun activeSnapshot(vararg rows: String) =
         """{"uploadTotal":999999,"downloadTotal":123456,"connections":[${rows.joinToString(",")}]}"""
 
+    @Test fun rankingUsesAuthenticatedNodeTotalsAndDeduplicatesObservedConnections() {
+        val calls = AtomicInteger()
+        Stub { req ->
+            when (req.path) {
+                "/statistics" -> Resp(body = """{"proxies":{"leaf":{"upload":140,"download":50},"tiny":{"upload":0,"download":0}}}""")
+                "/connections" -> Resp(body = if (calls.incrementAndGet() <= 2) activeSnapshot(activeRow(),
+                    activeRow("00000000-0000-4000-8000-000000000002", metadata = """{"host":"cdn.example.invalid"}"""))
+                    else activeSnapshot())
+                else -> Resp(404)
+            }
+        }.use { s ->
+            fun read() = s.client.trafficRanking("profile", 4, { it.removePrefix("cdn.") }) { name, uid ->
+                name == "example.synthetic" && uid == 12345
+            }
+            val first = read()
+            assertEquals(190L, first.nodes.single().bytes)
+            assertEquals(80L, first.websites.single().bytes)
+            assertEquals("example.invalid", first.websites.single().name)
+            assertEquals(40L, first.applications.first { it.name == "example.synthetic" }.bytes)
+            assertEquals(first, read())
+            assertEquals(first, read())
+            assertTrue(first.sessionNodes)
+            assertTrue(s.calls.all { it.auth == "Bearer test-token" && it.method == "GET" })
+            s.ep = RustControllerEndpoint(s.server.localPort, "test-token")
+            assertTrue(read().applications.isEmpty())
+        }
+    }
+
+    @Test fun malformedNodeTotalsFallBackAndInvalidConnectionsStillAllowRealNodeTotals() {
+        Stub { req -> if (req.path == "/statistics") Resp(body =
+            """{"proxies":{"https://private-fixture":{"upload":2,"download":1}}}""")
+            else Resp(body = activeSnapshot(activeRow())) }.use { s ->
+            val result = s.client.trafficRanking("p", 1, { it }) { _, _ -> false }
+            assertFalse(result.sessionNodes)
+            assertEquals("leaf", result.nodes.single().name)
+            assertEquals(40L, result.nodes.single().bytes)
+        }
+        Stub { req -> if (req.path == "/statistics") Resp(body =
+            """{"proxies":{"DIRECT":{"upload":12,"download":23}}}""")
+            else Resp(body = activeSnapshot(activeRow(), activeRow())) }.use { s ->
+            val result = s.client.trafficRanking("p", 1, { it }) { _, _ -> false }
+            assertTrue(result.sessionNodes)
+            assertFalse(result.complete)
+            assertEquals(35L, result.nodes.single().bytes)
+            assertTrue(result.applications.isEmpty())
+        }
+    }
+
     @Test fun activeConnectionsWireIsSanitizedAndDoesNotDoubleCountGroups() {
         val first = activeRow(metadata = """{"host":"Example.Invalid.","process":"example.synthetic","uid":12345,"inboundUser":"private-fixture","sourceIP":"192.0.2.99"}""")
         val second = activeRow("00000000-0000-4000-8000-000000000002",

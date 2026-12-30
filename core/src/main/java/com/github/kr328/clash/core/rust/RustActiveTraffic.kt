@@ -1,5 +1,7 @@
 package com.github.kr328.clash.core.rust
 
+import com.github.kr328.clash.core.model.ActiveTrafficRanking
+import com.github.kr328.clash.core.model.ActiveTrafficRankRow
 import kotlinx.serialization.json.*
 import java.net.IDN
 import java.util.Locale
@@ -13,7 +15,25 @@ internal object RustActiveTraffic {
     private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private val packageName = Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*")
 
-    fun parse(snapshot: JsonObject, checkpoint: () -> Unit = {}): String {
+    /** Per-node totals include closed flows, unlike the live connection list. */
+    fun nodes(snapshot: JsonObject, checkpoint: () -> Unit): List<ActiveTrafficRankRow> {
+        val proxies = snapshot["proxies"] as? JsonObject ?: controlError("invalid_statistics")
+        if (proxies.size > MAX_CONNECTIONS) controlError("invalid_statistics")
+        return proxies.mapNotNull { (name, value) ->
+            checkpoint()
+            val row = value as? JsonObject ?: controlError("invalid_statistics")
+            val up = row.counter("upload")
+            val down = row.counter("download")
+            if (up == 0L && down == 0L) return@mapNotNull null
+            if (name.length > ActiveTrafficRanking.MAX_NAME || !safeName(name) || '@' in name || '=' in name) {
+                controlError("invalid_statistics")
+            }
+            ActiveTrafficRankRow(name, up, down)
+        }.sortedWith(compareByDescending<ActiveTrafficRankRow> { it.bytes }.thenBy { it.name })
+            .take(ActiveTrafficRanking.MAX_RANK)
+    }
+
+    fun parse(snapshot: JsonObject, checkpoint: () -> Unit = {}, includeIds: Boolean = false): String {
         val connections = snapshot["connections"] as? JsonArray ?: controlError("invalid_connections")
         if (connections.size > MAX_CONNECTIONS) controlError("too_many_connections")
         val ids = HashSet<String>(connections.size)
@@ -47,6 +67,8 @@ internal object RustActiveTraffic {
             val leaf = (chains.firstOrNull() as? JsonPrimitive)?.takeIf { it.isString }
                 ?.content?.takeIf(::safeName).orEmpty()
             rows.add(buildJsonObject {
+                // Only the in-process ranking reducer may see a tracker id.
+                if (includeIds) put("id", id)
                 put("application", app)
                 if (app.isNotEmpty() && uid != null) put("uid", uid)
                 put("host", host.orEmpty())

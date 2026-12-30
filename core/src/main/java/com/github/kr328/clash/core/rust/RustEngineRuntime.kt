@@ -6,6 +6,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.annotation.Keep
+import com.github.kr328.clash.core.ObservedTrafficWindow
 import com.github.kr328.clash.core.model.TunnelState
 import io.github.madeye.meow.core.MeowCore
 import java.io.File
@@ -17,7 +18,9 @@ import java.net.Socket
 import java.security.SecureRandom
 
 /** Never serialize, persist, or log a Bearer token. The service is its only consumer. */
-internal class RustControllerEndpoint(val port: Int, val token: String)
+internal class RustControllerEndpoint(val port: Int, val token: String) {
+    val ranking = ObservedTrafficWindow()
+}
 
 /** JNI looks up these methods by exact JVM name on its global reference. */
 @Keep

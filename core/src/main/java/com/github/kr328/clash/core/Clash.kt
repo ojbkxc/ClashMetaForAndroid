@@ -141,11 +141,14 @@ object Clash {
 
     /** Bounded per-profile ranking. Raw tracker metadata never crosses Binder. */
     fun queryActiveTrafficRanking(
-        profileId: String, generation: Long, verifyApplication: (String, Int?) -> Boolean,
-    ): ActiveTrafficRanking = ActiveTrafficReducer.reduce(
-        if (isRust) RustControl.activeTrafficSnapshot() else Bridge.nativeActiveTrafficSnapshot(),
-        profileId, generation, verifyApplication,
-    )
+        profileId: String, generation: Long, siteForHost: (String) -> String,
+        verifyApplication: (String, Int?) -> Boolean,
+    ): ActiveTrafficRanking = if (isRust) {
+        RustControl.trafficRanking(profileId, generation, siteForHost, verifyApplication)
+    } else {
+        ActiveTrafficReducer.reduce(Bridge.nativeActiveTrafficSnapshot(), profileId, generation,
+            verifyApplication = verifyApplication)
+    }
 
     /** Only authenticated, current, foreground service observation; no history. */
     fun queryActiveConnectionDetails(

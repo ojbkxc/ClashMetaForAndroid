@@ -1,5 +1,6 @@
 package com.github.kr328.clash.core.rust
 
+import com.github.kr328.clash.core.ActiveTrafficReducer
 import com.github.kr328.clash.core.model.*
 import kotlinx.serialization.json.*
 import java.net.URI
@@ -17,8 +18,10 @@ import java.util.concurrent.locks.ReentrantLock
 interface RustControlApi {
     fun invalidate()
     fun invalidateMeasurements()
-    /** Process-local reader only: return to the shared reducer, never to Binder. */
-    fun activeTrafficSnapshot(): String
+    fun trafficRanking(
+        profileId: String, generation: Long, siteForHost: (String) -> String,
+        verifyApplication: (String, Int?) -> Boolean,
+    ): ActiveTrafficRanking
     /** Explicit, ephemeral detail sample; caller holds a ready service scope. */
     fun activeConnectionDetails(
         expected: ConnectionScope, currentScope: () -> ConnectionScope?,
@@ -76,20 +79,54 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
     private fun endpoint() = active() ?: controlError("offline")
     private fun mode(ep: RustControllerEndpoint) = modeOf(http.request(ep, "GET", "/configs").str("mode"))
     override fun queryTunnelState() = TunnelState(mode(endpoint()))
-    override fun activeTrafficSnapshot(): String {
-        val ep = endpoint()
-        val expectedGeneration = generation
-        val started = System.nanoTime()
+    private inner class TrafficRead(val ep: RustControllerEndpoint = endpoint()) {
+        private val expectedGeneration = generation
+        private val started = System.nanoTime()
         fun checkpoint() {
             if (Thread.currentThread().isInterrupted) controlError("interrupted")
             if (active() !== ep || generation != expectedGeneration) controlError("engine_changed")
             if (System.nanoTime() - started >= TimeUnit.MILLISECONDS.toNanos(1_900)) controlError("timeout")
         }
-        val snapshot = http.request(ep, "GET", "/connections", maxBodyBytes = 8 * 1024 * 1024,
-            timeoutMillis = 1_900, checkpoint = ::checkpoint)
-        checkpoint()
-        val result = RustActiveTraffic.parse(snapshot, ::checkpoint)
-        checkpoint()
+
+        fun connections(includeIds: Boolean): String {
+            val remaining = 1_900L - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            checkpoint()
+            val snapshot = http.request(ep, "GET", "/connections", maxBodyBytes = 8 * 1024 * 1024,
+                timeoutMillis = remaining, checkpoint = ::checkpoint)
+            checkpoint()
+            return RustActiveTraffic.parse(snapshot, ::checkpoint, includeIds)
+        }
+
+        fun nodes(): List<ActiveTrafficRankRow>? = try {
+            val data = http.request(ep, "GET", "/statistics", maxBodyBytes = 1024 * 1024,
+                timeoutMillis = 500L, checkpoint = ::checkpoint)
+            RustActiveTraffic.nodes(data, ::checkpoint)
+        } catch (_: RustControlException) {
+            checkpoint()
+            null // Older controllers still provide sampled node traffic.
+        }
+    }
+
+    internal fun activeTrafficSnapshot(): String = TrafficRead().connections(includeIds = false)
+
+    override fun trafficRanking(
+        profileId: String, generation: Long, siteForHost: (String) -> String,
+        verifyApplication: (String, Int?) -> Boolean,
+    ): ActiveTrafficRanking {
+        val read = TrafficRead()
+        val nodes = read.nodes()
+        val raw = try {
+            read.connections(includeIds = true)
+        } catch (e: RustControlException) {
+            read.checkpoint()
+            if (nodes.isNullOrEmpty()) throw e
+            // An oversized or malformed connection list must not hide valid node totals.
+            """{"scope":"active","complete":false,"entries":[]}"""
+        }
+        read.checkpoint()
+        val result = ActiveTrafficReducer.reduce(raw, profileId, generation, read.ep.ranking,
+            siteForHost, nodes, verifyApplication)
+        read.checkpoint()
         return result
     }
 

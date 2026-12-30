@@ -6,8 +6,8 @@ import kotlin.math.roundToInt
 
 /** Pure presentation helpers. Counts are never invented or accumulated across samples. */
 object HomeTrafficRankingDisplay {
-    const val collapsedRows = 3
-    const val maxRows = 20
+    const val collapsedRows = 5
+    const val maxRows = ActiveTrafficRanking.MAX_RANK
 
     // Counter values are observations, not estimates. Check each direction
     // independently (their sum could overflow Long).
@@ -35,6 +35,7 @@ object HomeTrafficRankingDisplay {
         val largest = topUpload.toDouble() + topDownload.toDouble()
         if (largest <= 0.0) return 0
         val total = upload.toDouble() + download.toDouble()
-        return ((total / largest).coerceIn(0.0, 1.0) * 1000).roundToInt()
+        if (total <= 0.0) return 0
+        return ((total / largest).coerceIn(0.0, 1.0) * 1000).roundToInt().coerceAtLeast(20)
     }
 }

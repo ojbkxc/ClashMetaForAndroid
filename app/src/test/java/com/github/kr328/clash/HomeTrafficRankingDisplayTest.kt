@@ -63,8 +63,8 @@ class HomeTrafficRankingDisplayTest {
     }
 
     @Test fun collapsedAndExpandedUseActualRowCountWithBound() {
-        for (n in listOf(0, 1, 3, 4, 20, 500, 4096)) {
-            assertEquals(minOf(n, 3), HomeTrafficRankingDisplay.visibleCount(n, false))
+        for (n in listOf(0, 1, 3, 4, 5, 6, 20, 500, 4096)) {
+            assertEquals(minOf(n, 5), HomeTrafficRankingDisplay.visibleCount(n, false))
             assertEquals(minOf(n, 20), HomeTrafficRankingDisplay.visibleCount(n, true))
         }
     }
@@ -74,6 +74,8 @@ class HomeTrafficRankingDisplayTest {
         assertEquals(0, HomeTrafficRankingDisplay.progress(0, 0, 0, 0))
         assertEquals(1000, HomeTrafficRankingDisplay.progress(max, max, max, max))
         assertEquals(500, HomeTrafficRankingDisplay.progress(max, 0, max, max))
+        assertEquals(20, HomeTrafficRankingDisplay.progress(0, 1, max, max))
+        assertEquals(0, HomeTrafficRankingDisplay.progress(0, 0, max, max))
         assertEquals(0, HomeTrafficRankingDisplay.progress(-1, 1, max, max))
         assertEquals(1000, HomeTrafficRankingDisplay.progress(10, 10, 2, 2))
     }

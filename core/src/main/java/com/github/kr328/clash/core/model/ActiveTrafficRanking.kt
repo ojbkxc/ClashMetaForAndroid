@@ -23,6 +23,7 @@ data class ActiveTrafficRanking(
     val websites: List<ActiveTrafficRankRow>,
     val nodes: List<ActiveTrafficRankRow>,
     val sampled: Boolean = false,
+    val sessionNodes: Boolean = false,
 ) : Parcelable {
     init {
         require(profileId.isNotBlank() && profileId.length <= 64 && generation > 0)

@@ -55,7 +55,10 @@ class ClashManager(private val context: Context) : IClashManager,
                 // Check generation again after the bounded read and aggregation.
                 val pm = context.packageManager
                 val packageByUid = HashMap<Int, String?>()
-                val snapshot = Clash.queryActiveTrafficRanking(expectedProfileId, generation) { name, uid ->
+                val sites = HashMap<String, String>()
+                val snapshot = Clash.queryActiveTrafficRanking(expectedProfileId, generation, { host ->
+                    sites.getOrPut(host) { rankingSite(host) }
+                }) { name, uid ->
                     // Rust supplies a real connection owner uid. Go's pinned Android
                     // resolver may return a package or shared-user label without uid;
                     // only accept projected exact singleton packages, never infer

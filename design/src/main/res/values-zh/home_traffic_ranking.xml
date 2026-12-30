@@ -1,7 +1,7 @@
 <resources>
     <string name="home_rank_title">流量排行</string>
     <string name="home_rank_session">本次连接</string>
-    <string name="home_rank_scope">活跃连接</string>
+    <string name="home_rank_scope">首页采样</string>
     <string name="home_rank_apps">应用</string>
     <string name="home_rank_websites">网站</string>
     <string name="home_rank_nodes">节点</string>
@@ -9,10 +9,14 @@
     <string name="home_rank_loading">等待活跃连接…</string>
     <string name="home_rank_unavailable">暂无法获取连接流量</string>
     <string name="home_rank_partial">仅统计部分流量</string>
-    <string name="home_rank_empty">暂无活跃连接</string>
+    <string name="home_rank_empty">暂无流量</string>
     <string name="home_rank_unknown">未知</string>
     <string name="home_rank_bytes">↑ %1$s  ·  ↓ %2$s</string>
-    <string name="home_rank_more">查看更多（最多20项）</string>
+    <string name="home_rank_more">查看更多（%1$d 项）</string>
     <string name="home_rank_less">收起</string>
     <string name="home_rank_bytes_accessible">上传 %1$s，下载 %2$s</string>
+    <string name="home_rank_unknown_app">未识别应用</string>
+    <string name="home_rank_unknown_site">未知网站</string>
+    <string name="home_rank_unknown_node">未知节点</string>
+    <string name="home_rank_direct">直连</string>
 </resources>

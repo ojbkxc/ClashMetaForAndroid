@@ -6,6 +6,7 @@ import com.github.kr328.clash.core.model.saturatedAdd
 import kotlinx.serialization.json.*
 import java.net.IDN
 import java.util.Locale
+import java.util.UUID
 
 /** Input is private, producer-bounded JSON in the core process, never over Binder. */
 internal object ActiveTrafficReducer {
@@ -53,6 +54,9 @@ internal object ActiveTrafficReducer {
 
     fun reduce(
         raw: String, profileId: String, generation: Long,
+        window: ObservedTrafficWindow? = null,
+        siteForHost: (String) -> String = { it },
+        nodeTotals: List<ActiveTrafficRankRow>? = null,
         verifyApplication: (String, Int?) -> Boolean,
     ): ActiveTrafficRanking {
         require(raw.length <= MAX_RAW_BYTES && raw.toByteArray(Charsets.UTF_8).size <= MAX_RAW_BYTES)
@@ -69,6 +73,7 @@ internal object ActiveTrafficReducer {
         val apps = HashMap<String, Totals>()
         val sites = HashMap<String, Totals>()
         val nodes = HashMap<String, Totals>()
+        val observed = if (!session && window != null) ArrayList<ObservedTrafficWindow.Flow>(entries.size) else null
         val verified = HashMap<Pair<String, Int?>, Boolean>()
         for (entry in entries) {
             val row = entry as? JsonObject ?: error("invalid active traffic row")
@@ -100,11 +105,23 @@ internal object ActiveTrafficReducer {
                 }
                 if (ok) candidate else ""
             }
+            if (observed != null) {
+                val hostname = host(row.text("host"))
+                val site = if (hostname.isEmpty()) "" else siteForHost(hostname)
+                observed.add(ObservedTrafficWindow.Flow(
+                    UUID.fromString(row.text("id")), app, site, leaf(row.text("node")), up, down,
+                ))
+                continue
+            }
             apps.getOrPut(app, ::Totals).add(up, down)
             if (!session) {
                 sites.getOrPut(host(row.text("host")), ::Totals).add(up, down)
                 nodes.getOrPut(leaf(row.text("node")), ::Totals).add(up, down)
             }
+        }
+        // Mutate the window only after validating the entire sample.
+        if (window != null && observed != null) {
+            return window.observe(profileId, generation, observed, complete, nodeTotals)
         }
         return ActiveTrafficRanking(profileId, generation, complete, top(apps), top(sites), top(nodes), sampled = !session)
     }
