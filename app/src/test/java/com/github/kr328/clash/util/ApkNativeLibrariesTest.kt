@@ -45,6 +45,21 @@ class ApkNativeLibrariesTest {
         assertFalse(apkContainsSupportedClashLibrary(listOf(empty), emptyList()))
     }
 
+    @Test
+    fun pureRequiresExactlyOneArm64MeowAcrossAllSplits() {
+        val abis = listOf("arm64-v8a")
+        val base = apk("base.apk", "classes.dex" to 1)
+        val meow = apk("rust.apk", "lib/arm64-v8a/libmeow_android_ffi.so" to 1)
+        val helper = apk("helper.apk", "lib/arm64-v8a/libbridge.so" to 1)
+        val empty = apk("empty.apk", "lib/arm64-v8a/libmeow_android_ffi.so" to 0)
+        assertTrue(apkContainsOnlyMeow(listOf(base, meow), abis))
+        assertFalse(apkContainsOnlyMeow(listOf(meow, helper), abis))
+        assertFalse(apkContainsOnlyMeow(listOf(meow, meow), abis))
+        assertFalse(apkContainsOnlyMeow(listOf(meow), listOf("x86_64")))
+        assertFalse(apkContainsOnlyMeow(listOf(empty), abis))
+        assertFalse(apkContainsOnlyMeow(listOf(base), abis))
+    }
+
     private fun apk(name: String, vararg entries: Pair<String, Int>): File =
         directory.newFile(name).also { file ->
             ZipOutputStream(file.outputStream()).use { zip ->

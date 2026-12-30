@@ -1,5 +1,6 @@
 .gradle
 /build-rust/
+/build-rust-pure/
 .cxx-rust
 build/
 /app/foss/release

@@ -38,6 +38,7 @@ LEGACY_JNI = "Java_com_github_kr328_clash_core_bridge_Bridge_"
 SYSTEM = "Ljava/lang/System;"
 S = "Ljava/lang/String;"
 REQUIRED_NATIVE = {
+    "nativeProfile": ("[B", ("I", "[B", "[B")),
     "nativeInit": ("V", ()),
     "nativeApiSecret": (S, ()),
     "nativeGetDownloadTraffic": ("J", ()),

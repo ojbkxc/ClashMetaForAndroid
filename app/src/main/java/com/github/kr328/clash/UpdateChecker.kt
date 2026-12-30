@@ -14,6 +14,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.github.kr328.clash.common.compat.versionCodeCompat
+import com.github.kr328.clash.util.apkContainsOnlyMeow
 import com.github.kr328.clash.common.log.Log
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -210,7 +211,7 @@ internal object UpdateChecker {
                 val urls = (0 until assets.length()).mapNotNull {
                     assets.optJSONObject(it)?.optString("browser_download_url")
                 }
-                val candidate = ReleasePolicy.parse(tag, json.optString("body"), urls, engine ?: continue) ?: continue
+                val candidate = ReleasePolicy.parse(tag, json.optString("body"), urls, engine ?: continue, BuildConfig.PURE_RUST) ?: continue
                 if (latest == null || ReleasePolicy.compare(candidate.tag, latest.tag) > 0) latest = candidate
             }
             MetadataAttempt(latest)
@@ -412,7 +413,11 @@ internal object UpdateChecker {
                         throw SecurityException("Incompatible update")
                     }
                     val archiveId = candidate.applicationInfo?.metaData?.get(ReleasePolicy.ENGINE_METADATA)
-                    val matches = ZipFile(apkFile).use { zip ->
+                    val packaging = candidate.applicationInfo?.metaData?.get(ReleasePolicy.PACKAGING_METADATA)?.toString()
+                    val matches = if (BuildConfig.PURE_RUST) {
+                        ReleasePolicy.matchesPureEngine(engine, archiveId?.toString(), packaging,
+                            apkContainsOnlyMeow(listOf(apkFile), Build.SUPPORTED_ABIS.asList()))
+                    } else packaging != "rust-pure" && ZipFile(apkFile).use { zip ->
                         fun has(name: String) = zip.getEntry("lib/arm64-v8a/$name")?.let {
                             !it.isDirectory && it.size > 0
                         } == true

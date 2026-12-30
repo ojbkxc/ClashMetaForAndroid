@@ -1,0 +1,55 @@
+package com.github.kr328.clash.core.bridge
+
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+
+class ProfilePayloadTest {
+    @Test fun completeResponsesOnly() {
+        assertTrue(ProfilePayload.complete(200, false))
+        assertFalse(ProfilePayload.complete(200, true))
+        for (code in listOf(199, 201, 204, 205, 206, 302, 304, 400, 500)) {
+            assertFalse(ProfilePayload.complete(code, false))
+        }
+    }
+
+    @Test fun onlyCredentialFreeHttpsOnTheOriginalOrigin() {
+        val origin = "https://example.invalid/sub".toHttpUrl()
+        assertTrue(ProfilePayload.allowed(origin, origin))
+        assertTrue(ProfilePayload.allowed(origin.resolve("/new/path")!!, origin))
+        for (url in listOf("http://example.invalid/sub", "https://example.invalid:8443/",
+            "https://cdn.example.invalid/", "https://user@example.invalid/sub",
+            "https://example.invalid@other.invalid", "https://example.invalid/sub#fragment")) {
+            assertFalse(ProfilePayload.allowed(url.toHttpUrl(), origin))
+        }
+    }
+
+    @Test fun exactLengthOrBoundedDecodedStream() {
+        val bytes = ByteArray(32769) { it.toByte() }
+        for (len in listOf(-1L, bytes.size.toLong())) {
+            assertArrayEquals(bytes, ProfilePayload.read(ByteArrayInputStream(bytes), len))
+        }
+        for (len in listOf(-2L, 0L, 1L, 32768L, 32770L, PureProfiles.MAX + 1L)) {
+            assertThrows(IllegalArgumentException::class.java) { ProfilePayload.read(bytes.inputStream(), len) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { ProfilePayload.read(byteArrayOf().inputStream(), -1) }
+    }
+
+    @Test fun readsAtMostOneExtraByteEvenFromAnInfiniteBody() {
+        val stream = object : InputStream() {
+            var consumed = 0
+            override fun read(): Int = error("single byte read")
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                consumed += len
+                return len
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) { ProfilePayload.read(stream, 8193) }
+        assertEquals(8194, stream.consumed)
+        stream.consumed = 0
+        assertThrows(IllegalArgumentException::class.java) { ProfilePayload.read(stream, -1) }
+        assertEquals(PureProfiles.MAX + 1, stream.consumed)
+    }
+}

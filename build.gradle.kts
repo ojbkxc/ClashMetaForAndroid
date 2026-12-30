@@ -24,11 +24,14 @@ buildscript {
 // default also keeps existing callers and the stable-release job unchanged.
 val cmfaEngine = providers.gradleProperty("cmfaEngine").orElse("go").get()
 require(cmfaEngine in setOf("go", "rust")) { "cmfaEngine must be go or rust" }
-if (cmfaEngine == "rust") layout.buildDirectory.set(layout.projectDirectory.dir("build-rust"))
+val pureRust = providers.gradleProperty("cmfaRustNoGo").orElse("false").get().toBooleanStrict()
+require(!pureRust || cmfaEngine == "rust") { "cmfaRustNoGo requires -PcmfaEngine=rust" }
+val rustRoot = if (pureRust) "build-rust-pure" else "build-rust"
+if (cmfaEngine == "rust") layout.buildDirectory.set(layout.projectDirectory.dir(rustRoot))
 
 subprojects {
     if (cmfaEngine == "rust") {
-        layout.buildDirectory.set(rootProject.layout.projectDirectory.dir("build-rust/" + path.removePrefix(":").replace(':', '/')))
+        layout.buildDirectory.set(rootProject.layout.projectDirectory.dir("$rustRoot/" + path.removePrefix(":").replace(':', '/')))
     }
     repositories {
         mavenCentral()
@@ -47,6 +50,7 @@ subprojects {
             if (isApp) {
                 applicationId = "com.lxseek.alpha"
                 manifestPlaceholders["cmfaCoreEngine"] = cmfaEngine
+                manifestPlaceholders["cmfaPackaging"] = if (pureRust) "rust-pure" else cmfaEngine
             }
 
             project.name.let { name ->
@@ -56,6 +60,7 @@ subprojects {
 
             buildConfigField("String", "CORE_ENGINE", "\"$cmfaEngine\"")
 
+            buildConfigField("boolean", "PURE_RUST", pureRust.toString())
             minSdk = 21
             targetSdk = 35
 
@@ -78,7 +83,11 @@ subprojects {
             if (!isApp) {
                 consumerProguardFiles("consumer-rules.pro")
             } else {
-                setProperty("archivesBaseName", if (cmfaEngine == "rust") "cmfa-$versionName-rust" else "cmfa-$versionName")
+                setProperty("archivesBaseName", when {
+                    pureRust -> "cmfa-$versionName-rust-pure"
+                    cmfaEngine == "rust" -> "cmfa-$versionName-rust"
+                    else -> "cmfa-$versionName"
+                })
             }
 
             // V2Board configuration (from v2board.properties)

@@ -12,3 +12,20 @@ internal fun apkContainsSupportedClashLibrary(sources: List<File>, supportedAbis
             }
         }
     }
+
+// Scan all splits so a legacy helper in a second archive cannot pass the pure check.
+internal fun apkContainsOnlyMeow(sources: List<File>, supportedAbis: List<String>): Boolean {
+    if ("arm64-v8a" !in supportedAbis) return false
+    var found = false
+    for (source in sources) {
+        if (!source.isFile) return false
+        ZipFile(source).use { zip ->
+            for (entry in zip.entries()) {
+                if (entry.isDirectory || !entry.name.startsWith("lib/")) continue
+                if (found || entry.name != "lib/arm64-v8a/libmeow_android_ffi.so" || entry.size <= 0) return false
+                found = true
+            }
+        }
+    }
+    return found
+}

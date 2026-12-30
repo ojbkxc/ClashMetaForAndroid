@@ -17,7 +17,7 @@ class AboutActivity : BaseActivity<AboutDesign>() {
     override suspend fun main() {
         val engineLabel = when (ReleasePolicy.Engine.fromId(BuildConfig.CORE_ENGINE)) {
             ReleasePolicy.Engine.GO -> "Mihomo · Go"
-            ReleasePolicy.Engine.RUST -> "Meow · Rust"
+            ReleasePolicy.Engine.RUST -> if (BuildConfig.PURE_RUST) "Meow · 纯 Rust" else "Meow · Rust"
             null -> BuildConfig.CORE_ENGINE
         }
         val design = AboutDesign(this, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · $engineLabel")

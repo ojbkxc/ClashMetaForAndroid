@@ -21,6 +21,7 @@ internal object ReleasePolicy {
     // Legacy signed Go APKs did not declare an engine. No Rust release predates this marker.
     private const val LAST_LEGACY_GO_BUILD = 200046L
     const val ENGINE_METADATA = "com.lxseek.alpha.CORE_ENGINE"
+    const val PACKAGING_METADATA = "com.lxseek.alpha.CORE_PACKAGING"
     private val digest = Regex("""[0-9a-fA-F]{64}""")
 
     // Accept exactly the sha256sum sidecar produced by our release workflow.
@@ -43,20 +44,26 @@ internal object ReleasePolicy {
         }
     }
 
-    fun parse(tag: String, notes: String, urls: List<String>, engine: Engine): Release? {
+    fun parse(tag: String, notes: String, urls: List<String>, engine: Engine, pureRust: Boolean = false): Release? {
         if (!stable.matches(tag)) return null
-        val name = "cmfa-$tag-${engine.artifactPrefix}alpha-arm64-v8a.apk"
+        if (pureRust && engine != Engine.RUST) return null
+        val prefix = if (pureRust) "rust-pure-" else engine.artifactPrefix
+        val name = "cmfa-$tag-${prefix}alpha-arm64-v8a.apk"
         val url = "https://github.com/$REPOSITORY/releases/download/$tag/$name"
         if (urls.count { it == url } != 1 || urls.count { it == "$url.sha256" } != 1) return null
         // A markerless historical release may upgrade by tag. An invalid or conflicting
         // marker is not a historical release and must never trigger a mandatory prompt.
-        val marker = engine.marker
+        val marker = if (pureRust) "<!-- android-rust-pure-version-code:" else engine.marker
+        val build = if (pureRust) Regex("""<!-- android-rust-pure-version-code: ([1-9]\d{0,9}) -->""") else engine.build
         val code = if (marker in notes) {
             if (notes.indexOf(marker) != notes.lastIndexOf(marker)) return null
-            engine.build.find(notes)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+            build.find(notes)?.groupValues?.get(1)?.toIntOrNull() ?: return null
         } else if (engine == Engine.GO) null else return null
         return Release(tag, code, name, url)
     }
+
+    fun matchesPureEngine(engine: Engine?, archiveId: String?, packaging: String?, onlyMeow: Boolean): Boolean =
+        engine == Engine.RUST && archiveId == Engine.RUST.id && packaging == "rust-pure" && onlyMeow
 
     // Called only for a hash-verified APK, in addition to exact signer, package and version
     // checks. The Rust build also carries Go helper libraries; their presence alone is

@@ -1,5 +1,6 @@
 package com.github.kr328.clash.util
 
+import com.github.kr328.clash.BuildConfig
 import android.app.Activity
 import android.app.Application
 import android.content.Context
@@ -68,7 +69,9 @@ fun Context.verifyApk(): Boolean {
     return try {
         val info = applicationInfo
         val sources = (listOfNotNull(info.sourceDir) + info.splitSourceDirs.orEmpty()).map(::File)
-        apkContainsSupportedClashLibrary(sources, Build.SUPPORTED_ABIS.asList())
+        val abis = Build.SUPPORTED_ABIS.asList()
+        if (BuildConfig.PURE_RUST) apkContainsOnlyMeow(sources, abis)
+        else apkContainsSupportedClashLibrary(sources, abis)
     } catch (e: Exception) {
         false
     }

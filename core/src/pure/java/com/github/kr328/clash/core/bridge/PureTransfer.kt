@@ -1,0 +1,160 @@
+package com.github.kr328.clash.core.bridge
+
+import android.net.Uri
+import android.system.Os
+import com.github.kr328.clash.common.Global
+import com.github.kr328.clash.core.model.FetchStatus
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
+
+internal object ProfilePayload {
+    fun read(input: InputStream, length: Long): ByteArray {
+        require(length == -1L || length in 1..PureProfiles.MAX.toLong())
+        val limit = if (length == -1L) PureProfiles.MAX else length.toInt()
+        val data = ByteArrayOutputStream(minOf(limit, 8192))
+        val block = ByteArray(8192)
+        try {
+            while (true) {
+                val n = input.read(block, 0, minOf(block.size, limit - data.size() + 1))
+                if (n < 0) break
+                require(n > 0 && n <= limit - data.size())
+                data.write(block, 0, n)
+            }
+            require(data.size() > 0 && (length < 0 || data.size() == limit))
+            return data.toByteArray()
+        } finally {
+            block.fill(0)
+        }
+    }
+
+    fun allowed(url: HttpUrl, origin: HttpUrl): Boolean =
+        url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
+            url.host == origin.host && url.port == origin.port && url.fragment == null
+
+    fun complete(code: Int, ranged: Boolean) = code == 200 && !ranged
+}
+
+/** Runs under ProfileProcessor's IO dispatcher and processing-directory lock.
+ * Only the private candidate is replaced. The service validates it with Meow
+ * and checks cancellation and the account generation before installing it.
+ */
+internal object PureTransfer {
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    private class Failed(val code: String) : Exception()
+    private class Received(val data: ByteArray, val headers: List<String>? = null)
+
+    private fun get(url: String): Received {
+        val origin = url.toHttpUrl()
+        val app = Global.application
+        val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "unknown"
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        var next = origin
+        repeat(6) {
+            if (!ProfilePayload.allowed(next, origin)) throw Failed("subscription:https")
+            val request = Request.Builder().url(next).header("User-Agent", "ClashMetaForAndroid/$version").build()
+            val call = client.newCall(request)
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) throw Failed("subscription:network")
+            call.timeout().timeout(remaining, TimeUnit.NANOSECONDS)
+            call.execute().use { response ->
+                if (response.code in listOf(301, 302, 303, 307, 308)) {
+                    val location = response.headers("Location").singleOrNull() ?: throw Failed("subscription:invalid")
+                    next = next.resolve(location) ?: throw Failed("subscription:invalid")
+                } else {
+                    if (!ProfilePayload.complete(response.code, response.header("Content-Range") != null)) {
+                        if (response.code in 400..599) throw Failed("subscription:http:" + response.code)
+                        throw Failed("subscription:invalid")
+                    }
+                    val body = requireNotNull(response.body)
+                    val headers = listOf(response.headers("Subscription-Userinfo"), response.headers("Profile-Update-Interval"))
+                    val values = PureProfiles.text(PureProfiles.HEADERS, ByteArray(0), Json.encodeToString(headers))
+                        ?: throw Failed("subscription:invalid")
+                    val metadata = Json.decodeFromString<List<String>>(values)
+                    return Received(ProfilePayload.read(body.byteStream(), body.contentLength()), metadata)
+                }
+            }
+        }
+        throw Failed("subscription:invalid")
+    }
+
+    private fun receive(file: File, url: String, force: Boolean): Received {
+        if (!force && file.exists()) return Received(PureProfiles.read(file))
+        if (force) return get(url)
+        val uri = Uri.parse(url)
+        require(uri.scheme == "content")
+        return requireNotNull(Global.application.contentResolver.openInputStream(uri)).use {
+            Received(ProfilePayload.read(it, -1))
+        }
+    }
+
+    private fun stage(path: String, url: String, force: Boolean, callback: FetchCallback) {
+        fun report(action: FetchStatus.Action, args: List<String> = emptyList()) {
+            val progress = if (action == FetchStatus.Action.FetchConfiguration) -1 else 65535
+            callback.report(Json.encodeToString(FetchStatus(action, args, progress, progress)))
+        }
+        val primary = PureProfiles.primary(path, true)
+        report(FetchStatus.Action.FetchConfiguration)
+        val received = receive(primary, url, force)
+        val op = if (!force && url.isEmpty()) PureProfiles.LOCAL else PureProfiles.FETCHED
+        val normalized = try {
+            PureProfiles.call(op, received.data)
+        } finally {
+            received.data.fill(0)
+        } ?: throw Failed("subscription:rust:format")
+        try {
+            val temp = File.createTempFile("primary-", ".tmp", primary.parentFile)
+            try {
+                temp.outputStream().use { it.write(normalized); it.fd.sync() }
+                require(PureProfiles.primary(path, true) == primary)
+                Os.rename(temp.path, primary.path)
+            } finally {
+                temp.delete()
+            }
+        } catch (_: Exception) {
+            throw Failed("subscription:storage")
+        } finally {
+            normalized.fill(0)
+        }
+        report(FetchStatus.Action.Verifying)
+        // A complete GET owns its metadata, including the absence of headers.
+        received.headers?.let { report(FetchStatus.Action.SubscriptionMetadata, it) }
+    }
+
+    fun fetch(callback: FetchCallback, path: String, url: String, force: Boolean) {
+        val failure = try {
+            stage(path, url, force, callback)
+            null
+        } catch (failed: Failed) {
+            failed.code
+        } catch (_: SSLPeerUnverifiedException) {
+            "subscription:cert"
+        } catch (_: SSLHandshakeException) {
+            "subscription:cert"
+        } catch (_: IllegalArgumentException) {
+            "subscription:invalid"
+        } catch (_: Exception) {
+            if (force) "subscription:network" else "subscription:storage"
+        }
+        callback.complete(failure)
+    }
+}
