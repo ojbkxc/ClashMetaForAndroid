@@ -3,7 +3,7 @@
 ## 范围与来源
 
 - 老 Go/Mihomo 只维护 Android ARM64 APK，不延伸桌面或服务端，不改变现有配置及升级兼容性。
-- 新 Rust/Meow 目标：Android、Windows、macOS、Linux 桌面、Linux 无桌面服务与 Web 管理。当前仅 Android Rust 预览集成；未验证任何本项目桌面/服务器构建，不得称已支持。
+- 新 Rust/Meow 目标：Android、Windows、macOS、Linux 桌面、Linux 无桌面服务与 Web 管理。当前 Android Rust 已有签名手动预览；Linux AMD64/ARM64 的主机验证库实际构建与验包通过、Linux AMD64 本机只读 IPC 已有真实 CI，仍未完成可安装桌面/服务器产品，不得称已支持。
 - 3c21d2e4 基线：`core/src/rust/README.md`、`tools/{prepare,build}_meow_ffi.py` 从 meow-android e182554db37682b81204f56c4960fec6e677ef6e 提取 FFI，Cargo.lock 锁定 meow-rs v0.34.1#5ace53975cb654b8d26b7359bbe7390cb2c7ef61。
 - 上游已分离 meow-common/config/dns/proxy/transport/tunnel/rules/api/app/cli。README 已介绍 Linux systemd、Windows SCM、macOS launchd，以及 `http://127.0.0.1:9090/ui` Web 管理、同用户受保护 secret 的 CLI。优先审核、复用已有入口，不复制 Android，也不假定本项目已经验证这些功能。
 
@@ -29,7 +29,7 @@
 
 - Android ARM64 已有同源码 5899033、v2.0.3/200048 的两份公开签名 APK：Go 正式包 26,055,951 B、纯 Rust 手动试用包 25,860,573 B（小 0.75%）；同包名、历史签名，两个包均经过实际公开下载、SHA/签名/ABI 验证，纯 Rust APK 无 Go 辅助库。旧 40 MiB 混合 APK 数字仅是历史实验；设备端完整协议、升级、配置迁移、流量性能仍待验收。见 [正式发布页](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/v2.0.3) 与 [体积路线](RUST-APK-SIZE-ROADMAP.md)。
 - Go 应用规则能力已进入仓库并通过最新编译修复后的 CI，实际应用归属和路由需真实设备验证；Rust 本地应用规则正在完成可信 UID/包名、原生规则匹配与完整生效回执，未接通生产的功能必须明确不可用，不复制 Go 状态或模拟成功。本地网站、应用策略仍需保留订阅既有优先级，失效按实际状态提示。
-- V2Board 共享账号与订阅数据模型、订阅编辑/扫码、单节点链接/二维码是两版共用界面；既有功能按版本实际能力展示。凭据只用于授权来源，节点格式不能无损表示时拒绝分享，不从旧日志/历史配置推测参数。出口 IP 只在主动检测时读取实际结果；排行为活跃连接流量，不冒充历史账本。内置 DNS 等高级工具单独验证，默认跟随订阅，不无故覆盖现有 DNS 策略。
+- V2Board 共享账号与订阅数据模型、订阅编辑/扫码、单节点链接/二维码是两版共用界面；既有功能按版本实际能力展示。凭据只用于授权来源，节点格式不能无损表示时拒绝分享，不从旧日志/历史配置推测参数。出口 IP 只在主动检测时读取实际结果；活跃排行和用户授权的本地已观察历史分开；最新开发源码支持按当前订阅及内核独立的今日／本月／上月聚合，已实际双 APK 编译验包，但未正式发布或真机验证，不冒充计费记录或完整网络历史。内置 DNS 等高级工具单独验证，默认跟随订阅，不无故覆盖现有 DNS 策略。
 - 一套通用 Rust service API/schema 与管理页面，仅为路线；Linux headless 作为下一阶段的第一宿主，已确认上游有 `/ui` 与 CLI 可供审核复用，固定版本上游已在 amd64/arm64 验证构建，但本项目未完成桌面、服务端和其它移动平台的实际编译、系统能力或授权验证。
 
 ## 共享层与平台边界

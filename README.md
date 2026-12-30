@@ -4,6 +4,12 @@
 
 **当前版本 v2.0.3（200048）** · [同一发布页](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/v2.0.3) · [Go 正式 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.3/cmfa-v2.0.3-alpha-arm64-v8a.apk) · [纯 Rust 手动试用 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.3/cmfa-v2.0.3-rust-pure-alpha-arm64-v8a-manual-preview.apk)
 
+## 设计哲学与接手规范
+
+**原生集成优先、可选扩展预留。** 迁移 Rust 的核心目标是同等功能下更强的真实运行性能、更少 CPU/内存/后台资源和更小实际安装体积。普通规则及已支持的基础功能原生内置；未来 WASM 宿主独立选装，AI/AIGX 网关对接为可选插件，核心只预留受控接口。
+
+开发者与 AI 协作者请先阅读 [设计哲学](docs/DESIGN-PHILOSOPHY.md) 和 [接手规范](AGENTS.md)，避免重复开发、热路径插件化或误称实验结果已发布。
+
 ## 产品路线、开发进度与技术架构
 
 ### 产品路线：双 Android APK + 一套 Rust 多平台核心

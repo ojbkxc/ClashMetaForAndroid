@@ -31,7 +31,6 @@ jobs:
         shell: bash
     env:
       PORTABLE_CONTRACT_TARGET: ${{ matrix.target }}
-      CARGO_TARGET_DIR: ${{ runner.temp }}/portable-rust-contract-target
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -41,8 +40,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify native host, install pinned compiler and fetch locked dependencies
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/portable-rust-contract-target
         run: bash .github/scripts/check-portable-rust-contracts.sh bootstrap
       - name: Run native synthetic shared domain tests, not platform adapters
         env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/portable-rust-contract-target
           CARGO_NET_OFFLINE: 'true'
         run: bash .github/scripts/check-portable-rust-contracts.sh verify
