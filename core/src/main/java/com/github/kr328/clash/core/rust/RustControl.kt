@@ -16,6 +16,7 @@ import java.util.concurrent.locks.ReentrantLock
 
 interface RustControlApi {
     fun invalidate()
+    fun invalidateMeasurements()
     /** Process-local reader only: return to the shared reducer, never to Binder. */
     fun activeTrafficSnapshot(): String
     /** Explicit, ephemeral detail sample; caller holds a ready service scope. */
@@ -165,7 +166,9 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
     }
     private fun row(p: JsonObject, batch: Batch? = null, shareId: String = ""): Proxy {
         val name = p.str("name") ?: controlError("invalid_member")
-        val reading = batch?.values?.get(name)
+        val reading = batch?.values?.get(name)?.takeIf {
+            !batch.canceled.get() && batch.ep === active()
+        }
         val remaining = reading?.let { (60_000 - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it.nanos)).coerceIn(0, 60_000) } ?: 0L
         // Generic Meow history doesn't identify the tested URL; only exact-target receipts qualify.
         return Proxy(name, name, "", p.str("type") ?: controlError("invalid_member"),
@@ -249,6 +252,9 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
     }
     override fun invalidate() {
         nodeShares?.invalidate()
+        invalidateMeasurements()
+    }
+    override fun invalidateMeasurements() {
         synchronized(batches) { generation++; batches.values.forEach { it.canceled.set(true) }; batches.clear() }
     }
     override fun updateProvider(type: Provider.Type, name: String) {
@@ -258,11 +264,15 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
 
     override fun healthCheck(name: String) {
         if (!checkLock.tryLock()) controlError("probe_busy")
-        try { checkGroup(endpoint(), name, deadline()) } finally { checkLock.unlock() }
+        try {
+            val epoch = generation
+            checkGroup(endpoint(), name, deadline(), epoch)
+        } finally { checkLock.unlock() }
     }
     override fun healthCheckAll() {
         if (!checkLock.tryLock()) controlError("probe_busy")
         try {
+            val epoch = generation
             val ep = endpoint()
             val eligible = routes(ep).filterValues { it.obj().testUrl() != null && it.obj()["all"] is JsonArray }
             if (eligible.isEmpty()) controlError("no_probe_target")
@@ -270,7 +280,7 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
             val deadline = deadline()
             var firstError: RustControlException? = null
             for (name in eligible.keys.sorted()) {
-                try { checkGroup(ep, name, deadline) } catch (e: RustControlException) {
+                try { checkGroup(ep, name, deadline, epoch) } catch (e: RustControlException) {
                     if (e.code != "no_successful_probe") throw e
                     firstError = e
                 }
@@ -279,8 +289,8 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
         } finally { checkLock.unlock() }
     }
     private fun deadline() = System.nanoTime() + TimeUnit.MINUTES.toNanos(3)
-    private fun checkGroup(ep: RustControllerEndpoint, name: String, deadline: Long) {
-        val expectedGeneration = generation
+    private fun checkGroup(ep: RustControllerEndpoint, name: String, deadline: Long, expectedGeneration: Long) {
+        if (generation != expectedGeneration || active() !== ep) controlError("engine_changed")
         if (System.nanoTime() >= deadline) controlError("batch_timeout")
         val index = routes(ep)
         val group = index[name]?.obj() ?: controlError("group_missing")
@@ -323,13 +333,15 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
                         "/providers/proxies/" + controlSegment(provider) + "/$escaped/healthcheck"
                     probeSlots.acquire()
                     val delay = try {
-                        if (batch.canceled.get()) controlError("probe_interrupted")
+                        if (batch.canceled.get() || active() !== ep) controlError("engine_changed")
+                        if (System.nanoTime() >= deadline) controlError("batch_timeout")
                         val result = http.request(ep, "GET", path + query)
                         (result["delay"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
                             ?.takeIf { it in 1 until 65535 } ?: controlError("invalid_delay")
                     } catch (e: RustControlException) {
                         if (e.status == 503 || e.status == 504) null else throw e
                     } finally { probeSlots.release() }
+                    if (batch.canceled.get() || active() !== ep) controlError("engine_changed")
                     batch.values[node] = Reading(delay, System.nanoTime())
                 }
             } }

@@ -172,6 +172,42 @@ class RustControlTest {
         }
     }
 
+    @Test fun networkChangeWithSameControllerRetiresReadingsAndInFlightPlans() {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val resume = java.util.concurrent.CountDownLatch(1)
+        val block = java.util.concurrent.atomic.AtomicBoolean(false)
+        val outcome = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        Stub { r -> when (r.path) {
+            "/proxies" -> {
+                if (block.compareAndSet(true, false)) {
+                    started.countDown()
+                    resume.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                Resp(body = base())
+            }
+            "/providers/proxies" -> Resp(body = """{"providers":{}}""")
+            else -> Resp(body = """{"delay":42}""")
+        } }.use { s ->
+            fun delay() = s.client.queryGroup("auto", ProxySort.Default).proxies.single().delay
+            s.client.healthCheck("auto")
+            assertEquals(42, delay())
+            block.set(true)
+            val worker = thread {
+                try { s.client.healthCheckAll() } catch (e: Exception) { outcome.set(e) }
+            }
+            assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            s.client.invalidateMeasurements()
+            resume.countDown()
+            worker.join(5000)
+            assertFalse(worker.isAlive)
+            assertEquals("engine_changed", (outcome.get() as? RustControlException)?.code)
+            assertEquals(1, s.calls.count { "/delay?" in it.path })
+            assertEquals(0xffff, delay())
+            s.client.healthCheck("auto")
+            assertEquals(42, delay())
+        }
+    }
+
     @Test fun profileSwitchDuringDelayedTestCannotPublishOldResponse() {
         val started = java.util.concurrent.CountDownLatch(1)
         val resume = java.util.concurrent.CountDownLatch(1)

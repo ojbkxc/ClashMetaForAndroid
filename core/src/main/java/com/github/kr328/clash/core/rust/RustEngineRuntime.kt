@@ -345,6 +345,14 @@ object RustEngineRuntime {
     @Synchronized fun networkChanged(label: String) {
         if (label == lastNetwork) return
         lastNetwork = label
-        if (ownsNative) MeowCore.nativeResetOutbound("Network changed")
+        if (!ownsNative) return
+        // The controller survives a physical handoff. Retire both measurements
+        // from the old path and any started while native sockets were resetting.
+        RustControl.invalidateMeasurements()
+        try {
+            MeowCore.nativeResetOutbound("Network changed")
+        } finally {
+            RustControl.invalidateMeasurements()
+        }
     }
 }
