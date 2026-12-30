@@ -867,6 +867,7 @@ pub(super) fn probe(path: &Path) -> Result<ProbeReceipt, F> {
 
 #[cfg(test)]
 mod tests {
+    mod ordinary_child;
     use super::*;
     use std::{
         process::Command,

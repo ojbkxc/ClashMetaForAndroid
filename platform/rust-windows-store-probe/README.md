@@ -22,8 +22,10 @@ targets return Unsupported without opening a file.
   thread token; actual process TokenUser (reject the three built-in service SIDs), TokenElevation
   false and enabled Administrators membership false. No credential,
   privilege assignment, account creation, group change, or administrative
-  access is requested. The optional native CI must use an ordinary token;
-  a hosted elevated runner is a **real blocker**, not a passing test.
+  access is requested. The optional native CI must use an actual ordinary token.
+  An elevated hosted runner may only orchestrate its own proven lower-
+  privilege native test child as below; elevated results are never a
+  passing test.
 - Explicit private root DACL must be protected, non-default, present and
   non-null, exact current TokenUser owner, one simple explicit allow ACE
   for that same verified SID with FILE_ALL_ACCESS and no inheritance
@@ -76,13 +78,37 @@ The manually dispatched
 2025 AMD64 and Windows 11 ARM64 hosted runner tests at the exact Git SHA
 and pinned Rust 1.100.1. It uses publicly locked windows-sys 0.61.2 and
 windows-link 0.2.1, no APK/signing material, service registration,
-credential retrieval or privilege changes. The **ordinary_owner_receipt**
-guard is exercised before any filesystem fixture: if the runner's default
-token is elevated or an enabled administrator, the job honestly fails
-before writing a test directory. The same native tests can run in an
-ordinary-user native Windows environment. Never reinterpret an elevated
-runner's result as ordinary-owner evidence or create another user, turn
-on Developer Mode, grant a privilege or loosen the DACL for this test.
+credential retrieval or privilege changes. The test-only **native_fixture_suite** wrapper exercises all nine original
+native fixtures, including **ordinary_owner_receipt** and a real lock
+child. Under an ambient ordinary owner it runs those actual checks
+directly. If hosted CI is elevated, the wrapper prefers the OS's existing
+same-SID linked limited primary token. If unavailable before child
+launch, it tries official CreateRestrictedToken with DISABLE_MAX_PRIVILEGE,
+LUA_TOKEN and the exact Administrators SID disabled. It never uses
+SANDBOX_INERT, credentials, a different user, token adjustment, explicit
+privilege enablement, account/group changes or a production fallback.
+The candidate's SID, session, primary type, elevation, actual enabled
+Administrators and added privilege set are checked. Launch is via exact
+own test executable and known test filter, only with ambient launcher
+privileges already enabled (CreateProcessWithTokenW with zero logon flags,
+or CreateProcessAsUserW only if its applicable privileges are already
+enabled). Explicit existing desktop avoids default desktop ACL addition;
+no profile creation, desktop/ACL change, or opaque external command.
+Environment is minimal, no inherited service/account secrets.
+
+The child starts suspended: its actual process token is rechecked against
+the same user/session/non-elevated/no-admin/no-newly-enabled privilege
+boundary, and its primary thread cannot have an impersonation token.
+A bounded anonymous kill-on-close job contains only this child and its
+children. After resume, the actual child itself calls the unchanged
+production Owner::current gate before any synthetic filesystem mutation.
+Only the dedicated completion exit code 97, emitted after all nine
+fixtures ran, is accepted (zero tests/standard exit 0 are not success).
+Ordinary fixture failures name the precise failed phase; absent OS token,
+existing launcher privilege, desktop access, child identity, job support,
+or exact completion receipt is a real blocker. There is no retry under
+the original elevated token. Never create another user, enable Developer
+Mode, grant privileges or loosen ACLs to obtain success.
 
 Actual target-only fixtures create a private temporary directory **with
 the native protected DACL at creation**. Positive broad-DACL tests create
@@ -102,9 +128,8 @@ count as child-process evidence.
 ```sh
 cargo fmt --all -- --check
 cargo clippy --locked --offline --all-targets -- -D warnings
-cargo test --locked --offline native::tests::ordinary_owner_receipt -- --exact --nocapture
-cargo test --locked --offline -- --nocapture --test-threads=1
-cargo test --locked --offline --release -- --nocapture --test-threads=1
+cargo test --locked --offline native::tests::ordinary_child::native_fixture_suite -- --exact --nocapture --test-threads=1
+cargo test --locked --offline --release native::tests::ordinary_child::native_fixture_suite -- --exact --nocapture --test-threads=1
 ```
 
 Development host is Linux AMD64: D/R tests here establish only explicit
@@ -132,3 +157,12 @@ automatically enable a package manager or waive power-loss verification.
   and [mount-point data format](https://learn.microsoft.com/openspecs/windows_protocols/ms-fscc/ca069dad-ed16-42aa-b057-b6b207f447cc).
 - GitHub [hosted runner labels](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
   native availability and token policy independently verified at run time.
+
+The child launcher is compiled only in the native Windows test module,
+including test-only native JobObjects and StationsAndDesktops binding
+features. Normal probe library/production security code is unchanged.
+See Microsoft [linked tokens](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-token_linked_token),
+[restricted token reductions](https://learn.microsoft.com/windows/win32/api/securitybaseapi/nf-securitybaseapi-createrestrictedtoken),
+[CreateProcessWithTokenW](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-createprocesswithtokenw)
+and [CreateProcessAsUserW](https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw).
+No native claim until real CI executes this exact child successfully.

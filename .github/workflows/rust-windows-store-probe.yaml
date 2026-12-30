@@ -57,9 +57,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           cargo +1.100.1 fmt --all -- --check
           cargo +1.100.1 clippy --locked --offline --all-targets --target $env:TARGET -- -D warnings
-          # A hosted runner with an elevated token is explicitly unsupported.
-          # No user creation, privilege changes, or automatic elevation/downscope.
-          cargo +1.100.1 test --locked --offline --target $env:TARGET native::tests::ordinary_owner_receipt -- --exact --nocapture
-          cargo +1.100.1 test --locked --offline --target $env:TARGET -- --nocapture --test-threads=1
-          cargo +1.100.1 test --locked --offline --release --target $env:TARGET -- --nocapture --test-threads=1
+          # The wrapper checks an ordinary token or launches only its own
+          # exact same-SID, lower-privilege, verified suspended test child.
+          # It calls all nine original native fixtures, including the
+          # mandatory ordinary_owner_receipt and real child-lock receipt.
+          # No elevated fallback, privilege changes or account provisioning.
+          cargo +1.100.1 test --locked --offline --target $env:TARGET native::tests::ordinary_child::native_fixture_suite -- --exact --nocapture --test-threads=1
+          cargo +1.100.1 test --locked --offline --release --target $env:TARGET native::tests::ordinary_child::native_fixture_suite -- --exact --nocapture --test-threads=1
           cargo +1.100.1 build --locked --offline --release --target $env:TARGET
