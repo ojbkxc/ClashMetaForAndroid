@@ -153,17 +153,18 @@ class MainActivity : BaseActivity<MainDesign>() {
             fun current() = activityStarted && globeCatalogueSequence == sequence &&
                 globeCatalogueKey == key && homeReadback.epoch == epoch
             if (!current()) return@launch
-            var value: String? = null
-            repeat(2) { attempt ->
-                if (value.isNullOrEmpty() && current()) {
-                    if (attempt != 0) delay(500L)
-                    if (current()) value = try {
-                        withTimeoutOrNull(2000L) { withProfile { queryHomeRegions(key.first, key.second) } }
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { null }
+            val value = readHomeGlobe(::current) {
+                try {
+                    withTimeoutOrNull(2000L) { withProfile { queryHomeRegions(key.first, key.second) } }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
                 }
             }
             if (!current()) return@launch
+            // Allow a later lifecycle refresh to recover from a prolonged sync.
+            if (value == null) globeCatalogueKey = null
             // This small, private Binder projection needs no additional JSON
             // library in the app module. Reject non-string, oversized or
             // malformed IDs rather than retaining the preceding catalogue.

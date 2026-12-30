@@ -7,6 +7,7 @@ import com.github.kr328.clash.service.data.ImportedDao
 import com.github.kr328.clash.service.data.Pending
 import com.github.kr328.clash.service.data.PendingDao
 import com.github.kr328.clash.service.model.Profile
+import com.github.kr328.clash.service.remote.HomeRegionRead
 import com.github.kr328.clash.service.remote.IFetchObserver
 import com.github.kr328.clash.service.remote.IProfileManager
 import com.github.kr328.clash.service.store.ServiceStore
@@ -213,7 +214,7 @@ class ProfileManager(private val context: Context) : IProfileManager,
             val regions = com.github.kr328.clash.common.region.RouteRegionCatalog.homeRegionIds(names)
                 ?: return@tryRead ""
             if (!current()) "" else regions.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
-        }.orEmpty()
+        } ?: HomeRegionRead.BUSY
     }
 
     override suspend fun setActive(profile: Profile) {
