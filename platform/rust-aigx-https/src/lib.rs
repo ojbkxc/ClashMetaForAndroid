@@ -12,3 +12,8 @@ pub use fixture::*;
 // no invocation is linked into the fixture transport or default build.
 #[cfg(feature = "loopback-tests")]
 use rcgen as _;
+
+#[cfg(feature = "destination-policy")]
+mod destination;
+#[cfg(feature = "destination-policy")]
+pub use destination::*;

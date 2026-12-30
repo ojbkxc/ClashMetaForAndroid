@@ -179,3 +179,12 @@ first byte, exact receipt and real native control-plan approval/CAS/verify.
 No user network request, production key, external DNS or platform egress was
 validated by this purely localhost candidate. Never enable arbitrary direct
 network, WASI imports, proxy access or a real connector by setting flags.
+
+## Additional pure destination-policy candidate
+
+See [the separately reviewed production admission design](PRODUCTION-ADMISSION.md)
+and opt-in `destination-policy`: exact public/private host policy, bounded DNS
+result/alias/expiry, consumed numeric peer/actual peer and vault-revision
+continuity shape. This adds no production transport proof, external request,
+real DNS, actual platform vault/approval or default dependency. The real
+VerifiedHttps class remains unavailable.

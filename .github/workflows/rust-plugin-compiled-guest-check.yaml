@@ -110,18 +110,24 @@ jobs:
           from pathlib import Path
           dest=Path("ci-rank-guest")
           text=(dest/"worker-guest-tests.log").read_text()
-          pattern=r"synthetic rows=(\d+) wasm_bytes=(\d+) fuel=(\d+) interpreter_ms=(\d+) full_worker_elapsed_us=(\d+)"
-          cases=[dict(zip(("rows","wasm_bytes","fuel","interpreter_ms","full_worker_elapsed_us"), map(int,m))) for m in re.findall(pattern,text)]
+          pattern=r"synthetic case=([a-z-]+) rows=(\d+) input_bytes=(\d+) wasm_bytes=(\d+) fuel=(\d+) interpreter_ms=(\d+) full_worker_elapsed_us=(\d+)"
+          fields=("rows","input_bytes","wasm_bytes","fuel","interpreter_ms","full_worker_elapsed_us")
+          cases=[{"case":m[0],**dict(zip(fields,map(int,m[1:])))} for m in re.findall(pattern,text)]
           wasm=Path(os.environ["LXSEEK_RANK_GUEST_WASM"]).read_bytes()
           digest=hashlib.sha256(wasm).hexdigest()
-          assert [c["rows"] for c in cases]==[1,5,128,128,128], "missing worst/tie/random fixture"
-          assert all(c["wasm_bytes"]==len(wasm) and 0<c["fuel"]<=1_000_000 for c in cases)
+          expected=[("single",1,79),("wide-small",5,311),("ascending",128,5201),("ties",128,9917),
+                    ("mixed",128,9349),("max-width-ties-ascending",128,10281),
+                    ("max-width-ties-descending",128,10281),("max-width-ties-zigzag",128,10281),
+                    ("max-width-distinct-scrambled",128,10281),("carry-boundary-scrambled",128,7995)]
+          assert [(c["case"],c["rows"],c["input_bytes"]) for c in cases]==expected, "missing or altered adversarial fixture"
+          assert all(c["wasm_bytes"]==len(wasm) and 0<c["fuel"]<=1_000_000 and c["full_worker_elapsed_us"]>0 for c in cases)
           assert re.findall(r"candidate_wasm_sha256=([0-9a-f]{64})",text)==[digest]
           source=Path(os.environ["LXSEEK_RANK_GUEST_SOURCE"]).read_bytes()
           receipt={"source_commit":os.environ["GITHUB_SHA"],"native_target":os.environ["TARGET"],
                    "toolchain":"1.100.1","guest_target":"wasm32-unknown-unknown",
                    "guest_source_sha256":hashlib.sha256(source).hexdigest(),
                    "guest":{"bytes":len(wasm),"sha256":digest},"cases":cases,
+                   "max_fuel":max(c["fuel"] for c in cases),"fuel_budget":1_000_000,
                    "signed_fixture_verified":True,"fixture_key_only":True,"release_eligible":False,
                    "device_verified":False,"base_apk_rebuilt":False}
           (dest/"receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")

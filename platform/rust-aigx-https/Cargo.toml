@@ -9,6 +9,7 @@ description = "Opt-in isolated loopback TLS fixture for the AIGX connector"
 
 [features]
 default = []
+destination-policy = ["dep:lxseek-rust-aigx-connector", "dep:lxseek-rust-control"]
 loopback-fixture = ["dep:lxseek-rust-aigx-connector", "dep:lxseek-rust-control", "dep:rustls", "dep:serde_json"]
 loopback-tests = ["loopback-fixture", "dep:rcgen", "dep:lxseek-rust-plugin-contract"]
 

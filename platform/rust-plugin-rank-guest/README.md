@@ -81,26 +81,36 @@ imports, no policy-write capability.
 ## Measured isolated Linux x86_64 receipt
 
 Pinned Rust 1.100.1 (20ddd0171), LLVM 23.1.5, with the official matching
-wasm32 target, produced 6,412 bytes; the normalizer preserved exactly those
-bytes (SHA-256 `992767623078e4ae8c2f5422fb6b55062e109edec25b700cea4039aea635d2bf`).
+wasm32 target, produced 6,412 bytes; a second fresh build and both
+normalizations preserved exactly those bytes
+(SHA-256 `992767623078e4ae8c2f5422fb6b55062e109edec25b700cea4039aea635d2bf`).
 Native Debug and Release 5/5 each, strict fmt/Clippy, export gate 3/3, and
 the actual freshly signed synthetic package/permit/Linux kernel-worker
 fixture passed. The original quadratic candidate failed the worst case
 at the original 1,000,000 fuel cap. The bounded heapsort + bitmap revision
-passed the same unchanged cap, including 128-row mixed counters:
+passed the unchanged cap, including the maximum-width inputs, all
+five-digit IDs and both twenty-digit counters, and 65-bit carry boundaries:
 
-| Synthetic case | Fuel | Worker wall (ms) |
-| --- | ---: | ---: |
-| 1 | 6,740 | 9.55 |
-| 5 | 23,284 | 9.10 |
-| 128 ascending totals | 430,519 | 12.97 |
-| 128 tied maximal totals | 755,923 | 26.43 |
-| 128 deterministic mixed | 739,327 | 23.06 |
+| Synthetic case | Input bytes | Fuel | Worker wall (ms) |
+| --- | ---: | ---: | ---: |
+| 1 | 79 | 6,740 | 19.45 |
+| 5 | 311 | 23,284 | 18.31 |
+| 128 ascending totals | 5,201 | 430,519 | 12.43 |
+| 128 tied maximal totals | 9,917 | 755,923 | 11.45 |
+| 128 deterministic mixed | 9,349 | 739,327 | 15.07 |
+| 128 max-width ties ascending | 10,281 | 812,797 | 12.31 |
+| 128 max-width ties descending | 10,281 | 794,149 | 19.23 |
+| 128 max-width ties zigzag | 10,281 | 801,709 | 18.42 |
+| 128 max-width distinct scrambled | 10,281 | 802,843 | 19.95 |
+| 128 carry boundary scrambled | 7,995 | 647,377 | 25.75 |
 
-These are individual actual isolated Linux x86_64 fixture observations,
-not a throughput benchmark, mobile result, or production activation.
-The independent manual workflow reruns source tests and compiled-guest
-kernel fixtures on native Linux amd64/arm64, reporting only checks and
-measurements. It does not upload the executable guest, worker, or signed
-package. The ordinary kernel test suite deliberately does not select the
-`compiled-guest` artifact test.
+Ten independent oracle-checked inputs in one actual installed fixture
+completed; the largest observed fuel count was 812,797 (81.28% of the
+unchanged cap). This is a tested bound for the corpus, not a formal proof
+for every valid input. These are individual actual isolated Linux x86_64
+fixture observations, not a throughput benchmark, mobile result, or
+production activation. The independent manual workflow reruns source tests
+and compiled-guest kernel fixtures on native Linux amd64/arm64, reporting
+only checks and measurements. It does not upload the executable guest,
+worker, or signed package. The ordinary kernel test suite deliberately
+does not select the `compiled-guest` artifact test.

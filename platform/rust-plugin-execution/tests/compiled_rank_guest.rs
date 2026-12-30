@@ -156,26 +156,83 @@ fn actual_compiled_rank_guest_signed_kernel_worker() {
         let j = (next() % (i as u64 + 1)) as usize;
         mixed.swap(i, j);
     }
+    // Every ID has five digits and every counter has twenty digits in the
+    // max-width cases. Any two twenty-digit u64 values necessarily carry;
+    // the separate carry-boundary case deliberately mixes shorter counters.
+    const TEN19: u64 = 10_000_000_000_000_000_000;
+    let full_width_ties = |order: Vec<u16>| {
+        order
+            .into_iter()
+            .map(|n| rank_row(65_408 + n, u64::MAX, u64::MAX))
+            .collect::<Vec<_>>()
+    };
+    let zigzag: Vec<_> = (0u16..64).flat_map(|n| [n, 127 - n]).collect();
+    // A fixed bijection permutes the 0..127 domain; all IDs stay distinct.
+    let permuted = (0u16..128).map(|n| (73 * n + 19) % 128);
+    let full_width_distinct: Vec<_> = permuted
+        .clone()
+        .map(|n| {
+            rank_row(
+                65_408 + n,
+                u64::MAX - u64::from(n) * 31_337,
+                TEN19 + u64::from(n) * 65_537,
+            )
+        })
+        .collect();
+    let carry_boundary: Vec<_> = permuted
+        .map(|n| {
+            // Totals straddle u64::MAX by only a few units. Correct ordering
+            // cannot compare truncated low words, including low==0 on carry.
+            let up = u64::MAX - u64::from(n);
+            let down = u64::from(n / 2) * 2 + u64::from(n % 4 >= 2);
+            rank_row(65_408 + n, up, down)
+        })
+        .collect();
     let cases = [
-        vec![rank_row(1, 0, 0)],
-        vec![
-            rank_row(5, u64::MAX, u64::MAX),
-            rank_row(4, 0, 5),
-            rank_row(3, 5, 0),
-            rank_row(65535, u64::MAX, 1),
-            rank_row(1, u64::MAX, 0),
-        ],
-        // Worst-case insertion order: increasing total, max allowed rows.
-        (1u16..=128)
-            .map(|id| rank_row(id, u64::from(id), 0))
-            .collect(),
-        (1u16..=128)
-            .rev()
-            .map(|id| rank_row(id, u64::MAX, u64::MAX))
-            .collect(),
-        mixed,
+        ("single", vec![rank_row(1, 0, 0)]),
+        (
+            "wide-small",
+            vec![
+                rank_row(5, u64::MAX, u64::MAX),
+                rank_row(4, 0, 5),
+                rank_row(3, 5, 0),
+                rank_row(65535, u64::MAX, 1),
+                rank_row(1, u64::MAX, 0),
+            ],
+        ),
+        (
+            "ascending",
+            (1u16..=128)
+                .map(|id| rank_row(id, u64::from(id), 0))
+                .collect(),
+        ),
+        (
+            "ties",
+            (1u16..=128)
+                .rev()
+                .map(|id| rank_row(id, u64::MAX, u64::MAX))
+                .collect(),
+        ),
+        ("mixed", mixed),
+        (
+            "max-width-ties-ascending",
+            full_width_ties((0..128).collect()),
+        ),
+        (
+            "max-width-ties-descending",
+            full_width_ties((0..128).rev().collect()),
+        ),
+        ("max-width-ties-zigzag", full_width_ties(zigzag)),
+        ("max-width-distinct-scrambled", full_width_distinct),
+        ("carry-boundary-scrambled", carry_boundary),
     ];
-    for rows in cases {
+    for (case, rows) in cases {
+        if case.starts_with("max-width-") {
+            assert_eq!(rows.len(), 128);
+            assert!(rows
+                .iter()
+                .all(|r| r.row >= 10_000 && r.upload.0 >= TEN19 && r.download.0 >= TEN19));
+        }
         let mut oracle = rows.clone();
         oracle.sort_by_key(|r| {
             (
@@ -185,6 +242,7 @@ fn actual_compiled_rank_guest_signed_kernel_worker() {
         });
         let expected: Vec<_> = oracle.iter().map(|r| r.row).collect();
         let input = RankHintInput::from_reviewed_rows(rows).unwrap();
+        let input_bytes = input.encode().unwrap().len();
         let permit = ReviewedRankPermit::from_reviewed_host(
             &artifact,
             &trust,
@@ -203,8 +261,10 @@ fn actual_compiled_rank_guest_signed_kernel_worker() {
         assert!(result.fuel_used > 0 && result.fuel_used <= CAP.fuel);
         assert_eq!(fs::read_dir(worker_dir.path()).unwrap().count(), 1);
         println!(
-            "synthetic rows={} wasm_bytes={} fuel={} interpreter_ms={} full_worker_elapsed_us={}",
+            "synthetic case={} rows={} input_bytes={} wasm_bytes={} fuel={} interpreter_ms={} full_worker_elapsed_us={}",
+            case,
             expected.len(),
+            input_bytes,
             wasm.len(),
             result.fuel_used,
             result.elapsed_ms,
