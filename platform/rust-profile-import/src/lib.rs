@@ -246,6 +246,9 @@ fn normalize_with<T>(
         return Err(ImportError::Size);
     }
     let text = std::str::from_utf8(bytes).map_err(|_| ImportError::Format)?;
+    if origin == Origin::Fetched {
+        return normalize_fetched_with(bytes, finish);
+    }
     if text.starts_with("hysteria2://")
         || text.starts_with("anytls://")
         || text.starts_with("vless://")
@@ -281,6 +284,96 @@ fn normalize_with<T>(
         }
     }
     Err(ImportError::UnsupportedFormat)
+}
+
+enum FetchedChunk {
+    Native(Value),
+    Converted(Value, ImportKind),
+    Unknown(Option<ImportError>),
+}
+
+// Native mappings (including malformed native profiles that must be rejected)
+// keep priority. Foreign node-only inputs never discard authored route fields.
+fn looks_singbox(value: &Value) -> bool {
+    fn row(value: &Value) -> bool {
+        value.as_object().is_some_and(|m| {
+            m.contains_key("type") && (m.contains_key("server") || m.contains_key("server_port"))
+        })
+    }
+    match value {
+        Value::Object(m) => {
+            !["proxies", "proxy-groups", "rules", "mode"]
+                .iter()
+                .any(|k| m.contains_key(*k))
+                && (m.contains_key("outbounds") || row(value))
+        }
+        Value::Array(rows) => rows.iter().any(row),
+        _ => false,
+    }
+}
+
+fn fetched_chunk(bytes: &[u8]) -> Result<FetchedChunk, ImportError> {
+    let unknown = match tree::parse(bytes) {
+        Ok(v) if looks_singbox(&v) => {
+            return Ok(FetchedChunk::Converted(
+                foreign_singbox::singbox_tree(bytes, &v).map_err(|e| e.reason)?,
+                ImportKind::ForeignSingBox,
+            ))
+        }
+        Ok(v) if v.is_object() => return Ok(FetchedChunk::Native(v)),
+        Ok(_) => None,
+        Err(e) => Some(e),
+    };
+    let text = std::str::from_utf8(bytes).map_err(|_| ImportError::Format)?;
+    if node_feeds::looks_uri_feed(text) {
+        return Ok(FetchedChunk::Converted(
+            node_feeds::remote_uri_tree(text).map_err(|e| e.reason)?,
+            ImportKind::RemoteUriList,
+        ));
+    }
+    Ok(FetchedChunk::Unknown(unknown))
+}
+
+fn finish_converted<T>(
+    tree: Value,
+    kind: ImportKind,
+    finish: impl FnOnce(Vec<u8>, Value, ImportKind) -> Result<T, ImportError>,
+) -> Result<T, ImportError> {
+    let primary = serde_json::to_vec(&tree).map_err(|_| ImportError::Format)?;
+    finish(primary, tree, kind)
+}
+
+// Decode at most one envelope; recognized malformed feeds fail terminally.
+// The same finish callback preserves all primary/runtime limits, with no
+// full runtime materialization in the primary-only JNI operation.
+fn normalize_fetched_with<T>(
+    bytes: &[u8],
+    finish: impl FnOnce(Vec<u8>, Value, ImportKind) -> Result<T, ImportError>,
+) -> Result<T, ImportError> {
+    let original_error = match fetched_chunk(bytes)? {
+        FetchedChunk::Native(v) => return finish(bytes.to_vec(), v, ImportKind::Native),
+        FetchedChunk::Converted(v, kind) => return finish_converted(v, kind, finish),
+        FetchedChunk::Unknown(e) => e,
+    };
+    if let Some(decoded) = native_envelope(bytes) {
+        match fetched_chunk(&decoded)? {
+            FetchedChunk::Native(v) => return finish(decoded, v, ImportKind::NativeBase64),
+            FetchedChunk::Converted(v, kind) => return finish_converted(v, kind, finish),
+            FetchedChunk::Unknown(e) => {
+                if original_error == Some(ImportError::Size) {
+                    return Err(ImportError::Size);
+                }
+                if let Some(error) = e {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Err(if original_error == Some(ImportError::Size) {
+        ImportError::Size
+    } else {
+        ImportError::UnsupportedFormat
+    })
 }
 
 pub mod local_policy;

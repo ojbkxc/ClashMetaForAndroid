@@ -217,12 +217,16 @@ pub fn prepare_singbox_nodes(bytes: &[u8]) -> Result<PreparedProfile, FeedFailur
     // Strict JSON syntax AND same duplicate/tag/lexeme-checked document; do not
     // let serde's ordinary JSON map overwrite a duplicate authored field.
     let root = crate::tree::parse(source).map_err(FeedFailure::whole)?;
+    node_feeds::prepared_tree(singbox_tree(source, &root)?, ImportKind::ForeignSingBox)
+}
+
+pub(super) fn singbox_tree(source: &[u8], root: &Value) -> Result<Value, FeedFailure> {
     let standard: Value =
-        serde_json::from_slice(source).map_err(|_| FeedFailure::whole(E::Format))?;
-    if root != standard {
+        serde_json::from_slice(strip_bom(source)).map_err(|_| FeedFailure::whole(E::Format))?;
+    if root != &standard {
         return Err(FeedFailure::whole(E::Format));
     }
-    let (records, root_name): (&[Value], &str) = match &root {
+    let (records, root_name): (&[Value], &str) = match root {
         Value::Object(m) if m.contains_key("outbounds") => {
             if !only(m, &["outbounds", "remarks", "name"]) {
                 return Err(FeedFailure::whole(E::ProfileOptions));
@@ -238,7 +242,7 @@ pub fn prepare_singbox_nodes(bytes: &[u8]) -> Result<PreparedProfile, FeedFailur
                 remarks.filter(|s| !s.is_empty()).or(name).unwrap_or(""),
             )
         }
-        Value::Object(_) => (std::slice::from_ref(&root), ""),
+        Value::Object(_) => (std::slice::from_ref(root), ""),
         Value::Array(v) => (v, ""),
         _ => return Err(FeedFailure::whole(E::UnsupportedFormat)),
     };
@@ -253,5 +257,5 @@ pub fn prepare_singbox_nodes(bytes: &[u8]) -> Result<PreparedProfile, FeedFailur
                 .map_err(|reason| FeedFailure::row(i + 1, p, reason))?,
         );
     }
-    node_feeds::build(rows, ImportKind::ForeignSingBox)
+    node_feeds::build_tree(rows)
 }

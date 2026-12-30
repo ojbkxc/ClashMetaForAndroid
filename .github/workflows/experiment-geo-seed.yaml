@@ -41,7 +41,7 @@ jobs:
       - name: Prepare Android and pinned Rust tools
         run: |
           set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties && ! -e release.keystore ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
           sudo apt-get update -qq
           sudo apt-get install -y libclang-18-dev clang-18 ninja-build make perl pkg-config zstd libzstd1
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
@@ -91,7 +91,7 @@ jobs:
             fi
             ./gradlew "${args[@]}" "-PcmfaGeoExperimentMode=$mode" "${tasks[@]}" --stacktrace
             apk=(build-rust-pure/app/outputs/apk/alpha/release/*.apk)
-            [[ ${#apk[@]} == 1 && ! -e signing.properties && ! -e release.keystore ]]
+            [[ ${#apk[@]} == 1 && ! -e signing.properties ]]
             cp -- "${apk[0]}" "ci-geo-experiment/cmfa-geo-$mode-pure-arm64-v8a-experiment-unsigned.apk"
           done
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]

@@ -28,9 +28,19 @@ val pureRust = providers.gradleProperty("cmfaRustNoGo").orElse("false").get().to
 require(!pureRust || cmfaEngine == "rust") { "cmfaRustNoGo requires -PcmfaEngine=rust" }
 val geoSeedExperiment = providers.gradleProperty("cmfaGeoSeedExperiment").orElse("false").get().toBooleanStrict()
 require(!geoSeedExperiment || pureRust) { "cmfaGeoSeedExperiment requires pure Rust" }
-// This opt-in comparison is deliberately unsigned. Ordinary signing keeps
-// its existing configuration and is unaffected when the experiment is off.
-require(!geoSeedExperiment || (!file("signing.properties").exists() && !file("release.keystore").exists())) {
+// This opt-in comparison is deliberately unsigned. The tracked
+// release.keystore alone does not configure signing; signing.properties does.
+// Reject configured credentials (including AGP injected signing inputs) only
+// for the experiment; ordinary signing is unchanged.
+require(!geoSeedExperiment || (
+    !file("signing.properties").exists() &&
+    listOf(
+        "android.injected.signing.store.file", "android.injected.signing.store.password",
+        "android.injected.signing.key.alias", "android.injected.signing.key.password"
+    ).none { providers.gradleProperty(it).isPresent } &&
+    listOf("SIGNING_STORE_PASSWORD", "SIGNING_KEY_ALIAS", "SIGNING_KEY_PASSWORD")
+        .none { providers.environmentVariable(it).isPresent }
+)) {
     "Geo seed experiment requires an unsigned build"
 }
 val rustRoot = if (pureRust) "build-rust-pure" else "build-rust"

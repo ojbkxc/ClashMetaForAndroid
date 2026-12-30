@@ -2,6 +2,10 @@
 from contextlib import contextmanager
 import io
 import json
+import os
+from pathlib import Path
+import struct
+import tempfile
 import subprocess
 import unittest
 from zipfile import ZipFile, ZIP_STORED, ZIP_DEFLATED
@@ -47,6 +51,70 @@ class GeoExperimentTests(unittest.TestCase):
             with archive(entries) as z,self.assertRaises(ValueError):g.verify_inventory(z)
         with archive(CANDIDATE+[(f"assets/{RAW[0]}",b"duplicate raw",ZIP_STORED)]) as z,self.assertRaises(ValueError):
             g.verify_inventory(z,geo_experiment=True)
+
+    def test_unsigned_workflow_accepts_tracked_keystore_without_signing_properties(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/experiment-geo-seed.yaml").read_text()
+        guards = [line.strip() for line in workflow.splitlines()
+                  if line.strip().startswith("[[") and "signing.properties" in line]
+        self.assertEqual(len(guards), 2)  # setup and each built APK
+        self.assertNotIn("secrets.", workflow)
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            # Filename-only stand-ins: production keystore contents are never read.
+            (work / "release.keystore").touch()
+            subprocess.run(["git", "init", "-q", str(work)], check=True)
+            subprocess.run(["git", "-C", str(work), "-c", "user.name=Fixture",
+                            "-c", "user.email=fixture@example.invalid", "commit",
+                            "-qm", "fixture", "--allow-empty"], check=True)
+            head = subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD"], text=True).strip()
+            env = {**os.environ, "GITHUB_SHA": head}
+            for guard in guards:
+                command = "apk=(fixture.apk); " + guard
+                self.assertEqual(subprocess.run(["bash", "-c", command], cwd=work, env=env).returncode, 0)
+            (work / "signing.properties").touch()
+            for guard in guards:
+                command = "apk=(fixture.apk); " + guard
+                self.assertNotEqual(subprocess.run(["bash", "-c", command], cwd=work, env=env).returncode, 0)
+
+    def test_gradle_refuses_signing_configuration_only_in_experiment(self):
+        source = (Path(__file__).resolve().parents[1] / "build.gradle.kts").read_text()
+        guard = source[source.index('require(!geoSeedExperiment || ('):
+                       source.index('val rustRoot')]
+        self.assertIn('!file("signing.properties").exists()', guard)
+        self.assertNotIn('file("release.keystore")', guard)
+        for field in ("store.file", "store.password", "key.alias", "key.password"):
+            self.assertIn('"android.injected.signing.' + field + '"', guard)
+        for field in ("SIGNING_STORE_PASSWORD", "SIGNING_KEY_ALIAS", "SIGNING_KEY_PASSWORD"):
+            self.assertIn('"' + field + '"', guard)
+        self.assertIn('providers.gradleProperty(it).isPresent', guard)
+        self.assertIn('providers.environmentVariable(it).isPresent', guard)
+        # The ordinary release configuration remains controlled by the same file.
+        self.assertIn('val keystore = rootProject.file("signing.properties")', source)
+        self.assertIn('if (keystore.exists()) {', source)
+        self.assertIn('signingConfig = signingConfigs.findByName("release")', source)
+
+    def test_both_ab_cells_reject_v1_and_v2_signature_markers(self):
+        for entries, compressed in ((BASE, False), (CANDIDATE, True)):
+            with self.subTest(compressed=compressed):
+                for name in ("META-INF/fixture.SF", "META-INF/fixture.RSA", "META-INF/SIG-fixture"):
+                    with archive(entries + [(name, b"marker", ZIP_STORED)]) as z:
+                        with self.assertRaisesRegex(ValueError, "must be unsigned"):
+                            g.verify_inventory(z, geo_experiment=compressed)
+                with archive(entries) as z:
+                    g.verify_inventory(z, geo_experiment=compressed)
+                    original = z.fp.getvalue()
+                    central = z.start_dir
+                # Synthetic signing-block trailer before the ZIP directory; no
+                # actual signing key or executable signed APK is needed.
+                block = bytes(24) + b"APK Sig Block 42"
+                altered = bytearray(original[:central] + block + original[central:])
+                eocd = altered.rindex(b"PK\x05\x06")
+                struct.pack_into("<I", altered, eocd + 16, central + len(block))
+                with ZipFile(io.BytesIO(altered)) as z:
+                    g.verify_inventory(z, unsigned=False, geo_experiment=compressed)
+                    with self.assertRaisesRegex(ValueError, "must be unsigned"):
+                        g.verify_inventory(z, geo_experiment=compressed)
 
     def test_missing_extra_and_unstored_members_fail(self):
         bad=(CANDIDATE[:-1], CANDIDATE+[(PREFIX+"surprise",b"bad",ZIP_STORED)],

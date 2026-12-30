@@ -34,10 +34,7 @@ impl FeedFailure {
 }
 // Exactly old Go buildImportedProfile deterministic label/selector policy for
 // node-only feeds; does not change original protocol/credential fields.
-pub(super) fn build(
-    mut rows: Vec<Value>,
-    kind: ImportKind,
-) -> Result<PreparedProfile, FeedFailure> {
+pub(super) fn build_tree(mut rows: Vec<Value>) -> Result<Value, FeedFailure> {
     if rows.is_empty() || rows.len() > MAX_NODES {
         return Err(FeedFailure::whole(E::Size));
     }
@@ -86,6 +83,12 @@ pub(super) fn build(
         m.insert("name".into(), json!(name));
     }
     let value = json!({"mode":"rule","proxies":rows,"proxy-groups":[{"name":"PROXY","type":"select","proxies":names}],"rules":["MATCH,PROXY"]});
+    Ok(value)
+}
+pub(super) fn prepared_tree(
+    value: Value,
+    kind: ImportKind,
+) -> Result<PreparedProfile, FeedFailure> {
     let primary = serde_json::to_vec(&value).map_err(|_| FeedFailure::whole(E::Format))?;
     crate::prepare(primary, value, kind).map_err(FeedFailure::whole)
 }
@@ -207,7 +210,7 @@ fn parse_line(
     }
     Ok(row)
 }
-/// Standalone strict remote node feed, not called by original normalize/QR.
+/// Strict remote node feed preparation; local exact-share handling is separate.
 pub fn prepare_remote_uri_list(bytes: &[u8]) -> Result<PreparedProfile, FeedFailure> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err(FeedFailure::whole(E::Size));
@@ -221,6 +224,23 @@ pub fn prepare_remote_uri_list(bytes: &[u8]) -> Result<PreparedProfile, FeedFail
             .ok_or_else(|| FeedFailure::whole(E::UnsupportedFormat))?;
         std::str::from_utf8(&decoded).map_err(|_| FeedFailure::whole(E::Format))?
     };
+    prepared_tree(remote_uri_tree(content)?, ImportKind::RemoteUriList)
+}
+
+pub(super) fn looks_uri_feed(content: &str) -> bool {
+    content
+        .strip_prefix('\u{feff}')
+        .unwrap_or(content)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with("//"))
+        .any(|line| {
+            line.split_once("://")
+                .is_some_and(|(s, _)| scheme(s) != FeedProtocol::Unknown)
+        })
+}
+
+pub(super) fn remote_uri_tree(content: &str) -> Result<Value, FeedFailure> {
     let mut rows = Vec::new();
     let mut names = BTreeMap::new();
     for raw in content.strip_prefix('\u{feff}').unwrap_or(content).lines() {
@@ -239,5 +259,5 @@ pub fn prepare_remote_uri_list(bytes: &[u8]) -> Result<PreparedProfile, FeedFail
             parse_line(line, p, &mut names).map_err(|reason| FeedFailure::row(index, p, reason))?;
         rows.push(row);
     }
-    build(rows, ImportKind::RemoteUriList)
+    build_tree(rows)
 }

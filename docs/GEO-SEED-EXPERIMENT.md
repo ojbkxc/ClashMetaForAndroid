@@ -4,7 +4,11 @@ The normal APK remains unchanged in functionality: offline Geo database assets
 are raw, the existing alias/install and custom-import behavior is retained, and
 the experimental decoder has no native declaration/export in ordinary builds.
 The opt-in experiment is limited to the pure Rust APK and refuses recognized
-root signing inputs. It does not change the package, ABI, version, release
+signing inputs (including injected Gradle/CI credentials). The tracked
+`release.keystore` alone does not activate release signing; no keystore
+contents are read by this experiment. Both APKs must also pass the pure
+inventory gate rejecting v1 signature files and APK v2+ signing blocks.
+It does not change the package, ABI, version, release
 workflow, engine, protocol, provider, or user data policy.
 
 Two A/B cells enable the **same** Meow FFI (one native shared library), same

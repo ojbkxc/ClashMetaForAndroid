@@ -1,5 +1,35 @@
 # Strict remote node-feed candidate
 
+## Fetched dispatch increment (review candidate on 499d773)
+
+The first stage below established direct preparation helpers without changing
+the normal import dispatch. This separate increment adds only their
+Fetched-origin normalization path, leaving the LocalFile/share and
+installed-primary verification paths unchanged. Native mappings retain
+priority even if malformed; recognized foreign node-only inputs terminate on
+any bad row, incompatible option or size limit. Exactly one strict Base64
+envelope may wrap a supported source. No complete foreign config or
+provider-based config is approximated. The normal and primary-only paths
+share the same final native gate and serialized-size bound. The dispatcher
+reuses the parsed strict tree and never allocates the full runtime string
+for the primary-only JNI return. Unsupported errors use the existing reason
+contract; the current JNI import operation still fails atomically without
+returning source or credentials.
+
+Exact base 499d7735c8726e51ecbaa3e142474e02f5d06733. Full Rust offline
+Debug/Release suites cover the original native/QR/policy tests, direct feed
+Go-oracle fixtures and the new dispatch tests (raw, BOM, strict Base64 and
+URL-safe folded envelopes, malformed mixtures, native precedence and bytes,
+single nodes, and 4096/4097-row limits). Reduced actual host JNI fixture
+exercises Fetched-only normalization, strict runtime check, LocalFile and
+nested-envelope rejection. The existing pinned Meow validation-only fixture
+now additionally demands identical direct/dispatch/primary-only bytes before
+invoking the real validator. No Android build or actual VPN traffic is
+exercised locally. Do not activate the increment until the pinned Meow
+validation and reviewed integration tests pass.
+
+## Original standalone preparation stage
+
 This increment adds two standalone preparation entrypoints to the existing
 Go-free migration crate:
 

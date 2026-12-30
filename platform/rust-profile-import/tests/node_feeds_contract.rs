@@ -163,7 +163,7 @@ fn actual_go_oracle_feed_primary_runtime_and_target_hashes() {
 }
 
 #[test]
-fn strict_bounds_and_source_kind_never_change_original_dispatch() {
+fn strict_bounds_and_source_kind_never_change_local_dispatch() {
     use rust_profile_import::{normalize, Origin, MAX_BYTES, MAX_NODES};
     let one = "anytls://fixture@example.invalid:443#node\n";
     let good = one.repeat(MAX_NODES);
@@ -193,8 +193,8 @@ fn strict_bounds_and_source_kind_never_change_original_dispatch() {
             .reason,
         ImportError::Size
     );
-    assert!(normalize(URI.as_bytes(), Origin::Fetched).is_err());
-    assert!(normalize(SING.as_bytes(), Origin::Fetched).is_err());
+    assert!(normalize(URI.as_bytes(), Origin::LocalFile).is_err());
+    assert!(normalize(SING.as_bytes(), Origin::LocalFile).is_err());
     assert!(prepare_remote_uri_list(format!("\u{feff}\u{feff}{one}").as_bytes()).is_err());
     let marker =
         general_purpose::STANDARD.encode("anytls://fixture@example.invalid:443#Shared%20node");
@@ -226,4 +226,148 @@ fn singbox_standalone_label_and_exact_tls_network_auth() {
     ] {
         assert!(prepare_singbox_nodes(&serde_json::to_vec(&bad).unwrap()).is_err())
     }
+}
+
+#[test]
+fn fetched_standard_import_reuses_exact_offline_adapter_and_primary_gate() {
+    use rust_profile_import::{
+        checked_native_tree, checked_runtime, normalize, normalize_primary_bytes, Origin,
+    };
+    for (source, expected) in [
+        (URI, prepare_remote_uri_list(URI.as_bytes()).unwrap()),
+        (SING, prepare_singbox_nodes(SING.as_bytes()).unwrap()),
+    ] {
+        let wrapped = general_purpose::STANDARD.encode(source);
+        let raw_bom = format!("\u{feff}{source}");
+        let url = general_purpose::URL_SAFE_NO_PAD.encode(source);
+        let folded = format!("\u{feff}{} \r\n\t{}", &url[..70], &url[70..]);
+        for input in [
+            source.as_bytes(),
+            wrapped.as_bytes(),
+            raw_bom.as_bytes(),
+            folded.as_bytes(),
+        ] {
+            let prepared = normalize(input, Origin::Fetched).unwrap();
+            assert_eq!(prepared.kind(), expected.kind());
+            assert_eq!(prepared.primary_bytes(), expected.primary_bytes());
+            assert_eq!(prepared.runtime_bytes(), expected.runtime_bytes());
+            assert!(prepared.checked_static_targets() == expected.checked_static_targets());
+            assert_eq!(
+                normalize_primary_bytes(input, Origin::Fetched).unwrap(),
+                expected.primary_bytes()
+            );
+            assert_eq!(
+                checked_runtime(prepared.primary_bytes())
+                    .unwrap()
+                    .as_bytes(),
+                expected.runtime_bytes()
+            );
+            assert!(normalize(input, Origin::LocalFile).is_err());
+            assert!(checked_native_tree(input).is_err());
+        }
+        let nested = general_purpose::STANDARD.encode(&wrapped);
+        assert!(normalize(nested.as_bytes(), Origin::Fetched).is_err());
+    }
+}
+
+#[test]
+fn fetched_foreign_recognition_is_terminal_and_never_shadows_native_rules() {
+    use rust_profile_import::{normalize, normalize_primary_bytes, Origin};
+    let mut mixed: Value = serde_json::from_str(SING).unwrap();
+    mixed["mode"] = json!("rule");
+    mixed["proxies"] = json!([{"name":"Test","type":"anytls","server":"example.invalid","port":443,"password":"fixture"}]);
+    mixed["rules"] = json!(["MATCH,REJECT"]);
+    let mixed = serde_json::to_string(&mixed).unwrap();
+    for bad in [
+        URI.replace("alpn=h3", "alpn=h2"),
+        URI.replace("#Tokyo", "#Shared%20node"),
+        format!("{URI}unsupported://fixture@example.invalid:443#bad"),
+        URI.replace("sni=at.example.invalid", "insecure=1"),
+        SING.replace("\"network\":\"tcp\"", "\"network\":\"udp\""),
+        SING.replace(
+            "\"tag\":\"Tokyo\"",
+            "\"tag\":\"Tokyo\",\"tag\":\"duplicate\"",
+        ),
+        format!("{{\"route\":{{\"final\":\"direct\"}},{}", &SING[1..]),
+        mixed,
+        "outbounds:\n- {type: http, server: example.invalid, server_port: 80}".to_string(),
+    ] {
+        let wrapped = general_purpose::STANDARD.encode(&bad);
+        for input in [bad.as_bytes(), wrapped.as_bytes()] {
+            assert!(normalize(input, Origin::Fetched).is_err());
+            assert!(normalize_primary_bytes(input, Origin::Fetched).is_err());
+        }
+    }
+}
+
+#[test]
+fn long_base64_standard_node_feeds_are_bounded_and_not_partially_imported() {
+    use rust_profile_import::{normalize, normalize_primary_bytes, Origin, MAX_NODES};
+    let source = "anytls://fixture@example.invalid:443#test\n".repeat(MAX_NODES);
+    let envelope = general_purpose::STANDARD.encode(&source);
+    assert!(envelope.len() > 65_536);
+    let expected = prepare_remote_uri_list(source.as_bytes()).unwrap();
+    let actual = normalize(envelope.as_bytes(), Origin::Fetched).unwrap();
+    assert_eq!(actual.primary_bytes(), expected.primary_bytes());
+    assert_eq!(
+        normalize_primary_bytes(envelope.as_bytes(), Origin::Fetched).unwrap(),
+        expected.primary_bytes()
+    );
+    let malformed = general_purpose::STANDARD.encode(format!(
+        "{source}anytls://fixture@example.invalid:443#extra"
+    ));
+    assert_eq!(
+        normalize(malformed.as_bytes(), Origin::Fetched).err(),
+        Some(ImportError::Size)
+    );
+    assert_eq!(
+        normalize_primary_bytes(malformed.as_bytes(), Origin::Fetched).err(),
+        Some(ImportError::Size)
+    );
+}
+
+#[test]
+fn fetched_single_nodes_and_native_document_priority() {
+    use rust_profile_import::{normalize, normalize_primary_bytes, Origin};
+    for single in [
+        r#"{"type":"http","server":"example.invalid","server_port":80}"#,
+        r#"[{"type":"http","server":"example.invalid","server_port":80}]"#,
+    ] {
+        let direct = prepare_singbox_nodes(single.as_bytes()).unwrap();
+        let dispatched = normalize(single.as_bytes(), Origin::Fetched).unwrap();
+        assert_eq!(dispatched.primary_bytes(), direct.primary_bytes());
+        assert_eq!(dispatched.kind(), ImportKind::ForeignSingBox);
+    }
+    let direct = prepare_remote_uri_list(b"anytls://fixture@example.invalid:443#node").unwrap();
+    assert_eq!(
+        normalize_primary_bytes(
+            b"anytls://fixture@example.invalid:443#node",
+            Origin::Fetched
+        )
+        .unwrap(),
+        direct.primary_bytes()
+    );
+
+    // A supported native YAML document stays byte-for-byte intact, even when
+    // it contains a URI-looking comment.
+    let native = b"# anytls://example.invalid\nmode: rule\nproxies:\n  - {name: test, type: anytls, server: example.invalid, port: 443, password: fixture, udp: true}\nrules: ['MATCH,REJECT']\n";
+    assert_eq!(
+        normalize(native, Origin::Fetched).unwrap().kind(),
+        ImportKind::Native
+    );
+    assert_eq!(
+        normalize_primary_bytes(native, Origin::Fetched).unwrap(),
+        native
+    );
+    let wrapped = general_purpose::STANDARD.encode(native);
+    assert_eq!(
+        normalize(wrapped.as_bytes(), Origin::Fetched)
+            .unwrap()
+            .kind(),
+        ImportKind::NativeBase64
+    );
+    assert_eq!(
+        normalize_primary_bytes(wrapped.as_bytes(), Origin::Fetched).unwrap(),
+        native
+    );
 }

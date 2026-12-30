@@ -1,7 +1,8 @@
 //! Host-only actual pinned validator fixture. No engine start, listener,
 //! controller, network request, real subscription or user material.
 use rust_profile_import::{
-    checked_runtime, prepare_remote_uri_list, prepare_singbox_nodes, ImportKind,
+    checked_runtime, normalize, normalize_primary_bytes, prepare_remote_uri_list,
+    prepare_singbox_nodes, ImportKind, Origin,
 };
 
 #[test]
@@ -14,7 +15,15 @@ fn direct_helpers_validate_exact_runtime() {
     assert_eq!(remote.kind(), ImportKind::RemoteUriList);
     let foreign = prepare_singbox_nodes(sing).expect("synthetic sing-box node fixture");
     assert_eq!(foreign.kind(), ImportKind::ForeignSingBox);
-    for prepared in [remote, foreign] {
+    for (source, prepared) in [(uri.as_slice(), remote), (sing.as_slice(), foreign)] {
+        let dispatched = normalize(source, Origin::Fetched).expect("synthetic dispatch");
+        assert_eq!(dispatched.kind(), prepared.kind());
+        assert_eq!(dispatched.primary_bytes(), prepared.primary_bytes());
+        assert_eq!(dispatched.runtime_bytes(), prepared.runtime_bytes());
+        assert_eq!(
+            normalize_primary_bytes(source, Origin::Fetched).expect("synthetic primary-only"),
+            prepared.primary_bytes(),
+        );
         let runtime = checked_runtime(prepared.primary_bytes())
             .expect("generated primary must remain strictly native");
         assert_eq!(runtime.as_bytes(), prepared.runtime_bytes());

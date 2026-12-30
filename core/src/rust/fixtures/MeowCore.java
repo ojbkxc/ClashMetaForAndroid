@@ -19,6 +19,30 @@ public final class MeowCore {
         assert primary != null && !Arrays.equals(link, primary);
         assert call(2, link, "") == null;
         assert Arrays.equals(primary, call(2, Base64.getEncoder().encode(primary), ""));
+        // Fetched node-only sources must produce a strictly native primary
+        // through the actual primary-only JNI boundary, never a local QR.
+        byte[] uriFeed = ("hysteria2://fixture@example.invalid:443?alpn=h3#HY2\n"
+            + "anytls://fixture@example.invalid:443#Any").getBytes(UTF_8);
+        byte[] singBox = ("{\"outbounds\":[{\"type\":\"http\",\"tag\":\"Http\","
+            + "\"server\":\"example.invalid\",\"server_port\":80}]}").getBytes(UTF_8);
+        for (byte[] feed : new byte[][]{uriFeed, singBox}) {
+            byte[] candidate = call(2, feed, "");
+            assert candidate != null && !Arrays.equals(candidate, feed);
+            assert Arrays.equals(candidate, call(2, Base64.getEncoder().encode(feed), ""));
+            assert Arrays.equals(candidate, call(2, candidate, ""));
+            assert call(1, feed, "") == null;
+            assert call(1, Base64.getEncoder().encode(feed), "") == null;
+            assert !new String(call(3, feed, ""), UTF_8).startsWith("ok:");
+            assert new String(call(3, candidate, ""), UTF_8).startsWith("ok:");
+            assert call(2, Base64.getEncoder().encode(Base64.getEncoder().encode(feed)), "") == null;
+        }
+        byte[] invalidFeed = (new String(uriFeed, UTF_8)
+            + "\nunsupported://fixture@example.invalid:443#bad").getBytes(UTF_8);
+        assert call(2, invalidFeed, "") == null;
+        assert call(2, Base64.getEncoder().encode(invalidFeed), "") == null;
+        assert call(2, ("{\"route\":{\"final\":\"direct\"},"
+            + new String(singBox, UTF_8).substring(1)).getBytes(UTF_8), "") == null;
+
         StringBuilder large = new StringBuilder("{\"mode\":\"rule\",\"proxies\":[");
         for (int i = 0; i < 500; i++) {
             if (i != 0) large.append(',');
