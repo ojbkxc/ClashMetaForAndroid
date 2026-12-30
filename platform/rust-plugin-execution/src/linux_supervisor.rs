@@ -121,8 +121,41 @@ impl ReviewedRankPermit {
         current: &impl CurrentRankScope,
         cancel: Cancellation,
     ) -> Result<Self, SupervisorError> {
+        // Legacy callers still get at most the supervisor wall ceiling from
+        // the time they request a permit. The exact reviewed-owner path below
+        // additionally supplies its existing, absolute approval deadline.
+        let approval_deadline = Instant::now()
+            .checked_add(Duration::from_millis(u64::from(HOST_CAP.wall_ms)))
+            .ok_or(SupervisorError::Deadline)?;
+        Self::from_reviewed_host_until(
+            artifact,
+            trust,
+            input,
+            reviewed_capabilities,
+            host_ceilings,
+            current,
+            cancel,
+            approval_deadline,
+        )
+    }
+
+    /// Mint a permit bounded by both the negotiated wall budget and the
+    /// caller's already-established absolute review expiry. It may never
+    /// refresh that expiry, including when scope/store callbacks stall.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_reviewed_host_until(
+        artifact: &InstalledArtifact<'_>,
+        trust: &TrustStore,
+        input: &RankHintInput,
+        reviewed_capabilities: &BTreeSet<PluginCapability>,
+        host_ceilings: Ceilings,
+        current: &impl CurrentRankScope,
+        cancel: Cancellation,
+        approval_deadline: Instant,
+    ) -> Result<Self, SupervisorError> {
         let start = Instant::now();
-        let scope = current.current().ok_or(SupervisorError::Stale)?;
+        let scope =
+            observe_scope(current, approval_deadline, &cancel.0)?.ok_or(SupervisorError::Stale)?;
         if scope.trust_epoch.0 == 0 || scope.consent_epoch.0 == 0 {
             return Err(SupervisorError::Stale);
         }
@@ -142,11 +175,11 @@ impl ReviewedRankPermit {
         let caps = offer.ceilings();
         let end = start
             .checked_add(Duration::from_millis(u64::from(caps.wall_ms)))
-            .ok_or(SupervisorError::Deadline)?;
+            .ok_or(SupervisorError::Deadline)?
+            .min(approval_deadline);
         let input_hash =
             Sha256::digest(input.encode().map_err(|_| SupervisorError::Admission)?).into();
-        check(end, &cancel.0)?;
-        if current.current() != Some(scope) {
+        if observe_scope(current, end, &cancel.0)? != Some(scope) {
             return Err(SupervisorError::Stale);
         }
         Ok(Self {
@@ -184,6 +217,21 @@ fn check(deadline: Instant, cancel: &AtomicBool) -> Result<(), SupervisorError> 
         return Err(SupervisorError::Deadline);
     }
     Ok(())
+}
+
+/// A trusted scope callback is external to the supervisor and can be delayed.
+/// Check elapsed time/cancellation both before and after the observation. A
+/// callback that returns its previous scope after expiry cannot mint a permit,
+/// dispatch, or make a late result appear successful.
+fn observe_scope(
+    current: &impl CurrentRankScope,
+    deadline: Instant,
+    cancel: &AtomicBool,
+) -> Result<Option<RankFence>, SupervisorError> {
+    check(deadline, cancel)?;
+    let observed = current.current();
+    check(deadline, cancel)?;
+    Ok(observed)
 }
 
 /// Trusted executable provisioning: a host-controlled private absolute
@@ -252,7 +300,7 @@ impl CandidateSupervisor {
         let _slot = BusyGuard(&self.busy);
         self.ensure_available()?;
         check(permit.deadline, &permit.cancel.0)?;
-        if current.current() != Some(permit.scope)
+        if observe_scope(current, permit.deadline, &permit.cancel.0)? != Some(permit.scope)
             || artifact.stamp() != permit.stamp
             || <[u8; 32]>::from(Sha256::digest(
                 input.encode().map_err(|_| SupervisorError::Admission)?,
@@ -301,7 +349,7 @@ impl CandidateSupervisor {
                 &permit.cancel.0,
             )?;
             check(permit.deadline, &permit.cancel.0)?;
-            if current.current() != Some(permit.scope) {
+            if observe_scope(current, permit.deadline, &permit.cancel.0)? != Some(permit.scope) {
                 return Err(SupervisorError::Stale);
             }
             let mut command = Command::new(&binary.path);
@@ -338,7 +386,7 @@ impl CandidateSupervisor {
                 .map_err(|_| SupervisorError::Stale)?;
             validate_permit(&reverified, &permit)?;
             check(permit.deadline, &permit.cancel.0)?;
-            if current.current() != Some(permit.scope) {
+            if observe_scope(current, permit.deadline, &permit.cancel.0)? != Some(permit.scope) {
                 return Err(SupervisorError::Stale);
             }
             match decode_reply(&reply, input, permit.caps)
@@ -361,7 +409,7 @@ impl CandidateSupervisor {
             .map_err(|_| SupervisorError::Stale)?;
         validate_permit(&fresh, &permit)?;
         check(permit.deadline, &permit.cancel.0)?;
-        if current.current() != Some(permit.scope) {
+        if observe_scope(current, permit.deadline, &permit.cancel.0)? != Some(permit.scope) {
             return Err(SupervisorError::Stale);
         }
         Ok(receipt)

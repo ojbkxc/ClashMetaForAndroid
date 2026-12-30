@@ -1,6 +1,14 @@
-//! Optional management-only Linux host. No daemon, socket, guest calls,
-//! network, runtime activation, process launch, or user credential handling.
+//! Optional management-only Linux host by default. The explicit rank-execution
+//! feature adds a native-owner reviewed one-shot worker call; no daemon, socket,
+//! network, runtime activation, or user credential handling.
 #![cfg(target_os = "linux")]
+#[cfg(all(
+    feature = "rank-execution",
+    target_pointer_width = "64",
+    target_endian = "little",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub mod rank_execution;
 use libc::{geteuid, getuid};
 use lxseek_rust_plugin_contract::{PluginCapability, PluginId, PluginKind};
 use lxseek_rust_plugin_package::*;

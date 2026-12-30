@@ -239,6 +239,108 @@ fn actual_kernel_worker_signed_installed_permit_and_stale_scope() {
         SupervisorError::Stale
     );
     assert!(late.calls.load(Ordering::SeqCst) >= 6);
+    // The exact signed artifact and actual worker must honor an absolute
+    // approval deadline, even if a trusted scope provider returns its old
+    // value after stalling. Delay at a deterministic observation index.
+    struct DelayAt {
+        calls: AtomicUsize,
+        original: RankFence,
+        index: usize,
+        deadline: std::time::Instant,
+    }
+    impl CurrentRankScope for DelayAt {
+        fn current(&self) -> Option<RankFence> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == self.index {
+                wait_to(self.deadline);
+            }
+            Some(self.original)
+        }
+    }
+    fn wait_to(deadline: std::time::Instant) {
+        loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            std::thread::sleep(remaining);
+        }
+    }
+    use std::time::{Duration, Instant};
+
+    let approval_deadline = Instant::now() + Duration::from_secs(1);
+    let delayed_mint = DelayAt {
+        calls: AtomicUsize::new(0),
+        original: now.0,
+        index: 0,
+        deadline: approval_deadline,
+    };
+    assert_eq!(
+        ReviewedRankPermit::from_reviewed_host_until(
+            &artifact,
+            &trust,
+            &input,
+            &caps,
+            CAP,
+            &delayed_mint,
+            Cancellation::new(),
+            approval_deadline,
+        )
+        .err(),
+        Some(SupervisorError::Deadline)
+    );
+    assert_eq!(delayed_mint.calls.load(Ordering::SeqCst), 1);
+
+    // A real permit minted before expiry must not receive a fresh wall
+    // budget at dispatch. No child should start after this expiry.
+    let approval_deadline = Instant::now() + Duration::from_secs(1);
+    let permit = ReviewedRankPermit::from_reviewed_host_until(
+        &artifact,
+        &trust,
+        &input,
+        &caps,
+        CAP,
+        &now,
+        Cancellation::new(),
+        approval_deadline,
+    )
+    .unwrap();
+    wait_to(approval_deadline);
+    assert_eq!(
+        supervisor
+            .execute_rank(&artifact, &trust, &input, &now, permit)
+            .unwrap_err(),
+        SupervisorError::Deadline
+    );
+    assert_eq!(fs::read_dir(worker_dir.path()).unwrap().count(), 1);
+
+    // Run the real signed worker within the approval window, then stall
+    // exactly at the final post-cleanup scope observation. A successful
+    // execution cannot become a late successful receipt.
+    let approval_deadline = Instant::now() + Duration::from_secs(2);
+    let delayed_final = DelayAt {
+        calls: AtomicUsize::new(0),
+        original: now.0,
+        index: 5,
+        deadline: approval_deadline,
+    };
+    let permit = ReviewedRankPermit::from_reviewed_host_until(
+        &artifact,
+        &trust,
+        &input,
+        &caps,
+        CAP,
+        &delayed_final,
+        Cancellation::new(),
+        approval_deadline,
+    )
+    .unwrap();
+    assert_eq!(
+        supervisor
+            .execute_rank(&artifact, &trust, &input, &delayed_final, permit)
+            .unwrap_err(),
+        SupervisorError::Deadline
+    );
+    assert_eq!(delayed_final.calls.load(Ordering::SeqCst), 6);
     // No staged executable/job directory remains after actual successful reap.
     assert_eq!(fs::read_dir(worker_dir.path()).unwrap().count(), 1);
 }
