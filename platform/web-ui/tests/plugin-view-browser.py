@@ -1,0 +1,156 @@
+"""Actual loopback Chromium acceptance for a synthetic, nondeployable view."""
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import argparse
+import os
+import threading
+from playwright.sync_api import sync_playwright
+ROOT=Path(__file__).resolve().parents[1]
+ALLOWED={"styles.css","plugin-view.css","plugin-view.mjs","plugin-model.mjs",
+ "tests/plugin-view-preview.html","tests/plugin-view-preview.mjs"}
+@contextmanager
+def site():
+ class Handler(BaseHTTPRequestHandler):
+  def do_GET(self):
+   rel=self.path.lstrip("/")
+   if rel not in ALLOWED:
+    self.send_error(404);return
+   p=ROOT/rel;b=p.read_bytes()
+   mime={"html":"text/html; charset=utf-8","css":"text/css; charset=utf-8","mjs":"text/javascript; charset=utf-8"}[p.suffix[1:]]
+   self.send_response(200);self.send_header("Content-Type",mime)
+   self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
+  def log_message(self,*a):pass
+ server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+ thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+ try:yield f"http://127.0.0.1:{server.server_port}"
+ finally:server.shutdown();server.server_close();thread.join()
+def inspect(page,url):
+ page.goto(url+"/tests/plugin-view-preview.html")
+ page.locator(".plugin-center").wait_for()
+ assert page.locator(".plugin-center").is_visible()
+ assert page.get_by_text("离线合成界面预览").is_visible()
+ assert page.locator("body").evaluate("(n)=>n.scrollWidth<=innerWidth")
+ assert page.locator(".plugin-row").count()==4
+ assert all(v["height"]>=48 for v in page.locator(".plugin-tab,.plugin-row,.plugin-actions button").evaluate_all("(ns)=>ns.filter(n=>!!n.getClientRects().length).map(n=>({height:n.getBoundingClientRect().height}))"))
+def main():
+ p=argparse.ArgumentParser();p.add_argument("--screenshots",type=Path);a=p.parse_args()
+ checks=0
+ with site() as url,sync_playwright() as pw:
+  chrome=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_BINARY"),headless=True,args=["--no-sandbox"])
+  for w,h,theme,scale in [(320,720,"light",1),(360,780,"dark",1),(393,800,"light",1.3),
+                          (412,850,"dark",1.5),(700,360,"light",1.3),(1100,700,"dark",1)]:
+   page=chrome.new_page(viewport={"width":w,"height":h},color_scheme=theme,reduced_motion="reduce")
+   external=[];errors=[]
+   page.on("request",lambda req:external.append(req.url) if not req.url.startswith(url+"/") else None)
+   page.on("pageerror",lambda e:errors.append(str(e)))
+   inspect(page,url);page.evaluate("(x)=>document.documentElement.style.fontSize=(x*100)+'%'",scale)
+   assert page.locator("body").evaluate("(n)=>n.scrollWidth<=innerWidth")
+   page.get_by_role("button",name="预览更新",exact=True).click()
+   dialog=page.get_by_role("dialog",name="扩展权限确认")
+   assert dialog.is_visible() and dialog.get_by_text("新增 1").is_visible()
+   assert dialog.get_by_text("读取宿主审核后的状态摘要").count()>=1
+   assert dialog.locator("details summary").count()==2
+   dialog.locator("details summary").first.click();assert dialog.locator("details").first.get_by_text("a"*64,exact=True).is_visible()
+   dialog.locator("details summary").first.click()
+   assert dialog.get_by_role("button",name="交由宿主确认").count()==0
+   assert dialog.evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+   dialog.evaluate("(n)=>n.scrollTop=0")
+   if a.screenshots:
+    a.screenshots.mkdir(parents=True,exist_ok=True)
+    page.screenshot(path=a.screenshots/f"plugin-review-{w}-{theme}-{scale}.png")
+   page.keyboard.press("Escape");assert not dialog.is_visible()
+   assert page.locator("button:focus").text_content()=="预览更新"
+   page.get_by_role("button",name="可发现",exact=True).click()
+   page.get_by_role("searchbox").fill("offline-check")
+   assert page.locator(".plugin-row").count()==1
+   page.get_by_role("button",name="预览安装",exact=True).click()
+   assert dialog.get_by_text("安装或更新后不会自动启用",exact=False).is_visible()
+   dialog.get_by_role("button",name="关闭").click()
+   if a.screenshots:page.screenshot(path=a.screenshots/f"plugin-catalog-{w}-{theme}-{scale}.png")
+   assert not external and not errors
+   page.close();checks+=1
+  page=chrome.new_page(viewport={"width":393,"height":800})
+  inspect(page,url)
+  # Real component's injected review port is exercised with a synthetic in-memory
+  # callback only. It is not a production host, confirmation or installation.
+  page.evaluate("""async()=>{
+    const f=await import("./plugin-view-preview.mjs");
+    const {createPluginCenter}=await import("../plugin-view.mjs");
+    const {PluginPageSession}=await import("../plugin-model.mjs");
+    const stage=document.querySelector("#fixture-stage");stage.replaceChildren();
+    const hidden=new PluginPageSession("x","y"),view=createPluginCenter({session:hidden});
+    stage.append(view.element);window.testView=view;
+  }""")
+  assert not page.locator(".plugin-center").is_visible()
+  page.evaluate("""async()=>{
+    const f=await import("./plugin-view-preview.mjs");
+    const {createPluginCenter}=await import("../plugin-view.mjs");
+    const row=f.rows[0], readonly={...row,actions:[]};
+    const s=f.testSession(f.snapshot([readonly],"1","read_only"));
+    const stage=document.querySelector("#fixture-stage");stage.replaceChildren();
+    const view=createPluginCenter({session:s,onReview:()=>{throw new Error("must not call");}});
+    stage.append(view.element);
+  }""")
+  assert page.locator(".plugin-center").is_visible() and page.locator(".plugin-actions button").count()==0
+  page.evaluate("""async()=>{
+    const f=await import("./plugin-view-preview.mjs");
+    const {createPluginCenter}=await import("../plugin-view.mjs");
+    const s=f.testSession(f.snapshot([f.rows[0]]));
+    const stage=document.querySelector("#fixture-stage");stage.replaceChildren();
+    window.requests=[];window.s=s;window.f=f;
+    const view=createPluginCenter({session:s,onReview:p=>{window.requests.push(p);window.q=s.confirm(p,"native-req")}});
+    stage.append(view.element);window.v=view;
+  }""")
+  page.get_by_role("button",name="更新",exact=True).click()
+  page.evaluate("s.observe(f.snapshot([f.rows[0]],'2'));v.refresh()")
+  assert not page.get_by_role("dialog").is_visible() and page.evaluate("requests.length")==0
+  page.get_by_role("button",name="更新",exact=True).click()
+  page.get_by_role("button",name="交由宿主确认",exact=True).click()
+  assert page.evaluate("requests.length")==1 and page.get_by_text("已安装 · 未启用",exact=True).count()>=1
+  assert page.evaluate("requests[0].revision")=="2"
+  assert page.locator(".plugin-actions button").count()==0
+  assert page.evaluate("s.pending")
+  # Explicit failing readback at unchanged revision ends pending without fake
+  # operation success, and permits a new deliberate user review.
+  page.evaluate("""()=>{s.settle(q,{owner:q.owner,session:q.session,requestId:q.requestId,outcome:"failed"},f.snapshot([f.rows[0]],"2"));v.refresh()}""")
+  assert page.get_by_text("宿主报告操作失败",exact=False).is_visible()
+  assert page.get_by_role("button",name="更新",exact=True).is_visible()
+  page.evaluate("""async()=>{
+    const f=await import("./plugin-view-preview.mjs");
+    const {createPluginCenter}=await import("../plugin-view.mjs");
+    const s=f.testSession(f.snapshot([f.rows[0]]));
+    const stage=document.querySelector("#fixture-stage");stage.replaceChildren();
+    window.requests=[];window.s=s;
+    const view=createPluginCenter({session:s,onReview:p=>window.requests.push(p)});
+    stage.append(view.element);window.v=view;
+  }""")
+  page.get_by_role("button",name="更新",exact=True).click()
+  page.get_by_role("button",name="交由宿主确认",exact=True).click()
+  page.get_by_text("当前扩展状态未确认",exact=False).wait_for()
+  assert page.evaluate("requests.length")==1 and page.locator(".plugin-actions button").count()==0
+  assert page.locator(".plugin-row").count()==0
+  # Contradictory receipt plus applied resulting state also closes authority,
+  # rather than displaying a failure while enabling repeat submission.
+  page.evaluate("""async()=>{
+    const f=await import("./plugin-view-preview.mjs");
+    const {createPluginCenter}=await import("../plugin-view.mjs");
+    const old=f.rows[0],next=old.catalog.package;
+    const s=f.testSession(f.snapshot([old]));
+    const stage=document.querySelector("#fixture-stage");stage.replaceChildren();
+    const view=createPluginCenter({session:s,onReview:p=>{
+      const q=s.confirm(p,"native-contradiction");
+      if(!q)throw new Error("missing request");
+      const changed={...old,catalog:null,installed:{state:"installed",package:next},
+        activation:{state:"inactive",pack_sha:next.pack_sha,manifest_sha:next.manifest_sha},actions:["enable","remove"]};
+      s.settle(q,{owner:q.owner,session:q.session,requestId:q.requestId,outcome:"failed"},f.snapshot([changed],"2"));
+    }});
+    stage.append(view.element);
+  }""")
+  page.get_by_role("button",name="更新",exact=True).click()
+  page.get_by_role("button",name="交由宿主确认",exact=True).click()
+  page.get_by_text("当前扩展状态未确认",exact=False).wait_for()
+  assert page.locator(".plugin-actions button").count()==0 and page.locator(".plugin-row").count()==0
+  chrome.close();checks+=1
+ print(f"PASS: {checks} Chromium scenarios; all fixtures local/synthetic, no host execution")
+if __name__=="__main__":main()
