@@ -48,7 +48,7 @@ class HomeActiveConnectionsEntryTest {
         val tab = card.substringAfter("private val connectionsTab = LinearLayout(context).apply {")
             .substringBefore("private val scope")
         assertTrue(label.contains("setText(R.string.home_rank_connections)"))
-        assertTrue(tab.contains("minHeight = dp(48)"))
+        assertTrue(tab.contains("minimumHeight = dp(48)"))
         assertTrue(tab.contains("isFocusable = true"))
         assertTrue(tab.contains("isClickable = true"))
         assertTrue(tab.contains("contentDescription = context.getString(R.string.connection_tools_connections)"))

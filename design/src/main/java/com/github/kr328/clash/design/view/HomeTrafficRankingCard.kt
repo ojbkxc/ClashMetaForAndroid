@@ -95,7 +95,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private val connectionsTab = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER
-        minHeight = dp(48)
+        minimumHeight = dp(48)
         setPadding(dp(4), dp(8), dp(4), dp(8))
         isFocusable = true
         isClickable = true
