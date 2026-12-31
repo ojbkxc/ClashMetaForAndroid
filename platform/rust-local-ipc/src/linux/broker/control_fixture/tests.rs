@@ -342,6 +342,10 @@ fn actual_control_fixture_web_status_once() {
     let mut lifecycle = Box::new(lifecycle);
     host.recover_empty(&mut lifecycle, &mut journal, recover)
         .unwrap();
+    assert!(lifecycle
+        .boot_ready(owner, host.now_ms())
+        .unwrap()
+        .is_none());
     let validate = change(
         &host,
         &mut journal,
