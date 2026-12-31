@@ -67,3 +67,54 @@ func TestNativeParameterParityOnPinnedGo(t *testing.T) {
 		t.Fatal("rule order/target changed")
 	}
 }
+
+func TestSingBoxAnyTLSDurationParityOnPinnedGo(t *testing.T) {
+	shared := filepath.Join("..", "..", "..", "..", "..", "..", "platform", "rust-profile-import", "tests", "fixtures", "singbox_anytls_durations.json")
+	source, err := os.ReadFile(shared)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(source)) != "60a74f3ed1c21065a181bd696e7ebdf5dede3c4b4ece8529c8ecd7e3d572584e" {
+		t.Fatal("shared synthetic duration fixture missing or changed")
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, source, 0600); err != nil {
+		t.Fatal("fixture stage failed")
+	}
+	if err := normalizePrimarySubscription(path); err != nil {
+		t.Fatal("Go normalize rejected")
+	}
+	primary, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal("read converted fixture failed")
+	}
+	if err := normalizePrimarySubscription(path); err != nil {
+		t.Fatal("Go repeat normalize rejected")
+	}
+	again, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(primary, again) {
+		t.Fatal("Go changed installed primary")
+	}
+	raw, err := MC.UnmarshalRawConfig(primary)
+	if err != nil || validatePrimaryImportAuthentication(raw) != nil || len(raw.Proxy) != 2 {
+		t.Fatal("Go raw parse/auth failed")
+	}
+	for i, want := range [][2]string{{"30", "60"}, {"120", "3600"}} {
+		row := raw.Proxy[i]
+		if fmt.Sprint(row["idle-session-check-interval"]) != want[0] || fmt.Sprint(row["idle-session-timeout"]) != want[1] ||
+			row["password"] != "fixture:@/#?密" || row["skip-cert-verify"] != false ||
+			row["sni"] != []string{"seconds.example.invalid", "minutes.example.invalid"}[i] || fmt.Sprint(row["min-idle-session"]) != fmt.Sprint(i+1) {
+			t.Fatal("Go changed timer/auth/TLS")
+		}
+	}
+	cfg, err := MC.ParseRawConfig(raw)
+	if err != nil {
+		t.Fatal("pinned Mihomo rejects converted duration fixture")
+	}
+	defer discardUnappliedConfig(cfg)
+	if len(cfg.Rules) != 1 || cfg.Rules[0].Adapter() != "PROXY" {
+		t.Fatal("rule order/target changed")
+	}
+	for _, name := range []string{"AT-seconds", "AT-long-units", "PROXY"} {
+		if cfg.Proxies[name] == nil {
+			t.Fatal("actual parser missing node/group")
+		}
+	}
+}

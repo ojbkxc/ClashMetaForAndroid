@@ -404,3 +404,83 @@ fn actual_primary_normalization_retains_bounded_feed_error_identity() {
     assert_eq!(error.protocol, FeedProtocol::Unknown);
     assert_eq!(error.reason, ImportError::Protocol);
 }
+
+const SING_DURATIONS: &[u8] = include_bytes!("fixtures/singbox_anytls_durations.json");
+
+#[test]
+fn singbox_anytls_integral_duration_units_preserve_exact_seconds() {
+    let prepared = prepare_singbox_nodes(SING_DURATIONS).unwrap();
+    let rows = prepared.checked_tree()["proxies"].as_array().unwrap();
+    for (i, (check, timeout, port)) in [(30, 60, 443), (120, 3600, 8443)].into_iter().enumerate() {
+        assert_eq!(rows[i]["idle-session-check-interval"], json!(check));
+        assert_eq!(rows[i]["idle-session-timeout"], json!(timeout));
+        assert_eq!(rows[i]["port"], json!(port));
+        assert_eq!(rows[i]["min-idle-session"], json!(i + 1));
+        assert_eq!(rows[i]["password"], json!("fixture:@/#?密"));
+        assert_eq!(rows[i]["skip-cert-verify"], json!(false));
+    }
+    let normalized = rust_profile_import::normalize(SING_DURATIONS, Origin::Fetched).unwrap();
+    assert_eq!(normalized.primary_bytes(), prepared.primary_bytes());
+    assert_eq!(normalized.runtime_bytes(), prepared.runtime_bytes());
+    assert!(rust_profile_import::normalize(SING_DURATIONS, Origin::LocalFile).is_err());
+    for origin in [Origin::Fetched, Origin::LocalFile] {
+        let installed = rust_profile_import::normalize(prepared.primary_bytes(), origin).unwrap();
+        assert_eq!(installed.primary_bytes(), prepared.primary_bytes());
+        assert_eq!(installed.runtime_bytes(), prepared.runtime_bytes());
+        assert_eq!(
+            rust_profile_import::normalize_primary_bytes(prepared.primary_bytes(), origin).unwrap(),
+            prepared.primary_bytes()
+        );
+    }
+    // Exact upper bound accepted in every canonical unit.
+    for duration in ["315360000s", "5256000m", "87600h"] {
+        let mut source: Value = serde_json::from_slice(SING_DURATIONS).unwrap();
+        source["outbounds"][1]["idle_session_timeout"] = json!(duration);
+        let got = prepare_singbox_nodes(&serde_json::to_vec(&source).unwrap()).unwrap();
+        assert_eq!(
+            got.checked_tree()["proxies"][1]["idle-session-timeout"],
+            json!(315360000)
+        );
+    }
+}
+
+#[test]
+fn singbox_anytls_rejects_invalid_or_out_of_bound_duration_units() {
+    for duration in [
+        "0s",
+        "0m",
+        "0h",
+        "01m",
+        "+1m",
+        "-1h",
+        "1.5m",
+        "1h30m",
+        " 1m",
+        "1m ",
+        "1M",
+        "1d",
+        "1ms",
+        "１m",
+        "315360001s",
+        "5256001m",
+        "87601h",
+        "18446744073709551615m",
+        "18446744073709551616h",
+    ] {
+        for field in ["idle_session_check_interval", "idle_session_timeout"] {
+            let mut source: Value = serde_json::from_slice(SING_DURATIONS).unwrap();
+            source["outbounds"][1][field] = json!(duration);
+            let wire = serde_json::to_vec(&source).unwrap();
+            for err in [
+                prepare_singbox_nodes(&wire).err().unwrap(),
+                rust_profile_import::normalize_primary_detailed(&wire, Origin::Fetched)
+                    .err()
+                    .unwrap(),
+            ] {
+                assert_eq!(err.row, Some(2));
+                assert_eq!(err.protocol, FeedProtocol::AnyTls);
+                assert_eq!(err.reason, ImportError::NodeOptions);
+            }
+        }
+    }
+}

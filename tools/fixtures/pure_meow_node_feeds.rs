@@ -15,7 +15,24 @@ fn direct_helpers_validate_exact_runtime() {
     assert_eq!(remote.kind(), ImportKind::RemoteUriList);
     let foreign = prepare_singbox_nodes(sing).expect("synthetic sing-box node fixture");
     assert_eq!(foreign.kind(), ImportKind::ForeignSingBox);
-    for (source, prepared) in [(uri.as_slice(), remote), (sing.as_slice(), foreign)] {
+    let durations = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/native-parameter-fixture/singbox_anytls_durations.json"
+    ));
+    let duration_feed = prepare_singbox_nodes(durations).expect("shared AnyTLS timer fixture");
+    assert_eq!(
+        duration_feed.checked_tree()["proxies"][1]["idle-session-check-interval"],
+        120
+    );
+    assert_eq!(
+        duration_feed.checked_tree()["proxies"][1]["idle-session-timeout"],
+        3600
+    );
+    for (source, prepared) in [
+        (uri.as_slice(), remote),
+        (sing.as_slice(), foreign),
+        (durations.as_slice(), duration_feed),
+    ] {
         let dispatched = normalize(source, Origin::Fetched).expect("synthetic dispatch");
         assert_eq!(dispatched.kind(), prepared.kind());
         assert_eq!(dispatched.primary_bytes(), prepared.primary_bytes());

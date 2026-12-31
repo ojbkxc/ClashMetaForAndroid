@@ -12,7 +12,8 @@ from test_pure_meow_loader import (LEGACY_PRIMARIES, LEGACY_SOURCE, LOADER_TESTS
                                    ROOT, stage_legacy_primaries, stage_mixed_geo, verify_results,
                                    verify_empty_provider_fixture, require_jni_hosted_ci,
                                    verify_jni_receipt, JNI_LIFECYCLE_RECEIPT, jni_load_failure, OFFLINE_NATIVE_PARAMS_TESTS,
-                                   NATIVE_PARAMS_FIXTURE, NATIVE_PARAMS_SHA256, stage_native_params)
+                                   NATIVE_PARAMS_FIXTURE, NATIVE_PARAMS_SHA256, stage_native_params,
+                                   SING_DURATIONS_FIXTURE, SING_DURATIONS_SHA256)
 
 
 def receipt(names=LOADER_TESTS, summary="4 passed; 0 failed; 0 ignored; 0 measured;"):
@@ -208,6 +209,9 @@ class NativeParameterFixtureTest(unittest.TestCase):
             data = (root / "native-parameter-fixture/native_parameter_parity.yaml").read_bytes()
             self.assertEqual(data, NATIVE_PARAMS_FIXTURE.read_bytes())
             self.assertEqual(hashlib.sha256(data).hexdigest(), NATIVE_PARAMS_SHA256)
+            duration = (root / "native-parameter-fixture/singbox_anytls_durations.json").read_bytes()
+            self.assertEqual(duration, SING_DURATIONS_FIXTURE.read_bytes())
+            self.assertEqual(hashlib.sha256(duration).hexdigest(), SING_DURATIONS_SHA256)
             self.assertTrue(home.is_dir())
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -215,6 +219,15 @@ class NativeParameterFixtureTest(unittest.TestCase):
             bad.write_bytes(NATIVE_PARAMS_FIXTURE.read_bytes() + b"\n")
             with self.assertRaises(RuntimeError):
                 stage_native_params(root, bad)
+            self.assertFalse((root / "native-parameter-fixture").exists())
+
+    def test_changed_singbox_duration_fixture_is_not_staged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "bad.json"
+            bad.write_bytes(SING_DURATIONS_FIXTURE.read_bytes() + b"\n")
+            with self.assertRaises(RuntimeError):
+                stage_native_params(root, duration_fixture=bad)
             self.assertFalse((root / "native-parameter-fixture").exists())
 
 

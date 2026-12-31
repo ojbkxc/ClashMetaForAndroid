@@ -7,6 +7,7 @@ import tempfile
 
 from prepare_meow_ffi import prepare, ROOT, TOOLCHAIN
 from prepare_pure_profile import attach
+from test_pure_meow_loader import stage_native_params
 
 
 def main():
@@ -20,6 +21,7 @@ def main():
         crate = Path(workspace) / "crate"
         prepare(Path(source), crate)
         attach(crate)
+        stage_native_params(crate)
         shutil.copyfile(ROOT / "tools/fixtures/pure_meow_node_feeds.rs",
                         crate / "src/pure_meow_node_feeds.rs")
         with (crate / "src/lib.rs").open("a") as lib:

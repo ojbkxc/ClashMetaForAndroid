@@ -88,11 +88,23 @@ fn tls(m: &Map<String, Value>, row: &mut Map<String, Value>, p: P) -> Result<boo
     Ok(true)
 }
 fn exact_seconds(s: &str) -> Result<u64, E> {
-    // Older Go permits Go-duration units, but this first proven subset only
-    // accepts canonical positive integral seconds. No unit or precision loss.
-    let n = s.strip_suffix('s').ok_or(E::NodeOptions)?;
-    let sec = n.parse::<u64>().map_err(|_| E::NodeOptions)?;
-    if sec == 0 || sec > 10 * 365 * 24 * 60 * 60 || sec.to_string() != n {
+    // Only canonical positive integral seconds, minutes or hours. Keep
+    // the existing bound after conversion and never round a duration.
+    let (n, factor) = if let Some(n) = s.strip_suffix('s') {
+        (n, 1)
+    } else if let Some(n) = s.strip_suffix('m') {
+        (n, 60)
+    } else if let Some(n) = s.strip_suffix('h') {
+        (n, 3600)
+    } else {
+        return Err(E::NodeOptions);
+    };
+    let count = n.parse::<u64>().map_err(|_| E::NodeOptions)?;
+    if count == 0 || count.to_string() != n {
+        return Err(E::NodeOptions);
+    }
+    let sec = count.checked_mul(factor).ok_or(E::NodeOptions)?;
+    if sec > 10 * 365 * 24 * 60 * 60 {
         return Err(E::NodeOptions);
     }
     Ok(sec)

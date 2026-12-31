@@ -31,6 +31,8 @@ GEO_FIXTURE = ROOT / "tools/fixtures/geo-mmdb/GeoIP2-Country-Test.mmdb"
 GEO_SHA256 = "36d2b906033bf2d0337f0600e9ff7bba7120671ec32ac5418c986c39f5490274"
 OFFLINE_NATIVE_PARAMS_TESTS = {"offline_meow_native_params::common_native_parameters_reach_pinned_loader"}
 NATIVE_PARAMS_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/native_parameter_parity.yaml"
+SING_DURATIONS_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/singbox_anytls_durations.json"
+SING_DURATIONS_SHA256 = "60a74f3ed1c21065a181bd696e7ebdf5dede3c4b4ece8529c8ecd7e3d572584e"
 NATIVE_PARAMS_SHA256 = "93c099c527f9bb7f63477fa689788d3f264c8ec2e80c97c52a6ed36fd3cc925f"
 LOADER_MODULES = ("pure_meow_loader", "pure_meow_node_feeds", "pure_meow_legacy_primary",
                   "offline_meow_clash_profile", "offline_meow_mixed_geo", "offline_meow_native_params")
@@ -94,15 +96,21 @@ def stage_mixed_geo(crate, fixture=GEO_FIXTURE):
     return home
 
 
-def stage_native_params(crate, fixture=NATIVE_PARAMS_FIXTURE):
+def stage_native_params(crate, fixture=NATIVE_PARAMS_FIXTURE, duration_fixture=SING_DURATIONS_FIXTURE):
     if not fixture.is_file() or fixture.is_symlink():
         raise RuntimeError("Missing native parameter fixture")
     data = fixture.read_bytes()
     if hashlib.sha256(data).hexdigest() != NATIVE_PARAMS_SHA256:
         raise RuntimeError("Native parameter fixture digest mismatch")
+    if not duration_fixture.is_file() or duration_fixture.is_symlink():
+        raise RuntimeError("Missing sing-box duration fixture")
+    duration_data = duration_fixture.read_bytes()
+    if hashlib.sha256(duration_data).hexdigest() != SING_DURATIONS_SHA256:
+        raise RuntimeError("Sing-box duration fixture digest mismatch")
     target = crate / "native-parameter-fixture"
     target.mkdir(mode=0o700)
     (target / "native_parameter_parity.yaml").write_bytes(data)
+    (target / "singbox_anytls_durations.json").write_bytes(duration_data)
     home = crate / "native-params-home"
     home.mkdir(mode=0o700)
     return home
