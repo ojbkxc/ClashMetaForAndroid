@@ -1,14 +1,17 @@
 """Offline checks of the host receipt gate only, not Meow itself."""
 from pathlib import Path
 import hashlib
+import os
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from test_pure_meow_loader import (LEGACY_PRIMARIES, LEGACY_SOURCE, LOADER_TESTS,
                                    OFFLINE_CLASH_TESTS, OFFLINE_MIXED_GEO_TESTS, GEO_FIXTURE, GEO_SHA256,
                                    ROOT, stage_legacy_primaries, stage_mixed_geo, verify_results,
-                                   verify_empty_provider_fixture)
+                                   verify_empty_provider_fixture, require_jni_hosted_ci,
+                                   verify_jni_receipt, JNI_LIFECYCLE_RECEIPT)
 
 
 def receipt(names=LOADER_TESTS, summary="4 passed; 0 failed; 0 ignored; 0 measured;"):
@@ -128,6 +131,26 @@ class MixedGeoFixtureTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 stage_mixed_geo(root, bad)
             self.assertFalse((root / "mixed-geo-home").exists())
+
+
+class JniLifecycleReceiptTest(unittest.TestCase):
+    def test_flag_rejects_non_hosted_environment(self):
+        with patch.dict(os.environ, {}, clear=True), self.assertRaises(RuntimeError):
+            require_jni_hosted_ci()
+
+    def test_flag_rejects_self_hosted_runner(self):
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux",
+                                     "RUNNER_ENVIRONMENT": "self-hosted"}, clear=True), self.assertRaises(RuntimeError):
+            require_jni_hosted_ci()
+
+    def test_exact_warning_free_receipt(self):
+        good = JNI_LIFECYCLE_RECEIPT + "\n"
+        verify_jni_receipt(good, "", 0)
+        for output, errors, status in (("", "", 0), (good + good, "", 0),
+                                        (good, "WARNING in native method", 0),
+                                        (good, "", 1)):
+            with self.assertRaises(RuntimeError):
+                verify_jni_receipt(output, errors, status)
 
 
 if __name__ == "__main__":

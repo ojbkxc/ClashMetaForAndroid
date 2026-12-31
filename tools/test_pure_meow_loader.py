@@ -1,4 +1,5 @@
 """Compile the pinned Android adapter on Linux and exercise its actual loader."""
+import argparse
 import hashlib
 import json
 import os
@@ -6,6 +7,7 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from prepare_meow_ffi import prepare, repository, ROOT, TOOLCHAIN
@@ -99,7 +101,80 @@ def verify_results(stdout, expected=LOADER_TESTS):
         raise RuntimeError("Expected every exact pinned Meow loader test")
 
 
-def main():
+JNI_LIFECYCLE_RECEIPT = "PINNED_JNI_LIFECYCLE_OK: validate,start,auth,duplicate,stop,restart; no TUN"
+
+
+def require_jni_hosted_ci():
+    # Never invoke privileged isolation commands from the normal local runner.
+    if (sys.platform != "linux" or os.environ.get("GITHUB_ACTIONS") != "true" or
+            os.environ.get("RUNNER_OS") != "Linux" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or
+            os.getuid() == 0 or
+            os.getuid() != os.geteuid()):
+        raise RuntimeError("Hosted CI isolated JNI fixture required")
+
+
+def verify_jni_receipt(stdout, stderr, returncode):
+    if (returncode != 0 or stdout.splitlines().count(JNI_LIFECYCLE_RECEIPT) != 1 or
+            "WARNING in native method" in stdout + stderr):
+        raise RuntimeError("Expected exactly one successful warning-free JNI lifecycle receipt")
+
+
+def verify_jni_lifecycle(crate, tmp):
+    require_jni_hosted_ci()
+    import pwd
+    # Select exactly the full pinned native cdylib from the compiler receipt.
+    build = subprocess.run(["rustup", "run", TOOLCHAIN, "cargo", "build", "--locked", "--offline", "--lib",
+                            "--message-format=json-render-diagnostics"], cwd=crate,
+                           stdout=subprocess.PIPE, text=True, check=True)
+    libraries = []
+    for line in build.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        target = row.get("target", {})
+        if (row.get("reason") == "compiler-artifact" and target.get("name") == "meow_android_ffi" and
+                "cdylib" in target.get("crate_types", [])):
+            libraries.extend(Path(f).resolve(strict=True) for f in row["filenames"]
+                             if f.endswith("/libmeow_android_ffi.so"))
+    if len(libraries) != 1 or not libraries[0].is_file():
+        raise RuntimeError("Expected exact full pinned JNI cdylib receipt")
+    classes = tmp / "jni-lifecycle-classes"
+    classes.mkdir()
+    fixture = ROOT / "tools/fixtures/pinned_jni_lifecycle/MeowCore.java"
+    subprocess.run(["javac", "-d", str(classes), str(fixture)], check=True)
+    java = shutil.which("java")
+    # Privileged commands must not be selected through a caller-controlled PATH.
+    sudo, unshare, runuser = "/usr/bin/sudo", "/usr/bin/unshare", "/usr/sbin/runuser"
+    ip = "/usr/sbin/ip" if Path("/usr/sbin/ip").is_file() else "/usr/bin/ip"
+    timeout = "/usr/bin/timeout"
+    if not java or not all(Path(path).is_file() and os.access(path, os.X_OK)
+                           for path in (sudo, unshare, runuser, ip, timeout)):
+        raise RuntimeError("JNI CI network isolation tools unavailable")
+    # Fresh namespace, only loopback up; drop privilege before launching Java.
+    # No direct fallback if isolation fails. The child inherits no CI secrets.
+    owner = pwd.getpwuid(os.getuid()).pw_name
+    home = tmp / "jni-lifecycle-private"
+    home.mkdir(mode=0o700)
+    command = [sudo, "-n", unshare, "--net", "--", "/bin/bash", "-p", "-ceu",
+               '"$1" link set lo up; shift; exec "$@"', "jni-loopback", ip,
+               runuser, "-u", owner, "--", "/usr/bin/env", "-i", "PATH=/usr/bin:/bin",
+               f"HOME={home}", f"XDG_CONFIG_HOME={home}", timeout, "--signal=TERM", "--kill-after=5s", "165s",
+               str(Path(java).resolve()),
+               "-ea", "-Xcheck:jni", "-Xss1m", "-cp", str(classes),
+               "io.github.madeye.meow.core.MeowCore", str(libraries[0]), str(home / "meow")]
+    result = subprocess.run(command, cwd=home, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, timeout=180, check=False)
+    verify_jni_receipt(result.stdout, result.stderr, result.returncode)
+    print(JNI_LIFECYCLE_RECEIPT)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jni-lifecycle", action="store_true")
+    opts = parser.parse_args(argv)
+    if opts.jni_lifecycle:
+        require_jni_hosted_ci()
     verify_empty_provider_fixture()
     with tempfile.TemporaryDirectory() as workspace:
         tmp = Path(workspace)
@@ -139,6 +214,8 @@ def main():
         print(result.stdout)
         result.check_returncode()
         verify_results(result.stdout, OFFLINE_MIXED_GEO_TESTS)
+        if opts.jni_lifecycle:
+            verify_jni_lifecycle(crate, tmp)
 
 
 if __name__ == "__main__":
