@@ -1,0 +1,580 @@
+#!/usr/bin/env python3
+"""Verify, package, and consolidate multi-platform Rust core/CLI preview artifacts.
+
+Keeps desktop release tags strictly separated (desktop-vX.Y.Z) so Android
+v2.0.x release streams and Latest tags can never be modified by this tool.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import struct
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+PINNED_MEOW_COMMIT = "5ace53975cb654b8d26b7359bbe7390cb2c7ef61"
+DESKTOP_TAG_RE = re.compile(r"^desktop-v[0-9]+\.[0-9]+\.[0-9]+$")
+VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+TARGETS: dict[str, dict[str, object]] = {
+    "x86_64-pc-windows-msvc": {
+        "label": "windows-amd64",
+        "os": "windows",
+        "arch": "amd64",
+        "format": "pe",
+        "machine": 0x8664,
+        "ext": ".exe",
+        "archive": "zip",
+    },
+    "aarch64-pc-windows-msvc": {
+        "label": "windows-arm64",
+        "os": "windows",
+        "arch": "arm64",
+        "format": "pe",
+        "machine": 0xAA64,
+        "ext": ".exe",
+        "archive": "zip",
+    },
+    "x86_64-apple-darwin": {
+        "label": "macos-amd64",
+        "os": "macos",
+        "arch": "amd64",
+        "format": "macho64",
+        "cputype": 0x01000007,
+        "ext": "",
+        "archive": "tar.gz",
+    },
+    "aarch64-apple-darwin": {
+        "label": "macos-arm64",
+        "os": "macos",
+        "arch": "arm64",
+        "format": "macho64",
+        "cputype": 0x0100000C,
+        "ext": "",
+        "archive": "tar.gz",
+    },
+    "x86_64-unknown-linux-gnu": {
+        "label": "linux-amd64",
+        "os": "linux",
+        "arch": "amd64",
+        "format": "elf64",
+        "e_machine": 62,
+        "ext": "",
+        "archive": "tar.gz",
+    },
+    "aarch64-unknown-linux-gnu": {
+        "label": "linux-arm64",
+        "os": "linux",
+        "arch": "arm64",
+        "format": "elf64",
+        "e_machine": 183,
+        "ext": "",
+        "archive": "tar.gz",
+    },
+}
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_sha256_sidecar(path: Path) -> Path:
+    digest = sha256_file(path)
+    sidecar = path.parent / f"{path.name}.sha256"
+    sidecar.write_text(f"{digest}  {path.name}\n", encoding="utf-8", newline="\n")
+    return sidecar
+
+
+def parse_sidecar(sidecar: Path, expected_name: str) -> str:
+    text = sidecar.read_text(encoding="utf-8").strip()
+    parts = text.split(None, 1)
+    if len(parts) != 2:
+        raise ValueError(f"malformed checksum sidecar: {sidecar}")
+    digest, name = parts[0].lower(), parts[1].lstrip("*")
+    if not SHA256_RE.match(digest) or name != expected_name:
+        raise ValueError(f"invalid checksum sidecar entry in {sidecar}: expected {expected_name}")
+    return digest
+
+
+def verify_binary(path: Path, target: str) -> dict[str, object]:
+    if target not in TARGETS:
+        raise ValueError(f"unsupported target: {target}")
+    spec = TARGETS[target]
+    if not path.is_file():
+        raise ValueError(f"binary not found: {path}")
+    size = path.stat().st_size
+    if size < 64:
+        raise ValueError(f"binary too small ({size} bytes): {path}")
+
+    with path.open("rb") as f:
+        head = f.read(64)
+        fmt = spec["format"]
+        if fmt == "pe":
+            if head[:2] != b"MZ":
+                raise ValueError(f"{path.name} is not a PE executable (missing MZ header)")
+            pe_offset = struct.unpack_from("<I", head, 0x3C)[0]
+            if pe_offset + 6 > size:
+                raise ValueError(f"{path.name} has out-of-bounds PE header offset {pe_offset}")
+            f.seek(pe_offset)
+            pe_sig = f.read(6)
+            if len(pe_sig) != 6 or pe_sig[:4] != b"PE\x00\x00":
+                raise ValueError(f"{path.name} is missing PE\\0\\0 signature")
+            machine = struct.unpack_from("<H", pe_sig, 4)[0]
+            expected = int(spec["machine"])
+            if machine != expected:
+                raise ValueError(
+                    f"{path.name} PE machine mismatch for {target}: got 0x{machine:04x}, expected 0x{expected:04x}"
+                )
+            header_info = {"format": "PE", "machine": f"0x{machine:04x}"}
+        elif fmt == "elf64":
+            if head[:4] != b"\x7fELF":
+                raise ValueError(f"{path.name} is not an ELF binary")
+            ei_class, ei_data = head[4], head[5]
+            if ei_class != 2 or ei_data != 1:
+                raise ValueError(
+                    f"{path.name} is not 64-bit little-endian ELF (class={ei_class}, data={ei_data})"
+                )
+            e_machine = struct.unpack_from("<H", head, 18)[0]
+            expected = int(spec["e_machine"])
+            if e_machine != expected:
+                raise ValueError(
+                    f"{path.name} ELF e_machine mismatch for {target}: got {e_machine}, expected {expected}"
+                )
+            header_info = {"format": "ELF64-LE", "e_machine": e_machine}
+        elif fmt == "macho64":
+            magic, cputype = struct.unpack_from("<II", head, 0)
+            if magic != 0xFEEDFACF:
+                raise ValueError(f"{path.name} is not a 64-bit LE Mach-O binary (magic=0x{magic:08x})")
+            expected = int(spec["cputype"])
+            if cputype != expected:
+                raise ValueError(
+                    f"{path.name} Mach-O cputype mismatch for {target}: got 0x{cputype:08x}, expected 0x{expected:08x}"
+                )
+            header_info = {"format": "Mach-O-64", "cputype": f"0x{cputype:08x}"}
+        else:
+            raise ValueError(f"unknown binary format: {fmt}")
+
+    return {
+        "name": path.name,
+        "target": target,
+        "bytes": size,
+        "sha256": sha256_file(path),
+        **header_info,
+    }
+
+
+def validate_release_tag(tag: str) -> str:
+    if not DESKTOP_TAG_RE.match(tag):
+        raise ValueError(
+            f"invalid desktop release tag {tag!r}: must match desktop-vX.Y.Z (Android v* tags are forbidden)"
+        )
+    return tag
+
+
+def expected_asset_names(version: str) -> list[str]:
+    if not VERSION_RE.match(version):
+        raise ValueError(f"invalid version: {version!r}")
+    names: list[str] = []
+    for spec in TARGETS.values():
+        stem = f"lxseek-rust-v{version}-{spec['label']}"
+        if spec["archive"] == "zip":
+            names.append(f"{stem}.zip")
+            names.append(f"{stem}.zip.sha256")
+            names.append(f"{stem}.exe")
+            names.append(f"{stem}.exe.sha256")
+        else:
+            names.append(f"{stem}.tar.gz")
+            names.append(f"{stem}.tar.gz.sha256")
+    return sorted(names)
+
+
+def parse_bool(value: str) -> bool:
+    low = value.strip().lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    raise ValueError(f"expected 'true' or 'false', got {value!r}")
+
+
+def _copy_web_ui(src: Path, dst: Path) -> None:
+    if not src.is_dir():
+        raise ValueError(f"platform/web-ui directory missing: {src}")
+    dst.mkdir(parents=True, exist_ok=False)
+    for item in sorted(src.iterdir()):
+        if item.name == "tests":
+            continue
+        target = dst / item.name
+        if item.is_dir():
+            shutil.copytree(item, target)
+        elif item.is_file():
+            shutil.copyfile(item, target)
+            target.chmod(0o644)
+
+
+def _readme_text(version: str, target: str, label: str, ext: str, native_smoke: bool) -> str:
+    prefix = "" if ext else "./"
+    smoke_note = (
+        "Native host smoke checks executed (-v / --version / offline -t)."
+        if native_smoke
+        else "Cross-compiled release artifact; native execution on target hardware was not run in CI."
+    )
+    return (
+        f"LanXing Network (lxseek) Multi-Platform Rust Core/CLI Preview\n"
+        f"Version: desktop-v{version} ({label} / {target})\n"
+        f"Pinned upstream engine: meow-rs {PINNED_MEOW_COMMIT}\n\n"
+        f"Usage:\n"
+        f"  {prefix}lxseek{ext} -t -f config.yaml   # Validate a config offline\n"
+        f"  {prefix}lxseek{ext} -f config.yaml      # Start proxy core\n"
+        f"  {prefix}lxseek-cli{ext} --help          # Inspect control CLI commands\n\n"
+        f"Notice:\n"
+        f"  - Core/CLI preview build only: no GUI installer, no OS code-signing/notarization.\n"
+        f"  - web-ui/ holds offline static assets (not automatically bound to a public port).\n"
+        f"  - On Windows, wintun.dll (0.14.1, signed official build) is included for TUN mode.\n"
+        f"  - {smoke_note}\n"
+        f"  - Independent from Android v{version} APK releases.\n"
+    )
+
+
+def _write_tar_gz(staging: Path, stem: str, out_path: Path) -> None:
+    with tarfile.open(out_path, "w:gz", format=tarfile.GNU_FORMAT) as tf:
+        for path in sorted(staging.rglob("*")):
+            rel = path.relative_to(staging.parent)
+            info = tf.gettarinfo(str(path), arcname=rel.as_posix())
+            info.uid = 0
+            info.gid = 0
+            info.uname = ""
+            info.gname = ""
+            if info.isreg():
+                with path.open("rb") as f:
+                    tf.addfile(info, f)
+            else:
+                tf.addfile(info)
+
+
+def _write_zip(staging: Path, out_path: Path) -> None:
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for path in sorted(staging.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(staging.parent).as_posix()
+            zf.write(path, arcname=rel)
+
+
+def package_target(
+    *,
+    version: str,
+    target: str,
+    meow_bin: Path,
+    cli_bin: Path,
+    meow_license: Path,
+    repo_root: Path,
+    outdir: Path,
+    source_sha: str,
+    meow_commit: str,
+    native_smoke: bool,
+    wintun_dir: Path | None = None,
+) -> dict[str, object]:
+    if not VERSION_RE.match(version):
+        raise ValueError(f"invalid version: {version!r}")
+    if target not in TARGETS:
+        raise ValueError(f"unsupported target: {target}")
+    if meow_commit != PINNED_MEOW_COMMIT:
+        raise ValueError(f"meow commit mismatch: got {meow_commit}, expected {PINNED_MEOW_COMMIT}")
+
+    spec = TARGETS[target]
+    label = str(spec["label"])
+    ext = str(spec["ext"])
+    stem = f"lxseek-rust-v{version}-{label}"
+
+    meow_info = verify_binary(meow_bin, target)
+    cli_info = verify_binary(cli_bin, target)
+
+    for required in (repo_root / "LICENSE", repo_root / "NOTICE", meow_license):
+        if not required.is_file():
+            raise ValueError(f"required license file missing: {required}")
+
+    outdir.mkdir(parents=True, exist_ok=True)
+    artifacts: list[dict[str, object]] = []
+
+    with tempfile.TemporaryDirectory() as tmp:
+        staging = Path(tmp) / stem
+        staging.mkdir(parents=True, exist_ok=False)
+
+        core_dst = staging / f"lxseek{ext}"
+        cli_dst = staging / f"lxseek-cli{ext}"
+        shutil.copyfile(meow_bin, core_dst)
+        shutil.copyfile(cli_bin, cli_dst)
+        mode = 0o755 if not ext else 0o644
+        core_dst.chmod(mode)
+        cli_dst.chmod(mode)
+
+        _copy_web_ui(repo_root / "platform" / "web-ui", staging / "web-ui")
+        shutil.copyfile(repo_root / "LICENSE", staging / "LICENSE")
+        shutil.copyfile(repo_root / "NOTICE", staging / "NOTICE")
+        shutil.copyfile(meow_license, staging / "MEOW-LICENSE")
+
+        wintun_meta: dict[str, object] | None = None
+        if spec["os"] == "windows":
+            if wintun_dir is None:
+                raise ValueError("--wintun-dir is required for Windows targets")
+            dll_src = wintun_dir / "wintun.dll"
+            if not dll_src.is_file():
+                raise ValueError(f"wintun.dll missing in {wintun_dir}")
+            shutil.copyfile(dll_src, staging / "wintun.dll")
+            wintun_meta = verify_binary(staging / "wintun.dll", target)
+            lic_src = wintun_dir / "LICENSE.txt"
+            if lic_src.is_file():
+                shutil.copyfile(lic_src, staging / "LICENSE.wintun.txt")
+
+        (staging / "README.txt").write_text(
+            _readme_text(version, target, label, ext, native_smoke),
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        manifest = {
+            "product": "lxseek-rust-core-cli-preview",
+            "version": f"desktop-v{version}",
+            "source_sha": source_sha,
+            "meow_commit": meow_commit,
+            "target": target,
+            "label": label,
+            "os": spec["os"],
+            "arch": spec["arch"],
+            "native_smoke_executed": native_smoke,
+            "gui_installer": False,
+            "os_code_signed": False,
+            "core_binary": {**meow_info, "packaged_name": core_dst.name},
+            "cli_binary": {**cli_info, "packaged_name": cli_dst.name},
+        }
+        if wintun_meta is not None:
+            manifest["wintun_dll"] = wintun_meta
+        (staging / "BUILD-MANIFEST.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        if spec["archive"] == "zip":
+            archive_path = outdir / f"{stem}.zip"
+            _write_zip(staging, archive_path)
+            sidecar = write_sha256_sidecar(archive_path)
+            artifacts.append(
+                {
+                    "name": archive_path.name,
+                    "bytes": archive_path.stat().st_size,
+                    "sha256": sha256_file(archive_path),
+                    "sidecar": sidecar.name,
+                    "target": target,
+                    "label": label,
+                    "kind": "bundle",
+                    "native_smoke_executed": native_smoke,
+                }
+            )
+            exe_path = outdir / f"{stem}.exe"
+            shutil.copyfile(meow_bin, exe_path)
+            exe_sidecar = write_sha256_sidecar(exe_path)
+            artifacts.append(
+                {
+                    "name": exe_path.name,
+                    "bytes": exe_path.stat().st_size,
+                    "sha256": sha256_file(exe_path),
+                    "sidecar": exe_sidecar.name,
+                    "target": target,
+                    "label": label,
+                    "kind": "standalone-exe",
+                    "native_smoke_executed": native_smoke,
+                }
+            )
+        else:
+            archive_path = outdir / f"{stem}.tar.gz"
+            _write_tar_gz(staging, stem, archive_path)
+            sidecar = write_sha256_sidecar(archive_path)
+            artifacts.append(
+                {
+                    "name": archive_path.name,
+                    "bytes": archive_path.stat().st_size,
+                    "sha256": sha256_file(archive_path),
+                    "sidecar": sidecar.name,
+                    "target": target,
+                    "label": label,
+                    "kind": "bundle",
+                    "native_smoke_executed": native_smoke,
+                }
+            )
+
+    return {"target": target, "label": label, "artifacts": artifacts}
+
+
+def consolidate_dist(
+    *,
+    dist: Path,
+    version: str,
+    out_sums: Path,
+    out_notes: Path,
+    source_sha: str,
+) -> dict[str, object]:
+    expected = expected_asset_names(version)
+    actual_files = {p.name: p for p in dist.iterdir() if p.is_file()}
+    missing = [name for name in expected if name not in actual_files]
+    extra = sorted(name for name in actual_files if name not in set(expected))
+    if missing:
+        raise ValueError(f"missing expected assets: {missing}")
+    if extra:
+        raise ValueError(f"unexpected extra assets in dist: {extra}")
+
+    payloads = [name for name in expected if not name.endswith(".sha256")]
+    sum_lines: list[str] = []
+    rows: list[tuple[str, str, int, str, str]] = []
+
+    for name in sorted(payloads):
+        path = actual_files[name]
+        sidecar = actual_files[f"{name}.sha256"]
+        expected_digest = parse_sidecar(sidecar, name)
+        actual_digest = sha256_file(path)
+        if actual_digest != expected_digest:
+            raise ValueError(
+                f"checksum mismatch for {name}: sidecar={expected_digest}, actual={actual_digest}"
+            )
+        sum_lines.append(f"{actual_digest}  {name}")
+
+        smoke = "未知"
+        platform_label = name.removeprefix(f"lxseek-rust-v{version}-")
+        for suffix in (".tar.gz", ".zip", ".exe"):
+            platform_label = platform_label.removesuffix(suffix)
+        if name.endswith(".zip"):
+            with zipfile.ZipFile(path, "r") as zf:
+                manifest_names = [n for n in zf.namelist() if n.endswith("/BUILD-MANIFEST.json")]
+                if manifest_names:
+                    m = json.loads(zf.read(manifest_names[0]).decode("utf-8"))
+                    smoke = "原生冒烟通过" if m.get("native_smoke_executed") else "交叉编译（未实机运行）"
+        elif name.endswith(".tar.gz"):
+            with tarfile.open(path, "r:gz") as tf:
+                manifest_members = [m for m in tf.getmembers() if m.name.endswith("/BUILD-MANIFEST.json")]
+                if manifest_members:
+                    data = tf.extractfile(manifest_members[0])
+                    if data is not None:
+                        m = json.loads(data.read().decode("utf-8"))
+                        smoke = "原生冒烟通过" if m.get("native_smoke_executed") else "交叉编译（未实机运行）"
+        elif name.endswith(".exe"):
+            smoke = "对应 zip 同源单文件可执行程序"
+
+        rows.append((platform_label, name, path.stat().st_size, actual_digest, smoke))
+
+    out_sums.parent.mkdir(parents=True, exist_ok=True)
+    out_sums.write_text("\n".join(sum_lines) + "\n", encoding="utf-8", newline="\n")
+
+    table_lines = [
+        f"## 蓝星网络 多平台 Rust 核心/CLI 预览版 (`desktop-v{version}`)",
+        "",
+        f"- **源码提交**：`{source_sha}`",
+        f"- **固定上游引擎**：`meow-rs` `v0.34.1` (`{PINNED_MEOW_COMMIT}`)",
+        "- **渠道隔离**：本预发布版为独立 `desktop-v*` 渠道，**不会**替换 Android `Latest`（`v2.0.4`）或回退版 `v2.0.3`。",
+        "- **Windows 说明**：同时提供可直接下载的独立单文件 `.exe`（`lxseek-rust-v{0}-windows-*.exe`）以及包含 `lxseek.exe`、`lxseek-cli.exe`、已校验 SHA-256 的官方 `wintun.dll`（0.14.1）、静态 `web-ui/` 与许可证的 `.zip` 便携包。".format(
+            version
+        ),
+        "- **macOS / Linux 说明**：提供包含 `lxseek`、`lxseek-cli`、静态 `web-ui/` 与许可证的 `.tar.gz` 压缩包。",
+        "- **重要边界声明**：当前为无 GUI 安装器的**核心/CLI 预览包**；未经过 Windows 代码签名、macOS 公证或桌面真机 TUN/系统服务验收。交叉编译架构已在表格中如实标注。",
+        "",
+        "| 平台 | 文件 | 大小 (B) | SHA-256 前 12 位 | 验证状态 |",
+        "| --- | --- | ---: | --- | --- |",
+    ]
+    for label, name, size, digest, smoke in rows:
+        table_lines.append(f"| `{label}` | `{name}` | {size:,} | `{digest[:12]}` | {smoke} |")
+    table_lines.extend(
+        [
+            "",
+            "完整校验和见本页附件 `SHA256SUMS.txt` 及各文件同名 `.sha256`。",
+            "",
+        ]
+    )
+    out_notes.parent.mkdir(parents=True, exist_ok=True)
+    out_notes.write_text("\n".join(table_lines), encoding="utf-8", newline="\n")
+
+    return {"files": len(payloads), "sha256sums": str(out_sums), "notes": str(out_notes)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_verify = sub.add_parser("verify-binary")
+    p_verify.add_argument("--path", type=Path, required=True)
+    p_verify.add_argument("--target", required=True)
+
+    p_tag = sub.add_parser("validate-release-tag")
+    p_tag.add_argument("--tag", required=True)
+
+    p_pkg = sub.add_parser("package")
+    p_pkg.add_argument("--version", required=True)
+    p_pkg.add_argument("--target", required=True)
+    p_pkg.add_argument("--meow-bin", type=Path, required=True)
+    p_pkg.add_argument("--cli-bin", type=Path, required=True)
+    p_pkg.add_argument("--meow-license", type=Path, required=True)
+    p_pkg.add_argument("--repo-root", type=Path, required=True)
+    p_pkg.add_argument("--outdir", type=Path, required=True)
+    p_pkg.add_argument("--source-sha", required=True)
+    p_pkg.add_argument("--meow-commit", required=True)
+    p_pkg.add_argument("--native-smoke", required=True)
+    p_pkg.add_argument("--wintun-dir", type=Path)
+
+    p_cons = sub.add_parser("consolidate")
+    p_cons.add_argument("--dist", type=Path, required=True)
+    p_cons.add_argument("--version", required=True)
+    p_cons.add_argument("--out-sums", type=Path, required=True)
+    p_cons.add_argument("--out-notes", type=Path, required=True)
+    p_cons.add_argument("--source-sha", required=True)
+
+    args = parser.parse_args(argv)
+    if args.cmd == "verify-binary":
+        print(json.dumps(verify_binary(args.path, args.target), indent=2, sort_keys=True))
+    elif args.cmd == "validate-release-tag":
+        print(validate_release_tag(args.tag))
+    elif args.cmd == "package":
+        res = package_target(
+            version=args.version,
+            target=args.target,
+            meow_bin=args.meow_bin,
+            cli_bin=args.cli_bin,
+            meow_license=args.meow_license,
+            repo_root=args.repo_root,
+            outdir=args.outdir,
+            source_sha=args.source_sha,
+            meow_commit=args.meow_commit,
+            native_smoke=parse_bool(args.native_smoke),
+            wintun_dir=args.wintun_dir,
+        )
+        print(json.dumps(res, indent=2, sort_keys=True))
+    elif args.cmd == "consolidate":
+        res = consolidate_dist(
+            dist=args.dist,
+            version=args.version,
+            out_sums=args.out_sums,
+            out_notes=args.out_notes,
+            source_sha=args.source_sha,
+        )
+        print(json.dumps(res, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1)

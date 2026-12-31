@@ -1,0 +1,313 @@
+# Multi-platform Rust core/CLI preview build & isolated desktop-v* prerelease workflow.
+# Never modifies Android v* tags or GitHub Latest release.
+name: Multi-platform Rust core/CLI release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create or refresh the isolated desktop-v* GitHub prerelease (never Latest)
+        required: true
+        type: boolean
+        default: false
+      tag:
+        description: Isolated desktop release tag (must match desktop-vX.Y.Z)
+        required: true
+        type: string
+        default: desktop-v2.0.4
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-multiplatform-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  MEOW_COMMIT: 5ace53975cb654b8d26b7359bbe7390cb2c7ef61
+  RUST_VERSION: '1.100.1'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main'
+    name: Build ${{ matrix.label }} (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            native_smoke: true
+          - label: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            native_smoke: true
+          - label: windows-amd64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            native_smoke: true
+          - label: windows-arm64
+            runner: windows-2025
+            target: aarch64-pc-windows-msvc
+            native_smoke: false
+          - label: macos-amd64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            native_smoke: true
+          - label: macos-arm64
+            runner: macos-15-intel
+            target: aarch64-apple-darwin
+            native_smoke: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+
+      - name: Validate release tag and run packager unit tests
+        if: matrix.label == 'linux-amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/package_rust_desktop.py validate-release-tag --tag "${{ inputs.tag }}"
+          python3 -B -m unittest discover -s tools -p 'test_package_rust_desktop.py' -v
+
+      - name: Resolve version from desktop tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null && python3 -c "import sys" >/dev/null 2>&1; then py=python3; else py=python; fi
+          echo "PY_CMD=$py" >> "$GITHUB_ENV"
+          tag="${{ inputs.tag }}"
+          "$py" -B tools/package_rust_desktop.py validate-release-tag --tag "$tag"
+          echo "version=${tag#desktop-v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux native build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libclang-18-dev clang-18 cmake ninja-build perl pkg-config
+          echo "LIBCLANG_PATH=/usr/lib/llvm-18/lib" >> "$GITHUB_ENV"
+          echo "CLANG_PATH=/usr/bin/clang-18" >> "$GITHUB_ENV"
+
+      - name: Ensure LLVM/libclang on Windows
+        id: win_llvm
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Test-Path "C:\Program Files\LLVM\bin\libclang.dll") {
+            Write-Output "present=true" >> $env:GITHUB_OUTPUT
+            Write-Output "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+            Write-Output "LLVM_PATH=C:\Program Files\LLVM" >> $env:GITHUB_ENV
+            Write-Output "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
+          } else {
+            Write-Output "present=false" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Install LLVM 18.1.8 on Windows (if missing)
+        if: runner.os == 'Windows' && steps.win_llvm.outputs.present == 'false'
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: '18.1.8'
+
+      - name: Install pinned Rust toolchain and target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup target add --toolchain "$RUST_VERSION" "${{ matrix.target }}"
+          rustup run "$RUST_VERSION" rustc -vV
+
+      - name: Checkout exact pinned meow-rs v0.34.1 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/meow-rs"
+          rm -rf "$src"
+          mkdir -p "$src"
+          git -C "$src" init -q
+          git -C "$src" fetch --quiet --no-tags --depth=1 https://github.com/meow-rs/meow-rs.git "$MEOW_COMMIT"
+          git -C "$src" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$MEOW_COMMIT"
+
+      - name: Configure macOS ARM64 cross build flags
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          echo "CMAKE_OSX_ARCHITECTURES=arm64" >> "$GITHUB_ENV"
+
+      - name: Build meow core and meow-cli
+        shell: bash
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/meow-rs"
+          # Build separately so meow-cli does not unify engine features into its graph.
+          cargo +"$RUST_VERSION" build --release --locked --target "${{ matrix.target }}" --bin meow
+          cargo +"$RUST_VERSION" build --release --locked --target "${{ matrix.target }}" -p meow-cli
+
+      - name: Smoke-test native built binaries
+        if: matrix.native_smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=""
+          if [[ "${{ runner.os }}" == "Windows" ]]; then exe=".exe"; fi
+          bin="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow${exe}"
+          cli="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow-cli${exe}"
+          "$bin" -v
+          "$cli" --version
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          "$bin" -t -d "$tmpdir" -f "$RUNNER_TEMP/meow-rs/config.example.yaml"
+
+      - name: Fetch verified official Wintun 0.14.1 DLL (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/meow-rs/scripts/fetch-wintun.sh" \
+            --target "${{ matrix.target }}" \
+            --outdir "$RUNNER_TEMP/wintun"
+
+      - name: Verify binary headers and package artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=""
+          wintun_args=()
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            exe=".exe"
+            wintun_args=(--wintun-dir "$RUNNER_TEMP/wintun")
+          fi
+          meow_bin="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow${exe}"
+          cli_bin="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow-cli${exe}"
+          out="$RUNNER_TEMP/packaged-${{ matrix.label }}"
+          mkdir -p "$out"
+          "$PY_CMD" -B tools/package_rust_desktop.py package \
+            --version "${{ steps.meta.outputs.version }}" \
+            --target "${{ matrix.target }}" \
+            --meow-bin "$meow_bin" \
+            --cli-bin "$cli_bin" \
+            --meow-license "$RUNNER_TEMP/meow-rs/LICENSE" \
+            --repo-root "$PWD" \
+            --outdir "$out" \
+            --source-sha "$GITHUB_SHA" \
+            --meow-commit "$MEOW_COMMIT" \
+            --native-smoke "${{ matrix.native_smoke }}" \
+            "${wintun_args[@]}"
+
+      - name: Upload target artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: lxseek-rust-${{ matrix.label }}-${{ github.sha }}
+          path: ${{ runner.temp }}/packaged-${{ matrix.label }}/
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.publish == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+
+      - name: Download all 6 platform artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: lxseek-rust-*-${{ github.sha }}
+          path: ${{ runner.temp }}/desktop-dist
+          merge-multiple: true
+
+      - name: Consolidate checksums, verify headers and generate release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/package_rust_desktop.py validate-release-tag --tag "$RELEASE_TAG"
+          version="${RELEASE_TAG#desktop-v}"
+          python3 -B tools/package_rust_desktop.py consolidate \
+            --dist "$RUNNER_TEMP/desktop-dist" \
+            --version "$version" \
+            --out-sums "$RUNNER_TEMP/SHA256SUMS.txt" \
+            --out-notes "$RUNNER_TEMP/release-notes.md" \
+            --source-sha "$GITHUB_SHA"
+          ls -la "$RUNNER_TEMP/desktop-dist"
+          cat "$RUNNER_TEMP/release-notes.md"
+
+      - name: Publish or refresh isolated desktop-v* prerelease (never Latest)
+        shell: bash
+        run: |
+          set -euo pipefail
+          prev_latest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name')"
+          echo "Current Latest release before desktop publish: ${prev_latest}"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Refreshing existing desktop prerelease ${RELEASE_TAG}"
+            # Update tag ref to current commit
+            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" -f "sha=${GITHUB_SHA}" -F force=true >/dev/null
+            else
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${RELEASE_TAG}" -f "sha=${GITHUB_SHA}" >/dev/null
+            fi
+            # Delete old assets on this desktop tag only
+            mapfile -t old_ids < <(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" --jq '.assets[].id')
+            for id in "${old_ids[@]}"; do
+              [[ -n "$id" ]] && gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" >/dev/null
+            done
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "蓝星网络 多平台 Rust 核心/CLI 预览 (${RELEASE_TAG})" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --prerelease --latest=false
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+              "$RUNNER_TEMP/desktop-dist/"* "$RUNNER_TEMP/SHA256SUMS.txt"
+          else
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --latest=false \
+              --title "蓝星网络 多平台 Rust 核心/CLI 预览 (${RELEASE_TAG})" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              "$RUNNER_TEMP/desktop-dist/"* "$RUNNER_TEMP/SHA256SUMS.txt"
+          fi
+          after_latest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name')"
+          echo "Latest release after desktop publish: ${after_latest}"
+          test "$after_latest" = "$prev_latest"
+
+      - name: Independently download all public desktop assets and verify SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify_dir="$RUNNER_TEMP/desktop-public-verify"
+          mkdir -p "$verify_dir"
+          cp "$RUNNER_TEMP/SHA256SUMS.txt" "$verify_dir/SHA256SUMS.txt"
+          ok=0
+          for attempt in 1 2 3 4 5 6; do
+            rm -f "$verify_dir"/lxseek-rust-*
+            if gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'lxseek-rust-*' --dir "$verify_dir" \
+              && (cd "$verify_dir" && sha256sum -c SHA256SUMS.txt); then
+              ok=1
+              break
+            fi
+            sleep $((attempt * 5))
+          done
+          test "$ok" -eq 1
