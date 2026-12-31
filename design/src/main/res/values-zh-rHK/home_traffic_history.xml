@@ -8,9 +8,9 @@
     <string name="home_history_unavailable">暫時無法取得歷史統計</string>
     <string name="home_history_other">其他</string>
     <string name="home_history_clear">清除</string>
-    <string name="home_history_clear_title">清除流量排行？</string>
-    <string name="home_history_clear_message">清除目前訂閱在此核心中的所有已保留本機流量排行。不會清除訂閱用量、結餘或節點設定。</string>
+    <string name="home_history_clear_title">清除流量消耗？</string>
+    <string name="home_history_clear_message">清除目前訂閱在此核心中的所有已保留本機流量消耗記錄。不會清除訂閱用量、結餘或節點設定。</string>
     <string name="home_history_clearing">正在清除…</string>
-    <string name="home_history_cleared">已清除流量排行</string>
+    <string name="home_history_cleared">已清除流量消耗</string>
     <string name="home_history_clear_unconfirmed">未能確認清除結果，請重新整理統計再試。</string>
 </resources>

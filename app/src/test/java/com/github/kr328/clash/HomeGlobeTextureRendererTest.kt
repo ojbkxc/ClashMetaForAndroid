@@ -148,4 +148,27 @@ class HomeGlobeTextureRendererTest {
             assertTrue(east.zip(west).count{it.first!=it.second}<10)
         }
     }
+    @Test fun spinSurfaceMatchesFullRenderAcrossLongitudesAndDateline(){
+        val out=IntArray(132*132)
+        for(running in listOf(true,false)){
+            for(lat in listOf(21.0,35.89,-33.87)){
+                val surface=renderer.buildSpinSurface(132,tex,lat,running)
+                for(lon in listOf(-180.0,-97.48,0.0,128.0,138.44,180.0)){
+                    out.fill(0)
+                    surface.renderFrame(lon,out)
+                    val ref=renderer.render(132,tex,HomeGlobeSphere.Camera(lat,lon),running)
+                    var maxDiff=0
+                    for(i in ref.indices){
+                        val a=ref[i]; val b=out[i]
+                        assertEquals("alpha mismatch running=$running lat=$lat lon=$lon i=$i",a ushr 24,b ushr 24)
+                        val dr=kotlin.math.abs((a ushr 16 and 255)-(b ushr 16 and 255))
+                        val dg=kotlin.math.abs((a ushr 8 and 255)-(b ushr 8 and 255))
+                        val db=kotlin.math.abs((a and 255)-(b and 255))
+                        maxDiff=maxOf(maxDiff,dr,dg,db)
+                    }
+                    assertTrue("maxDiff=$maxDiff running=$running lat=$lat lon=$lon",maxDiff<=2)
+                }
+            }
+        }
+    }
 }

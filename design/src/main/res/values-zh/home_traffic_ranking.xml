@@ -1,11 +1,12 @@
 <resources>
-    <string name="home_rank_title">流量排行</string>
+    <string name="home_rank_title">流量消耗</string>
     <string name="home_rank_session">本次连接</string>
     <string name="home_rank_scope">首页采样</string>
     <string name="home_rank_previous_sample">上次采样</string>
     <string name="home_rank_apps">应用</string>
     <string name="home_rank_websites">网站</string>
     <string name="home_rank_nodes">节点</string>
+    <string name="home_rank_connections">连接</string>
     <string name="home_rank_disconnected">连接后查看活跃连接</string>
     <string name="home_rank_loading">等待活跃连接…</string>
     <string name="home_rank_unavailable">暂无法获取连接流量</string>

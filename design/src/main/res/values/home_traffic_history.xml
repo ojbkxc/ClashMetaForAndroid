@@ -8,9 +8,9 @@
     <string name="home_history_unavailable">History temporarily unavailable</string>
     <string name="home_history_other">Other</string>
     <string name="home_history_clear">Clear</string>
-    <string name="home_history_clear_title">Clear traffic history?</string>
-    <string name="home_history_clear_message">Clear all retained local traffic rankings for this subscription and engine. Subscription usage, balance and node settings will not change.</string>
+    <string name="home_history_clear_title">Clear traffic usage?</string>
+    <string name="home_history_clear_message">Clear all retained local traffic usage records for this subscription and engine. Subscription usage, balance and node settings will not change.</string>
     <string name="home_history_clearing">Clearing…</string>
-    <string name="home_history_cleared">Traffic history cleared</string>
+    <string name="home_history_cleared">Traffic usage cleared</string>
     <string name="home_history_clear_unconfirmed">Clear result not confirmed. Refresh history before trying again.</string>
 </resources>

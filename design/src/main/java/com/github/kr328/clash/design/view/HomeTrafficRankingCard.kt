@@ -13,6 +13,7 @@ import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -47,7 +48,7 @@ import kotlin.math.roundToInt
 class HomeTrafficRankingCard @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
 ) : LinearLayout(context, attrs) {
-    enum class Group { Apps, Websites, Nodes }
+    enum class Group { Apps, Websites }
 
     private val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val muted = context.resolveThemedColor(R.attr.colorTextSecondary)
@@ -55,6 +56,12 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private val selectedBg = context.resolveThemedColor(R.attr.colorPrimaryButtonBg)
     private val selectedText = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
     private val idleBg = context.resolveThemedColor(R.attr.colorSubtlePill)
+    private val broomColor = run {
+        val r = (primary ushr 16) and 255
+        val g = (primary ushr 8) and 255
+        val b = primary and 255
+        if (r * 299 + g * 587 + b * 114 >= 128000) 0xFFD6DBE2.toInt() else 0xFFADB3BC.toInt()
+    }
     private var group = Group.Apps
     private var expanded = false
     private val presentation = HomeTrafficRankingPresentation()
@@ -64,6 +71,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private var verifiedProfile: String? = null
     private var liveReadProfile: String? = null
     private var renderedHistoryStatus = HomeTrafficHistoryPresentation.Status.HIDDEN
+    private var historyActionRefresh: Boolean? = null
     private var historyDialog: AlertDialog? = null
     private var confirmedHistoryScope: TrafficHistoryScope? = null
     private var historyReadTicket: HomeTrafficHistoryPresentation.ReadTicket? = null
@@ -75,38 +83,54 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private var jobs: CoroutineScope? = null
 
     private val tabs: List<TextView>
-    private val scope = text(12f, muted)
-    private val openConnections = Button(context).apply {
-        setText(R.string.connection_tools_connections)
-        isAllCaps = false
-        textSize = 12f
-        setTextColor(primary)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        minWidth = dp(48)
-        minimumWidth = dp(48)
+    private val connectionsLabel = text(13f, muted, medium = true).apply {
+        setText(R.string.home_rank_connections)
+        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+    }
+    private val connectionsChevron = ImageView(context).apply {
+        setImageResource(R.drawable.ic_home_chevron)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val connectionsTab = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER
         minHeight = dp(48)
-        minimumHeight = dp(48)
-        setPadding(dp(10), dp(4), dp(10), dp(4))
-        background = insetPill(idleBg, primary and 0x1fffffff, cornerRadiusDp = 14, insetVerticalDp = 7, strokeColor = stroke)
+        setPadding(dp(4), dp(8), dp(4), dp(8))
         isFocusable = true
         isClickable = true
+        contentDescription = context.getString(R.string.connection_tools_connections)
+        background = RippleDrawable(
+            ColorStateList.valueOf(primary and 0x14ffffff),
+            null,
+            GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0xffffffff.toInt())
+            },
+        )
+        addView(connectionsLabel)
+        addView(connectionsChevron, LayoutParams(dp(12), dp(12)).apply { marginStart = dp(2) })
         visibility = GONE
     }
-    private val historyAction = Button(context).apply {
-        setText(R.string.home_history_clear)
-        isAllCaps = false
-        textSize = 12f
-        setTextColor(primary)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        minWidth = dp(48)
-        minimumWidth = dp(48)
-        minHeight = dp(48)
-        minimumHeight = dp(48)
-        maxWidth = dp(100)
-        backgroundTintList = null
-        setPadding(dp(8), dp(4), dp(8), dp(4))
-        background = insetPill(0x00000000, primary and 0x1fffffff, cornerRadiusDp = 14, insetVerticalDp = 7, strokeColor = stroke)
+    private val scope = text(12f, muted).apply {
+        visibility = GONE
+    }
+    private val historyAction = ImageButton(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setImageResource(R.drawable.ic_home_broom)
+        imageTintList = ColorStateList.valueOf(broomColor)
+        contentDescription = context.getString(R.string.home_history_clear)
+        setPadding(dp(9), dp(9), dp(9), dp(9))
+        background = RippleDrawable(
+            ColorStateList.valueOf(primary and 0x1fffffff),
+            null,
+            GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0xffffffff.toInt())
+            },
+        )
         isFocusable = true
+        isClickable = true
         visibility = GONE
         setOnClickListener {
             val view = historyView()
@@ -119,10 +143,10 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = GradientDrawable().apply {
-            cornerRadius = dp(13).toFloat()
+            cornerRadius = dp(11).toFloat()
             setColor(idleBg)
         }
-        setPadding(dp(3), dp(2), dp(3), dp(2))
+        setPadding(dp(2), dp(2), dp(2), dp(2))
         visibility = GONE
     }
     private val periodTabs: List<TextView>
@@ -158,6 +182,41 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             setText(R.string.home_rank_title)
             androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
         }
+        periodTabs = HomeTrafficHistoryPresentation.periodOrder.mapIndexed { index, period ->
+            Button(context).apply {
+                text = when (period) {
+                    TrafficHistoryPeriod.TODAY -> "D"
+                    TrafficHistoryPeriod.THIS_MONTH -> "M"
+                    TrafficHistoryPeriod.LAST_MONTH -> "L"
+                }
+                contentDescription = context.getString(when (period) {
+                    TrafficHistoryPeriod.TODAY -> R.string.home_history_today
+                    TrafficHistoryPeriod.THIS_MONTH -> R.string.home_history_this_month
+                    TrafficHistoryPeriod.LAST_MONTH -> R.string.home_history_last_month
+                })
+                isAllCaps = false
+                textSize = 11.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                maxLines = 1
+                minWidth = dp(32)
+                minimumWidth = dp(32)
+                minHeight = dp(36)
+                minimumHeight = dp(36)
+                backgroundTintList = null
+                setPadding(dp(4), 0, dp(4), 0)
+                isFocusable = true
+                gravity = Gravity.CENTER
+                periodSelector.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply {
+                    if (index > 0) marginStart = dp(2)
+                })
+                setOnClickListener {
+                    if (historyView().period == period) return@setOnClickListener
+                    history.selectPeriod(period)
+                    expanded = false
+                    render()
+                }
+            }
+        }
         addView(HomeAdaptiveSummaryRow(context).apply {
             primaryTextWidthDp = 104f
             addView(LinearLayout(context).apply {
@@ -169,47 +228,17 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             addView(LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                addView(openConnections, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-                addView(historyAction, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                addView(periodSelector, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+                addView(historyAction, LayoutParams(dp(36), dp(36)).apply {
                     marginStart = dp(4)
                 })
             }, android.view.ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        periodTabs = HomeTrafficHistoryPresentation.periodOrder.mapIndexed { index, period ->
-            Button(context).apply {
-                setText(when (period) {
-                    TrafficHistoryPeriod.TODAY -> R.string.home_history_today
-                    TrafficHistoryPeriod.THIS_MONTH -> R.string.home_history_this_month
-                    TrafficHistoryPeriod.LAST_MONTH -> R.string.home_history_last_month
-                })
-                isAllCaps = false
-                textSize = 12f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                minWidth = dp(48)
-                minimumWidth = dp(48)
-                minHeight = dp(48)
-                minimumHeight = dp(48)
-                backgroundTintList = null
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-                isFocusable = true
-                gravity = Gravity.CENTER
-                periodSelector.addView(this, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (index > 0) marginStart = dp(2)
-                })
-                setOnClickListener {
-                    if (historyView().period == period) return@setOnClickListener
-                    history.selectPeriod(period)
-                    expanded = false
-                    render()
-                }
-            }
-        }
-        addView(periodSelector, spaced(8))
         val selector = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites, R.string.home_rank_nodes)
+        tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites)
             .mapIndexed { index, label ->
                 text(13f, muted, medium = true).apply {
                     setText(label)
@@ -227,6 +256,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                     }
                 }
             }
+        selector.addView(connectionsTab, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         addView(selector, spaced(4))
         addView(View(context).apply { setBackgroundColor(stroke) }, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)))
         addView(hint, spaced(8))
@@ -249,7 +279,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             confirmedHistoryScope?.profileId?.toString() == verifiedProfile)
 
     fun setOnOpenConnectionsListener(onClick: () -> Unit) {
-        openConnections.setOnClickListener {
+        connectionsTab.setOnClickListener {
             if (hasVisibleRanking(verifiedProfile)) onClick()
         }
     }
@@ -384,7 +414,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             expanded = false
             if (observed != null && ranked(observed, group).isEmpty()) {
                 // A newly observed scope starts on a category with real data.
-                group = Group.values().first { ranked(observed, it).isNotEmpty() }
+                group = Group.values().firstOrNull { ranked(observed, it).isNotEmpty() } ?: Group.Apps
             }
         }
         snapshot = observed
@@ -396,7 +426,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         HomeTrafficRankingDisplay.positiveRows(when (group) {
             Group.Apps -> data.applications
             Group.Websites -> data.websites
-            Group.Nodes -> data.nodes
         })
 
     private data class DisplayRow(val name: String, val upload: Long, val download: Long, val other: Boolean = false) {
@@ -409,8 +438,8 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         tab.background = insetPill(
             fillColor = if (selected) selectedBg else 0x00000000,
             rippleColor = if (selected) selectedText and 0x33ffffff else primary and 0x1fffffff,
-            cornerRadiusDp = 10,
-            insetVerticalDp = 6,
+            cornerRadiusDp = 9,
+            insetVerticalDp = 4,
         )
         tab.isEnabled = enabled
     }
@@ -445,34 +474,39 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         }
         previousTabState = tabState
         val data = snapshot
-        openConnections.visibility = if (hasSnapshot) VISIBLE else GONE
         val canOpen = if (past.visible) past.canOpenActiveConnections else live
-        openConnections.isEnabled = canOpen
-        openConnections.setTextColor(if (canOpen) primary else muted)
-        val connectionMaxWidth = if (past.visible) dp(160) else Int.MAX_VALUE
-        if (openConnections.maxWidth != connectionMaxWidth) openConnections.maxWidth = connectionMaxWidth
+        connectionsTab.visibility = if (hasSnapshot) VISIBLE else GONE
+        connectionsTab.isEnabled = canOpen
+        val connColor = if (canOpen) primary else muted
+        connectionsLabel.setTextColor(connColor)
+        connectionsLabel.alpha = if (canOpen) 0.85f else 0.45f
+        connectionsChevron.imageTintList = ColorStateList.valueOf(connColor)
+        connectionsChevron.alpha = if (canOpen) 0.55f else 0.30f
         historyAction.visibility = if (past.visible) VISIBLE else GONE
         val canRefresh = past.status == HomeTrafficHistoryPresentation.Status.PREVIOUS ||
             past.status == HomeTrafficHistoryPresentation.Status.UNAVAILABLE
         historyAction.isEnabled = past.canClear || canRefresh && historyReadTicket == null
-        historyAction.setTextIfChanged(context.getString(if (canRefresh) R.string.refresh else R.string.home_history_clear))
-        historyAction.setTextColor(if (historyAction.isEnabled) primary else muted)
-        val sampled = data?.sampled == true && !(group == Group.Nodes && data.sessionNodes)
-        scope.setTextIfChanged(context.getString(when {
+        if (historyActionRefresh != canRefresh) {
+            historyActionRefresh = canRefresh
+            historyAction.setImageResource(if (canRefresh) R.drawable.ic_home_sync_outline else R.drawable.ic_home_broom)
+            historyAction.contentDescription = context.getString(if (canRefresh) R.string.refresh else R.string.home_history_clear)
+        }
+        historyAction.alpha = if (historyAction.isEnabled) 1f else 0.36f
+        val scopeRes = when {
             past.visible -> when (past.status) {
                 HomeTrafficHistoryPresentation.Status.PREVIOUS -> R.string.home_history_previous
                 HomeTrafficHistoryPresentation.Status.UNAVAILABLE -> R.string.home_history_unavailable
                 HomeTrafficHistoryPresentation.Status.CLEARING -> R.string.home_history_clearing
-                else -> R.string.home_history_sampled_scope
+                else -> null
             }
             !live -> R.string.home_rank_previous_sample
-            sampled -> R.string.home_rank_scope
-            else -> R.string.home_rank_session
-        }))
+            else -> null
+        }
+        scope.visibility = if (scopeRes == null) GONE else VISIBLE
+        scopeRes?.let { scope.setTextIfChanged(context.getString(it)) }
         val dimension = when (group) {
             Group.Apps -> TrafficHistoryDimension.APPLICATION
             Group.Websites -> TrafficHistoryDimension.WEBSITE
-            Group.Nodes -> TrafficHistoryDimension.NODE
         }
         // Never mix live/cached session rows into a confirmed historical period.
         val valid = if (past.visible) past.data?.rows?.get(dimension).orEmpty().map {
@@ -561,7 +595,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val (symbol, unknown) = when (category) {
             Group.Apps -> R.drawable.ic_baseline_apps to R.string.home_rank_unknown_app
             Group.Websites -> R.drawable.ic_settings_globe_line to R.string.home_rank_unknown_site
-            Group.Nodes -> R.drawable.ic_home_node_outline to R.string.home_rank_unknown_node
         }
         icon.imageTintList = ColorStateList.valueOf(muted)
         icon.background = GradientDrawable().apply {
@@ -577,7 +610,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 LocalPurposeKind.fromWire(value.removePrefix("service:"))?.let {
                     context.getString(LocalPurposeRouteSheet.purposeLabelRes(it))
                 } ?: context.getString(unknown)
-            category == Group.Nodes && value == "DIRECT" -> context.getString(R.string.home_rank_direct)
             else -> value
         }
         if (other || category != Group.Apps || value.isBlank()) return
