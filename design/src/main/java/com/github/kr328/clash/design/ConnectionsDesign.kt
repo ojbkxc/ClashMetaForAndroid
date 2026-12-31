@@ -22,6 +22,10 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
     private val binding = DesignConnectionsBinding.inflate(context.layoutInflater, context.root, false)
     override val root: View get() = binding.root
     private val unknown get() = context.getString(R.string.connection_details_unknown)
+    private val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
+    private val secondary = context.resolveThemedColor(R.attr.colorTextSecondary)
+    private val cardBg = context.resolveThemedColor(R.attr.colorCardBackground)
+    private val cardRadius = context.resources.getDimension(R.dimen.ui_card_radius)
 
     init {
         binding.self = this
@@ -88,8 +92,8 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
             background = GradientDrawable().apply {
-                setColor(context.resolveThemedColor(R.attr.colorCardBackground))
-                cornerRadius = dp(16).toFloat()
+                setColor(cardBg)
+                cornerRadius = cardRadius
             }
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
@@ -97,8 +101,8 @@ class ConnectionsDesign(context: Context) : Design<ConnectionsDesign.Request>(co
             box.addView(TextView(context).apply {
                 text = value
                 textSize = if (main) 15f else 13f
+                setTextColor(if (main) primary else secondary)
                 if (main) typeface = Typeface.DEFAULT_BOLD
-                else setTextColor(context.resolveThemedColor(R.attr.colorTextSecondary))
                 setPadding(0, if (main) 0 else dp(4), 0, 0)
                 setTextIsSelectable(false)
             }, LinearLayout.LayoutParams(-1, -2))

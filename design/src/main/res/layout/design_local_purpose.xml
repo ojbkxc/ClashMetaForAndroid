@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layout xmlns:android="http://schemas.android.com/apk/res/android">
+<layout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
     <data>
         <variable name="self" type="com.github.kr328.clash.design.LocalPurposeDesign" />
     </data>
@@ -50,10 +51,11 @@
             </LinearLayout>
         </com.github.kr328.clash.design.view.ActivityBarLayout>
         <LinearLayout
+            android:id="@+id/purpose_tabs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:paddingHorizontal="16dp"
+            android:paddingHorizontal="@dimen/ui_page_inset"
             android:paddingBottom="4dp">
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/page_websites"
@@ -61,8 +63,10 @@
                 android:layout_width="0dp"
                 android:layout_weight="1"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="@dimen/ui_space_related"
                 android:minHeight="48dp"
                 android:textAllCaps="false"
+                app:cornerRadius="@dimen/ui_action_radius"
                 android:text="@string/local_app_websites" />
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/page_apps"
@@ -72,6 +76,7 @@
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
                 android:textAllCaps="false"
+                app:cornerRadius="@dimen/ui_action_radius"
                 android:text="@string/local_app_tab" />
         </LinearLayout>
         <FrameLayout

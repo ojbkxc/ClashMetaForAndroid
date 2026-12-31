@@ -308,7 +308,19 @@
     <string name="allow_bypass_summary">應用程式可主動略過 VPN。</string>
     <string name="allow_ipv6">IPv6</string>
     <string name="allow_ipv6_summary">讓 IPv6 流量進入 VPN。</string>
+    <string name="tun_stack_mode">網路堆疊模式</string>
     <string name="tun_stack_system">系統</string>
     <string name="tun_stack_gvisor">gVisor</string>
     <string name="tun_stack_mixed">混合</string>
+    <string name="version">版本</string>
+    <string name="qr">QR 碼</string>
+    <string name="secret">金鑰</string>
+    <string name="format_profile_active">設定檔：已啟用</string>
+    <string name="format_profile_inactive">設定檔：未啟用</string>
+    <string name="sniff_http_ports">HTTP 識別連接埠</string>
+    <string name="sniff_http_override_destination">HTTP 使用識別出的目標位址</string>
+    <string name="sniff_tls_ports">TLS 識別連接埠</string>
+    <string name="sniff_tls_override_destination">TLS 使用識別出的目標位址</string>
+    <string name="sniff_quic_ports">QUIC 識別連接埠</string>
+    <string name="sniff_quic_override_destination">QUIC 使用識別出的目標位址</string>
 </resources>

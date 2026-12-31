@@ -420,7 +420,19 @@
     <string name="profile_in_use">使用中</string>
     <string name="log_clear_prompt">清空所有同步日志？</string>
     <string name="log_clear_failed">清空失败，请重试。</string>
+    <string name="tun_stack_mode">网络栈模式</string>
     <string name="tun_stack_system">系统</string>
     <string name="tun_stack_gvisor">gVisor</string>
     <string name="tun_stack_mixed">混合</string>
+    <string name="version">版本</string>
+    <string name="qr">二维码</string>
+    <string name="secret">密钥</string>
+    <string name="format_profile_active">配置：已激活</string>
+    <string name="format_profile_inactive">配置：未激活</string>
+    <string name="sniff_http_ports">HTTP 识别端口</string>
+    <string name="sniff_http_override_destination">HTTP 使用识别出的目标地址</string>
+    <string name="sniff_tls_ports">TLS 识别端口</string>
+    <string name="sniff_tls_override_destination">TLS 使用识别出的目标地址</string>
+    <string name="sniff_quic_ports">QUIC 识别端口</string>
+    <string name="sniff_quic_override_destination">QUIC 使用识别出的目标地址</string>
 </resources>

@@ -1,16 +1,18 @@
 package com.github.kr328.clash.design
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.view.View
 import android.widget.FrameLayout
 import androidx.appcompat.widget.PopupMenu
+import androidx.core.view.ViewCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
 import com.github.kr328.clash.design.component.LocalAppRoutePanel
 import com.github.kr328.clash.design.model.LocalAppRoutes
 import com.github.kr328.clash.design.model.LocalAppItem
+import com.github.kr328.clash.design.util.limitReadableWidth
 import com.github.kr328.clash.design.util.resolveThemedColor
-import android.content.res.ColorStateList
 import com.github.kr328.clash.design.databinding.DesignLocalPurposeBinding
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
 import com.github.kr328.clash.design.util.applyFrom
@@ -31,6 +33,19 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
     private val binding = DesignLocalPurposeBinding.inflate(context.layoutInflater, context.root, false)
     override val root: View get() = binding.root
 
+    private val tabSelectedBg = ColorStateList.valueOf(context.resolveThemedColor(R.attr.colorPrimaryButtonBg))
+    private val tabSelectedText = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
+    private val tabIdleBg = ColorStateList.valueOf(context.resolveThemedColor(R.attr.colorSubtlePill))
+    private val tabIdleText = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
+    private var websiteBusy = true
+    private var appBusy = false
+
+    private fun updateRefreshState() {
+        val busy = if (isAppTab) appBusy else websiteBusy
+        binding.pageRefresh.isEnabled = !busy
+        binding.pageRefresh.alpha = if (busy) .55f else 1f
+    }
+
     private val panel: LocalPurposeRouteSheet = LocalPurposeRouteSheet(context,
         refresh = { if (!requests.trySend(Request.Refresh).isSuccess) showFailure() },
         save = { snapshot, purpose, group ->
@@ -38,17 +53,25 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
         },
         fullPage = true,
         onBusyChanged = { busy ->
-            binding.pageRefresh.isEnabled = !busy
-            binding.pageRefresh.alpha = if (busy) .55f else 1f
+            websiteBusy = busy
+            updateRefreshState()
         })
 
     var isAppTab: Boolean = false
         private set
     private val websiteContent by lazy { panel.pageContent() }
-    private val appPanel = LocalAppRoutePanel(context, this) { snapshot, packageName, group, reset ->
-        if (!requests.trySend(Request.AppSave(snapshot, packageName, group, reset)).isSuccess)
-            appPanelFailure()
-    }
+    private val appPanel = LocalAppRoutePanel(
+        context = context,
+        scope = this,
+        save = { snapshot, packageName, group, reset ->
+            if (!requests.trySend(Request.AppSave(snapshot, packageName, group, reset)).isSuccess)
+                appPanelFailure()
+        },
+        onBusyChanged = { busy ->
+            appBusy = busy
+            updateRefreshState()
+        },
+    )
     private fun appPanelFailure() { appPanel.update(null, failed = true) }
 
     private fun selectAppTab(app: Boolean) {
@@ -57,18 +80,18 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
         websiteContent.visibility = if (app) View.GONE else View.VISIBLE
         appPanel.visibility = if (app) View.VISIBLE else View.GONE
         renderTab()
+        updateRefreshState()
         requests.trySend(if (app) Request.AppTab else Request.Refresh)
     }
 
     private fun renderTab() {
-        val selected = context.resolveThemedColor(R.attr.colorPrimaryButtonBg)
-        val selectedText = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
-        val idle = context.resolveThemedColor(R.attr.colorSubtlePill)
-        val idleText = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
         for ((button, chosen) in listOf(binding.pageApps to isAppTab, binding.pageWebsites to !isAppTab)) {
             button.isSelected = chosen
-            button.backgroundTintList = ColorStateList.valueOf(if (chosen) selected else idle)
-            button.setTextColor(if (chosen) selectedText else idleText)
+            button.backgroundTintList = if (chosen) tabSelectedBg else tabIdleBg
+            button.setTextColor(if (chosen) tabSelectedText else tabIdleText)
+            ViewCompat.setStateDescription(button, context.getString(
+                if (chosen) R.string.local_purpose_choice_selected else R.string.not_selected
+            ))
         }
     }
 
@@ -79,11 +102,13 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
     init {
         binding.self = this
         binding.activityBarLayout.applyFrom(context)
+        binding.purposeTabs.limitReadableWidth()
         binding.purposePageContent.addView(websiteContent, FrameLayout.LayoutParams(-1, -1))
         binding.purposePageContent.addView(appPanel.apply { visibility = View.GONE }, FrameLayout.LayoutParams(-1,-1))
         binding.pageApps.setOnClickListener { selectAppTab(true) }
         binding.pageWebsites.setOnClickListener { selectAppTab(false) }
         renderTab()
+        updateRefreshState()
         binding.pageRefresh.setOnClickListener {
             if (isAppTab) requests.trySend(Request.AppRefresh) else panel.requestRefresh()
         }

@@ -33,6 +33,7 @@ class NewProfileDesign(context: Context) : Design<NewProfileDesign.Request>(cont
         binding.activityBarLayout.applyFrom(context)
 
         binding.mainList.recyclerList.also {
+            it.limitReadableWidth()
             it.bindAppBarElevation(binding.activityBarLayout)
             it.applyLinearAdapter(context, adapter)
         }

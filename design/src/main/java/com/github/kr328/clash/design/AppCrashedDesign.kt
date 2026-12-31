@@ -6,6 +6,7 @@ import com.github.kr328.clash.design.databinding.DesignAppCrashedBinding
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.bindAppBarElevation
 import com.github.kr328.clash.design.util.layoutInflater
+import com.github.kr328.clash.design.util.limitReadableWidth
 import com.github.kr328.clash.design.util.root
 
 class AppCrashedDesign(context: Context) : Design<Unit>(context) {
@@ -24,6 +25,7 @@ class AppCrashedDesign(context: Context) : Design<Unit>(context) {
 
         binding.activityBarLayout.applyFrom(context)
 
+        binding.scrollRoot.limitReadableWidth()
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
     }
 }

@@ -116,8 +116,10 @@ class FilesDesign(context: Context) : Design<FilesDesign.Request>(context) {
         binding.retryFiles.setOnClickListener { requests.trySend(Request.Refresh) }
 
         binding.activityBarLayout.applyFrom(context)
+        binding.filesEmptyBody.limitReadableWidth()
 
         binding.mainList.recyclerList.also {
+            it.limitReadableWidth()
             it.applyLinearAdapter(context, adapter)
             it.usePeripheralDividers()
             it.bindAppBarElevation(binding.activityBarLayout)
@@ -175,6 +177,7 @@ class FilesDesign(context: Context) : Design<FilesDesign.Request>(context) {
         binding.file = file
         binding.currentInBase = this.binding.currentInBaseDir
         binding.configurationEditable = this.binding.configurationEditable
+        binding.filesMenuBody.limitReadableWidth()
 
         dialog.setContentView(binding.root)
         dialog.show()

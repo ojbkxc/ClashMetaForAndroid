@@ -30,6 +30,7 @@
             app:insets="@{self.surface.insets}" />
 
         <LinearLayout
+            android:id="@+id/files_empty_body"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"

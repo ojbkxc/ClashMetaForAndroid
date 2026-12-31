@@ -147,6 +147,9 @@ class AccessControlDesign(
             dialog.setContentView(binding.root)
 
             binding.surface = dialog.surface
+            binding.searchHeader.limitReadableWidth()
+            binding.mainList.limitReadableWidth()
+            binding.emptyMessage.limitReadableWidth()
             binding.mainList.applyLinearAdapter(context, adapter)
             binding.keywordView.addTextChangedListener {
                 filter.trySend(Unit)

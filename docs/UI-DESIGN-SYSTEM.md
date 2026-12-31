@@ -54,7 +54,7 @@ Compile resources and the arm64 release package; preserve functional tests. Revi
 ## Responsive details
 
 - The home account/settings header stays visible while connection and subscription details scroll. The header and readable body use the same centered maximum page width (600 dp, including side insets), based on the measured window rather than display size; split-screen returns to phone gutters.
-- Settings and nested preference pages use the same readable width and themed monochrome navigation icons. Preserve every advanced control and the actual values.
+- Settings, nested preference pages, secondary list/detail pages (Profiles, Files and its action sheet, Providers, Properties, New Profile, Access Control search, Crash logs, Connections, Logs) and both tabs of the standalone routing page use the same centered 600 dp readable width. Preserve every advanced control and actual value.
 - Proxy toolbar actions stay fixed; the remaining controls scroll when height is constrained so the node list retains room. This does not change the default two columns, pinch gesture, mode selection or test behavior.
 
 
@@ -129,6 +129,12 @@ Compile resources and the arm64 release package; preserve functional tests. Revi
   Match saved website IDs against exact hosts and explicitly declared suffixes
   from the local catalog. Never fetch icons or infer a brand from a display name.
   The row owns the touch target and the accessible name.
+- The Apps tab on the standalone routing page shares the same 600 dp readable
+  width, soft-surface search bar with a 48 dp clear button, ripple-preserving
+  filter pills, full-width rows with 32 dp app icons (themed fallback for
+  uninstalled/unavailable icons), semantic status coloring alongside status
+  text, row-owned accessibility descriptions, and toolbar refresh busy state
+  synchronization.
 
 ### Android app routing feedback
 

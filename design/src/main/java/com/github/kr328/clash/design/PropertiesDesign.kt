@@ -84,6 +84,7 @@ class PropertiesDesign(context: Context) : Design<PropertiesDesign.Request>(cont
 
         binding.tips.text = context.getHtml(R.string.tips_properties)
 
+        binding.propertiesBody.limitReadableWidth()
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
     }
 

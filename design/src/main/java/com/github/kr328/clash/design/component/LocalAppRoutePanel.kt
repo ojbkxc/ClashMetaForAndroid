@@ -1,26 +1,41 @@
 package com.github.kr328.clash.design.component
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.Build
+import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.view.ViewCompat
+import androidx.core.widget.TextViewCompat
 import androidx.core.widget.addTextChangedListener
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.LocalAppItem
 import com.github.kr328.clash.design.model.LocalAppRoute
 import com.github.kr328.clash.design.model.LocalAppRoutes
 import com.github.kr328.clash.design.model.RouteSubscriptionHint
+import com.github.kr328.clash.design.util.limitReadableWidth
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
@@ -34,23 +49,47 @@ internal class LocalAppRoutePanel(
     context: Context,
     private val scope: CoroutineScope,
     private val save: (LocalAppRoutes, String, String, Boolean) -> Unit,
+    private val onBusyChanged: (Boolean) -> Unit = {},
 ) : LinearLayout(context) {
     private val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val secondary = context.resolveThemedColor(R.attr.colorTextSecondary)
-    private var receipt: LocalAppRoutes? = null
-    private var catalog: List<LocalAppItem> = emptyList()
-    private var catalogReady = false
-    private var busy = false
-    private var readFailed = false
-    private var onlySaved = false
-    private var epoch = 0L
-    private var highlightPending: String? = null
+    private val successColor = context.resolveThemedColor(R.attr.colorStatusSuccess)
+    private val warningColor = context.resolveThemedColor(R.attr.colorStatusWarning)
+    private val errorColor = context.resolveThemedColor(R.attr.colorStatusError)
     private val selectedBg = context.resolveThemedColor(R.attr.colorPrimaryButtonBg)
     private val selectedFg = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
     private val idleBg = context.resolveThemedColor(R.attr.colorSubtlePill)
+    private var receipt: LocalAppRoutes? = null
+    private var catalog: List<LocalAppItem> = emptyList()
+    private var catalogReady = false
+    private var baseSavedMap: Map<String, LocalAppRoute> = emptyMap()
+    private var sortedItems: List<LocalAppItem> = emptyList()
+    private var busy = false
+    private var readFailed = false
+    private var onlySaved = false
+    private var renderedOnlySaved: Boolean? = null
+    private var suppressSearchUpdate = false
+    private var epoch = 0L
+    private var highlightPending: String? = null
     private var editor: androidx.appcompat.app.AppCompatDialog? = null
-    private val hint = text(12f, secondary)
+    private val hint = text(13f, secondary).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
     private val search = EditText(context)
+    private val clearSearchButton = ImageButton(context).apply {
+        setImageResource(R.drawable.ic_baseline_close)
+        imageTintList = ColorStateList.valueOf(secondary)
+        contentDescription = context.getString(R.string.clear)
+        minimumHeight = dp(48)
+        minimumWidth = dp(48)
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val ripple = TypedValue()
+        if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true))
+            setBackgroundResource(ripple.resourceId)
+        setOnClickListener { search.setText("") }
+        visibility = View.GONE
+    }
     private val saved = text(14f, primary)
     private val all = text(14f, primary)
     private val list = RecyclerView(context)
@@ -60,40 +99,120 @@ internal class LocalAppRoutePanel(
 
     init {
         orientation = VERTICAL
-        setPadding(dp(16),dp(6),dp(16),0)
+        val inset = resources.getDimensionPixelSize(R.dimen.ui_page_inset)
+        val relatedGap = resources.getDimensionPixelSize(R.dimen.ui_space_related)
+        setPaddingRelative(inset, dp(4), inset, 0)
+        limitReadableWidth()
+
         addView(text(12f, secondary).apply { setText(R.string.local_app_policy_help) })
-        addView(hint, LayoutParams(-1,-2).apply { topMargin = dp(6) })
+        addView(hint, LayoutParams(-1, -2).apply { topMargin = dp(6) })
+
         search.apply {
             setSingleLine(true)
             setHint(R.string.local_app_search)
-            minHeight = dp(48)
-            setPadding(dp(12),dp(6),dp(12),dp(6))
-            setTextSize(14f)
-            setBackgroundResource(R.drawable.bg_settings_disclosure_surface)
-            addTextChangedListener { render() }
+            setTextColor(primary)
+            setHintTextColor(secondary)
+            textSize = 14f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            if (Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            isSaveEnabled = false
+            setFreezesText(false)
+            background = null
+            minimumHeight = dp(48)
+            setPaddingRelative(dp(14), dp(8), 0, dp(8))
+            val searchIcon = AppCompatResources.getDrawable(context, R.drawable.ic_ui_search_outline)
+            searchIcon?.setBounds(0, 0, dp(20), dp(20))
+            setCompoundDrawablesRelative(searchIcon, null, null, null)
+            compoundDrawablePadding = dp(8)
+            TextViewCompat.setCompoundDrawableTintList(this, ColorStateList.valueOf(secondary))
+            setOnEditorActionListener { view, action, _ ->
+                if (action != EditorInfo.IME_ACTION_SEARCH) false else {
+                    val keyboard = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    keyboard?.hideSoftInputFromWindow(view.windowToken, 0)
+                    true
+                }
+            }
+            addTextChangedListener { editable ->
+                clearSearchButton.visibility = if (editable.isNullOrEmpty()) View.GONE else View.VISIBLE
+                if (!suppressSearchUpdate) render()
+            }
         }
-        addView(search,LayoutParams(-1,-2))
+        val searchField = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_proxy_soft_row)
+            addView(search, LayoutParams(0, -2, 1f))
+            addView(clearSearchButton, LayoutParams(dp(48), dp(48)))
+        }
+        addView(searchField, LayoutParams(-1, -2).apply { topMargin = relatedGap })
+
         val filters = LinearLayout(context).apply { orientation = HORIZONTAL }
-        for ((item,label) in listOf(saved to R.string.local_app_saved, all to R.string.local_app_all)) {
+        for ((item, label) in listOf(saved to R.string.local_app_saved, all to R.string.local_app_all)) {
             item.setText(label)
             item.gravity = Gravity.CENTER
             item.minHeight = dp(48)
+            item.setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
             item.isClickable = true
             item.isFocusable = true
-            item.setBackgroundResource(R.drawable.bg_home_card_press)
             item.setOnClickListener {
-                onlySaved = item === saved
-                render()
+                if (onlySaved != (item === saved)) {
+                    onlySaved = item === saved
+                    render()
+                }
             }
-            filters.addView(item,LayoutParams(0,-2,1f).apply {
-                if(item === all) marginStart=dp(6)
+            filters.addView(item, LayoutParams(0, -2, 1f).apply {
+                if (item === all) marginStart = relatedGap
             })
         }
-        addView(filters)
+        addView(filters, LayoutParams(-1, -2).apply { topMargin = relatedGap; bottomMargin = dp(4) })
+
         list.layoutManager = LinearLayoutManager(context)
         list.adapter = adapter
-        addView(list,LayoutParams(-1,0,1f))
+        list.clipToPadding = false
+        list.setPaddingRelative(0, dp(4), 0, inset)
+        addView(list, LayoutParams(-1, 0, 1f))
         render()
+    }
+
+    private fun rebuildBaseItems() {
+        val savedMap = receipt?.routes?.associateBy { it.packageName }.orEmpty()
+        val installed = catalog.associateBy { it.packageName }
+        val merged = catalog + savedMap.keys.filterNot(installed::containsKey).map {
+            LocalAppItem(it, it, installed = false, eligible = false)
+        }
+        baseSavedMap = savedMap
+        sortedItems = merged.sortedWith(
+            compareByDescending<LocalAppItem> { it.packageName in savedMap }.thenBy { it.label.lowercase() }
+        )
+    }
+
+    private fun tabBackground(selected: Boolean): Drawable {
+        fun shape(color: Int) = GradientDrawable().apply {
+            cornerRadius = dp(16).toFloat()
+            setColor(color)
+        }
+        val fg = if (selected) selectedFg else primary
+        return InsetDrawable(
+            RippleDrawable(
+                ColorStateList.valueOf((fg and 0x00ffffff) or 0x26000000),
+                shape(if (selected) selectedBg else idleBg),
+                shape(Color.WHITE),
+            ),
+            0, dp(6), 0, dp(6),
+        )
+    }
+
+    private fun styleTab(tab: TextView, selected: Boolean) {
+        tab.isSelected = selected
+        tab.setTextColor(if (selected) selectedFg else primary)
+        tab.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        tab.background = tabBackground(selected)
+        tab.setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
+        ViewCompat.setStateDescription(tab, context.getString(
+            if (selected) R.string.local_purpose_choice_selected else R.string.not_selected
+        ))
     }
 
     fun update(snapshot: LocalAppRoutes?, apps: List<LocalAppItem>? = null, failed: Boolean = false,
@@ -103,10 +222,14 @@ internal class LocalAppRoutePanel(
         readFailed = failed
         busy = false
         if (apps != null) { catalog = apps; catalogReady = true }
+        rebuildBaseItems()
         if (highlight != null) {
             onlySaved = true
             highlightPending = highlight
-            search.text.clear()
+            if (search.text?.isNotEmpty() == true) {
+                suppressSearchUpdate = true
+                try { search.text.clear() } finally { suppressSearchUpdate = false }
+            }
         }
         render()
     }
@@ -116,20 +239,20 @@ internal class LocalAppRoutePanel(
         editor?.dismiss()
         receipt = null
         busy = false
+        rebuildBaseItems()
         render()
     }
 
     private fun render() {
+        onBusyChanged(busy)
         val snapshot = receipt
-        val savedMap = snapshot?.routes?.associateBy { it.packageName }.orEmpty()
-        val installed = catalog.associateBy { it.packageName }
-        val items = catalog + savedMap.keys.filterNot(installed::containsKey).map { LocalAppItem(it,it,false,false) }
+        val savedMap = baseSavedMap
         val needle = search.text?.toString()?.trim().orEmpty()
-        val filtered = items.filter {
+        val filtered = sortedItems.filter {
             (!onlySaved || it.packageName in savedMap) &&
-                (it.label.contains(needle,true) || it.packageName.contains(needle,true) ||
-                    savedMap[it.packageName]?.group?.contains(needle,true) == true)
-        }.sortedWith(compareByDescending<LocalAppItem> { it.packageName in savedMap }.thenBy { it.label.lowercase() })
+                (needle.isEmpty() || it.label.contains(needle, true) || it.packageName.contains(needle, true) ||
+                    savedMap[it.packageName]?.group?.contains(needle, true) == true)
+        }
         val notice = when {
             busy -> R.string.local_app_saving
             readFailed -> R.string.local_app_read_failed
@@ -144,11 +267,18 @@ internal class LocalAppRoutePanel(
         }
         hint.visibility = if (notice == null) GONE else VISIBLE
         notice?.let(hint::setText)
-        for ((tab, selected) in listOf(saved to onlySaved, all to !onlySaved)) {
-            tab.isSelected = selected
-            tab.setTextColor(if (selected) selectedFg else primary)
-            tab.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            tab.background = GradientDrawable().apply { cornerRadius=dp(20).toFloat();setColor(if(selected) selectedBg else idleBg) }
+        hint.setTextColor(when {
+            busy -> secondary
+            readFailed || snapshot?.status == "failed" -> errorColor
+            snapshot?.status == "pending" || snapshot?.status == "invalid" -> warningColor
+            else -> secondary
+        })
+        search.isEnabled = !busy
+        clearSearchButton.isEnabled = !busy
+        if (renderedOnlySaved != onlySaved) {
+            styleTab(saved, onlySaved)
+            styleTab(all, !onlySaved)
+            renderedOnlySaved = onlySaved
         }
         val enabled = !busy && !readFailed
         val rows = filtered.map { item ->
@@ -185,21 +315,21 @@ internal class LocalAppRoutePanel(
                 .setTitle(R.string.local_app_confirm_title)
                 .setMessage(context.getString(R.string.local_app_confirm, item.label,
                     group.ifEmpty { context.getString(R.string.local_app_follow) }))
-                .setNegativeButton(android.R.string.cancel,null)
-                .setPositiveButton(R.string.local_purpose_save_apply) { _,_ ->
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.local_purpose_save_apply) { _, _ ->
                     if (epoch == version && receipt?.sameVersion(snapshot) == true && !busy) {
                         busy = true
                         render()
-                        save(snapshot,item.packageName,group,false)
+                        save(snapshot, item.packageName, group, false)
                     }
                 }.show()
         }
-        editor = showProxyChoiceSheet(context,item.label,
+        editor = showProxyChoiceSheet(context, item.label,
             candidates.map { it.ifEmpty { context.getString(R.string.local_app_follow) } },
-            candidates.indexOf(current),ProxyChoiceSheetOptions(
-                explanation=context.getString(R.string.local_app_policy_help),
-                searchHint=R.string.local_purpose_target_search,
-                disabled=disabled,
+            candidates.indexOf(current), ProxyChoiceSheetOptions(
+                explanation = context.getString(R.string.local_app_policy_help),
+                searchHint = R.string.local_purpose_target_search,
+                disabled = disabled,
             )) { index ->
             if (index !in disabled && index in candidates.indices) confirm(candidates[index])
         }
@@ -211,12 +341,12 @@ internal class LocalAppRoutePanel(
         val version = epoch
         editor = MaterialAlertDialogBuilder(context).setTitle(R.string.local_app_reset)
             .setMessage(R.string.local_app_reset_confirm)
-            .setNegativeButton(android.R.string.cancel,null)
-            .setPositiveButton(R.string.local_purpose_save_apply) { _,_ ->
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.local_purpose_save_apply) { _, _ ->
                 if (epoch == version && receipt?.sameVersion(snapshot) == true && canReset) {
                     busy = true
                     render()
-                    save(snapshot,"","",true)
+                    save(snapshot, "", "", true)
                 }
             }.show()
     }
@@ -226,8 +356,8 @@ internal class LocalAppRoutePanel(
         override fun areItemsTheSame(old: AppRow, new: AppRow) = old.item.packageName == new.item.packageName
         override fun areContentsTheSame(old: AppRow, new: AppRow) = old == new
     }) {
-        override fun onCreateViewHolder(parent: ViewGroup, type:Int) = Holder()
-        override fun onBindViewHolder(holder: Holder, position:Int) {
+        override fun onCreateViewHolder(parent: ViewGroup, type: Int) = Holder()
+        override fun onBindViewHolder(holder: Holder, position: Int) {
             val row = getItem(position)
             val item = row.item
             val route = row.route
@@ -242,12 +372,26 @@ internal class LocalAppRoutePanel(
                 route?.status == "inactive" -> R.string.local_app_inactive
                 else -> R.string.local_app_follow
             }
-            holder.line.text = listOfNotNull(route?.group, context.getString(state)).joinToString(" · ")
+            val lineText = listOfNotNull(route?.group, context.getString(state)).joinToString(" · ")
+            holder.line.text = lineText
+            holder.line.setTextColor(when {
+                !item.installed || !item.eligible -> secondary
+                route?.status == "applied" -> successColor
+                route?.status == "pending" || route?.status == "invalid" -> warningColor
+                else -> secondary
+            })
             holder.bindIcon(item)
+            holder.icon.alpha = if (row.enabled) 1f else .7f
+            holder.root.alpha = 1f
             holder.root.isEnabled = row.enabled
-            holder.root.alpha = if (row.enabled) 1f else .7f
+            holder.root.isClickable = row.enabled
             holder.arrow.visibility = if (row.enabled) View.VISIBLE else View.INVISIBLE
-            holder.root.setOnClickListener { if (row.enabled) choose(item) }
+            holder.root.contentDescription = listOf(item.label, item.packageName, lineText).joinToString(", ")
+            holder.root.setOnClickListener(if (row.enabled) View.OnClickListener { choose(item) } else null)
+        }
+        override fun onViewRecycled(holder: Holder) {
+            holder.clearIconJob()
+            super.onViewRecycled(holder)
         }
     }
 
@@ -255,42 +399,89 @@ internal class LocalAppRoutePanel(
     private inner class Holder : RecyclerView.ViewHolder(LinearLayout(context)) {
         val root = itemView as LinearLayout
         val icon = ImageView(context)
-        val name = text(15f,primary)
-        val detail = text(12f,secondary)
-        val line = text(12f,secondary)
+        val name = text(15f, primary).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val detail = text(12f, secondary).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val line = text(12f, secondary).apply {
+            setPaddingRelative(0, dp(2), 0, 0)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         val arrow = ImageView(context).apply {
             setImageResource(R.drawable.ic_home_chevron)
-            imageTintList=android.content.res.ColorStateList.valueOf(secondary)
-            importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
+            imageTintList = ColorStateList.valueOf(secondary)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         private var key: String? = null
         private var iconJob: kotlinx.coroutines.Job? = null
         init {
+            root.layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
             root.orientation = HORIZONTAL
             root.gravity = Gravity.CENTER_VERTICAL
             root.minimumHeight = dp(64)
-            root.setPadding(0,dp(6),0,dp(6))
+            root.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+            root.setPaddingRelative(dp(6), dp(8), dp(6), dp(8))
             root.setBackgroundResource(R.drawable.bg_home_card_press)
             icon.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            root.addView(icon,LayoutParams(dp(36),dp(36)).apply { marginEnd=dp(10) })
-            val words=LinearLayout(context).apply { orientation=VERTICAL;addView(name);addView(detail);addView(line) }
-            root.addView(words,LayoutParams(0,-2,1f))
-            root.addView(arrow,LayoutParams(dp(18),dp(18)).apply { marginStart=dp(4) })
+            icon.scaleType = ImageView.ScaleType.FIT_CENTER
+            root.addView(icon, LayoutParams(dp(32), dp(32)).apply {
+                marginStart = dp(2)
+                marginEnd = dp(12)
+            })
+            val words = LinearLayout(context).apply {
+                orientation = VERTICAL
+                addView(name, LayoutParams(-1, -2))
+                addView(detail, LayoutParams(-1, -2))
+                addView(line, LayoutParams(-1, -2))
+            }
+            root.addView(words, LayoutParams(0, -2, 1f))
+            root.addView(arrow, LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) })
         }
-        fun bindIcon(item:LocalAppItem) {
+        fun clearIconJob() {
             iconJob?.cancel()
-            key=item.packageName
-            icon.setImageDrawable(iconCache.get(item.packageName)?.newDrawable(resources))
-            if(!item.installed || icon.drawable != null) return
-            iconJob=scope.launch(Dispatchers.Main) {
-                val drawable=withContext(Dispatchers.IO) { runCatching { context.packageManager.getApplicationIcon(item.packageName) }.getOrNull() }
-                if(key==item.packageName) {
-                    drawable?.constantState?.let { iconCache.put(item.packageName,it) }
-                    icon.setImageDrawable(drawable)
+            iconJob = null
+        }
+        fun bindIcon(item: LocalAppItem) {
+            clearIconJob()
+            key = item.packageName
+            if (!item.installed) {
+                icon.setPadding(dp(4), dp(4), dp(4), dp(4))
+                icon.imageTintList = ColorStateList.valueOf(secondary)
+                icon.setImageResource(R.drawable.ic_baseline_apps)
+                return
+            }
+            icon.setPadding(0, 0, 0, 0)
+            icon.imageTintList = null
+            val cached = iconCache.get(item.packageName)?.newDrawable(resources)
+            icon.setImageDrawable(cached)
+            if (cached != null) return
+            iconJob = scope.launch(Dispatchers.Main) {
+                val drawable = withContext(Dispatchers.IO) {
+                    runCatching { context.packageManager.getApplicationIcon(item.packageName) }.getOrNull()
+                }
+                if (key == item.packageName) {
+                    drawable?.constantState?.let { iconCache.put(item.packageName, it) }
+                    if (drawable != null) {
+                        icon.setImageDrawable(drawable)
+                    } else {
+                        icon.setPadding(dp(4), dp(4), dp(4), dp(4))
+                        icon.imageTintList = ColorStateList.valueOf(secondary)
+                        icon.setImageResource(R.drawable.ic_baseline_apps)
+                    }
                 }
             }
         }
     }
-    private fun text(size:Float,color:Int)=TextView(context).apply {textSize=size;setTextColor(color)}
-    private fun dp(n:Int)=(n*resources.displayMetrics.density).roundToInt()
+    private fun text(size: Float, color: Int) = TextView(context).apply { textSize = size; setTextColor(color) }
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
 }

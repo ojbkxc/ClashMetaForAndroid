@@ -49,7 +49,9 @@ class ProvidersDesign(
         binding.updateView.visibility = if (providers.any { it.vehicleType != Provider.VehicleType.Inline }) View.VISIBLE else View.GONE
 
         binding.activityBarLayout.applyFrom(context)
+        binding.emptyMessage.limitReadableWidth()
 
+        binding.mainList.recyclerList.limitReadableWidth()
         binding.mainList.recyclerList.bindAppBarElevation(binding.activityBarLayout)
         binding.mainList.recyclerList.applyLinearAdapter(context, adapter)
         binding.mainList.recyclerList.usePeripheralDividers()

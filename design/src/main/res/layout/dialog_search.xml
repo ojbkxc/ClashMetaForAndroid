@@ -16,6 +16,7 @@
         android:paddingBottom="@{surface.insets.bottom}">
 
         <LinearLayout
+            android:id="@+id/search_header"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
@@ -47,7 +48,8 @@
                 android:paddingHorizontal="16dp"
                 android:textAppearance="@style/TextAppearance.MaterialComponents.Body1"
                 android:textColorHint="?attr/colorTextSecondary"
-                android:inputType="text"
+                android:inputType="text|textNoSuggestions"
+                android:imeOptions="actionSearch|flagNoExtractUi|flagNoPersonalizedLearning"
                 android:hint="@string/ui_app_search_hint"
                 android:singleLine="true" />
         </LinearLayout>
