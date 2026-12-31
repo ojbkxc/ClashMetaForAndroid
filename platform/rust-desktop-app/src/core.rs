@@ -1,11 +1,12 @@
 use crate::meow_api::MeowApiClient;
+use crate::runtime_lifecycle::{settle, LifecycleGate, Phase, ProcessOwner};
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,6 +23,8 @@ const READY_TIMEOUT: Duration = Duration::from_secs(6);
 #[derive(Clone, Debug, Serialize)]
 pub struct CoreSnapshot {
     pub running: bool,
+    pub phase: &'static str,
+    pub closing: bool,
     pub pid: Option<u32>,
     pub core_path: Option<String>,
     pub core_version: Option<String>,
@@ -34,7 +37,8 @@ pub struct CoreSnapshot {
 }
 
 struct RunningCore {
-    child: Child,
+    process: ProcessOwner<std::process::Child>,
+    pid: u32,
     controller_port: u16,
     mixed_port: u16,
     secret: String,
@@ -59,22 +63,27 @@ impl ExitProxyScope {
         if client.version().ok().as_deref() != Some(self.version.as_str()) {
             return None;
         }
-        let response = client.request("GET", "/configs", None).ok()?;
-        if response.status != 200 {
-            return None;
-        }
-        let value: serde_json::Value = serde_json::from_slice(&response.body).ok()?;
-        if value.get("mixed-port").and_then(|v| v.as_u64()) != Some(self.mixed_port as u64) {
-            return None;
-        }
-        let mode = value.get("mode").and_then(|v| v.as_str())?;
-        if mode.eq_ignore_ascii_case("rule") {
-            Some("rule")
-        } else if mode.eq_ignore_ascii_case("global") {
-            Some("global")
-        } else {
-            None
-        }
+        readback_mode(&client, self.mixed_port).filter(|mode| matches!(*mode, "rule" | "global"))
+    }
+}
+fn readback_mode(client: &MeowApiClient, port: u16) -> Option<&'static str> {
+    let response = client.request("GET", "/configs", None).ok()?;
+    if response.status != 200 {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&response.body).ok()?;
+    if value.get("mixed-port").and_then(|v| v.as_u64()) != Some(port as u64) {
+        return None;
+    }
+    let mode = value.get("mode").and_then(|v| v.as_str())?;
+    if mode.eq_ignore_ascii_case("rule") {
+        Some("rule")
+    } else if mode.eq_ignore_ascii_case("global") {
+        Some("global")
+    } else if mode.eq_ignore_ascii_case("direct") {
+        Some("direct")
+    } else {
+        None
     }
 }
 
@@ -84,37 +93,55 @@ struct CoreInner {
     logs: VecDeque<String>,
 }
 
+struct CoreOwner {
+    gate: LifecycleGate,
+    inner: Arc<Mutex<CoreInner>>,
+}
 #[derive(Clone)]
 pub struct CoreSupervisor {
     data_dir: PathBuf,
-    inner: Arc<Mutex<CoreInner>>,
+    owner: Arc<CoreOwner>,
 }
-
+impl Drop for CoreOwner {
+    fn drop(&mut self) {
+        let _ = CoreSupervisor::settle_owned(&self.inner);
+    }
+}
 impl CoreSupervisor {
     pub fn new(data_dir: PathBuf) -> Self {
         Self {
             data_dir,
-            inner: Arc::new(Mutex::new(CoreInner {
-                running: None,
-                last_error: None,
-                logs: VecDeque::with_capacity(MAX_LOG_LINES),
-            })),
+            owner: Arc::new(CoreOwner {
+                gate: LifecycleGate::new(),
+                inner: Arc::new(Mutex::new(CoreInner {
+                    running: None,
+                    last_error: None,
+                    logs: VecDeque::with_capacity(MAX_LOG_LINES),
+                })),
+            }),
         }
     }
-
+    fn accepts_control_read(&self) -> bool {
+        self.owner.gate.open() && self.owner.gate.operation_phase().is_none()
+    }
     pub(crate) fn exit_proxy_scope(&self) -> Option<ExitProxyScope> {
-        let mut guard = self.inner.lock().ok()?;
-        let rc = guard.running.as_mut()?;
+        if !self.accepts_control_read() {
+            return None;
+        }
+        let mut guard = self.owner.inner.lock().ok()?;
+        Self::reap_if_exited(&mut guard);
+        let rc = guard.running.as_ref()?;
         let version = rc.version.as_ref()?.trim();
         if version.is_empty()
             || version.eq_ignore_ascii_case("unknown")
             || rc.mixed_port == 0
-            || !matches!(rc.child.try_wait(), Ok(None))
+            || rc.process.phase() != Phase::ControlVerified
+            || !self.accepts_control_read()
         {
             return None;
         }
         Some(ExitProxyScope {
-            pid: rc.child.id(),
+            pid: rc.pid,
             controller_port: rc.controller_port,
             mixed_port: rc.mixed_port,
             secret: rc.secret.clone(),
@@ -158,40 +185,39 @@ impl CoreSupervisor {
 
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     pub fn append_log(&self, line: &str) {
-        if let Ok(mut guard) = self.inner.lock() {
+        if let Ok(mut guard) = self.owner.inner.lock() {
             let secret = guard.running.as_ref().map(|r| r.secret.clone());
             Self::append_log_inner(&mut guard.logs, line, secret.as_deref());
         }
     }
 
-    fn reap_if_exited(guard: &mut CoreInner) {
-        let exited = if let Some(ref mut rc) = guard.running {
-            match rc.child.try_wait() {
-                Ok(Some(status)) => {
-                    let msg = format!("核心进程已退出 ({status})");
-                    Self::append_log_inner(&mut guard.logs, &msg, Some(&rc.secret));
-                    guard.last_error = if status.success() { None } else { Some(msg) };
-                    true
-                }
-                Ok(None) => false,
-                Err(e) => {
-                    let msg = format!("检查核心进程状态失败: {e}");
-                    guard.last_error = Some(msg);
-                    true
-                }
-            }
-        } else {
-            false
+    fn reap_if_exited(guard: &mut CoreInner) -> bool {
+        let Some(rc) = guard.running.as_mut() else {
+            return false;
         };
-        if exited {
-            if let Some(rc) = guard.running.take() {
-                let _ = fs::remove_file(rc.runtime_yaml);
+        let alive = rc.process.observe();
+        match rc.process.phase() {
+            Phase::Stopped => {
+                let old = guard.running.take().unwrap();
+                let _ = fs::remove_file(old.runtime_yaml);
+                guard.last_error = Some("核心进程已退出".into());
+                Self::append_log_inner(&mut guard.logs, "核心进程已退出", Some(&old.secret));
+                false
             }
+            Phase::Uncertain => {
+                rc.version = None;
+                guard.last_error = Some("无法核实核心进程状态".into());
+                false
+            }
+            _ => alive,
         }
     }
-
     pub fn api_client(&self) -> Result<MeowApiClient, String> {
+        if !self.accepts_control_read() {
+            return Err("核心状态暂不可用".into());
+        }
         let mut guard = self
+            .owner
             .inner
             .lock()
             .map_err(|_| "core lock poisoned".to_string())?;
@@ -199,33 +225,54 @@ impl CoreSupervisor {
         let rc = guard
             .running
             .as_ref()
-            .ok_or_else(|| "代理核心尚未启动".to_string())?;
+            .filter(|r| r.process.phase() == Phase::ControlVerified && r.version.is_some())
+            .ok_or_else(|| "代理核心尚未确认就绪".to_string())?;
+        if !self.accepts_control_read() {
+            return Err("核心状态暂不可用".into());
+        }
         Ok(MeowApiClient::new(rc.controller_port, rc.secret.clone()))
     }
-
     pub fn is_running(&self) -> bool {
-        if let Ok(mut guard) = self.inner.lock() {
-            Self::reap_if_exited(&mut guard);
-            guard.running.is_some()
-        } else {
-            false
+        if !self.accepts_control_read() {
+            return false;
         }
+        let Ok(mut guard) = self.owner.inner.lock() else {
+            return false;
+        };
+        Self::reap_if_exited(&mut guard);
+        self.accepts_control_read()
+            && guard
+                .running
+                .as_ref()
+                .is_some_and(|r| r.process.phase() == Phase::ControlVerified && r.version.is_some())
     }
-
     pub fn snapshot(&self) -> CoreSnapshot {
+        self.snapshot_inner(true)
+    }
+    // Only the initiating owner may inspect its verified receipt while holding the gate.
+    fn snapshot_inner(&self, show_operation: bool) -> CoreSnapshot {
         let core_path = Self::find_core_binary().map(|p| p.display().to_string());
         let geo_mmdb_ready =
             find_geo_source(&self.data_dir, &["Country.mmdb", "country.mmdb"]).is_some();
         let geo_geosite_ready = find_geo_source(&self.data_dir, &["geosite.dat"]).is_some();
-        if let Ok(mut guard) = self.inner.lock() {
+        if let Ok(mut guard) = self.owner.inner.lock() {
             Self::reap_if_exited(&mut guard);
+            let operation = if show_operation {
+                self.owner.gate.operation_phase()
+            } else {
+                None
+            };
             if let Some(ref rc) = guard.running {
+                let phase = operation.unwrap_or(rc.process.phase());
+                let running = phase == Phase::ControlVerified && rc.version.is_some();
                 return CoreSnapshot {
-                    running: true,
-                    pid: Some(rc.child.id()),
+                    running,
+                    phase: phase.wire(),
+                    closing: self.is_closing(),
+                    pid: Some(rc.pid),
                     core_path,
-                    core_version: rc.version.clone(),
-                    controller_port: Some(rc.controller_port),
+                    core_version: if running { rc.version.clone() } else { None },
+                    controller_port: running.then_some(rc.controller_port),
                     active_profile_name: Some(rc.profile_name.clone()),
                     geo_mmdb_ready,
                     geo_geosite_ready,
@@ -235,6 +282,8 @@ impl CoreSupervisor {
             }
             CoreSnapshot {
                 running: false,
+                phase: operation.unwrap_or(Phase::Stopped).wire(),
+                closing: self.is_closing(),
                 pid: None,
                 core_path,
                 core_version: None,
@@ -248,6 +297,8 @@ impl CoreSupervisor {
         } else {
             CoreSnapshot {
                 running: false,
+                phase: Phase::Uncertain.wire(),
+                closing: self.is_closing(),
                 pid: None,
                 core_path,
                 core_version: None,
@@ -269,12 +320,13 @@ impl CoreSupervisor {
         allow_lan: bool,
         mode: &str,
     ) -> Result<CoreSnapshot, String> {
+        let _transaction = self.owner.gate.begin_start().map_err(str::to_string)?;
         let bin = Self::find_core_binary().ok_or_else(|| {
             "未找到核心程序 lxseek(.exe)，请将 lxseek 与桌面程序放在同一目录或设置 LXSEEK_CORE_BIN"
                 .to_string()
         })?;
 
-        self.stop();
+        Self::settle_owned(&self.owner.inner)?;
 
         let work_dir = self.data_dir.join("core-work");
         fs::create_dir_all(&work_dir).map_err(|e| format!("无法创建核心工作目录: {e}"))?;
@@ -310,9 +362,10 @@ impl CoreSupervisor {
         #[cfg(windows)]
         check_cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let check_out = check_cmd
-            .output()
-            .map_err(|e| format!("无法执行核心配置校验: {e}"))?;
+        let check_out = check_cmd.output().map_err(|e| {
+            let _ = fs::remove_file(&runtime_yaml);
+            format!("无法执行核心配置校验: {e}")
+        })?;
         if !check_out.status.success() {
             let stdout = String::from_utf8_lossy(&check_out.stdout);
             let stderr = String::from_utf8_lossy(&check_out.stderr);
@@ -321,7 +374,7 @@ impl CoreSupervisor {
                 "配置校验未通过: {}",
                 redact_log_line(&detail, Some(&secret))
             );
-            if let Ok(mut guard) = self.inner.lock() {
+            if let Ok(mut guard) = self.owner.inner.lock() {
                 guard.last_error = Some(msg.clone());
                 Self::append_log_inner(&mut guard.logs, &msg, Some(&secret));
             }
@@ -329,6 +382,10 @@ impl CoreSupervisor {
             return Err(msg);
         }
 
+        if !self.owner.gate.open() {
+            let _ = fs::remove_file(&runtime_yaml);
+            return Err("应用正在关闭".into());
+        }
         let mut cmd = Command::new(&bin);
         cmd.arg("-d")
             .arg(&work_dir)
@@ -344,95 +401,189 @@ impl CoreSupervisor {
             let _ = fs::remove_file(&runtime_yaml);
             format!("启动核心失败: {e}")
         })?;
-
-        let inner_out = self.inner.clone();
+        let pid = child.id();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let pending = RunningCore {
+            process: ProcessOwner::new(child),
+            pid,
+            controller_port,
+            mixed_port,
+            secret: secret.clone(),
+            profile_name: profile_name.to_string(),
+            version: None,
+            runtime_yaml,
+        };
+        let registered = match self.owner.inner.lock() {
+            Ok(mut g) => {
+                debug_assert!(g.running.is_none());
+                g.running = Some(pending);
+                g.last_error = None;
+                true
+            }
+            Err(p) => {
+                p.into_inner().running = Some(pending);
+                false
+            }
+        };
+        if !registered {
+            let _ = Self::settle_owned(&self.owner.inner);
+            return Err("核心所有权登记失败".into());
+        }
+        let inner_out = self.owner.inner.clone();
         let secret_out = secret.clone();
-        if let Some(stdout) = child.stdout.take() {
+        if let Some(stdout) = stdout {
             thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if let Ok(mut guard) = inner_out.lock() {
-                        Self::append_log_inner(&mut guard.logs, &line, Some(&secret_out));
+                    if let Ok(mut g) = inner_out.lock() {
+                        if g.running.as_ref().is_some_and(|r| r.secret == secret_out) {
+                            Self::append_log_inner(&mut g.logs, &line, Some(&secret_out));
+                        }
                     }
                 }
             });
         }
-        let inner_err = self.inner.clone();
+        let inner_err = self.owner.inner.clone();
         let secret_err = secret.clone();
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = stderr {
             thread::spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    if let Ok(mut guard) = inner_err.lock() {
-                        Self::append_log_inner(&mut guard.logs, &line, Some(&secret_err));
+                    if let Ok(mut g) = inner_err.lock() {
+                        if g.running.as_ref().is_some_and(|r| r.secret == secret_err) {
+                            Self::append_log_inner(&mut g.logs, &line, Some(&secret_err));
+                        }
                     }
                 }
             });
         }
-
         let client = MeowApiClient::new(controller_port, secret.clone());
         let deadline = Instant::now() + READY_TIMEOUT;
-        let mut version = None;
+        let mut reason = "核心控制接口未能验证".to_string();
         while Instant::now() < deadline {
-            if let Ok(Some(status)) = child.try_wait() {
-                let msg = format!("核心在就绪前退出 ({status})");
-                if let Ok(mut guard) = self.inner.lock() {
-                    guard.last_error = Some(msg.clone());
-                    Self::append_log_inner(&mut guard.logs, &msg, Some(&secret));
-                }
-                let _ = fs::remove_file(&runtime_yaml);
-                return Err(msg);
-            }
-            if let Ok(v) = client.version() {
-                version = Some(v);
+            if !self.owner.gate.open() {
+                reason = "应用正在关闭".into();
                 break;
             }
-            thread::sleep(Duration::from_millis(120));
-        }
-
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.last_error = None;
-            Self::append_log_inner(
-                &mut guard.logs,
-                &format!(
-                    "核心已启动: 配置={profile_name}, mixed-port={mixed_port}, controller=127.0.0.1:{controller_port}"
-                ),
-                Some(&secret),
+            let alive = match self.owner.inner.lock() {
+                Ok(mut g) => {
+                    Self::reap_if_exited(&mut g)
+                        && g.running
+                            .as_ref()
+                            .is_some_and(|r| r.process.phase() == Phase::Starting)
+                }
+                Err(_) => false,
+            };
+            if !alive {
+                reason = "核心启动期间已退出或状态无法核实".into();
+                break;
+            }
+            if let Ok(version) = client.version() {
+                if !version.trim().is_empty()
+                    && !version.eq_ignore_ascii_case("unknown")
+                    && Instant::now() < deadline
+                    && self.owner.gate.open()
+                    && readback_mode(&client, mixed_port)
+                        .is_some_and(|m| m.eq_ignore_ascii_case(mode))
+                {
+                    let published = if let Ok(mut g) = self.owner.inner.lock() {
+                        if self.owner.gate.open()
+                            && g.running.as_mut().is_some_and(|r| {
+                                r.process.confirm_control(Instant::now(), deadline)
+                            })
+                        {
+                            g.running.as_mut().unwrap().version = Some(version);
+                            g.last_error = None;
+                            Self::append_log_inner(
+                                &mut g.logs,
+                                "核心控制接口已验证",
+                                Some(&secret),
+                            );
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if published {
+                        let snap = self.snapshot_inner(false);
+                        if snap.running && self.owner.gate.open() {
+                            return Ok(snap);
+                        }
+                        reason = "核心验证后退出或应用正在关闭".into();
+                        break;
+                    }
+                }
+            }
+            thread::sleep(
+                Duration::from_millis(120).min(deadline.saturating_duration_since(Instant::now())),
             );
-            guard.running = Some(RunningCore {
-                child,
-                controller_port,
-                mixed_port,
-                secret,
-                profile_name: profile_name.to_string(),
-                version,
-                runtime_yaml,
-            });
         }
-        Ok(self.snapshot())
+        match Self::settle_owned(&self.owner.inner) {
+            Ok(()) => {
+                if let Ok(mut g) = self.owner.inner.lock() {
+                    g.last_error = Some(reason.clone());
+                }
+                Err(reason)
+            }
+            Err(e) => Err(e),
+        }
     }
-
-    pub fn stop(&self) {
-        let taken = self
-            .inner
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.running.take());
-        if let Some(mut rc) = taken {
-            let _ = rc.child.kill();
-            let _ = rc.child.wait();
-            let _ = fs::remove_file(&rc.runtime_yaml);
-            if let Ok(mut guard) = self.inner.lock() {
-                Self::append_log_inner(&mut guard.logs, "核心已停止", Some(&rc.secret));
+    fn settle_owned(inner: &Mutex<CoreInner>) -> Result<(), String> {
+        let mut child = {
+            let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(rc) = g.running.as_mut() else {
+                return Ok(());
+            };
+            rc.version = None;
+            match rc.process.take_for_stop() {
+                Some(p) => p,
+                None if rc.process.phase() == Phase::Stopped => {
+                    let old = g.running.take().unwrap();
+                    let _ = fs::remove_file(old.runtime_yaml);
+                    g.last_error = None;
+                    return Ok(());
+                }
+                None => {
+                    let e = "核心停止待核实，未持有可停止的进程句柄".to_string();
+                    g.last_error = Some(e.clone());
+                    return Err(e);
+                }
+            }
+        };
+        let result = settle(&mut child, Duration::from_secs(3));
+        let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let rc = g
+            .running
+            .as_mut()
+            .expect("lifecycle gate retains existing owner");
+        match rc.process.finish_stop(child, result) {
+            Ok(()) => {
+                let old = g.running.take().unwrap();
+                let _ = fs::remove_file(old.runtime_yaml);
+                g.last_error = None;
+                Self::append_log_inner(&mut g.logs, "核心已停止", Some(&old.secret));
+                Ok(())
+            }
+            Err(e) => {
+                g.last_error = Some(e.to_string());
+                Err(e.to_string())
             }
         }
     }
-}
-
-impl Drop for CoreSupervisor {
-    fn drop(&mut self) {
-        // Only stop when this handle is the final strong reference.
-        if Arc::strong_count(&self.inner) == 1 {
-            self.stop();
-        }
+    pub fn stop(&self) -> Result<(), String> {
+        let _transaction = self.owner.gate.begin_stop().map_err(str::to_string)?;
+        Self::settle_owned(&self.owner.inner)
+    }
+    pub fn close_admission(&self) {
+        self.owner.gate.close();
+    }
+    pub fn is_closing(&self) -> bool {
+        !self.owner.gate.open()
+    }
+    pub fn close(&self) -> Result<(), String> {
+        self.close_admission();
+        self.stop()
     }
 }
 

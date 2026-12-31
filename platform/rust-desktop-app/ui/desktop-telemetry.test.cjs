@@ -99,3 +99,26 @@ test('unknown core state cannot reverse a stop action into a start',async()=>{
   const stopped=h.get('btn-core-toggle').onclick(),stop=h.take('/api/core/stop','POST');
   stop.resolve(state('a',0,false));await stopped;assert.equal(h.status(),'代理已停止');
 });
+
+test('owned uncertainty can only retry stop; transitional/closing states cannot start',async()=>{
+  const h=harness();
+  const uncertain=state('a',0,false);
+  uncertain.core.phase='uncertain'; uncertain.core.pid=101;
+  h.renderState(uncertain);
+  assert.equal(h.get('btn-core-toggle').disabled,false);
+  assert.equal(h.get('btn-core-toggle').textContent,'重试停止');
+  assert.equal(h.get('btn-check-exit-ip').disabled,true);
+  const stopping=h.get('btn-core-toggle').onclick(),stop=h.take('/api/core/stop','POST');
+  stop.resolve(state('a',0,false));await stopping;
+  for (const phase of ['starting','stopping','uncertain']) {
+    const pending=state('a',0,false);pending.core.phase=phase;
+    h.renderState(pending);assert.equal(h.get('btn-core-toggle').disabled,true);
+    await h.get('btn-core-toggle').onclick(); assert.equal(h.pending(),0);
+  }
+  const closing=state('a',0,false); closing.core.closing=true;
+  h.renderState(closing);assert.equal(h.get('btn-core-toggle').disabled,true);
+  await h.get('btn-core-toggle').onclick();assert.equal(h.pending(),0);
+  const closingLive=state();closingLive.core.closing=true;
+  h.renderState(closingLive);assert.equal(h.get('btn-check-exit-ip').disabled,true);
+  assert.equal(h.speed(),'—');
+});

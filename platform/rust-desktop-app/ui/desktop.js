@@ -57,7 +57,8 @@
     const c = st && st.core;
     const v = typeof c?.core_version === "string" ? c.core_version.trim() : "";
     const mode = st?.settings?.mode || "";
-    const next = exitRouteMutations === 0 && c?.running && c.pid && c.controller_port &&
+    const next = exitRouteMutations === 0 && c?.running && !c.closing &&
+      (c.phase == null || c.phase === "control-verified") && c.pid && c.controller_port &&
       v && v.toLowerCase() !== "unknown" && (mode === "rule" || mode === "global")
       ? `${c.pid}:${c.controller_port}:${v}:${mode}:${st.active_profile?.id || ""}` : "";
     if (next !== exitProbeKey) {
@@ -70,15 +71,26 @@
 
   function connectionScope(st) {
     const c = st?.core;
-    if (c?.phase != null && c.phase !== "control-verified") return "";
+    if (c?.closing || (c?.phase != null && c.phase !== "control-verified")) return "";
     return c?.running && c.pid && c.controller_port
       ? JSON.stringify([c.pid, c.controller_port, st.active_profile?.id || ""]) : "";
   }
 
-  function coreToggleAllowed(st) {
+  function coreToggleAction(st) {
     const c = st?.core;
-    return !!c && typeof c.running === "boolean" && telemetryMutations === 0 &&
-      (c.phase == null || (c.running ? c.phase === "control-verified" : c.phase === "stopped"));
+    if (!c || typeof c.running !== "boolean" || telemetryMutations !== 0) return "";
+    if (c.phase === "uncertain") {
+      return !c.running && Number.isSafeInteger(c.pid) && c.pid > 0 ? "stop" : "";
+    }
+    if (c.phase == null || c.phase === "control-verified" || c.phase === "stopped") {
+      if (c.running && (c.phase == null || c.phase === "control-verified")) return "stop";
+      if (!c.running && !c.closing && (c.phase == null || c.phase === "stopped")) return "start";
+    }
+    return "";
+  }
+
+  function coreToggleAllowed(st) {
+    return !!coreToggleAction(st);
   }
 
   function telemetryReadIsCurrent(epoch, serial, latest) {
@@ -149,23 +161,33 @@
     currentState = st;
     if (scopeChanged) retireTelemetry();
     updateExitProbeScope(st);
-    const running = Boolean(st.core && st.core.running);
-    const toggleAllowed = coreToggleAllowed(st);
+    const core = st.core || {};
+    const running = Boolean(core.running && (core.phase == null || core.phase === "control-verified"));
+    const action = coreToggleAction(st);
+    const toggleAllowed = !!action;
+    const lifecycleLabel = core.phase === "starting" ? "正在启动代理"
+      : core.phase === "stopping" ? "正在停止代理"
+      : core.phase === "uncertain" ? "核心状态暂不可用"
+      : core.closing && !running ? "等待退出"
+      : !toggleAllowed ? "连接状态暂不可用"
+      : running ? "代理运行中" : "代理已停止";
     const settings = st.settings || {};
     applyTheme(settings.theme || "system");
 
     $("sidebar-version").textContent = `桌面版 v${st.app_version}`;
     $("overview-platform-badge").textContent = `${st.os} · ${st.arch}`;
-    $("sidebar-dot").classList.toggle("running", running);
-    $("sidebar-status-text").textContent = !toggleAllowed ? "连接状态暂不可用" : running ? "运行中" : "已停止";
+    $("sidebar-dot").classList.toggle("running", running && !core.closing);
+    $("sidebar-status-text").textContent = lifecycleLabel === "代理运行中" ? "运行中"
+      : lifecycleLabel === "代理已停止" ? "已停止" : lifecycleLabel;
 
-    $("hero-orb").classList.toggle("running", running);
-    $("hero-title").textContent = !toggleAllowed ? "连接状态暂不可用" : running ? "代理运行中" : "代理已停止";
+    $("hero-orb").classList.toggle("running", running && !core.closing);
+    $("hero-title").textContent = lifecycleLabel;
     $("hero-subtitle").textContent = running
       ? `配置：${st.core.active_profile_name || "-"} · 本地端口 ${settings.mixed_port}`
       : (st.active_profile ? `就绪配置：${st.active_profile.name}` : "选择或导入配置后启动本地核心");
     $("btn-core-toggle").disabled = !toggleAllowed;
-    $("btn-core-toggle").textContent = !toggleAllowed ? "等待核心状态" : running ? "停止代理" : "启动代理";
+    $("btn-core-toggle").textContent = !toggleAllowed ? "等待核心状态"
+      : core.phase === "uncertain" ? "重试停止" : action === "stop" ? "停止代理" : "启动代理";
 
     const errEl = $("hero-error");
     if (st.core && st.core.last_error) {
@@ -602,12 +624,12 @@
   });
 
   $("btn-core-toggle").onclick = async () => {
-    if (!coreToggleAllowed(currentState)) return;
-    const running = currentState && currentState.core && currentState.core.running;
+    const action = coreToggleAction(currentState);
+    if (!action) return;
     try {
-      const st = await api(running ? "/api/core/stop" : "/api/core/start", { method: "POST", body: "{}" });
+      const st = await api(action === "stop" ? "/api/core/stop" : "/api/core/start", { method: "POST", body: "{}" });
       renderState(st);
-      if (!running) showToast("代理核心已启动");
+      if (action === "start") showToast("代理核心已启动");
       else {
         connectionsData = null;
         renderConnections();
@@ -854,8 +876,11 @@
   $("btn-quit-app").onclick = async () => {
     try {
       await api("/api/app/quit", { method: "POST", body: "{}" });
-    } catch {
-      /* app exiting */
+    } catch (e) {
+      // A 409 means ownership could not yet be stopped; keep the UI available
+      // and show the failure rather than pretending the app exited.
+      showToast(e.message, 4500);
+      await refreshState();
     }
   };
 

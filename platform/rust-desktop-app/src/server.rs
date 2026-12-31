@@ -37,6 +37,7 @@ pub struct AppState {
     pub core: CoreSupervisor,
     pub profiles: ProfileStore,
     pub traffic: Arc<Mutex<TrafficTracker>>,
+    pub transitions: Arc<Mutex<()>>,
     pub token: String,
     pub service_port: u16,
     pub service_mode: bool,
@@ -59,54 +60,130 @@ impl AppState {
         )
     }
 
-    pub fn start_active_core(&self) -> Result<crate::core::CoreSnapshot, String> {
-        let (meta, yaml) = self.profiles.read_active_yaml()?;
-        let settings = self.profiles.load_settings();
-        let snap = self.core.start(
-            &meta.name,
-            &yaml,
-            settings.mixed_port,
-            settings.allow_lan,
-            &settings.mode,
-        )?;
-        if let Ok(mut t) = self.traffic.lock() {
-            t.reset();
-        }
-        (self.on_sync_tray)();
-        Ok(snap)
+    fn transition(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        self.transitions
+            .try_lock()
+            .map_err(|_| "核心操作正在进行或状态未能核实，请稍后重试".to_string())
     }
 
-    pub fn stop_core_and_restore_proxy(&self) {
-        sysproxy::restore();
-        self.core.stop();
-        if let Ok(mut t) = self.traffic.lock() {
-            t.reset();
+    fn mutation_allowed(&self) -> Result<(), String> {
+        if self.core.is_closing() {
+            return Err("应用正在关闭".to_string());
+        }
+        let phase = self.core.snapshot().phase;
+        if !matches!(phase, "stopped" | "control-verified") {
+            return Err("核心状态未确认，请重试停止".to_string());
+        }
+        Ok(())
+    }
+
+    pub fn start_active_core(&self) -> Result<crate::core::CoreSnapshot, String> {
+        let _guard = self.transition()?;
+        self.start_active_core_locked()
+    }
+
+    fn start_active_core_locked(&self) -> Result<crate::core::CoreSnapshot, String> {
+        self.mutation_allowed()?;
+        let result = (|| {
+            let (meta, yaml) = self.profiles.read_active_yaml()?;
+            let settings = self.profiles.load_settings();
+            let snap = self.core.start(
+                &meta.name,
+                &yaml,
+                settings.mixed_port,
+                settings.allow_lan,
+                &settings.mode,
+            )?;
+            if let Ok(mut t) = self.traffic.lock() {
+                t.reset();
+            }
+            Ok(snap)
+        })();
+        (self.on_sync_tray)();
+        result
+    }
+
+    fn finish_stop(&self, result: Result<(), String>) -> Result<(), String> {
+        if result.is_ok() {
+            sysproxy::restore();
+            if let Ok(mut t) = self.traffic.lock() {
+                t.reset();
+            }
         }
         (self.on_sync_tray)();
+        result
+    }
+
+    fn stop_core_and_restore_proxy_locked(&self) -> Result<(), String> {
+        self.finish_stop(self.core.stop())
+    }
+
+    pub fn stop_core_and_restore_proxy(&self) -> Result<(), String> {
+        match self.transition() {
+            Ok(_guard) => self.stop_core_and_restore_proxy_locked(),
+            Err(e) => {
+                (self.on_sync_tray)();
+                Err(e)
+            }
+        }
+    }
+
+    pub fn close_core_and_restore_proxy(&self) -> Result<(), String> {
+        self.core.close_admission();
+        let guard = self.transition();
+        match guard {
+            Ok(_guard) => self.finish_stop(self.core.close()),
+            Err(e) => {
+                (self.on_sync_tray)();
+                Err(e)
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn toggle_tray_sysproxy(&self) -> Result<(), String> {
+        let _guard = self.transition()?;
+        self.mutation_allowed()?;
+        let settings = self.profiles.load_settings();
+        let enabled = sysproxy::status(settings.mixed_port).enabled;
+        let result = sysproxy::set_enabled(!enabled, settings.mixed_port).map(|_| ());
+        (self.on_sync_tray)();
+        result
     }
 
     pub fn state_json(&self) -> serde_json::Value {
         let settings = self.profiles.load_settings();
-        let core_snap = self.core.snapshot();
+        let mut core_snap = self.core.snapshot();
         let profiles = self.profiles.list();
         let active_profile = settings
             .active_profile_id
             .as_deref()
             .and_then(|id| profiles.iter().find(|p| p.id == id))
             .cloned();
-        let (connections_count, traffic_json) = if core_snap.running {
-            let payload = self
-                .core
-                .api_client()
-                .ok()
-                .and_then(|c| c.connections().ok());
-            state_traffic(payload.as_ref(), self.traffic.as_ref())
-        } else {
-            if let Ok(mut t) = self.traffic.lock() {
-                t.reset();
-            }
-            (None, Value::Null)
-        };
+        let (connections_count, traffic_json) =
+            if core_snap.running && core_snap.phase == "control-verified" && !core_snap.closing {
+                let payload = self
+                    .core
+                    .api_client()
+                    .ok()
+                    .and_then(|c| c.connections().ok());
+                let latest = self.core.snapshot();
+                let same = latest.running
+                    && latest.phase == "control-verified"
+                    && !latest.closing
+                    && latest.pid == core_snap.pid
+                    && latest.controller_port == core_snap.controller_port;
+                if same {
+                    state_traffic(payload.as_ref(), self.traffic.as_ref())
+                } else {
+                    core_snap = latest;
+                    (None, Value::Null)
+                }
+            } else {
+                // A read is not a stop receipt. In particular uncertainty must
+                // not clear observations or restore any system setting.
+                (None, Value::Null)
+            };
         serde_json::json!({
             "app_version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS,
@@ -537,6 +614,34 @@ fn fetch_exit_via_proxy(port: u16) -> Result<serde_json::Value, &'static str> {
 }
 
 fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    // Keep configuration/control mutations in the same non-blocking lane as
+    // tray/start/stop/close. Start/stop/quit acquire that lane in their wrappers.
+    let _mutation = if req.method == "POST"
+        && matches!(
+            req.path.as_str(),
+            "/api/mode"
+                | "/api/sysproxy"
+                | "/api/connections/close"
+                | "/api/connections/close-all"
+                | "/api/proxies/select"
+                | "/api/autostart"
+                | "/api/profiles/import"
+                | "/api/profiles/refresh"
+                | "/api/profiles/select"
+                | "/api/profiles/delete"
+                | "/api/settings"
+        ) {
+        let guard = match state.transition() {
+            Ok(g) => g,
+            Err(e) => return write_err(stream, "409 Conflict", &e),
+        };
+        if let Err(e) = state.mutation_allowed() {
+            return write_err(stream, "409 Conflict", &e);
+        }
+        Some(guard)
+    } else {
+        None
+    };
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/health") => {
             write_json(
@@ -563,21 +668,33 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Err(e) => write_err(stream, "500 Internal Server Error", &e),
             }
         }
-        ("POST", "/api/app/quit") => {
-            write_json(stream, "200 OK", &serde_json::json!({ "ok": true }));
-            (state.on_quit)();
-        }
+        ("POST", "/api/app/quit") => match state.close_core_and_restore_proxy() {
+            Ok(()) => {
+                write_json(stream, "200 OK", &serde_json::json!({ "ok": true }));
+                (state.on_quit)();
+            }
+            Err(e) => write_err(stream, "409 Conflict", &e),
+        },
         ("GET", "/api/state") => {
             write_json(stream, "200 OK", &state.state_json());
         }
-        ("POST", "/api/core/start") => match state.start_active_core() {
-            Ok(_) => write_json(stream, "200 OK", &state.state_json()),
-            Err(e) => write_err(stream, "400 Bad Request", &e),
-        },
-        ("POST", "/api/core/stop") => {
-            state.stop_core_and_restore_proxy();
-            write_json(stream, "200 OK", &state.state_json());
+        ("POST", "/api/core/start") => {
+            let _guard = match state.transition() {
+                Ok(g) => g,
+                Err(e) => return write_err(stream, "409 Conflict", &e),
+            };
+            if let Err(e) = state.mutation_allowed() {
+                return write_err(stream, "409 Conflict", &e);
+            }
+            match state.start_active_core_locked() {
+                Ok(_) => write_json(stream, "200 OK", &state.state_json()),
+                Err(e) => write_err(stream, "400 Bad Request", &e),
+            }
         }
+        ("POST", "/api/core/stop") => match state.stop_core_and_restore_proxy() {
+            Ok(()) => write_json(stream, "200 OK", &state.state_json()),
+            Err(e) => write_err(stream, "409 Conflict", &e),
+        },
         ("POST", "/api/mode") => {
             #[derive(Deserialize)]
             struct Body {
@@ -627,12 +744,22 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             }
         }
         ("GET", "/api/connections") => {
+            let before = state.core.snapshot();
             let client = match state.core.api_client() {
                 Ok(c) => c,
                 Err(e) => return write_err(stream, "409 Conflict", &e),
             };
             match client.connections() {
                 Ok(val) => {
+                    let latest = state.core.snapshot();
+                    if !latest.running
+                        || latest.phase != "control-verified"
+                        || latest.closing
+                        || latest.pid != before.pid
+                        || latest.controller_port != before.controller_port
+                    {
+                        return write_err(stream, "409 Conflict", "core control scope changed");
+                    }
                     let Some((up_total, down_total, rows)) = parse_connections(&val) else {
                         return write_err(
                             stream,
@@ -815,6 +942,9 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             );
         }
         ("POST", "/api/exit-ip") => {
+            if state.core.is_closing() || state.core.snapshot().phase != "control-verified" {
+                return write_err(stream, "409 Conflict", "core control is not confirmed");
+            }
             match confirmed_exit_probe(
                 || state.core.exit_proxy_scope(),
                 |scope| scope.verify_control(),
@@ -901,8 +1031,12 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             let is_active =
                 state.profiles.load_settings().active_profile_id.as_deref() == Some(&meta.id);
             if is_active && state.core.is_running() {
-                if let Err(e) = state.start_active_core() {
-                    return write_err(stream, "400 Bad Request", &e);
+                if let Err(e) = state.start_active_core_locked() {
+                    return write_err(
+                        stream,
+                        "400 Bad Request",
+                        &format!("配置已保存，但核心重新连接失败: {e}"),
+                    );
                 }
             }
             let settings = state.profiles.load_settings();
@@ -931,8 +1065,12 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 return write_err(stream, "400 Bad Request", &e);
             }
             if state.core.is_running() {
-                if let Err(e) = state.start_active_core() {
-                    return write_err(stream, "400 Bad Request", &e);
+                if let Err(e) = state.start_active_core_locked() {
+                    return write_err(
+                        stream,
+                        "400 Bad Request",
+                        &format!("配置已保存，但核心重新连接失败: {e}"),
+                    );
                 }
             }
             write_json(stream, "200 OK", &state.state_json());
@@ -948,11 +1086,13 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             };
             let was_active =
                 state.profiles.load_settings().active_profile_id.as_deref() == Some(&body.id);
+            if was_active && state.core.is_running() {
+                if let Err(e) = state.stop_core_and_restore_proxy_locked() {
+                    return write_err(stream, "409 Conflict", &e);
+                }
+            }
             if let Err(e) = state.profiles.delete(&body.id) {
                 return write_err(stream, "400 Bad Request", &e);
-            }
-            if was_active && state.core.is_running() {
-                state.stop_core_and_restore_proxy();
             }
             write_json(stream, "200 OK", &state.state_json());
         }
@@ -1000,7 +1140,13 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 return write_err(stream, "400 Bad Request", &e);
             }
             if restart_core && state.core.is_running() {
-                let _ = state.start_active_core();
+                if let Err(e) = state.start_active_core_locked() {
+                    return write_err(
+                        stream,
+                        "409 Conflict",
+                        &format!("设置已保存，但核心重新连接失败: {e}"),
+                    );
+                }
             }
             write_json(stream, "200 OK", &state.state_json());
         }
@@ -1058,6 +1204,7 @@ mod tests {
             core,
             profiles,
             traffic: Arc::new(Mutex::new(TrafficTracker::default())),
+            transitions: Arc::new(Mutex::new(())),
             token: "secret-tok-abc".to_string(),
             service_port: port,
             service_mode: true,
@@ -1117,6 +1264,33 @@ mod tests {
         assert!(r_html.starts_with("HTTP/1.1 200"));
         assert!(r_html.contains("蓝星网络"));
 
+        st.shutdown.store(true, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn transition_busy_and_close_admission_survive_retry() {
+        let (st, dir) = test_state();
+        let post = |path: &str| {
+            send_raw(
+                st.service_port,
+                &format!(
+                    "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Lxseek-Token: secret-tok-abc\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
+                    st.service_port
+                ),
+            )
+        };
+        let guard = st.transitions.lock().unwrap();
+        assert!(post("/api/core/start").starts_with("HTTP/1.1 409"));
+        assert!(post("/api/core/stop").starts_with("HTTP/1.1 409"));
+        assert!(post("/api/settings").starts_with("HTTP/1.1 409"));
+        assert!(post("/api/app/quit").starts_with("HTTP/1.1 409"));
+        assert!(st.core.is_closing());
+        drop(guard);
+        assert!(post("/api/core/start").starts_with("HTTP/1.1 409"));
+        assert!(post("/api/settings").starts_with("HTTP/1.1 409"));
+        assert!(post("/api/app/quit").starts_with("HTTP/1.1 200"));
+        assert_eq!(st.core.snapshot().phase, "stopped");
         st.shutdown.store(true, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -8,6 +8,7 @@ mod core;
 mod exit_probe;
 mod meow_api;
 mod profiles;
+mod runtime_lifecycle;
 mod runtime_security;
 mod server;
 mod sysproxy;
@@ -263,6 +264,7 @@ fn run_headless_service(
         core: core.clone(),
         profiles,
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
+        transitions: Arc::new(Mutex::new(())),
         token: token.clone(),
         service_port: port,
         service_mode: true,
@@ -281,8 +283,9 @@ fn run_headless_service(
     while !shutdown.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(200));
     }
-    state.stop_core_and_restore_proxy();
-    remove_runtime_info(&data_dir);
+    if state.close_core_and_restore_proxy().is_ok() {
+        remove_runtime_info(&data_dir);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -328,6 +331,7 @@ fn run_desktop_shell(
         core: core.clone(),
         profiles: profiles.clone(),
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
+        transitions: Arc::new(Mutex::new(())),
         token: token.clone(),
         service_port: port,
         service_mode: false,
@@ -341,16 +345,11 @@ fn run_desktop_shell(
         }),
         shutdown: shutdown.clone(),
     };
+    let startup_gate = state
+        .transitions
+        .lock()
+        .expect("initial application transition");
     spawn_server(listener, state.clone());
-
-    let startup_settings = profiles.load_settings();
-    if startup_settings.auto_start_core && startup_settings.active_profile_id.is_some() {
-        let state_bg = state.clone();
-        std::thread::spawn(move || {
-            let _ = state_bg.start_active_core();
-            (state_bg.on_sync_tray)();
-        });
-    }
 
     let logo_rgba = decode_logo_rgba();
     let mut win_builder = WindowBuilder::new()
@@ -369,8 +368,11 @@ fn run_desktop_shell(
         Ok(w) => w,
         Err(e) => {
             eprintln!("lxseek-desktop window error: {e}");
-            state.stop_core_and_restore_proxy();
-            remove_runtime_info(&data_dir);
+            state.core.close_admission();
+            drop(startup_gate);
+            if state.close_core_and_restore_proxy().is_ok() {
+                remove_runtime_info(&data_dir);
+            }
             std::process::exit(1);
         }
     };
@@ -412,8 +414,11 @@ fn run_desktop_shell(
         Ok(wv) => wv,
         Err(e) => {
             eprintln!("lxseek-desktop webview error: {e}");
-            state.stop_core_and_restore_proxy();
-            remove_runtime_info(&data_dir);
+            state.core.close_admission();
+            drop(startup_gate);
+            if state.close_core_and_restore_proxy().is_ok() {
+                remove_runtime_info(&data_dir);
+            }
             std::process::exit(1);
         }
     };
@@ -486,6 +491,16 @@ fn run_desktop_shell(
         tray
     };
 
+    drop(startup_gate);
+    let startup_settings = profiles.load_settings();
+    if startup_settings.auto_start_core && startup_settings.active_profile_id.is_some() {
+        let state_bg = state.clone();
+        std::thread::spawn(move || {
+            let _ = state_bg.start_active_core();
+            (state_bg.on_sync_tray)();
+        });
+    }
+
     let state_loop = state.clone();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -498,10 +513,13 @@ fn run_desktop_shell(
                 if has_tray && !close_quits {
                     window.set_visible(false);
                 } else {
-                    state_loop.shutdown.store(true, Ordering::Relaxed);
-                    state_loop.stop_core_and_restore_proxy();
-                    remove_runtime_info(&data_dir);
-                    *control_flow = ControlFlow::Exit;
+                    if state_loop.close_core_and_restore_proxy().is_ok() {
+                        state_loop.shutdown.store(true, Ordering::Relaxed);
+                        remove_runtime_info(&data_dir);
+                        *control_flow = ControlFlow::Exit;
+                    } else {
+                        eprintln!("lxseek-desktop: core shutdown not confirmed; retry quit");
+                    }
                 }
             }
             Event::UserEvent(ev) => match ev {
@@ -512,19 +530,28 @@ fn run_desktop_shell(
                 }
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 AppEvent::ToggleCore => {
-                    if state_loop.core.is_running() {
-                        state_loop.stop_core_and_restore_proxy();
-                    } else if let Err(e) = state_loop.start_active_core() {
-                        state_loop.core.append_log(&format!("托盘启动失败: {e}"));
+                    match state_loop.core.snapshot().phase {
+                        "control-verified" | "uncertain" => {
+                            if let Err(e) = state_loop.stop_core_and_restore_proxy() {
+                                state_loop.core.append_log(&format!("托盘停止失败: {e}"));
+                            }
+                        }
+                        "stopped" => {
+                            if let Err(e) = state_loop.start_active_core() {
+                                state_loop.core.append_log(&format!("托盘启动失败: {e}"));
+                            }
+                        }
+                        _ => {}
                     }
                     (state_loop.on_sync_tray)();
                 }
                 #[cfg(windows)]
                 AppEvent::ToggleSysProxy => {
-                    let s = state_loop.profiles.load_settings();
-                    let cur = sysproxy::status(s.mixed_port).enabled;
-                    let _ = sysproxy::set_enabled(!cur, s.mixed_port);
-                    (state_loop.on_sync_tray)();
+                    if let Err(e) = state_loop.toggle_tray_sysproxy() {
+                        state_loop
+                            .core
+                            .append_log(&format!("系统代理切换失败: {e}"));
+                    }
                 }
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 AppEvent::OpenBrowser => {
@@ -534,25 +561,33 @@ fn run_desktop_shell(
                 AppEvent::SyncTray => {
                     if let Some(ref tray) = _tray_guard {
                         let s = state_loop.profiles.load_settings();
-                        let tip = if state_loop.core.is_running() {
-                            format!("蓝星网络 · 运行中 (端口 {})", s.mixed_port)
-                        } else {
-                            "蓝星网络 · 已停止".to_string()
+                        let tip = match state_loop.core.snapshot().phase {
+                            "control-verified" => {
+                                format!("蓝星网络 · 运行中 (端口 {})", s.mixed_port)
+                            }
+                            "starting" => "蓝星网络 · 正在启动".to_string(),
+                            "stopping" => "蓝星网络 · 正在停止".to_string(),
+                            "stopped" => "蓝星网络 · 已停止".to_string(),
+                            _ => "蓝星网络 · 状态待核实".to_string(),
                         };
                         let _ = tray.set_tooltip(Some(tip));
                     }
                 }
                 AppEvent::Quit => {
-                    state_loop.shutdown.store(true, Ordering::Relaxed);
-                    state_loop.stop_core_and_restore_proxy();
-                    remove_runtime_info(&data_dir);
-                    *control_flow = ControlFlow::Exit;
+                    if state_loop.close_core_and_restore_proxy().is_ok() {
+                        state_loop.shutdown.store(true, Ordering::Relaxed);
+                        remove_runtime_info(&data_dir);
+                        *control_flow = ControlFlow::Exit;
+                    } else {
+                        eprintln!("lxseek-desktop: core shutdown not confirmed; retry quit");
+                    }
                 }
             },
             Event::LoopDestroyed => {
                 state_loop.shutdown.store(true, Ordering::Relaxed);
-                state_loop.stop_core_and_restore_proxy();
-                remove_runtime_info(&data_dir);
+                if state_loop.close_core_and_restore_proxy().is_ok() {
+                    remove_runtime_info(&data_dir);
+                }
             }
             _ => {}
         }
