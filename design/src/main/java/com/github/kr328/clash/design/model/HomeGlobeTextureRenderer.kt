@@ -15,7 +15,7 @@ import kotlin.math.sqrt
  * radius and max cache size remain shared with the tested sphere renderer.
  */
 object HomeGlobeTextureRenderer {
-    enum class Grade { Natural, Cinematic }
+    enum class Grade { Natural, LightGray }
 
     class Texture(val width: Int, val height: Int, data: IntArray) {
         init {
@@ -52,8 +52,11 @@ object HomeGlobeTextureRenderer {
     }
 
     private fun byte(x: Double) = x.toInt().coerceIn(0,255)
-    private fun softPeak(value:Double):Double =
-        if (value<=195.0) value else 195.0+60.0*(1.0-exp(-(value-195.0)/75.0))
+    // Preserve texture in bright snow and keep a visible edge on a white page.
+    private fun softPeak(value: Double): Double {
+        val excess = value - 224.0
+        return if (excess <= 0) value else 224.0 + 26.0 * excess / (26.0 + excess)
+    }
 
     /**
      * One bounded off-main cache rebuild only. Negative alpha or nonfinite
@@ -62,12 +65,13 @@ object HomeGlobeTextureRenderer {
      * No invented clouds or topology, no new IPC, no network.
      */
     fun render(size: Int, texture: Texture, camera: HomeGlobeSphere.Camera, running: Boolean,
-               grade: Grade = Grade.Cinematic, checkCancelled: () -> Unit = {}): IntArray {
+               grade: Grade = Grade.LightGray, checkCancelled: () -> Unit = {}): IntArray {
         require(size in 1..HomeGlobeSphere.maxSize)
         val out=IntArray(size*size)
         val center=size*.5
         val radius=size*HomeGlobeSphere.diameterFraction*.5
-        val movie=grade==Grade.Cinematic
+        val natural = running && grade == Grade.Natural
+        val hazeWidth = if (natural) .028 else .046
         var pos=0
         for(iy in 0 until size) {
             checkCancelled() // cooperative cancellation per scanline; not per pixel
@@ -91,31 +95,33 @@ object HomeGlobeTextureRenderer {
                 // Broad key light, with enough ambient light that the
                 // terminator does not hide real continents at small scale.
                 val diffuse=(-.46*sx+.44*sy+.77*z).coerceIn(0.0,1.0)
-                val illum=(if (running && movie) 0.58+0.65*diffuse.pow(.82) else .38+.83*diffuse.pow(.82))*(1-.18*(1-z)*(1-z))
+                val edge = (1-z)*(1-z)
                 val limb=(-sx*.42+sy*.72+.19).coerceIn(0.0,1.0)
-                val haze=exp(-(((rho-.977)/(if (running && movie) 0.046 else .028)).let{it*it}))*(.16+.84*limb)
-                val bright=exp(-((sx+.40)*(sx+.40)/.52+(sy-.44)*(sy-.44)/.22))*z
-                var rr:Double; var gg:Double; var bb:Double
-                if(!running) {
-                    rr=(l*.64+11)*illum + haze*8
-                    gg=(l*.68+15)*illum + haze*11
-                    bb=(l*.74+21)*illum + haze*18
-                } else if(movie) {
-                    // Preserve actual land texture while deepening ocean and
-                    // cooling shadows. Restrained atmosphere on lit rim.
-                    // Preserve relief contrast but compress reflective snow/ice
-                    // highlights, avoiding clipped white patches at small size.
-                    val highlight=((l-155.0)/100.0).coerceIn(0.0,1.0)
-                    val shoulder=1-.18*highlight.pow(1.2)
-                    val shadow=1-diffuse
-                    rr=(r*.75+l*.21+5)*illum*shoulder+haze*22+bright*2+shadow*5
-                    gg=(g*.84+l*.16+13)*illum*shoulder+haze*62+bright*8+shadow*15
-                    bb=(b*.98+l*.16+36)*illum*shoulder+haze*104+bright*15+shadow*32
-                    rr=softPeak(rr); gg=softPeak(gg); bb=softPeak(bb)
-                } else {
+                val rim = (rho - .977) / hazeWidth
+                val haze = exp(-rim * rim) * (.16 + .84 * limb)
+                val rr: Double
+                val gg: Double
+                val bb: Double
+                if (natural) {
+                    val illum = (.38 + .83 * diffuse.pow(.82)) * (1 - .18 * edge)
                     rr=(r*.92+l*.08+2)*illum+haze*14
                     gg=(g*.92+l*.08+4)*illum+haze*30
                     bb=(b*.92+l*.08+9)*illum+haze*50
+                } else {
+                    // In this texture, forests and ocean can have similar luminance.
+                    // Use their green/blue difference to keep coastlines in gray.
+                    val warmth = ((g - b + 17.0) / 55.0).coerceIn(0.0, 1.0)
+                    val relief = .46 * l + 31 * warmth
+                    val light = if (running) {
+                        135 + 54 * diffuse - 27 * edge + relief
+                    } else {
+                        172 + 42 * diffuse - 30 * edge + .55 * relief
+                    }
+                    val gray = softPeak(light + 9 * haze)
+                    val cool = if (running) 1 - warmth else 0.0
+                    rr = gray - 9 * cool
+                    gg = gray
+                    bb = gray + 6 * cool
                 }
                 out[pos++]=((alpha*255+.5).toInt() shl 24) or
                     (byte(rr) shl 16) or (byte(gg) shl 8) or byte(bb)

@@ -82,7 +82,7 @@ This is host geometry validation, not Android Canvas rendering, frame
 rate or battery measurement. Real UI/device acceptance belongs to the
 view/integration lane.
 
-## Textured Earth button (cold-blue cinematic candidate)
+## Light gray textured Earth button
 
 The Android button uses a real, fixed, offline equirectangular RGB surface
 texture rather than the legacy land dots/grid. The existing atlas still
@@ -117,8 +117,10 @@ python tools/globe-atlas/generate_home_globe_texture.py world.topo.bathy.200407.
 A 1024×512 comparison asset (109,810 bytes) was evaluated, but is not shipped
 in this candidate. 512 is enough for the preferred 132dp control with a
 small app-size footprint. The pure Kotlin renderer uses shared projection
-basis, bilinear texture sampling with wrapped longitude, shadow/soft cool
-light and a subdued limb. Cache rebuilds when actual globe camera, running
+basis and bilinear texture sampling with wrapped longitude. The light gray
+surface uses luminance and green/blue contrast to distinguish forests from
+water. A soft highlight curve preserves ice detail. Only the running state
+adds a slight cool tint to the water. Cache rebuilds when actual globe camera, running
 state or pixel size change, capped at 384px, cooperatively cancellable off
 the main thread. An epoch fence rejects results for retired keys or
 invisible views. Surface content isn't regenerated for idle/traffic frames

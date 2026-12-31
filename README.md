@@ -76,7 +76,7 @@
 - [Rust 离线配置验证 host](platform/rust-host/README.md)
 - [Rust 离线进程监督（仅合成/配置验证，不是运行服务）](platform/rust-host/OFFLINE-SUPERVISOR.md)
 - [共享响应式 WebUI 离线候选（未接真实服务）](platform/web-ui/README.md)
-- [数字地球首页总开关](docs/HOME-GLOBE.md) · [离线地图素材与几何](docs/HOME-GLOBE-ATLAS.md)
+- [数字地球首页总开关](docs/HOME-GLOBE.md) · [离线地图素材与几何](docs/HOME-GLOBE-ATLAS.md)。当前源码中，Android 两版与 Web 预览共用灰白配色，已确认的当前地区用白边墨绿圆点标出。
 - [Rust 本地事务日志与恢复候选](platform/rust-host/HOST-JOURNAL.md) · [WebUI 只读投影契约](platform/rust-web-projection/README.md)
 - [固定 Meow 路由离线可行性验证（不启生产地区转移）](docs/RUST-REGION-PINNED-TUNNEL-FEASIBILITY.md)
 - [Magisk 生命周期纯领域模型](platform/rust-module-lifecycle/README.md)

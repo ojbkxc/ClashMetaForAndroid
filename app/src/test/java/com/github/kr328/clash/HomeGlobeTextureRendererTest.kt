@@ -1,4 +1,5 @@
 package com.github.kr328.clash
+import com.github.kr328.clash.design.model.HomeGlobeGeometry
 import com.github.kr328.clash.design.model.HomeGlobeSphere
 import com.github.kr328.clash.design.model.HomeGlobeTextureRenderer
 import com.github.kr328.clash.design.model.HomeGlobeTextureRenderer.Grade
@@ -56,6 +57,41 @@ class HomeGlobeTextureRendererTest {
         assertTrue((sand ushr 8 and 255) > (sea ushr 8 and 255) + 50)
         val seamLatitude = Math.toDegrees(0.3)
         assertEquals(center(tex, seamLatitude, -180.0), center(tex, seamLatitude, 180.0))
+    }
+
+    @Test fun lightGraySurfaceMatchesWebAcrossCoastsShadowsAndIce() {
+        val camera = HomeGlobeSphere.Camera(21.0, 128.0)
+        fun surface(rgb: Int, running: Boolean = true): IntArray {
+            val texture = Texture(512, 256, IntArray(512 * 256) { rgb })
+            return renderer.render(132, texture, camera, running)
+        }
+        val center = 66 * 132 + 68
+        val shadow = 100 * 132 + 110
+        val ocean = surface(0x0a245f)
+        // Similar source luminance, but the coast must still be legible.
+        assertEquals(0xffb6bfc5.toInt(), ocean[center])
+        assertEquals(0xff848d93.toInt(), ocean[shadow])
+        assertEquals(0xffd4d6d8.toInt(), surface(0x18260c)[center])
+        assertEquals(0xffedf3f7.toInt(), surface(0xffffff)[center])
+        assertEquals(0xffd4d4d4.toInt(), surface(0x0a245f, running = false)[center])
+    }
+
+    @Test fun actualJapanViewKeepsLightLowSaturationSurfaceAndNeutralIdleState() {
+        val region = requireNotNull(HomeGlobeGeometry.coordinate("JP"))
+        val jp = HomeGlobeSphere.Camera(region.latitude.toDouble(), region.longitude.toDouble())
+        for (running in listOf(true, false)) {
+            val pixels = renderer.render(132, tex, jp, running).filter { it ushr 24 == 255 }
+            val values = pixels.map { it ushr 8 and 255 }
+            assertTrue(values.average() in 170.0..225.0)
+            assertTrue(values.max() - values.min() > 70)
+            val maxTint = if (running) 15 else 0
+            assertTrue(pixels.all {
+                val r = it ushr 16 and 255
+                val g = it ushr 8 and 255
+                val b = it and 255
+                r <= g && g <= b && b - r <= maxTint && b < 255
+            })
+        }
     }
 
     @Test fun gridCellCentersWrapDatelineAndClampPoleAndDefensiveCopy() {

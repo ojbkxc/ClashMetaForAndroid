@@ -1,11 +1,14 @@
-// Same physical texture mapping and cold cinematic light parameters as
+// Same physical texture mapping and light gray palette as
 // Android HomeGlobeTextureRenderer + HomeGlobeSphere.Camera. Pure CPU pixels,
 // no network or device coordinates. The renderer is only rebuilt on changes.
 export const GLOBE_DIAMETER=.926, MAX_RASTER_SIZE=384;
 const PI=Math.PI,DEG=PI/180;
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const byte=v=>clamp(Math.trunc(v),0,255);
-const softPeak=v=>v<=195?v:195+60*(1-Math.exp(-(v-195)/75));
+function softPeak(value){
+ const excess=value-224;
+ return excess<=0?value:224+26*excess/(26+excess);
+}
 export function earthCamera(latitude,longitude){
  if(!Number.isFinite(latitude)||latitude< -90||latitude>90||
     !Number.isFinite(longitude)||longitude< -180||longitude>180)throw new RangeError("Invalid Earth camera");
@@ -61,21 +64,13 @@ export function renderEarth(size,texture,camera,running){
    const rgb=texture.sample(Math.asin(clamp(vz,-1,1)),Math.atan2(vy,vx));
    const r=rgb>>>16&255,g=rgb>>>8&255,b=rgb&255,l=.2126*r+.7152*g+.0722*b;
    const diffuse=clamp(-.46*sx+.44*sy+.77*z,0,1);
-   const illum=(running ? .58+.65*diffuse**.82 : .38+.83*diffuse**.82)*(1-.18*(1-z)*(1-z));
-   const limb=clamp(-sx*.42+sy*.72+.19,0,1),haze=Math.exp(-(((rho-.977)/(running?.046:.028))**2))*(.16+.84*limb);
-   const bright=Math.exp(-((sx+.40)*(sx+.40)/.52+(sy-.44)*(sy-.44)/.22))*z;
-   let rr,gg,bb;
-   if(!running){
-    rr=(l*.64+11)*illum+haze*8;gg=(l*.68+15)*illum+haze*11;bb=(l*.74+21)*illum+haze*18;
-   }else{
-    // Match the final Android cold-blue movie grade: brighter shadows,
-    // blue atmosphere and a soft shoulder rather than clipped ice.
-    const highlight=clamp((l-155)/100,0,1),shoulder=1-.18*highlight**1.2,shadow=1-diffuse;
-    rr=softPeak((r*.75+l*.21+5)*illum*shoulder+haze*22+bright*2+shadow*5);
-    gg=softPeak((g*.84+l*.16+13)*illum*shoulder+haze*62+bright*8+shadow*15);
-    bb=softPeak((b*.98+l*.16+36)*illum*shoulder+haze*104+bright*15+shadow*32);
-   }
-   out[pos]=byte(rr);out[pos+1]=byte(gg);out[pos+2]=byte(bb);out[pos+3]=byte(alpha*255+.5);
+   const edge=(1-z)*(1-z),limb=clamp(-sx*.42+sy*.72+.19,0,1);
+   const rim=(rho-.977)/.046,haze=Math.exp(-rim*rim)*(.16+.84*limb);
+   // Keep equally bright forest and ocean distinct in gray, as on Android.
+   const warmth=clamp((g-b+17)/55,0,1),relief=.46*l+31*warmth;
+   const light=running ? 135+54*diffuse-27*edge+relief : 172+42*diffuse-30*edge+.55*relief;
+   const gray=softPeak(light+9*haze),cool=running?1-warmth:0;
+   out[pos]=byte(gray-9*cool);out[pos+1]=byte(gray);out[pos+2]=byte(gray+6*cool);out[pos+3]=byte(alpha*255+.5);
   }
  }
  return out;

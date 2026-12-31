@@ -2,7 +2,7 @@ import {buildTexturedGlobeScene,globePresentation,AggregateTrafficPulse,
   writeTexturedParticles,FRAME_MS,PULSE_MS} from "./globe-model.mjs";
 import {EarthTexture,earthCamera,renderEarth,GLOBE_DIAMETER,MAX_RASTER_SIZE} from "./globe-texture.mjs";
 
-const SIZE=132,TAU=2*Math.PI;
+const SIZE=132,TAU=2*Math.PI,CURRENT_COLOR="#08765b";
 let texturePromise;
 /** Static same-origin reviewed asset only, no external map tile or host API. */
 function localTexture(){
@@ -36,17 +36,17 @@ function drawLines(ctx,array,color,width){
 function drawMarkers(ctx,canvas,scene,running){
  const c=canvas.width*.5,r=canvas.width*GLOBE_DIAMETER*.5,active=scene.centerRegion!==null;
  ctx.save();ctx.translate(c,c);ctx.scale(r,r);
- if(active)drawLines(ctx,scene.arcSegments,"rgba(135,215,242,.4392156863)",.010);
+ if(active)drawLines(ctx,scene.arcSegments,"#28424873",.010);
  // Render the actual directory markers as low-light points, not a land-dot
  // map or graticule. Hollow rear rings indicate rear-hemisphere aggregates.
  for(const marker of scene.markers){
   if(marker.isCurrent&&active){
-   ctx.fillStyle="rgba(135,216,255,.2078431373)";circle(ctx,marker.x,marker.y,.071);
-   ctx.fillStyle="#e2f8ff";circle(ctx,marker.x,marker.y,.033);
+   ctx.fillStyle="#24343930";circle(ctx,marker.x,marker.y,.090);
+   ctx.fillStyle="#ffffff";circle(ctx,marker.x,marker.y,.056);
+   ctx.fillStyle=CURRENT_COLOR;circle(ctx,marker.x,marker.y,.037);
   }else{
    const clustered=marker.regionIds.length>1,radius=clustered?.033:.022;
-   const color=marker.isRear?"rgba(123,170,195,.3882352941)":
-     running?"rgba(151,214,237,.5882352941)":"rgba(177,191,205,.5137254902)";
+   const color=!running?"#40454980":marker.isRear?"#273a4070":"#273a40b3";
    if(marker.isRear||clustered){
     ctx.strokeStyle=color;ctx.lineWidth=.010;circle(ctx,marker.x,marker.y,radius,true);
    }else{
@@ -108,12 +108,12 @@ export function createHomeGlobe(initial){
   clearOverlay(overlayCtx,overlay);const c=overlay.width*.5,r=overlay.width*GLOBE_DIAMETER*.5;
   overlayCtx.save();overlayCtx.translate(c,c);overlayCtx.scale(r,r);
   const count=writeTexturedParticles(scene,(now%1800)/1800,particles);
-  overlayCtx.fillStyle="#ffffff";
+  overlayCtx.fillStyle=CURRENT_COLOR;
   for(let i=0;i<count;i++)circle(overlayCtx,particles[i*2],particles[i*2+1],.017);
   if(!count&&scene.centerRegion){
    const t=(now%1000)/1000;
-   overlayCtx.strokeStyle="rgba(135,216,255,"+(100*(1-t)/255)+")";overlayCtx.lineWidth=.010;
-   circle(overlayCtx,0,0,.06+.055*t,true);
+   overlayCtx.strokeStyle=CURRENT_COLOR;overlayCtx.globalAlpha=140*(1-t)/255;overlayCtx.lineWidth=.010;
+   circle(overlayCtx,0,0,.075+.055*t,true);
   }
   overlayCtx.restore();frames++;
  }
@@ -147,7 +147,7 @@ export function createHomeGlobe(initial){
  function update(model){
   if(disposed)return;
   const p=globePresentation(model);
-  // Blue-grade core+access is actual host state. It does not imply a
+  // The higher-contrast surface reflects host state. It does not imply a
   // selected geography; unknown or pending current remains unhighlighted.
   const active=model?.connected===true&&model.status?.state==="ready"&&model.access==="verified";
   const key=JSON.stringify([active,p.current,p.regionIds]);

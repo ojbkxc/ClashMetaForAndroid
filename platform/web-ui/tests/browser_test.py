@@ -212,13 +212,13 @@ def run(output: Path|None):
               const c=e.getContext("2d"),w=e.width,h=e.height;
               const corner=c.getImageData(0,0,1,1).data;
               const middle=c.getImageData(Math.floor(w/2),Math.floor(h/2),1,1).data;
-              return {corner:corner[3],center:middle[3],w,h};
+              return {corner:corner[3],center:Array.from(middle),w,h};
             }""")
-            assert pixels["corner"]==0 and pixels["center"]==255 and pixels["w"]<=264
+            assert pixels["corner"]==0 and pixels["center"]==[8,118,91,255] and pixels["w"]<=264
             page.evaluate("syntheticGlobe.sample(0,0)");page.wait_for_timeout(60)
             page.evaluate("syntheticGlobe.sample(0,0)");page.wait_for_timeout(100)
             assert info()["frames"]==0 and not info()["moving"] and info()["rasterBuilds"]==1
-            if output:page.locator(".home-globe").screenshot(path=str(output/"synthetic-cold-blue-texture.png"))
+            if output:page.locator(".home-globe").screenshot(path=str(output/"synthetic-light-gray-texture.png"))
             page.evaluate("syntheticGlobe.sample(5,1)")
             wait_globe(lambda s:s["moving"])
             page.wait_for_timeout(1150);count=info()["frames"]

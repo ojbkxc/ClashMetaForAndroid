@@ -18,12 +18,14 @@ import android.util.AttributeSet
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.appcompat.widget.AppCompatImageButton
+import androidx.core.content.ContextCompat
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.HomeGlobeGeometry
 import com.github.kr328.clash.design.model.HomeGlobeRasterGate
 import com.github.kr328.clash.design.model.HomeGlobeSphere
 import com.github.kr328.clash.design.model.HomeGlobeTextureOverlay
 import com.github.kr328.clash.design.model.HomeGlobeTextureRenderer
+import com.github.kr328.clash.design.util.resolveThemedColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +47,9 @@ class HomeGlobeButton @JvmOverloads constructor(
 ) : AppCompatImageButton(context, attrs, defStyleAttr) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    // The globe surface stays light in both themes. The focus ring sits on the page.
+    private val currentColor = ContextCompat.getColor(context, R.color.color_light_status_success)
+    private val focusColor = context.resolveThemedColor(R.attr.colorPrimaryButtonBg)
     private val visibleRect = Rect()
     private val dial = RectF()
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -309,19 +314,21 @@ class HomeGlobeButton @JvmOverloads constructor(
         paint.strokeCap=Paint.Cap.ROUND
         paint.strokeWidth=.010f
         if (active) {
-            paint.color=0x7087d7f2
+            paint.color=0x73284248
             for (path in arcs) canvas.drawPath(path,paint)
         }
         paint.style=Paint.Style.FILL
         for(marker in view.markers) {
             if(marker.isCurrent && active) {
-                paint.color=0x3587d8ff
-                canvas.drawCircle(marker.x,marker.y,.071f,paint)
-                paint.color=0xffe2f8ff.toInt()
-                canvas.drawCircle(marker.x,marker.y,.033f,paint)
+                paint.color=0x30243439
+                canvas.drawCircle(marker.x,marker.y,.090f,paint)
+                paint.color=Color.WHITE
+                canvas.drawCircle(marker.x,marker.y,.056f,paint)
+                paint.color=currentColor
+                canvas.drawCircle(marker.x,marker.y,.037f,paint)
             } else {
-                paint.color=if(!active) 0x83b1bfcd.toInt()
-                    else if(marker.isRear) 0x637baac3 else 0x9697d6ed.toInt()
+                paint.color=if(!active) 0x80404549.toInt()
+                    else if(marker.isRear) 0x70273a40 else 0xb3273a40.toInt()
                 val radius=if(marker.count>1).033f else .022f
                 if(marker.isRear || marker.count>1) {
                     // A hollow ring explicitly represents a rear direction or
@@ -348,7 +355,7 @@ class HomeGlobeButton @JvmOverloads constructor(
         if(bitmap==null) {
             // No stale continent or selected label while rebuilding / detached.
             paint.style=Paint.Style.FILL
-            paint.color=if(active) 0xff18304b.toInt() else 0xff3b4958.toInt()
+            paint.color=if(active) 0xffb8c1c7.toInt() else 0xffd4d4d4.toInt()
             canvas.drawCircle(width*.5f,height*.5f,radius,paint)
             ensureRaster()
         } else {
@@ -362,14 +369,14 @@ class HomeGlobeButton @JvmOverloads constructor(
             val view=overlay
             if(trafficUntil>now && view!=null && canDrawAnimation()) {
                 val count=view.writeParticles((frameTime%1800L)/1800f,particles)
-                paint.color=Color.WHITE
+                paint.color=currentColor
                 for(i in 0 until count)canvas.drawCircle(particles[i*2],particles[i*2+1],.017f,paint)
                 if(count==0 && scene?.centerRegion!=null) {
                     val phase=(frameTime%1000L)/1000f
-                    paint.color=((100*(1f-phase)).toInt() shl 24) or 0x87d8ff
+                    paint.alpha=(140*(1f-phase)).toInt()
                     paint.style=Paint.Style.STROKE
                     paint.strokeWidth=.010f
-                    canvas.drawCircle(0f,0f,.06f+phase*.055f,paint)
+                    canvas.drawCircle(0f,0f,.075f+phase*.055f,paint)
                     paint.style=Paint.Style.FILL
                 }
             }
@@ -378,7 +385,8 @@ class HomeGlobeButton @JvmOverloads constructor(
         // The whole globe remains the single ImageButton; no second small
         // power glyph or hit target. Existing click text/TalkBack is unchanged.
         if (isPressed || isFocused) {
-            paint.color=0x80ffffff.toInt()
+            paint.color=focusColor
+            paint.alpha=128
             paint.style=Paint.Style.STROKE
             paint.strokeWidth=2f*resources.displayMetrics.density
             canvas.drawCircle(width*.5f,height*.5f,radius+size*.006f,paint)

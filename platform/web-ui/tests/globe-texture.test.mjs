@@ -41,12 +41,12 @@ test("sphere Camera projection is the same winner's label point and shared physi
 test("bounded physical raster has transparent corners, antialiased edge and opaque center",()=>{
  const tex=syntheticTexture(),camera=earthCamera(21,128);
  for(const size of [132,264,384]){
-  const blue=renderEarth(size,tex,camera,true),neutral=renderEarth(size,tex,camera,false);
-  assert.equal(blue.length,size*size*4);assert.equal(blue[3],0);assert.equal(blue.at(-1),0);
+  const active=renderEarth(size,tex,camera,true),neutral=renderEarth(size,tex,camera,false);
+  assert.equal(active.length,size*size*4);assert.equal(active[3],0);assert.equal(active.at(-1),0);
   const mid=(Math.floor(size/2)*size+Math.floor(size/2))*4;
-  assert.equal(blue[mid+3],255);assert.equal(neutral[mid+3],255);
-  assert.notDeepEqual(blue.slice(mid,mid+3),neutral.slice(mid,mid+3));
-  assert(blue.some((v,i)=>i%4===3&&v>0&&v<255));
+  assert.equal(active[mid+3],255);assert.equal(neutral[mid+3],255);
+  assert.notDeepEqual(active.slice(mid,mid+3),neutral.slice(mid,mid+3));
+  assert(active.some((v,i)=>i%4===3&&v>0&&v<255));
  }
  assert.throws(()=>renderEarth(MAX_RASTER_SIZE+1,tex,camera,true));
  assert.deepEqual(renderEarth(132,tex,camera,true),renderEarth(132,tex,camera,true));
@@ -73,22 +73,22 @@ test("all 249 regional centers preserve every catalog cluster with at most two f
  assert.equal(neutral.arcCount,0);assert.equal(neutral.particleCount,0);
 });
 
-test("final cold-blue grade lifts shadow and softens white highlights without altering offline gray",()=>{
+test("light gray surface matches Android across coasts, shadows, ice and offline gray",()=>{
  const solid=(r,g,b)=>{
   const pixels=new Uint8Array(512*256*4);
   for(let i=0;i<pixels.length;i+=4)pixels.set([r,g,b,255],i);
   return new EarthTexture(512,256,pixels);
  };
  const camera=earthCamera(21,128),size=132;
- const black=solid(0,0,0),white=solid(255,255,255),ocean=solid(10,36,95);
+ const black=solid(0,0,0),white=solid(255,255,255),ocean=solid(10,36,95),forest=solid(24,38,12);
  const pixel=(data,x,y)=>Array.from(data.slice((y*size+x)*4,(y*size+x)*4+4));
- // The exact former neutral raster remains unchanged. Very bright ice
- // does not saturate pure white; the shadow retains a cool blue tint.
- assert.equal(hash(renderEarth(size,black,camera,false)),"dc7dbd129f7cad3470ccae45796fc56d4737e64822b40f1c6ed5781ff6f10258");
- assert.equal(hash(renderEarth(size,white,camera,false)),"66734292ba7e7fd02350e14d5ca88164fd59170dd3bd2cddb10a9144fb8da09c");
- assert.deepEqual(pixel(renderEarth(size,black,camera,true),110,100),[8,24,55,255]);
- assert.deepEqual(pixel(renderEarth(size,white,camera,true),68,66),[215,224,241,255]);
+ assert.equal(hash(renderEarth(size,black,camera,false)),"c8a11d031ef8614adcc501aebc8eaffb8898b197bb7a2fd174d222675bef6b8d");
+ assert.equal(hash(renderEarth(size,white,camera,false)),"b9963fb259825ef22d8bc5c93eab21934311aee5880d8a894391dbfca2df2cb5");
+ assert.deepEqual(pixel(renderEarth(size,ocean,camera,false),68,66),[212,212,212,255]);
+ assert.deepEqual(pixel(renderEarth(size,black,camera,true),110,100),[128,134,138,255]);
+ assert.deepEqual(pixel(renderEarth(size,white,camera,true),68,66),[237,243,247,255]);
+ assert.deepEqual(pixel(renderEarth(size,forest,camera,true),68,66),[212,214,216,255]);
  const sea=renderEarth(size,ocean,camera,true);
- assert.deepEqual(pixel(sea,110,100),[16,43,108,255]);
- assert.deepEqual(pixel(sea,68,66),[23,59,159,255]);
+ assert.deepEqual(pixel(sea,110,100),[132,141,147,255]);
+ assert.deepEqual(pixel(sea,68,66),[182,191,197,255]);
 });

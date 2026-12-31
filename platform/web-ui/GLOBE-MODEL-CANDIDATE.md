@@ -1,4 +1,4 @@
-# Shared cold-blue Earth: read-only WebUI
+# Light gray Earth in the read-only WebUI
 
 This isolated rendering candidate is based on 4b2780b4843f65185beeaaa7e5f0be1ffa86510e.
 It retains the existing Android control stack and WebUI OFFLINE entry. The
@@ -34,10 +34,10 @@ The texture exporter also accepts an explicit reviewed Android candidate
 resource path with --android and validates the pinned byte length/digest.
 The browser loads the local static JPEG, performs cell-centered sampling
 with antimeridian wrapping and polar clamping, and uses the shared Android
-sphere radius, camera, final cold-blue (verified) or unchanged cold-gray
-(neutral) lighting. The shared cold-blue grade lifts the shadow, broadens
-the blue atmospheric rim and compresses bright ice highlights without
-painting new geography or changing the neutral rendering.
+sphere radius, camera and light gray surface. Verified state has higher
+contrast and a slight cool tint over the ocean. Neutral state uses a softer
+grayscale surface. A dark green center with a white rim marks the confirmed
+region on both light land and shaded water.
 It caches the static raster per camera/state/backing size, bounded at 264px.
 Only the bounded translucent overlay is redrawn on a real motion event.
 
@@ -57,7 +57,7 @@ unless a future adapter actually verifies that directory.
   approximate labels, never precise physical coordinates.
 - An actual selected opaque leaf ID must have one known region, verified
   host access, known mode and no pending operation before it becomes a
-  highlighted center. Verified Ready may be blue without a current marker.
+  highlighted center. Verified Ready can have no current marker.
 - Only when that center is known may at most two front schematic arcs appear.
   They are geometric relationships, not measured routing paths. A real
   positive aggregate event may move one particle per arc, or pulse the
