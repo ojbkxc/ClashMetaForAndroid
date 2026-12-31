@@ -1,9 +1,12 @@
 package com.github.kr328.clash.service.route
 
 import com.github.kr328.clash.core.rust.RustPurposeAppBinding
+import com.github.kr328.clash.core.rust.RustPurposePrepared
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 
 class RustLocalPolicyServiceTest {
@@ -39,7 +42,11 @@ class RustLocalPolicyServiceTest {
 
     @Test fun staleChildIsKeptForCompilerNotSilentlyDropped() {
         val rows = listOf(site.copy(purpose = "ai"), site.copy(source = "e".repeat(64)))
-        val raw = RustLocalPolicyService.request(id.toString(), UUID.randomUUID().toString(), generation, source, rows, listOf(appRuntime))
+        val sites = RustLocalPolicyService.websites(source, rows)
+        assertEquals(1, sites.domains.single { it.pattern == "*.openai.com" }.row)
+        assertEquals(0, sites.domains.single { it.pattern == "*.claude.ai" }.row)
+        assertEquals(0, sites.domains.single { it.pattern == "gemini.google.com" }.row)
+        val raw = RustLocalPolicyService.request(id.toString(), UUID.randomUUID().toString(), generation, sites, listOf(appRuntime))
         val request = Json.parseToJsonElement(raw).jsonObject
         val websites = request.getValue("websites").jsonArray
         assertEquals(2, websites.size)
@@ -53,6 +60,49 @@ class RustLocalPolicyServiceTest {
         val projected = RustLocalPolicyService.projectWebsites(go)
         assertEquals(RustLocalPolicyService.STALE, projected.routes.single().fingerprint)
         assertEquals(fp, go.routes.single().fingerprint)
+    }
+
+    @Test fun websiteSnapshotFollowsCatalogueOrderAndExactHostsWithoutChangingRowOrder() {
+        val ids = listOf("streaming", "website:z.example.org", "netflix", "website:a.example.org", "openai")
+        val snapshot = RustLocalPolicyService.websites(source, ids.map { site.copy(purpose = it) })
+        assertEquals(ids, snapshot.rows.map { it.purpose })
+        assertEquals(listOf("a.example.org", "z.example.org"), snapshot.domains.take(2).map { it.pattern })
+        assertEquals(listOf(3, 1, 4, 0, 2), snapshot.domains.map { it.row }.distinct())
+        assertEquals(2, snapshot.domains.single { it.pattern == "*.netflix.com" }.row)
+        assertEquals(0, snapshot.domains.single { it.pattern == "*.disneyplus.com" }.row)
+        assertTrue(runCatching { RustLocalPolicyService.websites(source, listOf(site, site)) }.isFailure)
+        assertTrue(runCatching { RustLocalPolicyService.websites(source, listOf(site.copy(purpose = "unknown"))) }.isFailure)
+    }
+
+    @Test fun offlineNativeFixturesMatchTheServiceCatalogueAndPreparedReceipt() {
+        val repo = generateSequence(File(requireNotNull(System.getProperty("user.dir"))).canonicalFile) { it.parentFile }
+            .first { it.resolve("settings.gradle.kts").isFile }
+        val fixture = repo.resolve("platform/rust-profile-import/tests/fixtures/local_policy_go_v1.json")
+        fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
+        val cases = Json.parseToJsonElement(fixture.readText()).jsonArray.associate { it.jsonObject.text("name") to it.jsonObject }
+        for (name in listOf("empty", "all-92-ordered-and-32-custom", "group-mode-and-authored-case", "credential-rotation-stale")) {
+            val entry = cases.getValue(name)
+            val request = entry.getValue("request").jsonObject
+            val rows = request.getValue("websites").jsonArray.map { it.jsonObject }.map {
+                LocalPurposeBinding(it.text("purpose"), it.text("group"), source, generation, it.text("fingerprint"))
+            }
+            val websites = RustLocalPolicyService.websites(source, rows)
+            val apps = request.getValue("apps").jsonArray.map { it.jsonObject }.map {
+                RustPurposeAppBinding(it.text("packageName"), it.getValue("uid").jsonPrimitive.int,
+                    it.text("target"), it.text("fingerprint"))
+            }
+            // The shared offline fixture stores the decoded tree. Re-encode
+            // just that field for the JNI envelope without changing any rules.
+            val expected = entry.getValue("expected").jsonObject
+            val runtime = expected.getValue("runtime").toString()
+            val digest = MessageDigest.getInstance("SHA-256").digest(runtime.toByteArray())
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            val wire = JsonObject(expected - "runtime" + mapOf("yaml" to JsonPrimitive(runtime),
+                "runtimeDigest" to JsonPrimitive(digest)))
+            val result = RustPurposePrepared.decode(wire.toString(), request.text("profileId"),
+                request.text("revision"), request.text("sourceDigest"), apps, websites)
+            assertEquals(name, request.text("sourceDigest"), result.sourceDigest)
+        }
     }
 
     @Test fun unwiredWebsiteSnapshotIsReadOnlyEvenWithSavedRowsOrNoRows() {
@@ -97,7 +147,7 @@ class RustLocalPolicyServiceTest {
     @Test fun rustCapacityRejectsTooManyWithoutTruncating() {
         val request = List(65) { appRuntime.copy(packageName = "example.app$it", uid = 10001 + it) }
         assertTrue(runCatching { RustLocalPolicyService.request(id.toString(), UUID.randomUUID().toString(),
-            generation, source, emptyList(), request) }.isFailure)
+            generation, RustLocalPolicyService.websites(source, emptyList()), request) }.isFailure)
         val original = LocalAppPolicy.empty(id).copy(revision = UUID.randomUUID().toString(),
             routes = List(128) { app.copy(packageName = "example.app$it") })
         assertEquals(128, RustLocalPolicyService.projectApps(original).routes.size)

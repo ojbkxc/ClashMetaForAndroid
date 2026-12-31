@@ -16,6 +16,9 @@ class RustPurposeReadbackTest {
     private val leafDigest = "2".repeat(64)
     private val groupDigest = "3".repeat(64)
     private val app = RustPurposeAppBinding("com.fixture.app", 10042, "Group", groupDigest)
+    private val site = RustPurposeWebsites.Row("fixture", "Group", groupDigest)
+    private val suffix = RustPurposeWebsites.Domain(0, "*.local.example")
+    private val websites = RustPurposeWebsites(listOf(site), listOf(suffix))
     private val yaml = "mode: rule\nrules: ['MATCH,DIRECT']\n"
 
     private fun rule(type: String, payload: String, proxy: String) = buildJsonObject {
@@ -49,8 +52,9 @@ class RustPurposeReadbackTest {
         }
     }
 
-    private fun decode(body: JsonObject = body(), apps: List<RustPurposeAppBinding> = listOf(app)) =
-        RustPurposePrepared.decode(body.toString(), id, revision, rawDigest, apps, 1)
+    private fun decode(body: JsonObject = body(), apps: List<RustPurposeAppBinding> = listOf(app),
+                       sites: RustPurposeWebsites = websites) =
+        RustPurposePrepared.decode(body.toString(), id, revision, rawDigest, apps, sites)
     private fun change(o: JsonObject, key: String, value: JsonElement) = JsonObject(o + (key to value))
     private fun rejects(block: () -> Unit) {
         try {
@@ -92,6 +96,38 @@ class RustPurposeReadbackTest {
         assertEquals(listOf(app), plan.apps)
         assertEquals(listOf("prepared", "identity_unverified"), plan.appStatus)
         assertEquals(1, Json.parseToJsonElement(plan.guardFrame()).jsonObject["bindings"]!!.jsonArray.size)
+    }
+
+    @Test fun websiteBlockMustMatchRequestedTargetPatternTypeAndPosition() {
+        val exact = RustPurposeWebsites.Domain(0, "custom.example")
+        val sites = RustPurposeWebsites(listOf(site), listOf(exact, suffix))
+        val custom = rule("Domain", exact.pattern, "Group")
+        val (authored, local, appRule, terminal) = rules()
+        fun checkBlock(vararg block: JsonObject) = decode(change(body(), "expected",
+            JsonArray(listOf(authored, *block, appRule, terminal))), sites = sites)
+        assertEquals(5, checkBlock(custom, local).plan.rules.size)
+        rejects { checkBlock(local) }
+        rejects { checkBlock(local, custom) }
+        rejects { checkBlock(change(custom, "type", JsonPrimitive("DomainSuffix")), local) }
+        rejects { checkBlock(custom, change(local, "type", JsonPrimitive("DomainKeyword"))) }
+        rejects { checkBlock(custom, change(local, "payload", JsonPrimitive("other.example"))) }
+        rejects { checkBlock(custom, change(local, "proxy", JsonPrimitive("Leaf"))) }
+        rejects { checkBlock(custom, local, authored) }
+    }
+
+    @Test fun websiteStatusBindsFingerprintsAndKeepsValidSiblings() {
+        val stale = RustPurposeWebsites.Row("old", "Leaf", groupDigest)
+        val staleDomain = RustPurposeWebsites.Domain(1, "old.example")
+        val sites = RustPurposeWebsites(listOf(site, stale), listOf(suffix, staleDomain))
+        fun states(first: String, second: String) = change(body(), "websiteStatus",
+            JsonArray(listOf(JsonPrimitive(first), JsonPrimitive(second))))
+        val plan = decode(states("prepared", "needs_reselect"), sites = sites).plan
+        assertEquals(listOf("prepared", "needs_reselect"), plan.websiteStatus)
+        rejects { decode(states("needs_reselect", "prepared"), sites = sites) }
+        rejects { decode(states("prepared", "identity_unverified"), sites = sites) }
+        rejects { decode(states("prepared", "prepared"), sites = sites) }
+        rejects { decode(sites = RustPurposeWebsites(listOf(stale), listOf(suffix))) }
+        rejects { decode(change(body(), "websiteStatus", JsonArray(listOf(JsonPrimitive("needs_reselect"))))) }
     }
 
     private fun liveRules(disabled: Boolean = false, wrongIndex: Boolean = false) = buildJsonObject {

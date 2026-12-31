@@ -13,6 +13,13 @@ data class RustPurposeAppBinding(
     override fun toString(): String = "RustPurposeAppBinding"
 }
 
+/** Service-owned snapshot shared by the JNI request and the independent
+ * receipt check. Keep names, hosts and fingerprints out of logs and Binder. */
+class RustPurposeWebsites(val rows: List<Row>, val domains: List<Domain>) {
+    class Row(val purpose: String, val target: String, val fingerprint: String)
+    class Domain(val row: Int, val pattern: String)
+}
+
 internal data class RustPurposeRule(val type: String, val payload: String, val proxy: String) {
     override fun toString(): String = "RustPurposeRule"
 }
@@ -70,16 +77,16 @@ class RustPurposePrepared private constructor(
         private val rowStates = setOf("prepared", "invalid", "needs_reselect", "identity_unverified")
         private val leafTypes = setOf("hysteria2", "anytls", "vless", "http", "socks5")
 
-        /** The caller must supply the exact profile/revision/source and verified
-         * app rows used in the preparation request, not reconstructed UI labels.
-         * Invalid persisted siblings may be omitted explicitly by the compiler. */
+        /** The caller supplies the exact profile, revision, source and local
+         * rows used in the preparation request. */
         fun decode(
             wire: String, profileId: String, revision: String, sourceDigest: String,
-            requestedApps: List<RustPurposeAppBinding>, websiteCount: Int,
+            requestedApps: List<RustPurposeAppBinding>, websites: RustPurposeWebsites,
         ): RustPurposePrepared {
             try {
                 require(wire.length <= MAX_WIRE && wire.toByteArray(Charsets.UTF_8).size <= MAX_WIRE)
-                require(requestedApps.size <= MAX_APPS && websiteCount in 0..MAX_WEBSITES)
+                require(requestedApps.size <= MAX_APPS && websites.rows.size <= MAX_WEBSITES)
+                require(websites.domains.size <= MAX_RULES)
                 require(uuid.matches(profileId) && uuid.matches(revision) && digest.matches(sourceDigest))
                 // Bounded even if a malformed compiler result nests hostile JSON.
                 var depth = 0
@@ -109,7 +116,7 @@ class RustPurposePrepared private constructor(
                 try {
                     require(bytes.size <= MAX_YAML && RustNodeShares.digestBytes(bytes) == runtimeDigest)
                 } finally { bytes.fill(0) }
-                val websiteState = states(root, "websiteStatus", websiteCount)
+                val websiteState = states(root, "websiteStatus", websites.rows.size)
                 val appState = states(root, "appStatus", requestedApps.size)
                 val apps = arr(root, "appliedApps").let { values ->
                     require(values.size <= MAX_APPS)
@@ -180,11 +187,35 @@ class RustPurposePrepared private constructor(
                     }
                 }
                 require(rules.last().type == "Match" && appRules.isEmpty())
+                verifyWebsites(websites, websiteState, targets, rules, apps.size)
                 return RustPurposePrepared(yaml, RustPurposePlan(profileId, revision, sourceDigest,
                     runtimeDigest, mode, rules, targets, websiteState, appState, apps))
             } catch (_: Exception) {
                 // Never retain/echo parser exceptions: JSON contains credentials.
                 throw IllegalStateException("Rust 分流准备结果无法验证，原配置未修改")
+            }
+        }
+
+        private fun verifyWebsites(
+            websites: RustPurposeWebsites, states: List<String>, targets: Map<String, RustPurposeTarget>,
+            rules: List<RustPurposeRule>, appCount: Int,
+        ) {
+            // The service has already rejected unknown or duplicate website IDs.
+            websites.rows.forEachIndexed { i, row ->
+                val current = row.fingerprint.any { it != '0' } &&
+                    targets[row.target]?.fingerprint == row.fingerprint
+                require(states[i] == if (current) "prepared" else "needs_reselect")
+            }
+            // The native compiler owns the authored prefix. The local domain
+            // block must end immediately before the verified apps and MATCH.
+            var end = rules.lastIndex - appCount
+            for (domain in websites.domains.asReversed()) {
+                if (states[domain.row] != "prepared") continue
+                require(end > 0)
+                val rule = rules[--end]
+                val type = if (domain.pattern.startsWith("*.")) "DomainSuffix" else "Domain"
+                require(rule.type == type && rule.payload == domain.pattern.removePrefix("*.") &&
+                    rule.proxy == websites.rows[domain.row].target)
             }
         }
 

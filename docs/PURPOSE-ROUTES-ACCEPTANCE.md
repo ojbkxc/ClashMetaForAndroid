@@ -30,6 +30,13 @@ Run the exact candidate checkout, not an old published artifact.
   configured websites, verify exact DOMAIN placement before local service rules
   (but after original pre-MATCH rules), no subdomain/suffix expansion, the
   independent 32-entry limit, canonical IDs, invalid entries and stale identity.
+- For the gated Rust candidate, run `RustLocalPolicyServiceTest` and
+  `RustPurposeReadbackTest`. Check the website rows against the same request
+  sent to JNI, including target fingerprints, child overrides, sorted exact
+  hosts and the ordered service rules just before local apps and MATCH. The
+  offline fixtures cover all 92 IDs and 32 custom hosts. The native compiler
+  remains responsible for the authored prefix. These checks do not enable
+  production routing or replace live controller and device verification.
 - Service policy and Android model tests must execute the actual persistence
   and projection helpers: one explicit edit, no mutation of inherited child
   rows, unknown IDs rejected, profile/source/generation/revision mismatch

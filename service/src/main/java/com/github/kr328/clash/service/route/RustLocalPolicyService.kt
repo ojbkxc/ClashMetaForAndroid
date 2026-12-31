@@ -2,6 +2,8 @@ package com.github.kr328.clash.service.route
 
 import com.github.kr328.clash.core.rust.RustPurposeAppBinding
 import com.github.kr328.clash.core.rust.RustPurposeLoadedReceipt
+import com.github.kr328.clash.core.rust.RustPurposeWebsites
+import com.github.kr328.clash.service.model.PurposeDomainCatalog
 import kotlinx.serialization.json.*
 
 /** Pure transaction projection. Legacy Go choices are visible but require
@@ -16,16 +18,41 @@ internal object RustLocalPolicyService {
     fun projectApps(policy: LocalAppPolicy) =
         policy.copy(engine = "rust", routes = policy.routes.map { it.copy(fingerprint = STALE) })
 
-    fun request(profileId: String, revision: String, sourceDigest: String, source: String,
-                websites: List<LocalPurposeBinding>, apps: List<RustPurposeAppBinding>): String =
+    /** Project the service's own catalogue for checking native output only.
+     * A saved child, even if stale, shadows the category's target. */
+    fun websites(source: String, bindings: List<LocalPurposeBinding>): RustPurposeWebsites {
+        val rows = bindings.map {
+            require(LocalPurposePolicy.acceptsPurpose(it.purpose))
+            RustPurposeWebsites.Row(it.purpose, it.group, if (it.source == source) it.fingerprint else STALE)
+        }
+        val indices = rows.indices.associateBy { rows[it].purpose }
+        require(indices.size == rows.size)
+        val domains = buildList {
+            addAll(rows.mapIndexedNotNull { i, row ->
+                LocalPurposePolicy.websiteHost(row.purpose)?.let { RustPurposeWebsites.Domain(i, it) }
+            }.sortedBy { it.pattern })
+            for (id in LocalPurposePolicy.purposes) {
+                val index = indices[id] ?: when (id) {
+                    "openai", "claude", "gemini" -> indices["ai"]
+                    "youtube", "netflix", "disneyplus" -> indices["streaming"]
+                    else -> null
+                } ?: continue
+                for (pattern in PurposeDomainCatalog.patterns(id)) add(RustPurposeWebsites.Domain(index, pattern))
+            }
+        }
+        return RustPurposeWebsites(rows, domains)
+    }
+
+    fun request(profileId: String, revision: String, sourceDigest: String,
+                websites: RustPurposeWebsites, apps: List<RustPurposeAppBinding>): String =
         buildJsonObject {
             put("profileId", profileId); put("revision", revision); put("sourceDigest", sourceDigest)
             // Keep stale child website entries in the request: the compiler
             // must suppress otherwise-inherited category routes for that child.
             putJsonArray("websites") {
-                websites.forEach { binding -> addJsonObject {
-                    put("purpose", binding.purpose); put("group", binding.group)
-                    put("fingerprint", if (binding.source == source) binding.fingerprint else STALE)
+                websites.rows.forEach { binding -> addJsonObject {
+                    put("purpose", binding.purpose); put("group", binding.target)
+                    put("fingerprint", binding.fingerprint)
                 } }
             }
             putJsonArray("apps") {

@@ -181,12 +181,13 @@ internal object LocalPurposeRoutes {
                         val apps = appPlan.attempted.map {
                             RustPurposeAppBinding(it.binding.packageName, it.uid, it.binding.group, it.binding.fingerprint)
                         }
+                        val websites = RustLocalPolicyService.websites(current.source, routes)
                         val request = RustLocalPolicyService.request(profile.uuid.toString(), runtimeRevision,
-                            current.sourceDigest, current.source, routes, apps)
+                            current.sourceDigest, websites, apps)
                         val wire = Bridge.nativePrepareRustLocalPolicy(path.path, request)
                             ?: error("Rust 分流准备失败，原配置未修改")
                         val prepared = RustPurposePrepared.decode(wire, profile.uuid.toString(), runtimeRevision,
-                            current.sourceDigest, apps, routes.size)
+                            current.sourceDigest, apps, websites)
                         Clash.startRustProfileWithPurpose(path, ServiceStore(context).allowIpv6, prepared, share)
                         rustLoaded = RustLoad(candidate, current.sourceDigest, runtimeRevision)
                     } else {

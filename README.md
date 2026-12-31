@@ -32,7 +32,7 @@
 
 ### 当前开发进度（核对基线，不是实时 CI 仪表盘）
 
-- **已合入 main：** 基线 [d53c8dc](https://github.com/ojbkxc/ClashMetaForAndroid/commit/d53c8dce795039f745b96f80fbc16d415548bd19) 已完善双内核共享订阅管理、V2Board 绑定、工具/连接详情与真实活跃流量排行，并隐藏无真实正流量时的首页排行。Go 本地网站/应用分流及部分控制能力已进入代码和编译验收；Rust 本地分流目前仍有生产启用门槛，不因候选代码存在而宣称全部可用。相关功能以实际版本能力为准。
+- **已合入 main：** 基线 [d53c8dc](https://github.com/ojbkxc/ClashMetaForAndroid/commit/d53c8dce795039f745b96f80fbc16d415548bd19) 已完善双内核共享订阅管理、V2Board 绑定、工具/连接详情与真实活跃流量排行，并隐藏无真实正流量时的首页排行。Go 本地网站/应用分流及部分控制能力已进入代码和编译验收；Rust 本地分流候选已核对网站目标指纹、匹配类型、域名及顺序，仍有生产启用门槛，不因候选代码存在而宣称全部可用。相关功能以实际版本能力为准。
 - **已发布与核验：** 同源码 [5899033](https://github.com/ojbkxc/ClashMetaForAndroid/commit/58990338a3ce1a1eb9c546afd4cb53c6d56253ff)、同历史签名及 build 200048 的实际公开 ARM64 APK：Go 26,055,951 B；纯 Rust 25,860,573 B（小 0.75%）。两包、SHA-256 sidecar、ABI和历史签名已独立下载复验；纯 Rust 仅 Meow 原生库，未包含 Go。真机全功能、覆盖安装和协议/分流等仍待验收；之前 40 MiB 级混合包为历史基线。
 - **非 APK 实证进展：** Linux x86_64 的离线验证、typed control、生命周期/日志恢复、私有只读 IPC 已有真实主机 CI；响应式 Web UI 和投影合同已有离线 CI。尚未连接生产 HTTP 服务或完成 Linux 系统网络/服务集成。基线 ec4a04c 的 Linux AMD64／ARM64 库实际交叉构建与 ELF、SHA-256 验包均通过；仅 AMD64 执行了合成运行测试，ARM64 尚未实机运行，均不是可安装守护进程。Android Magisk/KernelSU 有独立生命周期/控制候选和 ARM64 API24 明确 build-only CLI 证据，不包含 TUN/透明代理/系统服务，不能刷入。Windows、macOS、iOS、HarmonyOS NEXT 仍为平台适配目标，尚无可安装产品。
 - **体积实验：** 同源纯 Rust `opt-level=s` 单变量未签名 APK 由 25,792,634 B 降至 20,994,426 B（-18.60%）；951 项非内核文件与压缩内容一致，协议特性及原始 Geo 数据未移除。运行时性能、真机协议行为仍待验证，实验未替换默认编译或公开发布资产。
