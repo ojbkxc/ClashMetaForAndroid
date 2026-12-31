@@ -6,13 +6,18 @@ mod address_policy;
 use crate::profiles::ProfileStore;
 use crate::sysproxy;
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[path = "traffic.rs"]
+mod traffic;
+pub use traffic::TrafficTracker;
+use traffic::{parse_connections, row_total, state_traffic};
 
 const MAX_REQUEST_BYTES: usize = 9 * 1024 * 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -26,64 +31,6 @@ const CSS_DESKTOP: &str = include_str!("../ui/desktop.css");
 const JS_DESKTOP: &str = include_str!("../ui/desktop.js");
 const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
 const JPG_GLOBE: &[u8] = include_bytes!("../../web-ui/globe-earth-texture.jpg");
-
-#[derive(Default)]
-pub struct TrafficTracker {
-    last_up: u64,
-    last_down: u64,
-    last_at: Option<Instant>,
-    upload_total: u64,
-    download_total: u64,
-    up_bps: u64,
-    down_bps: u64,
-}
-
-impl TrafficTracker {
-    pub fn reset(&mut self) {
-        *self = Self::default();
-    }
-
-    pub fn update(&mut self, upload_total: u64, download_total: u64) -> serde_json::Value {
-        let now = Instant::now();
-        if let Some(prev_at) = self.last_at {
-            if upload_total < self.last_up || download_total < self.last_down {
-                self.up_bps = 0;
-                self.down_bps = 0;
-                self.last_up = upload_total;
-                self.last_down = download_total;
-                self.last_at = Some(now);
-            } else {
-                let elapsed = now.duration_since(prev_at).as_secs_f64();
-                if elapsed >= 0.2 {
-                    self.up_bps = ((upload_total - self.last_up) as f64 / elapsed).round() as u64;
-                    self.down_bps =
-                        ((download_total - self.last_down) as f64 / elapsed).round() as u64;
-                    self.last_up = upload_total;
-                    self.last_down = download_total;
-                    self.last_at = Some(now);
-                }
-            }
-        } else {
-            self.last_up = upload_total;
-            self.last_down = download_total;
-            self.last_at = Some(now);
-            self.up_bps = 0;
-            self.down_bps = 0;
-        }
-        self.upload_total = upload_total;
-        self.download_total = download_total;
-        self.snapshot_json()
-    }
-
-    pub fn snapshot_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "upload_total": self.upload_total,
-            "download_total": self.download_total,
-            "up_bps": self.up_bps,
-            "down_bps": self.down_bps,
-        })
-    }
-}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -153,59 +100,12 @@ impl AppState {
                 .api_client()
                 .ok()
                 .and_then(|c| c.connections().ok());
-            if let Some(v) = payload {
-                let count = v
-                    .get("connections")
-                    .and_then(|a| a.as_array())
-                    .map(|a| a.len())
-                    .unwrap_or(0);
-                let up = v.get("uploadTotal").and_then(|x| x.as_u64()).unwrap_or(0);
-                let down = v.get("downloadTotal").and_then(|x| x.as_u64()).unwrap_or(0);
-                let tj = self
-                    .traffic
-                    .lock()
-                    .map(|mut t| t.update(up, down))
-                    .unwrap_or_else(|_| {
-                        serde_json::json!({
-                            "upload_total": up,
-                            "download_total": down,
-                            "up_bps": 0,
-                            "down_bps": 0,
-                        })
-                    });
-                (count, tj)
-            } else {
-                let tj = self
-                    .traffic
-                    .lock()
-                    .map(|t| t.snapshot_json())
-                    .unwrap_or_else(|_| {
-                        serde_json::json!({
-                            "upload_total": 0,
-                            "download_total": 0,
-                            "up_bps": 0,
-                            "down_bps": 0,
-                        })
-                    });
-                (0, tj)
-            }
+            state_traffic(payload.as_ref(), self.traffic.as_ref())
         } else {
-            let tj = self
-                .traffic
-                .lock()
-                .map(|mut t| {
-                    t.reset();
-                    t.snapshot_json()
-                })
-                .unwrap_or_else(|_| {
-                    serde_json::json!({
-                        "upload_total": 0,
-                        "download_total": 0,
-                        "up_bps": 0,
-                        "down_bps": 0,
-                    })
-                });
-            (0, tj)
+            if let Ok(mut t) = self.traffic.lock() {
+                t.reset();
+            }
+            (None, Value::Null)
         };
         serde_json::json!({
             "app_version": env!("CARGO_PKG_VERSION"),
@@ -733,36 +633,21 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             };
             match client.connections() {
                 Ok(val) => {
-                    let up_total = val.get("uploadTotal").and_then(|x| x.as_u64()).unwrap_or(0);
-                    let down_total = val
-                        .get("downloadTotal")
-                        .and_then(|x| x.as_u64())
-                        .unwrap_or(0);
+                    let Some((up_total, down_total, rows)) = parse_connections(&val) else {
+                        return write_err(
+                            stream,
+                            "502 Bad Gateway",
+                            "invalid connection telemetry",
+                        );
+                    };
                     let traffic = state
                         .traffic
                         .lock()
                         .map(|mut t| t.update(up_total, down_total))
-                        .unwrap_or_else(|_| {
-                            serde_json::json!({
-                                "upload_total": up_total,
-                                "download_total": down_total,
-                                "up_bps": 0,
-                                "down_bps": 0,
-                            })
-                        });
-                    let mut items = val
-                        .get("connections")
-                        .and_then(|a| a.as_array())
-                        .cloned()
-                        .unwrap_or_default();
-                    let total = items.len();
-                    items.sort_by(|a, b| {
-                        let ta = a.get("upload").and_then(|x| x.as_u64()).unwrap_or(0)
-                            + a.get("download").and_then(|x| x.as_u64()).unwrap_or(0);
-                        let tb = b.get("upload").and_then(|x| x.as_u64()).unwrap_or(0)
-                            + b.get("download").and_then(|x| x.as_u64()).unwrap_or(0);
-                        tb.cmp(&ta)
-                    });
+                        .unwrap_or(Value::Null);
+                    let total = rows.len();
+                    let mut items = rows.to_vec();
+                    items.sort_by_key(|row| std::cmp::Reverse(row_total(row)));
                     items.truncate(MAX_CONNECTIONS_RETURNED);
                     write_json(
                         stream,
@@ -1248,7 +1133,8 @@ mod tests {
             ),
         );
         assert!(r_state.starts_with("HTTP/1.1 200"));
-        assert!(r_state.contains("\"traffic\""));
+        assert!(r_state.contains("\"traffic\":null"));
+        assert!(r_state.contains("\"connections_count\":null"));
         assert!(r_state.contains("\"autostart\""));
         assert!(r_state.contains("\"geo_mmdb_ready\""));
         assert!(r_state.contains("\"auto_start_core\":false"));
