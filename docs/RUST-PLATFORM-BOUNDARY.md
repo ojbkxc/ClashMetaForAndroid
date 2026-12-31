@@ -4,6 +4,7 @@
 
 - 老 Go/Mihomo 只维护 Android ARM64 APK，不延伸桌面或服务端，不改变现有配置及升级兼容性。
 - 新 Rust/Meow 目标：Android、Windows、macOS、Linux 桌面、Linux 无桌面服务与 Web 管理。当前 Android Rust 已有签名手动预览（`v2.0.4`，已切换内置 `Country.mmdb` + `geosite.dat` 并补齐 `GEOIP`/`FINAL`/常规规则与分组兼容）；已通过隔离预发布渠道 [`desktop-v2.0.4`](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/desktop-v2.0.4) 提供 Linux/Windows/macOS 六目标（AMD64/ARM64）便携桌面预览包，内含 `lxseek-desktop(.exe)`（本地回环 HTTP 服务 + Win/macOS 系统托盘 + 原生 WebView 界面 + `--service` 无头模式）、`lxseek(.exe)`、`lxseek-cli(.exe)` 与 Windows 官方 `wintun.dll` 0.14.1（另附独立 `.exe` 核心），但仍无 MSI/DMG 安装器、无系统代码签名/公证、未完成桌面真机 GUI/TUN/系统服务验收，不得称已正式发布或已完成真机验收。
+- 无头管理安全边界（main 开发中）：启动只输出本机 URL 与运行时文件路径，不输出控制凭据或带凭据 URL。控制凭据由系统 CSPRNG 生成，失败停止启动；Unix 新写入的 `runtime.json` 从创建即采用 0600，原有运行实例交接不改写其文件。命令行管理从本机受保护文件读取凭据并以请求头提交，避免日志或命令参数记录。Windows ACL、浏览器历史中的旧查询参数鉴权和完整跨平台权限仍待验证；本次不扩大监听范围，不改变原有浏览器鉴权方式。
 - 3c21d2e4 基线：`core/src/rust/README.md`、`tools/{prepare,build}_meow_ffi.py` 从 meow-android e182554db37682b81204f56c4960fec6e677ef6e 提取 FFI，Cargo.lock 锁定 meow-rs v0.34.1#5ace53975cb654b8d26b7359bbe7390cb2c7ef61。
 - 上游已分离 meow-common/config/dns/proxy/transport/tunnel/rules/api/app/cli。README 已介绍 Linux systemd、Windows SCM、macOS launchd，以及 `http://127.0.0.1:9090/ui` Web 管理、同用户受保护 secret 的 CLI。优先审核、复用已有入口，不复制 Android，也不假定本项目已经验证这些功能。
 

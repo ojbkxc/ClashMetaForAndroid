@@ -1,0 +1,44 @@
+name: Desktop runtime security check
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'platform/rust-desktop-app/**'
+      - 'platform/web-ui/**'
+      - 'tools/test_desktop_headless_runtime.py'
+      - '.github/workflows/desktop-runtime-security-check.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-runtime-security-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  RUST_VERSION: '1.100.1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  linux-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+      - name: Std-only entropy and file tests
+        run: |
+          set -euo pipefail
+          rustup run "$RUST_VERSION" rustc --edition=2021 --test platform/rust-desktop-app/src/runtime_security.rs -o "$RUNNER_TEMP/runtime_security_tests"
+          "$RUNNER_TEMP/runtime_security_tests"
+      - name: Desktop native build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev pkg-config
+      - name: Build and test desktop only
+        run: |
+          cargo +"$RUST_VERSION" test --locked --manifest-path platform/rust-desktop-app/Cargo.toml
+          cargo +"$RUST_VERSION" build --locked --manifest-path platform/rust-desktop-app/Cargo.toml --bin lxseek-desktop
+      - name: Isolated local management health and quit
+        run: python3 -B tools/test_desktop_headless_runtime.py platform/rust-desktop-app/target/debug/lxseek-desktop

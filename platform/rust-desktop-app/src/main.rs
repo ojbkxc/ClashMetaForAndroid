@@ -6,11 +6,12 @@
 mod core;
 mod meow_api;
 mod profiles;
+mod runtime_security;
 mod server;
 mod sysproxy;
 
 use crate::core::{default_data_dir, CoreSupervisor};
-use crate::profiles::{atomic_write, random_hex, ProfileStore};
+use crate::profiles::ProfileStore;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use crate::server::open_in_browser;
 use crate::server::{bind_loopback_listener, spawn_server, AppState};
@@ -36,7 +37,7 @@ enum AppEvent {
     Quit,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct RuntimeInfo {
     port: u16,
     token: String,
@@ -153,14 +154,30 @@ fn decode_logo_rgba() -> Option<(Vec<u8>, u32, u32)> {
     Some((rgba, info.width, info.height))
 }
 
-fn write_runtime_info(data_dir: &Path, port: u16, token: &str) {
+fn secure_random<const N: usize>() -> Result<String, String> {
+    runtime_security::secure_hex::<N>(|bytes| getrandom::getrandom(bytes).map_err(|_| ()))
+        .map_err(str::to_string)
+}
+
+fn write_runtime_info(data_dir: &Path, port: u16, token: &str) -> Result<(), String> {
     let info = RuntimeInfo {
         port,
         token: token.to_string(),
         pid: std::process::id(),
     };
-    if let Ok(json) = serde_json::to_vec_pretty(&info) {
-        let _ = atomic_write(&runtime_file(data_dir), &json);
+    let json = serde_json::to_vec_pretty(&info)
+        .map_err(|_| "runtime metadata encoding failed".to_string())?;
+    #[cfg(unix)]
+    {
+        let suffix = secure_random::<12>()?;
+        runtime_security::write_private_runtime(&runtime_file(data_dir), &json, &suffix)
+            .map_err(str::to_string)
+    }
+    #[cfg(not(unix))]
+    {
+        // Existing Windows storage behavior; owner-only ACLs are not yet verified.
+        crate::profiles::atomic_write(&runtime_file(data_dir), &json)
+            .map_err(|_| "runtime metadata write failed".to_string())
     }
 }
 
@@ -198,10 +215,19 @@ fn main() {
         }
     };
 
-    let token = random_hex(24);
+    let token = match secure_random::<24>() {
+        Ok(token) => token,
+        Err(error) => {
+            eprintln!("lxseek-desktop error: {error}");
+            std::process::exit(1);
+        }
+    };
     let core = CoreSupervisor::new(data_dir.clone());
     let shutdown = Arc::new(AtomicBool::new(false));
-    write_runtime_info(&data_dir, port, &token);
+    if let Err(error) = write_runtime_info(&data_dir, port, &token) {
+        eprintln!("lxseek-desktop error: {error}");
+        std::process::exit(1);
+    }
 
     if args.service {
         run_headless_service(listener, core, profiles, token, port, shutdown, data_dir);
@@ -244,8 +270,7 @@ fn run_headless_service(
     };
     spawn_server(listener, state.clone());
     println!("LXSEEK_SERVICE_URL=http://127.0.0.1:{port}/");
-    println!("LXSEEK_SERVICE_TOKEN={token}");
-    println!("LXSEEK_OPEN_URL=http://127.0.0.1:{port}/?token={token}");
+    println!("LXSEEK_RUNTIME_FILE={:?}", runtime_file(&data_dir));
 
     while !shutdown.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(200));
