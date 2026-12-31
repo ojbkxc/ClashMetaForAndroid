@@ -10,7 +10,7 @@
 
 开发者与 AI 协作者请先阅读 [设计哲学](docs/DESIGN-PHILOSOPHY.md) 和 [接手规范](AGENTS.md)，避免重复开发、热路径插件化或误称实验结果已发布。
 
-**最新新架构进度：** Linux AMD64 / ARM64 独立插件宿主同源安装及真实隔离执行验收已通过；`platform/rust-local-ipc` 已新增默认关闭、零新依赖的 `local-web-status` 单次环回只读 HTTP 状态网关候选及 `platform/web-ui/status-local-port.mjs` 离线会话适配器并通过原生 Linux IPC 与 WebUI CI。Android 基础 APK 不包含可选 WASM 运行时、宿主或发行工具。请见 [研发状态、各平台实际验收证据与下一阶段](docs/NEW-ARCHITECTURE-STATUS.md)（含实测包体、未支持事项与 CI 链接）。正式插件签名、真实 VPN、旧包升级及生产页面接线仍另行验收。
+**最新新架构进度：** Linux AMD64 / ARM64 独立插件宿主同源安装及真实隔离执行验收已通过；`platform/rust-local-ipc` 默认关闭、零新依赖的 `local-web-status` 单次环回只读 HTTP 状态网关已通过 AMD64/ARM64 官方 Meow v0.34.1 与 AMD64 真实 Chromium 151 + `StatusLocalHostPort` 验收。Android 基础 APK 不包含可选 WASM 运行时、宿主或发行工具。请见 [研发状态、各平台实际验收证据与下一阶段](docs/NEW-ARCHITECTURE-STATUS.md)（含实测包体、未支持事项与 CI 链接）。正式插件签名、真实 VPN、旧包升级及生产页面接线仍另行验收。
 
 ## 产品路线、开发进度与技术架构
 
@@ -32,9 +32,9 @@
 
 ### 当前开发进度（核对基线，不是实时 CI 仪表盘）
 
-- **已合入 main：** 基线 [202d25e](https://github.com/ojbkxc/ClashMetaForAndroid/commit/202d25e60bc8d51b69c538601bbc96d6ba72647c) 已包含双内核共享订阅管理、V2Board 绑定、三周期历史流量排行持久化与短连接增量保存、应用分流面板与可读页宽打磨、网络页保存模式展示及 Rust 网络修复读回；Linux `platform/rust-local-ipc` 已补充默认关闭的 `local-web-status` 单次环回只读 HTTP 状态网关及 `platform/web-ui/status-local-port.mjs`。Rust 本地分流候选仍有生产启用门槛，不因候选代码存在而宣称全部可用。相关功能以实际版本能力为准。
-- **已发布与核验：** 同源码 [202d25e](https://github.com/ojbkxc/ClashMetaForAndroid/commit/202d25e60bc8d51b69c538601bbc96d6ba72647c)、同历史签名及 build 200049 的 `v2.0.4` 实际公开 ARM64 APK：Go `26,143,099 B`；纯 Rust `25,967,069 B`（小 0.67%）。两包、`.sha256` sidecar、ABI、payload 一致性与历史签名均已独立下载复验；纯 Rust 仅含 Meow 原生库，未包含 Go；旧版 `v2.0.3`（[5899033](https://github.com/ojbkxc/ClashMetaForAndroid/commit/58990338a3ce1a1eb9c546afd4cb53c6d56253ff) / 200048）完整保留未动。真机全功能、覆盖安装和协议/分流等仍待实机验收；之前 40 MiB 级混合包为历史基线。
-- **非 APK 实证进展：** Linux x86_64 的离线验证、typed control、生命周期/日志恢复、私有只读 IPC（含默认关闭的 `local-web-status` 单次环回 HTTP 网关）已有真实主机 CI；响应式 Web UI 和投影合同（含 `status-local-port.mjs`）已有离线 CI。尚未连接生产 HTTP 服务或完成 Linux 系统网络/服务集成。基线 ec4a04c 的 Linux AMD64／ARM64 库实际交叉构建与 ELF、SHA-256 验包均通过；仅 AMD64 执行了合成运行测试，ARM64 尚未实机运行，均不是可安装守护进程。Android Magisk/KernelSU 有独立生命周期/控制候选和 ARM64 API24 明确 build-only CLI 证据，不包含 TUN/透明代理/系统服务，不能刷入。Windows、macOS、iOS、HarmonyOS NEXT 仍为平台适配目标，尚无可安装产品。
+- **已合入 main：** 基线 [5acbc7c](https://github.com/ojbkxc/ClashMetaForAndroid/commit/5acbc7c83968c31d924362afedc4291fa398e486) 已包含主页代理卡片单行出口 IP（保留 `compactHomeIp`、`singleLine`/`ellipsize=middle`）、流量排行卡片排版优化、纯 Rust 导入/暂存重复代码合并、双内核共享订阅管理、V2Board 绑定、三周期历史流量排行持久化与短连接增量保存、应用分流面板与可读页宽打磨、网络页保存模式展示及 Rust 网络修复读回；Linux `platform/rust-local-ipc` `local-web-status` 与 `platform/web-ui/status-local-port.mjs` 已通过双架构官方 Meow v0.34.1 与 AMD64 真实 Chromium 151 验收。Rust 本地分流候选仍有生产启用门槛，不因候选代码存在而宣称全部可用。
+- **已发布与核验：** 同源码 [5acbc7c](https://github.com/ojbkxc/ClashMetaForAndroid/commit/5acbc7c83968c31d924362afedc4291fa398e486)、同历史签名及 build 200049 的 `v2.0.4` 实际公开 ARM64 APK：Go `26,147,195 B`（`9ae0064e...`）；纯 Rust `25,967,069 B`（`01812b86...`，少 `180,126 B` / `-0.69%`）。两包、`.sha256` sidecar、ABI、payload 一致性与历史签名均已独立下载复验；刷新前 `202d25e` 资产已备份至 Actions 产物 `18319853013`；纯 Rust 仅含 Meow 原生库，未包含 Go；旧版 `v2.0.3`（[5899033](https://github.com/ojbkxc/ClashMetaForAndroid/commit/58990338a3ce1a1eb9c546afd4cb53c6d56253ff) / 200048）完整保留未动。真机全功能、覆盖安装和协议/分流等仍待实机验收。
+- **非 APK 实证进展：** Linux x86_64/aarch64 的离线验证、typed control、生命周期/日志恢复、私有只读 IPC（含默认关闭的 `local-web-status` 单次环回 HTTP 网关与 AMD64 Chromium 151）已有真实主机 CI；响应式 Web UI 和投影合同（含 `status-local-port.mjs`）已有离线 CI。尚未连接生产 HTTP 服务或完成 Linux 系统网络/服务集成。ARM64 浏览器未测。Android Magisk/KernelSU 有独立生命周期/控制候选和 ARM64 API24 明确 build-only CLI 证据，不包含 TUN/透明代理/系统服务，不能刷入。Windows、macOS、iOS、HarmonyOS NEXT 仍为平台适配目标，尚无可安装产品。
 - **体积实验：** 同源纯 Rust `opt-level=s` 单变量未签名 APK 由 25,792,634 B 降至 20,994,426 B（-18.60%）；951 项非内核文件与压缩内容一致，协议特性及原始 Geo 数据未移除。运行时性能、真机协议行为仍待验证，实验未替换默认编译或公开发布资产。
 - **Android 设置**　网络页显示已保存的应用分流模式，名单页底部保留一个「保存并应用」。无需重连时仅提示已保存，保存后重连失败会提示手动重连。Rust 网络修复会检查写入和读回结果。
 - **Rust 订阅兼容**　旧版 Go 生成的 HY2、AnyTLS 和二者混合的 URI 配置可单独识别。迁移候选要求对原订阅重新解析，逐项核对节点、凭据、顺序与规则，保留原字符串端口。参见[兼容测试范围](platform/rust-profile-import/LEGACY-GO-PRIMARY-CORPUS.md)。
