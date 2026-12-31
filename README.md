@@ -2,7 +2,7 @@
 
 蓝星网络是一款集成 V2Board 账户与订阅管理的网络代理客户端，源自 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid)。项目采用双内核路线：原 Go/Mihomo 继续稳定维护 Android ARM64 版本；新 Rust/[Meow](https://github.com/meow-rs/meow-rs) 以共享后台服务、版本化控制 API 和管理页面为基础，逐步扩展至多平台。现有 Android 用户配置、订阅与升级兼容性仍是优先保障事项。
 
-**当前版本 v2.0.4（200049）** · [同一发布页](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/v2.0.4) · [Go 正式 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-alpha-arm64-v8a.apk) · [纯 Rust 手动试用 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-rust-pure-alpha-arm64-v8a-manual-preview.apk)
+**当前版本 v2.0.4（200049）** · [Android 发布页](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/v2.0.4) · [Go 正式 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-alpha-arm64-v8a.apk) · [纯 Rust 手动试用 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-rust-pure-alpha-arm64-v8a-manual-preview.apk) · [多平台 Rust 核心/CLI 预览 (`desktop-v2.0.4`)](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/desktop-v2.0.4)
 
 ## 设计哲学与接手规范
 
@@ -10,7 +10,7 @@
 
 开发者与 AI 协作者请先阅读 [设计哲学](docs/DESIGN-PHILOSOPHY.md) 和 [接手规范](AGENTS.md)，避免重复开发、热路径插件化或误称实验结果已发布。
 
-**最新新架构进度：** Linux AMD64 / ARM64 独立插件宿主同源安装及真实隔离执行验收已通过；`platform/rust-local-ipc` 默认关闭、零新依赖的 `local-web-status` 单次环回只读 HTTP 状态网关已通过 AMD64/ARM64 官方 Meow v0.34.1 与 AMD64 真实 Chromium 151 + `StatusLocalHostPort` 验收。Android 基础 APK 不包含可选 WASM 运行时、宿主或发行工具。请见 [研发状态、各平台实际验收证据与下一阶段](docs/NEW-ARCHITECTURE-STATUS.md)（含实测包体、未支持事项与 CI 链接）。正式插件签名、真实 VPN、旧包升级及生产页面接线仍另行验收。
+**最新新架构进度：** Linux AMD64 / ARM64 独立插件宿主同源安装及真实隔离执行验收已通过；`platform/rust-local-ipc` 默认关闭、零新依赖的 `local-web-status` 单次环回只读 HTTP 状态网关已通过 AMD64/ARM64 官方 Meow v0.34.1 与 AMD64 真实 Chromium 151 + `StatusLocalHostPort` 验收。此外，已通过隔离预发布渠道 [`desktop-v2.0.4`](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/desktop-v2.0.4) 发布基于固定上游 `meow-rs` `v0.34.1`（`5ace539`）构建的 Linux / Windows / macOS 六目标（AMD64/ARM64）核心与 CLI 预览产物（含 Windows 独立 `.exe` 与便携 `.zip`）。Android 基础 APK 不包含可选 WASM 运行时、宿主或发行工具。请见 [研发状态、各平台实际验收证据与下一阶段](docs/NEW-ARCHITECTURE-STATUS.md)（含实测包体、未支持事项与 CI 链接）。正式插件签名、真实 VPN、桌面 GUI 安装器/代码签名/公证及真机端到端仍另行验收。
 
 ## 产品路线、开发进度与技术架构
 
@@ -22,19 +22,19 @@
 |---|---|
 | Android APK（Go/Mihomo） | **已实现、稳定维护**，仅 `arm64-v8a`；现有包名 `com.lxseek.alpha`、签名/用户配置、V2Board 与订阅升级兼容继续保留，不增加 Go 桌面/服务端产品。 |
 | Android APK（历史混合版 Rust/Meow） | **历史实验基线**，曾含 Go 导入辅助库；不是当前正式页下载项。 |
-| Android APK（纯 Rust 内核） | **已签名手动试用版**：`v2.0.4`（200049），ARM64，保留 Kotlin 界面、两份离线 Geo 与原包名/签名；配置处理和 Meow 共用一个原生库，无 Go 内核或辅助库。与 Go 不能同时安装，Rust 不会自动更新替换 Go；部分旧配置及分流仍不兼容，真机全功能未验收。[构建与验收](docs/PURE-RUST-PARITY.md) |
+| Android APK（纯 Rust 内核） | **已签名手动试用版**：`v2.0.4`（200049），ARM64，保留 Kotlin 界面、两份离线 Geo 与原包名/签名；配置处理和 Meow 共用一个原生库，无 Go 内核或辅助库。与 Go 不能同时安装，Rust 不会自动更新替换 Go；`GEOIP` 规则仍待 `Country.mmdb` 支持，真机全功能未验收。[构建与验收](docs/PURE-RUST-PARITY.md) |
 | Android Magisk / KernelSU（Rust/Meow） | **开发中、P0 独立候选**，计划新增第三种可选 ARM64 模块 ZIP：`Android-Magisk-v2.0.3-arm64-v8a.zip`。只为用户已授权的 Root 管理环境设计，不修改或取代两个 APK，不内置 Go 引擎，不添加权限规避；未进行真实 Root 装机/系统路由验证，未发布。 |
-| Linux 无桌面服务（Rust/Meow） | **开发中**：独立服务、CLI、同源响应式 WebUI，计划 amd64/arm64 分包；已审核固定 Meow 上游服务和 CLI 主机构建与合成测试，不等于蓝星正式 Linux 产品。 |
-| Linux 桌面、Windows、macOS（Rust/Meow） | **规划中**：原生 amd64/arm64 目标，分别适配系统网络、系统服务、权限、驱动、签名与安装卸载。 |
+| Linux / Windows / macOS 核心与 CLI（Rust/Meow） | **已发布核心/CLI 预览包（`desktop-v2.0.4`）**：覆盖 AMD64 / ARM64 共 6 个目标，提供 Windows 独立 `.exe` + 便携 `.zip`（含官方 `wintun.dll` 0.14.1）、macOS/Linux `.tar.gz` 与离线 `web-ui/` 资产。无 GUI 安装器、无系统代码签名/公证、未做桌面真机 TUN 与系统服务验收。 |
 | Docker/NAS/OpenWrt、Android TV、iOS/iPadOS、HarmonyOS NEXT | **规划中**：基于通用核心选择平台适配，具体64位 ABI、设备能力、许可、分发及构建逐个平台验收。 |
 
-当前最新 GitHub `v2.0.4` Release（build `200049`）同时包含同源 Go 正式包和纯 Rust 手动试用包，旧版 `v2.0.3`（build `200048`）完整保留作为回退；自动更新仍仅对应 Go 正式包。安装 Rust 前请断开 VPN、暂时关闭开机自启并备份设置，遇到不兼容配置不应清空设置。同构建号 Go 包与历史 `v2.0.3` 保留供手动回退。开发候选、测试 APK 与 Root ZIP 不等同正式版。只支持 arm64-v8a 的 Android 构建保持现有 SDK 兼容要求，其余平台的最低版本未在本项目完成验收前不作承诺。
+当前最新 GitHub `v2.0.4` Release（build `200049`）同时包含同源 Go 正式包和纯 Rust 手动试用包，旧版 `v2.0.3`（build `200048`）完整保留作为回退；自动更新仍仅对应 Go 正式包。多平台 Rust 核心/CLI 预览使用独立 `desktop-v2.0.4` 预发布标签，不覆盖 Android `Latest` 或 `v2.0.3`。安装 Rust 前请断开 VPN、暂时关闭开机自启并备份设置，遇到不兼容配置不应清空设置。同构建号 Go 包与历史 `v2.0.3` 保留供手动回退。开发候选、测试 APK、核心/CLI 预览与 Root ZIP 不等同正式桌面客户端。只支持 arm64-v8a 的 Android 构建保持现有 SDK 兼容要求，其余平台的最低版本未在本项目完成验收前不作承诺。
 
 ### 当前开发进度（核对基线，不是实时 CI 仪表盘）
 
-- **已合入 main：** 基线 [5acbc7c](https://github.com/ojbkxc/ClashMetaForAndroid/commit/5acbc7c83968c31d924362afedc4291fa398e486) 已包含主页代理卡片单行出口 IP（保留 `compactHomeIp`、`singleLine`/`ellipsize=middle`）、流量排行卡片排版优化、纯 Rust 导入/暂存重复代码合并、双内核共享订阅管理、V2Board 绑定、三周期历史流量排行持久化与短连接增量保存、应用分流面板与可读页宽打磨、网络页保存模式展示及 Rust 网络修复读回；Linux `platform/rust-local-ipc` `local-web-status` 与 `platform/web-ui/status-local-port.mjs` 已通过双架构官方 Meow v0.34.1 与 AMD64 真实 Chromium 151 验收。Rust 本地分流候选仍有生产启用门槛，不因候选代码存在而宣称全部可用。
-- **已发布与核验：** 同源码 [5acbc7c](https://github.com/ojbkxc/ClashMetaForAndroid/commit/5acbc7c83968c31d924362afedc4291fa398e486)、同历史签名及 build 200049 的 `v2.0.4` 实际公开 ARM64 APK：Go `26,147,195 B`（`9ae0064e...`）；纯 Rust `25,967,069 B`（`01812b86...`，少 `180,126 B` / `-0.69%`）。两包、`.sha256` sidecar、ABI、payload 一致性与历史签名均已独立下载复验；刷新前 `202d25e` 资产已备份至 Actions 产物 `18319853013`；纯 Rust 仅含 Meow 原生库，未包含 Go；旧版 `v2.0.3`（[5899033](https://github.com/ojbkxc/ClashMetaForAndroid/commit/58990338a3ce1a1eb9c546afd4cb53c6d56253ff) / 200048）完整保留未动。真机全功能、覆盖安装和协议/分流等仍待实机验收。
-- **非 APK 实证进展：** Linux x86_64/aarch64 的离线验证、typed control、生命周期/日志恢复、私有只读 IPC（含默认关闭的 `local-web-status` 单次环回 HTTP 网关与 AMD64 Chromium 151）已有真实主机 CI；响应式 Web UI 和投影合同（含 `status-local-port.mjs`）已有离线 CI。尚未连接生产 HTTP 服务或完成 Linux 系统网络/服务集成。ARM64 浏览器未测。Android Magisk/KernelSU 有独立生命周期/控制候选和 ARM64 API24 明确 build-only CLI 证据，不包含 TUN/透明代理/系统服务，不能刷入。Windows、macOS、iOS、HarmonyOS NEXT 仍为平台适配目标，尚无可安装产品。
+- **已合入 main：** 基线 [212081d](https://github.com/ojbkxc/ClashMetaForAndroid/commit/212081db04ebc7f9e685513fc2e1e5197c1e7727) 包含标准 Clash/V2Board 静态选项与加密 DNS 兼容（仅在运行态 JSON 忽略桌面控制/监听字段，保留原订阅字节与严格拒绝；`GEOIP` 仍待 `Country.mmdb`，`PROCESS-NAME` 继续拒绝以守住 UID 归属边界）、离线 `geosite.dat` 暂存、首页有限安全 Rust 失败原因直显与隐藏仅 Go 可用恢复入口、流量排行卡片下划线页签与细化排版、设置页统一 18dp 圆角分组卡片及实时摘要，同时保留 `bb4dece` / `46485d9` 的错误回执与跨日流量保存。后续 [3fb25ad](https://github.com/ojbkxc/ClashMetaForAndroid/commit/3fb25adbb413c6e2d9e7f6dd60b2d10a54ed4b09) 合入 `cb28030` 灰白地球配色与多平台 Rust 核心/CLI 打包发布工作流。
+- **Android `v2.0.4` 已刷新与核验：** 同源码 [212081d](https://github.com/ojbkxc/ClashMetaForAndroid/commit/212081db04ebc7f9e685513fc2e1e5197c1e7727)、同历史签名及 build 200049 的 `v2.0.4` 公开 ARM64 APK：Go `26,155,555 B`（`a552c27aef62...`）；纯 Rust `25,991,813 B`（`952288719836...`，少 `163,742 B` / `-0.63%`）。两包及 `.sha256` sidecar 均已独立公网下载 `sha256sum -c` 通过；刷新前资产已备份至 Actions 产物 `18336350342`；`publish` 作业（`52979494211`）仅在末尾即刻读回遇到 GitHub CDN 短暂缓存触发非快进回滚 403 而标红，随后独立复验已确认线上全部 4 文件一致。旧版 `v2.0.3`（[5899033](https://github.com/ojbkxc/ClashMetaForAndroid/commit/58990338a3ce1a1eb9c546afd4cb53c6d56253ff) / 200048）完整保留未动。真机全功能、覆盖安装与协议/分流仍待实机验收。
+- **多平台 Rust 核心/CLI 预览 `desktop-v2.0.4` 已发布与核验：** 同源码 [3fb25ad](https://github.com/ojbkxc/ClashMetaForAndroid/commit/3fb25adbb413c6e2d9e7f6dd60b2d10a54ed4b09)、固定上游 `meow-rs` `v0.34.1`（`5ace539`），隔离预发布（非 `Latest`），[CI 运行 `52983885774`](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/52983885774) 7/7 通过，17 件公开附件（6 压缩包 + 2 Windows 独立 `.exe` + 8 `.sha256` + `SHA256SUMS.txt`）已独立下载并通过 `sha256sum -c`。其中 Linux AMD64/ARM64、Windows AMD64、macOS AMD64 执行了原生冒烟测试（`-v`/`--version`/`-t`），Windows ARM64 与 macOS ARM64 为交叉编译产物未实机运行；无 GUI 安装器、无系统代码签名/公证、未做桌面真机 TUN 验收。
+- **非 APK 实证进展：** Linux x86_64/aarch64 的离线验证、typed control、生命周期/日志恢复、私有只读 IPC（含默认关闭的 `local-web-status` 单次环回 HTTP 网关与 AMD64 Chromium 151）已有真实主机 CI；响应式 Web UI 和投影合同（含 `status-local-port.mjs`）已有离线 CI。尚未连接生产 HTTP 服务或完成 Linux 系统网络/服务集成。ARM64 浏览器未测。Android Magisk/KernelSU 有独立生命周期/控制候选和 ARM64 API24 明确 build-only CLI 证据，不包含 TUN/透明代理/系统服务，不能刷入。iOS、HarmonyOS NEXT 仍为远期适配目标。
 - **体积实验：** 同源纯 Rust `opt-level=s` 单变量未签名 APK 由 25,792,634 B 降至 20,994,426 B（-18.60%）；951 项非内核文件与压缩内容一致，协议特性及原始 Geo 数据未移除。运行时性能、真机协议行为仍待验证，实验未替换默认编译或公开发布资产。
 - **Android 设置**　网络页显示已保存的应用分流模式，名单页底部保留一个「保存并应用」。无需重连时仅提示已保存，保存后重连失败会提示手动重连。Rust 网络修复会检查写入和读回结果。
 - **Rust 订阅兼容**　旧版 Go 生成的 HY2、AnyTLS 和二者混合的 URI 配置可单独识别。迁移候选要求对原订阅重新解析，逐项核对节点、凭据、顺序与规则，保留原字符串端口。参见[兼容测试范围](platform/rust-profile-import/LEGACY-GO-PRIMARY-CORPUS.md)。
