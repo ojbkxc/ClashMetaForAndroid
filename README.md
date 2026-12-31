@@ -36,6 +36,7 @@
 - **已发布与核验：** 同源码 [5899033](https://github.com/ojbkxc/ClashMetaForAndroid/commit/58990338a3ce1a1eb9c546afd4cb53c6d56253ff)、同历史签名及 build 200048 的实际公开 ARM64 APK：Go 26,055,951 B；纯 Rust 25,860,573 B（小 0.75%）。两包、SHA-256 sidecar、ABI和历史签名已独立下载复验；纯 Rust 仅 Meow 原生库，未包含 Go。真机全功能、覆盖安装和协议/分流等仍待验收；之前 40 MiB 级混合包为历史基线。
 - **非 APK 实证进展：** Linux x86_64 的离线验证、typed control、生命周期/日志恢复、私有只读 IPC 已有真实主机 CI；响应式 Web UI 和投影合同已有离线 CI。尚未连接生产 HTTP 服务或完成 Linux 系统网络/服务集成。基线 ec4a04c 的 Linux AMD64／ARM64 库实际交叉构建与 ELF、SHA-256 验包均通过；仅 AMD64 执行了合成运行测试，ARM64 尚未实机运行，均不是可安装守护进程。Android Magisk/KernelSU 有独立生命周期/控制候选和 ARM64 API24 明确 build-only CLI 证据，不包含 TUN/透明代理/系统服务，不能刷入。Windows、macOS、iOS、HarmonyOS NEXT 仍为平台适配目标，尚无可安装产品。
 - **体积实验：** 同源纯 Rust `opt-level=s` 单变量未签名 APK 由 25,792,634 B 降至 20,994,426 B（-18.60%）；951 项非内核文件与压缩内容一致，协议特性及原始 Geo 数据未移除。运行时性能、真机协议行为仍待验证，实验未替换默认编译或公开发布资产。
+- **Rust 订阅兼容**　旧版 Go 生成的 HY2、AnyTLS 和二者混合的 URI 配置可单独识别。迁移候选要求对原订阅重新解析，逐项核对节点、凭据、顺序与规则，保留原字符串端口。参见[兼容测试范围](platform/rust-profile-import/LEGACY-GO-PRIMARY-CORPUS.md)。
 - **历史排行开发：** 两种 Android 内核共享本地按订阅隔离的聚合历史账本、今日／本月／上月、清除确认和首页外观。复用前台排行采样，不增加常驻轮询；与运营商真实用量独立，未采样的过去不能补算。源码接线与合成验收不代表已发布、已真机验证。详见 [历史流量统计](docs/TRAFFIC-HISTORY-TRANSPORT.md)。
 - **发布边界：** 保留现有版本号、tag、包名、签名及升级逻辑；本轮文档/候选验证不触发正式发布。后续只有实际 ARM64 构建、完整性/身份验收和相应设备测试完成，才评审新增发布资产。Android Magisk ZIP 不由 APK 更新器安装。
 

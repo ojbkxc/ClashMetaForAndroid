@@ -22,6 +22,12 @@ network transfer, session identity, Meow validation and commit.
   complete foreign/provider-based configurations and unrepresentable options
   remain rejected, not silently simplified. See NODE-FEEDS.md for bounds and
   the pinned Meow validation gate required before installation.
+* `prepare_legacy_uri_update(installed, fetched)` compares an old Go URI
+  primary against a fresh URI feed from the same verified subscription.
+  Only a full match returns a candidate prepared from the fresh feed,
+  preserving canonical string ports. Direct import and runtime checks still
+  reject the old bytes. See [legacy compatibility](LEGACY-GO-PRIMARY-CORPUS.md)
+  for the exact subset, installed-profile diagnostic and host requirements.
 * The same static protocol/profile/group/rule allowlist as the existing Go
   Rust preview, with tighter bounds and scalar interpretation. Alias, anchor,
   explicit tag, duplicate/non-string mapping key, multiple documents, unsafe

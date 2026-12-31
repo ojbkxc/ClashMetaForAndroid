@@ -32,25 +32,23 @@ impl FeedFailure {
         }
     }
 }
+pub(super) const RESERVED_NAMES: [&str; 8] = [
+    "DIRECT",
+    "REJECT",
+    "REJECT-DROP",
+    "COMPATIBLE",
+    "PASS",
+    "PASS-RULE",
+    "GLOBAL",
+    "PROXY",
+];
 // Exactly old Go buildImportedProfile deterministic label/selector policy for
 // node-only feeds; does not change original protocol/credential fields.
 pub(super) fn build_tree(mut rows: Vec<Value>) -> Result<Value, FeedFailure> {
     if rows.is_empty() || rows.len() > MAX_NODES {
         return Err(FeedFailure::whole(E::Size));
     }
-    let mut used: BTreeSet<String> = [
-        "DIRECT",
-        "REJECT",
-        "REJECT-DROP",
-        "COMPATIBLE",
-        "PASS",
-        "PASS-RULE",
-        "GLOBAL",
-        "PROXY",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let mut used: BTreeSet<String> = RESERVED_NAMES.into_iter().map(str::to_owned).collect();
     let mut next_suffix: BTreeMap<String, usize> = BTreeMap::new();
     let mut names = Vec::with_capacity(rows.len());
     for (i, row) in rows.iter_mut().enumerate() {
@@ -212,6 +210,10 @@ fn parse_line(
 }
 /// Strict remote node feed preparation; local exact-share handling is separate.
 pub fn prepare_remote_uri_list(bytes: &[u8]) -> Result<PreparedProfile, FeedFailure> {
+    prepared_tree(remote_uri_source(bytes)?, ImportKind::RemoteUriList)
+}
+
+pub(super) fn remote_uri_source(bytes: &[u8]) -> Result<Value, FeedFailure> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err(FeedFailure::whole(E::Size));
     }
@@ -224,7 +226,7 @@ pub fn prepare_remote_uri_list(bytes: &[u8]) -> Result<PreparedProfile, FeedFail
             .ok_or_else(|| FeedFailure::whole(E::UnsupportedFormat))?;
         std::str::from_utf8(&decoded).map_err(|_| FeedFailure::whole(E::Format))?
     };
-    prepared_tree(remote_uri_tree(content)?, ImportKind::RemoteUriList)
+    remote_uri_tree(content)
 }
 
 pub(super) fn looks_uri_feed(content: &str) -> bool {

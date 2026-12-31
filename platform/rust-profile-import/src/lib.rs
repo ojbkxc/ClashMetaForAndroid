@@ -5,9 +5,11 @@ use serde_json::{json, Value};
 mod dns_gate;
 mod foreign_singbox;
 mod gate;
+mod legacy_uri;
 mod node_feeds;
 mod static_options;
 pub use foreign_singbox::prepare_singbox_nodes;
+pub use legacy_uri::{prepare_legacy_uri_update, prepare_legacy_uri_update_primary_bytes};
 pub use node_feeds::{prepare_remote_uri_list, FeedFailure, FeedProtocol};
 mod local_share;
 pub use local_share::local_node_share;
@@ -51,6 +53,7 @@ pub enum ImportError {
     Proxies,
     Protocol,
     NodeOptions,
+    LegacyUri,
     Credentials,
     Reality,
     Groups,
@@ -78,7 +81,7 @@ impl ImportError {
             Self::Mode => "mode",
             Self::Proxies => "proxies",
             Self::Protocol => "protocol",
-            Self::NodeOptions => "node_options",
+            Self::NodeOptions | Self::LegacyUri => "node_options",
             Self::Credentials => "credentials",
             Self::Reality => "reality",
             Self::Groups => "groups",
@@ -88,6 +91,7 @@ impl ImportError {
     /// Fixed privacy-safe diagnostic; never derived from the authored value.
     pub fn diagnostic_code(self) -> &'static str {
         match self {
+            Self::LegacyUri => "legacy_uri",
             Self::DnsEnable => "dns_enable",
             Self::DnsMode => "dns_enhanced_mode",
             Self::DnsRange => "dns_fake_ip_range",
@@ -136,14 +140,28 @@ impl PreparedProfile {
     }
 }
 pub fn checked_native_tree(bytes: &[u8]) -> Result<Value, ImportError> {
-    let value = tree::parse(bytes)?;
-    gate::check(&value)?;
-    Ok(value)
+    checked_tree(bytes, false)
 }
+
+fn checked_tree(bytes: &[u8], diagnose_legacy: bool) -> Result<Value, ImportError> {
+    let tree = tree::parse(bytes)?;
+    if let Err(error) = gate::check(&tree) {
+        // A more specific installed-profile diagnostic is never acceptance.
+        if diagnose_legacy
+            && error == ImportError::NodeOptions
+            && legacy_uri::matches_installed(bytes, tree)
+        {
+            return Err(ImportError::LegacyUri);
+        }
+        return Err(error);
+    }
+    Ok(tree)
+}
+
 /// Installed primaries must be native. Only import may decode envelopes
 /// and local share links.
 pub fn checked_runtime(bytes: &[u8]) -> Result<String, ImportError> {
-    let tree = checked_native_tree(bytes)?;
+    let tree = checked_tree(bytes, true)?;
     let runtime = runtime_json(&tree).ok_or(ImportError::Format)?;
     if runtime.len() > MAX_BYTES {
         return Err(ImportError::Size);

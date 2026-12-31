@@ -34,7 +34,7 @@ digest and old target fingerprint digest; acceptance is static only.
 | Legacy converted mixed URI list | node_options | node_options |
 | Legacy converted sing-box node-only export | accepts | accepts, exact runtime/target digests |
 | Legacy converted SIP008 export | protocol | protocol |
-| Native static profile with DNS option | profile_options | profile_options |
+| Native static profile with DNS option | profile_options | dns_options |
 | Native profile with local provider declaration | profile_options | provider_options (precise rejection) |
 
 The old ordinary Go URI converter really emits string-valued ports and
@@ -60,6 +60,7 @@ Run the Rust corpus in a locked offline host checkout:
 
     cd platform/rust-profile-import
     cargo test --locked --offline --test legacy_go_primary
+    cargo test --locked --offline --test legacy_uri_update
 
 All other old static/URI/import policy tests remain unchanged. Still missing:
 real same-package/signer Android Go -> pure -> supported Go rollback with
@@ -68,6 +69,40 @@ mode preservation; device engine validation; authoritative recovery of
 interrupted installation. The fixture does not alter production parser,
 data plane, database schema, profile storage, user state, network, or
 release settings.
+
+## Comparing an installed Go URI profile with a fresh subscription
+
+`checked_runtime` still rejects an old URI primary. For the exact supported
+shape, `ImportError::diagnostic_code()` returns the fixed value `legacy_uri`
+while `code()` remains `node_options`. This hint cannot establish provenance.
+The native import and region projection paths remain unchanged.
+
+`prepare_legacy_uri_update(installed, fetched)` accepts the original installed
+bytes and a fresh URI list, optionally inside a single Base64 envelope.
+Each input is bounded by `MAX_BYTES`. The installed file must match the old
+compact Go JSON serialization, including key order and escapes, exactly
+one manual PROXY selector in leaf order, rule mode and a single MATCH rule.
+Only HY2 and AnyTLS rows with the precise converter fields, canonical
+decimal string ports, verified TLS and nonreserved labels up to 256 bytes
+qualify. HY2 allows empty obfuscation fields, validated bandwidth and
+optional h3. AnyTLS requires UDP and identical username and password.
+Fingerprint placeholders must be empty for both.
+
+The private comparison removes only empty placeholders and the duplicate
+AnyTLS credential. The fresh URI parser produces the candidate with the
+canonical quoted port type retained for this update. The entire tree must
+match, including every leaf, credential, option, label, order and policy.
+A changed feed fails this operation. Ordinary URI imports keep numeric
+ports. Existing saved targets must still pass exact fingerprint checks.
+
+`prepare_legacy_uri_update_primary_bytes` runs the same comparison and
+returns the owned primary, checking runtime size without allocating the
+runtime string. The installed bytes remain untouched by either API.
+The host must verify the subscription binding and revision, obtain explicit
+approval, validate the exact candidate in pinned Meow and preserve rollback
+during installation. The offline tests compare the three frozen Go primaries
+against synthetic inputs from the original Go test. They provide no device,
+installation, rollback or live engine evidence.
 
 ## Pinned Meow validation-only extension (09eef514)
 
