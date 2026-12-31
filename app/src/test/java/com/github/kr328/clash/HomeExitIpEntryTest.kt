@@ -20,12 +20,18 @@ class HomeExitIpEntryTest {
         val elements = (0 until nodes.length).map { nodes.item(it) as Element }
         val action = elements.single { it.getAttributeNS(android, "id") == "@+id/home_node_ip" }
         val proxy = elements.single { it.getAttributeNS(android, "id") == "@+id/card_proxy" }
+        val parent = proxy.parentNode as Element
+        assertEquals("@+id/home_proxy_row", parent.getAttributeNS(android, "id"))
+        assertEquals("horizontal", parent.getAttributeNS(android, "orientation"))
         assertSame(proxy.parentNode, action.parentNode)
         assertTrue(proxy.getAttributeNS(android, "onClick").contains("Request.OpenProxy"))
         assertTrue(action.tagName.endsWith("MaterialButton"))
         assertEquals("48dp", action.getAttributeNS(android, "minHeight"))
         assertEquals("wrap_content", action.getAttributeNS(android, "layout_height"))
-        assertFalse(action.hasAttributeNS(android, "maxLines"))
+        assertEquals("true", action.getAttributeNS(android, "singleLine"))
+        assertEquals("1", action.getAttributeNS(android, "maxLines"))
+        assertEquals("middle", action.getAttributeNS(android, "ellipsize"))
+        assertEquals("tnum", action.getAttributeNS(android, "fontFeatureSettings"))
         assertEquals("@string/settings_exit_ip_entry", action.getAttributeNS(android, "text"))
         assertEquals("@string/settings_exit_ip_entry_summary", action.getAttributeNS(android, "contentDescription"))
         assertEquals(1, elements.count { it.getAttributeNS(android, "onClick").contains("Request.OpenExitIp") })
@@ -47,7 +53,7 @@ class HomeExitIpEntryTest {
         assertTrue(design.contains("if (request == Request.OpenExitIp && !canDetectExitIp) return"))
         assertTrue(design.contains("running && routeReadable && !modePending && targetRunning == null"))
         assertTrue(design.contains("proxyScope == HomeProxyScope.Tun"))
-        assertTrue(design.contains("ipLabel ?: context.getString(R.string.settings_exit_ip_entry)"))
+        assertTrue(design.contains("rawIp ?: context.getString(R.string.settings_exit_ip_entry)"))
         assertTrue(dialog.contains("setPositiveButton(R.string.exit_ip_detect)"))
         assertTrue(dialog.contains("caps.ownerUid == Process.myUid()"))
         assertTrue(dialog.contains(".socketFactory(network.socketFactory)"))

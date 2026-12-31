@@ -785,8 +785,9 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         val plan = binding.homeNodePlan
         val delay = binding.homeNodeDelay
         val ip = binding.homeNodeIp
-        val ipLabel = homeNodeIp?.takeIf { name != null }?.let { context.getString(R.string.home_observed_ip, it) }
-        ip.setTextIfChanged(ipLabel ?: context.getString(R.string.settings_exit_ip_entry))
+        val rawIp = homeNodeIp?.takeIf { name != null }
+        val ipLabel = rawIp?.let { context.getString(R.string.home_observed_ip, it) }
+        ip.setTextIfChanged(rawIp ?: context.getString(R.string.settings_exit_ip_entry))
         ip.setDescriptionIfChanged(listOfNotNull(
             context.getString(R.string.settings_exit_ip_entry_summary), ipLabel,
         ).joinToString(" · "))
@@ -953,6 +954,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         // Unlike node summaries, the subscription row also owns the leading
         // icon and sometimes a management chevron. renderHero reserves these.
         binding.homeProfileSummary.primaryTextWidthDp = 112f
+        binding.homeNodeSummary.primaryTextWidthDp = 76f
         binding.btnQuickSync.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 syncFocusObserver = v.viewTreeObserver.also {

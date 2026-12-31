@@ -315,10 +315,18 @@
                         android:background="@drawable/bg_home_dashboard_card"
                         android:visibility="@{clashRunning ? View.VISIBLE : View.GONE}">
                     <LinearLayout
-                        android:id="@+id/card_proxy"
-                        android:visibility="@{clashRunning ? View.VISIBLE : View.GONE}"
+                        android:id="@+id/home_proxy_row"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/card_proxy"
+                        android:visibility="@{clashRunning ? View.VISIBLE : View.GONE}"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
                         android:minHeight="48dp"
                         android:clickable="true"
                         android:focusable="true"
@@ -326,7 +334,7 @@
                         android:onClick="@{() -> self.request(Request.OpenProxy)}"
                         android:gravity="center_vertical"
                         android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
+                        android:paddingEnd="8dp"
                         android:paddingTop="6dp"
                         android:paddingBottom="6dp"
                         android:orientation="horizontal">
@@ -397,29 +405,39 @@
                             android:src="@drawable/ic_home_chevron" />
                     </LinearLayout>
 
-                    <!-- One explicit observation action, separate from the proxy picker. -->
+                    <!-- One explicit single-line observation pill, separate from the proxy picker. -->
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/home_node_ip"
                         style="@style/Widget.MaterialComponents.Button.TextButton"
-                        android:layout_width="match_parent"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="8dp"
+                        android:minWidth="48dp"
                         android:minHeight="48dp"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
+                        android:maxWidth="144dp"
+                        android:insetTop="8dp"
+                        android:insetBottom="8dp"
                         android:insetLeft="0dp"
                         android:insetRight="0dp"
-                        android:paddingStart="40dp"
-                        android:paddingEnd="12dp"
-                        android:gravity="start|center_vertical"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:maxLines="1"
+                        android:ellipsize="middle"
                         android:textAllCaps="false"
                         android:textColor="?attr/colorTextSecondary"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:fontFeatureSettings="tnum"
                         android:text="@string/settings_exit_ip_entry"
                         android:contentDescription="@string/settings_exit_ip_entry_summary"
                         android:enabled="false"
                         android:onClick="@{() -> self.request(Request.OpenExitIp)}"
-                        app:cornerRadius="16dp" />
+                        app:backgroundTint="?attr/colorSubtlePill"
+                        app:cornerRadius="100dp" />
+
+                    </LinearLayout>
 
                     <LinearLayout
                         android:layout_width="match_parent" android:layout_height="wrap_content"

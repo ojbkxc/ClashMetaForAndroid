@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.util.AttributeSet
@@ -77,22 +78,15 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private val openConnections = Button(context).apply {
         setText(R.string.connection_tools_connections)
         isAllCaps = false
-        textSize = 13f
+        textSize = 12f
         setTextColor(primary)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         minWidth = dp(48)
         minimumWidth = dp(48)
         minHeight = dp(48)
         minimumHeight = dp(48)
-        setPadding(dp(8), dp(4), dp(8), dp(4))
-        background = RippleDrawable(
-            ColorStateList.valueOf(primary and 0x1fffffff),
-            GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(idleBg)
-            },
-            null,
-        )
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        background = insetPill(idleBg, primary and 0x1fffffff, cornerRadiusDp = 16, insetVerticalDp = 6)
         isFocusable = true
         isClickable = true
         visibility = GONE
@@ -100,7 +94,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private val historyAction = Button(context).apply {
         setText(R.string.home_history_clear)
         isAllCaps = false
-        textSize = 13f
+        textSize = 12f
         setTextColor(primary)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         minWidth = dp(48)
@@ -109,9 +103,8 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         minimumHeight = dp(48)
         maxWidth = dp(100)
         backgroundTintList = null
-        setPadding(dp(6), dp(4), dp(6), dp(4))
-        background = RippleDrawable(ColorStateList.valueOf(primary and 0x1fffffff),
-            GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(idleBg) }, null)
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        background = insetPill(idleBg, primary and 0x1fffffff, cornerRadiusDp = 16, insetVerticalDp = 6)
         isFocusable = true
         visibility = GONE
         setOnClickListener {
@@ -123,11 +116,19 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     }
     private val periodSelector = LinearLayout(context).apply {
         orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(idleBg)
+        }
+        setPadding(dp(3), dp(3), dp(3), dp(3))
         visibility = GONE
     }
     private val periodTabs: List<TextView>
     private var previousPeriodState: Pair<TrafficHistoryPeriod, Boolean>? = null
-    private val hint = text(12f, muted)
+    private val hint = text(12f, muted).apply {
+        setPadding(dp(2), dp(2), dp(2), dp(2))
+    }
     private val list = LinearLayout(context).apply { orientation = VERTICAL }
     private val more = text(13f, primary, medium = true)
     private val rows = mutableListOf<Row>()
@@ -137,7 +138,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         visibility = GONE
         orientation = VERTICAL
         setBackgroundResource(R.drawable.bg_home_dashboard_card)
-        setPadding(dp(12), dp(12), dp(12), dp(6))
+        setPadding(dp(14), dp(14), dp(14), dp(8))
         val title = text(16f, primary, medium = true).apply {
             setText(R.string.home_rank_title)
             androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
@@ -147,6 +148,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             addView(LinearLayout(context).apply {
                 orientation = VERTICAL
                 addView(title)
+                scope.layoutParams = spaced(2)
                 addView(scope)
             })
             addView(LinearLayout(context).apply {
@@ -166,17 +168,18 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                     TrafficHistoryPeriod.LAST_MONTH -> R.string.home_history_last_month
                 })
                 isAllCaps = false
-                textSize = 13f
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 minWidth = dp(48)
                 minimumWidth = dp(48)
                 minHeight = dp(48)
                 minimumHeight = dp(48)
                 backgroundTintList = null
-                setPadding(dp(3), dp(5), dp(3), dp(5))
+                setPadding(dp(4), dp(4), dp(4), dp(4))
                 isFocusable = true
                 gravity = Gravity.CENTER
                 periodSelector.addView(this, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (index > 0) marginStart = dp(4)
+                    if (index > 0) marginStart = dp(2)
                 })
                 setOnClickListener {
                     if (historyView().period == period) return@setOnClickListener
@@ -186,19 +189,27 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 }
             }
         }
-        addView(periodSelector, spaced(6))
-        val selector = LinearLayout(context).apply { orientation = HORIZONTAL }
+        addView(periodSelector, spaced(8))
+        val selector = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(idleBg)
+            }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
         tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites, R.string.home_rank_nodes)
             .mapIndexed { index, label ->
-                text(13f, primary, medium = true).apply {
+                text(12f, primary, medium = true).apply {
                     setText(label)
                     gravity = Gravity.CENTER
                     minHeight = dp(48)
-                    setPadding(dp(3), dp(5), dp(3), dp(5))
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
                     isFocusable = true
                     isClickable = true
                     selector.addView(this, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (index > 0) marginStart = dp(4)
+                        if (index > 0) marginStart = dp(2)
                     })
                     setOnClickListener {
                         if (group.ordinal == index) return@setOnClickListener
@@ -208,8 +219,8 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                     }
                 }
             }
-        addView(selector, spaced(6))
-        addView(hint, spaced(6))
+        addView(selector, spaced(8))
+        addView(hint, spaced(8))
         addView(list)
         more.apply {
             gravity = Gravity.CENTER
@@ -219,7 +230,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             setBackgroundResource(R.drawable.bg_home_card_press)
             setOnClickListener { expanded = !expanded; render() }
         }
-        addView(more)
+        addView(more, spaced(4))
         render()
     }
 
@@ -384,14 +395,12 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
 
     private fun styleTab(tab: TextView, selected: Boolean, enabled: Boolean) {
         tab.isSelected = selected
-        tab.setTextColor(if (selected) selectedText else primary)
-        tab.background = RippleDrawable(
-            ColorStateList.valueOf(if (selected) selectedText and 0x33ffffff else primary and 0x1fffffff),
-            GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(if (selected) selectedBg else idleBg)
-            },
-            null,
+        tab.setTextColor(if (selected) selectedText else muted)
+        tab.background = insetPill(
+            fillColor = if (selected) selectedBg else 0x00000000,
+            rippleColor = if (selected) selectedText and 0x33ffffff else primary and 0x1fffffff,
+            cornerRadiusDp = 11,
+            insetVerticalDp = 5,
         )
         tab.isEnabled = enabled
     }
@@ -459,8 +468,9 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         status?.let { hint.setTextIfChanged(context.getString(it)) }
         while (rows.size < shown.size) {
             val row = row()
+            val topMarginDp = if (rows.isEmpty()) 8 else 12
             rows += row
-            list.addView(row.container, spaced(12))
+            list.addView(row.container, spaced(topMarginDp))
         }
         rows.forEachIndexed { index, row ->
             val value = shown.getOrNull(index)
@@ -531,7 +541,11 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             Group.Nodes -> R.drawable.ic_home_node_outline to R.string.home_rank_unknown_node
         }
         icon.imageTintList = ColorStateList.valueOf(muted)
-        icon.setPadding(dp(5), dp(5), dp(5), dp(5))
+        icon.background = GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(idleBg)
+        }
+        icon.setPadding(dp(7), dp(7), dp(7), dp(7))
         icon.setImageResource(symbol)
         name.text = when {
             other -> context.getString(R.string.home_history_other)
@@ -547,6 +561,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         fun applyApp(app: AppInfo) {
             name.setTextIfChanged(app.label)
             app.icon?.let {
+                icon.background = null
                 icon.imageTintList = null
                 icon.setPadding(0, 0, 0, 0)
                 icon.setImageBitmap(it)
@@ -555,7 +570,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val cached = apps.get(value)
         if (cached != null) return applyApp(cached)
         val scope = jobs ?: run { key = null; return }
-        val size = dp(32)
+        val size = dp(34)
         load = scope.launch {
             val app = withContext(Dispatchers.IO) {
                 try {
@@ -581,9 +596,10 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val total = text(13f, primary, medium = true).apply {
             fontFeatureSettings = "tnum"
             gravity = Gravity.END
+            maxLines = 1
         }
         val name = text(14f, primary, medium = true).apply {
-            maxLines = 2
+            maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         val bytes = text(12f, muted).apply {
@@ -592,7 +608,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         }
         val bar = com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
             max = 1000
-            trackThickness = dp(3)
+            trackThickness = dp(4)
             trackCornerRadius = dp(2)
             trackColor = idleBg
             setIndicatorColor(primary)
@@ -603,21 +619,38 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             gravity = Gravity.CENTER_VERTICAL
             addView(name, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             addView(total, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(8)
+                marginStart = dp(10)
             })
         }
         val details = LinearLayout(context).apply {
             orientation = VERTICAL
             addView(headline)
-            addView(bytes, spaced(1))
-            addView(bar, spaced(5))
+            addView(bytes, spaced(2))
+            addView(bar, spaced(6))
         }
         val container = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(icon, LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(10) })
+            addView(icon, LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) })
             addView(details, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
         return Row(container, icon, name, total, bytes, bar)
+    }
+
+    private fun insetPill(
+        fillColor: Int,
+        rippleColor: Int,
+        cornerRadiusDp: Int,
+        insetVerticalDp: Int,
+    ): InsetDrawable {
+        val ripple = RippleDrawable(
+            ColorStateList.valueOf(rippleColor),
+            GradientDrawable().apply {
+                cornerRadius = dp(cornerRadiusDp).toFloat()
+                setColor(fillColor)
+            },
+            null,
+        )
+        return InsetDrawable(ripple, 0, dp(insetVerticalDp), 0, dp(insetVerticalDp))
     }
 
     private fun text(size: Float, color: Int, medium: Boolean = false) =
