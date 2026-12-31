@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonObject
 /**
  * Optional service-local observation request. The service must already
  * possess an authorized current profile/owner/clear-epoch storage lease and
- * have passed the storage cadence gate before supplying this request to the
+ * have passed the volatile or durable admission gate for this exact
  * ordinary foreground rank read. This is not a direct controller API.
  *
  * The original controller document never crosses the core boundary; only
@@ -30,6 +30,7 @@ class RustTrafficCaptureRequest(
     private val siteForDomain: (String) -> String?,
     private val verifyNode: (String) -> Boolean,
     private val ensureActive: () -> Unit,
+    private val bufferOnly: Boolean = false,
 ) {
     data class CaptureClock(val wallMillis: Long, val elapsedNanos: Long)
 
@@ -64,7 +65,7 @@ class RustTrafficCaptureRequest(
             checkpoint()
         }
         val prepared = window.prepare(receipt.token, window.scope, window.dataEpoch, receipt.wallMillis, document,
-            verifyApplication, siteForDomain, verifyNode, ::check)
+            verifyApplication, siteForDomain, verifyNode, ::check, bufferOnly)
         try {
             ensureActive()
             checkpoint()

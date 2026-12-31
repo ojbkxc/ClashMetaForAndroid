@@ -1,5 +1,6 @@
 package com.github.kr328.clash.service.traffic
 
+import com.github.kr328.clash.core.model.ConnectionEngine
 import com.github.kr328.clash.core.model.ConnectionScope
 import java.util.UUID
 
@@ -16,6 +17,7 @@ internal class TrafficHistoryCoordinator(private val store: TrafficHistoryStore)
     internal class Permit internal constructor(
         val view: UUID, val lease: TrafficHistoryLease, val sequence: Long,
         internal val issuedElapsedMs: Long,
+        val bufferOnly: Boolean = false,
     ) {
         override fun toString() = "TrafficHistoryCoordinator.Permit(<redacted>)"
     }
@@ -46,6 +48,7 @@ internal class TrafficHistoryCoordinator(private val store: TrafficHistoryStore)
         var lease: TrafficHistoryLease? = null
         var nextSequence = 0L
         var permit: Permit? = null
+        var observationAt: Long? = null
         var pending: SourceReceipt? = null
         var renewal: Renewal? = null
     }
@@ -57,6 +60,7 @@ internal class TrafficHistoryCoordinator(private val store: TrafficHistoryStore)
     private fun reset(v: View) {
         v.lease?.let(store::retire)
         v.lease = null; v.nextSequence = 0L; v.permit = null; v.pending = null
+        v.observationAt = null
     }
 
     /** Selection is independently confirmed by the Android facade; not a UUID
@@ -109,6 +113,7 @@ internal class TrafficHistoryCoordinator(private val store: TrafficHistoryStore)
     fun preflightWithRenewal(
         id: UUID, selected: TrafficHistoryScope?, ready: ConnectionScope?, zone: String,
         wallMs: Long, elapsedMs: Long, elapsedNanos: Long,
+        allowRustBuffer: Boolean = false,
     ): Admission {
         val v = current(id, selected, elapsedMs) ?: return Admission(null, null)
         if (!matches(v, ready) || ready == null) {
@@ -128,8 +133,13 @@ internal class TrafficHistoryCoordinator(private val store: TrafficHistoryStore)
             if (elapsedMs < existing.issuedElapsedMs || elapsedMs - existing.issuedElapsedMs > CAPTURE_LEASE_MS) reset(v)
             return Admission(null, renewed)
         }
-        if (!store.canCapture(lease, wallMs, elapsedNanos)) return Admission(null, renewed)
-        val permit = Permit(v.id, lease, v.nextSequence, elapsedMs).also { v.permit = it }
+        val bufferOnly = !store.canCapture(lease, wallMs, elapsedNanos)
+        if (bufferOnly && (!allowRustBuffer || ready.engine != ConnectionEngine.RUST ||
+                !store.canObserve(lease, wallMs, elapsedNanos) ||
+                v.observationAt?.let { elapsedMs - it < 3_000L } == true)) return Admission(null, renewed)
+        val permit = Permit(v.id, lease, v.nextSequence, elapsedMs, bufferOnly)
+        v.observationAt = elapsedMs
+        v.permit = permit
         return Admission(permit, renewed)
     }
 
@@ -151,6 +161,20 @@ internal class TrafficHistoryCoordinator(private val store: TrafficHistoryStore)
         }
     }
 
+    /** Only a foreground view can advance source memory. This path does
+     * no storage I/O and must never acknowledge a durable receipt. */
+    @Synchronized
+    fun finishObservation(
+        permit: Permit, selected: TrafficHistoryScope?, ready: ConnectionScope?, elapsedMs: Long,
+        accept: () -> Boolean,
+    ): Boolean {
+        if (!permit.bufferOnly || currentDataEpoch(permit, selected, ready, elapsedMs) == null) return false
+        val v = view ?: return false
+        if (v.pending != null || v.nextSequence != permit.sequence || !accept()) return false
+        v.permit = null
+        return true
+    }
+
     @Synchronized fun cancel(permit: Permit) {
         // Only exact owner ticket may cancel, including a suspended capture.
         view?.takeIf { it.permit === permit }?.let(::reset)
@@ -169,7 +193,7 @@ internal class TrafficHistoryCoordinator(private val store: TrafficHistoryStore)
         readyNow: () -> ConnectionScope?,
     ): Outcome {
         val v = current(permit.view, selected, elapsedMs) ?: return Outcome.STALE
-        if (v.permit !== permit || v.pending != null) return Outcome.STALE
+        if (permit.bufferOnly || v.permit !== permit || v.pending != null) return Outcome.STALE
         return apply(v, permit, ready, receipt, wallMs, elapsedMs, readyNow, first = true)
     }
 

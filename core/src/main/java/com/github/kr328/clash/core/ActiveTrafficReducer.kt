@@ -61,6 +61,16 @@ internal object ActiveTrafficReducer {
     ): ActiveTrafficRanking {
         require(raw.length <= MAX_RAW_BYTES && raw.toByteArray(Charsets.UTF_8).size <= MAX_RAW_BYTES)
         val document = Json.parseToJsonElement(raw) as? JsonObject ?: error("invalid active traffic sample")
+        return reduceDocument(document, profileId, generation, window, siteForHost, nodeTotals, verifyApplication)
+    }
+
+    /** Only for a bounded producer projection inside core. External samples
+     * must enter through reduce() and its byte and type checks. */
+    internal fun reduceDocument(
+        document: JsonObject, profileId: String, generation: Long,
+        window: ObservedTrafficWindow?, siteForHost: (String) -> String,
+        nodeTotals: List<ActiveTrafficRankRow>?, verifyApplication: (String, Int?) -> Boolean,
+    ): ActiveTrafficRanking {
         val session = when (document.text("scope")) {
             "session" -> true
             "active" -> false

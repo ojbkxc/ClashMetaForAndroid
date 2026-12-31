@@ -130,7 +130,7 @@ class ClashManager(private val context: Context) : IClashManager,
                     Clash.queryActiveTrafficRanking(expectedProfileId, generation, liveSite, verifyApplication = verifyDisplay)
                         .copy(historyViewRenewed = false)
                 } else {
-                    historyAwareRank(expectedProfileId, viewId, generation, liveSite, verifyDisplay) { callContext.ensureActive() }
+                    historyAwareRank(expectedProfileId, viewId, generation, liveSite, verifyDisplay, packageByUid) { callContext.ensureActive() }
                 }
                 callContext.ensureActive()
                 snapshot?.takeIf { it.profileId == expectedProfileId && it.generation == generation &&
@@ -151,6 +151,7 @@ class ClashManager(private val context: Context) : IClashManager,
     private suspend fun historyAwareRank(
         profile: String, viewId: String, generation: Long,
         liveSite: (String) -> String, verifyDisplay: (String, Int?) -> Boolean,
+        packageByUid: MutableMap<Int, String?>,
         ensureActive: () -> Unit,
     ): ActiveTrafficRanking? {
         val retry = history.retryPending(profile, viewId)
@@ -174,7 +175,9 @@ class ClashManager(private val context: Context) : IClashManager,
             if (permit.lease.scope.generation != generation) return null
             val currentScope = { history.currentReadyScope(profile) }
             val currentEpoch = { history.currentDataEpoch(permit) }
-            val verifyHistoryApp = connectionApplicationVerifier()
+            // Reuse the same poll's UID lookup, retaining history's independent
+            // check of the installed ApplicationInfo for each candidate.
+            val verifyHistoryApp = connectionApplicationVerifier(packageByUid)
             val siteCache = HashMap<String, String?>()
             val strictSite: (String) -> String? = { host ->
                 if (!siteCache.containsKey(host)) siteCache[host] = HistorySiteLabels.label(host, catalogOnly = !Clash.isRust)
@@ -195,6 +198,12 @@ class ClashManager(private val context: Context) : IClashManager,
                 snapshot = Clash.queryActiveTrafficRanking(profile, generation, liveSite,
                     historyCapture = capture.request, verifyApplication = verifyDisplay)
                 ensureActive()
+                if (permit.bufferOnly) {
+                    if (snapshot?.profileId == profile && snapshot.generation == generation) {
+                        finished = history.finishObservation(permit) { rustHistory.acceptObservation(capture) }
+                    }
+                    return renewed(snapshot)
+                }
                 receipt = rustHistory.receipt(capture, currentScope(), currentEpoch())
             } else {
                 val capture = goHistory.begin(permit, currentScope, currentEpoch,
@@ -355,9 +364,10 @@ class ClashManager(private val context: Context) : IClashManager,
 
     private fun connectionFailure(status: ActiveConnectionPageWire.Status) = ActiveConnectionPageWire(status)
 
-    private fun connectionApplicationVerifier(): (String, Int?) -> Boolean {
+    private fun connectionApplicationVerifier(
+        cache: MutableMap<Int, String?> = HashMap(),
+    ): (String, Int?) -> Boolean {
         val pm = context.packageManager
-        val cache = HashMap<Int, String?>()
         return verifier@{ name, uid ->
             // Connection identity must come from the actual observed flow.
             // A name-only legacy Go label cannot prove the owner after app

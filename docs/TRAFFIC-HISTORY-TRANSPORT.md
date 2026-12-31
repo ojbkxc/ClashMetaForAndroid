@@ -8,6 +8,25 @@ reviewed Home integration does not add another request or a timer. A local
 aggregate is a partial observation, not a provider bill or reconstructed past.
 The assembled change is subject to full Android build and device acceptance.
 
+## Rust observations between writes
+
+The existing foreground ranking read can issue one volatile observation
+permit every three seconds between durable batches. It uses the authenticated
+connections response and the current view, owner, generation, subscription,
+time zone and clear epoch. The service never adds a timer or a controller
+request. The live reducer consumes the bounded projection directly, without
+serializing and parsing it again. The ordinary UID lookup can be shared for
+one poll while history still verifies the installed package independently.
+
+Only consecutive positive differences enter the bounded per-axis aggregates.
+They survive a flow closing before a write. A reappearing flow starts a new
+baseline. An observation cannot advance the durable sequence, settle a pending
+receipt or trigger a write. The store retains its 30-second minimum interval
+and exact retry rules. A new lease, clock discontinuity or day drops unsaved
+totals. Closing the view early can therefore lose the last partial interval.
+Flows entirely between samples and bytes before the first observation remain
+unobservable. The Go native capture cadence is unchanged.
+
 ## Private KAIDL methods
 
 - openTrafficHistoryView(expectedProfileId, viewId): Boolean — exact selected

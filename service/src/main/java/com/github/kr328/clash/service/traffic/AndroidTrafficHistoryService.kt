@@ -142,7 +142,8 @@ internal class AndroidTrafficHistoryService(context: Context) {
             val selection = selected(expected)
             val zone = TimeZone.getDefault().id.let { if (it == "GMT") "UTC" else it }
             Preflight(c.preflightWithRenewal(view, selection, ready(expected), zone,
-                System.currentTimeMillis(), SystemClock.elapsedRealtime(), SystemClock.elapsedRealtimeNanos()))
+                System.currentTimeMillis(), SystemClock.elapsedRealtime(), SystemClock.elapsedRealtimeNanos(),
+                allowRustBuffer = true))
         }.admission
 
     /** Confirm the exact preflight renewal after ordinary/native result; no
@@ -166,6 +167,12 @@ internal class AndroidTrafficHistoryService(context: Context) {
         val scope = currentReadyScope(permit.lease.scope.profileId.toString()) ?: return null
         val selected = TrafficHistoryScope(scope.engine, scope.profileId)
         return existing()?.currentDataEpoch(permit, selected, scope, SystemClock.elapsedRealtime())
+    }
+
+    fun finishObservation(permit: TrafficHistoryCoordinator.Permit, accept: () -> Boolean): Boolean {
+        val scope = currentReadyScope(permit.lease.scope.profileId.toString()) ?: return false
+        val selected = TrafficHistoryScope(scope.engine, scope.profileId)
+        return existing()?.finishObservation(permit, selected, scope, SystemClock.elapsedRealtime(), accept) == true
     }
 
     fun cancelCapture(permit: TrafficHistoryCoordinator.Permit) { existing()?.cancel(permit) }

@@ -344,6 +344,60 @@ class RustControlTest {
             metadata = """{"type":"Inner","host":"cdn.example.invalid","dnsMode":"normal","process":"example.synthetic","uid":12345,"inboundUser":"private-fixture"}""",
             counts = """"upload":$up,"download":$down""")}]}"""
 
+    @Test fun foregroundHistoryKeepsClosedFlowWithoutExtraRequestsOrSessionNodeTotals() {
+        val scope = ConnectionScope(ConnectionEngine.RUST, UUID(0, 101), UUID(0, 102), 4L)
+        val epoch = UUID(0, 103)
+        val window = RustTrafficDeltaWindow(scope, epoch, "UTC", firstSequence = 1)
+        val reads = AtomicInteger()
+        val empty = """{"uploadTotal":0,"downloadTotal":0,"memory":0,"connections":[]}"""
+        Stub { req -> when (req.path) {
+            "/statistics" -> Resp(body = """{"proxies":{"leaf":{"upload":300,"download":200}}}""")
+            "/connections" -> Resp(body = when (reads.incrementAndGet()) {
+                2 -> historyObservation(300, 400)
+                3 -> historyObservation(304, 412)
+                else -> empty
+            })
+            else -> Resp(404)
+        } }.use { s ->
+            fun read(second: Long, buffered: Boolean) {
+                val capture = RustTrafficCaptureRequest(window, { scope }, { epoch }, {
+                    RustTrafficCaptureRequest.CaptureClock(1_800_000_000_000L + second * 1000, second * 1_000_000_000L)
+                }, { _, _ -> true }, { "example.invalid" }, { true }, {}, bufferOnly = buffered)
+                val rank = s.client.trafficRanking(scope.profileId.toString(), 4L, { it }, capture) { _, _ -> true }
+                assertEquals(500L, rank.nodes.single().bytes)
+                if (buffered) {
+                    assertNull(window.pendingBatch(scope, epoch))
+                    assertTrue(window.acceptObservation(scope, epoch, 2, second * 1000))
+                }
+            }
+            read(0, false)
+            val first = window.pendingBatch(scope, epoch)!!
+            assertTrue(window.confirm(first, scope, epoch, first.sequence))
+            read(3, true)
+            read(6, true)
+            read(9, true)
+            read(30, false)
+            val second = window.pendingBatch(scope, epoch)!!
+            assertEquals(2L, second.sequence)
+            assertEquals(3, second.entries.size)
+            assertTrue(second.entries.all { it.upload == 4L && it.download == 12L })
+            assertEquals(5, reads.get())
+            assertEquals(10, s.calls.size)
+        }
+    }
+
+    @Test fun directRankingProjectionPreservesByteLimitForMultibyteNodeNames() {
+        fun rows(leaf: String) = buildJsonObject {
+            put("connections", JsonArray(List(4096) { index ->
+                Json.parseToJsonElement(activeRow(UUID(0, index.toLong()).toString(), chain = """["$leaf"]"""))
+            }))
+        }
+        // Conservative fast-path bound can overestimate an ASCII label.
+        val safe = RustActiveTraffic.project(rows("a".repeat(160)), {}, true)
+        assertEquals(4096, safe["entries"]!!.jsonArray.size)
+        error("too_many_connections") { RustActiveTraffic.project(rows("测".repeat(160)), {}, true) }
+    }
+
     @Test fun historyReusesExactlyOneExistingAuthenticatedConnectionsResponseAndKeepsNodeTotalsSeparate() {
         val reads = AtomicInteger()
         val clocks = AtomicInteger()

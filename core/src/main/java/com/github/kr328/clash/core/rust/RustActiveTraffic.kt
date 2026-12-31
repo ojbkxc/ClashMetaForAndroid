@@ -33,11 +33,16 @@ internal object RustActiveTraffic {
             .take(ActiveTrafficRanking.MAX_RANK)
     }
 
-    fun parse(snapshot: JsonObject, checkpoint: () -> Unit = {}, includeIds: Boolean = false): String {
+    fun parse(snapshot: JsonObject, checkpoint: () -> Unit = {}, includeIds: Boolean = false): String =
+        project(snapshot, checkpoint, includeIds).toString()
+
+    /** Keep the bounded document in memory through the ranking reducer. */
+    fun project(snapshot: JsonObject, checkpoint: () -> Unit, includeIds: Boolean): JsonObject {
         val connections = snapshot["connections"] as? JsonArray ?: controlError("invalid_connections")
         if (connections.size > MAX_CONNECTIONS) controlError("too_many_connections")
         val ids = HashSet<String>(connections.size)
         val rows = ArrayList<JsonObject>(connections.size)
+        var byteBound = 64 // envelope and array
         for (element in connections) {
             checkpoint()
             val row = element as? JsonObject ?: controlError("invalid_connections")
@@ -66,6 +71,10 @@ internal object RustActiveTraffic {
             // not proof of physical egress or a measurement of every chain hop.
             val leaf = (chains.firstOrNull() as? JsonPrimitive)?.takeIf { it.isString }
                 ?.content?.takeIf(::safeName).orEmpty()
+            // 192 covers fixed field names, punctuation, UUID, UID and two
+            // 19-digit counters. Package and canonical host are safe ASCII.
+            // A JSON escape costs at most six bytes per UTF-16 code unit.
+            byteBound += 192 + app.length + (host?.length ?: 0) + 6 * leaf.length
             rows.add(buildJsonObject {
                 // Only the in-process ranking reducer may see a tracker id.
                 if (includeIds) put("id", id)
@@ -81,8 +90,10 @@ internal object RustActiveTraffic {
             put("scope", "active")
             put("complete", true)
             put("entries", JsonArray(rows))
-        }.toString()
-        if (result.toByteArray(Charsets.UTF_8).size > MAX_OUTPUT_BYTES) controlError("too_many_connections")
+        }
+        // Only a snapshot close to the limit needs an exact wire-size check.
+        if (byteBound > MAX_OUTPUT_BYTES && result.toString().toByteArray(Charsets.UTF_8).size > MAX_OUTPUT_BYTES)
+            controlError("too_many_connections")
         checkpoint()
         return result
     }

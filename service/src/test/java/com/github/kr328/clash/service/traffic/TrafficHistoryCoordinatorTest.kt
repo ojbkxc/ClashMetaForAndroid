@@ -62,6 +62,51 @@ class TrafficHistoryCoordinatorTest {
         (f.coordinator.readAll(selected, selected, wall + at) as TrafficHistoryRead.Available).ledger
     private fun total(l: TrafficHistoryLedgerView) = l.periods.getValue(TrafficHistoryPeriod.TODAY).upload
 
+    private fun withBuffer(f: Fixture, at: Long) = f.coordinator.preflightWithRenewal(
+        view, selected, scope, zone, wall + at, at, at * 1_000_000L, allowRustBuffer = true,
+    ).permit
+
+    @Test fun volatilePollsShareOneStorageSequenceAndNeverWriteOrAck() {
+        val f = Fixture()
+        assertTrue(open(f))
+        val first = withBuffer(f, 0)!!
+        assertFalse(first.bufferOnly)
+        assertEquals(TrafficHistoryCoordinator.Outcome.CONFIRMED, complete(f, first, r = receipt(f, first, count = 0)))
+        repeat(9) {
+            val at = (it + 1) * 3000L
+            assertNull(withBuffer(f, at - 1))
+            val p = withBuffer(f, at)!!
+            assertTrue(p.bufferOnly)
+            assertEquals(2L, p.sequence)
+            assertEquals(TrafficHistoryCoordinator.Outcome.STALE, complete(f, p, at))
+            assertTrue(f.coordinator.finishObservation(p, selected, scope, at) { true })
+            assertFalse(f.coordinator.finishObservation(p, selected, scope, at) { error("duplicate") })
+        }
+        assertEquals(1, f.blobs.writes)
+        assertEquals(1, f.ack)
+        val due = withBuffer(f, 30000)!!
+        assertFalse(due.bufferOnly)
+        assertEquals(2L, due.sequence)
+        assertEquals(TrafficHistoryCoordinator.Outcome.CONFIRMED, complete(f, due, 30000))
+        assertEquals(2, f.blobs.writes)
+        assertEquals(2, f.ack)
+        assertEquals(7L, total(ledger(f, 30000)))
+    }
+
+    @Test fun noVolatileCommitAfterViewClosedOrGenerationChanged() {
+        for (close in listOf(false, true)) {
+            val f = Fixture()
+            open(f)
+            val p = withBuffer(f, 0)!!
+            complete(f, p, r = receipt(f, p, count = 0))
+            val next = withBuffer(f, 3000)!!
+            if (close) f.coordinator.close(view)
+            val active = if (close) scope else scope.copy(generation = 2)
+            assertFalse(f.coordinator.finishObservation(next, selected, active, 3000) { error("stale") })
+            assertEquals(1, f.blobs.writes)
+        }
+    }
+
     @Test fun foregroundOnlyCadenceNoNewSourceUntilSettled() {
         val f = Fixture()
         assertNull(prepare(f)); assertTrue(open(f))

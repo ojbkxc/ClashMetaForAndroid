@@ -76,10 +76,22 @@ internal class RustTrafficHistorySource {
             if (s.active != null || s.nextSequence != permit.sequence) return@synchronized null
             val request = RustTrafficCaptureRequest(
                 s.window, currentScope, currentDataEpoch, clock, verifyApplication,
-                strictSiteForDomain, verifyExactLeaf, ensureActive,
+                strictSiteForDomain, verifyExactLeaf, ensureActive, bufferOnly = permit.bufferOnly,
             )
             Capture(permit, request).also { s.active = it; retired = null }
         }
+    }
+
+    /** Invoked under the coordinator lock after checking the exact permit. */
+    @Synchronized fun acceptObservation(capture: Capture): Boolean {
+        val s = state ?: return false
+        val p = capture.permit
+        if (!p.bufferOnly || s.active !== capture || s.lease !== p.lease ||
+            s.nextSequence != p.sequence || s.receipt != null) return false
+        if (!s.window.acceptObservation(p.lease.scope, p.lease.dataEpoch, p.sequence, p.issuedElapsedMs)) return false
+        s.active = null
+        retired = p
+        return true
     }
 
     /** Call after the existing single raw-response rank read, with current
@@ -95,7 +107,7 @@ internal class RustTrafficHistorySource {
         val s = state ?: return null
         val permit = capture.permit
         val lease = s.lease
-        if (s.active !== capture || permit.lease !== lease ||
+        if (permit.bufferOnly || s.active !== capture || permit.lease !== lease ||
             actualScope != lease.scope || actualDataEpoch != lease.dataEpoch ||
             s.nextSequence != permit.sequence) return null
         s.receipt?.let { return it }

@@ -73,6 +73,54 @@ class RustTrafficDeltaWindowTest {
         }
     }
 
+    private fun observe(rows: List<JsonObject>, sec: Long) {
+        val batch = window.prepare(ConnectionSampleToken(scope, id(sample++), sec * 1_000_000_000L),
+            scope, epoch, startWall + sec * 1000, envelope(rows), { _, _ -> true },
+            { "fixture.test" }, { true }, bufferOnly = true)!!
+        assertTrue(batch.entries.isEmpty())
+        assertNull(window.pendingBatch(scope, epoch))
+        assertFalse(window.confirm(batch, scope, epoch, batch.sequence))
+        assertFalse(window.acceptObservation(scope, id(999), batch.sequence, sec * 1000))
+        assertFalse(window.acceptObservation(scope, epoch, batch.sequence, sec * 1000 + 1))
+        assertTrue(window.acceptObservation(scope, epoch, batch.sequence, sec * 1000))
+        assertFalse(window.acceptObservation(scope, epoch, batch.sequence, sec * 1000))
+    }
+
+    @Test fun closedBetweenWritesAndReappearingFlowsCountOnlyConsecutiveDeltasOnce() {
+        commit(emptyList(), 5)
+        observe(listOf(row(30, 100, 200)), 8)
+        observe(listOf(row(30, 104, 210)), 11)
+        observe(emptyList(), 14)
+        observe(listOf(row(30, 200, 500)), 17)
+        observe(listOf(row(30, 203, 520)), 20)
+        val due = commit(emptyList(), 35)
+        assertEquals(2L, due.sequence)
+        sums(due, 7, 30)
+        assertEquals(3, due.entries.size)
+        sums(commit(emptyList(), 65), 0, 0)
+    }
+
+    @Test fun volatileDeltasNeverCrossLocalMidnightOrClear() {
+        commit(listOf(row(30, 1, 1)), 86390)
+        observe(listOf(row(30, 3, 6)), 86395)
+        observe(listOf(row(30, 30, 60)), 86402)
+        observe(listOf(row(30, 33, 62)), 86405)
+        sums(commit(listOf(row(30, 34, 65)), 86420), 4, 5)
+        observe(listOf(row(30, 90, 100)), 86423)
+        val next = id(4)
+        assertNull(prepare(emptyList(), 86450, dataEpoch = next))
+        val cleared = RustTrafficDeltaWindow(scope, next, "Asia/Shanghai", firstSequence = 1L)
+        sums(commit(listOf(row(30, 96, 150)), 86450, cleared, next), 0, 0)
+    }
+
+    @Test fun bufferedOverflowCannotCorruptEarlierTotals() {
+        commit(listOf(row(30, 0, 0), row(31, 0, 0)), 5)
+        observe(listOf(row(30, Long.MAX_VALUE, 1), row(31, 0, 0)), 8)
+        assertNull(prepare(listOf(row(31, 1, 0)), 35))
+        assertNull(window.pendingBatch(scope, epoch))
+        sums(commit(emptyList(), 36), Long.MAX_VALUE, 1)
+    }
+
     @Test fun initialAndNewTrackersAreBaselinesZeroRowsAreRetainedNoDoubleCounting() {
         val a = commit(listOf(row(30, 100, 200), row(31, 0, 0)), 0)
         assertTrue(a.entries.isEmpty()); assertEquals(1L, a.sequence)

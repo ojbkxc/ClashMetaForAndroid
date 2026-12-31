@@ -64,10 +64,13 @@ class RustTrafficDeltaWindow(
         override fun toString() = "RustTrafficDeltaBatch(<redacted>)"
     }
     private data class Labels(val app: String, val site: String, val node: String)
-    private data class Mark(val up: Long, val down: Long, val seen: Long, val labels: Labels)
+    private data class Mark(val up: Long, val down: Long, val seen: UUID, val labels: Labels)
     private data class Day(val era: Int, val year: Int, val dayOfYear: Int)
     private data class Capture(val token: ConnectionSampleToken, val wall: Long, val day: Day)
-    private data class Pending(val batch: Batch, val capture: Capture, val marks: Map<UUID, Mark>)
+    private data class Pending(
+        val batch: Batch, val capture: Capture, val marks: Map<UUID, Mark>,
+        val intermediate: Map<Key, Counts>?,
+    )
     private data class Key(val dimension: Dimension, val label: String)
     private data class Counts(val up: Long, val down: Long)
 
@@ -75,11 +78,13 @@ class RustTrafficDeltaWindow(
     private var sequence = firstSequence - 1L
     private var marks: Map<UUID, Mark> = emptyMap()
     private var pending: Pending? = null
+    // Only de-identified totals for this foreground lease and calendar day.
+    private var accumulated: Map<Key, Counts> = emptyMap()
 
     /** Retrieve only the current scope's exact retry object after an uncertain
      * persistence result. Recheck storage's data epoch before *every* write. */
     @Synchronized fun pendingBatch(currentScope: ConnectionScope?, currentDataEpoch: UUID): Batch? =
-        pending?.batch?.takeIf { currentScope == scope && currentDataEpoch == dataEpoch }
+        pending?.takeIf { it.intermediate == null }?.batch?.takeIf { currentScope == scope && currentDataEpoch == dataEpoch }
 
     /**
      * Consume the same actual /connections document already sampled for the
@@ -105,6 +110,7 @@ class RustTrafficDeltaWindow(
         siteForDomain: (String) -> String?,
         verifyNode: (String) -> Boolean,
         checkpoint: () -> Unit = {},
+        bufferOnly: Boolean = false,
     ): Batch? {
         if (pending != null || token.scope != scope || currentScope != scope ||
             currentDataEpoch != dataEpoch || capturedAtMillis !in 0..MAX_WALL_MILLIS ||
@@ -122,9 +128,19 @@ class RustTrafficDeltaWindow(
         val sites = HashMap<String, String>()
         val nodes = HashMap<String, Boolean>()
         val nextMarks = LinkedHashMap<UUID, Mark>()
-        val totals = HashMap<Key, Counts>()
+        // Retain already observed increments after a flow closes, even when
+        // it disappears before the next scheduled durable batch.
+        val totals = if (continuous) HashMap(accumulated) else HashMap()
         var uploadSum = 0L
         var downloadSum = 0L
+        val names = IntArray(Dimension.entries.size)
+        for ((key, counts) in totals) {
+            if (key.label.isNotEmpty()) names[key.dimension.ordinal]++
+            if (key.dimension == Dimension.APPLICATION) {
+                uploadSum += counts.up
+                downloadSum += counts.down
+            }
+        }
         // Previously seen but absent IDs are retained only as bounded
         // high-water marks. If they reappear, don't attribute the missing
         // interval. Current sample IDs always have priority on capacity.
@@ -133,8 +149,8 @@ class RustTrafficDeltaWindow(
             val now = row.counters ?: continue
             val labels = labels(row, projected, sites, nodes, verifyApplication, siteForDomain, verifyNode)
             val old = marks[row.id]
-            nextMarks[row.id] = Mark(maxOf(old?.up ?: 0L, now.upload), maxOf(old?.down ?: 0L, now.download), nextSequence, labels)
-            if (!continuous || old == null || old.seen != sequence ||
+            nextMarks[row.id] = Mark(maxOf(old?.up ?: 0L, now.upload), maxOf(old?.down ?: 0L, now.download), token.sampleId, labels)
+            if (!continuous || old == null || old.seen != prior?.token?.sampleId ||
                 now.upload < old.up || now.download < old.down) continue
             val up = now.upload - old.up
             val down = now.download - old.down
@@ -147,7 +163,13 @@ class RustTrafficDeltaWindow(
             fun add(dimension: Dimension, previous: String, current: String) {
                 // No backfill of a changed late app identity or uncertain
                 // website/leaf attribution over the elapsed interval.
-                val key = Key(dimension, current.takeIf { it == previous }.orEmpty())
+                var key = Key(dimension, current.takeIf { it == previous }.orEmpty())
+                // One unknown bucket fits in the 4096 rows per dimension
+                // even when every poll sees a completely different set.
+                if (key.label.isNotEmpty() && key !in totals) {
+                    if (names[dimension.ordinal] >= MAX_NAMES_PER_DIMENSION) key = Key(dimension, "")
+                    else names[dimension.ordinal]++
+                }
                 val p = totals[key] ?: Counts(0, 0)
                 totals[key] = Counts(p.up + up, p.down + down)
             }
@@ -161,12 +183,12 @@ class RustTrafficDeltaWindow(
             if (nextMarks.size >= MAX_MARKS) break
             nextMarks.putIfAbsent(id, mark)
         }
-        val entries = totals.map { (key, count) ->
+        val entries = if (bufferOnly) emptyList() else totals.map { (key, count) ->
             Delta(key.dimension, key.label, count.up, count.down)
         }.sortedWith(compareBy<Delta> { it.dimension.ordinal }.thenBy { it.label })
         checkpoint()
         val batch = Batch(scope, dataEpoch, nextSequence, capturedAtMillis, token.elapsedNanos, zoneId, entries)
-        pending = Pending(batch, capture, nextMarks)
+        pending = Pending(batch, capture, nextMarks, totals.takeIf { bufferOnly })
         return batch
     }
 
@@ -176,6 +198,22 @@ class RustTrafficDeltaWindow(
      * Never use this for an already published/attempted durable batch. */
     @Synchronized internal fun discardUnpublished(batch: Batch) {
         if (pending?.batch === batch) pending = null
+    }
+
+    /** Consume a single intermediate observation. It can never confirm a
+     * durable batch or advance its sequence. Caller holds the view permit. */
+    @Synchronized fun acceptObservation(
+        currentScope: ConnectionScope, currentDataEpoch: UUID, nextSequence: Long, issuedElapsedMs: Long,
+    ): Boolean {
+        val p = pending ?: return false
+        val totals = p.intermediate ?: return false
+        if (currentScope != scope || currentDataEpoch != dataEpoch || nextSequence != p.batch.sequence ||
+            p.batch.elapsedNanos / 1_000_000L < issuedElapsedMs) return false
+        accumulated = totals
+        marks = p.marks
+        lastCapture = p.capture
+        pending = null
+        return true
     }
 
     /** Acknowledge only after the storage transaction readback proves this
@@ -189,7 +227,8 @@ class RustTrafficDeltaWindow(
     ): Boolean {
         val p = pending ?: return false
         if (currentScope != scope || currentDataEpoch != dataEpoch ||
-            p.batch !== batch || appliedSequence != batch.sequence) return false
+            p.intermediate != null || p.batch !== batch || appliedSequence != batch.sequence) return false
+        accumulated = emptyMap()
         sequence = batch.sequence
         marks = p.marks
         lastCapture = p.capture
@@ -260,6 +299,7 @@ class RustTrafficDeltaWindow(
     }
 
     companion object {
+        private const val MAX_NAMES_PER_DIMENSION = 4095
         private const val MAX_MARKS = 8192 // double one 4096-row tracker response
         private const val MAX_LABEL = 128
         private const val MAX_PACKAGE_CHECKS = 128

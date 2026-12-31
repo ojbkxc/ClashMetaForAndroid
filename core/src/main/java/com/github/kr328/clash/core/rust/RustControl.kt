@@ -127,16 +127,11 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
         val nodes = read.nodes()
         var historyDocument: JsonObject? = null
         var receipt: RustTrafficCaptureRequest.Receipt? = null
-        val raw = try {
-            if (historyCapture == null) {
-                // The ordinary hot path has no additional lease work,
-                // clock reads, history decoding, or request.
-                read.connections(includeIds = true)
-            } else {
-                val document = read.connectionsDocument()
-                // Capture time belongs to this real response, before either
-                // parser or package verification. A history-only failure
-                // must not hide a valid live ranking.
+        val projected = try {
+            val document = read.connectionsDocument()
+            // Stamp the authenticated response before either projection.
+            // Failure of the optional history lease does not hide live rows.
+            if (historyCapture != null) {
                 receipt = try {
                     historyCapture.receipt(profileId, generation)
                 } catch (cancelled: CancellationException) {
@@ -145,19 +140,23 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
                     read.checkpoint()
                     null
                 }
-                val ranking = RustActiveTraffic.parse(document, read::checkpoint, includeIds = true)
-                if (receipt != null) historyDocument = document
-                ranking
             }
+            val ranking = RustActiveTraffic.project(document, read::checkpoint, includeIds = true)
+            if (receipt != null) historyDocument = document
+            ranking
         } catch (e: RustControlException) {
             read.checkpoint()
             if (nodes.isNullOrEmpty()) throw e
             // An oversized or malformed connection list must not hide valid node totals.
             // There is no accepted raw response for persistent history here.
-            """{"scope":"active","complete":false,"entries":[]}"""
+            buildJsonObject {
+                put("scope", "active")
+                put("complete", false)
+                put("entries", JsonArray(emptyList()))
+            }
         }
         read.checkpoint()
-        val result = ActiveTrafficReducer.reduce(raw, profileId, generation, read.ep.ranking,
+        val result = ActiveTrafficReducer.reduceDocument(projected, profileId, generation, read.ep.ranking,
             siteForHost, nodes, verifyApplication)
         read.checkpoint()
         val currentDocument = historyDocument

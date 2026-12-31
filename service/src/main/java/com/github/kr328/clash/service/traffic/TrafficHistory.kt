@@ -266,12 +266,15 @@ internal class TrafficHistoryStore(
     }
 
     /** Cheap, foreground-only admission before a native sample. No timer/worker.
-     * Caller keeps at most one in-flight capture and reads once every 30s;
+     * Caller keeps at most one in-flight capture and writes at most once every 30s;
      * pending durable retries use append's exact receipt path, not a new capture. */
     @Synchronized
+    fun canObserve(authority: TrafficHistoryLease, nowMillis: Long, elapsedNanos: Long): Boolean =
+        lease === authority && uncertain == null && nowMillis >= captureHighWater && elapsedNanos >= 0
+
+    @Synchronized
     fun canCapture(authority: TrafficHistoryLease, nowMillis: Long, elapsedNanos: Long): Boolean = try {
-        lease === authority && uncertain == null && nowMillis >= captureHighWater && elapsedNanos >= 0 &&
-            cadenceReady(captureLast, authority.scope, nowMillis, elapsedNanos)
+        canObserve(authority, nowMillis, elapsedNanos) && cadenceReady(captureLast, authority.scope, nowMillis, elapsedNanos)
     } catch (_: Exception) { false }
 
     private fun cadenceReady(last: Last?, scope: ConnectionScope, at: Long, elapsed: Long): Boolean {
