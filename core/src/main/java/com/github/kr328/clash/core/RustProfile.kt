@@ -2,6 +2,7 @@ package com.github.kr328.clash.core
 
 import com.github.kr328.clash.core.bridge.Bridge
 import com.github.kr328.clash.core.rust.RustEngineRuntime
+import com.github.kr328.clash.core.rust.RustGeoUnavailable
 import com.github.kr328.clash.core.rust.RustModeOverrideStore
 import com.github.kr328.clash.core.rust.RustModeOverrides
 import java.io.File
@@ -24,8 +25,9 @@ internal object RustProfile {
         }
         return prepared.substring(3).also {
             val valid = try { RustEngineRuntime.validate(it) }
+                catch (e: RustGeoUnavailable) { throw e }
                 catch (_: Exception) { throw IllegalStateException("subscription:rust:core") }
-            check(valid) { "subscription:rust:format" }
+            check(valid) { "subscription:rust:loader" }
         }
     }
 

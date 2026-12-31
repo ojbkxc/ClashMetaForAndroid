@@ -17,6 +17,7 @@ object RustVpnStartIssue {
         "subscription:rust:rules", "subscription:rust:app-routes",
         WEBSITE_ROUTES, "subscription:rust:options",
         "subscription:rust:providers", "subscription:rust:dns", "subscription:rust:format",
+        "subscription:rust:geo", "subscription:rust:loader",
         "subscription:rust:dns:enable",
         "subscription:rust:dns:enhanced-mode",
         "subscription:rust:dns:fake-ip-range",

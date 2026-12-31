@@ -36,6 +36,7 @@ class RustVpnStartIssueTest {
         val profile = listOf("subscription:rust:dns", "subscription:rust:providers", "subscription:rust:options",
             "subscription:rust:credentials", "subscription:rust:protocol", "subscription:rust:rules",
             "subscription:rust:app-routes", "subscription:rust:website-routes", "subscription:rust:format",
+            "subscription:rust:geo", "subscription:rust:loader",
             "subscription:storage:recovery", "subscription:storage",
             RustVpnStartIssue.PROFILE_MISSING, RustVpnStartIssue.PROFILE_SELECTION)
         for (code in profile) {

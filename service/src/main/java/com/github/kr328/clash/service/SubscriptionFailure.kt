@@ -28,6 +28,8 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
     RustDnsPolicy(R.string.subscription_issue_rust_dns_policy),
     RustOptions(R.string.subscription_issue_rust_options),
     RustFormat(R.string.subscription_issue_rust_format),
+    RustGeo(R.string.subscription_issue_rust_geo),
+    RustLoader(R.string.subscription_issue_rust_loader),
     RustCore(R.string.subscription_issue_rust_core),
     Gone(R.string.subscription_issue_link),
     Busy(R.string.subscription_issue_busy, true),
@@ -44,7 +46,7 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
         RustCredentials, RustProtocol, RustRules, RustAppRoutes, RustWebsiteRoutes, RustProviders,
         RustDns, RustDnsEnable, RustDnsMode, RustDnsRange, RustDnsListen, RustDnsIpv6, RustDnsFilter,
         RustDnsNameserver, RustDnsDefaultNameserver, RustDnsProxyNameserver, RustDnsPolicy,
-        RustOptions, RustFormat, RustCore
+        RustOptions, RustFormat, RustGeo, RustLoader, RustCore
     )
 
     /** Keep a disabled schedule disabled; permanent failures retry on the normal interval. */
@@ -130,6 +132,8 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
                 "subscription:rust:dns:policy" -> RustDnsPolicy
                 "subscription:rust:options" -> RustOptions
                 "subscription:rust:format" -> RustFormat
+                "subscription:rust:geo" -> RustGeo
+                "subscription:rust:loader" -> RustLoader
                 "subscription:rust:core" -> RustCore
                 "subscription:cert" -> Certificate
                 "subscription:network" -> Offline

@@ -31,6 +31,8 @@
     <string name="subscription_issue_rust_dns">Rust 预览版暂不支持此订阅的 DNS 设置。原订阅未修改，此类配置请暂用 Go 版。</string>
     <string name="subscription_issue_rust_options">Rust 版暂不支持订阅中的 本地监听或其他高级选项，请使用兼容配置或 Go 版。原订阅未修改。</string>
     <string name="subscription_issue_rust_format">Rust 内核未通过订阅校验。原订阅未修改。</string>
+    <string name="subscription_issue_rust_geo">Rust 地区数据库未能准备，请检查存储空间并重试。原订阅未修改。</string>
+    <string name="subscription_issue_rust_loader">Rust 内核无法载入该配置。原订阅未修改。</string>
     <string name="subscription_issue_rust_core">Rust 内核无法进行订阅校验，请检查安装包并使用已验证版本。原订阅未修改。</string>
     <string name="subscription_issue_rust_dns_enable">Rust 预览版暂不支持此订阅的DNS 启用设置（dns.enable）。原订阅未修改，请暂用 Go 版。</string>
     <string name="subscription_issue_rust_dns_enhanced_mode">Rust 预览版暂不支持此订阅的DNS 工作模式（dns.enhanced-mode）。原订阅未修改，请暂用 Go 版。</string>

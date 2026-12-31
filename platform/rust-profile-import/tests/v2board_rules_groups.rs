@@ -81,3 +81,51 @@ fn still_rejects_process_and_non_terminal_final_and_unknown_group_use() {
         Some(ImportError::Groups)
     );
 }
+
+#[test]
+fn mixed_twenty_two_nodes_with_geo_rules_keeps_primary_and_group_order() {
+    use serde_json::json;
+    let nodes: Vec<Value> = (1..=22)
+        .map(|i| {
+            let name = format!("fixture-{i:02}");
+            let server = format!("192.0.2.{}", i + 10);
+            if i <= 7 {
+                json!({"name":name,"type":"anytls","server":server,"port":443,
+                    "password":"offline-fixture","sni":"fixture.invalid","udp":true,
+                    "alpn":["h2","http/1.1"],"client-fingerprint":"chrome","skip-cert-verify":true})
+            } else if i <= 18 {
+                json!({"name":name,"type":"hysteria2","server":server,"port":443,
+                    "password":"offline-fixture","sni":"fixture.invalid","udp":true,
+                    "obfs":"salamander","obfs-password":"offline-fixture","skip-cert-verify":true})
+            } else {
+                json!({"name":name,"type":"vless","server":server,"port":443,
+                    "uuid":"00000000-0000-4000-8000-000000000001","tls":true,"udp":true,
+                    "servername":"fixture.invalid","client-fingerprint":"chrome",
+                    "flow":"xtls-rprx-vision","reality-opts":{"public-key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","short-id":"1234"}})
+            }
+        })
+        .collect();
+    let names: Vec<Value> = nodes.iter().map(|n| n["name"].clone()).collect();
+    let mut selectable = vec![json!("Auto"), json!("Backup")];
+    selectable.extend(names.iter().cloned());
+    let source = json!({"mode":"rule","proxies":nodes,"proxy-groups":[
+        {"name":"Routes","type":"select","proxies":selectable},
+        {"name":"Auto","type":"url-test","proxies":names,"url":"https://fixture.invalid/health","interval":300},
+        {"name":"Backup","type":"fallback","proxies":names,"url":"https://fixture.invalid/health","interval":300}],
+        "dns":{"enable":true,"enhanced-mode":"fake-ip","fake-ip-range":"198.18.0.1/16","ipv6":false,
+            "nameserver":["192.0.2.53"],"default-nameserver":["198.51.100.53"],"proxy-server-nameserver":["203.0.113.53"]},
+        "rules":["DOMAIN-SUFFIX,fixture.invalid,Routes","GEOIP,CN,DIRECT,no-resolve","MATCH,Routes"]});
+    let bytes = serde_json::to_vec(&source).unwrap();
+    let normalized =
+        normalize(&bytes, Origin::Fetched).expect("synthetic mixed native subscription");
+    assert_eq!(normalized.primary_bytes(), &bytes);
+    let runtime: Value = serde_json::from_str(&checked_runtime(&bytes).unwrap()).unwrap();
+    assert_eq!(runtime["proxies"].as_array().unwrap().len(), 22);
+    assert_eq!(
+        runtime["proxy-groups"][0]["proxies"],
+        source["proxy-groups"][0]["proxies"]
+    );
+    assert_eq!(runtime["proxy-groups"][1]["type"], "url-test");
+    assert_eq!(runtime["proxy-groups"][2]["type"], "fallback");
+    assert_eq!(runtime["rules"], source["rules"]);
+}

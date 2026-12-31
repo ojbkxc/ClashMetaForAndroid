@@ -6,6 +6,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.annotation.Keep
+import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.core.ObservedTrafficWindow
 import com.github.kr328.clash.core.model.TunnelState
 import io.github.madeye.meow.core.MeowCore
@@ -65,6 +66,7 @@ object RustEngineRuntime {
     @Volatile private var endpoint: RustControllerEndpoint? = null
     private var ownedTun: ParcelFileDescriptor? = null
     private var ownsNative = false
+    private var activeGeoHome: File? = null
     private var tunIpv6: Boolean? = null
     private var lastNetwork: String? = null
     private var dns = emptyList<String>()
@@ -90,10 +92,10 @@ object RustEngineRuntime {
         check(!ownsNative) { "Rust 内核已启动，请勿重复连接" }
         require(mode in setOf("", "rule", "global", "direct")) { "Rust 内核运行模式无效" }
         require(yaml.isNotBlank() && yaml.length <= MAX_CONFIG) { "Rust 配置为空或过大" }
+        RustGeoRuntimeHome.prepare(Global.application.filesDir.resolve("clash"), home)
         val bytes = yaml.toByteArray(Charsets.UTF_8)
         require(bytes.size <= MAX_CONFIG) { "Rust 配置过大" }
         val preparedDigest = RustNodeShares.digestBytes(bytes)
-        check(home.isDirectory || home.mkdirs()) { "无法准备 Rust 内核的私有运行目录" }
 
         // Rust reads this conventional filename during startup and retains the parsed configuration.
         // The controller token is never written here. A temp+rename prevents native fallback to a partial file.
@@ -108,6 +110,7 @@ object RustEngineRuntime {
             failure = "Rust 内核初始化失败"
             val core = MeowCore
             core.nativeSetHomeDir(home.absolutePath)
+            activeGeoHome = home
             core.nativeSetSystemDns(dns.toTypedArray())
             val port = ServerSocket(0, 1, localhost).use { it.localPort }
             val secret = ByteArray(32).also(random::nextBytes).joinToString("") {
@@ -240,9 +243,13 @@ object RustEngineRuntime {
         if (yaml.isBlank() || yaml.length > MAX_CONFIG || yaml.toByteArray(Charsets.UTF_8).size > MAX_CONFIG) return false
         return try {
             if (!ownsNative) {
-                runCatching { com.github.kr328.clash.common.Global.application.filesDir.resolve("clash") }
-                    .getOrNull()?.takeIf { it.isDirectory }
-                    ?.let { MeowCore.nativeSetHomeDir(it.absolutePath) }
+                val app = Global.application
+                val home = app.noBackupFilesDir.resolve("rust-validation/meow")
+                RustGeoRuntimeHome.prepare(app.filesDir.resolve("clash"), home)
+                MeowCore.nativeSetHomeDir(home.absolutePath)
+            } else {
+                val home = activeGeoHome ?: throw RustGeoUnavailable()
+                RustGeoRuntimeHome.verify(home)
             }
             MeowCore.nativeValidateConfig(yaml) == 0
         } catch (_: LinkageError) { throw IllegalStateException("Rust 内核组件未能载入，请检查安装包") }
@@ -311,6 +318,7 @@ object RustEngineRuntime {
         endpoint = null
         tunIpv6 = null
         RustControl.invalidate()
+        activeGeoHome = null
         if (!ownsNative) return
         try {
             // Request shutdown before closing our dup. The pinned FFI additionally owns a

@@ -31,6 +31,8 @@
     <string name="subscription_issue_rust_dns">This Rust preview cannot yet apply the DNS settings in this subscription. Use a compatible configuration or the Go build. Your existing subscription is unchanged.</string>
     <string name="subscription_issue_rust_options">This Rust build does not yet support the subscription’s local listener or other advanced options. Use a compatible configuration or the Go build. Your existing subscription is unchanged.</string>
     <string name="subscription_issue_rust_format">The Rust core could not validate this subscription. Your existing subscription is unchanged.</string>
+    <string name="subscription_issue_rust_geo">Rust could not prepare its local country database. Check storage and try again. Your subscription is unchanged.</string>
+    <string name="subscription_issue_rust_loader">Rust could not load this configuration. Your subscription is unchanged.</string>
     <string name="subscription_issue_rust_core">The Rust core is unavailable for subscription validation. Check the installed app and use a verified build. Your existing subscription is unchanged.</string>
     <string name="subscription_issue_rust_dns_enable">This Rust preview cannot apply the subscription’s DNS enable (dns.enable). Your existing subscription is unchanged. Use the Go build.</string>
     <string name="subscription_issue_rust_dns_enhanced_mode">This Rust preview cannot apply the subscription’s DNS mode (dns.enhanced-mode). Your existing subscription is unchanged. Use the Go build.</string>
