@@ -229,21 +229,24 @@ def _copy_web_ui(src: Path, dst: Path) -> None:
 def _readme_text(version: str, target: str, label: str, ext: str, native_smoke: bool) -> str:
     prefix = "" if ext else "./"
     smoke_note = (
-        "Native host smoke checks executed (-v / --version / offline -t)."
+        "Native host smoke checks executed (-v / --version / offline -t / desktop --version & unit tests)."
         if native_smoke
         else "Cross-compiled release artifact; native execution on target hardware was not run in CI."
     )
     return (
-        f"LanXing Network (lxseek) Multi-Platform Rust Core/CLI Preview\n"
+        f"LanXing Network (lxseek) Multi-Platform Rust Desktop Preview\n"
         f"Version: desktop-v{version} ({label} / {target})\n"
         f"Pinned upstream engine: meow-rs {PINNED_MEOW_COMMIT}\n\n"
         f"Usage:\n"
+        f"  {prefix}lxseek-desktop{ext}              # Start local service, tray (Win/Mac), and desktop UI\n"
+        f"  {prefix}lxseek-desktop{ext} --service    # Start headless local loopback web service\n"
         f"  {prefix}lxseek{ext} -t -f config.yaml   # Validate a config offline\n"
-        f"  {prefix}lxseek{ext} -f config.yaml      # Start proxy core\n"
+        f"  {prefix}lxseek{ext} -f config.yaml      # Start proxy core directly\n"
         f"  {prefix}lxseek-cli{ext} --help          # Inspect control CLI commands\n\n"
         f"Notice:\n"
-        f"  - Core/CLI preview build only: no GUI installer, no OS code-signing/notarization.\n"
-        f"  - web-ui/ holds offline static assets (not automatically bound to a public port).\n"
+        f"  - Portable desktop preview: no MSI/NSIS/DMG installer, no OS code-signing/notarization.\n"
+        f"  - Local service binds strictly to 127.0.0.1 with a random per-session token.\n"
+        f"  - Windows system proxy is managed via HKCU Internet Settings and restored on exit.\n"
         f"  - On Windows, wintun.dll (0.14.1, signed official build) is included for TUN mode.\n"
         f"  - {smoke_note}\n"
         f"  - Independent from Android v{version} APK releases.\n"
@@ -281,6 +284,7 @@ def package_target(
     target: str,
     meow_bin: Path,
     cli_bin: Path,
+    desktop_bin: Path,
     meow_license: Path,
     repo_root: Path,
     outdir: Path,
@@ -303,6 +307,7 @@ def package_target(
 
     meow_info = verify_binary(meow_bin, target)
     cli_info = verify_binary(cli_bin, target)
+    desktop_info = verify_binary(desktop_bin, target)
 
     for required in (repo_root / "LICENSE", repo_root / "NOTICE", meow_license):
         if not required.is_file():
@@ -317,11 +322,14 @@ def package_target(
 
         core_dst = staging / f"lxseek{ext}"
         cli_dst = staging / f"lxseek-cli{ext}"
+        desktop_dst = staging / f"lxseek-desktop{ext}"
         shutil.copyfile(meow_bin, core_dst)
         shutil.copyfile(cli_bin, cli_dst)
+        shutil.copyfile(desktop_bin, desktop_dst)
         mode = 0o755 if not ext else 0o644
         core_dst.chmod(mode)
         cli_dst.chmod(mode)
+        desktop_dst.chmod(mode)
 
         _copy_web_ui(repo_root / "platform" / "web-ui", staging / "web-ui")
         shutil.copyfile(repo_root / "LICENSE", staging / "LICENSE")
@@ -348,7 +356,7 @@ def package_target(
         )
 
         manifest = {
-            "product": "lxseek-rust-core-cli-preview",
+            "product": "lxseek-rust-desktop-preview",
             "version": f"desktop-v{version}",
             "source_sha": source_sha,
             "meow_commit": meow_commit,
@@ -357,10 +365,12 @@ def package_target(
             "os": spec["os"],
             "arch": spec["arch"],
             "native_smoke_executed": native_smoke,
+            "desktop_gui": True,
             "gui_installer": False,
             "os_code_signed": False,
             "core_binary": {**meow_info, "packaged_name": core_dst.name},
             "cli_binary": {**cli_info, "packaged_name": cli_dst.name},
+            "desktop_binary": {**desktop_info, "packaged_name": desktop_dst.name},
         }
         if wintun_meta is not None:
             manifest["wintun_dll"] = wintun_meta
@@ -480,16 +490,16 @@ def consolidate_dist(
     out_sums.write_text("\n".join(sum_lines) + "\n", encoding="utf-8", newline="\n")
 
     table_lines = [
-        f"## 蓝星网络 多平台 Rust 核心/CLI 预览版 (`desktop-v{version}`)",
+        f"## 蓝星网络 多平台 Rust 桌面服务与界面预览版 (`desktop-v{version}`)",
         "",
         f"- **源码提交**：`{source_sha}`",
         f"- **固定上游引擎**：`meow-rs` `v0.34.1` (`{PINNED_MEOW_COMMIT}`)",
         "- **渠道隔离**：本预发布版为独立 `desktop-v*` 渠道，**不会**替换 Android `Latest`（`v2.0.4`）或回退版 `v2.0.3`。",
-        "- **Windows 说明**：同时提供可直接下载的独立单文件 `.exe`（`lxseek-rust-v{0}-windows-*.exe`）以及包含 `lxseek.exe`、`lxseek-cli.exe`、已校验 SHA-256 的官方 `wintun.dll`（0.14.1）、静态 `web-ui/` 与许可证的 `.zip` 便携包。".format(
+        "- **Windows 说明**：便携 `.zip` 解压后双击 **`lxseek-desktop.exe`** 即可启动本地服务、系统托盘与桌面界面（内含 `lxseek.exe`、`lxseek-cli.exe`、已校验 SHA-256 的官方 `wintun.dll` 0.14.1 与静态资源）；独立单文件 `lxseek-rust-v{0}-windows-*.exe` 为命令行核心可执行程序。".format(
             version
         ),
-        "- **macOS / Linux 说明**：提供包含 `lxseek`、`lxseek-cli`、静态 `web-ui/` 与许可证的 `.tar.gz` 压缩包。",
-        "- **重要边界声明**：当前为无 GUI 安装器的**核心/CLI 预览包**；未经过 Windows 代码签名、macOS 公证或桌面真机 TUN/系统服务验收。交叉编译架构已在表格中如实标注。",
+        "- **macOS / Linux 说明**：`.tar.gz` 内含 `lxseek-desktop`（桌面服务与界面，支持 `--service` 无头本地服务模式）、`lxseek`、`lxseek-cli`、静态 `web-ui/` 与许可证。",
+        "- **重要边界声明**：当前为绿色便携预览包（无 MSI/NSIS/DMG 安装器）；未经过 Windows 代码签名、macOS 公证或桌面真机 GUI/TUN 验收。交叉编译架构已在表格中如实标注。",
         "",
         "| 平台 | 文件 | 大小 (B) | SHA-256 前 12 位 | 验证状态 |",
         "| --- | --- | ---: | --- | --- |",
@@ -525,6 +535,7 @@ def main(argv: list[str] | None = None) -> int:
     p_pkg.add_argument("--target", required=True)
     p_pkg.add_argument("--meow-bin", type=Path, required=True)
     p_pkg.add_argument("--cli-bin", type=Path, required=True)
+    p_pkg.add_argument("--desktop-bin", type=Path, required=True)
     p_pkg.add_argument("--meow-license", type=Path, required=True)
     p_pkg.add_argument("--repo-root", type=Path, required=True)
     p_pkg.add_argument("--outdir", type=Path, required=True)
@@ -551,6 +562,7 @@ def main(argv: list[str] | None = None) -> int:
             target=args.target,
             meow_bin=args.meow_bin,
             cli_bin=args.cli_bin,
+            desktop_bin=args.desktop_bin,
             meow_license=args.meow_license,
             repo_root=args.repo_root,
             outdir=args.outdir,

@@ -137,8 +137,10 @@ class PackageRustDesktopTest(unittest.TestCase):
                 ext = str(spec["ext"])
                 meow_bin = bins / f"meow{ext}"
                 cli_bin = bins / f"meow-cli{ext}"
+                desktop_bin = bins / f"lxseek-desktop{ext}"
                 meow_bin.write_bytes(make_fake_binary(target))
                 cli_bin.write_bytes(make_fake_binary(target))
+                desktop_bin.write_bytes(make_fake_binary(target))
                 wintun_dir = None
                 if spec["os"] == "windows":
                     wintun_dir = bins / "wintun"
@@ -152,6 +154,7 @@ class PackageRustDesktopTest(unittest.TestCase):
                     target=target,
                     meow_bin=meow_bin,
                     cli_bin=cli_bin,
+                    desktop_bin=desktop_bin,
                     meow_license=meow_lic,
                     repo_root=repo,
                     outdir=dist,
@@ -170,10 +173,16 @@ class PackageRustDesktopTest(unittest.TestCase):
                 names = set(zf.namelist())
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/lxseek.exe", names)
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/lxseek-cli.exe", names)
+                self.assertIn("lxseek-rust-v2.0.4-windows-amd64/lxseek-desktop.exe", names)
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/wintun.dll", names)
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/LICENSE.wintun.txt", names)
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/web-ui/index.html", names)
                 self.assertFalse(any("/tests/" in n for n in names))
+                manifest = json.loads(
+                    zf.read("lxseek-rust-v2.0.4-windows-amd64/BUILD-MANIFEST.json").decode("utf-8")
+                )
+                self.assertTrue(manifest["desktop_gui"])
+                self.assertEqual(manifest["desktop_binary"]["packaged_name"], "lxseek-desktop.exe")
                 self.assertEqual(
                     zf.read("lxseek-rust-v2.0.4-windows-amd64/lxseek.exe"),
                     win_exe.read_bytes(),
@@ -185,6 +194,7 @@ class PackageRustDesktopTest(unittest.TestCase):
                 names = set(tf.getnames())
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-cli", names)
+                self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-desktop", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/BUILD-MANIFEST.json", names)
                 self.assertFalse(any("/tests" in n for n in names))
 
@@ -202,6 +212,7 @@ class PackageRustDesktopTest(unittest.TestCase):
             self.assertIn("原生冒烟通过", notes_text)
             self.assertIn("交叉编译（未实机运行）", notes_text)
             self.assertIn("desktop-v2.0.4", notes_text)
+            self.assertIn("lxseek-desktop.exe", notes_text)
 
             # Tampering a payload must fail consolidation
             win_exe.write_bytes(make_pe(0x8664) + b"x")
@@ -221,8 +232,12 @@ class PackageRustDesktopTest(unittest.TestCase):
             meow_lic = make_repo_skeleton(repo)
             meow_bin = root / "meow.exe"
             cli_bin = root / "meow-cli.exe"
+            desktop_bin = root / "lxseek-desktop.exe"
+            bad_desktop_bin = root / "lxseek-desktop-arm64.exe"
             meow_bin.write_bytes(make_pe(0x8664))
             cli_bin.write_bytes(make_pe(0x8664))
+            desktop_bin.write_bytes(make_pe(0x8664))
+            bad_desktop_bin.write_bytes(make_pe(0xAA64))
 
             with self.assertRaises(ValueError):
                 package_target(
@@ -230,6 +245,7 @@ class PackageRustDesktopTest(unittest.TestCase):
                     target="x86_64-pc-windows-msvc",
                     meow_bin=meow_bin,
                     cli_bin=cli_bin,
+                    desktop_bin=desktop_bin,
                     meow_license=meow_lic,
                     repo_root=repo,
                     outdir=root / "out",
@@ -243,6 +259,22 @@ class PackageRustDesktopTest(unittest.TestCase):
                     target="x86_64-pc-windows-msvc",
                     meow_bin=meow_bin,
                     cli_bin=cli_bin,
+                    desktop_bin=desktop_bin,
+                    meow_license=meow_lic,
+                    repo_root=repo,
+                    outdir=root / "out",
+                    source_sha="b" * 40,
+                    meow_commit=PINNED_MEOW_COMMIT,
+                    native_smoke=True,
+                    wintun_dir=None,
+                )
+            with self.assertRaises(ValueError):
+                package_target(
+                    version="2.0.4",
+                    target="x86_64-pc-windows-msvc",
+                    meow_bin=meow_bin,
+                    cli_bin=cli_bin,
+                    desktop_bin=bad_desktop_bin,
                     meow_license=meow_lic,
                     repo_root=repo,
                     outdir=root / "out",

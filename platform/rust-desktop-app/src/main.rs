@@ -1,0 +1,489 @@
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
+
+mod core;
+mod meow_api;
+mod profiles;
+mod server;
+mod sysproxy;
+
+use crate::core::{default_data_dir, CoreSupervisor};
+use crate::profiles::{atomic_write, random_hex, ProfileStore};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use crate::server::open_in_browser;
+use crate::server::{bind_loopback_listener, spawn_server, AppState};
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
+
+#[derive(Clone, Debug)]
+enum AppEvent {
+    ShowWindow,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    ToggleCore,
+    #[cfg(windows)]
+    ToggleSysProxy,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    OpenBrowser,
+    Quit,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RuntimeInfo {
+    port: u16,
+    token: String,
+    pid: u32,
+}
+
+struct CliArgs {
+    version: bool,
+    service: bool,
+    minimized: bool,
+    port: Option<u16>,
+    data_dir: Option<PathBuf>,
+}
+
+fn parse_args() -> CliArgs {
+    let mut out = CliArgs {
+        version: false,
+        service: false,
+        minimized: false,
+        port: None,
+        data_dir: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-v" | "--version" => out.version = true,
+            "--service" | "--headless" => out.service = true,
+            "--minimized" | "--tray" => out.minimized = true,
+            "--port" => {
+                if let Some(v) = it.next() {
+                    out.port = v.parse::<u16>().ok();
+                }
+            }
+            "--data-dir" => {
+                if let Some(v) = it.next() {
+                    out.data_dir = Some(PathBuf::from(v));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn runtime_file(data_dir: &Path) -> PathBuf {
+    data_dir.join("runtime.json")
+}
+
+fn try_handover_existing_instance(data_dir: &Path, show_window: bool) -> bool {
+    let path = runtime_file(data_dir);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return false;
+    };
+    let Ok(info) = serde_json::from_slice::<RuntimeInfo>(&bytes) else {
+        return false;
+    };
+    let ok = send_loopback_request(info.port, "GET", "/api/health", &info.token)
+        .map(|r| r.starts_with("HTTP/1.1 200"))
+        .unwrap_or(false);
+    if !ok {
+        return false;
+    }
+    if show_window {
+        let _ = send_loopback_request(info.port, "POST", "/api/window/show", &info.token);
+    }
+    true
+}
+
+fn send_loopback_request(port: u16, method: &str, path: &str, token: &str) -> Result<String, ()> {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream =
+        TcpStream::connect_timeout(&addr, Duration::from_millis(400)).map_err(|_| ())?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).map_err(|_| ())?;
+    let mut buf = [0u8; 512];
+    let n = stream.read(&mut buf).map_err(|_| ())?;
+    Ok(String::from_utf8_lossy(&buf[..n]).to_string())
+}
+
+fn decode_logo_rgba() -> Option<(Vec<u8>, u32, u32)> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(PNG_LOGO));
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let bytes = &buf[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => bytes.to_vec(),
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for px in bytes.as_chunks::<3>().0 {
+                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+            out
+        }
+        png::ColorType::GrayscaleAlpha => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for px in bytes.as_chunks::<2>().0 {
+                out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+            }
+            out
+        }
+        png::ColorType::Grayscale => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for &g in bytes {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            out
+        }
+        png::ColorType::Indexed => return None,
+    };
+    Some((rgba, info.width, info.height))
+}
+
+fn write_runtime_info(data_dir: &Path, port: u16, token: &str) {
+    let info = RuntimeInfo {
+        port,
+        token: token.to_string(),
+        pid: std::process::id(),
+    };
+    if let Ok(json) = serde_json::to_vec_pretty(&info) {
+        let _ = atomic_write(&runtime_file(data_dir), &json);
+    }
+}
+
+fn remove_runtime_info(data_dir: &Path) {
+    let _ = std::fs::remove_file(runtime_file(data_dir));
+}
+
+fn main() {
+    let args = parse_args();
+    if args.version {
+        println!("lxseek-desktop {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
+    let data_dir = args.data_dir.unwrap_or_else(default_data_dir);
+    let profiles = match ProfileStore::new(data_dir.clone()) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("lxseek-desktop error: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    if try_handover_existing_instance(&data_dir, !args.service) {
+        return;
+    }
+
+    let settings = profiles.load_settings();
+    let preferred_port = args.port.unwrap_or(settings.service_port);
+    let (listener, port) = match bind_loopback_listener(preferred_port) {
+        Ok(res) => res,
+        Err(e) => {
+            eprintln!("lxseek-desktop error: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let token = random_hex(24);
+    let core = CoreSupervisor::new(data_dir.clone());
+    let shutdown = Arc::new(AtomicBool::new(false));
+    write_runtime_info(&data_dir, port, &token);
+
+    if args.service {
+        run_headless_service(listener, core, profiles, token, port, shutdown, data_dir);
+    } else {
+        run_desktop_shell(
+            listener,
+            core,
+            profiles,
+            token,
+            port,
+            shutdown,
+            data_dir,
+            args.minimized,
+        );
+    }
+}
+
+fn run_headless_service(
+    listener: std::net::TcpListener,
+    core: CoreSupervisor,
+    profiles: ProfileStore,
+    token: String,
+    port: u16,
+    shutdown: Arc<AtomicBool>,
+    data_dir: PathBuf,
+) {
+    let shutdown_quit = shutdown.clone();
+    let state = AppState {
+        core: core.clone(),
+        profiles,
+        token: token.clone(),
+        service_port: port,
+        service_mode: true,
+        has_tray: false,
+        on_show_window: Arc::new(|| {}),
+        on_quit: Arc::new(move || {
+            shutdown_quit.store(true, Ordering::Relaxed);
+        }),
+        shutdown: shutdown.clone(),
+    };
+    spawn_server(listener, state.clone());
+    println!("LXSEEK_SERVICE_URL=http://127.0.0.1:{port}/");
+    println!("LXSEEK_SERVICE_TOKEN={token}");
+    println!("LXSEEK_OPEN_URL=http://127.0.0.1:{port}/?token={token}");
+
+    while !shutdown.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    state.stop_core_and_restore_proxy();
+    remove_runtime_info(&data_dir);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_desktop_shell(
+    listener: std::net::TcpListener,
+    core: CoreSupervisor,
+    profiles: ProfileStore,
+    token: String,
+    port: u16,
+    shutdown: Arc<AtomicBool>,
+    data_dir: PathBuf,
+    start_minimized: bool,
+) {
+    use tao::dpi::LogicalSize;
+    use tao::event::{Event, WindowEvent};
+    use tao::event_loop::{ControlFlow, EventLoopBuilder};
+    use tao::window::{Icon as WindowIcon, WindowBuilder};
+    use wry::WebViewBuilder;
+
+    let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let proxy_show = proxy.clone();
+    let proxy_quit = proxy.clone();
+    let has_tray = cfg!(any(target_os = "windows", target_os = "macos"));
+
+    let state = AppState {
+        core: core.clone(),
+        profiles: profiles.clone(),
+        token: token.clone(),
+        service_port: port,
+        service_mode: false,
+        has_tray,
+        on_show_window: Arc::new(move || {
+            let _ = proxy_show.send_event(AppEvent::ShowWindow);
+        }),
+        on_quit: Arc::new(move || {
+            let _ = proxy_quit.send_event(AppEvent::Quit);
+        }),
+        shutdown: shutdown.clone(),
+    };
+    spawn_server(listener, state.clone());
+
+    let logo_rgba = decode_logo_rgba();
+    let mut win_builder = WindowBuilder::new()
+        .with_title("蓝星网络")
+        .with_inner_size(LogicalSize::new(1080.0, 740.0))
+        .with_min_inner_size(LogicalSize::new(760.0, 540.0))
+        .with_visible(!(start_minimized && has_tray));
+
+    if let Some((ref rgba, w, h)) = logo_rgba {
+        if let Ok(icon) = WindowIcon::from_rgba(rgba.clone(), w, h) {
+            win_builder = win_builder.with_window_icon(Some(icon));
+        }
+    }
+
+    let window = match win_builder.build(&event_loop) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("lxseek-desktop window error: {e}");
+            state.stop_core_and_restore_proxy();
+            remove_runtime_info(&data_dir);
+            std::process::exit(1);
+        }
+    };
+
+    let init_script = format!(
+        "window.__LXSEEK_TOKEN__ = {};",
+        serde_json::to_string(&token).unwrap_or_else(|_| "\"\"".to_string())
+    );
+    let webview_url = format!("http://127.0.0.1:{port}/");
+
+    let webview_result = {
+        let builder = WebViewBuilder::new()
+            .with_url(&webview_url)
+            .with_initialization_script(&init_script);
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android"
+        ))]
+        {
+            builder.build(&window)
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android"
+        )))]
+        {
+            use tao::platform::unix::WindowExtUnix;
+            use wry::WebViewBuilderExtUnix;
+            let vbox = window.default_vbox().expect("GTK vbox unavailable");
+            builder.build_gtk(vbox)
+        }
+    };
+
+    let _webview = match webview_result {
+        Ok(wv) => wv,
+        Err(e) => {
+            eprintln!("lxseek-desktop webview error: {e}");
+            state.stop_core_and_restore_proxy();
+            remove_runtime_info(&data_dir);
+            std::process::exit(1);
+        }
+    };
+
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let _tray_guard = {
+        use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+        use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+        let menu = Menu::new();
+        let item_show = MenuItem::with_id("show", "显示主窗口", true, None);
+        let item_toggle_core = MenuItem::with_id("toggle_core", "启动 / 停止代理核心", true, None);
+        #[cfg(windows)]
+        let item_toggle_sys =
+            MenuItem::with_id("toggle_sysproxy", "切换 Windows 系统代理", true, None);
+        let item_browser = MenuItem::with_id("browser", "在浏览器中打开", true, None);
+        let item_quit = MenuItem::with_id("quit", "退出蓝星网络", true, None);
+        let _ = menu.append(&item_show);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&item_toggle_core);
+        #[cfg(windows)]
+        let _ = menu.append(&item_toggle_sys);
+        let _ = menu.append(&item_browser);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&item_quit);
+
+        let mut tb = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_tooltip("蓝星网络");
+        if let Some((ref rgba, w, h)) = logo_rgba {
+            if let Ok(icon) = tray_icon::Icon::from_rgba(rgba.clone(), w, h) {
+                tb = tb.with_icon(icon);
+            }
+        }
+        let tray = tb.build().ok();
+
+        let p_menu = proxy.clone();
+        MenuEvent::set_event_handler(Some(move |ev: MenuEvent| match ev.id.0.as_str() {
+            "show" => {
+                let _ = p_menu.send_event(AppEvent::ShowWindow);
+            }
+            "toggle_core" => {
+                let _ = p_menu.send_event(AppEvent::ToggleCore);
+            }
+            #[cfg(windows)]
+            "toggle_sysproxy" => {
+                let _ = p_menu.send_event(AppEvent::ToggleSysProxy);
+            }
+            "browser" => {
+                let _ = p_menu.send_event(AppEvent::OpenBrowser);
+            }
+            "quit" => {
+                let _ = p_menu.send_event(AppEvent::Quit);
+            }
+            _ => {}
+        }));
+
+        let p_tray = proxy.clone();
+        TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
+                let _ = p_tray.send_event(AppEvent::ShowWindow);
+            }
+        }));
+
+        tray
+    };
+
+    let state_loop = state.clone();
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                let close_quits = state_loop.profiles.load_settings().close_quits;
+                if has_tray && !close_quits {
+                    window.set_visible(false);
+                } else {
+                    state_loop.shutdown.store(true, Ordering::Relaxed);
+                    state_loop.stop_core_and_restore_proxy();
+                    remove_runtime_info(&data_dir);
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
+            Event::UserEvent(ev) => match ev {
+                AppEvent::ShowWindow => {
+                    window.set_minimized(false);
+                    window.set_visible(true);
+                    window.set_focus();
+                }
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                AppEvent::ToggleCore => {
+                    if state_loop.core.is_running() {
+                        state_loop.stop_core_and_restore_proxy();
+                    } else if let Err(e) = state_loop.start_active_core() {
+                        state_loop.core.append_log(&format!("托盘启动失败: {e}"));
+                    }
+                }
+                #[cfg(windows)]
+                AppEvent::ToggleSysProxy => {
+                    let s = state_loop.profiles.load_settings();
+                    let cur = sysproxy::status(s.mixed_port).enabled;
+                    let _ = sysproxy::set_enabled(!cur, s.mixed_port);
+                }
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                AppEvent::OpenBrowser => {
+                    let _ = open_in_browser(&state_loop.browser_url());
+                }
+                AppEvent::Quit => {
+                    state_loop.shutdown.store(true, Ordering::Relaxed);
+                    state_loop.stop_core_and_restore_proxy();
+                    remove_runtime_info(&data_dir);
+                    *control_flow = ControlFlow::Exit;
+                }
+            },
+            Event::LoopDestroyed => {
+                state_loop.shutdown.store(true, Ordering::Relaxed);
+                state_loop.stop_core_and_restore_proxy();
+                remove_runtime_info(&data_dir);
+            }
+            _ => {}
+        }
+    });
+}

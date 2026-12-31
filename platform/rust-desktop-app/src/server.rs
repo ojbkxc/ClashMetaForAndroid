@@ -1,0 +1,846 @@
+use crate::core::CoreSupervisor;
+use crate::profiles::ProfileStore;
+use crate::sysproxy;
+use serde::Deserialize;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+const MAX_REQUEST_BYTES: usize = 9 * 1024 * 1024;
+const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+
+const HTML_INDEX: &str = include_str!("../ui/desktop.html");
+const CSS_WEB_UI: &str = include_str!("../../web-ui/styles.css");
+const CSS_DESKTOP: &str = include_str!("../ui/desktop.css");
+const JS_DESKTOP: &str = include_str!("../ui/desktop.js");
+const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
+const JPG_GLOBE: &[u8] = include_bytes!("../../web-ui/globe-earth-texture.jpg");
+
+#[derive(Clone)]
+pub struct AppState {
+    pub core: CoreSupervisor,
+    pub profiles: ProfileStore,
+    pub token: String,
+    pub service_port: u16,
+    pub service_mode: bool,
+    pub has_tray: bool,
+    pub on_show_window: Arc<dyn Fn() + Send + Sync>,
+    pub on_quit: Arc<dyn Fn() + Send + Sync>,
+    pub shutdown: Arc<AtomicBool>,
+}
+
+impl AppState {
+    pub fn service_url(&self) -> String {
+        format!("http://127.0.0.1:{}/", self.service_port)
+    }
+
+    pub fn browser_url(&self) -> String {
+        format!(
+            "http://127.0.0.1:{}/?token={}",
+            self.service_port, self.token
+        )
+    }
+
+    pub fn start_active_core(&self) -> Result<crate::core::CoreSnapshot, String> {
+        let (meta, yaml) = self.profiles.read_active_yaml()?;
+        let settings = self.profiles.load_settings();
+        self.core.start(
+            &meta.name,
+            &yaml,
+            settings.mixed_port,
+            settings.allow_lan,
+            &settings.mode,
+        )
+    }
+
+    pub fn stop_core_and_restore_proxy(&self) {
+        sysproxy::restore();
+        self.core.stop();
+    }
+
+    pub fn state_json(&self) -> serde_json::Value {
+        let settings = self.profiles.load_settings();
+        let core_snap = self.core.snapshot();
+        let profiles = self.profiles.list();
+        let active_profile = settings
+            .active_profile_id
+            .as_deref()
+            .and_then(|id| profiles.iter().find(|p| p.id == id))
+            .cloned();
+        let connections_count = if core_snap.running {
+            self.core
+                .api_client()
+                .ok()
+                .and_then(|c| c.connections().ok())
+                .and_then(|v| {
+                    v.get("connections")
+                        .and_then(|a| a.as_array())
+                        .map(|a| a.len())
+                })
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        serde_json::json!({
+            "app_version": env!("CARGO_PKG_VERSION"),
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "service_url": self.service_url(),
+            "service_port": self.service_port,
+            "service_mode": self.service_mode,
+            "has_tray": self.has_tray,
+            "data_dir": self.profiles.data_dir().display().to_string(),
+            "core": core_snap,
+            "settings": settings,
+            "active_profile": active_profile,
+            "profiles_count": profiles.len(),
+            "connections_count": connections_count,
+            "sysproxy": sysproxy::status(settings.mixed_port),
+        })
+    }
+}
+
+pub fn bind_loopback_listener(preferred_port: u16) -> Result<(TcpListener, u16), String> {
+    if preferred_port > 0 {
+        if let Ok(l) = TcpListener::bind(("127.0.0.1", preferred_port)) {
+            let port = l
+                .local_addr()
+                .map_err(|e| format!("local_addr: {e}"))?
+                .port();
+            return Ok((l, port));
+        }
+    }
+    let l =
+        TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("无法绑定本地服务端口: {e}"))?;
+    let port = l
+        .local_addr()
+        .map_err(|e| format!("local_addr: {e}"))?
+        .port();
+    Ok((l, port))
+}
+
+pub fn spawn_server(listener: TcpListener, state: AppState) {
+    let _ = listener.set_nonblocking(true);
+    thread::spawn(move || {
+        while !state.shutdown.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let st = state.clone();
+                    thread::spawn(move || handle_connection(stream, st));
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                Err(_) => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+    });
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn host_is_loopback(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let without_port = if let Some(stripped) = h.strip_prefix('[') {
+        if let Some(end) = stripped.find(']') {
+            &stripped[..end]
+        } else {
+            return false;
+        }
+    } else if let Some((left, right)) = h.rsplit_once(':') {
+        if right.chars().all(|c| c.is_ascii_digit()) {
+            left
+        } else {
+            h.as_str()
+        }
+    } else {
+        h.as_str()
+    };
+    matches!(without_port, "127.0.0.1" | "localhost" | "::1")
+}
+
+struct ParsedRequest {
+    method: String,
+    path: String,
+    query: String,
+    host: Option<String>,
+    token_header: Option<String>,
+    cookie_header: Option<String>,
+    body: Vec<u8>,
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Result<Option<ParsedRequest>, String> {
+    let _ = stream.set_read_timeout(Some(HEADER_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(HEADER_TIMEOUT));
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => {
+                if buf.is_empty() {
+                    return Ok(None);
+                }
+                return Err("unexpected EOF".to_string());
+            }
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos;
+                }
+                if buf.len() > 64 * 1024 {
+                    return Err("header too large".to_string());
+                }
+            }
+            Err(e) => return Err(format!("read error: {e}")),
+        }
+    };
+
+    let header_str =
+        std::str::from_utf8(&buf[..header_end]).map_err(|_| "non-UTF8 header".to_string())?;
+    let mut lines = header_str.split("\r\n");
+    let request_line = lines.next().ok_or_else(|| "empty request".to_string())?;
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_ascii_uppercase();
+    let target = parts.next().unwrap_or("/");
+    let (path, query) = match target.split_once('?') {
+        Some((p, q)) => (p.to_string(), q.to_string()),
+        None => (target.to_string(), String::new()),
+    };
+
+    let mut host = None;
+    let mut token_header = None;
+    let mut cookie_header = None;
+    let mut content_length: usize = 0;
+
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            match key.as_str() {
+                "host" => host = Some(val.to_string()),
+                "x-lxseek-token" => token_header = Some(val.to_string()),
+                "cookie" => cookie_header = Some(val.to_string()),
+                "content-length" => {
+                    content_length = val
+                        .parse::<usize>()
+                        .map_err(|_| "invalid content-length".to_string())?;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if content_length > MAX_REQUEST_BYTES {
+        return Err("request body too large".to_string());
+    }
+    let mut body = buf[header_end + 4..].to_vec();
+    while body.len() < content_length {
+        let remaining = content_length - body.len();
+        let to_read = remaining.min(chunk.len());
+        let n = stream
+            .read(&mut chunk[..to_read])
+            .map_err(|e| format!("body read error: {e}"))?;
+        if n == 0 {
+            return Err("truncated request body".to_string());
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    body.truncate(content_length);
+
+    Ok(Some(ParsedRequest {
+        method,
+        path,
+        query,
+        host,
+        token_header,
+        cookie_header,
+        body,
+    }))
+}
+
+fn extract_query_param(query: &str, name: &str) -> Option<String> {
+    for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+        if k == name {
+            return Some(v.into_owned());
+        }
+    }
+    None
+}
+
+fn extract_cookie(header: Option<&str>, name: &str) -> Option<String> {
+    let raw = header?;
+    for part in raw.split(';') {
+        if let Some((k, v)) = part.trim().split_once('=') {
+            if k.trim() == name {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn is_authorized(req: &ParsedRequest, expected_token: &str) -> bool {
+    let expected = expected_token.as_bytes();
+    if let Some(ref h) = req.token_header {
+        if constant_time_eq(h.as_bytes(), expected) {
+            return true;
+        }
+    }
+    if let Some(c) = extract_cookie(req.cookie_header.as_deref(), "lxseek_token") {
+        if constant_time_eq(c.as_bytes(), expected) {
+            return true;
+        }
+    }
+    false
+}
+
+fn write_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    extra_headers: &[(&str, &str)],
+    body: &[u8],
+) {
+    let mut header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        body.len()
+    );
+    for (k, v) in extra_headers {
+        header.push_str(&format!("{k}: {v}\r\n"));
+    }
+    header.push_str("\r\n");
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
+
+fn write_json(stream: &mut TcpStream, status: &str, val: &serde_json::Value) {
+    let body = serde_json::to_vec(val).unwrap_or_else(|_| b"{}".to_vec());
+    write_response(
+        stream,
+        status,
+        "application/json; charset=utf-8",
+        &[],
+        &body,
+    );
+}
+
+fn write_err(stream: &mut TcpStream, status: &str, msg: &str) {
+    write_json(
+        stream,
+        status,
+        &serde_json::json!({ "ok": false, "error": msg }),
+    );
+}
+
+fn handle_connection(mut stream: TcpStream, state: AppState) {
+    let req = match read_http_request(&mut stream) {
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(msg) => {
+            write_err(&mut stream, "400 Bad Request", &msg);
+            return;
+        }
+    };
+
+    // Guard against DNS rebinding attacks.
+    match req.host.as_deref() {
+        Some(h) if host_is_loopback(h) => {}
+        _ => {
+            write_err(
+                &mut stream,
+                "403 Forbidden",
+                "loopback Host header required",
+            );
+            return;
+        }
+    }
+
+    if req.method == "GET" {
+        match req.path.as_str() {
+            "/" | "/index.html" => {
+                let mut extra: Vec<(&str, &str)> = Vec::new();
+                let cookie_val;
+                if let Some(qt) = extract_query_param(&req.query, "token") {
+                    if constant_time_eq(qt.as_bytes(), state.token.as_bytes()) {
+                        cookie_val = format!(
+                            "lxseek_token={}; HttpOnly; SameSite=Strict; Path=/",
+                            state.token
+                        );
+                        extra.push(("Set-Cookie", &cookie_val));
+                    }
+                }
+                write_response(
+                    &mut stream,
+                    "200 OK",
+                    "text/html; charset=utf-8",
+                    &extra,
+                    HTML_INDEX.as_bytes(),
+                );
+                return;
+            }
+            "/styles.css" => {
+                write_response(
+                    &mut stream,
+                    "200 OK",
+                    "text/css; charset=utf-8",
+                    &[],
+                    CSS_WEB_UI.as_bytes(),
+                );
+                return;
+            }
+            "/desktop.css" => {
+                write_response(
+                    &mut stream,
+                    "200 OK",
+                    "text/css; charset=utf-8",
+                    &[],
+                    CSS_DESKTOP.as_bytes(),
+                );
+                return;
+            }
+            "/desktop.js" => {
+                write_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/javascript; charset=utf-8",
+                    &[],
+                    JS_DESKTOP.as_bytes(),
+                );
+                return;
+            }
+            "/brand-logo.png" => {
+                write_response(&mut stream, "200 OK", "image/png", &[], PNG_LOGO);
+                return;
+            }
+            "/globe-earth-texture.jpg" => {
+                write_response(&mut stream, "200 OK", "image/jpeg", &[], JPG_GLOBE);
+                return;
+            }
+            _ => {}
+        }
+    }
+
+    if !req.path.starts_with("/api/") {
+        write_err(&mut stream, "404 Not Found", "not found");
+        return;
+    }
+
+    if !is_authorized(&req, &state.token) {
+        write_err(
+            &mut stream,
+            "401 Unauthorized",
+            "invalid or missing session token",
+        );
+        return;
+    }
+
+    handle_api(&mut stream, &req, &state);
+}
+
+fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/health") => {
+            write_json(
+                stream,
+                "200 OK",
+                &serde_json::json!({
+                    "ok": true,
+                    "app": "lxseek-desktop",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "pid": std::process::id(),
+                    "port": state.service_port,
+                }),
+            );
+        }
+        ("POST", "/api/window/show") => {
+            (state.on_show_window)();
+            write_json(stream, "200 OK", &serde_json::json!({ "ok": true }));
+        }
+        ("POST", "/api/app/open-browser") => {
+            let url = state.browser_url();
+            let res = open_in_browser(&url);
+            match res {
+                Ok(()) => write_json(stream, "200 OK", &serde_json::json!({ "ok": true })),
+                Err(e) => write_err(stream, "500 Internal Server Error", &e),
+            }
+        }
+        ("POST", "/api/app/quit") => {
+            write_json(stream, "200 OK", &serde_json::json!({ "ok": true }));
+            (state.on_quit)();
+        }
+        ("GET", "/api/state") => {
+            write_json(stream, "200 OK", &state.state_json());
+        }
+        ("POST", "/api/core/start") => match state.start_active_core() {
+            Ok(_) => write_json(stream, "200 OK", &state.state_json()),
+            Err(e) => write_err(stream, "400 Bad Request", &e),
+        },
+        ("POST", "/api/core/stop") => {
+            state.stop_core_and_restore_proxy();
+            write_json(stream, "200 OK", &state.state_json());
+        }
+        ("POST", "/api/mode") => {
+            #[derive(Deserialize)]
+            struct Body {
+                mode: String,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            if !matches!(body.mode.as_str(), "rule" | "global" | "direct") {
+                return write_err(
+                    stream,
+                    "400 Bad Request",
+                    "mode must be rule, global, or direct",
+                );
+            }
+            let mut settings = state.profiles.load_settings();
+            settings.mode = body.mode.clone();
+            if let Err(e) = state.profiles.save_settings(&settings) {
+                return write_err(stream, "400 Bad Request", &e);
+            }
+            if state.core.is_running() {
+                if let Ok(client) = state.core.api_client() {
+                    if let Err(e) = client.set_mode(&body.mode) {
+                        return write_err(stream, "502 Bad Gateway", &e);
+                    }
+                }
+            }
+            write_json(stream, "200 OK", &state.state_json());
+        }
+        ("POST", "/api/sysproxy") => {
+            #[derive(Deserialize)]
+            struct Body {
+                enabled: bool,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            let settings = state.profiles.load_settings();
+            match sysproxy::set_enabled(body.enabled, settings.mixed_port) {
+                Ok(_) => write_json(stream, "200 OK", &state.state_json()),
+                Err(e) => write_err(stream, "400 Bad Request", &e),
+            }
+        }
+        ("GET", "/api/proxies") => {
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_err(stream, "409 Conflict", &e),
+            };
+            match client.proxies() {
+                Ok(data) => write_json(stream, "200 OK", &data),
+                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+            }
+        }
+        ("POST", "/api/proxies/select") => {
+            #[derive(Deserialize)]
+            struct Body {
+                group: String,
+                name: String,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_err(stream, "409 Conflict", &e),
+            };
+            match client.select_proxy(&body.group, &body.name) {
+                Ok(()) => write_json(stream, "200 OK", &serde_json::json!({ "ok": true })),
+                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+            }
+        }
+        ("POST", "/api/proxies/delay") => {
+            #[derive(Deserialize)]
+            struct Body {
+                name: String,
+                #[serde(default = "default_delay_url")]
+                url: String,
+                #[serde(default = "default_timeout_ms")]
+                timeout_ms: u32,
+            }
+            fn default_delay_url() -> String {
+                "https://www.gstatic.com/generate_204".to_string()
+            }
+            fn default_timeout_ms() -> u32 {
+                5000
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_err(stream, "409 Conflict", &e),
+            };
+            match client.delay(&body.name, &body.url, body.timeout_ms) {
+                Ok(delay) => write_json(
+                    stream,
+                    "200 OK",
+                    &serde_json::json!({ "ok": true, "delay": delay }),
+                ),
+                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+            }
+        }
+        ("GET", "/api/profiles") => {
+            let settings = state.profiles.load_settings();
+            write_json(
+                stream,
+                "200 OK",
+                &serde_json::json!({
+                    "active_profile_id": settings.active_profile_id,
+                    "profiles": state.profiles.list(),
+                }),
+            );
+        }
+        ("POST", "/api/profiles/import") => {
+            #[derive(Deserialize)]
+            struct Body {
+                #[serde(default)]
+                name: String,
+                #[serde(default)]
+                url: String,
+                #[serde(default)]
+                yaml: String,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            let res = if !body.url.trim().is_empty() {
+                state.profiles.import_url(&body.name, &body.url)
+            } else {
+                state.profiles.import_yaml(&body.name, &body.yaml, None)
+            };
+            match res {
+                Ok(meta) => {
+                    let settings = state.profiles.load_settings();
+                    write_json(
+                        stream,
+                        "200 OK",
+                        &serde_json::json!({
+                            "ok": true,
+                            "profile": meta,
+                            "active_profile_id": settings.active_profile_id,
+                            "profiles": state.profiles.list(),
+                        }),
+                    );
+                }
+                Err(e) => write_err(stream, "400 Bad Request", &e),
+            }
+        }
+        ("POST", "/api/profiles/select") => {
+            #[derive(Deserialize)]
+            struct Body {
+                id: String,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            if let Err(e) = state.profiles.select(&body.id) {
+                return write_err(stream, "400 Bad Request", &e);
+            }
+            if state.core.is_running() {
+                if let Err(e) = state.start_active_core() {
+                    return write_err(stream, "400 Bad Request", &e);
+                }
+            }
+            write_json(stream, "200 OK", &state.state_json());
+        }
+        ("POST", "/api/profiles/delete") => {
+            #[derive(Deserialize)]
+            struct Body {
+                id: String,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            let was_active =
+                state.profiles.load_settings().active_profile_id.as_deref() == Some(&body.id);
+            if let Err(e) = state.profiles.delete(&body.id) {
+                return write_err(stream, "400 Bad Request", &e);
+            }
+            if was_active && state.core.is_running() {
+                state.stop_core_and_restore_proxy();
+            }
+            write_json(stream, "200 OK", &state.state_json());
+        }
+        ("POST", "/api/settings") => {
+            #[derive(Deserialize)]
+            struct Body {
+                mixed_port: Option<u16>,
+                allow_lan: Option<bool>,
+                service_port: Option<u16>,
+                close_quits: Option<bool>,
+                theme: Option<String>,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            let mut settings = state.profiles.load_settings();
+            let mut restart_core = false;
+            if let Some(p) = body.mixed_port {
+                if p != settings.mixed_port {
+                    settings.mixed_port = p;
+                    restart_core = true;
+                }
+            }
+            if let Some(lan) = body.allow_lan {
+                if lan != settings.allow_lan {
+                    settings.allow_lan = lan;
+                    restart_core = true;
+                }
+            }
+            if let Some(sp) = body.service_port {
+                settings.service_port = sp;
+            }
+            if let Some(cq) = body.close_quits {
+                settings.close_quits = cq;
+            }
+            if let Some(theme) = body.theme {
+                settings.theme = theme;
+            }
+            if let Err(e) = state.profiles.save_settings(&settings) {
+                return write_err(stream, "400 Bad Request", &e);
+            }
+            if restart_core && state.core.is_running() {
+                let _ = state.start_active_core();
+            }
+            write_json(stream, "200 OK", &state.state_json());
+        }
+        _ => write_err(stream, "404 Not Found", "API route not found"),
+    }
+}
+
+pub fn open_in_browser(url: &str) -> Result<(), String> {
+    if !url.starts_with("http://127.0.0.1:") {
+        return Err("refusing to open non-loopback URL".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| format!("无法打开默认浏览器: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("无法打开默认浏览器: {e}"))?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("无法打开默认浏览器: {e}"))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    fn test_state() -> (AppState, std::path::PathBuf) {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("lxseek-desktop-server-{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profiles = ProfileStore::new(dir.clone()).unwrap();
+        let core = CoreSupervisor::new(dir.clone());
+        let (listener, port) = bind_loopback_listener(0).unwrap();
+        let st = AppState {
+            core,
+            profiles,
+            token: "secret-tok-abc".to_string(),
+            service_port: port,
+            service_mode: true,
+            has_tray: false,
+            on_show_window: Arc::new(|| {}),
+            on_quit: Arc::new(|| {}),
+            shutdown: Arc::new(AtomicBool::new(false)),
+        };
+        spawn_server(listener, st.clone());
+        (st, dir)
+    }
+
+    fn send_raw(port: u16, req: &str) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        s.write_all(req.as_bytes()).unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn enforces_host_and_token_and_serves_assets() {
+        let (st, dir) = test_state();
+        let port = st.service_port;
+
+        // DNS rebinding Host rejected
+        let r_host = send_raw(
+            port,
+            "GET /api/health HTTP/1.1\r\nHost: evil.example\r\nX-Lxseek-Token: secret-tok-abc\r\n\r\n",
+        );
+        assert!(r_host.starts_with("HTTP/1.1 403"));
+
+        // Missing token rejected
+        let r_unauth = send_raw(
+            port,
+            &format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
+        );
+        assert!(r_unauth.starts_with("HTTP/1.1 401"));
+
+        // Valid token accepted
+        let r_ok = send_raw(
+            port,
+            &format!(
+                "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\n\r\n"
+            ),
+        );
+        assert!(r_ok.starts_with("HTTP/1.1 200"));
+        assert!(r_ok.contains("\"app\":\"lxseek-desktop\""));
+
+        // Static UI served
+        let r_html = send_raw(
+            port,
+            &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
+        );
+        assert!(r_html.starts_with("HTTP/1.1 200"));
+        assert!(r_html.contains("蓝星网络"));
+
+        st.shutdown.store(true, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

@@ -94,7 +94,8 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            libclang-18-dev clang-18 cmake ninja-build perl pkg-config
+            libclang-18-dev clang-18 cmake ninja-build perl pkg-config \
+            libwebkit2gtk-4.1-dev libgtk-3-dev
           echo "LIBCLANG_PATH=/usr/lib/llvm-18/lib" >> "$GITHUB_ENV"
           echo "CLANG_PATH=/usr/bin/clang-18" >> "$GITHUB_ENV"
 
@@ -156,6 +157,23 @@ jobs:
           cargo +"$RUST_VERSION" build --release --locked --target "${{ matrix.target }}" --bin meow
           cargo +"$RUST_VERSION" build --release --locked --target "${{ matrix.target }}" -p meow-cli
 
+      - name: Test lxseek-desktop (native)
+        if: matrix.native_smoke
+        shell: bash
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          cargo +"$RUST_VERSION" test --locked --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}"
+
+      - name: Build lxseek-desktop
+        shell: bash
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          cargo +"$RUST_VERSION" build --release --locked --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}" --bin lxseek-desktop
+
       - name: Smoke-test native built binaries
         if: matrix.native_smoke
         shell: bash
@@ -165,8 +183,10 @@ jobs:
           if [[ "${{ runner.os }}" == "Windows" ]]; then exe=".exe"; fi
           bin="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow${exe}"
           cli="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow-cli${exe}"
+          desktop="platform/rust-desktop-app/target/${{ matrix.target }}/release/lxseek-desktop${exe}"
           "$bin" -v
           "$cli" --version
+          "$desktop" --version
           tmpdir="$(mktemp -d)"
           trap 'rm -rf "$tmpdir"' EXIT
           "$bin" -t -d "$tmpdir" -f "$RUNNER_TEMP/meow-rs/config.example.yaml"
@@ -190,6 +210,7 @@ jobs:
           fi
           meow_bin="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow${exe}"
           cli_bin="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow-cli${exe}"
+          desktop_bin="platform/rust-desktop-app/target/${{ matrix.target }}/release/lxseek-desktop${exe}"
           out="$RUNNER_TEMP/packaged-${{ matrix.label }}"
           mkdir -p "$out"
           if [[ "${{ runner.os }}" == "Windows" ]]; then
@@ -198,6 +219,7 @@ jobs:
               --target "${{ matrix.target }}" \
               --meow-bin "$meow_bin" \
               --cli-bin "$cli_bin" \
+              --desktop-bin "$desktop_bin" \
               --meow-license "$RUNNER_TEMP/meow-rs/LICENSE" \
               --repo-root "$PWD" \
               --outdir "$out" \
@@ -211,6 +233,7 @@ jobs:
               --target "${{ matrix.target }}" \
               --meow-bin "$meow_bin" \
               --cli-bin "$cli_bin" \
+              --desktop-bin "$desktop_bin" \
               --meow-license "$RUNNER_TEMP/meow-rs/LICENSE" \
               --repo-root "$PWD" \
               --outdir "$out" \
