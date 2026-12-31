@@ -5,6 +5,8 @@ on:
     paths:
       - 'platform/rust-desktop-app/**'
       - 'platform/web-ui/**'
+      - 'platform/rust-shared/**'
+      - 'platform/rust-aigx-https/**'
       - 'tools/test_desktop_headless_runtime.py'
       - '.github/workflows/desktop-runtime-security-check.yaml'
   workflow_dispatch:
@@ -32,6 +34,8 @@ jobs:
           set -euo pipefail
           rustup run "$RUST_VERSION" rustc --edition=2021 --test platform/rust-desktop-app/src/runtime_security.rs -o "$RUNNER_TEMP/runtime_security_tests"
           "$RUNNER_TEMP/runtime_security_tests"
+      - name: Verify shared address policy with original AIGX destination tests
+        run: cargo +"$RUST_VERSION" test --locked --manifest-path platform/rust-aigx-https/Cargo.toml --features destination-policy
       - name: Desktop native build dependencies
         run: |
           sudo apt-get update -qq
