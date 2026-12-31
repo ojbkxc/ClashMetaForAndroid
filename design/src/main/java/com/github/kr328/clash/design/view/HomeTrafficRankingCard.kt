@@ -50,7 +50,8 @@ import kotlin.math.roundToInt
 class HomeTrafficRankingCard @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
 ) : LinearLayout(context, attrs) {
-    enum class Group { Apps, Websites, Nodes }
+    // Nodes tab intentionally replaced by the Connections entry per user product decision.
+    enum class Group { Apps, Websites }
 
     private val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val muted = context.resolveThemedColor(R.attr.colorTextSecondary)
@@ -243,7 +244,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites, R.string.home_rank_nodes)
+        tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites)
             .mapIndexed { index, label ->
                 text(13f, muted, medium = true).apply {
                     setText(label)
@@ -439,7 +440,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         HomeTrafficRankingDisplay.positiveRows(when (group) {
             Group.Apps -> data.applications
             Group.Websites -> data.websites
-            Group.Nodes -> data.nodes
         })
 
     private data class DisplayRow(val name: String, val upload: Long, val download: Long, val other: Boolean = false) {
@@ -514,7 +514,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 else -> null
             }
             !live -> R.string.home_rank_previous_sample
-            data?.sampled == true && !(group == Group.Nodes && data.sessionNodes) -> R.string.home_rank_scope
             else -> null
         }
         scope.visibility = if (scopeRes == null) GONE else VISIBLE
@@ -522,7 +521,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val dimension = when (group) {
             Group.Apps -> TrafficHistoryDimension.APPLICATION
             Group.Websites -> TrafficHistoryDimension.WEBSITE
-            Group.Nodes -> TrafficHistoryDimension.NODE
         }
         // Never mix live/cached session rows into a confirmed historical period.
         val valid = if (past.visible) past.data?.rows?.get(dimension).orEmpty().map {
@@ -611,7 +609,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val (symbol, unknown) = when (category) {
             Group.Apps -> R.drawable.ic_baseline_apps to R.string.home_rank_unknown_app
             Group.Websites -> R.drawable.ic_settings_globe_line to R.string.home_rank_unknown_site
-            Group.Nodes -> R.drawable.ic_home_node_outline to R.string.home_rank_unknown_node
         }
         icon.imageTintList = ColorStateList.valueOf(muted)
         icon.background = GradientDrawable().apply {
@@ -627,7 +624,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 LocalPurposeKind.fromWire(value.removePrefix("service:"))?.let {
                     context.getString(LocalPurposeRouteSheet.purposeLabelRes(it))
                 } ?: context.getString(unknown)
-            category == Group.Nodes && value == "DIRECT" -> context.getString(R.string.home_rank_direct)
             else -> value
         }
         if (other || category != Group.Apps || value.isBlank()) return
