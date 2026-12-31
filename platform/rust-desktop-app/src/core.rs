@@ -1,11 +1,10 @@
 use crate::meow_api::MeowApiClient;
-use crate::profiles::random_hex;
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -28,6 +27,8 @@ pub struct CoreSnapshot {
     pub core_version: Option<String>,
     pub controller_port: Option<u16>,
     pub active_profile_name: Option<String>,
+    pub geo_mmdb_ready: bool,
+    pub geo_geosite_ready: bool,
     pub last_error: Option<String>,
     pub logs: Vec<String>,
 }
@@ -157,6 +158,9 @@ impl CoreSupervisor {
 
     pub fn snapshot(&self) -> CoreSnapshot {
         let core_path = Self::find_core_binary().map(|p| p.display().to_string());
+        let geo_mmdb_ready =
+            find_geo_source(&self.data_dir, &["Country.mmdb", "country.mmdb"]).is_some();
+        let geo_geosite_ready = find_geo_source(&self.data_dir, &["geosite.dat"]).is_some();
         if let Ok(mut guard) = self.inner.lock() {
             Self::reap_if_exited(&mut guard);
             if let Some(ref rc) = guard.running {
@@ -167,6 +171,8 @@ impl CoreSupervisor {
                     core_version: rc.version.clone(),
                     controller_port: Some(rc.controller_port),
                     active_profile_name: Some(rc.profile_name.clone()),
+                    geo_mmdb_ready,
+                    geo_geosite_ready,
                     last_error: guard.last_error.clone(),
                     logs: guard.logs.iter().cloned().collect(),
                 };
@@ -178,6 +184,8 @@ impl CoreSupervisor {
                 core_version: None,
                 controller_port: None,
                 active_profile_name: None,
+                geo_mmdb_ready,
+                geo_geosite_ready,
                 last_error: guard.last_error.clone(),
                 logs: guard.logs.iter().cloned().collect(),
             }
@@ -189,6 +197,8 @@ impl CoreSupervisor {
                 core_version: None,
                 controller_port: None,
                 active_profile_name: None,
+                geo_mmdb_ready,
+                geo_geosite_ready,
                 last_error: Some("core lock poisoned".to_string()),
                 logs: Vec::new(),
             }
@@ -212,9 +222,13 @@ impl CoreSupervisor {
 
         let work_dir = self.data_dir.join("core-work");
         fs::create_dir_all(&work_dir).map_err(|e| format!("无法创建核心工作目录: {e}"))?;
+        let _ = stage_geo_files(&self.data_dir, &work_dir);
 
         let controller_port = allocate_ephemeral_port()?;
-        let secret = random_hex(16);
+        let secret = crate::runtime_security::secure_hex::<16>(|bytes| {
+            getrandom::getrandom(bytes).map_err(|_| ())
+        })
+        .map_err(str::to_string)?;
         let patched = patch_runtime_config(
             raw_yaml,
             mixed_port,
@@ -506,9 +520,90 @@ pub fn patch_runtime_config(
     }
 }
 
+fn is_non_empty_file(path: &Path) -> bool {
+    fs::metadata(path)
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false)
+}
+
+fn find_geo_source(data_dir: &Path, names: &[&str]) -> Option<PathBuf> {
+    if let Ok(current_exe) = std::env::current_exe() {
+        if let Some(exe_dir) = current_exe.parent() {
+            for name in names {
+                let candidate = exe_dir.join(name);
+                if is_non_empty_file(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    let data_geo = data_dir.join("geo");
+    for name in names {
+        let candidate = data_geo.join(name);
+        if is_non_empty_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn copy_if_changed(src: &Path, dst: &Path) -> Result<bool, String> {
+    let src_meta = fs::metadata(src).map_err(|e| format!("读取 Geo 文件失败: {e}"))?;
+    if let Ok(dst_meta) = fs::metadata(dst) {
+        if dst_meta.is_file() && dst_meta.len() == src_meta.len() {
+            if let (Ok(sm), Ok(dm)) = (src_meta.modified(), dst_meta.modified()) {
+                if sm <= dm {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建 Geo 目录失败: {e}"))?;
+    }
+    let tmp = dst.with_extension(format!("tmp-{}", crate::profiles::random_hex(6)));
+    if let Err(e) = fs::copy(src, &tmp) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("复制 Geo 文件失败: {e}"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
+    }
+    fs::rename(&tmp, dst).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("替换 Geo 文件失败: {e}")
+    })?;
+    Ok(true)
+}
+
+fn stage_geo_files(data_dir: &Path, work_dir: &Path) -> Result<(), String> {
+    if let Some(src) = find_geo_source(data_dir, &["Country.mmdb", "country.mmdb"]) {
+        copy_if_changed(&src, &work_dir.join("Country.mmdb"))?;
+    }
+    if let Some(src) = find_geo_source(data_dir, &["geosite.dat"]) {
+        copy_if_changed(&src, &work_dir.join("geosite.dat"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "lxseek-desktop-core-{name}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn patch_runtime_config_replaces_managed_keys_without_dropping_rules() {
@@ -554,5 +649,32 @@ rules:
         assert!(!out.contains("xyz999"));
         assert!(!out.contains("tok12345"));
         assert!(out.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn stages_geo_files_from_data_dir_and_skips_unchanged() {
+        let root = temp_dir("geo");
+        let geo_dir = root.join("geo");
+        let work_dir = root.join("core-work");
+        fs::create_dir_all(&geo_dir).unwrap();
+        fs::create_dir_all(&work_dir).unwrap();
+
+        let src_mmdb = geo_dir.join("country.mmdb");
+        let src_site = geo_dir.join("geosite.dat");
+        fs::write(&src_mmdb, b"mmdb-fixture-bytes").unwrap();
+        fs::write(&src_site, b"geosite-fixture-bytes").unwrap();
+
+        stage_geo_files(&root, &work_dir).unwrap();
+        let dst_mmdb = work_dir.join("Country.mmdb");
+        let dst_site = work_dir.join("geosite.dat");
+        assert_eq!(fs::read(&dst_mmdb).unwrap(), b"mmdb-fixture-bytes");
+        assert_eq!(fs::read(&dst_site).unwrap(), b"geosite-fixture-bytes");
+
+        assert!(!copy_if_changed(&src_mmdb, &dst_mmdb).unwrap());
+        fs::write(&src_mmdb, b"mmdb-updated-payload").unwrap();
+        assert!(copy_if_changed(&src_mmdb, &dst_mmdb).unwrap());
+        assert_eq!(fs::read(&dst_mmdb).unwrap(), b"mmdb-updated-payload");
+
+        let _ = fs::remove_dir_all(root);
     }
 }

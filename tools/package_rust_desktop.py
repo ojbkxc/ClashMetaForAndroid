@@ -226,12 +226,24 @@ def _copy_web_ui(src: Path, dst: Path) -> None:
             target.chmod(0o644)
 
 
-def _readme_text(version: str, target: str, label: str, ext: str, native_smoke: bool) -> str:
+def _readme_text(
+    version: str,
+    target: str,
+    label: str,
+    ext: str,
+    native_smoke: bool,
+    geo_bundled: bool = False,
+) -> str:
     prefix = "" if ext else "./"
     smoke_note = (
         "Native host smoke checks executed (-v / --version / offline -t / desktop --version & unit tests)."
         if native_smoke
         else "Cross-compiled release artifact; native execution on target hardware was not run in CI."
+    )
+    geo_note = (
+        "  - Offline Geo databases bundled: Country.mmdb and geosite.dat (staged automatically on start).\n"
+        if geo_bundled
+        else ""
     )
     return (
         f"LanXing Network (lxseek) Multi-Platform Rust Desktop Preview\n"
@@ -245,9 +257,10 @@ def _readme_text(version: str, target: str, label: str, ext: str, native_smoke: 
         f"  {prefix}lxseek-cli{ext} --help          # Inspect control CLI commands\n\n"
         f"Notice:\n"
         f"  - Portable desktop preview: no MSI/NSIS/DMG installer, no OS code-signing/notarization.\n"
-        f"  - Local service binds strictly to 127.0.0.1 with a random per-session token.\n"
+        f"  - Local service binds strictly to 127.0.0.1 with a random per-session token stored privately in runtime.json.\n"
         f"  - Windows system proxy is managed via HKCU Internet Settings and restored on exit.\n"
         f"  - On Windows, wintun.dll (0.14.1, signed official build) is included for TUN mode.\n"
+        f"{geo_note}"
         f"  - {smoke_note}\n"
         f"  - Independent from Android v{version} APK releases.\n"
     )
@@ -292,6 +305,7 @@ def package_target(
     meow_commit: str,
     native_smoke: bool,
     wintun_dir: Path | None = None,
+    geo_dir: Path | None = None,
 ) -> dict[str, object]:
     if not VERSION_RE.match(version):
         raise ValueError(f"invalid version: {version!r}")
@@ -349,8 +363,29 @@ def package_target(
             if lic_src.is_file():
                 shutil.copyfile(lic_src, staging / "LICENSE.wintun.txt")
 
+        geo_meta: dict[str, dict[str, object]] | None = None
+        if geo_dir is not None:
+            mmdb_src = next(
+                (p for p in (geo_dir / "Country.mmdb", geo_dir / "country.mmdb") if p.is_file()),
+                None,
+            )
+            geosite_src = geo_dir / "geosite.dat"
+            if mmdb_src is None or mmdb_src.stat().st_size == 0:
+                raise ValueError(f"missing or empty Country.mmdb/country.mmdb in {geo_dir}")
+            if not geosite_src.is_file() or geosite_src.stat().st_size == 0:
+                raise ValueError(f"missing or empty geosite.dat in {geo_dir}")
+            geo_meta = {}
+            for dst_name, src in (("Country.mmdb", mmdb_src), ("geosite.dat", geosite_src)):
+                dst = staging / dst_name
+                shutil.copyfile(src, dst)
+                dst.chmod(0o644)
+                geo_meta[dst_name] = {
+                    "bytes": dst.stat().st_size,
+                    "sha256": sha256_file(dst),
+                }
+
         (staging / "README.txt").write_text(
-            _readme_text(version, target, label, ext, native_smoke),
+            _readme_text(version, target, label, ext, native_smoke, geo_bundled=geo_meta is not None),
             encoding="utf-8",
             newline="\n",
         )
@@ -374,6 +409,8 @@ def package_target(
         }
         if wintun_meta is not None:
             manifest["wintun_dll"] = wintun_meta
+        if geo_meta is not None:
+            manifest["geo_files"] = geo_meta
         (staging / "BUILD-MANIFEST.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
@@ -495,10 +532,11 @@ def consolidate_dist(
         f"- **源码提交**：`{source_sha}`",
         f"- **固定上游引擎**：`meow-rs` `v0.34.1` (`{PINNED_MEOW_COMMIT}`)",
         "- **渠道隔离**：本预发布版为独立 `desktop-v*` 渠道，**不会**替换 Android `Latest`（`v2.0.4`）或回退版 `v2.0.3`。",
-        "- **Windows 说明**：便携 `.zip` 解压后双击 **`lxseek-desktop.exe`** 即可启动本地服务、系统托盘与桌面界面（内含 `lxseek.exe`、`lxseek-cli.exe`、已校验 SHA-256 的官方 `wintun.dll` 0.14.1 与静态资源）；独立单文件 `lxseek-rust-v{0}-windows-*.exe` 为命令行核心可执行程序。".format(
+        "- **Windows 说明**：便携 `.zip` 解压后双击 **`lxseek-desktop.exe`** 即可启动本地服务、系统托盘与桌面界面（内含 `lxseek.exe`、`lxseek-cli.exe`、已校验 SHA-256 的官方 `wintun.dll` 0.14.1、离线 `Country.mmdb` + `geosite.dat` 与静态资源）；独立单文件 `lxseek-rust-v{0}-windows-*.exe` 为命令行核心可执行程序。".format(
             version
         ),
-        "- **macOS / Linux 说明**：`.tar.gz` 内含 `lxseek-desktop`（桌面服务与界面，支持 `--service` 无头本地服务模式）、`lxseek`、`lxseek-cli`、静态 `web-ui/` 与许可证。",
+        "- **macOS / Linux 说明**：`.tar.gz` 内含 `lxseek-desktop`（桌面服务与界面，支持 `--service` 无头本地服务模式，凭据写入私有 `runtime.json` 不打印至终端）、`lxseek`、`lxseek-cli`、离线 `Country.mmdb` + `geosite.dat`、静态 `web-ui/` 与许可证。",
+        "- **桌面体验更新**：新增「连接」标签页（实时速率、累计流量、单条/全部断开）、并发延迟测速与按延迟排序、订阅链接刷新与本地 YAML 文件导入/拖放、按需出口 IP 检测、开机自启与自动启动核心开关、托盘动态状态提示。",
         "- **重要边界声明**：当前为绿色便携预览包（无 MSI/NSIS/DMG 安装器）；未经过 Windows 代码签名、macOS 公证或桌面真机 GUI/TUN 验收。交叉编译架构已在表格中如实标注。",
         "",
         "| 平台 | 文件 | 大小 (B) | SHA-256 前 12 位 | 验证状态 |",
@@ -543,6 +581,7 @@ def main(argv: list[str] | None = None) -> int:
     p_pkg.add_argument("--meow-commit", required=True)
     p_pkg.add_argument("--native-smoke", required=True)
     p_pkg.add_argument("--wintun-dir", type=Path)
+    p_pkg.add_argument("--geo-dir", type=Path)
 
     p_cons = sub.add_parser("consolidate")
     p_cons.add_argument("--dist", type=Path, required=True)
@@ -570,6 +609,7 @@ def main(argv: list[str] | None = None) -> int:
             meow_commit=args.meow_commit,
             native_smoke=parse_bool(args.native_smoke),
             wintun_dir=args.wintun_dir,
+            geo_dir=args.geo_dir,
         )
         print(json.dumps(res, indent=2, sort_keys=True))
     elif args.cmd == "consolidate":

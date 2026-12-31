@@ -200,6 +200,31 @@ jobs:
             --target "${{ matrix.target }}" \
             --outdir "$RUNNER_TEMP/wintun"
 
+      - name: Fetch offline Geo databases (Country.mmdb and geosite.dat)
+        shell: bash
+        run: |
+          set -euo pipefail
+          geo_dir="$RUNNER_TEMP/geo"
+          rm -rf "$geo_dir"
+          mkdir -p "$geo_dir"
+          fetch_geo() {
+            local name="$1"
+            local dst="$geo_dir/$name"
+            local url="https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/${name}"
+            for attempt in 1 2 3 4; do
+              if curl -fsSL --connect-timeout 15 --max-time 120 -o "$dst" "$url" && test -s "$dst"; then
+                return 0
+              fi
+              rm -f "$dst"
+              sleep $((attempt * 5))
+            done
+            echo "error: failed to download non-empty ${name}" >&2
+            return 1
+          }
+          fetch_geo "country.mmdb"
+          fetch_geo "geosite.dat"
+          ls -lh "$geo_dir"
+
       - name: Verify binary headers and package artifact
         shell: bash
         run: |
@@ -226,7 +251,8 @@ jobs:
               --source-sha "$GITHUB_SHA" \
               --meow-commit "$MEOW_COMMIT" \
               --native-smoke "${{ matrix.native_smoke }}" \
-              --wintun-dir "$RUNNER_TEMP/wintun"
+              --wintun-dir "$RUNNER_TEMP/wintun" \
+              --geo-dir "$RUNNER_TEMP/geo"
           else
             "$PY_CMD" -B tools/package_rust_desktop.py package \
               --version "${{ steps.meta.outputs.version }}" \
@@ -239,7 +265,8 @@ jobs:
               --outdir "$out" \
               --source-sha "$GITHUB_SHA" \
               --meow-commit "$MEOW_COMMIT" \
-              --native-smoke "${{ matrix.native_smoke }}"
+              --native-smoke "${{ matrix.native_smoke }}" \
+              --geo-dir "$RUNNER_TEMP/geo"
           fi
 
       - name: Upload target artifact

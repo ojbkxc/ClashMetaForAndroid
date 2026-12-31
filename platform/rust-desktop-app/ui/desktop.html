@@ -27,6 +27,10 @@
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>
           <span>节点</span>
         </button>
+        <button class="desktop-nav-btn" data-tab="connections">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M4 7h11l-3-3M20 17H9l3 3"/></svg>
+          <span>连接</span>
+        </button>
         <button class="desktop-nav-btn" data-tab="profiles">
           <svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
           <span>订阅</span>
@@ -91,21 +95,33 @@
 
         <div class="stat-grid">
           <div class="stat-box">
-            <span class="small">活跃连接</span>
-            <strong class="metric" id="stat-connections">0</strong>
+            <span class="small">实时速率</span>
+            <strong class="metric metric-sm" id="stat-speed">↑ 0 B/s · ↓ 0 B/s</strong>
+            <span class="small" id="stat-total-traffic">累计 ↑ 0 B · ↓ 0 B</span>
           </div>
           <div class="stat-box">
-            <span class="small">本地混合端口</span>
-            <strong class="metric" id="stat-port">7890</strong>
+            <span class="small">活跃连接</span>
+            <strong class="metric" id="stat-connections">0</strong>
+            <span class="small">混合端口 <span id="stat-port">7890</span></span>
           </div>
           <div class="stat-box">
             <span class="small">当前配置</span>
             <strong class="metric truncate" id="stat-profile">未选择</strong>
+            <span class="small" id="stat-core-version">未运行</span>
           </div>
           <div class="stat-box">
-            <span class="small">核心版本</span>
-            <strong class="metric" id="stat-core-version">未运行</strong>
+            <span class="small">离线 Geo 数据库</span>
+            <strong class="metric metric-sm" id="stat-geo-status">未就绪</strong>
+            <span class="small" id="stat-geo-detail">Country.mmdb / geosite.dat</span>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">
+            <h3>出口 IP（按需检测）</h3>
+            <button class="btn compact" id="btn-check-exit-ip">检测出口 IP</button>
+          </div>
+          <p class="small" id="exit-ip-result">尚未检测。点击后将通过当前代理（或直连）查询一次 api.ip.sb。</p>
         </div>
 
         <div class="card">
@@ -128,14 +144,21 @@
         <header class="panel-header">
           <div>
             <h1>节点</h1>
-            <p class="small">选择代理组出口并执行真实延迟测试</p>
+            <p class="small">选择代理组出口并执行并发延迟测速</p>
           </div>
-          <button class="btn" id="btn-refresh-proxies">刷新</button>
+          <div class="header-actions">
+            <button class="btn" id="btn-test-all-proxies">全部测速</button>
+            <button class="btn" id="btn-refresh-proxies">刷新</button>
+          </div>
         </header>
 
         <div class="search-bar">
           <input type="search" id="proxy-search" placeholder="搜索节点名称或类型…" />
           <select id="group-select" aria-label="代理组"></select>
+          <label class="inline-check">
+            <input type="checkbox" id="proxy-sort-delay" />
+            <span>按延迟排序</span>
+          </label>
         </div>
 
         <div id="proxies-empty" class="empty-card">
@@ -145,12 +168,50 @@
         <div id="proxies-grid" class="node-grid-desktop"></div>
       </section>
 
+      <!-- 连接 -->
+      <section class="panel" id="tab-connections" hidden>
+        <header class="panel-header">
+          <div>
+            <h1>连接</h1>
+            <p class="small" id="connections-summary">实时查看并管理活跃代理连接</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn" id="btn-refresh-connections">刷新</button>
+            <button class="btn danger-btn" id="btn-close-all-connections">断开全部</button>
+          </div>
+        </header>
+
+        <div class="search-bar">
+          <input type="search" id="conn-search" placeholder="搜索域名、IP、规则或代理链…" />
+        </div>
+
+        <div id="connections-empty" class="empty-card">
+          <h3>暂无活跃连接</h3>
+          <p class="small">启动代理核心并产生网络流量后将在此显示。</p>
+        </div>
+
+        <div class="conn-table-wrap" id="connections-table-wrap" hidden>
+          <table class="conn-table">
+            <thead>
+              <tr>
+                <th>目标地址</th>
+                <th>规则</th>
+                <th>代理链</th>
+                <th class="num-col">流量</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="connections-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- 订阅 -->
       <section class="panel" id="tab-profiles" hidden>
         <header class="panel-header">
           <div>
             <h1>订阅与配置</h1>
-            <p class="small">支持远程订阅 URL 或本地 Clash/Mihomo YAML 文本</p>
+            <p class="small">支持远程订阅 URL、本地 YAML 文件导入或拖放</p>
           </div>
         </header>
 
@@ -164,7 +225,16 @@
         </div>
 
         <div class="card">
-          <h3>粘贴 YAML 配置</h3>
+          <div class="section-title">
+            <h3>粘贴或导入 YAML 配置</h3>
+            <label class="btn compact file-picker-btn">
+              选择文件
+              <input type="file" id="import-file-input" accept=".yaml,.yml,text/yaml,text/plain" hidden />
+            </label>
+          </div>
+          <div class="dropzone" id="yaml-dropzone">
+            将本地 .yaml / .yml 配置文件拖放到此处，或在下方直接粘贴
+          </div>
           <div class="form-grid">
             <input type="text" id="import-yaml-name" placeholder="配置名称" />
             <textarea id="import-yaml-input" rows="6" placeholder="proxies:&#10;  - name: ..."></textarea>
@@ -186,10 +256,35 @@
         <header class="panel-header">
           <div>
             <h1>设置</h1>
-            <p class="small">本地服务、端口与诊断日志</p>
+            <p class="small">本地服务、启动行为、端口与诊断日志</p>
           </div>
           <button class="btn danger-btn" id="btn-quit-app">退出程序</button>
         </header>
+
+        <div class="card">
+          <h3>启动与托盘</h3>
+          <label class="settings-row switch-row" id="row-autostart">
+            <div>
+              <strong>开机自启</strong>
+              <p class="small" id="autostart-detail">登录后自动在后台启动并最小化到托盘</p>
+            </div>
+            <input type="checkbox" id="set-autostart" />
+          </label>
+          <label class="settings-row switch-row">
+            <div>
+              <strong>启动程序时自动启动代理核心</strong>
+              <p class="small">已选择配置时，打开桌面程序后在后台自动拉起本地核心</p>
+            </div>
+            <input type="checkbox" id="set-auto-start-core" />
+          </label>
+          <label class="settings-row switch-row" id="row-close-quits">
+            <div>
+              <strong>关闭窗口时直接退出</strong>
+              <p class="small">关闭时默认最小化到系统托盘并保持后台服务运行</p>
+            </div>
+            <input type="checkbox" id="set-close-quits" />
+          </label>
+        </div>
 
         <div class="card">
           <h3>网络与端口</h3>
@@ -213,13 +308,6 @@
               <p class="small">默认关闭，仅监听 127.0.0.1</p>
             </div>
             <input type="checkbox" id="set-allow-lan" />
-          </label>
-          <label class="settings-row switch-row" id="row-close-quits">
-            <div>
-              <strong>关闭窗口时直接退出</strong>
-              <p class="small">关闭时默认最小化到系统托盘并保持后台服务运行</p>
-            </div>
-            <input type="checkbox" id="set-close-quits" />
           </label>
           <div class="settings-actions">
             <button class="btn strong" id="btn-save-settings">保存设置</button>

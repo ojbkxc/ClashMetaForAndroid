@@ -98,6 +98,32 @@ impl MeowApiClient {
         serde_json::from_slice(&resp.body).map_err(|e| format!("invalid /connections JSON: {e}"))
     }
 
+    pub fn close_all_connections(&self) -> Result<(), String> {
+        let resp = self.request("DELETE", "/connections", None)?;
+        if resp.status == 204 || resp.status == 200 {
+            Ok(())
+        } else {
+            Err(format!(
+                "close all connections failed with HTTP {}",
+                resp.status
+            ))
+        }
+    }
+
+    pub fn close_connection(&self, id: &str) -> Result<(), String> {
+        let trimmed = id.trim();
+        if trimmed.is_empty() || trimmed.len() > 128 {
+            return Err("invalid connection id".to_string());
+        }
+        let path = format!("/connections/{}", encode_path_segment(trimmed));
+        let resp = self.request("DELETE", &path, None)?;
+        if resp.status == 204 || resp.status == 200 {
+            Ok(())
+        } else {
+            Err(format!("close connection failed with HTTP {}", resp.status))
+        }
+    }
+
     pub fn request(
         &self,
         method: &str,
@@ -283,5 +309,30 @@ mod tests {
     fn rejects_invalid_chunk_size() {
         let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\nhello\r\n0\r\n\r\n";
         assert!(parse_http_response(raw).is_err());
+    }
+
+    #[test]
+    fn closes_connections_with_delete_and_bearer_auth() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for expected_path in ["/connections", "/connections/conn-123"] {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 1024];
+                let n = sock.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                assert!(req.starts_with(&format!("DELETE {expected_path} HTTP/1.1")));
+                assert!(req.contains("Authorization: Bearer del-secret"));
+                sock.write_all(
+                    b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            }
+        });
+        let client = MeowApiClient::new(port, "del-secret".to_string());
+        client.close_all_connections().unwrap();
+        client.close_connection("conn-123").unwrap();
+        assert!(client.close_connection("").is_err());
+        handle.join().unwrap();
     }
 }

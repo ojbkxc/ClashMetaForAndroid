@@ -2,9 +2,12 @@
   const token = window.__LXSEEK_TOKEN__ || "";
   let currentState = null;
   let proxiesData = null;
+  let connectionsData = null;
   let currentGroup = "";
+  let activeTab = "overview";
   let settingsDirty = false;
   let toastTimer = null;
+  const nodeDelays = new Map();
 
   const $ = (id) => document.getElementById(id);
 
@@ -15,6 +18,18 @@
     el.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+  }
+
+  function formatBytes(n) {
+    const v = Number(n) || 0;
+    if (v < 1024) return `${v} B`;
+    if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+    if (v < 1024 * 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  function formatRate(bps) {
+    return `${formatBytes(bps)}/s`;
   }
 
   async function api(path, opts = {}) {
@@ -38,6 +53,12 @@
     if (mode === "global") return "所有连接均走代理出口";
     if (mode === "direct") return "所有连接均直接访问";
     return "按分流规则自动选择直连或代理";
+  }
+
+  function applyTraffic(traffic) {
+    const t = traffic || {};
+    $("stat-speed").textContent = `↑ ${formatRate(t.up_bps || 0)} · ↓ ${formatRate(t.down_bps || 0)}`;
+    $("stat-total-traffic").textContent = `累计 ↑ ${formatBytes(t.upload_total || 0)} · ↓ ${formatBytes(t.download_total || 0)}`;
   }
 
   function renderState(st) {
@@ -71,12 +92,18 @@
     });
     $("mode-hint").textContent = modeLabel(settings.mode);
 
+    applyTraffic(st.traffic);
     $("stat-connections").textContent = String(st.connections_count ?? 0);
     $("stat-port").textContent = String(settings.mixed_port ?? 7890);
     $("stat-profile").textContent = st.active_profile ? st.active_profile.name : "未选择";
     $("stat-core-version").textContent = running
       ? (st.core.core_version || "已连接")
       : (st.core.core_path ? "已就绪" : "未找到核心");
+
+    const mmdb = Boolean(st.core && st.core.geo_mmdb_ready);
+    const site = Boolean(st.core && st.core.geo_geosite_ready);
+    $("stat-geo-status").textContent = mmdb && site ? "已就绪" : (mmdb || site ? "部分就绪" : "缺失");
+    $("stat-geo-detail").textContent = `Country.mmdb ${mmdb ? "✓" : "✗"} · geosite.dat ${site ? "✓" : "✗"}`;
 
     const sp = st.sysproxy || {};
     $("proxy-http-url").textContent = sp.http_proxy_url || "";
@@ -88,11 +115,17 @@
       ? (sp.enabled ? "关闭系统代理" : "开启系统代理")
       : "仅手动配置";
 
+    const auto = st.autostart || {};
+    $("row-autostart").hidden = !auto.supported;
+    $("set-autostart").checked = Boolean(auto.enabled);
+    if (auto.detail) $("autostart-detail").textContent = auto.detail;
+
     if (!settingsDirty) {
       $("set-mixed-port").value = String(settings.mixed_port ?? 7890);
       $("set-service-port").value = String(settings.service_port ?? 19527);
       $("set-allow-lan").checked = Boolean(settings.allow_lan);
       $("set-close-quits").checked = Boolean(settings.close_quits);
+      $("set-auto-start-core").checked = Boolean(settings.auto_start_core);
     }
     $("row-close-quits").hidden = !st.has_tray;
 
@@ -120,7 +153,10 @@
       const container = $("profiles-list");
       container.innerHTML = "";
       if (!list.length) {
-        container.innerHTML = '<p class="small">暂未导入任何配置。</p>';
+        const p = document.createElement("p");
+        p.className = "small";
+        p.textContent = "暂未导入任何配置。";
+        container.append(p);
         return;
       }
       for (const p of list) {
@@ -138,6 +174,27 @@
 
         const actions = document.createElement("div");
         actions.className = "profile-actions";
+        if (p.source_url) {
+          const refreshBtn = document.createElement("button");
+          refreshBtn.className = "btn compact";
+          refreshBtn.textContent = "更新";
+          refreshBtn.onclick = async () => {
+            refreshBtn.disabled = true;
+            refreshBtn.textContent = "更新中…";
+            try {
+              const res = await api("/api/profiles/refresh", { method: "POST", body: JSON.stringify({ id: p.id }) });
+              if (res.state) renderState(res.state);
+              await refreshProfiles();
+              showToast(`已更新 ${p.name}`);
+            } catch (e) {
+              showToast(e.message, 4500);
+            } finally {
+              refreshBtn.disabled = false;
+              refreshBtn.textContent = "更新";
+            }
+          };
+          actions.append(refreshBtn);
+        }
         if (!active) {
           const useBtn = document.createElement("button");
           useBtn.className = "btn compact strong";
@@ -177,6 +234,31 @@
     }
   }
 
+  function latencyValue(node) {
+    if (nodeDelays.has(node.name)) return nodeDelays.get(node.name);
+    const hist = node.history;
+    if (Array.isArray(hist) && hist.length) {
+      const last = hist[hist.length - 1];
+      if (last && typeof last.delay === "number" && last.delay > 0) return last.delay;
+    }
+    return null;
+  }
+
+  function applyLatencyBadge(el, value) {
+    el.className = "lat-badge";
+    if (value === "timeout") {
+      el.textContent = "超时";
+      el.classList.add("lat-bad");
+    } else if (typeof value === "number" && value > 0) {
+      el.textContent = `${value} ms`;
+      if (value < 150) el.classList.add("lat-good");
+      else if (value <= 400) el.classList.add("lat-mid");
+      else el.classList.add("lat-bad");
+    } else {
+      el.textContent = "测速";
+    }
+  }
+
   function renderProxies() {
     const empty = $("proxies-empty");
     const grid = $("proxies-grid");
@@ -208,11 +290,22 @@
 
     const activeGroup = map[currentGroup];
     const query = ($("proxy-search").value || "").trim().toLowerCase();
-    for (const nodeName of activeGroup.all) {
-      const node = map[nodeName] || { name: nodeName, type: "Node", history: [] };
-      const label = `${node.name} ${node.type || ""}`.toLowerCase();
-      if (query && !label.includes(query)) continue;
+    const sortByDelay = $("proxy-sort-delay").checked;
+    let nodes = activeGroup.all.map((name) => map[name] || { name, type: "Node", history: [] });
+    if (query) {
+      nodes = nodes.filter((n) => `${n.name} ${n.type || ""}`.toLowerCase().includes(query));
+    }
+    if (sortByDelay) {
+      nodes.sort((a, b) => {
+        const da = latencyValue(a);
+        const db = latencyValue(b);
+        const va = typeof da === "number" && da > 0 ? da : Number.MAX_SAFE_INTEGER;
+        const vb = typeof db === "number" && db > 0 ? db : Number.MAX_SAFE_INTEGER;
+        return va - vb;
+      });
+    }
 
+    for (const node of nodes) {
       const card = document.createElement("button");
       card.type = "button";
       card.className = "node-item" + (activeGroup.now === node.name ? " selected" : "");
@@ -223,18 +316,17 @@
       nm.className = "node-item-name";
       nm.textContent = node.name;
       const testBtn = document.createElement("span");
-      testBtn.className = "small";
-      const last = Array.isArray(node.history) && node.history.length ? node.history[node.history.length - 1] : null;
-      testBtn.textContent = last && last.delay > 0 ? `${last.delay} ms` : "测速";
-      testBtn.style.cursor = "pointer";
+      applyLatencyBadge(testBtn, latencyValue(node));
       testBtn.onclick = async (ev) => {
         ev.stopPropagation();
         testBtn.textContent = "…";
         try {
           const res = await api("/api/proxies/delay", { method: "POST", body: JSON.stringify({ name: node.name }) });
-          testBtn.textContent = `${res.delay} ms`;
+          nodeDelays.set(node.name, res.delay);
+          applyLatencyBadge(testBtn, res.delay);
         } catch {
-          testBtn.textContent = "超时";
+          nodeDelays.set(node.name, "timeout");
+          applyLatencyBadge(testBtn, "timeout");
         }
       };
       head.append(nm, testBtn);
@@ -279,15 +371,103 @@
     }
   }
 
+  function renderConnections() {
+    const empty = $("connections-empty");
+    const wrap = $("connections-table-wrap");
+    const tbody = $("connections-tbody");
+    tbody.innerHTML = "";
+
+    const raw = (connectionsData && connectionsData.connections) || [];
+    const total = (connectionsData && connectionsData.total) || 0;
+    const query = ($("conn-search").value || "").trim().toLowerCase();
+    const list = query
+      ? raw.filter((c) => {
+          const md = c.metadata || {};
+          const hay = `${md.host || ""} ${md.destinationIP || ""} ${c.rule || ""} ${c.rulePayload || ""} ${(c.chains || []).join(" ")}`.toLowerCase();
+          return hay.includes(query);
+        })
+      : raw;
+
+    $("connections-summary").textContent = currentState && currentState.core && currentState.core.running
+      ? `当前共 ${total} 条活跃连接${total > raw.length ? `（显示前 ${raw.length} 条）` : ""}`
+      : "代理核心未运行";
+
+    if (!list.length) {
+      empty.hidden = false;
+      wrap.hidden = true;
+      return;
+    }
+    empty.hidden = true;
+    wrap.hidden = false;
+
+    for (const c of list) {
+      const md = c.metadata || {};
+      const host = md.host || md.destinationIP || "-";
+      const port = md.destinationPort ? `:${md.destinationPort}` : "";
+      const tr = document.createElement("tr");
+
+      const tdHost = document.createElement("td");
+      tdHost.className = "conn-host";
+      tdHost.title = `${host}${port}`;
+      tdHost.textContent = `${host}${port}`;
+
+      const tdRule = document.createElement("td");
+      tdRule.textContent = c.rulePayload ? `${c.rule}(${c.rulePayload})` : (c.rule || "-");
+
+      const tdChain = document.createElement("td");
+      tdChain.textContent = Array.isArray(c.chains) && c.chains.length ? c.chains.join(" → ") : "-";
+
+      const tdTraffic = document.createElement("td");
+      tdTraffic.className = "num-col";
+      tdTraffic.textContent = `↑${formatBytes(c.upload || 0)} ↓${formatBytes(c.download || 0)}`;
+
+      const tdAct = document.createElement("td");
+      const btn = document.createElement("button");
+      btn.className = "btn compact danger-btn";
+      btn.textContent = "断开";
+      btn.onclick = async () => {
+        try {
+          await api("/api/connections/close", { method: "POST", body: JSON.stringify({ id: c.id }) });
+          await refreshConnections();
+        } catch (e) {
+          showToast(e.message, 3500);
+        }
+      };
+      tdAct.append(btn);
+
+      tr.append(tdHost, tdRule, tdChain, tdTraffic, tdAct);
+      tbody.append(tr);
+    }
+  }
+
+  async function refreshConnections() {
+    if (!currentState || !currentState.core || !currentState.core.running) {
+      connectionsData = null;
+      renderConnections();
+      return;
+    }
+    try {
+      const data = await api("/api/connections");
+      connectionsData = data;
+      if (data.traffic) applyTraffic(data.traffic);
+      renderConnections();
+    } catch {
+      connectionsData = null;
+      renderConnections();
+    }
+  }
+
   function switchTab(tab) {
+    activeTab = tab;
     document.querySelectorAll(".desktop-nav-btn").forEach((b) => {
       if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
     });
-    ["overview", "proxies", "profiles", "settings"].forEach((name) => {
+    ["overview", "proxies", "connections", "profiles", "settings"].forEach((name) => {
       $(`tab-${name}`).hidden = name !== tab;
     });
     if (tab === "proxies") refreshProxies();
+    if (tab === "connections") refreshConnections();
     if (tab === "profiles") refreshProfiles();
   }
 
@@ -301,7 +481,11 @@
       const st = await api(running ? "/api/core/stop" : "/api/core/start", { method: "POST", body: "{}" });
       renderState(st);
       if (!running) showToast("代理核心已启动");
-      else showToast("代理核心已停止");
+      else {
+        connectionsData = null;
+        renderConnections();
+        showToast("代理核心已停止");
+      }
     } catch (e) {
       showToast(e.message, 4500);
       await refreshState();
@@ -330,6 +514,27 @@
     }
   };
 
+  $("btn-check-exit-ip").onclick = async () => {
+    const btn = $("btn-check-exit-ip");
+    const out = $("exit-ip-result");
+    btn.disabled = true;
+    btn.textContent = "检测中…";
+    out.textContent = "正在查询 api.ip.sb…";
+    try {
+      const res = await api("/api/exit-ip", { method: "POST", body: "{}" });
+      const parts = [res.ip];
+      if (res.country_code || res.country) parts.push(res.country || res.country_code);
+      if (res.isp) parts.push(res.isp);
+      parts.push(res.via_proxy ? "经代理" : "直连");
+      out.textContent = parts.join(" · ");
+    } catch (e) {
+      out.textContent = `检测失败：${e.message}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "检测出口 IP";
+    }
+  };
+
   document.querySelectorAll("[data-copy-target]").forEach((btn) => {
     btn.onclick = async () => {
       const text = $(btn.dataset.copyTarget).textContent;
@@ -345,6 +550,47 @@
   $("btn-refresh-proxies").onclick = refreshProxies;
   $("group-select").onchange = (ev) => { currentGroup = ev.target.value; renderProxies(); };
   $("proxy-search").oninput = renderProxies;
+  $("proxy-sort-delay").onchange = renderProxies;
+
+  $("btn-test-all-proxies").onclick = async () => {
+    const map = (proxiesData && proxiesData.proxies) || {};
+    const group = map[currentGroup];
+    if (!group || !Array.isArray(group.all) || !group.all.length) {
+      return showToast("当前没有可测速节点");
+    }
+    const btn = $("btn-test-all-proxies");
+    btn.disabled = true;
+    btn.textContent = "测速中…";
+    try {
+      const res = await api("/api/proxies/delay-group", {
+        method: "POST",
+        body: JSON.stringify({ names: group.all, timeout_ms: 5000 }),
+      });
+      const results = res.results || {};
+      for (const [name, ms] of Object.entries(results)) {
+        nodeDelays.set(name, typeof ms === "number" && ms > 0 ? ms : "timeout");
+      }
+      renderProxies();
+      showToast(`已完成 ${Object.keys(results).length} 个节点测速`);
+    } catch (e) {
+      showToast(e.message, 4000);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "全部测速";
+    }
+  };
+
+  $("btn-refresh-connections").onclick = refreshConnections;
+  $("conn-search").oninput = renderConnections;
+  $("btn-close-all-connections").onclick = async () => {
+    try {
+      await api("/api/connections/close-all", { method: "POST", body: "{}" });
+      await refreshConnections();
+      showToast("已断开全部连接");
+    } catch (e) {
+      showToast(e.message, 3500);
+    }
+  };
 
   $("btn-import-url").onclick = async () => {
     const name = $("import-url-name").value.trim();
@@ -378,7 +624,58 @@
     }
   };
 
-  ["set-mixed-port", "set-service-port", "set-allow-lan", "set-close-quits"].forEach((id) => {
+  function handleYamlFile(file) {
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      return showToast("文件超过 8 MiB 上限", 4000);
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const content = String(reader.result || "");
+      const guessed = file.name.replace(/\.(ya?ml)$/i, "");
+      $("import-yaml-name").value = $("import-yaml-name").value.trim() || guessed;
+      $("import-yaml-input").value = content;
+      showToast(`已载入 ${file.name}，点击「保存 YAML」完成导入`);
+    };
+    reader.onerror = () => showToast("读取文件失败", 3500);
+    reader.readAsText(file);
+  }
+
+  $("import-file-input").onchange = (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    handleYamlFile(file);
+    ev.target.value = "";
+  };
+
+  const dropzone = $("yaml-dropzone");
+  dropzone.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    dropzone.classList.add("drag-over");
+  });
+  dropzone.addEventListener("dragleave", () => {
+    dropzone.classList.remove("drag-over");
+  });
+  dropzone.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    dropzone.classList.remove("drag-over");
+    const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    handleYamlFile(file);
+  });
+
+  $("set-autostart").onchange = async (ev) => {
+    const target = ev.target;
+    const enabled = target.checked;
+    try {
+      const st = await api("/api/autostart", { method: "POST", body: JSON.stringify({ enabled }) });
+      renderState(st);
+      showToast(enabled ? "已开启开机自启" : "已关闭开机自启");
+    } catch (e) {
+      target.checked = !enabled;
+      showToast(e.message, 4000);
+    }
+  };
+
+  ["set-mixed-port", "set-service-port", "set-allow-lan", "set-close-quits", "set-auto-start-core"].forEach((id) => {
     $(id).oninput = () => { settingsDirty = true; };
     $(id).onchange = () => { settingsDirty = true; };
   });
@@ -389,6 +686,7 @@
       service_port: Number($("set-service-port").value),
       allow_lan: $("set-allow-lan").checked,
       close_quits: $("set-close-quits").checked,
+      auto_start_core: $("set-auto-start-core").checked,
     };
     try {
       const st = await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });
@@ -430,5 +728,10 @@
 
   refreshState();
   refreshProfiles();
-  setInterval(refreshState, 3000);
+  setInterval(() => {
+    refreshState();
+    if (activeTab === "connections" && currentState && currentState.core && currentState.core.running) {
+      refreshConnections();
+    }
+  }, 3000);
 })();

@@ -129,6 +129,10 @@ class PackageRustDesktopTest(unittest.TestCase):
             root = Path(tmp)
             repo = root / "repo"
             meow_lic = make_repo_skeleton(repo)
+            geo_dir = root / "geo"
+            geo_dir.mkdir()
+            (geo_dir / "country.mmdb").write_bytes(b"fake-mmdb-data")
+            (geo_dir / "geosite.dat").write_bytes(b"fake-geosite-data")
             dist = root / "dist"
 
             for target, spec in TARGETS.items():
@@ -162,6 +166,7 @@ class PackageRustDesktopTest(unittest.TestCase):
                     meow_commit=PINNED_MEOW_COMMIT,
                     native_smoke=native,
                     wintun_dir=wintun_dir,
+                    geo_dir=geo_dir,
                 )
 
             self.assertEqual(sorted(p.name for p in dist.iterdir()), expected_asset_names("2.0.4"))
@@ -176,6 +181,8 @@ class PackageRustDesktopTest(unittest.TestCase):
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/lxseek-desktop.exe", names)
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/wintun.dll", names)
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/LICENSE.wintun.txt", names)
+                self.assertIn("lxseek-rust-v2.0.4-windows-amd64/Country.mmdb", names)
+                self.assertIn("lxseek-rust-v2.0.4-windows-amd64/geosite.dat", names)
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/web-ui/index.html", names)
                 self.assertFalse(any("/tests/" in n for n in names))
                 manifest = json.loads(
@@ -184,17 +191,25 @@ class PackageRustDesktopTest(unittest.TestCase):
                 self.assertTrue(manifest["desktop_gui"])
                 self.assertEqual(manifest["desktop_binary"]["packaged_name"], "lxseek-desktop.exe")
                 self.assertEqual(
+                    manifest["geo_files"]["Country.mmdb"]["bytes"], len(b"fake-mmdb-data")
+                )
+                self.assertEqual(
+                    manifest["geo_files"]["geosite.dat"]["bytes"], len(b"fake-geosite-data")
+                )
+                self.assertEqual(
                     zf.read("lxseek-rust-v2.0.4-windows-amd64/lxseek.exe"),
                     win_exe.read_bytes(),
                 )
 
-            # Verify Linux tar.gz excludes web-ui/tests and includes manifest
+            # Verify Linux tar.gz excludes web-ui/tests and includes geo files + manifest
             linux_tar = dist / "lxseek-rust-v2.0.4-linux-amd64.tar.gz"
             with tarfile.open(linux_tar, "r:gz") as tf:
                 names = set(tf.getnames())
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-cli", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-desktop", names)
+                self.assertIn("lxseek-rust-v2.0.4-linux-amd64/Country.mmdb", names)
+                self.assertIn("lxseek-rust-v2.0.4-linux-amd64/geosite.dat", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/BUILD-MANIFEST.json", names)
                 self.assertFalse(any("/tests" in n for n in names))
 
@@ -213,6 +228,8 @@ class PackageRustDesktopTest(unittest.TestCase):
             self.assertIn("交叉编译（未实机运行）", notes_text)
             self.assertIn("desktop-v2.0.4", notes_text)
             self.assertIn("lxseek-desktop.exe", notes_text)
+            self.assertIn("Country.mmdb", notes_text)
+            self.assertIn("geosite.dat", notes_text)
 
             # Tampering a payload must fail consolidation
             win_exe.write_bytes(make_pe(0x8664) + b"x")
@@ -282,6 +299,50 @@ class PackageRustDesktopTest(unittest.TestCase):
                     meow_commit=PINNED_MEOW_COMMIT,
                     native_smoke=True,
                     wintun_dir=None,
+                )
+
+    def test_package_rejects_missing_or_empty_geo_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            meow_lic = make_repo_skeleton(repo)
+            linux_bin = root / "bin"
+            linux_bin.write_bytes(make_elf64(62))
+
+            empty_geo = root / "empty-geo"
+            empty_geo.mkdir()
+            with self.assertRaises(ValueError):
+                package_target(
+                    version="2.0.4",
+                    target="x86_64-unknown-linux-gnu",
+                    meow_bin=linux_bin,
+                    cli_bin=linux_bin,
+                    desktop_bin=linux_bin,
+                    meow_license=meow_lic,
+                    repo_root=repo,
+                    outdir=root / "out",
+                    source_sha="c" * 40,
+                    meow_commit=PINNED_MEOW_COMMIT,
+                    native_smoke=True,
+                    geo_dir=empty_geo,
+                )
+
+            (empty_geo / "Country.mmdb").write_bytes(b"ok")
+            (empty_geo / "geosite.dat").write_bytes(b"")
+            with self.assertRaises(ValueError):
+                package_target(
+                    version="2.0.4",
+                    target="x86_64-unknown-linux-gnu",
+                    meow_bin=linux_bin,
+                    cli_bin=linux_bin,
+                    desktop_bin=linux_bin,
+                    meow_license=meow_lic,
+                    repo_root=repo,
+                    outdir=root / "out",
+                    source_sha="c" * 40,
+                    meow_commit=PINNED_MEOW_COMMIT,
+                    native_smoke=True,
+                    geo_dir=empty_geo,
                 )
 
 

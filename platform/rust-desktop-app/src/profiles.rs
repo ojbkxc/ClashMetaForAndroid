@@ -22,6 +22,8 @@ pub struct AppSettings {
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default)]
+    pub auto_start_core: bool,
+    #[serde(default)]
     pub active_profile_id: Option<String>,
 }
 
@@ -54,6 +56,7 @@ impl Default for AppSettings {
             mode: default_mode(),
             close_quits: default_close_quits(),
             theme: default_theme(),
+            auto_start_core: false,
             active_profile_id: None,
         }
     }
@@ -181,36 +184,38 @@ impl ProfileStore {
     }
 
     pub fn import_url(&self, name: &str, raw_url: &str) -> Result<ProfileMeta, String> {
-        let parsed = url::Url::parse(raw_url.trim())
-            .map_err(|e| format!("invalid subscription URL: {e}"))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return Err("subscription URL must use http or https".to_string());
-        }
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout(FETCH_TIMEOUT)
-            .build();
-        let resp = agent
-            .get(parsed.as_str())
-            .set("User-Agent", "clash-meta/lxseek-desktop-2.0.4")
-            .call()
-            .map_err(|e| format!("subscription download failed: {e}"))?;
-        let mut buf = Vec::new();
-        resp.into_reader()
-            .take((MAX_PROFILE_BYTES + 1) as u64)
-            .read_to_end(&mut buf)
-            .map_err(|e| format!("subscription read failed: {e}"))?;
-        if buf.len() > MAX_PROFILE_BYTES {
-            return Err("subscription exceeds 8 MiB limit".to_string());
-        }
-        let yaml = String::from_utf8(buf)
-            .map_err(|_| "subscription payload is not valid UTF-8 YAML".to_string())?;
+        let (parsed, yaml) = fetch_yaml_url(raw_url)?;
         let inferred_name = if name.trim().is_empty() {
             parsed.host_str().unwrap_or("Subscription").to_string()
         } else {
             name.trim().to_string()
         };
         self.import_yaml(&inferred_name, &yaml, Some(parsed.to_string()))
+    }
+
+    pub fn refresh(&self, id: &str) -> Result<ProfileMeta, String> {
+        validate_profile_id(id)?;
+        let mut list = self.list();
+        let idx = list
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or_else(|| "profile not found".to_string())?;
+        let source_url = list[idx]
+            .source_url
+            .clone()
+            .ok_or_else(|| "该配置为本地导入，没有可更新的订阅链接".to_string())?;
+        let (_, yaml) = fetch_yaml_url(&source_url)?;
+        let trimmed = yaml.trim();
+        if trimmed.is_empty() {
+            return Err("subscription returned empty YAML".to_string());
+        }
+        let path = self.profile_yaml_path(id)?;
+        atomic_write(&path, trimmed.as_bytes())?;
+        list[idx].bytes = trimmed.len();
+        list[idx].updated_at_epoch = now_epoch();
+        let updated = list[idx].clone();
+        self.save_index(&list)?;
+        Ok(updated)
     }
 
     pub fn select(&self, id: &str) -> Result<ProfileMeta, String> {
@@ -323,6 +328,35 @@ fn now_epoch() -> u64 {
         .as_secs()
 }
 
+fn fetch_yaml_url(raw_url: &str) -> Result<(url::Url, String), String> {
+    let parsed = url::Url::parse(raw_url.trim()).map_err(|e| format!("订阅链接格式无效: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("订阅链接仅支持 http 或 https 协议".to_string());
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout(FETCH_TIMEOUT)
+        .build();
+    let resp = agent
+        .get(parsed.as_str())
+        .set(
+            "User-Agent",
+            concat!("lxseek-desktop/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|e| format!("下载订阅失败: {e}"))?;
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take((MAX_PROFILE_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("读取订阅响应失败: {e}"))?;
+    if buf.len() > MAX_PROFILE_BYTES {
+        return Err("订阅内容超过 8 MiB 上限".to_string());
+    }
+    let text = String::from_utf8(buf).map_err(|_| "订阅响应不是有效的 UTF-8 文本".to_string())?;
+    Ok((parsed, text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,5 +406,37 @@ mod tests {
         assert!(validate_profile_id("a\\b").is_err());
         assert!(validate_profile_id("").is_err());
         assert!(validate_profile_id("p-123_abc").is_ok());
+    }
+
+    #[test]
+    fn refresh_rejects_local_profile_and_preserves_yaml_on_fetch_failure() {
+        let dir = temp_dir("refresh");
+        let store = ProfileStore::new(dir.clone()).unwrap();
+
+        let local = store
+            .import_yaml("Local", "mixed-port: 7890\nmode: rule\n", None)
+            .unwrap();
+        assert!(store.refresh(&local.id).is_err());
+
+        // Bind and immediately drop a loopback listener so the port is closed.
+        let closed_port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let original_yaml = "mixed-port: 7890\nmode: global\n";
+        let remote = store
+            .import_yaml(
+                "Remote",
+                original_yaml,
+                Some(format!("http://127.0.0.1:{closed_port}/sub.yaml")),
+            )
+            .unwrap();
+        store.select(&remote.id).unwrap();
+        assert!(store.refresh(&remote.id).is_err());
+        let (meta, yaml_after) = store.read_active_yaml().unwrap();
+        assert_eq!(meta.id, remote.id);
+        assert_eq!(yaml_after, original_yaml.trim());
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

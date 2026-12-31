@@ -438,6 +438,121 @@
   font-weight: 500;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.metric-sm {
+  font-size: 0.96rem;
+  line-height: 1.3;
+}
+
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.86rem;
+  color: var(--secondary);
+  padding: 0 0.5rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lat-badge {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--canvas);
+  color: var(--secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lat-badge.lat-good {
+  color: var(--good);
+}
+
+.lat-badge.lat-mid {
+  color: #b45309;
+}
+
+.lat-badge.lat-bad {
+  color: var(--bad);
+}
+
+.conn-table-wrap {
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.conn-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.conn-table th,
+.conn-table td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.conn-table th {
+  font-weight: 600;
+  color: var(--secondary);
+  white-space: nowrap;
+}
+
+.conn-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.conn-host {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+}
+
+.num-col {
+  text-align: right !important;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+}
+
+.file-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.dropzone {
+  border: 1px dashed var(--line);
+  border-radius: 0.75rem;
+  padding: 0.85rem 1rem;
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--secondary);
+  background: var(--canvas);
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.dropzone.drag-over {
+  border-color: var(--strong);
+  color: var(--ink);
+}
+
 @media (max-width: 780px) {
   .desktop-shell {
     grid-template-columns: 1fr;

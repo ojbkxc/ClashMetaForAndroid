@@ -3,6 +3,7 @@
     windows_subsystem = "windows"
 )]
 
+mod autostart;
 mod core;
 mod meow_api;
 mod profiles;
@@ -14,13 +15,13 @@ use crate::core::{default_data_dir, CoreSupervisor};
 use crate::profiles::ProfileStore;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use crate::server::open_in_browser;
-use crate::server::{bind_loopback_listener, spawn_server, AppState};
+use crate::server::{bind_loopback_listener, spawn_server, AppState, TrafficTracker};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
@@ -34,6 +35,8 @@ enum AppEvent {
     ToggleSysProxy,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     OpenBrowser,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    SyncTray,
     Quit,
 }
 
@@ -258,11 +261,13 @@ fn run_headless_service(
     let state = AppState {
         core: core.clone(),
         profiles,
+        traffic: Arc::new(Mutex::new(TrafficTracker::default())),
         token: token.clone(),
         service_port: port,
         service_mode: true,
         has_tray: false,
         on_show_window: Arc::new(|| {}),
+        on_sync_tray: Arc::new(|| {}),
         on_quit: Arc::new(move || {
             shutdown_quit.store(true, Ordering::Relaxed);
         }),
@@ -301,11 +306,27 @@ fn run_desktop_shell(
 
     let proxy_show = proxy.clone();
     let proxy_quit = proxy.clone();
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let proxy_sync = proxy.clone();
     let has_tray = cfg!(any(target_os = "windows", target_os = "macos"));
+
+    let on_sync_tray: Arc<dyn Fn() + Send + Sync> = {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            Arc::new(move || {
+                let _ = proxy_sync.send_event(AppEvent::SyncTray);
+            })
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            Arc::new(|| {})
+        }
+    };
 
     let state = AppState {
         core: core.clone(),
         profiles: profiles.clone(),
+        traffic: Arc::new(Mutex::new(TrafficTracker::default())),
         token: token.clone(),
         service_port: port,
         service_mode: false,
@@ -313,12 +334,22 @@ fn run_desktop_shell(
         on_show_window: Arc::new(move || {
             let _ = proxy_show.send_event(AppEvent::ShowWindow);
         }),
+        on_sync_tray,
         on_quit: Arc::new(move || {
             let _ = proxy_quit.send_event(AppEvent::Quit);
         }),
         shutdown: shutdown.clone(),
     };
     spawn_server(listener, state.clone());
+
+    let startup_settings = profiles.load_settings();
+    if startup_settings.auto_start_core && startup_settings.active_profile_id.is_some() {
+        let state_bg = state.clone();
+        std::thread::spawn(move || {
+            let _ = state_bg.start_active_core();
+            (state_bg.on_sync_tray)();
+        });
+    }
 
     let logo_rgba = decode_logo_rgba();
     let mut win_builder = WindowBuilder::new()
@@ -485,16 +516,30 @@ fn run_desktop_shell(
                     } else if let Err(e) = state_loop.start_active_core() {
                         state_loop.core.append_log(&format!("托盘启动失败: {e}"));
                     }
+                    (state_loop.on_sync_tray)();
                 }
                 #[cfg(windows)]
                 AppEvent::ToggleSysProxy => {
                     let s = state_loop.profiles.load_settings();
                     let cur = sysproxy::status(s.mixed_port).enabled;
                     let _ = sysproxy::set_enabled(!cur, s.mixed_port);
+                    (state_loop.on_sync_tray)();
                 }
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 AppEvent::OpenBrowser => {
                     let _ = open_in_browser(&state_loop.browser_url());
+                }
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                AppEvent::SyncTray => {
+                    if let Some(ref tray) = _tray_guard {
+                        let s = state_loop.profiles.load_settings();
+                        let tip = if state_loop.core.is_running() {
+                            format!("蓝星网络 · 运行中 (端口 {})", s.mixed_port)
+                        } else {
+                            "蓝星网络 · 已停止".to_string()
+                        };
+                        let _ = tray.set_tooltip(Some(tip));
+                    }
                 }
                 AppEvent::Quit => {
                     state_loop.shutdown.store(true, Ordering::Relaxed);

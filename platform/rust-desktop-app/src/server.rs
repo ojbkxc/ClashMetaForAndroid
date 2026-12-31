@@ -1,16 +1,21 @@
+use crate::autostart;
 use crate::core::CoreSupervisor;
 use crate::profiles::ProfileStore;
 use crate::sysproxy;
 use serde::Deserialize;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_REQUEST_BYTES: usize = 9 * 1024 * 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CONNECTIONS_RETURNED: usize = 200;
+const MAX_DELAY_GROUP_NODES: usize = 256;
+const DELAY_GROUP_WORKERS: usize = 6;
 
 const HTML_INDEX: &str = include_str!("../ui/desktop.html");
 const CSS_WEB_UI: &str = include_str!("../../web-ui/styles.css");
@@ -19,15 +24,75 @@ const JS_DESKTOP: &str = include_str!("../ui/desktop.js");
 const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
 const JPG_GLOBE: &[u8] = include_bytes!("../../web-ui/globe-earth-texture.jpg");
 
+#[derive(Default)]
+pub struct TrafficTracker {
+    last_up: u64,
+    last_down: u64,
+    last_at: Option<Instant>,
+    upload_total: u64,
+    download_total: u64,
+    up_bps: u64,
+    down_bps: u64,
+}
+
+impl TrafficTracker {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn update(&mut self, upload_total: u64, download_total: u64) -> serde_json::Value {
+        let now = Instant::now();
+        if let Some(prev_at) = self.last_at {
+            if upload_total < self.last_up || download_total < self.last_down {
+                self.up_bps = 0;
+                self.down_bps = 0;
+                self.last_up = upload_total;
+                self.last_down = download_total;
+                self.last_at = Some(now);
+            } else {
+                let elapsed = now.duration_since(prev_at).as_secs_f64();
+                if elapsed >= 0.2 {
+                    self.up_bps = ((upload_total - self.last_up) as f64 / elapsed).round() as u64;
+                    self.down_bps =
+                        ((download_total - self.last_down) as f64 / elapsed).round() as u64;
+                    self.last_up = upload_total;
+                    self.last_down = download_total;
+                    self.last_at = Some(now);
+                }
+            }
+        } else {
+            self.last_up = upload_total;
+            self.last_down = download_total;
+            self.last_at = Some(now);
+            self.up_bps = 0;
+            self.down_bps = 0;
+        }
+        self.upload_total = upload_total;
+        self.download_total = download_total;
+        self.snapshot_json()
+    }
+
+    pub fn snapshot_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "upload_total": self.upload_total,
+            "download_total": self.download_total,
+            "up_bps": self.up_bps,
+            "down_bps": self.down_bps,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub core: CoreSupervisor,
     pub profiles: ProfileStore,
+    pub traffic: Arc<Mutex<TrafficTracker>>,
     pub token: String,
     pub service_port: u16,
     pub service_mode: bool,
     pub has_tray: bool,
     pub on_show_window: Arc<dyn Fn() + Send + Sync>,
+    pub on_sync_tray: Arc<dyn Fn() + Send + Sync>,
     pub on_quit: Arc<dyn Fn() + Send + Sync>,
     pub shutdown: Arc<AtomicBool>,
 }
@@ -47,18 +112,27 @@ impl AppState {
     pub fn start_active_core(&self) -> Result<crate::core::CoreSnapshot, String> {
         let (meta, yaml) = self.profiles.read_active_yaml()?;
         let settings = self.profiles.load_settings();
-        self.core.start(
+        let snap = self.core.start(
             &meta.name,
             &yaml,
             settings.mixed_port,
             settings.allow_lan,
             &settings.mode,
-        )
+        )?;
+        if let Ok(mut t) = self.traffic.lock() {
+            t.reset();
+        }
+        (self.on_sync_tray)();
+        Ok(snap)
     }
 
     pub fn stop_core_and_restore_proxy(&self) {
         sysproxy::restore();
         self.core.stop();
+        if let Ok(mut t) = self.traffic.lock() {
+            t.reset();
+        }
+        (self.on_sync_tray)();
     }
 
     pub fn state_json(&self) -> serde_json::Value {
@@ -70,19 +144,65 @@ impl AppState {
             .as_deref()
             .and_then(|id| profiles.iter().find(|p| p.id == id))
             .cloned();
-        let connections_count = if core_snap.running {
-            self.core
+        let (connections_count, traffic_json) = if core_snap.running {
+            let payload = self
+                .core
                 .api_client()
                 .ok()
-                .and_then(|c| c.connections().ok())
-                .and_then(|v| {
-                    v.get("connections")
-                        .and_then(|a| a.as_array())
-                        .map(|a| a.len())
-                })
-                .unwrap_or(0)
+                .and_then(|c| c.connections().ok());
+            if let Some(v) = payload {
+                let count = v
+                    .get("connections")
+                    .and_then(|a| a.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                let up = v.get("uploadTotal").and_then(|x| x.as_u64()).unwrap_or(0);
+                let down = v.get("downloadTotal").and_then(|x| x.as_u64()).unwrap_or(0);
+                let tj = self
+                    .traffic
+                    .lock()
+                    .map(|mut t| t.update(up, down))
+                    .unwrap_or_else(|_| {
+                        serde_json::json!({
+                            "upload_total": up,
+                            "download_total": down,
+                            "up_bps": 0,
+                            "down_bps": 0,
+                        })
+                    });
+                (count, tj)
+            } else {
+                let tj = self
+                    .traffic
+                    .lock()
+                    .map(|t| t.snapshot_json())
+                    .unwrap_or_else(|_| {
+                        serde_json::json!({
+                            "upload_total": 0,
+                            "download_total": 0,
+                            "up_bps": 0,
+                            "down_bps": 0,
+                        })
+                    });
+                (0, tj)
+            }
         } else {
-            0
+            let tj = self
+                .traffic
+                .lock()
+                .map(|mut t| {
+                    t.reset();
+                    t.snapshot_json()
+                })
+                .unwrap_or_else(|_| {
+                    serde_json::json!({
+                        "upload_total": 0,
+                        "download_total": 0,
+                        "up_bps": 0,
+                        "down_bps": 0,
+                    })
+                });
+            (0, tj)
         };
         serde_json::json!({
             "app_version": env!("CARGO_PKG_VERSION"),
@@ -98,7 +218,9 @@ impl AppState {
             "active_profile": active_profile,
             "profiles_count": profiles.len(),
             "connections_count": connections_count,
+            "traffic": traffic_json,
             "sysproxy": sysproxy::status(settings.mixed_port),
+            "autostart": autostart::status(),
         })
     }
 }
@@ -535,8 +657,91 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             };
             let settings = state.profiles.load_settings();
             match sysproxy::set_enabled(body.enabled, settings.mixed_port) {
-                Ok(_) => write_json(stream, "200 OK", &state.state_json()),
+                Ok(_) => {
+                    (state.on_sync_tray)();
+                    write_json(stream, "200 OK", &state.state_json());
+                }
                 Err(e) => write_err(stream, "400 Bad Request", &e),
+            }
+        }
+        ("GET", "/api/connections") => {
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_err(stream, "409 Conflict", &e),
+            };
+            match client.connections() {
+                Ok(val) => {
+                    let up_total = val.get("uploadTotal").and_then(|x| x.as_u64()).unwrap_or(0);
+                    let down_total = val
+                        .get("downloadTotal")
+                        .and_then(|x| x.as_u64())
+                        .unwrap_or(0);
+                    let traffic = state
+                        .traffic
+                        .lock()
+                        .map(|mut t| t.update(up_total, down_total))
+                        .unwrap_or_else(|_| {
+                            serde_json::json!({
+                                "upload_total": up_total,
+                                "download_total": down_total,
+                                "up_bps": 0,
+                                "down_bps": 0,
+                            })
+                        });
+                    let mut items = val
+                        .get("connections")
+                        .and_then(|a| a.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let total = items.len();
+                    items.sort_by(|a, b| {
+                        let ta = a.get("upload").and_then(|x| x.as_u64()).unwrap_or(0)
+                            + a.get("download").and_then(|x| x.as_u64()).unwrap_or(0);
+                        let tb = b.get("upload").and_then(|x| x.as_u64()).unwrap_or(0)
+                            + b.get("download").and_then(|x| x.as_u64()).unwrap_or(0);
+                        tb.cmp(&ta)
+                    });
+                    items.truncate(MAX_CONNECTIONS_RETURNED);
+                    write_json(
+                        stream,
+                        "200 OK",
+                        &serde_json::json!({
+                            "ok": true,
+                            "total": total,
+                            "connections": items,
+                            "traffic": traffic,
+                        }),
+                    );
+                }
+                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+            }
+        }
+        ("POST", "/api/connections/close") => {
+            #[derive(Deserialize)]
+            struct Body {
+                id: String,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_err(stream, "409 Conflict", &e),
+            };
+            match client.close_connection(&body.id) {
+                Ok(()) => write_json(stream, "200 OK", &serde_json::json!({ "ok": true })),
+                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+            }
+        }
+        ("POST", "/api/connections/close-all") => {
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_err(stream, "409 Conflict", &e),
+            };
+            match client.close_all_connections() {
+                Ok(()) => write_json(stream, "200 OK", &serde_json::json!({ "ok": true })),
+                Err(e) => write_err(stream, "502 Bad Gateway", &e),
             }
         }
         ("GET", "/api/proxies") => {
@@ -600,6 +805,150 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Err(e) => write_err(stream, "502 Bad Gateway", &e),
             }
         }
+        ("POST", "/api/proxies/delay-group") => {
+            #[derive(Deserialize)]
+            struct Body {
+                names: Vec<String>,
+                #[serde(default = "default_delay_url")]
+                url: String,
+                #[serde(default = "default_timeout_ms")]
+                timeout_ms: u32,
+            }
+            fn default_delay_url() -> String {
+                "https://www.gstatic.com/generate_204".to_string()
+            }
+            fn default_timeout_ms() -> u32 {
+                5000
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_err(stream, "409 Conflict", &e),
+            };
+            let mut unique = BTreeSet::new();
+            for name in body.names {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() && unique.len() < MAX_DELAY_GROUP_NODES {
+                    unique.insert(trimmed.to_string());
+                }
+            }
+            if unique.is_empty() {
+                return write_err(stream, "400 Bad Request", "nodes list is empty");
+            }
+            let names: Vec<String> = unique.into_iter().collect();
+            let timeout_ms = body.timeout_ms.clamp(500, 15_000);
+            let test_url = body.url;
+            let worker_count = DELAY_GROUP_WORKERS.min(names.len());
+            let next_idx = std::sync::atomic::AtomicUsize::new(0);
+            let results: Mutex<HashMap<String, Option<u64>>> =
+                Mutex::new(HashMap::with_capacity(names.len()));
+            thread::scope(|s| {
+                for _ in 0..worker_count {
+                    s.spawn(|| loop {
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                        if idx >= names.len() {
+                            break;
+                        }
+                        let name = &names[idx];
+                        let measured = client.delay(name, &test_url, timeout_ms).ok();
+                        if let Ok(mut map) = results.lock() {
+                            map.insert(name.clone(), measured);
+                        }
+                    });
+                }
+            });
+            let map = results.into_inner().unwrap_or_default();
+            write_json(
+                stream,
+                "200 OK",
+                &serde_json::json!({ "ok": true, "results": map }),
+            );
+        }
+        ("POST", "/api/exit-ip") => {
+            let settings = state.profiles.load_settings();
+            let via_proxy = state.core.is_running();
+            let mut builder = ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_secs(5))
+                .timeout(Duration::from_secs(10));
+            if via_proxy {
+                let proxy_url = format!("http://127.0.0.1:{}", settings.mixed_port);
+                match ureq::Proxy::new(&proxy_url) {
+                    Ok(proxy) => builder = builder.proxy(proxy),
+                    Err(e) => {
+                        return write_err(stream, "500 Internal Server Error", &e.to_string())
+                    }
+                }
+            }
+            let agent = builder.build();
+            let resp = match agent
+                .get("https://api.ip.sb/geoip")
+                .set(
+                    "User-Agent",
+                    concat!("lxseek-desktop/", env!("CARGO_PKG_VERSION")),
+                )
+                .call()
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    return write_err(stream, "502 Bad Gateway", &format!("检测出口 IP 失败: {e}"));
+                }
+            };
+            let mut buf = Vec::new();
+            if let Err(e) = resp.into_reader().take(64 * 1024).read_to_end(&mut buf) {
+                return write_err(
+                    stream,
+                    "502 Bad Gateway",
+                    &format!("读取出口 IP 响应失败: {e}"),
+                );
+            }
+            let json: serde_json::Value = match serde_json::from_slice(&buf) {
+                Ok(v) => v,
+                Err(e) => {
+                    return write_err(
+                        stream,
+                        "502 Bad Gateway",
+                        &format!("解析出口 IP 响应失败: {e}"),
+                    );
+                }
+            };
+            let Some(ip) = json
+                .get("ip")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return write_err(stream, "502 Bad Gateway", "出口 IP 服务未返回有效地址");
+            };
+            write_json(
+                stream,
+                "200 OK",
+                &serde_json::json!({
+                    "ok": true,
+                    "ip": ip,
+                    "country_code": json.get("country_code").and_then(|v| v.as_str()).unwrap_or(""),
+                    "country": json.get("country").and_then(|v| v.as_str()).unwrap_or(""),
+                    "isp": json.get("isp").and_then(|v| v.as_str()).unwrap_or(""),
+                    "via_proxy": via_proxy,
+                }),
+            );
+        }
+        ("POST", "/api/autostart") => {
+            #[derive(Deserialize)]
+            struct Body {
+                enabled: bool,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            match autostart::set_enabled(body.enabled) {
+                Ok(_) => write_json(stream, "200 OK", &state.state_json()),
+                Err(e) => write_err(stream, "400 Bad Request", &e),
+            }
+        }
         ("GET", "/api/profiles") => {
             let settings = state.profiles.load_settings();
             write_json(
@@ -647,6 +996,39 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Err(e) => write_err(stream, "400 Bad Request", &e),
             }
         }
+        ("POST", "/api/profiles/refresh") => {
+            #[derive(Deserialize)]
+            struct Body {
+                id: String,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            let meta = match state.profiles.refresh(&body.id) {
+                Ok(m) => m,
+                Err(e) => return write_err(stream, "400 Bad Request", &e),
+            };
+            let is_active =
+                state.profiles.load_settings().active_profile_id.as_deref() == Some(&meta.id);
+            if is_active && state.core.is_running() {
+                if let Err(e) = state.start_active_core() {
+                    return write_err(stream, "400 Bad Request", &e);
+                }
+            }
+            let settings = state.profiles.load_settings();
+            write_json(
+                stream,
+                "200 OK",
+                &serde_json::json!({
+                    "ok": true,
+                    "profile": meta,
+                    "active_profile_id": settings.active_profile_id,
+                    "profiles": state.profiles.list(),
+                    "state": state.state_json(),
+                }),
+            );
+        }
         ("POST", "/api/profiles/select") => {
             #[derive(Deserialize)]
             struct Body {
@@ -693,6 +1075,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 service_port: Option<u16>,
                 close_quits: Option<bool>,
                 theme: Option<String>,
+                auto_start_core: Option<bool>,
             }
             let body: Body = match serde_json::from_slice(&req.body) {
                 Ok(b) => b,
@@ -720,6 +1103,9 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             }
             if let Some(theme) = body.theme {
                 settings.theme = theme;
+            }
+            if let Some(auto_start) = body.auto_start_core {
+                settings.auto_start_core = auto_start;
             }
             if let Err(e) = state.profiles.save_settings(&settings) {
                 return write_err(stream, "400 Bad Request", &e);
@@ -782,11 +1168,13 @@ mod tests {
         let st = AppState {
             core,
             profiles,
+            traffic: Arc::new(Mutex::new(TrafficTracker::default())),
             token: "secret-tok-abc".to_string(),
             service_port: port,
             service_mode: true,
             has_tray: false,
             on_show_window: Arc::new(|| {}),
+            on_sync_tray: Arc::new(|| {}),
             on_quit: Arc::new(|| {}),
             shutdown: Arc::new(AtomicBool::new(false)),
         };
@@ -839,6 +1227,66 @@ mod tests {
         );
         assert!(r_html.starts_with("HTTP/1.1 200"));
         assert!(r_html.contains("蓝星网络"));
+
+        st.shutdown.store(true, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn exposes_new_state_fields_and_guards_stopped_core_endpoints() {
+        let (st, dir) = test_state();
+        let port = st.service_port;
+
+        let r_state = send_raw(
+            port,
+            &format!(
+                "GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\n\r\n"
+            ),
+        );
+        assert!(r_state.starts_with("HTTP/1.1 200"));
+        assert!(r_state.contains("\"traffic\""));
+        assert!(r_state.contains("\"autostart\""));
+        assert!(r_state.contains("\"geo_mmdb_ready\""));
+        assert!(r_state.contains("\"auto_start_core\":false"));
+
+        let r_conn = send_raw(
+            port,
+            &format!(
+                "GET /api/connections HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\n\r\n"
+            ),
+        );
+        assert!(r_conn.starts_with("HTTP/1.1 409"));
+
+        let body = r#"{"names":["NodeA"]}"#;
+        let r_delay = send_raw(
+            port,
+            &format!(
+                "POST /api/proxies/delay-group HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(r_delay.starts_with("HTTP/1.1 409"));
+
+        let bad_body = "{not-json";
+        let r_bad = send_raw(
+            port,
+            &format!(
+                "POST /api/proxies/delay-group HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{bad_body}",
+                bad_body.len()
+            ),
+        );
+        assert!(r_bad.starts_with("HTTP/1.1 400"));
+
+        let s_body = r#"{"auto_start_core":true}"#;
+        let r_set = send_raw(
+            port,
+            &format!(
+                "POST /api/settings HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{s_body}",
+                s_body.len()
+            ),
+        );
+        assert!(r_set.starts_with("HTTP/1.1 200"));
+        assert!(r_set.contains("\"auto_start_core\":true"));
 
         st.shutdown.store(true, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(dir);
