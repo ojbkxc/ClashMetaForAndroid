@@ -22,8 +22,13 @@ OFFLINE_CLASH_TESTS = {
     "offline_meow_clash_profile::ordinary_static_clash_profile_reaches_pinned_offline_loader",
     "offline_meow_clash_profile::advanced_profile_is_never_silently_simplified",
 }
+OFFLINE_MIXED_GEO_TESTS = {
+    "offline_meow_mixed_geo::mixed_22_with_real_mmdb_reaches_pinned_loader",
+}
+GEO_FIXTURE = ROOT / "tools/fixtures/geo-mmdb/GeoIP2-Country-Test.mmdb"
+GEO_SHA256 = "36d2b906033bf2d0337f0600e9ff7bba7120671ec32ac5418c986c39f5490274"
 LOADER_MODULES = ("pure_meow_loader", "pure_meow_node_feeds", "pure_meow_legacy_primary",
-                  "offline_meow_clash_profile")
+                  "offline_meow_clash_profile", "offline_meow_mixed_geo")
 LEGACY_PRIMARIES = ("native-static", "old-singbox-nodes")
 LEGACY_SOURCE = ROOT / "platform/rust-profile-import/tests/fixtures/legacy_go"
 
@@ -66,6 +71,24 @@ def stage_legacy_primaries(crate, source=LEGACY_SOURCE):
         (target / f"{name}.config").write_bytes(data)
 
 
+def stage_mixed_geo(crate, fixture=GEO_FIXTURE):
+    # Only the explicitly pinned small synthetic test dataset is accepted.
+    if not fixture.is_file() or fixture.is_symlink() or fixture.stat().st_size != 17_314:
+        raise RuntimeError("Unexpected mixed Geo fixture file")
+    data = fixture.read_bytes()
+    if len(data) != 17_314 or hashlib.sha256(data).hexdigest() != GEO_SHA256:
+        raise RuntimeError("Mixed Geo fixture digest mismatch")
+    home = crate / "mixed-geo-home"
+    home.mkdir(mode=0o700)
+    meow = home / "meow"
+    meow.mkdir(mode=0o700)
+    with (meow / "Country.mmdb").open("xb") as stream:
+        stream.write(data)
+    if hashlib.sha256((meow / "Country.mmdb").read_bytes()).hexdigest() != GEO_SHA256:
+        raise RuntimeError("Mixed Geo fixture staging mismatch")
+    return home
+
+
 def verify_results(stdout, expected=LOADER_TESTS):
     # A successful exit alone is insufficient: a test filter typo may run none.
     # Insist on the exact named successful receipts and zero ignored tests.
@@ -88,6 +111,7 @@ def main():
         # All test modules share this exact prepared source and one Cargo
         # invocation. Both conversion/legacy primary fixtures are validation-only.
         stage_legacy_primaries(crate)
+        geo_home = stage_mixed_geo(crate)
         with (crate / "src/lib.rs").open("a") as lib:
             for module in LOADER_MODULES:
                 shutil.copyfile(ROOT / f"tools/fixtures/{module}.rs",
@@ -105,6 +129,16 @@ def main():
             print(result.stdout)
             result.check_returncode()
             verify_results(result.stdout, expected)
+        # Separate process and private home; no network dependency fetch.
+        env = dict(os.environ)
+        env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
+        env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
+        env.update(HOME=str(geo_home), XDG_CONFIG_HOME=str(geo_home), CARGO_NET_OFFLINE="true")
+        result = subprocess.run(command + ["offline_meow_mixed_geo::", "--", "--format", "pretty", "--test-threads=1"],
+                                cwd=crate, env=env, stdout=subprocess.PIPE, text=True, check=False)
+        print(result.stdout)
+        result.check_returncode()
+        verify_results(result.stdout, OFFLINE_MIXED_GEO_TESTS)
 
 
 if __name__ == "__main__":

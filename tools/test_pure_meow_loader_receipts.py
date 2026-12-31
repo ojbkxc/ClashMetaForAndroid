@@ -1,11 +1,13 @@
 """Offline checks of the host receipt gate only, not Meow itself."""
 from pathlib import Path
+import hashlib
 import shutil
 import tempfile
 import unittest
 
 from test_pure_meow_loader import (LEGACY_PRIMARIES, LEGACY_SOURCE, LOADER_TESTS,
-                                   OFFLINE_CLASH_TESTS, ROOT, stage_legacy_primaries, verify_results,
+                                   OFFLINE_CLASH_TESTS, OFFLINE_MIXED_GEO_TESTS, GEO_FIXTURE, GEO_SHA256,
+                                   ROOT, stage_legacy_primaries, stage_mixed_geo, verify_results,
                                    verify_empty_provider_fixture)
 
 
@@ -97,6 +99,35 @@ class LegacyFixtureStageTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 stage_legacy_primaries(crate, source)
             self.assertFalse((crate / "legacy-primary-fixtures").exists())
+
+
+class MixedGeoFixtureTest(unittest.TestCase):
+    def test_exact_mixed_geo_receipt(self):
+        good = receipt(OFFLINE_MIXED_GEO_TESTS, summary="1 passed; 0 failed; 0 ignored; 0 measured;")
+        verify_results(good, OFFLINE_MIXED_GEO_TESTS)
+        for bad in (receipt([], summary="0 passed; 0 failed; 0 ignored; 0 measured;"),
+                    receipt(OFFLINE_MIXED_GEO_TESTS, summary="1 passed; 0 failed; 1 ignored; 0 measured;"),
+                    receipt(tuple(OFFLINE_MIXED_GEO_TESTS)*2, summary="1 passed; 0 failed; 0 ignored; 0 measured;"),
+                    receipt(LOADER_TESTS)):
+            with self.assertRaises(RuntimeError):
+                verify_results(bad, OFFLINE_MIXED_GEO_TESTS)
+
+    def test_only_exact_mmdb_staged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = stage_mixed_geo(Path(tmp))
+            data = (home / "meow/Country.mmdb").read_bytes()
+            self.assertEqual(len(data), 17314)
+            self.assertEqual(hashlib.sha256(data).hexdigest(), GEO_SHA256)
+            self.assertEqual({f.name for f in (home / "meow").iterdir()}, {"Country.mmdb"})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "bad.mmdb"
+            data = bytearray(GEO_FIXTURE.read_bytes())
+            data[0] ^= 1
+            bad.write_bytes(data)
+            with self.assertRaises(RuntimeError):
+                stage_mixed_geo(root, bad)
+            self.assertFalse((root / "mixed-geo-home").exists())
 
 
 if __name__ == "__main__":
