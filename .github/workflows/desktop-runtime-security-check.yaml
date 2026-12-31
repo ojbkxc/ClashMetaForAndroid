@@ -38,7 +38,9 @@ jobs:
           rustup run "$RUST_VERSION" rustc --edition=2021 --test platform/rust-desktop-app/src/exit_probe.rs -o "$RUNNER_TEMP/exit_probe_tests"
           "$RUNNER_TEMP/exit_probe_tests"
       - name: Test desktop exit UI with synthetic local API
-        run: node tools/test_desktop_exit_ip_ui.js
+        run: |
+          node tools/test_desktop_exit_ip_ui.js
+          node --test platform/rust-desktop-app/ui/desktop-telemetry.test.cjs
       - name: Verify shared address policy with original AIGX destination tests
         run: cargo +"$RUST_VERSION" test --locked --manifest-path platform/rust-aigx-https/Cargo.toml --features destination-policy
       - name: Desktop native build dependencies

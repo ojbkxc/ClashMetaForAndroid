@@ -1,0 +1,101 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+// Execute the production IIFE and event handlers against synthetic DOM and
+// deferred local API promises. No browser or actual network.
+class El {
+  constructor(){ this.children=[]; this.value=''; this.hidden=false; this.dataset={}; this.classList={toggle(){},add(){},remove(){}}; }
+  set innerHTML(v){ this.children=[]; this._html=v; }
+  get innerHTML(){return this._html||'';}
+  set textContent(v){this.children=[];this._text=String(v??'');}
+  get textContent(){return this._text||'';}
+  append(...xs){this.children.push(...xs);}
+  setAttribute(){} removeAttribute(){} addEventListener(){} querySelector(){return null;}
+}
+function harness(){
+  const elements=new Map(); const requests=[];
+  const get=id=>{if(!elements.has(id))elements.set(id,new El());return elements.get(id);};
+  const context=vm.createContext({window:{__LXSEEK_TOKEN__:'fixture-only'},document:{getElementById:get,createElement:()=>new El(),querySelectorAll:()=>[],documentElement:new El()},
+    console, setTimeout:()=>0, clearTimeout(){}, setInterval(){throw Error('unexpected production timer in test');},
+    fetch(url,opts){return new Promise((resolve,reject)=>requests.push({url,method:opts.method||'GET',resolve(body){resolve({ok:true,status:200,json:async()=>body});},reject}));}});
+  const src=fs.readFileSync(path.join(__dirname,'desktop.js'),'utf8');
+  const marker='  refreshState();\n  refreshProfiles();\n  setInterval('; const i=src.lastIndexOf(marker);assert.ok(i>0,'bootstrap marker');
+  vm.runInContext(src.slice(0,i)+'  globalThis.__test={renderState,refreshState,refreshConnections,api};\n})();',context);
+  const take=(url,method='GET')=>{const i=requests.findIndex(x=>x.url===url&&x.method===method);assert.ok(i>=0,method+' '+url);return requests.splice(i,1)[0];};
+  return {get,take,pending:()=>requests.length,...context.__test,rows:()=>get('connections-tbody').children,speed:()=>get('stat-speed').textContent,status:()=>get('hero-title').textContent};
+}
+const traffic=n=>({upload_total:n,download_total:n,up_bps:n,down_bps:n});
+const state=(id='a',n=10,running=true)=>({app_version:'fixture',os:'linux',arch:'x86_64',core:{running,pid:running?(id==='a'?101:202):null,controller_port:running?9000:null,core_version:'fixture',active_profile_name:id,logs:[],phase:running?'control-verified':'stopped'},settings:{mode:'rule'},active_profile:{id,name:id},connections_count:running?1:0,traffic:traffic(n)});
+const conn=(host,n)=>({ok:true,total:1,connections:[{id:host,metadata:{host},upload:n,download:n,chains:['fixture']}],traffic:traffic(n)});
+const host=h=>h.rows()[0]?.children[0].textContent;
+test('old state and connection GET cannot resurrect stop',async()=>{
+  const h=harness();h.renderState(state());
+  const oldState=h.refreshState(),s=h.take('/api/state'); const oldConn=h.refreshConnections(),c=h.take('/api/connections');
+  const stopping=h.get('btn-core-toggle').onclick(),post=h.take('/api/core/stop','POST');
+  assert.equal(h.rows().length,0);assert.equal(h.speed(),'—');
+  post.resolve(state('a',0,false));await stopping; const stoppedSpeed=h.speed();
+  s.resolve(state('a',999));c.resolve(conn('old.invalid',999));await Promise.all([oldState,oldConn]);
+  assert.equal(h.status(),'代理已停止');assert.equal(h.rows().length,0);assert.equal(h.speed(),stoppedSpeed);assert.ok(!h.speed().includes('999'));
+});
+test('same-scope reverse state and connection responses retain newest DOM',async()=>{
+  const h=harness();h.renderState(state());
+  const a=h.refreshState(),ra=h.take('/api/state');const b=h.refreshState(),rb=h.take('/api/state');
+  rb.resolve(state('a',22));await b;const fast=h.speed();ra.resolve(state('a',11));await a;assert.equal(h.speed(),fast);assert.ok(fast.includes('22 B/s'));
+  const c=h.refreshConnections(),rc=h.take('/api/connections');const d=h.refreshConnections(),rd=h.take('/api/connections');
+  rd.resolve(conn('new.invalid',44));await d;const speed=h.speed();rc.resolve(conn('old.invalid',33));await c;
+  assert.equal(host(h),'new.invalid');assert.equal(h.speed(),speed);assert.ok(speed.includes('44 B/s'));
+});
+test('switch A to B discards old success and stale error',async()=>{
+  const h=harness();h.renderState(state('a'));
+  const old1=h.refreshConnections(),a1=h.take('/api/connections');const old2=h.refreshConnections(),a2=h.take('/api/connections');
+  const oldState=h.refreshState(),aState=h.take('/api/state');const selecting=h.api('/api/profiles/select',{method:'POST',body:'{}'}),post=h.take('/api/profiles/select','POST');
+  post.resolve(state('b',7));h.renderState(await selecting);
+  const b=h.refreshConnections(),rb=h.take('/api/connections');rb.resolve(conn('b.invalid',77));await b;const speed=h.speed();
+  a1.resolve(conn('a.invalid',99));a2.reject(new Error('synthetic old failure'));aState.reject(new Error('synthetic stale status'));await Promise.all([old1,old2,oldState]);
+  assert.equal(host(h),'b.invalid');assert.equal(h.speed(),speed);assert.ok(speed.includes('77 B/s'));assert.ok(!h.get('toast').textContent.includes('synthetic stale status'));
+});
+test('shared traffic does not regress across different GET endpoints',async()=>{
+  const h=harness();h.renderState(state());
+  const old=h.refreshConnections(),c=h.take('/api/connections');
+  const latest=h.refreshState(),s=h.take('/api/state');
+  s.resolve(state('a',66));await latest;const speed=h.speed();
+  c.resolve(conn('same-scope.invalid',21));await old;
+  assert.equal(host(h),'same-scope.invalid');
+  assert.equal(h.speed(),speed);
+  assert.ok(speed.includes('66 B/s'));
+});
+
+test('unknown state or missing metrics are not fabricated as zero',async()=>{
+  const h=harness();
+  const unknown=state('a',99);unknown.core.phase='uncertain';h.renderState(unknown);
+  assert.equal(h.speed(),'—');
+  assert.equal(h.get('stat-total-traffic').textContent,'—');
+  assert.equal(h.get('stat-connections').textContent,'—');
+  assert.equal(h.get('connections-summary').textContent,'连接状态暂不可用');
+  const missing=state('a',0);missing.traffic=null;delete missing.connections_count;
+  h.renderState(missing);
+  assert.equal(h.speed(),'—');
+  assert.equal(h.get('stat-connections').textContent,'—');
+  const bad=h.refreshConnections(),rb=h.take('/api/connections');rb.resolve({ok:true,connections:[],traffic:null});await bad;
+  assert.equal(h.get('connections-summary').textContent,'连接数据暂不可用');
+  const zero=state('a',0);zero.connections_count=0;h.renderState(zero);
+  assert.ok(h.speed().includes('0 B/s'));assert.equal(h.get('stat-connections').textContent,'0');
+  const z=h.refreshConnections(),rz=h.take('/api/connections');rz.resolve({ok:true,total:0,connections:[],traffic:traffic(0)});await z;
+  assert.equal(h.get('connections-summary').textContent,'当前共 0 条活跃连接');
+  assert.equal(h.get('connections-empty-title').textContent,'暂无活跃连接');
+});
+
+test('unknown core state cannot reverse a stop action into a start',async()=>{
+  const h=harness();await h.get('btn-core-toggle').onclick();assert.equal(h.pending(),0);
+  h.renderState(state());assert.equal(h.get('btn-core-toggle').disabled,false);
+  const lost=h.refreshState(),r=h.take('/api/state');r.reject(new Error('synthetic service failure'));await lost;
+  assert.equal(h.status(),'连接状态暂不可用');assert.equal(h.get('btn-core-toggle').disabled,true);
+  await h.get('btn-core-toggle').onclick();assert.equal(h.pending(),0);
+  const recovered=h.refreshState(),rr=h.take('/api/state');rr.resolve(state());await recovered;
+  assert.equal(h.status(),'代理运行中');assert.equal(h.get('btn-core-toggle').disabled,false);
+  const stopped=h.get('btn-core-toggle').onclick(),stop=h.take('/api/core/stop','POST');
+  stop.resolve(state('a',0,false));await stopped;assert.equal(h.status(),'代理已停止');
+});

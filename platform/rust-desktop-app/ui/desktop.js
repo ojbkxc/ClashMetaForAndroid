@@ -12,6 +12,11 @@
   let exitProbeGeneration = 0;
   let exitProbeBusy = false;
   let exitRouteMutations = 0;
+  let telemetryEpoch = 0;
+  let stateReadSerial = 0;
+  let connectionReadSerial = 0;
+  let trafficReadSerial = 0;
+  let telemetryMutations = 0;
   const EXIT_ROUTE_MUTATIONS = new Set([
     "/api/core/start", "/api/core/stop", "/api/mode", "/api/proxies/select",
     "/api/profiles/import", "/api/profiles/select", "/api/profiles/delete",
@@ -63,11 +68,42 @@
     $("btn-check-exit-ip").disabled = !exitProbeKey || exitProbeBusy;
   }
 
+  function connectionScope(st) {
+    const c = st?.core;
+    if (c?.phase != null && c.phase !== "control-verified") return "";
+    return c?.running && c.pid && c.controller_port
+      ? JSON.stringify([c.pid, c.controller_port, st.active_profile?.id || ""]) : "";
+  }
+
+  function coreToggleAllowed(st) {
+    const c = st?.core;
+    return !!c && typeof c.running === "boolean" && telemetryMutations === 0 &&
+      (c.phase == null || (c.running ? c.phase === "control-verified" : c.phase === "stopped"));
+  }
+
+  function telemetryReadIsCurrent(epoch, serial, latest) {
+    return epoch === telemetryEpoch && serial === latest && telemetryMutations === 0;
+  }
+
+  function retireTelemetry() {
+    ++telemetryEpoch;
+    ++stateReadSerial;
+    ++connectionReadSerial;
+    ++trafficReadSerial;
+    connectionsData = null;
+    $("stat-speed").textContent = "—";
+    $("stat-total-traffic").textContent = "—";
+    $("stat-connections").textContent = "—";
+    renderConnections();
+  }
+
   async function api(path, opts = {}) {
     const mutatesRoute = opts.method === "POST" && EXIT_ROUTE_MUTATIONS.has(path);
     if (mutatesRoute) {
       exitRouteMutations++;
       invalidateExitProbe();
+      telemetryMutations++;
+      retireTelemetry();
     }
     try {
       const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
@@ -77,7 +113,10 @@
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       return data;
     } finally {
-      if (mutatesRoute) exitRouteMutations--;
+      if (mutatesRoute) {
+        exitRouteMutations--;
+        telemetryMutations--;
+      }
     }
   }
 
@@ -96,29 +135,37 @@
   }
 
   function applyTraffic(traffic) {
-    const t = traffic || {};
-    $("stat-speed").textContent = `↑ ${formatRate(t.up_bps || 0)} · ↓ ${formatRate(t.down_bps || 0)}`;
-    $("stat-total-traffic").textContent = `累计 ↑ ${formatBytes(t.upload_total || 0)} · ↓ ${formatBytes(t.download_total || 0)}`;
+    const value = (n, format) => Number.isFinite(n) && n >= 0 ? format(n) : "—";
+    const up = value(traffic?.up_bps, formatRate);
+    const down = value(traffic?.down_bps, formatRate);
+    const totalUp = value(traffic?.upload_total, formatBytes);
+    const totalDown = value(traffic?.download_total, formatBytes);
+    $("stat-speed").textContent = up === "—" && down === "—" ? "—" : `↑ ${up} · ↓ ${down}`;
+    $("stat-total-traffic").textContent = totalUp === "—" && totalDown === "—" ? "—" : `累计 ↑ ${totalUp} · ↓ ${totalDown}`;
   }
 
-  function renderState(st) {
+  function renderState(st, updateTraffic = true) {
+    const scopeChanged = connectionScope(currentState) !== connectionScope(st);
     currentState = st;
+    if (scopeChanged) retireTelemetry();
     updateExitProbeScope(st);
     const running = Boolean(st.core && st.core.running);
+    const toggleAllowed = coreToggleAllowed(st);
     const settings = st.settings || {};
     applyTheme(settings.theme || "system");
 
     $("sidebar-version").textContent = `桌面版 v${st.app_version}`;
     $("overview-platform-badge").textContent = `${st.os} · ${st.arch}`;
     $("sidebar-dot").classList.toggle("running", running);
-    $("sidebar-status-text").textContent = running ? "运行中" : "已停止";
+    $("sidebar-status-text").textContent = !toggleAllowed ? "连接状态暂不可用" : running ? "运行中" : "已停止";
 
     $("hero-orb").classList.toggle("running", running);
-    $("hero-title").textContent = running ? "代理运行中" : "代理已停止";
+    $("hero-title").textContent = !toggleAllowed ? "连接状态暂不可用" : running ? "代理运行中" : "代理已停止";
     $("hero-subtitle").textContent = running
       ? `配置：${st.core.active_profile_name || "-"} · 本地端口 ${settings.mixed_port}`
       : (st.active_profile ? `就绪配置：${st.active_profile.name}` : "选择或导入配置后启动本地核心");
-    $("btn-core-toggle").textContent = running ? "停止代理" : "启动代理";
+    $("btn-core-toggle").disabled = !toggleAllowed;
+    $("btn-core-toggle").textContent = !toggleAllowed ? "等待核心状态" : running ? "停止代理" : "启动代理";
 
     const errEl = $("hero-error");
     if (st.core && st.core.last_error) {
@@ -133,8 +180,11 @@
     });
     $("mode-hint").textContent = modeLabel(settings.mode);
 
-    applyTraffic(st.traffic);
-    $("stat-connections").textContent = String(st.connections_count ?? 0);
+    const telemetryReadable = !!connectionScope(st) && telemetryMutations === 0;
+    if (scopeChanged || updateTraffic || !telemetryReadable) applyTraffic(telemetryReadable ? st.traffic : null);
+    if (!telemetryReadable && !scopeChanged) renderConnections();
+    $("stat-connections").textContent = telemetryReadable && Number.isSafeInteger(st.connections_count) &&
+      st.connections_count >= 0 ? String(st.connections_count) : "—";
     $("stat-port").textContent = String(settings.mixed_port ?? 7890);
     $("stat-profile").textContent = st.active_profile ? st.active_profile.name : "未选择";
     $("stat-core-version").textContent = running
@@ -178,12 +228,26 @@
   }
 
   async function refreshState() {
+    if (telemetryMutations !== 0) return;
+    const epoch = telemetryEpoch, serial = ++stateReadSerial, trafficSerial = ++trafficReadSerial;
     try {
       const st = await api("/api/state");
-      renderState(st);
+      if (telemetryReadIsCurrent(epoch, serial, stateReadSerial)) {
+        renderState(st, trafficSerial === trafficReadSerial);
+      }
     } catch (e) {
-      invalidateExitProbe();
-      showToast(`连接本地服务失败: ${e.message}`, 4000);
+      if (telemetryReadIsCurrent(epoch, serial, stateReadSerial)) {
+        invalidateExitProbe();
+        currentState = null;
+        $("sidebar-dot").classList.toggle("running", false);
+        $("hero-orb").classList.toggle("running", false);
+        $("sidebar-status-text").textContent = "连接状态暂不可用";
+        $("hero-title").textContent = "连接状态暂不可用";
+        $("btn-core-toggle").disabled = true;
+        $("btn-core-toggle").textContent = "等待核心状态";
+        retireTelemetry();
+        showToast(`连接本地服务失败: ${e.message}`, 4000);
+      }
     }
   }
 
@@ -419,8 +483,11 @@
     const tbody = $("connections-tbody");
     tbody.innerHTML = "";
 
-    const raw = (connectionsData && connectionsData.connections) || [];
-    const total = (connectionsData && connectionsData.total) || 0;
+    const readable = !!connectionScope(currentState) && telemetryMutations === 0;
+    const known = readable && Array.isArray(connectionsData?.connections) &&
+      Number.isSafeInteger(connectionsData?.total) && connectionsData.total >= 0;
+    const raw = known ? connectionsData.connections : [];
+    const total = known ? connectionsData.total : 0;
     const query = ($("conn-search").value || "").trim().toLowerCase();
     const list = query
       ? raw.filter((c) => {
@@ -430,11 +497,21 @@
         })
       : raw;
 
-    $("connections-summary").textContent = currentState && currentState.core && currentState.core.running
-      ? `当前共 ${total} 条活跃连接${total > raw.length ? `（显示前 ${raw.length} 条）` : ""}`
-      : "代理核心未运行";
+    const uncertain = !currentState || (currentState.core?.phase != null &&
+      currentState.core.phase !== "stopped" && !readable);
+    const summary = telemetryMutations > 0 ? "正在更新连接"
+      : uncertain ? "连接状态暂不可用"
+      : !readable ? "代理核心未运行"
+      : !known ? "连接数据暂不可用"
+      : `当前共 ${total} 条活跃连接${total > raw.length ? `（显示前 ${raw.length} 条）` : ""}`;
+    $("connections-summary").textContent = summary;
 
     if (!list.length) {
+      $("connections-empty-title").textContent = known
+        ? (query && raw.length ? "无匹配连接" : "暂无活跃连接") : summary;
+      $("connections-empty-detail").textContent = known
+        ? (query && raw.length ? "请调整搜索条件。" : "产生网络流量后将在此显示。")
+        : "等待已确认的核心状态和连接数据。";
       empty.hidden = false;
       wrap.hidden = true;
       return;
@@ -483,18 +560,25 @@
   }
 
   async function refreshConnections() {
-    if (!currentState || !currentState.core || !currentState.core.running) {
+    const key = connectionScope(currentState);
+    if (!key || telemetryMutations !== 0) {
       connectionsData = null;
       renderConnections();
       return;
     }
+    const epoch = telemetryEpoch, serial = ++connectionReadSerial, trafficSerial = ++trafficReadSerial;
+    const accepts = () => telemetryReadIsCurrent(epoch, serial, connectionReadSerial) &&
+      key === connectionScope(currentState);
     try {
       const data = await api("/api/connections");
+      if (!accepts()) return;
       connectionsData = data;
-      if (data.traffic) applyTraffic(data.traffic);
+      if (trafficSerial === trafficReadSerial) applyTraffic(data.traffic);
       renderConnections();
     } catch {
+      if (!accepts()) return;
       connectionsData = null;
+      if (trafficSerial === trafficReadSerial) applyTraffic(null);
       renderConnections();
     }
   }
@@ -518,6 +602,7 @@
   });
 
   $("btn-core-toggle").onclick = async () => {
+    if (!coreToggleAllowed(currentState)) return;
     const running = currentState && currentState.core && currentState.core.running;
     try {
       const st = await api(running ? "/api/core/stop" : "/api/core/start", { method: "POST", body: "{}" });

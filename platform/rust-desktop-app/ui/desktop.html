@@ -44,7 +44,7 @@
       <div class="sidebar-footer">
         <div class="service-pill" id="sidebar-status-pill">
           <span class="dot" id="sidebar-dot"></span>
-          <span id="sidebar-status-text">已停止</span>
+          <span id="sidebar-status-text">连接状态暂不可用</span>
         </div>
         <div class="sidebar-actions">
           <button class="btn compact" id="btn-theme-toggle" title="切换深浅色主题">外观</button>
@@ -72,11 +72,11 @@
               <img src="/brand-logo.png" alt="" class="hero-logo" />
             </div>
             <div>
-              <h2 id="hero-title">代理已停止</h2>
+              <h2 id="hero-title">连接状态暂不可用</h2>
               <p class="small" id="hero-subtitle">选择或导入配置后启动本地核心</p>
             </div>
           </div>
-          <button class="btn strong hero-btn" id="btn-core-toggle">启动代理</button>
+          <button class="btn strong hero-btn" id="btn-core-toggle" disabled>等待核心状态</button>
         </div>
 
         <div class="notice error-notice" id="hero-error" hidden></div>
@@ -96,12 +96,12 @@
         <div class="stat-grid">
           <div class="stat-box">
             <span class="small">实时速率</span>
-            <strong class="metric metric-sm" id="stat-speed">↑ 0 B/s · ↓ 0 B/s</strong>
-            <span class="small" id="stat-total-traffic">累计 ↑ 0 B · ↓ 0 B</span>
+            <strong class="metric metric-sm" id="stat-speed">—</strong>
+            <span class="small" id="stat-total-traffic">—</span>
           </div>
           <div class="stat-box">
             <span class="small">活跃连接</span>
-            <strong class="metric" id="stat-connections">0</strong>
+            <strong class="metric" id="stat-connections">—</strong>
             <span class="small">混合端口 <span id="stat-port">7890</span></span>
           </div>
           <div class="stat-box">
@@ -173,7 +173,7 @@
         <header class="panel-header">
           <div>
             <h1>连接</h1>
-            <p class="small" id="connections-summary">实时查看并管理活跃代理连接</p>
+            <p class="small" id="connections-summary">连接状态暂不可用</p>
           </div>
           <div class="header-actions">
             <button class="btn" id="btn-refresh-connections">刷新</button>
@@ -186,8 +186,8 @@
         </div>
 
         <div id="connections-empty" class="empty-card">
-          <h3>暂无活跃连接</h3>
-          <p class="small">启动代理核心并产生网络流量后将在此显示。</p>
+          <h3 id="connections-empty-title">连接状态暂不可用</h3>
+          <p class="small" id="connections-empty-detail">等待已确认的核心状态和连接数据。</p>
         </div>
 
         <div class="conn-table-wrap" id="connections-table-wrap" hidden>
