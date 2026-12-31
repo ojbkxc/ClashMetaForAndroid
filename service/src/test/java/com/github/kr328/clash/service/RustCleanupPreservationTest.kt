@@ -7,6 +7,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RustCleanupPreservationTest {
+    // Coroutine debug stack-trace recovery may copy an IOException thrown
+    // across withContext, keeping the original as its direct cause. Assert
+    // the exact originating failure, not identity of the optional copy.
+    private fun assertCleanupFailure(expected: IOException, actual: Throwable?) {
+        assertNotNull(actual)
+        assertEquals(expected.javaClass, actual!!.javaClass)
+        assertEquals(expected.message, actual.message)
+        if (actual !== expected) {
+            assertSame(expected, actual.cause)
+            assertTrue(actual.stackTrace.any { it.className.startsWith("_COROUTINE.") })
+        }
+    }
+
     @Test fun primaryFailureCancellationAndFatalArePreserved() = runBlocking {
         for (primary in listOf(IllegalStateException("vpn:rust:runtime"),
             CancellationException("fixture"), AssertionError("fixture"))) {
@@ -31,7 +44,7 @@ class RustCleanupPreservationTest {
         var actual: Throwable? = null
         try { withTunLifetime(close = { throw failure }, preservePrimary = true) {} }
         catch (e: Throwable) { actual = e }
-        assertSame(failure, actual)
+        assertCleanupFailure(failure, actual)
     }
 
     @Test fun goDefaultKeepsExistingCleanupBehavior() = runBlocking {
@@ -40,7 +53,7 @@ class RustCleanupPreservationTest {
         var actual: Throwable? = null
         try { withTunLifetime(close = { throw cleanup }) { throw primary } }
         catch (e: Throwable) { actual = e }
-        assertSame(cleanup, actual)
+        assertCleanupFailure(cleanup, actual)
         assertEquals(0, primary.suppressed.size)
     }
 
