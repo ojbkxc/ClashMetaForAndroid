@@ -72,7 +72,7 @@ class SettingsSurfaceTest {
         assertTrue(net.contains("tunIpv6 == false ->"))
         assertTrue(net.contains("else -> R.string.settings_ipv6_unknown_summary"))
         assertEquals(1, Regex("value = behavior::autoRestart").findAll(app).count())
-        assertTrue(app.indexOf("value = behavior::autoRestart") in 0 until app.indexOf("advanced {"))
+        assertTrue(app.indexOf("value = behavior::autoRestart") in 0 until app.indexOf("advanced(R.string.settings_icons_notifications)"))
         assertTrue(settings.contains("@string/settings_application_entry_summary"))
     }
 
@@ -87,7 +87,7 @@ class SettingsSurfaceTest {
         }
         assertEquals(11, names.first().size)
         assertTrue(names.all { it == names.first() })
-        for (layout in listOf("component_settings_row.xml", "preference_switch.xml")) {
+        for (layout in listOf("component_settings_row.xml", "preference_switch.xml", "preference_clickable.xml")) {
             val xml = factory.newDocumentBuilder().parse(res.resolve("layout/$layout"))
             val containers = xml.getElementsByTagName("LinearLayout")
             assertEquals("52dp", (containers.item(0) as Element).getAttributeNS(ns, "minHeight"))
@@ -124,6 +124,31 @@ class SettingsSurfaceTest {
         assertTrue(network.contains("vpnDependencies.forEach { it.enabled = availability.tunOptionsEditable }"))
     }
 
+    @Test fun appScopeShowsSavedModeAndKeepsOneSaveButtonOutsideTheList() {
+        val design = repo.resolve("design/src/main/java/com/github/kr328/clash/design")
+        val network = design.resolve("NetworkSettingsDesign.kt").readText()
+        assertFalse(network.contains("R.string.nested_app_routing"))
+        assertFalse(network.contains("R.string.app_vpn_scope_help"))
+        assertTrue(network.contains("showAppScope(savedAppMode)"))
+        val activity = repo.resolve("app/src/main/java/com/github/kr328/clash/NetworkSettingsActivity.kt").readText()
+        assertTrue(activity.substringAfter("Event.ActivityStart ->").contains("design.showAppScope(savedMode())"))
+
+        val editor = design.resolve("AccessControlDesign.kt").readText()
+        assertEquals(1, Regex.fromLiteral("requests.trySend(Request.Apply)").findAll(editor).count())
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val layout = factory.newDocumentBuilder().parse(repo.resolve("design/src/main/res/layout/design_access_control.xml"))
+        val ns = "http://schemas.android.com/apk/res/android"
+        val controls = layout.getElementsByTagName("com.google.android.material.button.MaterialButton")
+        assertEquals(1, controls.length)
+        val button = controls.item(0) as Element
+        val list = layout.getElementsByTagName("com.github.kr328.clash.design.view.AppRecyclerView").item(0) as Element
+        assertSame(list.parentNode, button.parentNode)
+        assertEquals("1", list.getAttributeNS(ns, "layout_weight"))
+        assertEquals("@string/app_vpn_scope_apply", button.getAttributeNS(ns, "text"))
+        assertEquals("48dp", button.getAttributeNS(ns, "minHeight"))
+        assertEquals("wrap_content", button.getAttributeNS(ns, "layout_height"))
+    }
+
     @Test fun expertPagesKeepPrimaryOptionsVisibleAndDetailsCollapsed() {
         val design = repo.resolve("design/src/main/java/com/github/kr328/clash/design")
         val connection = design.resolve("OverrideSettingsDesign.kt").readText()
@@ -155,7 +180,7 @@ class SettingsSurfaceTest {
     @Test fun expertSettingsHaveExactlyOneTranslationPerSupportedLanguage() {
         val res = repo.resolve("design/src/main/res")
         val factory = DocumentBuilderFactory.newInstance()
-        val keys = listOf("override", "meta_features", "dont_modify", "reset_override_settings_message",
+        val keys = listOf("settings_icons_notifications", "override", "meta_features", "dont_modify", "reset_override_settings_message",
             "expert_connection_summary", "expert_routing_summary", "expert_ports_help", "expert_controller_help",
             "expert_dns_help", "expert_resolvers_help", "expert_engine_help", "expert_identification_help",
             "node_dns", "node_dns_automatic", "node_dns_encrypted", "node_dns_custom",

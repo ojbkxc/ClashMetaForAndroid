@@ -6,8 +6,6 @@
     <string name="settings_simple_advanced_note">Меняйте только при необходимости.</string>
     <string name="settings_simple_expand">Расширенные настройки</string>
     <string name="settings_simple_collapse">Скрыть расширенные настройки</string>
-    <string name="settings_simple_app_intro">Используйте системную тему или выберите оформление. Язык задаётся в настройках Android.</string>
-    <string name="settings_simple_network_intro">Системный VPN. Нужно разрешение, Root не нужен.</string>
     <string name="settings_simple_language">Язык</string>
     <string name="settings_simple_language_app">Выберите язык этого приложения в настройках Android.</string>
     <string name="settings_simple_language_device">В этой версии Android используется язык устройства. Открыть настройки языка устройства.</string>
@@ -18,4 +16,5 @@
 
     <string name="settings_simple_apps_restart">После изменения списка нужно переподключиться.</string>
     <string name="settings_simple_root_busy">Выполняется запрошенная системная операция. Дождитесь результата.</string>
+    <string name="settings_icons_notifications">Значки и уведомления</string>
 </resources>

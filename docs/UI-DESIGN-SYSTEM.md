@@ -81,6 +81,25 @@ Compile resources and the arm64 release package; preserve functional tests. Revi
   geometry. Rendered design illustrations, static tests, unit tests and real
   device/emulator captures are separate evidence, not interchangeable.
 
+## Settings and app routing
+
+- Home keeps active connections and the exit IP check. App settings show
+  appearance, language and startup behavior first. The “Icons and notifications”
+  row expands to show launcher visibility, recent apps and notification options.
+  Its accessible state follows the disclosure arrow.
+- Network settings show one App routing row with the saved VPN scope. Refresh
+  it when the page becomes visible again. Omit the summary if reading fails.
+  The editor uses the same three mode names and explains what selecting an
+  app does. The scope applies to both Rule and Global modes.
+- Keep Search and More in the toolbar. Place one “Save and apply” button below
+  the scrolling list and above the system navigation inset. Back discards edits.
+  A failed save keeps the editor open. Saved scope changes take effect on
+  reconnect. A reconnect request alone does not confirm a working connection.
+- In Rust builds, show network repair only for incompatible stored settings.
+  Require a disconnected session and explicit confirmation. Check the write
+  result and read back the settings before refreshing the page. Show a retry
+  message on failure.
+
 ## Service routing page
 
 - Keep the fixed Rule-only entry beside proxy region filters. Routing opens a

@@ -40,8 +40,8 @@ class AppSettingsDesign(
 
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
 
-        val screen = groupedSettingsPage(context, R.string.settings_simple_app_intro) {
-            section(R.string.interface_)
+        val screen = groupedSettingsPage(context) {
+            section(R.string.settings_simple_appearance)
 
             selectableList(
                 value = uiStore::darkMode,
@@ -76,7 +76,7 @@ class AppSettingsDesign(
                 summary = R.string.settings_boot_restart_summary,
             )
 
-            advanced {
+            advanced(R.string.settings_icons_notifications) {
                 section(R.string.interface_)
 
                 switch(

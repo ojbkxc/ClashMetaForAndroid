@@ -20,8 +20,7 @@
         android:focusable="true"
         android:foreground="?attr/selectableItemBackground"
         app:icon="@drawable/ic_settings_adjust_line"
-        app:text="@string/settings_simple_expand"
-        app:subtext="@string/settings_simple_advanced_note" />
+        app:text="@string/settings_simple_expand" />
 
     <LinearLayout
         android:id="@+id/nested_advanced_content"

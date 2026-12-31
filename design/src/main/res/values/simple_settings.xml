@@ -6,8 +6,6 @@
     <string name="settings_simple_advanced_note">Adjust only if needed.</string>
     <string name="settings_simple_expand">Advanced</string>
     <string name="settings_simple_collapse">Hide advanced</string>
-    <string name="settings_simple_app_intro">Use the system theme or choose your preferred appearance. Language is managed in Android settings.</string>
-    <string name="settings_simple_network_intro">System VPN, no Root. Android permission required.</string>
     <string name="settings_simple_language">Language</string>
     <string name="settings_simple_language_app">Choose the language for this app in Android settings.</string>
     <string name="settings_simple_language_device">On this Android version, language follows the device. Open device language settings.</string>
@@ -26,4 +24,5 @@
     <string name="rust_network_changes">Enable DNS interception, turn off the system proxy and use the system stack. Other settings stay unchanged.</string>
     <string name="rust_network_apply">Repair</string>
     <string name="rust_network_failed">Could not save changes. Try again.</string>
+    <string name="settings_icons_notifications">Icons and notifications</string>
 </resources>

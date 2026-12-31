@@ -6,8 +6,6 @@
     <string name="settings_simple_advanced_note">按需调整。</string>
     <string name="settings_simple_expand">高级设置</string>
     <string name="settings_simple_collapse">收起高级设置</string>
-    <string name="settings_simple_app_intro">主题默认跟随系统。语言在系统设置中更改。</string>
-    <string name="settings_simple_network_intro">系统 VPN，需授权，无需 Root。</string>
     <string name="settings_simple_language">语言</string>
     <string name="settings_simple_language_app">在 Android 设置中选择本应用的语言。</string>
     <string name="settings_simple_language_device">当前 Android 版本跟随设备语言。打开设备语言设置。</string>
@@ -26,4 +24,5 @@
     <string name="rust_network_changes">开启 DNS 接管，关闭系统代理，使用系统协议栈。其他设置不变。</string>
     <string name="rust_network_apply">修复</string>
     <string name="rust_network_failed">未能保存，请重试。</string>
+    <string name="settings_icons_notifications">图标与通知</string>
 </resources>

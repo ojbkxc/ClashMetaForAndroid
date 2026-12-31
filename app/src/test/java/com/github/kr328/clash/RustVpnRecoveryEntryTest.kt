@@ -1,6 +1,7 @@
 package com.github.kr328.clash
 
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -36,6 +37,19 @@ class RustVpnRecoveryEntryTest {
         assertTrue(network.indexOf("setPositiveButton(DesignR.string.rust_network_apply)") < network.indexOf("store.repairRustNetwork()"))
         assertTrue(network.contains("setNegativeButton(android.R.string.cancel, null)"))
         assertTrue(network.contains("if (!activityStarted || clashRunning) return@launch"))
+    }
+
+    @Test fun repairNeedsADurableWriteAndAValidReadBack() {
+        assertTrue(verifyRustNetworkRepair({ true }, { false }))
+        assertFalse(verifyRustNetworkRepair({ true }, { true }))
+        assertFalse(verifyRustNetworkRepair({ false }, { throw AssertionError("Failed writes must not be verified") }))
+        assertFalse(verifyRustNetworkRepair({ throw SecurityException() }, { false }))
+        assertFalse(verifyRustNetworkRepair({ true }, { throw IllegalStateException() }))
+    }
+
+    @Test(expected = CancellationException::class)
+    fun repairPropagatesCancellation() {
+        verifyRustNetworkRepair({ true }, { throw CancellationException() })
     }
 
     @Test fun recoveryNoticeIsLocalizedForEveryProjectChineseVariantAndEnglish() {

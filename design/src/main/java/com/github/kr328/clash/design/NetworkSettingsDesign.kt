@@ -4,13 +4,14 @@ import android.content.Context
 import android.os.Build
 import android.view.View
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
-import com.github.kr328.clash.design.preference.*
+import com.github.kr328.clash.design.model.AppScopeLabels
 import com.github.kr328.clash.design.model.NetworkSettingsAvailability
-import com.github.kr328.clash.service.model.AccessControlMode
+import com.github.kr328.clash.design.preference.*
 import com.github.kr328.clash.design.util.applyFrom
 import com.github.kr328.clash.design.util.bindAppBarElevation
 import com.github.kr328.clash.design.util.layoutInflater
 import com.github.kr328.clash.design.util.root
+import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.service.store.ServiceStore
 
 class NetworkSettingsDesign(
@@ -19,6 +20,7 @@ class NetworkSettingsDesign(
     running: Boolean,
     tunIpv6: Boolean? = null,
     rust: Boolean = false,
+    savedAppMode: AccessControlMode? = srvStore.accessControlMode,
 ) : Design<NetworkSettingsDesign.Request>(context) {
     enum class Request {
         StartAccessControlList,
@@ -31,6 +33,12 @@ class NetworkSettingsDesign(
     override val root: View
         get() = binding.root
 
+    private lateinit var appScope: ClickablePreference
+
+    fun showAppScope(mode: AccessControlMode?) {
+        appScope.summary = mode?.let { context.getText(AppScopeLabels.title(it)) }
+    }
+
     init {
         binding.surface = surface
 
@@ -38,10 +46,13 @@ class NetworkSettingsDesign(
 
         binding.scrollRoot.bindAppBarElevation(binding.activityBarLayout)
 
-        val screen = groupedSettingsPage(context, R.string.settings_simple_network_intro) {
+        val screen = groupedSettingsPage(context) {
             val vpnDependencies: MutableList<Preference> = mutableListOf()
             fun applyAvailability() {
-                val availability = NetworkSettingsAvailability(running, srvStore.accessControlMode != AccessControlMode.AcceptAll)
+                val availability = NetworkSettingsAvailability(
+                    running,
+                    filtersApps = savedAppMode != null && savedAppMode != AccessControlMode.AcceptAll,
+                )
                 vpnDependencies.forEach { it.enabled = availability.tunOptionsEditable }
             }
 
@@ -55,13 +66,11 @@ class NetworkSettingsDesign(
                 }
             }
 
-            section(R.string.nested_app_routing)
-            clickable(title = R.string.app_vpn_scope_title) {
-                summary = context.getText(R.string.app_vpn_scope_help)
+            section(R.string.settings_connection_section)
+            appScope = clickable(title = R.string.app_vpn_scope_title) {
                 clicked { requests.trySend(Request.StartAccessControlList) }
             }
-
-            section(R.string.settings_connection_section)
+            showAppScope(savedAppMode)
 
             switch(
                 value = srvStore::allowIpv6,

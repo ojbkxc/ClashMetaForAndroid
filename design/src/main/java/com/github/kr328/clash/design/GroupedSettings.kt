@@ -23,7 +23,7 @@ internal class SettingsGroups(private val page: PreferenceScreen) : PreferenceSc
     override val root: ViewGroup get() = rows ?: page.root
 
     /** Hide rarely used controls without changing the bound values or their lifecycle. */
-    fun advanced(configure: SettingsGroups.() -> Unit) {
+    fun advanced(@StringRes title: Int? = null, configure: SettingsGroups.() -> Unit) {
         val disclosure = context.layoutInflater.inflate(
             R.layout.component_nested_settings_advanced, page.root, false,
         )
@@ -37,7 +37,7 @@ internal class SettingsGroups(private val page: PreferenceScreen) : PreferenceSc
         fun render(expanded: Boolean, animate: Boolean = false) {
             content.visibility = if (expanded) View.VISIBLE else View.GONE
             toggle.title = context.getText(
-                if (expanded) R.string.settings_simple_collapse else R.string.settings_simple_expand
+                title ?: if (expanded) R.string.settings_simple_collapse else R.string.settings_simple_expand
             )
             toggle.setDisclosure(expanded, animate)
         }
