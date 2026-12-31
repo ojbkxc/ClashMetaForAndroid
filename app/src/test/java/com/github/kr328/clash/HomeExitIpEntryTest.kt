@@ -20,10 +20,17 @@ class HomeExitIpEntryTest {
         val elements = (0 until nodes.length).map { nodes.item(it) as Element }
         val action = elements.single { it.getAttributeNS(android, "id") == "@+id/home_node_ip" }
         val proxy = elements.single { it.getAttributeNS(android, "id") == "@+id/card_proxy" }
-        val parent = proxy.parentNode as Element
-        assertEquals("@+id/home_proxy_row", parent.getAttributeNS(android, "id"))
-        assertEquals("horizontal", parent.getAttributeNS(android, "orientation"))
-        assertSame(proxy.parentNode, action.parentNode)
+        val title = elements.single { it.getAttributeNS(android, "id") == "@+id/home_node_title" }
+        val plan = elements.single { it.getAttributeNS(android, "id") == "@+id/home_node_plan" }
+        val headline = elements.single { it.getAttributeNS(android, "id") == "@+id/home_node_headline" }
+        assertTrue(headline.tagName.endsWith("HomeNodeHeadlineLayout"))
+        assertSame(headline, title.parentNode)
+        assertSame(headline, action.parentNode)
+        assertSame(headline, plan.parentNode)
+        val children = (0 until headline.childNodes.length)
+            .mapNotNull { headline.childNodes.item(it) as? Element }
+        assertEquals(listOf(title, action, plan), children)
+        assertEquals("@+id/home_node_summary", (headline.parentNode as Element).getAttributeNS(android, "id"))
         assertTrue(proxy.getAttributeNS(android, "onClick").contains("Request.OpenProxy"))
         assertTrue(action.tagName.endsWith("MaterialButton"))
         assertEquals("48dp", action.getAttributeNS(android, "minHeight"))
@@ -36,6 +43,10 @@ class HomeExitIpEntryTest {
         assertEquals("@string/settings_exit_ip_entry_summary", action.getAttributeNS(android, "contentDescription"))
         assertEquals(1, elements.count { it.getAttributeNS(android, "onClick").contains("Request.OpenExitIp") })
         assertFalse(read("design/src/main/res/layout/design_settings.xml").contains("Request.OpenExitIp"))
+        for (locale in listOf("values", "values-zh", "values-zh-rHK", "values-zh-rTW")) {
+            val xml = read("design/src/main/res/$locale/network_session_settings.xml")
+            assertTrue("$locale must show IP only", xml.contains("""<string name="settings_exit_ip_entry">IP</string>"""))
+        }
     }
 
     @Test fun onlyExplicitHomeRequestReusesTheSameConsentAndVpnuPathForBothEngines() {

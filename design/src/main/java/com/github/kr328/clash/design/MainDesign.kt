@@ -803,7 +803,8 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
             binding.cardProxy.setDescriptionIfChanged(label)
             return
         }
-        val width = (title.width - title.compoundPaddingLeft - title.compoundPaddingRight).toFloat()
+        val width = binding.homeNodeHeadline.availableTitleWidthPx.takeIf { it > 0 }?.toFloat()
+            ?: (title.width - title.compoundPaddingLeft - title.compoundPaddingRight).toFloat()
         val presentation = HomeProxyCardTitle.present(homeRoutePrefix, name, width, measure = { title.paint.measureText(it) })
         // The visual title prefers the unabridged node. Middle ellipsis on its
         // own line preserves the final route identifier on narrow windows.
@@ -954,7 +955,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         // Unlike node summaries, the subscription row also owns the leading
         // icon and sometimes a management chevron. renderHero reserves these.
         binding.homeProfileSummary.primaryTextWidthDp = 112f
-        binding.homeNodeSummary.primaryTextWidthDp = 76f
+        binding.homeNodeSummary.primaryTextWidthDp = 128f
         binding.btnQuickSync.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 syncFocusObserver = v.viewTreeObserver.also {
@@ -975,7 +976,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
                 resetModeTitleAnimation()
             }
         })
-        binding.homeNodeTitle.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+        binding.homeNodeHeadline.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
             if (right - left != oldRight - oldLeft) renderHomeNode()
         }
         renderHero()

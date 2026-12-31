@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_exit_ip_entry">出口 IP</string>
+    <string name="settings_exit_ip_entry">IP</string>
     <string name="settings_exit_ip_entry_summary">查看当前公网 IP</string>
     <string name="settings_boot_restart">开机自启动</string>
     <string name="settings_boot_restart_summary">默认开启，仅恢复此前运行且已授权的 VPN；受系统限制时需手动连接。</string>

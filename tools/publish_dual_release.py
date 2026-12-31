@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 import zipfile
@@ -676,6 +677,41 @@ def download_signed_pair_artifact(api, artifact_id, expected_zip_sha, expected_n
     return meta
 
 
+def readback_public_assets_with_retry(
+    api,
+    tag,
+    live_assets,
+    allowed_names,
+    files_meta,
+    public_dir,
+    *,
+    backoff=(2, 3, 5, 8, 10),
+    sleep_fn=time.sleep,
+):
+    for name in sorted(allowed_names):
+        dest = public_dir / name
+        last_exc = None
+        for attempt in range(len(backoff) + 1):
+            dest.unlink(missing_ok=True)
+            try:
+                api.download_public_asset(tag, live_assets[name], allowed_names, dest)
+                need(file_sha(dest) == files_meta[name]["sha256"], f"public SHA mismatch for {name}")
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                dest.unlink(missing_ok=True)
+                if attempt < len(backoff):
+                    delay = backoff[attempt]
+                    print(
+                        f"Retrying public readback for {name} (attempt {attempt + 1}/{len(backoff) + 1}) after {delay}s: {exc}",
+                        file=sys.stderr,
+                    )
+                    sleep_fn(delay)
+        if last_exc is not None:
+            raise last_exc
+
+
 def cmd_publish(args, work):
     source = require_ci_main()
     version, code = parse_version_and_code((ROOT / "build.gradle.kts").read_text(encoding="utf-8"))
@@ -779,9 +815,9 @@ def cmd_publish(args, work):
             public_dir.mkdir()
             live_assets = {a["name"]: a for a in live["assets"]}
             need(sorted(live_assets) == sorted(names["all_public"]), "refreshed asset list mismatch")
-            for name in sorted(names["all_public"]):
-                api.download_public_asset(names["tag"], live_assets[name], names["all_public"], public_dir / name)
-                need(file_sha(public_dir / name) == files_meta[name]["sha256"], f"public SHA mismatch for {name}")
+            readback_public_assets_with_retry(
+                api, names["tag"], live_assets, names["all_public"], files_meta, public_dir
+            )
             need(api.preserved_v203_identity() == v203_before, "preserved v2.0.3 changed unexpectedly")
             summary = {
                 "release_id": rel_id,
@@ -799,7 +835,8 @@ def cmd_publish(args, work):
             }
             print(json.dumps(summary, sort_keys=True, ensure_ascii=False))
             return
-        except BaseException:
+        except BaseException as exc:
+            print(f"Replace-existing publish failed before completion: {exc!r}", file=sys.stderr)
             if mutated:
                 api.restore_existing_release(names["tag"], previous, backup_dir, names["all_public"])
             raise

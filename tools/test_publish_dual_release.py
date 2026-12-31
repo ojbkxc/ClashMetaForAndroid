@@ -195,6 +195,39 @@ class PublishDualReleaseTest(unittest.TestCase):
                 sorted((name, size, digest) for _, name, size, digest, _ in previous["release"]["assets"]),
             )
 
+    def test_readback_public_assets_retries_transient_cdn_mismatch(self):
+        names = mod.asset_names("2.0.4")
+        name = names["go"]
+        good = b"fresh-go-apk"
+        good_sha = hashlib.sha256(good).hexdigest()
+        attempts = {"count": 0}
+        sleeps = []
+
+        class FlakyClient:
+            def download_public_asset(self, tag, asset, allowed_names, dest):
+                attempts["count"] += 1
+                if attempts["count"] < 3:
+                    dest.write_bytes(b"stale-cdn-bytes")
+                    raise mod.Refused("public asset size or hash differs")
+                dest.write_bytes(good)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            public_dir = Path(tmp)
+            live_assets = {name: {"name": name, "size": len(good), "digest": "sha256:" + good_sha}}
+            files_meta = {name: {"size": len(good), "sha256": good_sha}}
+            mod.readback_public_assets_with_retry(
+                FlakyClient(),
+                "v2.0.4",
+                live_assets,
+                (name,),
+                files_meta,
+                public_dir,
+                sleep_fn=sleeps.append,
+            )
+            self.assertEqual(attempts["count"], 3)
+            self.assertEqual(sleeps, [2, 3])
+            self.assertEqual((public_dir / name).read_bytes(), good)
+
 
 if __name__ == "__main__":
     unittest.main()
