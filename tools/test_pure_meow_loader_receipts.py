@@ -11,7 +11,7 @@ from test_pure_meow_loader import (LEGACY_PRIMARIES, LEGACY_SOURCE, LOADER_TESTS
                                    OFFLINE_CLASH_TESTS, OFFLINE_MIXED_GEO_TESTS, GEO_FIXTURE, GEO_SHA256,
                                    ROOT, stage_legacy_primaries, stage_mixed_geo, verify_results,
                                    verify_empty_provider_fixture, require_jni_hosted_ci,
-                                   verify_jni_receipt, JNI_LIFECYCLE_RECEIPT, OFFLINE_NATIVE_PARAMS_TESTS,
+                                   verify_jni_receipt, JNI_LIFECYCLE_RECEIPT, jni_load_failure, OFFLINE_NATIVE_PARAMS_TESTS,
                                    NATIVE_PARAMS_FIXTURE, NATIVE_PARAMS_SHA256, stage_native_params)
 
 
@@ -159,6 +159,27 @@ class JniLifecycleReceiptTest(unittest.TestCase):
             verify_jni_receipt("PINNED_JNI_ISOLATION:LO", 'Exception in thread "main" java.lang.AssertionError: fixture-private-credential', 1)
         self.assertEqual(str(failure.exception),
                          "JNI lifecycle failed: reason=process-exit; exit=1; receipts=0; phase=LOOPBACK_READY; assertion=UNKNOWN")
+
+    def test_linkage_categories_never_disclose_raw_path_or_unknown_symbol(self):
+        prefix = 'Exception in thread "main" java.lang.UnsatisfiedLinkError: /private/fixture-token.so: '
+        cases = (
+            ("undefined symbol: __android_log_write", ("SYMBOL_UNDEFINED", "ANDROID_LOG")),
+            ("undefined symbol: fixture_private_secret", ("SYMBOL_UNDEFINED", "OTHER")),
+            ("undefined symbol: _Zbad", ("SYMBOL_UNDEFINED", "CPP_ABI")),
+            ("libstdc++.so.6: cannot open shared object file: No such file or directory", ("DEPENDENCY_MISSING", "CPP_ABI")),
+            ("version GLIBCXX_3.4 not found", ("SYMBOL_VERSION", "CPP_ABI")),
+            ("failed to map segment from shared object", ("MAPPING_PERMISSION", "OTHER")),
+            ("wrong ELF class: ELFCLASS32", ("ELF_CLASS", "OTHER")),
+            ("unknown fixture-private-secret", ("UNKNOWN", "OTHER")),
+        )
+        for detail, expected in cases:
+            self.assertEqual(jni_load_failure(prefix + detail), expected)
+            with self.assertRaises(RuntimeError) as failure:
+                verify_jni_receipt("PINNED_JNI_PHASE:VM", prefix + detail, 1)
+            self.assertIn(f"load={expected[0]}; family={expected[1]}", str(failure.exception))
+            self.assertNotIn("/private/", str(failure.exception))
+            self.assertNotIn("fixture_private_secret", str(failure.exception))
+            self.assertNotIn("fixture-private-secret", str(failure.exception))
 
     def test_exact_warning_free_receipt(self):
         good = JNI_LIFECYCLE_RECEIPT + "\n"

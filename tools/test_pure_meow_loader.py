@@ -143,6 +143,78 @@ JNI_ASSERTIONS = frozenset((
 ))
 
 
+def jni_load_failure(stderr):
+    prefix = 'Exception in thread "main" java.lang.UnsatisfiedLinkError: '
+    detail = next((line[len(prefix):] for line in stderr.splitlines() if line.startswith(prefix)), "")
+    lower = detail.lower()
+    family = "OTHER"
+    if "undefined symbol" in lower:
+        match = re.search(r"undefined symbol: ([A-Za-z_][A-Za-z0-9_]*)", detail)
+        symbol = match.group(1) if match else ""
+        for label, prefixes in (
+                ("ANDROID_LOG", ("__android_log_",)),
+                ("CPP_ABI", ("__cxa_", "_Unwind_", "_Z")),
+                ("ATOMIC", ("__atomic_",)),
+                ("LWIP", ("lwip_", "sys_now")),
+                ("TLS", ("SSL_", "EVP_", "CRYPTO_", "BIO_")),
+                ("ANDROID_RUNTIME", ("__system_property_", "android_", "ANativeWindow_"))):
+            if symbol.startswith(prefixes):
+                family = label
+                break
+        return "SYMBOL_UNDEFINED", family
+    if "version" in lower and "not found" in lower:
+        return "SYMBOL_VERSION", "CPP_ABI" if "glibcxx_" in lower or "cxxabi_" in lower else "GLIBC" if "glibc_" in lower else family
+    if "cannot open shared object file" in lower and "no such file" in lower:
+        for label, names in (
+                ("ANDROID_LOG", ("liblog.so",)),
+                ("CPP_ABI", ("libc++abi.so", "libc++.so", "libstdc++.so", "libgcc_s.so")),
+                ("TLS", ("libssl.so", "libcrypto.so")),
+                ("GLIBC", ("libc.so", "libpthread.so", "libm.so", "libdl.so")),
+                ("ANDROID_RUNTIME", ("libandroid.so",))):
+            if any(name in lower for name in names):
+                family = label
+                break
+        return "DEPENDENCY_MISSING", family
+    if "failed to map segment" in lower or "permission denied" in lower:
+        return "MAPPING_PERMISSION", family
+    if "wrong elf class" in lower or "elfclass" in lower:
+        return "ELF_CLASS", family
+    if "invalid elf header" in lower or "file too short" in lower:
+        return "ELF_INVALID", family
+    if "already loaded" in lower:
+        return "ALREADY_LOADED", family
+    if "unsupported jni version" in lower:
+        return "JNI_VERSION", family
+    return "UNKNOWN", family
+
+
+def selected_jni_elf_summary(artifact):
+    # Examine the exact compiler-selected artifact without executing it.
+    # Never output dependency names outside the finite family labels or raw symbols.
+    try:
+        result = subprocess.run(["/usr/bin/readelf", "--file-header", "--dynamic", "--dyn-syms", "--wide", str(artifact)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10, check=False,
+                                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        return "JNI ELF summary: unavailable"
+    if result.returncode:
+        return "JNI ELF summary: unavailable"
+    data = result.stdout
+    elf = "ELF64" if re.search(r"Class:\s+ELF64", data) else "ELF32" if re.search(r"Class:\s+ELF32", data) else "OTHER"
+    machine = "AMD64" if "Advanced Micro Devices X86-64" in data else "ARM64" if "AArch64" in data else "OTHER"
+    kind = "DYN" if re.search(r"Type:\s+DYN", data) else "OTHER"
+    needed = re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", data)
+    families = [label for label, prefixes in (
+        ("GLIBC", ("libc.so", "libm.so", "libdl.so", "libpthread.so")),
+        ("CPP_ABI", ("libstdc++.so", "libc++.so", "libc++abi.so", "libgcc_s.so")),
+        ("ANDROID_LOG", ("liblog.so",)), ("ANDROID_RUNTIME", ("libandroid.so",)),
+        ("TLS", ("libssl.so", "libcrypto.so")))
+        if any(name.startswith(prefixes) for name in needed)]
+    undefined = len(re.findall(r"(?m)^\s*\d+:\s+.*?\bGLOBAL\b.*?\bUND\b", data))
+    return (f"JNI ELF summary: class={elf}; machine={machine}; type={kind}; "
+            f"needed={len(needed)}; families={','.join(families) or 'NONE'}; undefined_global={undefined}")
+
+
 def verify_jni_receipt(stdout, stderr, returncode):
     lines = stdout.splitlines()
     count = lines.count(JNI_LIFECYCLE_RECEIPT)
@@ -175,8 +247,12 @@ def verify_jni_receipt(stdout, stderr, returncode):
     elif count != 1:
         reason = "receipt-count"
     status = returncode if type(returncode) is int and -255 <= returncode <= 255 else "unknown"
+    details = ""
+    if reason == "jni-linkage" and phase == "VM":
+        load_kind, symbol_family = jni_load_failure(stderr)
+        details = f"; load={load_kind}; family={symbol_family}"
     raise RuntimeError(f"JNI lifecycle failed: reason={reason}; exit={status}; receipts={min(count, 2)}; "
-                       f"phase={phase}; assertion={assertion}")
+                       f"phase={phase}; assertion={assertion}{details}")
 
 
 def verify_jni_lifecycle(crate, tmp):
@@ -228,7 +304,11 @@ def verify_jni_lifecycle(crate, tmp):
                                 text=True, timeout=180, check=False)
     except subprocess.TimeoutExpired:
         raise RuntimeError("JNI lifecycle timed out; no complete receipt") from None
-    verify_jni_receipt(result.stdout, result.stderr, result.returncode)
+    try:
+        verify_jni_receipt(result.stdout, result.stderr, result.returncode)
+    except RuntimeError:
+        print(selected_jni_elf_summary(libraries[0]))
+        raise
     print(JNI_LIFECYCLE_RECEIPT)
 
 
