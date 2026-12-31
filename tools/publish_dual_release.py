@@ -119,14 +119,15 @@ def release_notes(version, code, source):
         f"<!-- android-version-code: {code} -->\n\n"
         f"## 蓝星网络 {tag}\n"
         f"Android ARM64 · com.lxseek.alpha · {code} · 源码 {source[:12]}\n\n"
-        "- 应用分流面板与可读页宽打磨：优化选择应用顶部筛选栏、搜索与快捷操作布局，统一浅/深色卡片层级与中文文案。\n"
-        "- 按应用代理与断线反馈更清晰：区分已保存的 VPN 应用范围配置与重连状态，修复网络修复后的 Rust 状态读回。\n"
-        "- 首页流量与连接卡片优化：完善当日/近 7 天/近 30 天流量排行持久化与短连接增量统计，不依赖假数据。\n"
-        "- 跨平台 Rust 新架构进展：新增 Linux 默认关闭的单次环回只读 HTTP 状态网关候选（`local-web-status`）及离线 WebUI 状态适配器；基础 Android APK 保持原生零 WASM 载荷。\n"
+        "- 主页代理卡片出口 IP 合并到节点名称同一行，直接显示实际 IP（保留长 IPv6 居中省略，不换行），并保留无障碍完整描述。\n"
+        "- 主页流量排行卡片排版优化：统一分段轨道、圆角图标底徽章、单行标题截断与清晰层次间距。\n"
+        "- 应用分流面板与可读页宽打磨：优化选择应用筛选栏、搜索与快捷操作布局，完善按应用代理与断线状态反馈。\n"
+        "- 纯 Rust Android 安装包导入与暂存模块去重：合并重复解析/编码/校验工具并减少分配，依赖与静态目标指纹零变化。\n"
+        "- 跨平台 Linux Rust 新架构进展：`local-web-status` 单次环回只读 HTTP 状态网关已通过 AMD64/ARM64 官方 Meow v0.34.1 与 AMD64 真实 Chromium 151 + `StatusLocalHostPort` 验收；基础 Android APK 保持原生零 WASM 载荷。\n"
         "- 正式版沿用 Go/Mihomo 内核，保持 `com.lxseek.alpha`、`arm64-v8a` 与历史签名一致，支持从 `v2.0.3` 覆盖升级；旧版 `v2.0.3` 仍完整保留。\n\n"
         "## 纯 Rust Android 手动试用版\n\n"
         f"- Android ARM64 · {tag} · {code} · 同源 {source[:12]}（零 Go 辅助库）\n"
-        "- 本次同源包含：引用端口保留、站点分流回执绑定、空闲期累计流量复用、短连接增量保存、Rust 网络修复读回及上述 UI 改进。\n"
+        "- 本次同源包含：主页单行出口 IP、流量排行排版优化、导入/暂存代码去重，以及引用端口保留、站点分流回执绑定、空闲期累计流量复用、短连接增量保存与 Rust 网络修复读回。\n"
         "- 这是手动下载的纯 Rust 试用包，不进入自动更新通道；Go 正式 APK 与自动更新保持不变。\n"
         "- 与 Go 版包名及历史签名相同，不能同时安装；切换前请先断开 VPN、关闭开机自启动并备份设置。尚未完成真机全功能验收。\n"
     )
@@ -140,6 +141,17 @@ def release_notes(version, code, source):
         "manual Rust preview must not declare auto-update markers",
     )
     return body
+
+
+def parse_bool_env(name, default=False):
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    if raw == "true":
+        return True
+    if raw == "false":
+        return False
+    raise Refused(f"invalid boolean env {name}: {raw!r}")
 
 
 def parse_source_spec(value):
@@ -267,6 +279,91 @@ class GitHubClient:
         need(self.tag_sha(tag) is None, f"target tag {tag} already exists")
         matches = [r for r in self.list_releases() if r["tag_name"] == tag]
         need(len(matches) == 0, f"target release {tag} already exists")
+
+    def existing_target_identity(self, tag, expected_names):
+        need(tag != PRESERVED_TAG, f"refusing to replace preserved tag {PRESERVED_TAG}")
+        tag_sha = self.tag_sha(tag)
+        need(tag_sha is not None, f"target tag {tag} does not exist")
+        matches = [r for r in self.list_releases() if r["tag_name"] == tag]
+        need(len(matches) == 1, f"expected single existing release for {tag}")
+        full = self.api(f"releases/{matches[0]['id']}")
+        need(full["draft"] is False and full["prerelease"] is False, f"existing release {tag} is not a published stable release")
+        assets = full["assets"]
+        need(sorted(a["name"] for a in assets) == sorted(expected_names), f"existing release {tag} asset list mismatch")
+        for a in assets:
+            need(
+                oid(a["id"])
+                and type(a["size"]) is int
+                and 0 < a["size"] <= MAX_APK
+                and a["state"] == "uploaded"
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", a["digest"]),
+                f"invalid existing asset metadata for {a['name']}",
+            )
+        return {"tag_sha": tag_sha, "release": self.release_identity(full)}
+
+    def backup_existing_release(self, tag, expected_names, backup_dir):
+        previous = self.existing_target_identity(tag, expected_names)
+        full = self.api(f"releases/{previous['release']['id']}")
+        need(self.release_identity(full) == previous["release"], f"existing release {tag} changed before backup")
+        backup_dir.mkdir()
+        for asset in sorted(full["assets"], key=lambda a: a["name"]):
+            dest = backup_dir / asset["name"]
+            self.download_public_asset(tag, asset, expected_names, dest)
+            need(
+                dest.stat().st_size == asset["size"] and "sha256:" + file_sha(dest) == asset["digest"],
+                f"backup asset digest mismatch for {asset['name']}",
+            )
+        write_new(backup_dir / "previous-release.json", canonical(previous))
+        return previous
+
+    def restore_existing_release(self, tag, previous, backup_dir, expected_names):
+        old_rel = previous["release"]
+        rel_id = old_rel["id"]
+        old_tag_sha = previous["tag_sha"]
+        self.api(f"git/refs/tags/{tag}", method="PATCH", payload={"sha": old_tag_sha, "force": True})
+        need(self.tag_sha(tag) == old_tag_sha, f"rollback failed to restore tag {tag}")
+        expected_map = {name: (size, digest) for _, name, size, digest, _ in old_rel["assets"]}
+        current = self.api(f"releases/{rel_id}")
+        kept = set()
+        for asset in current["assets"]:
+            name = asset["name"]
+            if expected_map.get(name) == (asset["size"], asset["digest"]):
+                kept.add(name)
+            else:
+                self.api(f"releases/assets/{asset['id']}", method="DELETE", empty=True)
+        for name in sorted(expected_names):
+            if name in kept:
+                continue
+            want_size, want_digest = expected_map[name]
+            local = backup_dir / name
+            need(local.is_file() and local.stat().st_size == want_size and "sha256:" + file_sha(local) == want_digest,
+                 f"backup file invalid during rollback for {name}")
+            receipt = self.upload_asset(rel_id, local, expected_names)
+            need(receipt["size"] == want_size and receipt["digest"] == want_digest, f"rollback upload mismatch for {name}")
+        self.api(
+            f"releases/{rel_id}",
+            method="PATCH",
+            payload={
+                "tag_name": old_rel["tag_name"],
+                "target_commitish": old_rel["target_commitish"],
+                "name": old_rel["name"],
+                "body": old_rel["body"],
+                "draft": False,
+                "prerelease": False,
+                "make_latest": "true",
+            },
+        )
+        restored = self.api(f"releases/{rel_id}")
+        restored_assets = sorted((a["name"], a["size"], a["digest"]) for a in restored["assets"])
+        original_assets = sorted((name, size, digest) for _, name, size, digest, _ in old_rel["assets"])
+        need(
+            self.tag_sha(tag) == old_tag_sha
+            and restored["body"] == old_rel["body"]
+            and restored["name"] == old_rel["name"]
+            and restored["target_commitish"] == old_rel["target_commitish"]
+            and restored_assets == original_assets,
+            f"rollback verification failed for {tag}",
+        )
 
     def upload_asset(self, release_id, path, allowed_names):
         need(oid(release_id) and path.name in allowed_names and 0 < path.stat().st_size <= MAX_APK, "invalid upload")
@@ -453,7 +550,11 @@ def cmd_sign(args, work):
     names = asset_names(version)
     api = GitHubClient(source)
     need(api.main_sha() == source, "main moved during sign")
-    api.ensure_target_absent(names["tag"])
+    if args.replace_existing:
+        previous = api.existing_target_identity(names["tag"], names["all_public"])
+    else:
+        api.ensure_target_absent(names["tag"])
+        previous = None
     v203 = api.preserved_v203_identity()
     need(not (ROOT / "signing.properties").exists(), "unexpected signing.properties")
 
@@ -497,12 +598,15 @@ def cmd_sign(args, work):
         "code": code,
         "source": source,
         **run_identity(),
+        "replace_existing": bool(args.replace_existing),
         "signer": preview.SIGNER,
         "source_artifacts": receipts,
         "files": files_meta,
         "device_verified": False,
         "public_release": False,
     }
+    if previous is not None:
+        receipt["previous_release"] = previous
     write_new(pair / "receipt.json", canonical(receipt))
     need(api.preserved_v203_identity() == v203, "preserved v2.0.3 changed during sign")
     print(json.dumps(receipt, sort_keys=True, ensure_ascii=False))
@@ -578,7 +682,11 @@ def cmd_publish(args, work):
     names = asset_names(version)
     api = GitHubClient(source)
     need(api.main_sha() == source, "main moved before publish")
-    api.ensure_target_absent(names["tag"])
+    if args.replace_existing:
+        previous = api.existing_target_identity(names["tag"], names["all_public"])
+    else:
+        api.ensure_target_absent(names["tag"])
+        previous = None
     v203_before = api.preserved_v203_identity()
 
     sign_meta = verify_prior_sign_run(api, args.sign_run, args.sign_attempt)
@@ -600,18 +708,102 @@ def cmd_publish(args, work):
         "code": code,
         "source": source,
         **sign_meta,
+        "replace_existing": bool(args.replace_existing),
         "signer": preview.SIGNER,
         "source_artifacts": receipts,
         "files": files_meta,
         "device_verified": False,
         "public_release": False,
     }
+    if previous is not None:
+        expected_receipt["previous_release"] = previous
     need((pair_dir / "receipt.json").read_bytes() == canonical(expected_receipt), "signed pair receipt mismatch")
     verify_signed(unsigned["go"], signed_dir / names["go"], args.bt, version, code, "go")
     verify_signed(unsigned["rust"], signed_dir / names["rust"], args.bt, version, code, "rust")
 
     body = release_notes(version, code, source)
-    need(api.main_sha() == source, "main moved before creating draft")
+    need(api.main_sha() == source, "main moved before publish mutation")
+
+    if args.replace_existing:
+        backup_dir = work / "backup"
+        backed_up = api.backup_existing_release(names["tag"], names["all_public"], backup_dir)
+        need(backed_up == previous, "existing release changed during backup")
+        need(api.main_sha() == source, "main moved after backup")
+        need(api.existing_target_identity(names["tag"], names["all_public"]) == previous,
+             "existing release changed after backup")
+        rel_id = previous["release"]["id"]
+        mutated = False
+        try:
+            mutated = True
+            api.api(f"git/refs/tags/{names['tag']}", method="PATCH", payload={"sha": source, "force": True})
+            need(api.tag_sha(names["tag"]) == source, "updated tag SHA mismatch")
+            for asset_id, _, _, _, _ in previous["release"]["assets"]:
+                api.api(f"releases/assets/{asset_id}", method="DELETE", empty=True)
+            for name in sorted(names["all_public"]):
+                local = signed_dir / name
+                receipt = api.upload_asset(rel_id, local, names["all_public"])
+                need(
+                    receipt["name"] == name
+                    and receipt["size"] == files_meta[name]["size"]
+                    and receipt["digest"] == "sha256:" + files_meta[name]["sha256"]
+                    and receipt["state"] == "uploaded",
+                    f"upload receipt mismatch for {name}",
+                )
+            api.api(
+                f"releases/{rel_id}",
+                method="PATCH",
+                payload={
+                    "tag_name": names["tag"],
+                    "target_commitish": source,
+                    "name": names["title"],
+                    "body": body,
+                    "draft": False,
+                    "prerelease": False,
+                    "make_latest": "true",
+                },
+            )
+            live = api.api(f"releases/{rel_id}")
+            need(
+                live["id"] == rel_id
+                and live["draft"] is False
+                and live["prerelease"] is False
+                and live["tag_name"] == names["tag"]
+                and live["target_commitish"] == source
+                and live["body"] == body,
+                "refreshed release metadata mismatch",
+            )
+            need(api.tag_sha(names["tag"]) == source, "refreshed tag SHA mismatch")
+            latest = api.api("releases/latest")
+            need(latest["id"] == rel_id and latest["tag_name"] == names["tag"], "releases/latest is not the refreshed release")
+            public_dir = work / "public-readback"
+            public_dir.mkdir()
+            live_assets = {a["name"]: a for a in live["assets"]}
+            need(sorted(live_assets) == sorted(names["all_public"]), "refreshed asset list mismatch")
+            for name in sorted(names["all_public"]):
+                api.download_public_asset(names["tag"], live_assets[name], names["all_public"], public_dir / name)
+                need(file_sha(public_dir / name) == files_meta[name]["sha256"], f"public SHA mismatch for {name}")
+            need(api.preserved_v203_identity() == v203_before, "preserved v2.0.3 changed unexpectedly")
+            summary = {
+                "release_id": rel_id,
+                "tag": names["tag"],
+                "version": version,
+                "version_code": code,
+                "source_sha": source,
+                "previous_tag_sha": previous["tag_sha"],
+                "refreshed_existing": True,
+                "signer": preview.SIGNER,
+                "assets": files_meta,
+                "preserved_v203_intact": True,
+                "manual_rust_preview": True,
+                "device_verified": False,
+            }
+            print(json.dumps(summary, sort_keys=True, ensure_ascii=False))
+            return
+        except BaseException:
+            if mutated:
+                api.restore_existing_release(names["tag"], previous, backup_dir, names["all_public"])
+            raise
+
     api.ensure_target_absent(names["tag"])
 
     draft_id = None
@@ -724,6 +916,7 @@ def main():
     a = p.parse_args()
 
     need(os.environ.get("RELEASE_OPERATION") == a.mode, "RELEASE_OPERATION env mismatch")
+    a.replace_existing = parse_bool_env("REPLACE_EXISTING", default=False)
     a.go_run, a.go_artifact, a.go_sha = parse_source_spec(a.go_source)
     a.rust_run, a.rust_artifact, a.rust_sha = parse_source_spec(a.rust_source)
     if a.mode == "publish":

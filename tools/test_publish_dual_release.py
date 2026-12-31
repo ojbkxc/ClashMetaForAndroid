@@ -71,6 +71,130 @@ class PublishDualReleaseTest(unittest.TestCase):
             with self.assertRaises(mod.Refused):
                 mod.measured_files(d, names["all_public"])
 
+    def test_parse_bool_env(self):
+        import os
+        key = "CMFA_TEST_REPLACE_EXISTING"
+        try:
+            os.environ.pop(key, None)
+            self.assertFalse(mod.parse_bool_env(key))
+            os.environ[key] = ""
+            self.assertFalse(mod.parse_bool_env(key))
+            os.environ[key] = "true"
+            self.assertTrue(mod.parse_bool_env(key))
+            os.environ[key] = "false"
+            self.assertFalse(mod.parse_bool_env(key))
+            os.environ[key] = "yes"
+            with self.assertRaises(mod.Refused):
+                mod.parse_bool_env(key)
+        finally:
+            os.environ.pop(key, None)
+
+    def test_release_notes_and_v203_refusal(self):
+        notes = mod.release_notes("2.0.4", 200049, "c" * 40)
+        self.assertIn("出口 IP 合并到节点名称同一行", notes)
+        self.assertIn("local-web-status", notes)
+        self.assertIn("Chromium 151", notes)
+        client = mod.GitHubClient("c" * 40)
+        with self.assertRaises(mod.Refused):
+            client.existing_target_identity("v2.0.3", mod.asset_names("2.0.3")["all_public"])
+
+    def test_restore_existing_release_recovers_tag_assets_and_body(self):
+        names = mod.asset_names("2.0.4")
+        old_tag = "1" * 40
+        new_tag = "2" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            backup = Path(tmp)
+            orig_files = {
+                n: (f"orig-{n}".encode("utf-8")) for n in names["all_public"]
+            }
+            assets = []
+            for idx, n in enumerate(sorted(names["all_public"]), start=1):
+                data = orig_files[n]
+                (backup / n).write_bytes(data)
+                assets.append({
+                    "id": idx,
+                    "name": n,
+                    "size": len(data),
+                    "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+                    "state": "uploaded",
+                })
+            state = {
+                "tag_sha": new_tag,
+                "release": {
+                    "id": 77,
+                    "name": "蓝星网络 v2.0.4",
+                    "tag_name": "v2.0.4",
+                    "target_commitish": new_tag,
+                    "body": "broken-partial-body",
+                    "draft": False,
+                    "prerelease": False,
+                    "assets": [
+                        # Simulate partial mutation: first old asset deleted, second replaced.
+                        {"id": 999, "name": assets[0]["name"], "size": 3, "digest": "sha256:" + hashlib.sha256(b"bad").hexdigest(), "state": "uploaded"},
+                        assets[1],
+                        assets[2],
+                        assets[3],
+                    ],
+                },
+                "next_id": 1000,
+            }
+            previous = {
+                "tag_sha": old_tag,
+                "release": mod.GitHubClient.release_identity({
+                    "id": 77,
+                    "name": "蓝星网络 v2.0.4",
+                    "tag_name": "v2.0.4",
+                    "target_commitish": old_tag,
+                    "body": "old-body",
+                    "draft": False,
+                    "prerelease": False,
+                    "assets": assets,
+                }),
+            }
+
+            class FakeClient(mod.GitHubClient):
+                def tag_sha(self, tag):
+                    return state["tag_sha"]
+
+                def api(self, path, *, method="GET", payload=None, paged=False, empty=False):
+                    if path == "git/refs/tags/v2.0.4" and method == "PATCH":
+                        state["tag_sha"] = payload["sha"]
+                        return {}
+                    if path == "releases/77" and method == "GET":
+                        return state["release"]
+                    if path == "releases/77" and method == "PATCH":
+                        state["release"]["body"] = payload["body"]
+                        state["release"]["name"] = payload["name"]
+                        state["release"]["target_commitish"] = payload["target_commitish"]
+                        return state["release"]
+                    if path.startswith("releases/assets/") and method == "DELETE":
+                        aid = int(path.rsplit("/", 1)[1])
+                        state["release"]["assets"] = [a for a in state["release"]["assets"] if a["id"] != aid]
+                        return None
+                    raise AssertionError(f"unexpected api call: {method} {path}")
+
+                def upload_asset(self, release_id, path, allowed_names):
+                    data = path.read_bytes()
+                    item = {
+                        "id": state["next_id"],
+                        "name": path.name,
+                        "size": len(data),
+                        "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+                        "state": "uploaded",
+                    }
+                    state["next_id"] += 1
+                    state["release"]["assets"].append(item)
+                    return item
+
+            FakeClient("3" * 40).restore_existing_release("v2.0.4", previous, backup, names["all_public"])
+            self.assertEqual(state["tag_sha"], old_tag)
+            self.assertEqual(state["release"]["body"], "old-body")
+            self.assertEqual(state["release"]["target_commitish"], old_tag)
+            self.assertEqual(
+                sorted((a["name"], a["size"], a["digest"]) for a in state["release"]["assets"]),
+                sorted((name, size, digest) for _, name, size, digest, _ in previous["release"]["assets"]),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

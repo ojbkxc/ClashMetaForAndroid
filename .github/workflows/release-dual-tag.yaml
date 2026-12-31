@@ -33,6 +33,11 @@ on:
         required: true
         type: boolean
         default: false
+      replace-existing:
+        description: Explicitly back up and refresh an existing non-v2.0.3 release tag in place
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: android-stable-release
@@ -47,6 +52,7 @@ env:
   RUST_SOURCE: ${{ inputs.rust-source }}
   RELEASE_OPERATION: ${{ inputs.operation }}
   CONFIRM_PUBLISH: ${{ inputs.confirm-publish }}
+  REPLACE_EXISTING: ${{ inputs.replace-existing }}
   GH_TOKEN: ${{ github.token }}
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -121,7 +127,14 @@ jobs:
         run: |
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      - name: Re-verify signed pair, publish new tag release and check all public assets
+      - name: Determine release tag from build.gradle.kts
+        id: meta
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^ *versionName = "\([^"]*\)"$/\1/p' build.gradle.kts)
+          [[ -n "$version" && "$version" != "2.0.3" ]]
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+      - name: Re-verify signed pair, publish or refresh release and check all public assets
         env:
           SIGN_RUN: ${{ inputs.sign-run }}
           PAIR_PROOF: ${{ inputs.pair-proof }}
@@ -131,3 +144,12 @@ jobs:
             --go-source "$GO_SOURCE" --rust-source "$RUST_SOURCE" \
             --sign-run "$SIGN_RUN" --pair-proof "$PAIR_PROOF" \
             --bt "$ANDROID_HOME/build-tools/35.0.0" --work "$RUNNER_TEMP/cmfa-dual-tag-publish"
+      - name: Upload pre-refresh backup artifact (when replace-existing ran)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-${{ steps.meta.outputs.tag }}-pre-refresh-backup-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cmfa-dual-tag-publish/backup/
+          if-no-files-found: ignore
+          overwrite: false
+          retention-days: 30
