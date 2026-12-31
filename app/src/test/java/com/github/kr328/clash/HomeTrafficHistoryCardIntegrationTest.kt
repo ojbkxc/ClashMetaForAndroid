@@ -112,6 +112,9 @@ class HomeTrafficHistoryCardIntegrationTest {
         assertTrue(button.contains("contentDescription = context.getString(R.string.home_history_clear)"))
         assertTrue(button.contains("isFocusable = true"))
         assertTrue(button.contains("isClickable = true"))
+        assertTrue(button.contains("minimumWidth = dp(48)"))
+        assertTrue(button.contains("minimumHeight = dp(48)"))
+        assertTrue(button.contains("setPadding(dp(15), dp(15), dp(15), dp(15))"))
         assertTrue(card.contains("R.drawable.ic_home_sync_outline"))
         val periods = card.substringAfter("periodTabs = HomeTrafficHistoryPresentation.periodOrder")
             .substringBefore("addView(HomeAdaptiveSummaryRow(context).apply")
@@ -122,22 +125,28 @@ class HomeTrafficHistoryCardIntegrationTest {
         assertTrue(periods.contains("R.string.home_history_today"))
         assertTrue(periods.contains("R.string.home_history_this_month"))
         assertTrue(periods.contains("R.string.home_history_last_month"))
+        assertTrue(periods.contains("minimumWidth = dp(48)"))
+        assertTrue(periods.contains("minimumHeight = dp(48)"))
+        assertTrue(periods.contains("periodSelector.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48))"))
         val header = card.substringAfter("addView(HomeAdaptiveSummaryRow(context).apply")
             .substringBefore("val selector = LinearLayout(context).apply")
         assertTrue(header.indexOf("addView(periodSelector") in 0 until header.indexOf("addView(historyAction"))
+        assertTrue(header.contains("addView(historyAction, LayoutParams(dp(48), dp(48))"))
+        val periodStyle = card.substringAfter("private fun stylePeriodTab(").substringBefore("private fun styleCategoryTab(")
+        assertTrue(periodStyle.contains("insetVerticalDp = 6"))
         assertFalse(card.contains("home_history_sampled_scope"))
         assertTrue(card.contains("context.resolveThemedColor"))
         for (screen in listOf(320, 360, 393, 412)) for (scale in listOf(1f, 1.3f, 1.5f)) {
-            val available = screen - 32 - 24
-            val estimatedPeriods = (32 * 3 + 4 + 4)
-            val estimatedClear = 36
+            val available = screen - 32 - 32
+            val estimatedPeriods = (48 * 3 + 4 + 4)
+            val estimatedClear = 48
             val trailing = estimatedPeriods + 4 + estimatedClear
             assertTrue(trailing <= available)
             val primary = (104 * scale).roundToInt()
             val arrange = HomeSummaryGeometry.arrange(available, trailing, primary, 8)
             if (arrange.stacked) assertEquals(available, arrange.primaryWidth)
             else assertTrue(arrange.primaryWidth >= primary)
-            assertTrue((available - 8) / 3 >= 48)
+            assertTrue(available >= 4 * 48)
         }
         val names = listOf("values", "values-zh", "values-zh-rHK", "values-zh-rTW").map { locale ->
             val file = repo.resolve("design/src/main/res/$locale/home_traffic_history.xml")

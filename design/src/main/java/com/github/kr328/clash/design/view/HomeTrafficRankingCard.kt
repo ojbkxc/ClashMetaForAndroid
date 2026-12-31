@@ -13,6 +13,8 @@ import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -48,7 +50,7 @@ import kotlin.math.roundToInt
 class HomeTrafficRankingCard @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
 ) : LinearLayout(context, attrs) {
-    enum class Group { Apps, Websites }
+    enum class Group { Apps, Websites, Nodes }
 
     private val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val muted = context.resolveThemedColor(R.attr.colorTextSecondary)
@@ -95,6 +97,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private val connectionsTab = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER
+        minimumWidth = dp(48)
         minimumHeight = dp(48)
         setPadding(dp(4), dp(8), dp(4), dp(8))
         isFocusable = true
@@ -120,7 +123,9 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         setImageResource(R.drawable.ic_home_broom)
         imageTintList = ColorStateList.valueOf(broomColor)
         contentDescription = context.getString(R.string.home_history_clear)
-        setPadding(dp(9), dp(9), dp(9), dp(9))
+        minimumWidth = dp(48)
+        minimumHeight = dp(48)
+        setPadding(dp(15), dp(15), dp(15), dp(15))
         background = RippleDrawable(
             ColorStateList.valueOf(primary and 0x1fffffff),
             null,
@@ -198,15 +203,15 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 textSize = 11.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 maxLines = 1
-                minWidth = dp(32)
-                minimumWidth = dp(32)
-                minHeight = dp(36)
-                minimumHeight = dp(36)
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                minHeight = dp(48)
+                minimumHeight = dp(48)
                 backgroundTintList = null
                 setPadding(dp(4), 0, dp(4), 0)
                 isFocusable = true
                 gravity = Gravity.CENTER
-                periodSelector.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply {
+                periodSelector.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48)).apply {
                     if (index > 0) marginStart = dp(2)
                 })
                 setOnClickListener {
@@ -229,7 +234,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 addView(periodSelector, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-                addView(historyAction, LayoutParams(dp(36), dp(36)).apply {
+                addView(historyAction, LayoutParams(dp(48), dp(48)).apply {
                     marginStart = dp(4)
                 })
             }, android.view.ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
@@ -238,16 +243,19 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites)
+        tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites, R.string.home_rank_nodes)
             .mapIndexed { index, label ->
                 text(13f, muted, medium = true).apply {
                     setText(label)
                     gravity = Gravity.CENTER
+                    minWidth = dp(48)
+                    minimumWidth = dp(48)
                     minHeight = dp(48)
+                    minimumHeight = dp(48)
                     setPadding(dp(4), dp(8), dp(4), dp(8))
                     isFocusable = true
                     isClickable = true
-                    selector.addView(this, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                    selector.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f))
                     setOnClickListener {
                         if (group.ordinal == index) return@setOnClickListener
                         group = Group.values()[index]
@@ -256,8 +264,13 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                     }
                 }
             }
-        selector.addView(connectionsTab, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        addView(selector, spaced(4))
+        selector.addView(connectionsTab, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f))
+        // Natural labels remain readable at large fonts; fill the row when they fit.
+        addView(HorizontalScrollView(context).apply {
+            isFillViewport = true
+            isHorizontalScrollBarEnabled = false
+            addView(selector, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        }, spaced(4))
         addView(View(context).apply { setBackgroundColor(stroke) }, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)))
         addView(hint, spaced(8))
         addView(list, spaced(2))
@@ -426,6 +439,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         HomeTrafficRankingDisplay.positiveRows(when (group) {
             Group.Apps -> data.applications
             Group.Websites -> data.websites
+            Group.Nodes -> data.nodes
         })
 
     private data class DisplayRow(val name: String, val upload: Long, val download: Long, val other: Boolean = false) {
@@ -439,7 +453,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             fillColor = if (selected) selectedBg else 0x00000000,
             rippleColor = if (selected) selectedText and 0x33ffffff else primary and 0x1fffffff,
             cornerRadiusDp = 9,
-            insetVerticalDp = 4,
+            insetVerticalDp = 6,
         )
         tab.isEnabled = enabled
     }
@@ -500,6 +514,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 else -> null
             }
             !live -> R.string.home_rank_previous_sample
+            data?.sampled == true && !(group == Group.Nodes && data.sessionNodes) -> R.string.home_rank_scope
             else -> null
         }
         scope.visibility = if (scopeRes == null) GONE else VISIBLE
@@ -507,6 +522,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val dimension = when (group) {
             Group.Apps -> TrafficHistoryDimension.APPLICATION
             Group.Websites -> TrafficHistoryDimension.WEBSITE
+            Group.Nodes -> TrafficHistoryDimension.NODE
         }
         // Never mix live/cached session rows into a confirmed historical period.
         val valid = if (past.visible) past.data?.rows?.get(dimension).orEmpty().map {
@@ -595,6 +611,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val (symbol, unknown) = when (category) {
             Group.Apps -> R.drawable.ic_baseline_apps to R.string.home_rank_unknown_app
             Group.Websites -> R.drawable.ic_settings_globe_line to R.string.home_rank_unknown_site
+            Group.Nodes -> R.drawable.ic_home_node_outline to R.string.home_rank_unknown_node
         }
         icon.imageTintList = ColorStateList.valueOf(muted)
         icon.background = GradientDrawable().apply {
@@ -610,6 +627,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 LocalPurposeKind.fromWire(value.removePrefix("service:"))?.let {
                     context.getString(LocalPurposeRouteSheet.purposeLabelRes(it))
                 } ?: context.getString(unknown)
+            category == Group.Nodes && value == "DIRECT" -> context.getString(R.string.home_rank_direct)
             else -> value
         }
         if (other || category != Group.Apps || value.isBlank()) return
