@@ -1,4 +1,27 @@
 //! Pinned-core gap characterization only. No profile import or network I/O.
+
+// The ordinary FFI worker enables Tokio I/O and signals; on Unix that
+// creates a socketpair before the fixture starts. This synthetic in-memory
+// probe needs only timers and blocking parsing. Keep the seccomp policy
+// unchanged: an unexpected real I/O dependency must still fail closed.
+fn run_time_only<F: std::future::Future<Output = ()> + Send + 'static>(future: F) {
+    std::thread::Builder::new()
+        .name("offline-fallback-geosite".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .thread_stack_size(4 * 1024 * 1024)
+                .max_blocking_threads(2)
+                .build()
+                .expect("time-only runtime")
+                .block_on(Box::pin(future));
+        })
+        .expect("fixture thread")
+        .join()
+        .expect("fixture thread panicked");
+}
+
 #[test]
 fn pinned_meow_fallback_geosite_gap() {
     assert_eq!(
@@ -17,7 +40,7 @@ fn pinned_meow_fallback_geosite_gap() {
     assert_eq!(meow_config::default_geosite_path(), data);
     assert!(data.is_file());
     let yaml = std::fs::read_to_string(home.join("config.yaml")).unwrap();
-    crate::block_on_worker(async move {
+    run_time_only(async move {
         let cfg = meow_config::load_config_from_str(&yaml).await.unwrap();
         let raw = cfg
             .raw
