@@ -185,27 +185,39 @@ jobs:
         run: |
           set -euo pipefail
           exe=""
-          wintun_args=()
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             exe=".exe"
-            wintun_args=(--wintun-dir "$RUNNER_TEMP/wintun")
           fi
           meow_bin="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow${exe}"
           cli_bin="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow-cli${exe}"
           out="$RUNNER_TEMP/packaged-${{ matrix.label }}"
           mkdir -p "$out"
-          "$PY_CMD" -B tools/package_rust_desktop.py package \
-            --version "${{ steps.meta.outputs.version }}" \
-            --target "${{ matrix.target }}" \
-            --meow-bin "$meow_bin" \
-            --cli-bin "$cli_bin" \
-            --meow-license "$RUNNER_TEMP/meow-rs/LICENSE" \
-            --repo-root "$PWD" \
-            --outdir "$out" \
-            --source-sha "$GITHUB_SHA" \
-            --meow-commit "$MEOW_COMMIT" \
-            --native-smoke "${{ matrix.native_smoke }}" \
-            "${wintun_args[@]}"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            "$PY_CMD" -B tools/package_rust_desktop.py package \
+              --version "${{ steps.meta.outputs.version }}" \
+              --target "${{ matrix.target }}" \
+              --meow-bin "$meow_bin" \
+              --cli-bin "$cli_bin" \
+              --meow-license "$RUNNER_TEMP/meow-rs/LICENSE" \
+              --repo-root "$PWD" \
+              --outdir "$out" \
+              --source-sha "$GITHUB_SHA" \
+              --meow-commit "$MEOW_COMMIT" \
+              --native-smoke "${{ matrix.native_smoke }}" \
+              --wintun-dir "$RUNNER_TEMP/wintun"
+          else
+            "$PY_CMD" -B tools/package_rust_desktop.py package \
+              --version "${{ steps.meta.outputs.version }}" \
+              --target "${{ matrix.target }}" \
+              --meow-bin "$meow_bin" \
+              --cli-bin "$cli_bin" \
+              --meow-license "$RUNNER_TEMP/meow-rs/LICENSE" \
+              --repo-root "$PWD" \
+              --outdir "$out" \
+              --source-sha "$GITHUB_SHA" \
+              --meow-commit "$MEOW_COMMIT" \
+              --native-smoke "${{ matrix.native_smoke }}"
+          fi
 
       - name: Upload target artifact
         uses: actions/upload-artifact@v7
