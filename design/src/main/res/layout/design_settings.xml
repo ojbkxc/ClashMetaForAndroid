@@ -35,25 +35,28 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:layout_marginBottom="4dp"
+                    android:layout_marginBottom="6dp"
                     android:paddingStart="20dp"
                     android:paddingEnd="20dp"
                     android:text="@string/settings_category_general"
                     android:textColor="?attr/colorTextSecondary"
-                    android:textSize="13sp"
+                    android:textSize="12.5sp"
                     android:fontFamily="sans-serif-medium" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_marginEnd="16dp"
+                    android:background="@drawable/bg_settings_card"
+                    android:clipToOutline="true"
                     android:divider="@drawable/bg_settings_divider"
-                    android:dividerPadding="0dp"
-                    android:layout_marginStart="20dp"
-                    android:layout_marginEnd="20dp"
+                    android:dividerPadding="16dp"
                     android:orientation="vertical"
                     android:showDividers="middle">
 
                     <com.github.kr328.clash.design.view.SettingsRow
+                        android:id="@+id/app_entry"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:clickable="true"
@@ -65,6 +68,7 @@
                         app:subtext="@string/settings_application_entry_summary" />
 
                     <com.github.kr328.clash.design.view.SettingsRow
+                        android:id="@+id/network_entry"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:clickable="true"
@@ -77,61 +81,15 @@
 
                 </LinearLayout>
 
-                <TextView
-                    android:id="@+id/maintenance_heading"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:layout_marginBottom="4dp"
-                    android:paddingStart="20dp"
-                    android:paddingEnd="20dp"
-                    android:text="@string/settings_group_maintenance"
-                    android:textColor="?attr/colorTextSecondary"
-                    android:textSize="13sp"
-                    android:fontFamily="sans-serif-medium" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:divider="@drawable/bg_settings_divider"
-                    android:dividerPadding="0dp"
-                    android:layout_marginStart="20dp"
-                    android:layout_marginEnd="20dp"
-                    android:orientation="vertical"
-                    android:showDividers="middle">
-
-                    <com.github.kr328.clash.design.view.SettingsRow
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?attr/selectableItemBackground"
-                        android:onClick="@{() -> self.request(Request.OpenLogs)}"
-                        app:icon="@drawable/ic_outline_article"
-                        app:text="@string/settings_logs_entry" />
-
-                    <com.github.kr328.clash.design.view.SettingsRow
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?attr/selectableItemBackground"
-                        android:onClick="@{() -> self.request(Request.OpenAbout)}"
-                        app:icon="@drawable/ic_outline_info"
-                        app:text="@string/about" />
-                </LinearLayout>
-
                 <com.github.kr328.clash.design.view.SettingsRow
                     android:id="@+id/advanced_toggle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="20dp"
-                    android:layout_marginEnd="20dp"
+                    android:layout_marginStart="16dp"
+                    android:layout_marginEnd="16dp"
                     android:layout_marginTop="16dp"
-                    android:background="@drawable/bg_settings_disclosure_surface"
+                    android:background="@drawable/bg_settings_card"
                     android:clipToOutline="true"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
                     android:clickable="true"
                     android:focusable="true"
                     android:foreground="?attr/selectableItemBackground"
@@ -144,6 +102,7 @@
                     android:id="@+id/advanced_group"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
                     android:orientation="vertical"
                     android:visibility="gone">
 
@@ -151,22 +110,25 @@
                         android:id="@+id/network_heading"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginBottom="4dp"
+                        android:layout_marginTop="4dp"
+                        android:layout_marginBottom="6dp"
                         android:paddingStart="20dp"
                         android:paddingEnd="20dp"
                         android:text="@string/settings_group_network"
                         android:textColor="?attr/colorTextSecondary"
-                        android:textSize="13sp"
+                        android:textSize="12.5sp"
                         android:fontFamily="sans-serif-medium" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="16dp"
+                        android:layout_marginEnd="16dp"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_settings_card"
+                        android:clipToOutline="true"
                         android:divider="@drawable/bg_settings_divider"
-                        android:dividerPadding="0dp"
-                        android:layout_marginStart="20dp"
-                        android:layout_marginEnd="20dp"
+                        android:dividerPadding="16dp"
                         android:orientation="vertical"
                         android:showDividers="middle">
 
@@ -206,6 +168,55 @@
                             app:text="@string/root_settings" />
                     </LinearLayout>
 
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/maintenance_heading"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:layout_marginBottom="6dp"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:text="@string/settings_group_maintenance"
+                    android:textColor="?attr/colorTextSecondary"
+                    android:textSize="12.5sp"
+                    android:fontFamily="sans-serif-medium" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_marginEnd="16dp"
+                    android:background="@drawable/bg_settings_card"
+                    android:clipToOutline="true"
+                    android:divider="@drawable/bg_settings_divider"
+                    android:dividerPadding="16dp"
+                    android:orientation="vertical"
+                    android:showDividers="middle">
+
+                    <com.github.kr328.clash.design.view.SettingsRow
+                        android:id="@+id/logs_entry"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:onClick="@{() -> self.request(Request.OpenLogs)}"
+                        app:icon="@drawable/ic_outline_article"
+                        app:text="@string/settings_logs_entry"
+                        app:subtext="@string/settings_logs_summary" />
+
+                    <com.github.kr328.clash.design.view.SettingsRow
+                        android:id="@+id/about_entry"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:onClick="@{() -> self.request(Request.OpenAbout)}"
+                        app:icon="@drawable/ic_outline_info"
+                        app:text="@string/about" />
                 </LinearLayout>
             </LinearLayout>
         </com.github.kr328.clash.design.view.ObservableScrollView>

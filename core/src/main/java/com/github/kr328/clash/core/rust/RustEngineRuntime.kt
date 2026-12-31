@@ -238,8 +238,14 @@ object RustEngineRuntime {
     @Synchronized
     fun validate(yaml: String): Boolean {
         if (yaml.isBlank() || yaml.length > MAX_CONFIG || yaml.toByteArray(Charsets.UTF_8).size > MAX_CONFIG) return false
-        return try { MeowCore.nativeValidateConfig(yaml) == 0 }
-        catch (_: LinkageError) { throw IllegalStateException("Rust 内核组件未能载入，请检查安装包") }
+        return try {
+            if (!ownsNative) {
+                runCatching { com.github.kr328.clash.common.Global.application.filesDir.resolve("clash") }
+                    .getOrNull()?.takeIf { it.isDirectory }
+                    ?.let { MeowCore.nativeSetHomeDir(it.absolutePath) }
+            }
+            MeowCore.nativeValidateConfig(yaml) == 0
+        } catch (_: LinkageError) { throw IllegalStateException("Rust 内核组件未能载入，请检查安装包") }
     }
 
     // Numeric loopback, no DNS, redirects, proxies, cookies, or HTTP response payload logging.

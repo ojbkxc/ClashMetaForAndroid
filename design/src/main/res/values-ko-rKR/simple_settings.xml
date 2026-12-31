@@ -17,4 +17,10 @@
     <string name="settings_simple_apps_restart">목록 변경 후 재연결이 필요합니다.</string>
     <string name="settings_simple_root_busy">요청한 시스템 작업을 처리하고 있습니다. 결과를 기다려 주세요.</string>
     <string name="settings_icons_notifications">아이콘 및 알림</string>
+    <string name="settings_logs_summary">실행 로그 확인 및 진단 내보내기</string>
+    <string name="settings_summary_pair">%1$s · %2$s</string>
+    <string name="settings_summary_ipv6_on">IPv6 사용</string>
+    <string name="settings_summary_ipv6_off">IPv6 사용 안 함</string>
+    <string name="settings_summary_engine_rust">Pure Rust</string>
+    <string name="settings_summary_engine_go">Go 코어</string>
 </resources>

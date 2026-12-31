@@ -68,6 +68,9 @@ class RustHomeStartIssueTest {
         assertTrue(design.contains("binding.homePurposeRecovery.visibility = if (recoveryAllowed()) View.VISIBLE else View.GONE"))
         assertTrue(design.contains("HomeHeroChrome.showProfiles(state, connectionIssue) -> request(Request.OpenProfiles)"))
         assertTrue(design.contains("HomeHeroChrome.showNetworkSettings(state, proxyScope, connectionIssue) -> request(Request.OpenNetworkSettings)"))
+        assertTrue(design.contains("fun setRustStartIssueDetail(detail: String?)"))
+        assertTrue(design.contains("private fun recoveryAllowed(): Boolean ="))
+        assertTrue(stopped.contains("design?.setRustStartIssueDetail("))
     }
 
     @Test fun serviceKeepsFiniteConfigurationCauseAndRuntimeDoesNotLeak() {

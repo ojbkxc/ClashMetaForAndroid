@@ -198,8 +198,68 @@ fn with_runtime_fields<T>(
     f: impl FnOnce(&std::collections::BTreeMap<&str, &Value>) -> Option<T>,
 ) -> Option<T> {
     let mut fields = std::collections::BTreeMap::new();
+    let mut lowered_mode: Option<Value> = None;
+    let mut lowered_log: Option<Value> = None;
+    let mut lowered_proc: Option<Value> = None;
+    let mut normalized_profile: Option<Value> = None;
     for (key, value) in tree.as_object()? {
-        fields.insert(key.as_str(), value);
+        let name = key.as_str();
+        if static_options::should_omit_in_runtime(name, value) {
+            continue;
+        }
+        match name {
+            "mode" => {
+                if let Some(s) = value.as_str() {
+                    let lower = s.to_ascii_lowercase();
+                    if lower != s {
+                        lowered_mode = Some(Value::String(lower));
+                        continue;
+                    }
+                }
+            }
+            "log-level" => {
+                if let Some(s) = value.as_str() {
+                    let lower = s.to_ascii_lowercase();
+                    if lower != s {
+                        lowered_log = Some(Value::String(lower));
+                        continue;
+                    }
+                }
+            }
+            "find-process-mode" => {
+                if let Some(s) = value.as_str() {
+                    let lower = s.to_ascii_lowercase();
+                    if lower != s {
+                        lowered_proc = Some(Value::String(lower));
+                        continue;
+                    }
+                }
+            }
+            "profile" => {
+                if let Some(obj) = value.as_object() {
+                    if obj.get("store-fake-ip").and_then(Value::as_bool) == Some(true) {
+                        let mut copy = obj.clone();
+                        copy.insert("store-fake-ip".into(), Value::Bool(false));
+                        normalized_profile = Some(Value::Object(copy));
+                        continue;
+                    }
+                }
+            }
+            _ => {}
+        }
+        fields.insert(name, value);
+    }
+    if let Some(v) = lowered_mode.as_ref() {
+        fields.insert("mode", v);
+    }
+    if let Some(v) = lowered_log.as_ref() {
+        fields.insert("log-level", v);
+    }
+    if let Some(v) = lowered_proc.as_ref() {
+        fields.insert("find-process-mode", v);
+    }
+    if let Some(v) = normalized_profile.as_ref() {
+        fields.insert("profile", v);
     }
     let disabled = json!({"enable":false});
     let strict = Value::Bool(true);

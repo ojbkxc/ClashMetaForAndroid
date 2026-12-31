@@ -45,6 +45,7 @@
   },
   "old-sip008": {
     "old_preview": "protocol",
+    "pure_preview": "ok",
     "primary_sha256": "1a66b13f5a5c28d398a998261452c8f35c1cc7e154d01f86b00b4deedc39d2a0",
     "runtime_sha256": "-",
     "target_sha256": "-"

@@ -17,4 +17,10 @@
     <string name="settings_simple_apps_restart">После изменения списка нужно переподключиться.</string>
     <string name="settings_simple_root_busy">Выполняется запрошенная системная операция. Дождитесь результата.</string>
     <string name="settings_icons_notifications">Значки и уведомления</string>
+    <string name="settings_logs_summary">Журнал работы и экспорт диагностики</string>
+    <string name="settings_summary_pair">%1$s · %2$s</string>
+    <string name="settings_summary_ipv6_on">IPv6 вкл.</string>
+    <string name="settings_summary_ipv6_off">IPv6 выкл.</string>
+    <string name="settings_summary_engine_rust">Pure Rust</string>
+    <string name="settings_summary_engine_go">Ядро Go</string>
 </resources>

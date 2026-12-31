@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="14dp"
+    android:layout_marginTop="16dp"
     android:layout_marginBottom="4dp"
     android:orientation="vertical">
 
@@ -10,19 +10,23 @@
         android:id="@+id/nested_section_title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingBottom="4dp"
+        android:paddingBottom="6dp"
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
         android:textColor="?attr/colorTextSecondary"
-        android:textSize="13sp"
+        android:textSize="12.5sp"
         android:fontFamily="sans-serif-medium" />
 
     <LinearLayout
         android:id="@+id/nested_section_rows"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/bg_settings_card"
+        android:clipToOutline="true"
         android:divider="@drawable/bg_settings_divider"
-        android:dividerPadding="20dp"
+        android:dividerPadding="16dp"
         android:orientation="vertical"
         android:showDividers="middle" />
 </LinearLayout>

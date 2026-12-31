@@ -60,6 +60,7 @@ class AppSettingsDesign(
             }
 
             clickable(
+                icon = R.drawable.ic_settings_globe_line,
                 title = R.string.settings_simple_language,
                 summary = if (Build.VERSION.SDK_INT >= 33)
                     R.string.settings_simple_language_app else R.string.settings_simple_language_device,

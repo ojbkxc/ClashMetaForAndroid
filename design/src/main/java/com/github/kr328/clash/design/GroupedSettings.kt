@@ -47,19 +47,26 @@ internal class SettingsGroups(private val page: PreferenceScreen) : PreferenceSc
 
     /** Plain, non-interactive information shares the same text and page gutter as settings. */
     fun value(text: CharSequence) {
+        val density = context.resources.displayMetrics.density
+        val padX = (16 * density).roundToInt()
+        val padY = (14 * density).roundToInt()
+        val insideCard = rows != null
         root.addView(TextView(context).apply {
             this.text = text
-            textSize = 20f
+            textSize = 17f
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             setTextColor(context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface))
-            val padding = (14 * resources.displayMetrics.density).roundToInt()
-            background = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, R.drawable.bg_settings_disclosure_surface)
-            setPaddingRelative(padding, padding, padding, padding)
+            if (!insideCard) {
+                background = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, R.drawable.bg_settings_card)
+            }
+            setPaddingRelative(padX, padY, padX, padY)
             setTextIsSelectable(true)
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            val gutter = (20 * context.resources.displayMetrics.density).roundToInt()
-            marginStart = gutter
-            marginEnd = gutter
+            if (!insideCard) {
+                val gutter = (16 * density).roundToInt()
+                marginStart = gutter
+                marginEnd = gutter
+            }
         })
     }
 

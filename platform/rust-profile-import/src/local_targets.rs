@@ -15,7 +15,19 @@ const MAX_TARGETS: usize = 4096;
 const MAX_MEMBERS: usize = 16384;
 const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DEPTH: usize = 32;
-const LEAVES: &[&str] = &["http", "socks5", "anytls", "hysteria2", "vless"];
+const LEAVES: &[&str] = &[
+    "http",
+    "socks5",
+    "anytls",
+    "hysteria2",
+    "vless",
+    "ss",
+    "vmess",
+    "trojan",
+    "tuic",
+    "snell",
+    "wireguard",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LocalTargetError {
@@ -222,7 +234,8 @@ pub fn checked_static_targets(
     if nodes.len() > MAX_TARGETS || groups.len() > MAX_TARGETS {
         return Err(LocalTargetError::TooLarge);
     }
-    let mut all_names: BTreeSet<&str> = BTreeSet::from(["DIRECT", "REJECT", "GLOBAL"]);
+    let mut all_names: BTreeSet<&str> =
+        BTreeSet::from(["DIRECT", "REJECT", "REJECT-DROP", "PASS", "GLOBAL"]);
     let mut result = BTreeMap::new();
     for row in nodes {
         let name = checked_string(row, "name")?;
@@ -245,27 +258,40 @@ pub fn checked_static_targets(
     for row in groups {
         let name = checked_string(row, "name")?;
         let kind = checked_string(row, "type")?;
-        if !all_names.insert(name) || !matches!(kind, "select" | "url-test" | "fallback") {
+        if !all_names.insert(name)
+            || !matches!(
+                kind,
+                "select" | "url-test" | "fallback" | "load-balance" | "relay"
+            )
+        {
             return Err(LocalTargetError::InvalidDocument);
         }
-        let members = row
-            .get("proxies")
-            .and_then(Value::as_array)
-            .filter(|v| !v.is_empty())
-            .ok_or(LocalTargetError::InvalidDocument)?;
-        total = total
-            .checked_add(members.len())
-            .ok_or(LocalTargetError::TooLarge)?;
-        if total > MAX_MEMBERS {
-            return Err(LocalTargetError::TooLarge);
+        let include_all = row.get("include-all").and_then(Value::as_bool) == Some(true)
+            || row.get("include-all-proxies").and_then(Value::as_bool) == Some(true);
+        if let Some(members) = row.get("proxies").and_then(Value::as_array) {
+            if !include_all && members.is_empty() {
+                return Err(LocalTargetError::InvalidDocument);
+            }
+            total = total
+                .checked_add(members.len())
+                .ok_or(LocalTargetError::TooLarge)?;
+            if total > MAX_MEMBERS {
+                return Err(LocalTargetError::TooLarge);
+            }
+        } else if !include_all {
+            return Err(LocalTargetError::InvalidDocument);
         }
     }
     for row in groups {
-        let members = row
-            .get("proxies")
-            .and_then(Value::as_array)
-            .ok_or(LocalTargetError::InvalidDocument)?;
-        let members: Vec<_> = members
+        let include_all = row.get("include-all").and_then(Value::as_bool) == Some(true)
+            || row.get("include-all-proxies").and_then(Value::as_bool) == Some(true);
+        let Some(raw_members) = row.get("proxies").and_then(Value::as_array) else {
+            if include_all {
+                continue;
+            }
+            return Err(LocalTargetError::InvalidDocument);
+        };
+        let members: Vec<_> = raw_members
             .iter()
             .map(|v| {
                 v.as_str()
@@ -274,7 +300,7 @@ pub fn checked_static_targets(
             })
             .collect::<Result<_, _>>()?;
         let name = checked_string(row, "name")?;
-        if checked_string(row, "type")? != "select" || !target_name(name) {
+        if checked_string(row, "type")? != "select" || !target_name(name) || include_all {
             continue;
         }
         let mut seen = BTreeSet::new();

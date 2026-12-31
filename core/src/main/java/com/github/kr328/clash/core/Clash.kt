@@ -42,6 +42,22 @@ object Clash {
     fun validateRustProfile(path: File) {
         RustProfile.read(path)
     }
+    private fun stageBundledGeoSite(home: File) {
+        val source = Global.application.filesDir.resolve("clash").resolve("geosite.dat")
+        if (!source.isFile || source.length() <= 0L) return
+        if (!home.isDirectory && !home.mkdirs()) return
+        val target = home.resolve("geosite.dat")
+        if (target.isFile && target.length() == source.length() && target.lastModified() == source.lastModified()) return
+        val temp = File.createTempFile(".geosite-", ".part", home)
+        try {
+            source.inputStream().use { input -> temp.outputStream().use { input.copyTo(it) } }
+            temp.setLastModified(source.lastModified())
+            if (!temp.renameTo(target)) temp.delete()
+        } catch (_: Exception) {
+            temp.delete()
+        }
+    }
+
     fun startRustProfile(path: File, ipv6: Boolean, shareLocalFile: Boolean = false) {
         RustNodeShareRuntime.shares.clear()
         // ProfileProcessor.edit holds the private profile file stable during
@@ -52,6 +68,7 @@ object Clash {
         val after = if (before != null) RustNodeShares.digestFile(path.resolve("config.yaml")) else null
         val mode = RustProfile.mode()
         val home = Global.application.noBackupFilesDir.resolve("rust-runtime").resolve(path.name).resolve("meow")
+        stageBundledGeoSite(home)
         val expectedPreparedDigest = if (before != null && before == after)
             RustNodeShares.digestBytes(yaml.toByteArray(Charsets.UTF_8)) else null
         val startup = RustEngineRuntime.start(home, yaml, mode, ipv6)

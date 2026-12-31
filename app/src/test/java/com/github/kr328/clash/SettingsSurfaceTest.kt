@@ -21,8 +21,8 @@ class SettingsSurfaceTest {
                 "http://schemas.android.com/apk/res/android", "onClick",
             ))?.groupValues?.get(1)
         }
-        assertEquals(listOf("StartApp", "StartNetwork", "OpenLogs", "OpenAbout",
-            "StartOverride", "StartMetaFeature", "StartRoot"), actions)
+        assertEquals(listOf("StartApp", "StartNetwork",
+            "StartOverride", "StartMetaFeature", "StartRoot", "OpenLogs", "OpenAbout"), actions)
         val appSettings = repo.resolve("design/src/main/java/com/github/kr328/clash/design/AppSettingsDesign.kt").readText()
         assertFalse(appSettings.contains("Request.CheckUpdate"))
         assertFalse(appSettings.contains("Request.OpenGitHub"))
@@ -185,7 +185,9 @@ class SettingsSurfaceTest {
             "expert_dns_help", "expert_resolvers_help", "expert_engine_help", "expert_identification_help",
             "node_dns", "node_dns_automatic", "node_dns_encrypted", "node_dns_custom",
             "expert_identification", "expert_identification_details", "expert_geo_help", "expert_geoip_format",
-            "expert_geosite_format", "expert_country_format", "expert_asn_format")
+            "expert_geosite_format", "expert_country_format", "expert_asn_format",
+            "settings_logs_summary", "settings_summary_pair", "settings_summary_ipv6_on",
+            "settings_summary_ipv6_off", "settings_summary_engine_rust", "settings_summary_engine_go")
         for (locale in listOf("values", "values-zh", "values-zh-rHK", "values-zh-rTW", "values-ru",
             "values-vi", "values-ja-rJP", "values-ko-rKR")) {
             val strings = res.resolve(locale).listFiles()!!.filter { it.extension == "xml" }.flatMap { file ->
@@ -198,6 +200,9 @@ class SettingsSurfaceTest {
                 assertTrue("$locale: $key", matches.single().textContent.isNotBlank())
             }
         }
+        assertTrue(res.resolve("layout/design_settings.xml").readText().contains("@drawable/bg_settings_card"))
+        assertTrue(res.resolve("layout/component_nested_settings_group.xml").readText().contains("@drawable/bg_settings_card"))
+        assertTrue(res.resolve("layout/component_nested_settings_advanced.xml").readText().contains("@drawable/bg_settings_card"))
     }
 
     @Test fun legalDocumentsAreBundledVerbatimForOfflineAccess() {

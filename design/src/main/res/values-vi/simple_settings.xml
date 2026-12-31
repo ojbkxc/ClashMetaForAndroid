@@ -17,4 +17,10 @@
     <string name="settings_simple_apps_restart">Đổi danh sách cần kết nối lại.</string>
     <string name="settings_simple_root_busy">Đang xử lý thao tác hệ thống vừa yêu cầu. Vui lòng đợi kết quả.</string>
     <string name="settings_icons_notifications">Biểu tượng và thông báo</string>
+    <string name="settings_logs_summary">Xem nhật ký chạy và xuất chẩn đoán</string>
+    <string name="settings_summary_pair">%1$s · %2$s</string>
+    <string name="settings_summary_ipv6_on">IPv6 bật</string>
+    <string name="settings_summary_ipv6_off">IPv6 tắt</string>
+    <string name="settings_summary_engine_rust">Pure Rust</string>
+    <string name="settings_summary_engine_go">Lõi Go</string>
 </resources>

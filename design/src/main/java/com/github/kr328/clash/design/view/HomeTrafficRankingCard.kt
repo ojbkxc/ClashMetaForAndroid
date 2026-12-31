@@ -51,6 +51,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
 
     private val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val muted = context.resolveThemedColor(R.attr.colorTextSecondary)
+    private val stroke = context.resolveThemedColor(R.attr.colorCardStroke)
     private val selectedBg = context.resolveThemedColor(R.attr.colorPrimaryButtonBg)
     private val selectedText = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
     private val idleBg = context.resolveThemedColor(R.attr.colorSubtlePill)
@@ -86,7 +87,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         minHeight = dp(48)
         minimumHeight = dp(48)
         setPadding(dp(10), dp(4), dp(10), dp(4))
-        background = insetPill(idleBg, primary and 0x1fffffff, cornerRadiusDp = 16, insetVerticalDp = 6)
+        background = insetPill(idleBg, primary and 0x1fffffff, cornerRadiusDp = 14, insetVerticalDp = 7, strokeColor = stroke)
         isFocusable = true
         isClickable = true
         visibility = GONE
@@ -104,7 +105,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         maxWidth = dp(100)
         backgroundTintList = null
         setPadding(dp(8), dp(4), dp(8), dp(4))
-        background = insetPill(idleBg, primary and 0x1fffffff, cornerRadiusDp = 16, insetVerticalDp = 6)
+        background = insetPill(0x00000000, primary and 0x1fffffff, cornerRadiusDp = 14, insetVerticalDp = 7, strokeColor = stroke)
         isFocusable = true
         visibility = GONE
         setOnClickListener {
@@ -118,18 +119,32 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = GradientDrawable().apply {
-            cornerRadius = dp(14).toFloat()
+            cornerRadius = dp(13).toFloat()
             setColor(idleBg)
         }
-        setPadding(dp(3), dp(3), dp(3), dp(3))
+        setPadding(dp(3), dp(2), dp(3), dp(2))
         visibility = GONE
     }
     private val periodTabs: List<TextView>
     private var previousPeriodState: Pair<TrafficHistoryPeriod, Boolean>? = null
     private val hint = text(12f, muted).apply {
-        setPadding(dp(2), dp(2), dp(2), dp(2))
+        setPadding(dp(2), dp(4), dp(2), dp(4))
     }
-    private val list = LinearLayout(context).apply { orientation = VERTICAL }
+    private val list = LinearLayout(context).apply {
+        orientation = VERTICAL
+        showDividers = SHOW_DIVIDER_MIDDLE
+        dividerDrawable = InsetDrawable(
+            GradientDrawable().apply {
+                setSize(0, dp(1))
+                setColor(stroke)
+            },
+            dp(42), 0, 0, 0,
+        )
+    }
+    private val moreDivider = View(context).apply {
+        setBackgroundColor(stroke)
+        visibility = GONE
+    }
     private val more = text(13f, primary, medium = true)
     private val rows = mutableListOf<Row>()
     private var previousTabState: Pair<Group, Boolean>? = null
@@ -138,8 +153,8 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         visibility = GONE
         orientation = VERTICAL
         setBackgroundResource(R.drawable.bg_home_dashboard_card)
-        setPadding(dp(14), dp(14), dp(14), dp(8))
-        val title = text(16f, primary, medium = true).apply {
+        setPadding(dp(16), dp(14), dp(16), dp(8))
+        val title = text(15.5f, primary, medium = true).apply {
             setText(R.string.home_rank_title)
             androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
         }
@@ -193,24 +208,17 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val selector = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(idleBg)
-            }
-            setPadding(dp(3), dp(3), dp(3), dp(3))
         }
         tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites, R.string.home_rank_nodes)
             .mapIndexed { index, label ->
-                text(12f, primary, medium = true).apply {
+                text(13f, muted, medium = true).apply {
                     setText(label)
                     gravity = Gravity.CENTER
                     minHeight = dp(48)
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                    setPadding(dp(4), dp(8), dp(4), dp(8))
                     isFocusable = true
                     isClickable = true
-                    selector.addView(this, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (index > 0) marginStart = dp(2)
-                    })
+                    selector.addView(this, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                     setOnClickListener {
                         if (group.ordinal == index) return@setOnClickListener
                         group = Group.values()[index]
@@ -219,9 +227,11 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                     }
                 }
             }
-        addView(selector, spaced(8))
+        addView(selector, spaced(4))
+        addView(View(context).apply { setBackgroundColor(stroke) }, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)))
         addView(hint, spaced(8))
-        addView(list)
+        addView(list, spaced(2))
+        addView(moreDivider, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(2) })
         more.apply {
             gravity = Gravity.CENTER
             minHeight = dp(48)
@@ -230,7 +240,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             setBackgroundResource(R.drawable.bg_home_card_press)
             setOnClickListener { expanded = !expanded; render() }
         }
-        addView(more, spaced(4))
+        addView(more, spaced(2))
         render()
     }
 
@@ -393,15 +403,27 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val bytes: Long get() = if (Long.MAX_VALUE - upload < download) Long.MAX_VALUE else upload + download
     }
 
-    private fun styleTab(tab: TextView, selected: Boolean, enabled: Boolean) {
+    private fun stylePeriodTab(tab: TextView, selected: Boolean, enabled: Boolean) {
         tab.isSelected = selected
         tab.setTextColor(if (selected) selectedText else muted)
         tab.background = insetPill(
             fillColor = if (selected) selectedBg else 0x00000000,
             rippleColor = if (selected) selectedText and 0x33ffffff else primary and 0x1fffffff,
-            cornerRadiusDp = 11,
-            insetVerticalDp = 5,
+            cornerRadiusDp = 10,
+            insetVerticalDp = 6,
         )
+        tab.isEnabled = enabled
+    }
+
+    private fun styleCategoryTab(tab: TextView, selected: Boolean, enabled: Boolean) {
+        tab.isSelected = selected
+        tab.setTextColor(if (selected) primary else muted)
+        val mask = GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(0xffffffff.toInt())
+        }
+        val indicator = if (selected) UnderlineIndicator(primary, dp(2), dp(18), dp(2).toFloat()) else null
+        tab.background = RippleDrawable(ColorStateList.valueOf(primary and 0x14ffffff), indicator, mask)
         tab.isEnabled = enabled
     }
 
@@ -413,13 +435,13 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             past.status != HomeTrafficHistoryPresentation.Status.CLEAR_CONFIRMATION
         val periodState = past.period to periodEnabled
         if (periodState != previousPeriodState) periodTabs.forEachIndexed { index, tab ->
-            styleTab(tab, HomeTrafficHistoryPresentation.periodOrder[index] == past.period, periodEnabled)
+            stylePeriodTab(tab, HomeTrafficHistoryPresentation.periodOrder[index] == past.period, periodEnabled)
         }
         previousPeriodState = periodState
         periodSelector.visibility = if (past.visible) VISIBLE else GONE
         val tabState = group to hasSnapshot
         if (tabState != previousTabState) tabs.forEachIndexed { i, tab ->
-            styleTab(tab, group.ordinal == i, hasSnapshot)
+            styleCategoryTab(tab, group.ordinal == i, hasSnapshot)
         }
         previousTabState = tabState
         val data = snapshot
@@ -468,9 +490,8 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         status?.let { hint.setTextIfChanged(context.getString(it)) }
         while (rows.size < shown.size) {
             val row = row()
-            val topMarginDp = if (rows.isEmpty()) 8 else 12
             rows += row
-            list.addView(row.container, spaced(topMarginDp))
+            list.addView(row.container, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
         rows.forEachIndexed { index, row ->
             val value = shown.getOrNull(index)
@@ -492,7 +513,9 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 row.bar.progress = HomeTrafficRankingDisplay.progress(value.upload, value.download, top.upload, top.download)
             }
         }
-        more.visibility = if (valid.size > HomeTrafficRankingDisplay.collapsedRows) VISIBLE else GONE
+        val showMore = valid.size > HomeTrafficRankingDisplay.collapsedRows
+        moreDivider.visibility = if (showMore) VISIBLE else GONE
+        more.visibility = if (showMore) VISIBLE else GONE
         more.setTextIfChanged(if (expanded) context.getString(R.string.home_rank_less)
             else context.getString(R.string.home_rank_more, valid.size))
         visibility = if (hasSnapshot) VISIBLE else GONE
@@ -542,10 +565,10 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         }
         icon.imageTintList = ColorStateList.valueOf(muted)
         icon.background = GradientDrawable().apply {
-            cornerRadius = dp(10).toFloat()
+            cornerRadius = dp(9).toFloat()
             setColor(idleBg)
         }
-        icon.setPadding(dp(7), dp(7), dp(7), dp(7))
+        icon.setPadding(dp(6), dp(6), dp(6), dp(6))
         icon.setImageResource(symbol)
         name.text = when {
             other -> context.getString(R.string.home_history_other)
@@ -570,7 +593,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val cached = apps.get(value)
         if (cached != null) return applyApp(cached)
         val scope = jobs ?: run { key = null; return }
-        val size = dp(34)
+        val size = dp(32)
         load = scope.launch {
             val app = withContext(Dispatchers.IO) {
                 try {
@@ -602,16 +625,16 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        val bytes = text(12f, muted).apply {
+        val bytes = text(11.5f, muted).apply {
             fontFeatureSettings = "tnum"
             // Wrap on narrower screens without clipping either direction.
         }
         val bar = com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
             max = 1000
-            trackThickness = dp(4)
+            trackThickness = dp(3)
             trackCornerRadius = dp(2)
             trackColor = idleBg
-            setIndicatorColor(primary)
+            setIndicatorColor((primary and 0x00ffffff) or 0xcc000000.toInt())
             isIndeterminate = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
@@ -626,11 +649,12 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             orientation = VERTICAL
             addView(headline)
             addView(bytes, spaced(2))
-            addView(bar, spaced(6))
+            addView(bar, spaced(5))
         }
         val container = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(icon, LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) })
+            setPadding(0, dp(10), 0, dp(10))
+            addView(icon, LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(10) })
             addView(details, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
         return Row(container, icon, name, total, bytes, bar)
@@ -641,16 +665,50 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         rippleColor: Int,
         cornerRadiusDp: Int,
         insetVerticalDp: Int,
+        strokeColor: Int = 0,
     ): InsetDrawable {
         val ripple = RippleDrawable(
             ColorStateList.valueOf(rippleColor),
             GradientDrawable().apply {
                 cornerRadius = dp(cornerRadiusDp).toFloat()
                 setColor(fillColor)
+                if (strokeColor != 0) setStroke(dp(1), strokeColor)
             },
             null,
         )
         return InsetDrawable(ripple, 0, dp(insetVerticalDp), 0, dp(insetVerticalDp))
+    }
+
+    private class UnderlineIndicator(
+        color: Int,
+        private val barHeight: Int,
+        private val insetX: Int,
+        private val radius: Float,
+    ) : android.graphics.drawable.Drawable() {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = android.graphics.Paint.Style.FILL
+        }
+        private val rect = android.graphics.RectF()
+
+        override fun draw(canvas: android.graphics.Canvas) {
+            val b = bounds
+            val left = (b.left + insetX).toFloat().coerceAtMost(b.centerX().toFloat())
+            val right = (b.right - insetX).toFloat().coerceAtLeast(b.centerX().toFloat())
+            rect.set(left, (b.bottom - barHeight).toFloat(), right, b.bottom.toFloat())
+            canvas.drawRoundRect(rect, radius, radius, paint)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+            paint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
     }
 
     private fun text(size: Float, color: Int, medium: Boolean = false) =

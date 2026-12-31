@@ -49,16 +49,102 @@ fn ordinary_compatible_static_options_preserve_primary_and_runtime_fields() {
     }
 }
 #[test]
+fn desktop_clash_boilerplate_is_admitted_and_sanitized_for_android_runtime() {
+    let extra = "\
+port: 7890
+socks-port: 7891
+mixed-port: 7890
+tproxy-port: 7893
+redir-port: 7892
+allow-lan: true
+bind-address: '*'
+ipv6: false
+external-controller: ':9090'
+external-controller-tls: '127.0.0.1:9443'
+external-ui: 'ui'
+secret: 'fixture-secret'
+find-process-mode: 'Strict'
+global-client-fingerprint: 'chrome'
+geodata-mode: true
+geo-auto-update: true
+geo-update-interval: 24
+geox-url: {mmdb: 'https://example.invalid/mmdb'}
+interface-name: 'eth0'
+routing-mark: 6666
+tun: {enable: true, stack: system}
+sniffer: {enable: true}
+profile: {store-selected: true, store-fake-ip: true}
+cfw-bypass: ['localhost']
+cfw-latency-timeout: 5000
+experimental: {}
+";
+    let yaml = format!(
+        "{extra}{}",
+        YAML.replace("mode: rule", "mode: Rule\nlog-level: INFO")
+    );
+    for origin in [Origin::Fetched, Origin::LocalFile] {
+        let parsed = normalize(yaml.as_bytes(), origin).unwrap();
+        assert_eq!(parsed.primary_bytes(), yaml.as_bytes());
+        assert_eq!(
+            normalize_primary_bytes(yaml.as_bytes(), origin).unwrap(),
+            yaml.as_bytes()
+        );
+        let runtime: Value = serde_json::from_slice(parsed.runtime_bytes()).unwrap();
+        assert_eq!(runtime["mode"], "rule");
+        assert_eq!(runtime["log-level"], "info");
+        assert_eq!(runtime["find-process-mode"], "strict");
+        assert_eq!(runtime["global-client-fingerprint"], "chrome");
+        assert_eq!(runtime["ipv6"], false);
+        assert_eq!(runtime["profile"]["store-selected"], true);
+        assert_eq!(runtime["profile"]["store-fake-ip"], false);
+        assert_eq!(runtime["strict"], true);
+        assert_eq!(runtime["logbook"]["enable"], false);
+        assert_eq!(runtime["traffic-ledger"]["enable"], false);
+        assert_eq!(runtime["connection-notes"], false);
+        for omitted in [
+            "port",
+            "socks-port",
+            "mixed-port",
+            "tproxy-port",
+            "redir-port",
+            "allow-lan",
+            "bind-address",
+            "external-controller",
+            "external-controller-tls",
+            "external-ui",
+            "secret",
+            "tun",
+            "sniffer",
+            "geo-auto-update",
+            "geo-update-interval",
+            "geox-url",
+            "geodata-mode",
+            "interface-name",
+            "routing-mark",
+            "cfw-bypass",
+            "cfw-latency-timeout",
+            "experimental",
+        ] {
+            assert!(
+                runtime.get(omitted).is_none(),
+                "{omitted} leaked into runtime"
+            );
+        }
+    }
+}
+
+#[test]
 fn ordinary_static_option_policy_never_silently_enables_listener_or_conflicts() {
     for extra in [
-        json!({"mixed-port":7890}),
-        json!({"port":1}),
-        json!({"socks-port":"0"}),
-        json!({"tproxy-port":1}),
-        json!({"redir-port":1}),
-        json!({"allow-lan":true}),
-        json!({"bind-address":"*"}),
+        json!({"mixed-port":65536}),
+        json!({"port":"0443"}),
+        json!({"socks-port":-1}),
+        json!({"tproxy-port":true}),
+        json!({"redir-port":"invalid"}),
+        json!({"allow-lan":"true"}),
+        json!({"bind-address":""}),
         json!({"strict":false}),
+        json!({"listeners":[{"name":"in","type":"http","port":8080}]}),
         json!({"unified-delay":"true"}),
         json!({"tcp-concurrent":1}),
         json!({"health-check-lazy":"false"}),
@@ -67,13 +153,12 @@ fn ordinary_static_option_policy_never_silently_enables_listener_or_conflicts() 
         json!({"keep-alive-idle":0,"keep-alive-interval":15}),
         json!({"keep-alive-idle":30,"keep-alive-interval":32768}),
         json!({"disable-keep-alive":true,"keep-alive-idle":30,"keep-alive-interval":15}),
-        json!({"profile":{"store-selected":false}}),
-        json!({"profile":{"store-fake-ip":true}}),
         json!({"profile":{"unknown":false}}),
         json!({"profile":{"store-selected":"true"}}),
         json!({"profile":[]}),
-        json!({"external-controller":"127.0.0.1:9090"}),
-        json!({"ipv6":true}),
+        json!({"ipv6":"true"}),
+        json!({"find-process-mode":"bogus"}),
+        json!({"unknown-option":true}),
     ] {
         let mut v = checked_native_tree(YAML.as_bytes()).unwrap();
         v.as_object_mut()
@@ -82,7 +167,8 @@ fn ordinary_static_option_policy_never_silently_enables_listener_or_conflicts() 
         let source = serde_json::to_vec(&v).unwrap();
         assert_eq!(
             checked_native_tree(&source).err(),
-            Some(ImportError::ProfileOptions)
+            Some(ImportError::ProfileOptions),
+            "expected ProfileOptions for {extra}"
         );
         assert!(normalize(&source, Origin::Fetched).is_err());
     }

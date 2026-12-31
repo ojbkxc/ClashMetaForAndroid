@@ -28,6 +28,13 @@ class SettingsRow @JvmOverloads constructor(
             binding.title.text = value
         }
 
+    var summary: CharSequence?
+        get() = binding.hint.text
+        set(value) {
+            binding.hint.text = value
+            binding.hint.visibility = if (value.isNullOrBlank()) View.GONE else View.VISIBLE
+        }
+
     init {
         val attributes = context.obtainStyledAttributes(attrs, R.styleable.ActionLabel, defStyleAttr, 0)
         try {
@@ -36,8 +43,7 @@ class SettingsRow @JvmOverloads constructor(
                 context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface),
             )
             title = attributes.getText(R.styleable.ActionLabel_text)
-            binding.hint.text = attributes.getText(R.styleable.ActionLabel_subtext)
-            binding.hint.visibility = if (binding.hint.text.isNullOrBlank()) View.GONE else View.VISIBLE
+            summary = attributes.getText(R.styleable.ActionLabel_subtext)
         } finally {
             attributes.recycle()
         }

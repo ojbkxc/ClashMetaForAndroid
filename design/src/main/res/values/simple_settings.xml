@@ -25,4 +25,10 @@
     <string name="rust_network_apply">Repair</string>
     <string name="rust_network_failed">Could not save changes. Try again.</string>
     <string name="settings_icons_notifications">Icons and notifications</string>
+    <string name="settings_logs_summary">Runtime logs and diagnostic export</string>
+    <string name="settings_summary_pair">%1$s · %2$s</string>
+    <string name="settings_summary_ipv6_on">IPv6 on</string>
+    <string name="settings_summary_ipv6_off">IPv6 off</string>
+    <string name="settings_summary_engine_rust">Pure Rust</string>
+    <string name="settings_summary_engine_go">Go core</string>
 </resources>

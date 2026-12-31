@@ -81,7 +81,8 @@ fn strict_source_parser_not_bypassed_by_policy_path() {
             "  - AND,((UID,10001),(PROCESS-NAME,com.example.app)),Test\n  - MATCH,REJECT",
         ),
         base.replace("  - MATCH,REJECT", ""),
-        format!("external-controller: 127.0.0.1:9999\n{base}"),
+        format!("strict: false\n{base}"),
+        format!("listeners: [{{name: in, type: http, port: 8080}}]\n{base}"),
     ] {
         let mut req: LocalPolicyRequest =
             serde_json::from_value(data[0]["request"].clone()).unwrap();

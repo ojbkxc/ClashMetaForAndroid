@@ -3,6 +3,7 @@ package com.github.kr328.clash.design
 import android.content.Context
 import android.os.Build
 import android.view.View
+import com.github.kr328.clash.common.compat.getDrawableCompat
 import com.github.kr328.clash.design.databinding.DesignSettingsCommonBinding
 import com.github.kr328.clash.design.model.AppScopeLabels
 import com.github.kr328.clash.design.model.NetworkSettingsAvailability
@@ -61,6 +62,7 @@ class NetworkSettingsDesign(
             if (rust && srvStore.needsRustNetworkRepair) {
                 section(R.string.rust_network_conflict)
                 clickable(title = R.string.rust_network_repair, summary = R.string.rust_network_changes) {
+                    icon = context.getDrawableCompat(R.drawable.ic_settings_shield_line)
                     clicked { requests.trySend(Request.RepairNetwork) }
                     enabled = !running
                 }
@@ -68,12 +70,14 @@ class NetworkSettingsDesign(
 
             section(R.string.settings_connection_section)
             appScope = clickable(title = R.string.app_vpn_scope_title) {
+                icon = context.getDrawableCompat(R.drawable.ic_baseline_apps)
                 clicked { requests.trySend(Request.StartAccessControlList) }
             }
             showAppScope(savedAppMode)
 
             switch(
                 value = srvStore::allowIpv6,
+                icon = R.drawable.ic_settings_globe_line,
                 title = R.string.allow_ipv6,
                 summary = when {
                     !running -> R.string.settings_ipv6_disconnected_summary
@@ -87,6 +91,7 @@ class NetworkSettingsDesign(
             fun SettingsGroups.vpnOptions() {
                 switch(
                     value = srvStore::bypassPrivateNetwork,
+                    icon = R.drawable.ic_settings_network_line,
                     title = R.string.bypass_private_network,
                     summary = R.string.bypass_private_network_summary,
                     configure = vpnDependencies::add,
@@ -94,6 +99,7 @@ class NetworkSettingsDesign(
 
                 switch(
                     value = srvStore::allowBypass,
+                    icon = R.drawable.ic_settings_shield_line,
                     title = R.string.allow_bypass,
                     summary = R.string.allow_bypass_summary,
                     configure = vpnDependencies::add,

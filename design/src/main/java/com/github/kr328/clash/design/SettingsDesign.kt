@@ -59,6 +59,12 @@ class SettingsDesign(
         binding.rootEntry.title = context.getText(R.string.settings_root_cleanup)
     }
 
+    fun setSummaries(appSummary: CharSequence, networkSummary: CharSequence, aboutSummary: CharSequence) {
+        binding.appEntry.summary = appSummary
+        binding.networkEntry.summary = networkSummary
+        binding.aboutEntry.summary = aboutSummary
+    }
+
     fun toggleAdvanced() {
         if (rust) return
         advancedExpanded = !advancedExpanded

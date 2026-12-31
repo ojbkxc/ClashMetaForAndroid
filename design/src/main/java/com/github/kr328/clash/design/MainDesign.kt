@@ -342,10 +342,14 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         }
     }
 
+    private var rustStartIssueDetail: String? = null
+    private var lastHeroIssueDetail: String? = null
+
     suspend fun setConnectionTarget(targetRunning: Boolean?) {
         withContext(Dispatchers.Main) {
             toggleRequested = false
             if (targetRunning != null) connectionIssue = HomeStartIssue.None
+            if (targetRunning != null) rustStartIssueDetail = null
             this@MainDesign.targetRunning = targetRunning
             updateExitIpActionEnabled()
             pauseTrafficRanking()
@@ -362,9 +366,17 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         if (rustPreview) connectionIssue = HomeHeroChrome.mergeRustIssue(connectionIssue, issue)
     }
 
+    fun setRustStartIssueDetail(detail: String?) {
+        if (rustPreview) {
+            rustStartIssueDetail = detail?.takeIf { it.isNotBlank() }
+            renderHero()
+        }
+    }
+
     fun clearRustStartIssue() {
         if (rustPreview) {
             connectionIssue = HomeStartIssue.None
+            rustStartIssueDetail = null
             renderHero()
         }
     }
@@ -434,7 +446,8 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         renderGlobe() // Catalogue/route changes must not be swallowed by the hero cache.
         val presentation = Triple(state, proxyScope, connectionIssue)
         val heroMode = effectiveMode.takeIf { state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun }
-        if (presentation == lastHero && heroMode == lastHeroMode) return
+        val activeDetail = rustStartIssueDetail.takeIf { state == HomeConnectionState.Ready && connectionIssue == HomeStartIssue.RustProfile }
+        if (presentation == lastHero && heroMode == lastHeroMode && activeDetail == lastHeroIssueDetail) return
         val modeChanged = presentation == lastHero && (
             (lastHeroMode == TunnelState.Mode.Rule && heroMode == TunnelState.Mode.Global) ||
             (lastHeroMode == TunnelState.Mode.Global && heroMode == TunnelState.Mode.Rule)
@@ -444,6 +457,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         resetPowerAnimation()
         lastHero = presentation
         lastHeroMode = heroMode
+        lastHeroIssueDetail = activeDetail
 
         heroAction = when (state) {
             HomeConnectionState.SignIn -> Request.OpenV2BoardLogin
@@ -487,6 +501,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
             }
             else -> ""
         }
+        val displaySubtitle = activeDetail ?: subtitle
 
         // Login/sync use text buttons; power actions use the circle exclusively.
         // The setup pill stays visible while syncing, but never accepts duplicate taps.
@@ -549,8 +564,8 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
                 statusTitle.scaleY = 0.97f
                 statusTitle.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140L).start()
             }
-            statusSubtitle.text = subtitle
-            statusSubtitle.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
+            statusSubtitle.text = displaySubtitle
+            statusSubtitle.visibility = if (displaySubtitle.isEmpty()) View.GONE else View.VISIBLE
             statusSubtitle.setTextColor(if (
                 state == HomeConnectionState.Ready && connectionIssue != HomeStartIssue.None
             ) colorError else colorTextSecondary)

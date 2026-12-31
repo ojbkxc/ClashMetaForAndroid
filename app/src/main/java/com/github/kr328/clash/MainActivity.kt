@@ -1192,9 +1192,21 @@ class MainActivity : BaseActivity<MainDesign>() {
         when (RustVpnStartIssue.classify(BuildConfig.CORE_ENGINE, cause)) {
             RustVpnStartIssue.Kind.Network -> design?.recordRustStartIssue(HomeStartIssue.RustNetwork)
             RustVpnStartIssue.Kind.Profile -> {
-                if (RustVpnStartIssue.isWebsiteRoutes(BuildConfig.CORE_ENGINE, cause))
+                if (RustVpnStartIssue.isWebsiteRoutes(BuildConfig.CORE_ENGINE, cause)) {
                     design?.recordRustStartIssue(HomeStartIssue.RustWebsiteRoutes)
-                else design?.recordRustStartIssue(HomeStartIssue.RustProfile)
+                } else {
+                    design?.recordRustStartIssue(HomeStartIssue.RustProfile)
+                    val safeReason = RustVpnStartIssue.safeReason(cause)
+                    val detail = when (safeReason) {
+                        RustVpnStartIssue.PROFILE_MISSING -> getString(DesignR.string.home_rust_profile_missing)
+                        RustVpnStartIssue.PROFILE_SELECTION -> getString(DesignR.string.home_rust_profile_selection)
+                        RustVpnStartIssue.PROFILE_RELOAD -> getString(DesignR.string.home_rust_profile_reload)
+                        else -> com.github.kr328.clash.service.SubscriptionFailure.message(
+                            this, IllegalStateException(safeReason),
+                        )
+                    }
+                    design?.setRustStartIssueDetail(detail)
+                }
             }
             RustVpnStartIssue.Kind.Runtime -> design?.recordRustStartIssue(HomeStartIssue.RustRuntime)
             null -> Unit

@@ -25,4 +25,10 @@
     <string name="rust_network_apply">修復</string>
     <string name="rust_network_failed">未能儲存，請重試。</string>
     <string name="settings_icons_notifications">圖示與通知</string>
+    <string name="settings_logs_summary">檢視運行記錄與匯出日誌</string>
+    <string name="settings_summary_pair">%1$s · %2$s</string>
+    <string name="settings_summary_ipv6_on">IPv6 已開啟</string>
+    <string name="settings_summary_ipv6_off">IPv6 已關閉</string>
+    <string name="settings_summary_engine_rust">純 Rust 核心</string>
+    <string name="settings_summary_engine_go">Go 核心</string>
 </resources>

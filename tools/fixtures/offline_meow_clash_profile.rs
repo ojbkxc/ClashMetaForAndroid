@@ -174,6 +174,97 @@ fn ordinary_static_clash_profile_reaches_pinned_offline_loader() {
         assert!(cfg.proxies.contains_key("Any"));
         assert!(cfg.proxies.contains_key("Routes"));
     });
+    // Also verify a realistic V2Board/Clash desktop subscription with listener
+    // boilerplate, mixed-case mode, DoH DNS, compiled protocols, groups, and
+    // IP-CIDR/regex rules survives intact in primary bytes and loads cleanly
+    // through the pinned Meow v0.34.1 offline loader with zero desktop listeners.
+    let v2board_source = r#"port: 7890
+socks-port: 7891
+mixed-port: 7890
+allow-lan: true
+bind-address: '*'
+mode: Rule
+log-level: INFO
+external-controller: ':9090'
+secret: 'fixture-controller-secret'
+ipv6: false
+unified-delay: true
+tcp-concurrent: true
+find-process-mode: strict
+global-client-fingerprint: chrome
+geodata-mode: true
+tun:
+  enable: true
+  stack: system
+sniffer:
+  enable: true
+profile:
+  store-selected: true
+  store-fake-ip: true
+dns:
+  enable: true
+  listen: 0.0.0.0:53
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - '*.lan'
+    - '+.msftconnecttest.com'
+  default-nameserver:
+    - 192.0.2.53
+  nameserver:
+    - 'https://192.0.2.53/dns-query'
+    - 'tls://198.51.100.53:853'
+proxies:
+  - {name: SS1, type: ss, server: 192.0.2.11, port: 8388, cipher: aes-128-gcm, password: 'synthetic-fixture', udp: true}
+  - {name: VM1, type: vmess, server: 192.0.2.12, port: 443, uuid: '00000000-0000-4000-8000-000000000002', alterId: 0, cipher: auto, tls: true, servername: example.invalid, network: ws, ws-opts: {path: /ws}}
+  - {name: TR1, type: trojan, server: 192.0.2.13, port: 443, password: 'synthetic-fixture', sni: example.invalid, udp: true}
+  - {name: HY2N, type: hysteria2, server: 192.0.2.14, port: 443, password: 'synthetic-fixture', sni: example.invalid, obfs: salamander, obfs-password: 'synthetic-obfs', udp: true}
+  - {name: AnyN, type: anytls, server: 192.0.2.15, port: 443, password: 'synthetic-fixture', sni: example.invalid, client-fingerprint: chrome, udp: true}
+proxy-groups:
+  - {name: Auto, type: url-test, proxies: [SS1, VM1, TR1, HY2N, AnyN], url: 'https://www.gstatic.com/generate_204', interval: 300, tolerance: 50}
+  - {name: Proxy, type: select, proxies: [Auto, SS1, VM1, TR1, HY2N, AnyN]}
+rules:
+  - DOMAIN-SUFFIX,example.invalid,Proxy
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - DST-PORT,443,Proxy
+  - MATCH,Proxy
+"#;
+    let v2_bytes = v2board_source.as_bytes();
+    for origin in [Origin::LocalFile, Origin::Fetched] {
+        let parsed = normalize(v2_bytes, origin).expect("v2board clash subscription");
+        assert_eq!(parsed.primary_bytes(), v2_bytes);
+        assert_eq!(
+            normalize_primary_bytes(v2_bytes, origin).expect("v2board primary-only"),
+            v2_bytes
+        );
+    }
+    let v2_runtime = checked_runtime(v2_bytes).expect("v2board runtime");
+    let v2_stripped = crate::engine::strip_and_inject_with_policy(
+        &v2_runtime,
+        crate::engine::DnsUpstreams::Profile,
+        false,
+        &crate::engine::CaptivePortalPolicy::disabled(),
+    )
+    .expect("v2board startup transform");
+    crate::block_on_worker(async move {
+        let cfg = meow_config::load_config_from_str(&v2_stripped)
+            .await
+            .expect("pinned offline loader rejected V2Board Clash subscription");
+        assert!(cfg.listeners.named.is_empty());
+        assert_eq!(cfg.listeners.http_port, None);
+        assert_eq!(cfg.listeners.socks_port, None);
+        assert_eq!(cfg.listeners.mixed_port, None);
+        assert_eq!(cfg.listeners.tproxy_port, None);
+        assert!(!cfg.general.allow_lan);
+        assert_eq!(cfg.general.bind_address, "127.0.0.1");
+        assert!(cfg.dns.enabled);
+        assert!(cfg.dns.listen_addr.is_none());
+        for name in ["SS1", "VM1", "TR1", "HY2N", "AnyN", "Auto", "Proxy"] {
+            assert!(cfg.proxies.contains_key(name), "missing proxy {name}");
+        }
+        assert_eq!(cfg.rules.len(), 4);
+    });
     assert!(crate::ENGINE.lock().is_none());
 }
 
@@ -184,36 +275,29 @@ fn advanced_profile_is_never_silently_simplified() {
         ("proxy-providers: {Fixture: {type: http, url: 'https://example.invalid/nodes'}}\n", "provider_options"),
         ("rule-providers: {Fixture: {type: http, url: 'https://example.invalid/rules', behavior: domain}}\n", "provider_options"),
         ("dns: {enable: false}\n", "dns_options"),
-        ("dns: {enable: true, nameserver: ['192.0.2.53']}\n", "dns_options"),
-        ("port: 7890\n", "profile_options"),
-        ("allow-lan: true\n", "profile_options"),
-        ("bind-address: '*'\n", "profile_options"),
+        ("dns: {enable: true, nameserver: []}\n", "dns_options"),
+        ("dns: {enable: true, nameserver: ['https://secret@example.invalid/dns-query']}\n", "dns_options"),
+        ("port: 65536\n", "profile_options"),
+        ("allow-lan: 'true'\n", "profile_options"),
+        ("bind-address: ''\n", "profile_options"),
         ("strict: false\n", "profile_options"),
-        ("profile: {store-selected: false}\n", "profile_options"),
-        ("profile: {store-fake-ip: true}\n", "profile_options"),
+        ("listeners: [{name: in, type: http, port: 8080}]\n", "profile_options"),
+        ("profile: {unknown: true}\n", "profile_options"),
         ("unified-delay: 'true'\n", "profile_options"),
-        ("external-controller: '0.0.0.0:9090'\n", "profile_options"),
-        ("sniffer: {enable: true}\n", "profile_options"),
-        ("tun: {enable: true}\n", "profile_options"),
+        ("unknown-top-option: true\n", "profile_options"),
     ];
     let mut cases: Vec<_> = rejected
         .iter()
         .map(|(suffix, code)| (format!("{STATIC}{suffix}"), *code))
         .collect();
     for (old, new) in [
-        (
-            "fake-ip-range: '28.0.0.0/8'",
-            "fake-ip-range: '198.18.0.0/16'",
-        ),
+        ("fake-ip-range: '28.0.0.0/8'", "fake-ip-range: 'not-a-cidr'"),
         (
             "nameserver: ['192.0.2.53']",
-            "nameserver: ['https://example.invalid/dns-query']",
+            "nameserver: ['https://secret@example.invalid/dns-query']",
         ),
-        (
-            "fake-ip-filter: []",
-            "fake-ip-filter: ['*.example.invalid']",
-        ),
-        ("ipv6: false", "ipv6: true"),
+        ("fake-ip-filter: []", "fake-ip-filter: ['']"),
+        ("ipv6: false", "ipv6: 'true'"),
     ] {
         cases.push((
             format!("{STATIC}{SAFE_OPTIONS}").replace(old, new),
@@ -231,6 +315,17 @@ fn advanced_profile_is_never_silently_simplified() {
         STATIC.replace(
             "DOMAIN-SUFFIX,example.invalid,Routes",
             "RULE-SET,MissingProvider,Routes",
+        ),
+        "rules",
+    ));
+    cases.push((
+        STATIC.replace("DOMAIN-SUFFIX,example.invalid,Routes", "GEOIP,CN,DIRECT"),
+        "rules",
+    ));
+    cases.push((
+        STATIC.replace(
+            "DOMAIN-SUFFIX,example.invalid,Routes",
+            "PROCESS-NAME,com.example.app,Routes",
         ),
         "rules",
     ));

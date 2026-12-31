@@ -9,16 +9,16 @@
         android:gravity="center_vertical"
         android:minHeight="52dp"
         android:orientation="horizontal"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp">
+        android:paddingStart="16dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="12dp">
 
         <View
             android:id="@+id/icon_view"
             android:layout_width="20dp"
             android:layout_height="20dp"
-            android:layout_marginEnd="12dp"
+            android:layout_marginEnd="14dp"
             android:visibility="gone"
             android:importantForAccessibility="no" />
 
@@ -32,8 +32,9 @@
                 android:id="@+id/title_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
                 android:textColor="?attr/colorOnSurface"
-                android:textSize="16sp" />
+                android:textSize="15.5sp" />
 
             <TextView
                 android:id="@+id/summary_view"
@@ -46,8 +47,8 @@
         </LinearLayout>
 
         <ImageView
-            android:layout_width="20dp"
-            android:layout_height="20dp"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
             android:layout_marginStart="8dp"
             android:importantForAccessibility="no"
             android:tint="?attr/colorTextSecondary"

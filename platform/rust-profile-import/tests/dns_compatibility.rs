@@ -87,17 +87,37 @@ fn exact_ordinary_dns_fields_preserve_primary_runtime_rules_and_order() {
 }
 
 #[test]
+fn standard_clash_dns_with_doh_dot_filter_and_policy_is_admitted_losslessly() {
+    let clash_dns = json!({
+        "enable": true,
+        "listen": "0.0.0.0:53",
+        "ipv6": true,
+        "enhanced-mode": "fake-ip",
+        "fake-ip-range": "198.18.0.1/16",
+        "fake-ip-filter": ["*.lan", "+.msftconnecttest.com"],
+        "default-nameserver": ["223.5.5.5", "119.29.29.29"],
+        "nameserver": ["https://doh.pub/dns-query", "tls://223.5.5.5:853", "quic://223.5.5.5:853", "system"],
+        "fallback": ["https://1.1.1.1/dns-query"],
+        "fallback-filter": {"geoip": true, "geoip-code": "CN"},
+        "nameserver-policy": {"+.cn": ["223.5.5.5", "119.29.29.29"]}
+    });
+    let bytes = profile(clash_dns.clone());
+    let runtime = checked_runtime(&bytes).unwrap();
+    let decoded: Value = serde_json::from_str(&runtime).unwrap();
+    assert_eq!(decoded["dns"], clash_dns);
+    for origin in [Origin::LocalFile, Origin::Fetched] {
+        let result = normalize(&bytes, origin).unwrap();
+        assert_eq!(result.primary_bytes(), bytes);
+        assert_eq!(result.runtime_bytes(), runtime.as_bytes());
+    }
+    // Minimal enabled DNS without optional default/proxy-server-nameserver.
+    let minimal = json!({"enable": true, "nameserver": ["192.0.2.53"]});
+    assert!(checked_runtime(&profile(minimal)).is_ok());
+}
+
+#[test]
 fn missing_or_conflicting_android_plumbing_is_never_silently_replaced() {
-    for key in [
-        "enable",
-        "ipv6",
-        "enhanced-mode",
-        "fake-ip-range",
-        "fake-ip-filter",
-        "nameserver",
-        "default-nameserver",
-        "proxy-server-nameserver",
-    ] {
+    for key in ["enable", "nameserver"] {
         let mut v = dns();
         v.as_object_mut().unwrap().remove(key);
         reject(v);
@@ -105,22 +125,25 @@ fn missing_or_conflicting_android_plumbing_is_never_silently_replaced() {
     for (key, value) in [
         ("enable", json!(false)),
         ("enable", json!("true")),
-        ("ipv6", json!(true)),
-        ("enhanced-mode", json!("redir-host")),
-        ("fake-ip-range", json!("198.18.0.1/16")),
-        ("listen", json!("0.0.0.0:53")),
-        ("fake-ip-filter", json!(["*.example.invalid"])),
-        ("fake-ip-filter-mode", json!("whitelist")),
-        ("respect-rules", json!(true)),
-        ("prefer-h3", json!(true)),
-        ("use-hosts", json!(false)),
-        ("use-system-hosts", json!(false)),
-        ("fallback", json!(["192.0.2.53"])),
-        ("nameserver-policy", json!({"example.invalid":"192.0.2.53"})),
-        ("fallback-filter", json!({})),
-        ("direct-nameserver", json!(["192.0.2.53"])),
-        ("proxy-server-nameserver-policy", json!({})),
-        ("fake-ip-range6", json!("fd00::/8")),
+        ("ipv6", json!("true")),
+        ("enhanced-mode", json!("invalid-mode")),
+        ("fake-ip-range", json!("not-a-cidr")),
+        ("fake-ip-range6", json!("not-v6")),
+        ("listen", json!("not-an-address")),
+        ("fake-ip-filter", json!([""])),
+        ("fake-ip-filter-mode", json!("unknown")),
+        ("respect-rules", json!("true")),
+        ("prefer-h3", json!(1)),
+        ("use-hosts", json!("false")),
+        ("use-system-hosts", json!(0)),
+        ("fallback", json!(["127.0.0.1"])),
+        (
+            "nameserver-policy",
+            json!({"example.invalid":"not-an-upstream"}),
+        ),
+        ("fallback-filter", json!([])),
+        ("direct-nameserver", json!(["127.0.0.1"])),
+        ("proxy-server-nameserver-policy", json!([])),
         ("nftset", json!({})),
         ("store-fake-ip", json!(true)),
         ("unknown", json!(true)),
@@ -149,11 +172,12 @@ fn malformed_empty_ambiguous_or_nonordinary_resolver_lists_fail_closed() {
             json!([53]),
             json!(["192.0.2.53#PROXY"]),
             json!(["udp://192.0.2.53?proxy=PROXY"]),
-            json!(["https://example.invalid/dns-query"]),
-            json!(["tls://example.invalid"]),
+            json!(["https://secret@example.invalid/dns-query"]),
+            json!(["https://127.0.0.1/dns-query"]),
             json!(["system://"]),
             json!(["example.invalid"]),
             json!(["::1"]),
+            json!(["[::1]:53"]),
             json!(["127.0.0.1"]),
             json!(["169.254.1.1"]),
             json!(["28.0.0.1"]),
@@ -199,8 +223,8 @@ fn diagnostics_are_fixed_categories_not_authored_values() {
         ("enhanced-mode", json!("private-value"), "dns_enhanced_mode"),
         ("fake-ip-range", json!("private-value"), "dns_fake_ip_range"),
         ("listen", json!("private-value"), "dns_listen"),
-        ("ipv6", json!(true), "dns_ipv6"),
-        ("fake-ip-filter", json!(["private.invalid"]), "dns_filter"),
+        ("ipv6", json!("private-value"), "dns_ipv6"),
+        ("fake-ip-filter", json!([""]), "dns_filter"),
         (
             "nameserver",
             json!(["https://secret@private.invalid/private"]),
