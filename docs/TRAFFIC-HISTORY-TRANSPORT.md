@@ -107,3 +107,5 @@ Go and pure Rust APKs through already invoked release checks. Actual ARM64
 Gradle/KAIDL KSP, minified APK DEX, device Binder and VPN still must be run in CI;
 host SDK typecheck alone does not establish those results. The subsequently integrated Home private port now exercises this contract; no
 release or device acceptance is asserted by the host fixtures.
+
+Rust Android foreground samples reuse accepted totals when no positive delta is observed. Tracker marks still advance. The first increment copies the totals before mutation so discarding an unpublished sample leaves the accepted window intact.

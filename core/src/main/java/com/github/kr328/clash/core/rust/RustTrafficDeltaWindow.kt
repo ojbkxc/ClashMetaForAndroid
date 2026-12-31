@@ -130,17 +130,11 @@ class RustTrafficDeltaWindow(
         val nextMarks = LinkedHashMap<UUID, Mark>()
         // Retain already observed increments after a flow closes, even when
         // it disappears before the next scheduled durable batch.
-        val totals = if (continuous) HashMap(accumulated) else HashMap()
+        val base = if (continuous) accumulated else emptyMap()
+        var updated: MutableMap<Key, Counts>? = null
         var uploadSum = 0L
         var downloadSum = 0L
         val names = IntArray(Dimension.entries.size)
-        for ((key, counts) in totals) {
-            if (key.label.isNotEmpty()) names[key.dimension.ordinal]++
-            if (key.dimension == Dimension.APPLICATION) {
-                uploadSum += counts.up
-                downloadSum += counts.down
-            }
-        }
         // Previously seen but absent IDs are retained only as bounded
         // high-water marks. If they reappear, don't attribute the missing
         // interval. Current sample IDs always have priority on capacity.
@@ -155,6 +149,18 @@ class RustTrafficDeltaWindow(
             val up = now.upload - old.up
             val down = now.download - old.down
             if (up == 0L && down == 0L) continue
+            // Keep accepted totals immutable until the first positive delta.
+            // Idle samples still advance the tracker baseline without copying buckets.
+            val totals = updated ?: HashMap(base).also { copy ->
+                updated = copy
+                for ((key, counts) in base) {
+                    if (key.label.isNotEmpty()) names[key.dimension.ordinal]++
+                    if (key.dimension == Dimension.APPLICATION) {
+                        uploadSum += counts.up
+                        downloadSum += counts.down
+                    }
+                }
+            }
             // Overflow means the entire receipt is invalid, not misleading
             // unequal dimension totals. Do not round or cap actual counts.
             if (Long.MAX_VALUE - uploadSum < up || Long.MAX_VALUE - downloadSum < down) return null
@@ -183,6 +189,7 @@ class RustTrafficDeltaWindow(
             if (nextMarks.size >= MAX_MARKS) break
             nextMarks.putIfAbsent(id, mark)
         }
+        val totals = updated ?: base
         val entries = if (bufferOnly) emptyList() else totals.map { (key, count) ->
             Delta(key.dimension, key.label, count.up, count.down)
         }.sortedWith(compareBy<Delta> { it.dimension.ordinal }.thenBy { it.label })

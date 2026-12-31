@@ -100,6 +100,19 @@ class RustTrafficDeltaWindowTest {
         sums(commit(emptyList(), 65), 0, 0)
     }
 
+    @Test fun idleSamplesAndDiscardedWritesPreserveAcceptedTotalsOnly() {
+        commit(listOf(row(30, 10, 20)), 5)
+        observe(listOf(row(30, 15, 27)), 8)
+        observe(listOf(row(30, 15, 27)), 11)
+        val discarded = prepare(listOf(row(30, 99, 100)), 14)!!
+        window.discardUnpublished(discarded)
+        observe(emptyList(), 17)
+        observe(emptyList(), 20)
+        observe(listOf(row(30, 200, 300)), 23)
+        sums(commit(listOf(row(30, 202, 303)), 35), 7, 10)
+        sums(commit(emptyList(), 65), 0, 0)
+    }
+
     @Test fun volatileDeltasNeverCrossLocalMidnightOrClear() {
         commit(listOf(row(30, 1, 1)), 86390)
         observe(listOf(row(30, 3, 6)), 86395)
