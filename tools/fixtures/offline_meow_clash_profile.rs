@@ -319,7 +319,7 @@ fn advanced_profile_is_never_silently_simplified() {
         "rules",
     ));
     cases.push((
-        STATIC.replace("DOMAIN-SUFFIX,example.invalid,Routes", "GEOIP,CN,DIRECT"),
+        STATIC.replace("DOMAIN-SUFFIX,example.invalid,Routes", "IP-ASN,13335,DIRECT"),
         "rules",
     ));
     cases.push((

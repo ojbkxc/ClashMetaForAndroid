@@ -161,6 +161,7 @@ class GeoDatabaseFilesTest {
     }
 
     @Test fun prepareRustExtractsCountryMmdbEvenIfMetadbExistsAndPreservesCustom() {
+        dir.mkdirs()
         dir.resolve("geoip.metadb").writeText("legacy metadb")
         GeoDatabaseFiles.prepareRust(dir) { name -> name.byteInputStream() }
         assertEquals("country.mmdb", dir.resolve("Country.mmdb").readText())
