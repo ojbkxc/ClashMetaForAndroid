@@ -28,7 +28,7 @@ BADGING="package: name='com.lxseek.alpha' versionCode='200046' versionName='2.0.
 DYNAMIC="\n".join(f"(NEEDED) Shared library: [{n}]" for n in ("libc.so","libdl.so","liblog.so","libm.so"))
 SYMBOL=f"1: 0000 32 FUNC GLOBAL DEFAULT 12 {g.MEOW_JNI}nativeInit"
 FIXTURE=[(g.NATIVE,b"\x7fELFfake-not-executable"),("classes.dex",b"dex\n035\0"),
-         *[(n,b"synthetic runtime-independent asset") for n in g.engine_gate.GEO],
+         *[(n,b"synthetic runtime-independent asset") for n in g.RUST_GEO],
          *[(n,(ROOT/"core/src/rust"/n.rsplit("/",1)[1]).read_bytes()) for n in g.engine_gate.NOTICES]]
 
 
@@ -67,7 +67,7 @@ class PureRustGateTests(unittest.TestCase):
                 g.verify_inventory(z)
 
     def test_pure_build_keeps_both_offline_geo_assets(self):
-        for name in g.engine_gate.GEO:
+        for name in g.RUST_GEO:
             for replacement in ([], [(name, b"")]):
                 entries = [(n, data) for n, data in FIXTURE if n != name] + replacement
                 with self.subTest(name=name), archive_items(entries) as z, self.assertRaisesRegex(

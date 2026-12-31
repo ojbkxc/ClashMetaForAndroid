@@ -31,6 +31,7 @@ engine_gate = module("verify-engine-apk")
 APK_ENGINE = "com.lxseek.alpha.CORE_ENGINE"
 APK_PACKAGING = "com.lxseek.alpha.CORE_PACKAGING"
 NATIVE = "lib/arm64-v8a/libmeow_android_ffi.so"
+RUST_GEO = ("assets/country.mmdb", "assets/geosite.dat")
 MEOW = "Lio/github/madeye/meow/core/MeowCore;"
 MEOW_JNI = "Java_io_github_madeye_meow_core_MeowCore_"
 LEGACY_BRIDGE = "Lcom/github/kr328/clash/core/bridge/Bridge;"
@@ -143,7 +144,7 @@ def verify_inventory(z, *, unsigned=True, geo_experiment=False):
         from geo_seed_experiment import verify_geo
         verify_geo(z, compressed=True)
     else:
-        for n in engine_gate.GEO:
+        for n in RUST_GEO:
             require(n in names and z.getinfo(n).file_size>0, "missing offline data asset")
         require(not any(n.startswith("assets/geo-seed-experiment/") for n in names),
                 "unexpected experimental Geo assets in ordinary APK")
