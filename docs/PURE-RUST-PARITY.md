@@ -118,3 +118,10 @@ native owner 仅 MeowCore。基线 15 个方法和新增的 nativeProfile 共 16
 不删 Geo、规则、协议、许可或功能来凑体积。优先复用 Rust 既有依赖、避免重复解析/TLS
 依赖与重复资源；最终实际 pure APK 必须通过功能门禁后再比较同条件的包体，
 运行时 CPU/RSS/耗电与速度须另实测。
+
+
+### 原生加载与宿主 JNI 实验的独立验收
+
+2027-01-01 主线 `d54b826` 的 [CI 53028767245](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/53028767245) 中，固定 Meow 原生配置加载 4+2+1+1 项全部实际通过，含混合 22 节点真实格式 Geo 测试库及 HY2/VLESS/AnyTLS 参数共享合成样本。原有加载回执继续作为 main 自动验证，不能将其等同于 Android VPN/TUN 真机生命周期。
+
+额外的 Linux AMD64 桌面 JVM 实验在 `System.load()` 阶段失败（`jni-linkage`，`UNKNOWN/OTHER`；ELF64 AMD64 DYN，5 个动态依赖，239 个未定义全局符号）。未执行到 nativeInit、原生启停或 JNI 鉴权；尚无证据确定具体缺失依赖或符号，也不是已签名 Android APK 缺陷的证明。独立 `experimental-pinned-jni-lifecycle.yaml` 仅手动触发，保留严格回执、托管 CI 独立回环网络、无真实节点及失败即红色的条件，不设 continue-on-error、不更改生产内核或提供假符号。待宿主环境/ABI 有实际变化或有适用 Android 设备后继续验证，不盲目重试同一宿主。实际 Android JNI/TUN、设备权限及完整连接生命周期仍须单独验收。
