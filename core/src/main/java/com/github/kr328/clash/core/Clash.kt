@@ -12,6 +12,8 @@ import com.github.kr328.clash.core.rust.RustPurposePrepared
 import com.github.kr328.clash.core.rust.RustPurposeLoadedReceipt
 import com.github.kr328.clash.core.rust.RustNodeShares
 import com.github.kr328.clash.core.rust.RustNodeShareRuntime
+import com.github.kr328.clash.core.rust.failAfterRustCleanup
+import com.github.kr328.clash.core.rust.safeRustLifecyclePrimary
 import android.net.InetAddresses
 import android.os.Build
 import com.github.kr328.clash.core.util.parseNumericSocketAddress
@@ -86,9 +88,8 @@ object Clash {
             if (shareLocalFile) {
                 RustNodeShareRuntime.shares.bind(startup, canonical, prepared.sourceDigest, prepared.plan.runtimeDigest)
             }
-        } catch (_: Exception) {
-            RustEngineRuntime.stop()
-            throw IllegalStateException("Rust 分流订阅无法验证，连接已停止")
+        } catch (e: Throwable) {
+            failAfterRustCleanup(safeRustLifecyclePrimary(e, "Rust 分流订阅无法验证；原配置未修改"), RustEngineRuntime::stop)
         }
     }
 

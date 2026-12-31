@@ -64,8 +64,7 @@ object RustEngineRuntime {
     private val random = SecureRandom()
     private const val MAX_CONFIG = 8 * 1024 * 1024
     @Volatile private var endpoint: RustControllerEndpoint? = null
-    private var ownedTun: ParcelFileDescriptor? = null
-    private var ownsNative = false
+    private val lifetime = RustNativeLease<ParcelFileDescriptor>()
     private var activeGeoHome: File? = null
     private var tunIpv6: Boolean? = null
     private var lastNetwork: String? = null
@@ -89,7 +88,8 @@ object RustEngineRuntime {
     /** home must be an app-private, per-subscription *runtime* directory, not the user's profile. */
     @Synchronized
     internal fun start(home: File, yaml: String, mode: String = "", ipv6: Boolean = false): RustStartedConfigReceipt {
-        check(!ownsNative) { "Rust 内核已启动，请勿重复连接" }
+        check(!lifetime.stopUncertain) { "vpn:rust:runtime" }
+        check(!lifetime.ownsNative) { "Rust 内核已启动，请勿重复连接" }
         require(mode in setOf("", "rule", "global", "direct")) { "Rust 内核运行模式无效" }
         require(yaml.isNotBlank() && yaml.length <= MAX_CONFIG) { "Rust 配置为空或过大" }
         RustGeoRuntimeHome.prepare(Global.application.filesDir.resolve("clash"), home)
@@ -118,7 +118,7 @@ object RustEngineRuntime {
             }
             // The pinned FFI must bind synchronously before it accepts this address. A port race
             // fails the start, instead of presenting our credential to an unrelated listener.
-            ownsNative = true
+            lifetime.beginNative()
             failure = "Rust 内核无法载入配置或开启本地控制端口，请重新连接"
             check(core.nativeStartEngine("127.0.0.1:$port", secret, mode, false, ipv6, false, emptyArray()) == 0) {
                 "Rust 内核无法载入配置或开启本地控制端口，请重新连接"
@@ -129,14 +129,14 @@ object RustEngineRuntime {
             purposeStagedDigest?.let {
                 check(RustNodeShares.digestFile(config) == it) { "Rust 分流配置已变更" }
             }
-            failure = "Rust 内核本地鉴权失败，已停止连接"
+            failure = "Rust 内核本地鉴权失败，请重新连接"
             check(core.nativeIsRunning() && core.nativeApiSecret() == secret) { "Rust 内核本地鉴权未就绪" }
             // The actual engine mode must match the VPN builder; never advertise a family
             // the engine did not enable. This confirms configuration, not public reachability.
-            failure = "Rust 内核 IPv6 配置不一致，已停止连接"
+            failure = "Rust 内核 IPv6 配置不一致，请重新连接"
             val actualIpv6 = core.nativeTunIpv6()
             check(actualIpv6 == ipv6) { "Rust 内核 IPv6 配置不一致" }
-            failure = "Rust 内核本地鉴权失败，已停止连接"
+            failure = "Rust 内核本地鉴权失败，请重新连接"
             val candidate = RustControllerEndpoint(port, secret)
             check(status(candidate, false) == 401 && status(candidate, true) == 200) {
                 "Rust 内核未能验证本地控制接口"
@@ -145,10 +145,10 @@ object RustEngineRuntime {
             endpoint = candidate
             return RustStartedConfigReceipt(candidate, preparedDigest)
         } catch (e: Throwable) {
-            stop()
-            if (e is Error && e !is LinkageError) throw e
             // Foreign error messages may contain complete node URLs and credentials.
-            throw IllegalStateException(if (e is LinkageError) "Rust 内核组件未能载入，请检查安装包" else failure)
+            val primary = safeRustLifecyclePrimary(e,
+                if (e is LinkageError) "Rust 内核组件未能载入，请检查安装包" else failure)
+            failAfterRustCleanup(primary, ::stop)
         } finally {
             // The pinned FFI passes None for the controller config path, loads into
             // owned Rust structs, and deletes config.android-stripped.yaml after parsing.
@@ -166,7 +166,8 @@ object RustEngineRuntime {
     internal fun startWithPurpose(
         home: File, prepared: RustPurposePrepared, mode: String, ipv6: Boolean,
     ): RustStartedConfigReceipt {
-        check(!ownsNative && purposeSession == null && purposeStagedDigest == null) {
+        check(!lifetime.stopUncertain) { "vpn:rust:runtime" }
+        check(!lifetime.ownsNative && purposeSession == null && purposeStagedDigest == null) {
             "Rust 内核已启动，请勿重复连接"
         }
         require(mode in setOf("rule", "global")) { "Rust 分流运行模式无效" }
@@ -184,9 +185,7 @@ object RustEngineRuntime {
             purposeSession = session
             return startup
         } catch (e: Throwable) {
-            stop()
-            if (e is Error && e !is LinkageError) throw e
-            throw IllegalStateException("Rust 分流规则未能验证，连接已停止；原配置未修改")
+            failAfterRustCleanup(safeRustLifecyclePrimary(e, "Rust 分流规则未能验证；原配置未修改"), ::stop)
         } finally {
             purposeStagedDigest = null
         }
@@ -222,7 +221,7 @@ object RustEngineRuntime {
         val session = purposeSession ?: return null
         val plan = session.plan
         val verify = session.verifier ?: return null
-        if (ownedTun == null || plan.profileId != profileId || plan.revision != revision ||
+        if (lifetime.ownedTun == null || plan.profileId != profileId || plan.revision != revision ||
             plan.sourceDigest != sourceDigest || controller() !== session.endpoint) return null
         try {
             val actualMode = verifyPurposeEngine(session)
@@ -231,18 +230,17 @@ object RustEngineRuntime {
                 actualMode, plan.targets.mapValues { it.value.fingerprint }, plan.websiteStatus.toList(),
                 plan.appStatus.toList(), plan.apps.toList(), apps)
         } catch (e: Throwable) {
-            stop()
-            if (e is Error && e !is LinkageError) throw e
-            throw IllegalStateException("Rust 分流实时规则不一致，连接已停止")
+            failAfterRustCleanup(safeRustLifecyclePrimary(e, "Rust 分流实时规则不一致，请重新连接"), ::stop)
         }
     }
 
     /** Validate with the Rust parser, not the Go parser. No raw parser error leaves this process. */
     @Synchronized
     fun validate(yaml: String): Boolean {
+        check(!lifetime.stopUncertain) { "vpn:rust:runtime" }
         if (yaml.isBlank() || yaml.length > MAX_CONFIG || yaml.toByteArray(Charsets.UTF_8).size > MAX_CONFIG) return false
         return try {
-            if (!ownsNative) {
+            if (!lifetime.ownsNative) {
                 val app = Global.application
                 val home = app.noBackupFilesDir.resolve("rust-validation/meow")
                 RustGeoRuntimeHome.prepare(app.filesDir.resolve("clash"), home)
@@ -281,22 +279,22 @@ object RustEngineRuntime {
                   verifyPurposeBinding: (Int, String, String, String) -> Boolean = { _, _, _, _ -> false },
                   verifyPurposePackage: (Int, String, String) -> String? = { _, _, _ -> null }) {
         check(endpoint != null) { "Rust 配置未就绪，请重新连接" }
-        check(ownedTun == null) { "Rust 隧道已连接" }
+        check(lifetime.ownedTun == null) { "Rust 隧道已连接" }
         try {
             val purpose = purposeSession
             if (purpose != null) {
                 check(purpose.verifier == null && verifiedOwners(purpose.plan, verifyPurposeBinding).size == purpose.plan.apps.size)
                 verifyPurposeEngine(purpose, purpose.startMode)
             }
-            val duplicate = ParcelFileDescriptor.fromFd(fd)
-            ownedTun = duplicate
-            val callbacks = RustVpnCallbacks(vpnService, verifyPurposePackage)
-            val result = if (purpose != null && purpose.plan.apps.isNotEmpty()) {
-                val frame = purpose.plan.guardFrame()
-                check(frame.toByteArray(Charsets.UTF_8).size <= 64 * 1024)
-                MeowCore.nativeStartTunWithPurpose(callbacks, duplicate.fd, 1053, frame)
-            } else MeowCore.nativeStartTun2Socks(callbacks, duplicate.fd, 1053)
-            check(result == 0) { "Rust 隧道未能启动，请重新连接" }
+            lifetime.attach({ ParcelFileDescriptor.fromFd(fd) }) { duplicate ->
+                val callbacks = RustVpnCallbacks(vpnService, verifyPurposePackage)
+                val result = if (purpose != null && purpose.plan.apps.isNotEmpty()) {
+                    val frame = purpose.plan.guardFrame()
+                    check(frame.toByteArray(Charsets.UTF_8).size <= 64 * 1024)
+                    MeowCore.nativeStartTunWithPurpose(callbacks, duplicate.fd, 1053, frame)
+                } else MeowCore.nativeStartTun2Socks(callbacks, duplicate.fd, 1053)
+                check(result == 0) { "Rust 隧道未能启动，请重新连接" }
+            }
             if (purpose != null) {
                 // Still under the existing synchronized lifecycle/profile-edit
                 // gate, before ConfigurationModule publishes service ready.
@@ -305,9 +303,7 @@ object RustEngineRuntime {
                 purpose.verifier = verifyPurposeBinding
             }
         } catch (e: Throwable) {
-            stop()
-            if (e is Error && e !is LinkageError) throw e
-            throw IllegalStateException("Rust 隧道未能启动，请重新连接")
+            failAfterRustCleanup(safeRustLifecyclePrimary(e, "Rust 隧道未能启动，请重新连接"), ::stop)
         }
     }
 
@@ -317,20 +313,17 @@ object RustEngineRuntime {
         purposeStagedDigest = null
         endpoint = null
         tunIpv6 = null
-        RustControl.invalidate()
         activeGeoHome = null
-        if (!ownsNative) return
-        try {
-            // Request shutdown before closing our dup. The pinned FFI additionally owns a
-            // native dup across both tasks in case its bounded shutdown wait times out.
+        lastNetwork = null
+        // Native owns a separate dup across its bounded tasks. Only close our
+        // Android dup; never clear unconfirmed native ownership or retry close.
+        fun stopLease() = lifetime.stop {
             MeowCore.nativeStopEngine()
-        } finally {
-            val fd = ownedTun
-            ownedTun = null
-            ownsNative = false
-            lastNetwork = null
-            fd?.close()
+            check(!MeowCore.nativeIsRunning() && MeowCore.nativeApiSecret() == "") { "vpn:rust:runtime" }
         }
+        try { RustControl.invalidate() }
+        catch (e: Throwable) { failAfterRustCleanup(safeRustLifecyclePrimary(e, "vpn:rust:runtime"), ::stopLease) }
+        stopLease()
     }
 
     /** Serialize mode writes with the actual purpose readback/attach gates.
@@ -355,14 +348,14 @@ object RustEngineRuntime {
         val current = servers.toList()
         if (current == dns) return
         dns = current
-        if (ownsNative) MeowCore.nativeSetSystemDns(current.toTypedArray())
+        if (lifetime.canUseNative) MeowCore.nativeSetSystemDns(current.toTypedArray())
     }
 
     /** Label is an opaque transport/network ID, not the SSID or the user's network name. */
     @Synchronized fun networkChanged(label: String) {
         if (label == lastNetwork) return
         lastNetwork = label
-        if (!ownsNative) return
+        if (!lifetime.canUseNative) return
         // The controller survives a physical handoff. Retire both measurements
         // from the old path and any started while native sockets were resetting.
         RustControl.invalidateMeasurements()
