@@ -5,7 +5,7 @@ use lxseek_rust_module_lifecycle::IntentChange;
 use std::{
     ffi::{OsStr, OsString},
     io::{Read, Write},
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,11 +58,7 @@ fn engine_pin(path: &Path) -> Result<(), Failure> {
     }
     crate::linux::verify_root(path.parent().ok_or(Failure::Unavailable)?)
         .map_err(|_| Failure::Unavailable)?;
-    let mut f = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(path)
-        .map_err(|_| Failure::Unavailable)?;
+    let mut f = crate::linux::open_private_readonly(path).map_err(|_| Failure::Unavailable)?;
     let md = f.metadata().map_err(|_| Failure::Unavailable)?;
     if !md.is_file()
         || md.uid() != uid
@@ -118,11 +114,7 @@ struct Workspace {
 impl Workspace {
     fn open(root: PathBuf) -> Result<Self, Failure> {
         crate::linux::verify_root(&root).map_err(|_| Failure::Unavailable)?;
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(&root)
-            .map_err(|_| Failure::Unavailable)?;
+        let lock = crate::linux::open_private_dir(&root).map_err(|_| Failure::Unavailable)?;
         // SAFETY: fixed nonblocking advisory lock on the verified private directory.
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(Failure::Unavailable);

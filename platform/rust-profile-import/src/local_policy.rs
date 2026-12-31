@@ -112,13 +112,11 @@ impl PreparedLocalPolicy {
     }
 }
 
-fn hash(bytes: &[u8]) -> String {
-    crate::sha256_hex(bytes)
+fn is_lower_hex(b: u8) -> bool {
+    b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
 }
 fn hex(s: &str, n: usize) -> bool {
-    s.len() == n
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == n && s.bytes().all(is_lower_hex)
 }
 fn uuid(s: &str) -> bool {
     s.len() == 36
@@ -126,7 +124,7 @@ fn uuid(s: &str) -> bool {
             if matches!(i, 8 | 13 | 18 | 23) {
                 b == b'-'
             } else {
-                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
+                is_lower_hex(b)
             }
         })
 }
@@ -268,7 +266,7 @@ pub fn prepare_local_policy(
     {
         return Err(PolicyError::TooLarge);
     }
-    if hash(source) != req.source_digest {
+    if crate::sha256_hex(source) != req.source_digest {
         return Err(PolicyError::SourceChanged);
     }
     let mut tree = checked_native_tree(source).map_err(PolicyError::Source)?;
@@ -431,7 +429,7 @@ pub fn prepare_local_policy(
         profile_id: req.profile_id.clone(),
         revision: req.revision.clone(),
         source_digest: req.source_digest.clone(),
-        runtime_digest: hash(yaml.as_bytes()),
+        runtime_digest: crate::sha256_hex(yaml.as_bytes()),
         mode,
         yaml,
         expected,

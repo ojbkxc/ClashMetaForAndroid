@@ -16,6 +16,76 @@ fn opt_bool(m: &Map<String, Value>, k: &str) -> bool {
 fn opt_uint(m: &Map<String, Value>, k: &str) -> bool {
     m.get(k).is_none_or(|v| v.as_u64().is_some())
 }
+fn opt_bool_or_null(m: &Map<String, Value>, k: &str) -> bool {
+    m.get(k).is_none_or(|v| v.is_null() || v.is_boolean())
+}
+fn opt_uint_or_null(m: &Map<String, Value>, k: &str) -> bool {
+    m.get(k).is_none_or(|v| v.is_null() || v.as_u64().is_some())
+}
+fn opt_str_or_null(m: &Map<String, Value>, k: &str) -> bool {
+    m.get(k).is_none_or(|v| v.is_null() || v.is_string())
+}
+fn opt_status_or_null(m: &Map<String, Value>, k: &str) -> bool {
+    m.get(k)
+        .is_none_or(|v| v.is_null() || v.is_string() || v.as_u64().is_some())
+}
+fn opt_str_or_seq_or_null(m: &Map<String, Value>, k: &str) -> bool {
+    m.get(k).is_none_or(|v| {
+        v.is_null() || v.is_string() || v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
+    })
+}
+pub(crate) fn canonical_rule_type(raw: &str) -> Option<&'static str> {
+    match raw {
+        "Domain" => Some("DOMAIN"),
+        "DomainSuffix" => Some("DOMAIN-SUFFIX"),
+        "DomainKeyword" => Some("DOMAIN-KEYWORD"),
+        "DomainRegex" => Some("DOMAIN-REGEX"),
+        "DomainWildcard" => Some("DOMAIN-WILDCARD"),
+        "GeoSite" => Some("GEOSITE"),
+        "GeoIP" => Some("GEOIP"),
+        "SrcGeoIP" => Some("SRC-GEOIP"),
+        "IPCIDR" => Some("IP-CIDR"),
+        "SrcIPCIDR" => Some("SRC-IP-CIDR"),
+        "IPSuffix" => Some("IP-SUFFIX"),
+        "SrcIPSuffix" => Some("SRC-IP-SUFFIX"),
+        "SrcPort" => Some("SRC-PORT"),
+        "DstPort" => Some("DST-PORT"),
+        "InPort" => Some("IN-PORT"),
+        "InName" => Some("IN-NAME"),
+        "InType" => Some("IN-TYPE"),
+        "InUser" => Some("IN-USER"),
+        "Network" => Some("NETWORK"),
+        "DSCP" => Some("DSCP"),
+        "Match" => Some("MATCH"),
+        "Final" => Some("FINAL"),
+        _ => match raw.to_ascii_uppercase().as_str() {
+            "DOMAIN" => Some("DOMAIN"),
+            "DOMAIN-SUFFIX" => Some("DOMAIN-SUFFIX"),
+            "DOMAIN-KEYWORD" => Some("DOMAIN-KEYWORD"),
+            "DOMAIN-REGEX" => Some("DOMAIN-REGEX"),
+            "DOMAIN-WILDCARD" => Some("DOMAIN-WILDCARD"),
+            "GEOSITE" => Some("GEOSITE"),
+            "GEOIP" => Some("GEOIP"),
+            "SRC-GEOIP" => Some("SRC-GEOIP"),
+            "IP-CIDR" => Some("IP-CIDR"),
+            "IP-CIDR6" => Some("IP-CIDR6"),
+            "SRC-IP-CIDR" => Some("SRC-IP-CIDR"),
+            "IP-SUFFIX" => Some("IP-SUFFIX"),
+            "SRC-IP-SUFFIX" => Some("SRC-IP-SUFFIX"),
+            "SRC-PORT" => Some("SRC-PORT"),
+            "DST-PORT" => Some("DST-PORT"),
+            "IN-PORT" => Some("IN-PORT"),
+            "IN-NAME" => Some("IN-NAME"),
+            "IN-TYPE" => Some("IN-TYPE"),
+            "IN-USER" => Some("IN-USER"),
+            "NETWORK" => Some("NETWORK"),
+            "DSCP" => Some("DSCP"),
+            "MATCH" => Some("MATCH"),
+            "FINAL" => Some("FINAL"),
+            _ => None,
+        },
+    }
+}
 // Pinned Meow accepts a nonzero unsigned integer or canonical decimal
 // string. Preserve the source scalar instead of coercing it: local target
 // fingerprints depend on the exact typed tree. No leading zero (Mihomo's
@@ -493,6 +563,7 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
                     "type",
                     "proxies",
                     "url",
+                    "chain-url",
                     "interval",
                     "tolerance",
                     "lazy",
@@ -505,34 +576,46 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
                     "disable-udp",
                     "include-all",
                     "include-all-proxies",
+                    "include-all-providers",
                     "filter",
                     "exclude-filter",
+                    "exclude-type",
+                    "interface-name",
+                    "routing-mark",
+                    "dialer-proxy",
                 ],
             )
             .ok_or(E::Groups)?;
             let name = label(m.get("name")).ok_or(E::Groups)?;
-            if !names.insert(name)
-                || !matches!(
-                    string(m.get("type")),
-                    Some("select" | "url-test" | "fallback" | "load-balance" | "relay")
+            let group_type_ok = string(m.get("type")).is_some_and(|t| {
+                matches!(
+                    t.to_ascii_lowercase().as_str(),
+                    "select" | "url-test" | "fallback" | "load-balance" | "relay"
                 )
-                || !opt_bool(m, "lazy")
-                || !opt_bool(m, "hidden")
-                || !opt_bool(m, "disable-udp")
-                || !opt_bool(m, "include-all")
-                || !opt_bool(m, "include-all-proxies")
-                || !opt_uint(m, "interval")
-                || !opt_uint(m, "tolerance")
-                || !opt_uint(m, "max-failed-times")
-                || !opt_uint(m, "timeout")
-                || m.get("url").is_some_and(|v| v.as_str().is_none())
-                || m.get("strategy").is_some_and(|v| v.as_str().is_none())
-                || m.get("icon").is_some_and(|v| v.as_str().is_none())
-                || m.get("filter").is_some_and(|v| v.as_str().is_none())
-                || m.get("exclude-filter")
-                    .is_some_and(|v| v.as_str().is_none())
-                || m.get("expected-status")
-                    .is_some_and(|v| v.as_str().is_none() && v.as_u64().is_none())
+            });
+            if !names.insert(name)
+                || !group_type_ok
+                || !opt_bool_or_null(m, "lazy")
+                || !opt_bool_or_null(m, "hidden")
+                || !opt_bool_or_null(m, "disable-udp")
+                || !opt_bool_or_null(m, "include-all")
+                || !opt_bool_or_null(m, "include-all-proxies")
+                || !opt_bool_or_null(m, "include-all-providers")
+                || !opt_uint_or_null(m, "interval")
+                || !opt_uint_or_null(m, "tolerance")
+                || !opt_uint_or_null(m, "max-failed-times")
+                || !opt_uint_or_null(m, "timeout")
+                || !opt_uint_or_null(m, "routing-mark")
+                || !opt_str_or_null(m, "url")
+                || !opt_str_or_null(m, "chain-url")
+                || !opt_str_or_null(m, "strategy")
+                || !opt_str_or_null(m, "icon")
+                || !opt_str_or_null(m, "filter")
+                || !opt_str_or_null(m, "exclude-filter")
+                || !opt_str_or_null(m, "interface-name")
+                || !opt_str_or_null(m, "dialer-proxy")
+                || !opt_str_or_seq_or_null(m, "exclude-type")
+                || !opt_status_or_null(m, "expected-status")
             {
                 return Err(E::Groups);
             }
@@ -563,27 +646,45 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
         let raw = string(Some(rule))
             .filter(|s| s.len() <= 4096)
             .ok_or(E::Rules)?;
-        let mut parts = raw.split(',').map(str::trim);
-        let kind = parts.next().ok_or(E::Rules)?;
-        let payload = parts.next().ok_or(E::Rules)?;
-        if kind == "MATCH"
-            && i + 1 == rules.len()
-            && names.contains(payload)
-            && parts.next().is_none()
-        {
-            return Ok(());
+        let Some((raw_kind, rest)) = raw.split_once(',') else {
+            return Err(E::Rules);
+        };
+        let kind = canonical_rule_type(raw_kind.trim()).ok_or(E::Rules)?;
+        if kind == "DOMAIN-REGEX" {
+            let (pattern, target) = rest.rsplit_once(',').ok_or(E::Rules)?;
+            let pattern = pattern.trim();
+            let target = target.trim();
+            if pattern.is_empty() || !names.contains(target) {
+                return Err(E::Rules);
+            }
+            continue;
         }
-        let target = parts.next().ok_or(E::Rules)?;
-        let opt = parts.next();
-        if parts.next().is_some() || payload.is_empty() || !names.contains(target) {
+        let mut parts = rest.split(',').map(str::trim);
+        let payload = parts.next().ok_or(E::Rules)?;
+        if matches!(kind, "MATCH" | "FINAL") {
+            if i + 1 == rules.len() && names.contains(payload) && parts.next().is_none() {
+                return Ok(());
+            }
             return Err(E::Rules);
         }
+        let target = parts.next().ok_or(E::Rules)?;
+        let flags: Vec<&str> = parts.collect();
+        if payload.is_empty() || !names.contains(target) {
+            return Err(E::Rules);
+        }
+        let is_flag =
+            |f: &&str| f.eq_ignore_ascii_case("no-resolve") || f.eq_ignore_ascii_case("src");
         let allowed = match kind {
-            "DOMAIN" | "DOMAIN-SUFFIX" | "DOMAIN-KEYWORD" | "DOMAIN-REGEX" | "DOMAIN-WILDCARD"
-            | "DST-PORT" | "SRC-PORT" | "NETWORK" | "GEOSITE" => opt.is_none(),
-            "IP-CIDR" | "IP-CIDR6" | "SRC-IP-CIDR" => {
-                opt.is_none() || opt.is_some_and(|o| o.eq_ignore_ascii_case("no-resolve"))
+            "DOMAIN" | "DOMAIN-SUFFIX" | "DOMAIN-KEYWORD" | "DOMAIN-WILDCARD" | "DST-PORT"
+            | "SRC-PORT" | "IN-PORT" | "IN-NAME" | "IN-TYPE" | "IN-USER" | "NETWORK" | "DSCP" => {
+                flags.is_empty()
             }
+            "GEOSITE" => {
+                flags.is_empty()
+                    || (flags.len() == 1 && flags[0].eq_ignore_ascii_case("no-resolve"))
+            }
+            "GEOIP" | "SRC-GEOIP" | "IP-CIDR" | "IP-CIDR6" | "SRC-IP-CIDR" | "IP-SUFFIX"
+            | "SRC-IP-SUFFIX" => flags.len() <= 2 && flags.iter().all(is_flag),
             _ => false,
         };
         if !allowed {

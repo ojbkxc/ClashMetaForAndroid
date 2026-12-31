@@ -2,10 +2,10 @@ use super::JournalError;
 use crate::linux::verify_root;
 use std::{
     ffi::CStr,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{Read, Write},
     os::fd::{AsRawFd, FromRawFd},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::MetadataExt,
     path::Path,
 };
 
@@ -57,11 +57,8 @@ pub(super) struct Files {
 impl Files {
     pub(super) fn open(root: &Path) -> Result<(Self, Option<Vec<u8>>), JournalError> {
         verify_root(root).map_err(|_| JournalError::InvalidDirectory)?;
-        let dir = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(root)
-            .map_err(|_| JournalError::InvalidDirectory)?;
+        let dir =
+            crate::linux::open_private_dir(root).map_err(|_| JournalError::InvalidDirectory)?;
         let held = dir.metadata().map_err(|_| JournalError::Io)?;
         let named = fs::symlink_metadata(root).map_err(|_| JournalError::InvalidDirectory)?;
         if !held.is_dir()

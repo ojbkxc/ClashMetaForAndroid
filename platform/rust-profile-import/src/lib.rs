@@ -198,39 +198,18 @@ fn with_runtime_fields<T>(
     f: impl FnOnce(&std::collections::BTreeMap<&str, &Value>) -> Option<T>,
 ) -> Option<T> {
     let mut fields = std::collections::BTreeMap::new();
-    let mut lowered_mode: Option<Value> = None;
-    let mut lowered_log: Option<Value> = None;
-    let mut lowered_proc: Option<Value> = None;
-    let mut normalized_profile: Option<Value> = None;
+    let mut normalized = std::collections::BTreeMap::<&str, Value>::new();
     for (key, value) in tree.as_object()? {
         let name = key.as_str();
         if static_options::should_omit_in_runtime(name, value) {
             continue;
         }
         match name {
-            "mode" => {
+            "mode" | "log-level" | "find-process-mode" => {
                 if let Some(s) = value.as_str() {
                     let lower = s.to_ascii_lowercase();
                     if lower != s {
-                        lowered_mode = Some(Value::String(lower));
-                        continue;
-                    }
-                }
-            }
-            "log-level" => {
-                if let Some(s) = value.as_str() {
-                    let lower = s.to_ascii_lowercase();
-                    if lower != s {
-                        lowered_log = Some(Value::String(lower));
-                        continue;
-                    }
-                }
-            }
-            "find-process-mode" => {
-                if let Some(s) = value.as_str() {
-                    let lower = s.to_ascii_lowercase();
-                    if lower != s {
-                        lowered_proc = Some(Value::String(lower));
+                        normalized.insert(name, Value::String(lower));
                         continue;
                     }
                 }
@@ -240,7 +219,58 @@ fn with_runtime_fields<T>(
                     if obj.get("store-fake-ip").and_then(Value::as_bool) == Some(true) {
                         let mut copy = obj.clone();
                         copy.insert("store-fake-ip".into(), Value::Bool(false));
-                        normalized_profile = Some(Value::Object(copy));
+                        normalized.insert("profile", Value::Object(copy));
+                        continue;
+                    }
+                }
+            }
+            "proxy-groups" => {
+                if let Some(groups) = value.as_array() {
+                    let mut changed = false;
+                    let mut next = Vec::with_capacity(groups.len());
+                    for g in groups {
+                        if let Some(obj) = g.as_object() {
+                            if let Some(t) = obj.get("type").and_then(Value::as_str) {
+                                let lower = t.to_ascii_lowercase();
+                                if lower != t {
+                                    let mut copy = obj.clone();
+                                    copy.insert("type".into(), Value::String(lower));
+                                    next.push(Value::Object(copy));
+                                    changed = true;
+                                    continue;
+                                }
+                            }
+                        }
+                        next.push(g.clone());
+                    }
+                    if changed {
+                        normalized.insert("proxy-groups", Value::Array(next));
+                        continue;
+                    }
+                }
+            }
+            "rules" => {
+                if let Some(rules) = value.as_array() {
+                    let mut changed = false;
+                    let mut next = Vec::with_capacity(rules.len());
+                    for r in rules {
+                        if let Some(raw) = r.as_str() {
+                            if let Some((raw_kind, rest)) = raw.split_once(',') {
+                                if let Some(canon) = gate::canonical_rule_type(raw_kind.trim()) {
+                                    let target_kind =
+                                        if canon == "FINAL" { "MATCH" } else { canon };
+                                    if raw_kind != target_kind {
+                                        next.push(Value::String(format!("{target_kind},{rest}")));
+                                        changed = true;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        next.push(r.clone());
+                    }
+                    if changed {
+                        normalized.insert("rules", Value::Array(next));
                         continue;
                     }
                 }
@@ -249,17 +279,8 @@ fn with_runtime_fields<T>(
         }
         fields.insert(name, value);
     }
-    if let Some(v) = lowered_mode.as_ref() {
-        fields.insert("mode", v);
-    }
-    if let Some(v) = lowered_log.as_ref() {
-        fields.insert("log-level", v);
-    }
-    if let Some(v) = lowered_proc.as_ref() {
-        fields.insert("find-process-mode", v);
-    }
-    if let Some(v) = normalized_profile.as_ref() {
-        fields.insert("profile", v);
+    for (k, v) in &normalized {
+        fields.insert(*k, v);
     }
     let disabled = json!({"enable":false});
     let strict = Value::Bool(true);
@@ -375,23 +396,33 @@ pub(crate) fn go_html_escape(ch: char) -> Option<&'static [u8]> {
     }
 }
 
+pub(crate) fn write_go_escaped(
+    bytes: &[u8],
+    mut sink: impl FnMut(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<usize> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "utf8"))?;
+    let mut start = 0;
+    for (i, ch) in text.char_indices() {
+        if let Some(escaped) = go_html_escape(ch) {
+            sink(&bytes[start..i])?;
+            sink(escaped)?;
+            start = i + ch.len_utf8();
+        }
+    }
+    sink(&bytes[start..])?;
+    Ok(bytes.len())
+}
+
 pub(crate) fn hash_go_json_escaped(value: &Value) -> Option<String> {
     use sha2::{Digest as _, Sha256};
     struct HashWriter(Sha256);
     impl std::io::Write for HashWriter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            let text = std::str::from_utf8(bytes)
-                .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "utf8"))?;
-            let mut start = 0;
-            for (i, ch) in text.char_indices() {
-                if let Some(escaped) = go_html_escape(ch) {
-                    self.0.update(&bytes[start..i]);
-                    self.0.update(escaped);
-                    start = i + ch.len_utf8();
-                }
-            }
-            self.0.update(&bytes[start..]);
-            Ok(bytes.len())
+            write_go_escaped(bytes, |chunk| {
+                self.0.update(chunk);
+                Ok(())
+            })
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())

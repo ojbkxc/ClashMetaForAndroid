@@ -10,7 +10,11 @@ import kotlinx.coroutines.withContext
 internal suspend fun Context.ensureBundledGeo() = withContext(Dispatchers.IO) {
     val dir = filesDir.resolve("clash")
     if (!BuildConfig.GEO_SEED_EXPERIMENT) {
-        GeoDatabaseFiles.prepare(dir) { name -> assets.open(name) }
+        if (BuildConfig.CORE_ENGINE == "rust") {
+            GeoDatabaseFiles.prepareRust(dir) { name -> assets.open(name) }
+        } else {
+            GeoDatabaseFiles.prepare(dir) { name -> assets.open(name) }
+        }
     } else {
         if (!BuildConfig.PURE_RUST) throw IOException("geo:seed:unsupported")
         val seeds = GeoSeedExperiment(

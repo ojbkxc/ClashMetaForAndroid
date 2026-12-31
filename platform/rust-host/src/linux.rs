@@ -43,14 +43,25 @@ pub(super) fn verify_root(path: &Path) -> Result<(), HostError> {
     Ok(())
 }
 
+pub(crate) fn open_private_dir(path: &Path) -> std::io::Result<fs::File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+}
+
+pub(crate) fn open_private_readonly(path: &Path) -> std::io::Result<fs::File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+}
+
 /// Copy/hash a single open file, then run those exact bytes from the private
 /// owner-only directory. The original path is never reopened for execution.
 pub(super) fn stage_engine(settings: &OperatorSettings, target: &Path) -> Result<(), HostError> {
-    let mut source = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(&settings.engine)
-        .map_err(|_| HostError::InvalidOperatorSettings)?;
+    let mut source =
+        open_private_readonly(&settings.engine).map_err(|_| HostError::InvalidOperatorSettings)?;
     let md = source.metadata().map_err(|_| HostError::Io)?;
     if !md.is_file() || md.len() == 0 || md.len() > MAX_ENGINE_BYTES {
         return Err(HostError::InvalidOperatorSettings);

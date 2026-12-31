@@ -68,7 +68,8 @@ val stageGeoSeedExperiment = if (geoSeedExperiment) {
 } else null
 
 val downloadGeoFiles by tasks.registering {
-    val names = listOf("geoip.metadb", "geosite.dat")
+    val isRustEngine = providers.gradleProperty("cmfaEngine").orElse("go").get() == "rust"
+    val names = if (isRustEngine) listOf("country.mmdb", "geosite.dat") else listOf("geoip.metadb", "geosite.dat")
     outputs.files(names.map { name -> geoAssets.map { it.file(name) } })
     doLast {
         val dir = geoAssets.get().asFile.apply { mkdirs() }

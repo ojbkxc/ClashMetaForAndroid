@@ -159,4 +159,15 @@ class GeoDatabaseFilesTest {
             assertEquals("geosite.dat", dir.resolve("geosite.dat").readText())
         } finally { pool.shutdownNow() }
     }
+
+    @Test fun prepareRustExtractsCountryMmdbEvenIfMetadbExistsAndPreservesCustom() {
+        dir.resolve("geoip.metadb").writeText("legacy metadb")
+        GeoDatabaseFiles.prepareRust(dir) { name -> name.byteInputStream() }
+        assertEquals("country.mmdb", dir.resolve("Country.mmdb").readText())
+        assertEquals("geosite.dat", dir.resolve("geosite.dat").readText())
+
+        dir.resolve("Country.mmdb").writeText("custom mmdb")
+        GeoDatabaseFiles.prepareRust(dir) { error("existing Country.mmdb and geosite.dat must not reopen") }
+        assertEquals("custom mmdb", dir.resolve("Country.mmdb").readText())
+    }
 }

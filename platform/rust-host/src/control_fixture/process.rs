@@ -373,11 +373,8 @@ impl Run {
 
     pub(super) fn fixed_config_unchanged(&self) -> Result<(), FixtureError> {
         let path = self.stage()?.join("config.yaml");
-        let mut file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-            .open(&path)
-            .map_err(|_| FixtureError::Integrity)?;
+        let mut file =
+            crate::linux::open_private_readonly(&path).map_err(|_| FixtureError::Integrity)?;
         let md = file.metadata().map_err(|_| FixtureError::Integrity)?;
         if !md.is_file()
             || md.uid() != self.child.uid

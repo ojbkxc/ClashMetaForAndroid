@@ -22,6 +22,11 @@ object GeoDatabaseFiles {
     /** One installer/lock/alias/rename path. Only the missing bundled seed
      * source-to-pending writer is replaceable by the experimental decoder.
      * It must not return until a definitive integrity receipt is verified. */
+    private val rustBundled = mapOf(
+        "country.mmdb" to ("Country.mmdb" to listOf("Country.mmdb", "country.mmdb")),
+        "geosite.dat" to ("geosite.dat" to listOf("geosite.dat")),
+    )
+
     internal fun prepareWithWriter(dir: File, writeAsset: (String, FileOutputStream) -> Unit) = locked(dir) {
         val files = dataFiles(dir)
         for ((asset, aliases) in bundled) {
@@ -29,6 +34,18 @@ object GeoDatabaseFiles {
                 ?: dir.resolve(asset)
             if (target.isFile && target.length() > 0) continue
             replaceLocked(target) { output -> writeAsset(asset, output) }
+        }
+    }
+
+    /** Rust/meow-rs reads Country.mmdb (MMDB country.iso_code) and cannot parse geoip.metadb. */
+    internal fun prepareRust(dir: File, openAsset: (String) -> InputStream) = locked(dir) {
+        val files = dataFiles(dir)
+        for ((asset, spec) in rustBundled) {
+            val (defaultName, aliases) = spec
+            val target = files.firstOrNull { file -> aliases.any { file.name.equals(it, true) } }
+                ?: dir.resolve(defaultName)
+            if (target.isFile && target.length() > 0) continue
+            openAsset(asset).use { input -> replaceLocked(target, input) }
         }
     }
 

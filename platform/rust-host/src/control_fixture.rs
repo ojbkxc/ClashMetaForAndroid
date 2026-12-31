@@ -12,10 +12,7 @@ use lxseek_rust_module_lifecycle::{
 use sha2::{Digest as _, Sha256};
 use std::{
     fs, io,
-    os::{
-        fd::AsRawFd,
-        unix::fs::{MetadataExt, OpenOptionsExt},
-    },
+    os::{fd::AsRawFd, unix::fs::MetadataExt},
     time::{Duration, Instant},
 };
 
@@ -215,10 +212,11 @@ fn random_bytes<const N: usize>() -> Result<[u8; N], FixtureError> {
     Ok(bytes)
 }
 fn hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write;
-        let _ = write!(&mut out, "{b:02x}");
+    for &b in bytes {
+        out.push(char::from(HEX[(b >> 4) as usize]));
+        out.push(char::from(HEX[(b & 0x0f) as usize]));
     }
     out
 }
@@ -249,10 +247,7 @@ impl ControlFixtureHost {
             return Err(FixtureError::Integrity);
         }
         crate::linux::verify_root(&settings.private_root).map_err(|_| FixtureError::Integrity)?;
-        let stage_lock = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(&settings.private_root)
+        let stage_lock = crate::linux::open_private_dir(&settings.private_root)
             .map_err(|_| FixtureError::Integrity)?;
         // SAFETY: nonblocking exclusive advisory lock on our own opened
         // canonical directory; cannot touch a foreign process or filesystem.

@@ -186,17 +186,7 @@ impl GoBytes<'_> {
 }
 impl Write for GoBytes<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let text = std::str::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
-        let mut start = 0;
-        for (i, ch) in text.char_indices() {
-            if let Some(escape) = crate::go_html_escape(ch) {
-                self.consume(&bytes[start..i])?;
-                self.consume(escape)?;
-                start = i + ch.len_utf8();
-            }
-        }
-        self.consume(&bytes[start..])?;
-        Ok(bytes.len())
+        crate::write_go_escaped(bytes, |chunk| self.consume(chunk))
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())

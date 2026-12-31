@@ -3,11 +3,11 @@ use crate::linux::{isolate, sandbox_filter, stage_engine, verify_root, write_con
 use lxseek_rust_module_lifecycle::ValidatedLaunch;
 use sha2::{Digest as _, Sha256};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{self, Read},
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     os::unix::{
-        fs::{MetadataExt, OpenOptionsExt},
+        fs::MetadataExt,
         process::{CommandExt, ExitStatusExt},
     },
     path::Path,
@@ -84,11 +84,8 @@ pub(crate) fn reverify_staged(
     spec: ValidatedLaunch,
 ) -> Result<(), HostError> {
     verify_root(dir)?;
-    let mut f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(binary)
-        .map_err(|_| HostError::IntegrityMismatch)?;
+    let mut f =
+        crate::linux::open_private_readonly(binary).map_err(|_| HostError::IntegrityMismatch)?;
     if staged_identity(&f.metadata().map_err(|_| HostError::Io)?, spec.expected_uid)? != expected {
         return Err(HostError::IntegrityMismatch);
     }
@@ -484,7 +481,12 @@ pub(super) fn run(
 mod text_busy_tests {
     use super::*;
     use lxseek_rust_module_lifecycle::Digest;
-    use std::{fs::File, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+    use std::{
+        fs::{File, OpenOptions},
+        os::unix::fs::PermissionsExt,
+        path::PathBuf,
+        process::Command,
+    };
 
     struct Fixture {
         dir: tempfile::TempDir,
