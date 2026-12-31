@@ -47,7 +47,7 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
             if (closing || !activityStarted || isFinishing || isDestroyed) return
             val chosen = design.mode
             val edited = selected.toSet()
-            val changed = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+            val needsReconnect = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                 val previousMode = service.accessControlMode
                 val latest = service.accessControlPackages
                 val merged = AccessControlSelection.merge(initial, edited, latest)
@@ -58,22 +58,31 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
                 }
                 AccessControlSelection.needsReconnect(previousMode, chosen, latest, merged)
             }
-            if (changed && clashRunning) {
-                stopClashService()
-                val stopped = withTimeoutOrNull(5_000L) {
-                    while (clashRunning) delay(100)
-                    true
-                } == true
-                val requested = if (stopped && activityStarted && !isDestroyed) {
-                    try { startClashService() == null }
-                    catch (_: IllegalStateException) { false }
-                    catch (_: SecurityException) { false }
-                } else false
-                if (activityStarted) Toast.makeText(this,
-                    if (requested) DesignR.string.app_vpn_scope_restart_requested else DesignR.string.acl_reconnect_needed,
-                    Toast.LENGTH_LONG).show()
-            } else if (activityStarted) {
-                Toast.makeText(this, DesignR.string.app_vpn_scope_saved, Toast.LENGTH_SHORT).show()
+            // Persistence is verified. A service failure only requires manual reconnect.
+            val feedback = try {
+                when {
+                    !needsReconnect -> DesignR.string.app_vpn_scope_confirmed
+                    !clashRunning -> DesignR.string.app_vpn_scope_saved
+                    else -> {
+                        stopClashService()
+                        val stopped = withTimeoutOrNull(5_000L) {
+                            while (clashRunning) delay(100)
+                            true
+                        } == true
+                        if (stopped && activityStarted && !isFinishing && !isDestroyed &&
+                            startClashService() == null
+                        ) DesignR.string.app_vpn_scope_restart_requested
+                        else DesignR.string.acl_reconnect_needed
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: RuntimeException) {
+                DesignR.string.acl_reconnect_needed
+            }
+            if (activityStarted && !isFinishing && !isDestroyed) {
+                val duration = if (feedback == DesignR.string.acl_reconnect_needed) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                Toast.makeText(this, feedback, duration).show()
             }
             closing = true
         }

@@ -6,4 +6,5 @@
     <string name="app_vpn_scope_restart_requested">已儲存，已要求重新連線。</string>
     <string name="app_vpn_scope_saved">已儲存，下次連線生效。</string>
     <string name="app_vpn_scope_save_failed">未能驗證應用程式分流已儲存，請重試。</string>
+    <string name="app_vpn_scope_confirmed">設定已儲存。</string>
 </resources>

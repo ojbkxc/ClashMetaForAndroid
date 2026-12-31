@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_vpn_scope_title">Định tuyến ứng dụng</string>
+    <string name="app_vpn_scope_help">Chọn ứng dụng dùng VPN ở chế độ quy tắc và toàn cục. Thay đổi có hiệu lực khi kết nối lại sau khi lưu. Nhấn Quay lại để bỏ thay đổi.</string>
+    <string name="app_vpn_scope_apply">Lưu và áp dụng</string>
+    <string name="app_vpn_scope_restart_requested">Đã lưu và yêu cầu kết nối lại.</string>
+    <string name="app_vpn_scope_saved">Đã lưu. Thay đổi sẽ có hiệu lực vào lần kết nối tiếp theo.</string>
+    <string name="app_vpn_scope_save_failed">Không thể xác nhận đã lưu cài đặt định tuyến ứng dụng. Hãy thử lại.</string>
+    <string name="app_vpn_scope_confirmed">Đã lưu cài đặt.</string>
+</resources>

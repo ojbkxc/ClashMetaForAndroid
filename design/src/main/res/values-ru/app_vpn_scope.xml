@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_vpn_scope_title">Маршрутизация приложений</string>
+    <string name="app_vpn_scope_help">Выберите приложения, которые используют VPN в режиме правил и в глобальном режиме. Изменения вступят в силу после сохранения и переподключения. Кнопка «Назад» отменяет изменения.</string>
+    <string name="app_vpn_scope_apply">Сохранить и применить</string>
+    <string name="app_vpn_scope_restart_requested">Настройки сохранены. Запрошено переподключение.</string>
+    <string name="app_vpn_scope_saved">Сохранено. Изменения вступят в силу при следующем подключении.</string>
+    <string name="app_vpn_scope_save_failed">Не удалось подтвердить сохранение настроек. Повторите попытку.</string>
+    <string name="app_vpn_scope_confirmed">Настройки сохранены.</string>
+</resources>

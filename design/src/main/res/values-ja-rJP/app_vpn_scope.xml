@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_vpn_scope_title">アプリ別ルーティング</string>
+    <string name="app_vpn_scope_help">ルールモードとグローバルモードで VPN を使うアプリを選択します。保存後、再接続すると反映されます。戻ると変更は破棄されます。</string>
+    <string name="app_vpn_scope_apply">保存して適用</string>
+    <string name="app_vpn_scope_restart_requested">保存し、再接続を要求しました。</string>
+    <string name="app_vpn_scope_saved">保存しました。次回の接続時に反映されます。</string>
+    <string name="app_vpn_scope_save_failed">設定の保存を確認できませんでした。もう一度お試しください。</string>
+    <string name="app_vpn_scope_confirmed">設定を保存しました。</string>
+</resources>

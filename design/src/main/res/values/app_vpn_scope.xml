@@ -6,4 +6,5 @@
     <string name="app_vpn_scope_restart_requested">Saved. Reconnection requested.</string>
     <string name="app_vpn_scope_saved">Saved. Applies on next connection.</string>
     <string name="app_vpn_scope_save_failed">Could not verify saved app routing. Try again.</string>
+    <string name="app_vpn_scope_confirmed">Settings saved.</string>
 </resources>

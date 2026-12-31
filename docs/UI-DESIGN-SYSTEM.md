@@ -129,3 +129,7 @@ Compile resources and the arm64 release package; preserve functional tests. Revi
   Match saved website IDs against exact hosts and explicitly declared suffixes
   from the local catalog. Never fetch icons or infer a brand from a display name.
   The row owns the touch target and the accessible name.
+
+### Android app routing feedback
+
+After verified persistence, distinguish settings requiring no reconnect, changes pending the next connection, a requested restart and a required manual reconnect. A restart request does not confirm VPN connectivity.
