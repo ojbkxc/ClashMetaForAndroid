@@ -16,6 +16,30 @@ fn opt_bool(m: &Map<String, Value>, k: &str) -> bool {
 fn opt_uint(m: &Map<String, Value>, k: &str) -> bool {
     m.get(k).is_none_or(|v| v.as_u64().is_some())
 }
+// Pinned Meow's HY2 duration ceiling; reject ambiguous or reversed ranges.
+const MAX_HY2_HOP_SECONDS: u64 = 10 * 365 * 24 * 60 * 60;
+fn hy2_hop_interval(value: &Value) -> bool {
+    fn decimal(text: &str) -> Option<u64> {
+        if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n = text.parse::<u64>().ok()?;
+        (n <= MAX_HY2_HOP_SECONDS && n.to_string() == text).then_some(n)
+    }
+    if let Some(n) = value.as_u64() {
+        return n <= MAX_HY2_HOP_SECONDS;
+    }
+    let Some(text) = value.as_str() else {
+        return false;
+    };
+    match text.split_once('-') {
+        None => decimal(text).is_some(),
+        Some((lo, hi)) => decimal(lo)
+            .zip(decimal(hi))
+            .is_some_and(|(lo, hi)| lo <= hi),
+    }
+}
+
 fn opt_bool_or_null(m: &Map<String, Value>, k: &str) -> bool {
     m.get(k).is_none_or(|v| v.is_null() || v.is_boolean())
 }
@@ -142,6 +166,7 @@ fn proto_opts(kind: &str) -> Option<&'static [&'static str]> {
             "idle-session-check-interval",
             "idle-session-timeout",
             "min-idle-session",
+            "disable-reuse",
             "tfo",
             "mptcp",
             "ip-version",
@@ -382,6 +407,7 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             "reduce-rtt",
             "disable-sni",
             "fast-open",
+            "disable-reuse",
             "remote-dns-resolve",
         ] {
             if !opt_bool(m, k) {
@@ -423,6 +449,11 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             "public-key",
             "pre-shared-key",
         ] {
+            // Both pinned parsers treat an explicitly empty VLESS flow as no Vision.
+            // Preserve the authored scalar; do not relax any TLS or REALITY checks.
+            if kind == "vless" && k == "flow" && m.get(k).and_then(Value::as_str) == Some("") {
+                continue;
+            }
             if m.contains_key(k) && string(m.get(k)).is_none() {
                 return Err(E::Credentials);
             }
@@ -514,13 +545,15 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
                 return Err(E::NodeOptions);
             }
         }
+        if kind == "hysteria2" && m.get("hop-interval").is_some_and(|v| !hy2_hop_interval(v)) {
+            return Err(E::NodeOptions);
+        }
         for k in [
             "idle-session-check-interval",
             "idle-session-timeout",
             "min-idle-session",
             "alterId",
             "version",
-            "hop-interval",
             "cwnd",
             "heartbeat-interval",
             "request-timeout",

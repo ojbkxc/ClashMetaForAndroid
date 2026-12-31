@@ -1,0 +1,13 @@
+mode: rule
+proxies:
+  - {name: HY2-zero, type: hysteria2, server: 192.0.2.11, port: 8443, ports: '8443-8444', hop-interval: 0, password: 'fixture:@/#?密', sni: fixture.invalid, skip-cert-verify: false}
+  - {name: HY2-quoted-zero, type: hysteria2, server: 192.0.2.12, port: 8443, ports: '8443-8444', hop-interval: '0', password: 'fixture:@/#?密', sni: fixture.invalid, skip-cert-verify: false}
+  - {name: HY2-range, type: hysteria2, server: 192.0.2.13, port: 8443, ports: '8443-8444', hop-interval: '15-30', password: 'fixture:@/#?密', sni: fixture.invalid, skip-cert-verify: false}
+  - {name: VL-ws-empty-flow, type: vless, server: 192.0.2.14, port: 443, uuid: '00000000-0000-4000-8000-000000000001', tls: true, skip-cert-verify: false, servername: fixture.invalid, network: ws, ws-opts: {path: /fixture}, flow: ''}
+  - {name: VL-reality-empty-flow, type: vless, server: 192.0.2.15, port: 443, uuid: '00000000-0000-4000-8000-000000000001', tls: true, skip-cert-verify: false, servername: fixture.invalid, network: tcp, client-fingerprint: chrome, flow: '', reality-opts: {public-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE, short-id: '1234'}}
+  - {name: AT-no-reuse, type: anytls, server: 192.0.2.16, port: 443, password: 'fixture:@/#?密', sni: fixture.invalid, skip-cert-verify: false, disable-reuse: true}
+  - {name: AT-reuse, type: anytls, server: 192.0.2.17, port: 443, password: 'fixture:@/#?密', sni: fixture.invalid, skip-cert-verify: false, disable-reuse: false}
+  - {name: AT-default, type: anytls, server: 192.0.2.18, port: 443, password: 'fixture:@/#?密', sni: fixture.invalid, skip-cert-verify: false}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [HY2-zero, HY2-quoted-zero, HY2-range, VL-ws-empty-flow, VL-reality-empty-flow, AT-no-reuse, AT-reuse, AT-default]}
+rules: ['MATCH,Routes']

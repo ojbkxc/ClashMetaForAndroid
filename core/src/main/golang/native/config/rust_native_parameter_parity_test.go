@@ -1,0 +1,69 @@
+package config
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	MC "github.com/metacubex/mihomo/config"
+	_ "github.com/metacubex/mihomo/hub/executor" // parser linkname; no ApplyConfig
+)
+
+func TestNativeParameterParityOnPinnedGo(t *testing.T) {
+	shared := filepath.Join("..", "..", "..", "..", "..", "..", "platform", "rust-profile-import", "tests", "fixtures", "native_parameter_parity.yaml")
+	source, err := os.ReadFile(shared)
+	if err != nil {
+		t.Fatal("shared synthetic fixture missing")
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(source)) != "93c099c527f9bb7f63477fa689788d3f264c8ec2e80c97c52a6ed36fd3cc925f" {
+		t.Fatal("shared synthetic fixture changed")
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, source, 0600); err != nil {
+		t.Fatal("fixture stage failed")
+	}
+	if err := normalizePrimarySubscription(path); err != nil {
+		t.Fatal("Go normalize rejected")
+	}
+	observed, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(observed, source) {
+		t.Fatal("Go changed native source bytes")
+	}
+	raw, err := MC.UnmarshalRawConfig(observed)
+	if err != nil || validatePrimaryImportAuthentication(raw) != nil || len(raw.Proxy) != 8 {
+		t.Fatal("Go raw parse/auth failed")
+	}
+	if _, quoted := raw.Proxy[0]["hop-interval"].(string); quoted || fmt.Sprint(raw.Proxy[0]["hop-interval"]) != "0" || raw.Proxy[1]["hop-interval"] != "0" || raw.Proxy[2]["hop-interval"] != "15-30" {
+		t.Fatal("hop interval scalar changed")
+	}
+	if raw.Proxy[3]["flow"] != "" || raw.Proxy[4]["flow"] != "" {
+		t.Fatal("explicit flow disappeared")
+	}
+	if raw.Proxy[5]["disable-reuse"] != true || raw.Proxy[6]["disable-reuse"] != false {
+		t.Fatal("reuse options changed")
+	}
+	if _, present := raw.Proxy[7]["disable-reuse"]; present {
+		t.Fatal("absent reuse changed")
+	}
+	for _, i := range []int{0, 1, 2, 5, 6, 7} {
+		if raw.Proxy[i]["password"] != "fixture:@/#?密" {
+			t.Fatal("synthetic auth text changed")
+		}
+	}
+	cfg, err := MC.ParseRawConfig(raw)
+	if err != nil {
+		t.Fatal("pinned Mihomo rejects shared fixture")
+	}
+	defer discardUnappliedConfig(cfg)
+	for _, name := range []string{"HY2-zero", "HY2-quoted-zero", "HY2-range", "VL-ws-empty-flow", "VL-reality-empty-flow", "AT-no-reuse", "AT-reuse", "AT-default", "Routes"} {
+		if cfg.Proxies[name] == nil {
+			t.Fatal("actual parser missing node/group")
+		}
+	}
+	if len(cfg.Rules) != 1 || cfg.Rules[0].Adapter() != "Routes" {
+		t.Fatal("rule order/target changed")
+	}
+}

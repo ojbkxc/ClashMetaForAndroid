@@ -11,7 +11,8 @@ from test_pure_meow_loader import (LEGACY_PRIMARIES, LEGACY_SOURCE, LOADER_TESTS
                                    OFFLINE_CLASH_TESTS, OFFLINE_MIXED_GEO_TESTS, GEO_FIXTURE, GEO_SHA256,
                                    ROOT, stage_legacy_primaries, stage_mixed_geo, verify_results,
                                    verify_empty_provider_fixture, require_jni_hosted_ci,
-                                   verify_jni_receipt, JNI_LIFECYCLE_RECEIPT)
+                                   verify_jni_receipt, JNI_LIFECYCLE_RECEIPT, OFFLINE_NATIVE_PARAMS_TESTS,
+                                   NATIVE_PARAMS_FIXTURE, NATIVE_PARAMS_SHA256, stage_native_params)
 
 
 def receipt(names=LOADER_TESTS, summary="4 passed; 0 failed; 0 ignored; 0 measured;"):
@@ -167,6 +168,33 @@ class JniLifecycleReceiptTest(unittest.TestCase):
                                         (good, "", 1)):
             with self.assertRaises(RuntimeError):
                 verify_jni_receipt(output, errors, status)
+
+
+class NativeParameterFixtureTest(unittest.TestCase):
+    def test_exact_native_params_receipt(self):
+        good = receipt(OFFLINE_NATIVE_PARAMS_TESTS, summary="1 passed; 0 failed; 0 ignored; 0 measured;")
+        verify_results(good, OFFLINE_NATIVE_PARAMS_TESTS)
+        for bad in (receipt([], summary="0 passed; 0 failed; 0 ignored; 0 measured;"),
+                    receipt(OFFLINE_NATIVE_PARAMS_TESTS, summary="1 passed; 0 failed; 1 ignored; 0 measured;"),
+                    receipt(tuple(OFFLINE_NATIVE_PARAMS_TESTS)*2, summary="1 passed; 0 failed; 0 ignored; 0 measured;")):
+            with self.assertRaises(RuntimeError):
+                verify_results(bad, OFFLINE_NATIVE_PARAMS_TESTS)
+
+    def test_only_exact_native_parameters_staged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = stage_native_params(root)
+            data = (root / "native-parameter-fixture/native_parameter_parity.yaml").read_bytes()
+            self.assertEqual(data, NATIVE_PARAMS_FIXTURE.read_bytes())
+            self.assertEqual(hashlib.sha256(data).hexdigest(), NATIVE_PARAMS_SHA256)
+            self.assertTrue(home.is_dir())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "bad.yaml"
+            bad.write_bytes(NATIVE_PARAMS_FIXTURE.read_bytes() + b"\n")
+            with self.assertRaises(RuntimeError):
+                stage_native_params(root, bad)
+            self.assertFalse((root / "native-parameter-fixture").exists())
 
 
 if __name__ == "__main__":

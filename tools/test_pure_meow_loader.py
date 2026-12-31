@@ -29,8 +29,11 @@ OFFLINE_MIXED_GEO_TESTS = {
 }
 GEO_FIXTURE = ROOT / "tools/fixtures/geo-mmdb/GeoIP2-Country-Test.mmdb"
 GEO_SHA256 = "36d2b906033bf2d0337f0600e9ff7bba7120671ec32ac5418c986c39f5490274"
+OFFLINE_NATIVE_PARAMS_TESTS = {"offline_meow_native_params::common_native_parameters_reach_pinned_loader"}
+NATIVE_PARAMS_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/native_parameter_parity.yaml"
+NATIVE_PARAMS_SHA256 = "93c099c527f9bb7f63477fa689788d3f264c8ec2e80c97c52a6ed36fd3cc925f"
 LOADER_MODULES = ("pure_meow_loader", "pure_meow_node_feeds", "pure_meow_legacy_primary",
-                  "offline_meow_clash_profile", "offline_meow_mixed_geo")
+                  "offline_meow_clash_profile", "offline_meow_mixed_geo", "offline_meow_native_params")
 LEGACY_PRIMARIES = ("native-static", "old-singbox-nodes")
 LEGACY_SOURCE = ROOT / "platform/rust-profile-import/tests/fixtures/legacy_go"
 
@@ -88,6 +91,20 @@ def stage_mixed_geo(crate, fixture=GEO_FIXTURE):
         stream.write(data)
     if hashlib.sha256((meow / "Country.mmdb").read_bytes()).hexdigest() != GEO_SHA256:
         raise RuntimeError("Mixed Geo fixture staging mismatch")
+    return home
+
+
+def stage_native_params(crate, fixture=NATIVE_PARAMS_FIXTURE):
+    if not fixture.is_file() or fixture.is_symlink():
+        raise RuntimeError("Missing native parameter fixture")
+    data = fixture.read_bytes()
+    if hashlib.sha256(data).hexdigest() != NATIVE_PARAMS_SHA256:
+        raise RuntimeError("Native parameter fixture digest mismatch")
+    target = crate / "native-parameter-fixture"
+    target.mkdir(mode=0o700)
+    (target / "native_parameter_parity.yaml").write_bytes(data)
+    home = crate / "native-params-home"
+    home.mkdir(mode=0o700)
     return home
 
 
@@ -233,6 +250,7 @@ def main(argv=None):
         # invocation. Both conversion/legacy primary fixtures are validation-only.
         stage_legacy_primaries(crate)
         geo_home = stage_mixed_geo(crate)
+        params_home = stage_native_params(crate)
         with (crate / "src/lib.rs").open("a") as lib:
             for module in LOADER_MODULES:
                 shutil.copyfile(ROOT / f"tools/fixtures/{module}.rs",
@@ -260,6 +278,12 @@ def main(argv=None):
         print(result.stdout)
         result.check_returncode()
         verify_results(result.stdout, OFFLINE_MIXED_GEO_TESTS)
+        env.update(HOME=str(params_home), XDG_CONFIG_HOME=str(params_home))
+        result = subprocess.run(command + ["offline_meow_native_params::", "--", "--format", "pretty", "--test-threads=1"],
+                                cwd=crate, env=env, stdout=subprocess.PIPE, text=True, check=False)
+        print(result.stdout)
+        result.check_returncode()
+        verify_results(result.stdout, OFFLINE_NATIVE_PARAMS_TESTS)
         if opts.jni_lifecycle:
             verify_jni_lifecycle(crate, tmp)
 
