@@ -58,6 +58,75 @@ fn opt_str_or_seq_or_null(m: &Map<String, Value>, k: &str) -> bool {
         v.is_null() || v.is_string() || v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
     })
 }
+// Scope: ordinary static selectors only, with disjoint explicit members.
+// Preserve original runtime for overlap/complex cases not yet proved equal.
+pub(crate) fn static_leaf_names(top: &Map<String, Value>) -> Option<BTreeSet<&str>> {
+    let leaves: BTreeSet<_> = seq(top.get("proxies"))?
+        .iter()
+        .map(|v| label(v.get("name")))
+        .collect::<Option<_>>()?;
+    // Check once per profile, not once per group.
+    if leaves
+        .iter()
+        .any(|n| n.trim() != *n || n.chars().any(char::is_control))
+    {
+        return Some(BTreeSet::new());
+    }
+    Some(leaves)
+}
+
+pub(crate) fn has_static_include_all(m: &Map<String, Value>) -> bool {
+    m.get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.eq_ignore_ascii_case("select"))
+        && (m.get("include-all").and_then(Value::as_bool) == Some(true)
+            || m.get("include-all-proxies").and_then(Value::as_bool) == Some(true))
+}
+
+pub(crate) fn static_select_prefix<'a>(
+    m: &'a Map<String, Value>,
+    leaves: &BTreeSet<&str>,
+) -> Option<&'a [Value]> {
+    if !has_static_include_all(m) || leaves.is_empty() {
+        return None;
+    }
+    for key in ["filter", "exclude-filter", "dialer-proxy", "interface-name"] {
+        if !m
+            .get(key)
+            .is_none_or(|v| v.is_null() || v.as_str() == Some(""))
+        {
+            return None;
+        }
+    }
+    if !m
+        .get("exclude-type")
+        .is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty))
+        || !m
+            .get("routing-mark")
+            .is_none_or(|v| v.is_null() || v.as_u64() == Some(0))
+        || m.get("include-all-providers").and_then(Value::as_bool) == Some(true)
+    {
+        return None;
+    }
+    let prefix: &[Value] = match m.get("proxies") {
+        None => &[],
+        Some(v) => v.as_array()?.as_slice(),
+    };
+    let mut seen = BTreeSet::new();
+    for item in prefix {
+        let name = label(Some(item))?;
+        if name == "GLOBAL"
+            || name.trim() != name
+            || name.chars().any(char::is_control)
+            || leaves.contains(name)
+            || !seen.insert(name)
+        {
+            return None;
+        }
+    }
+    Some(prefix)
+}
+
 pub(crate) fn canonical_rule_type(raw: &str) -> Option<&'static str> {
     match raw {
         "Domain" => Some("DOMAIN"),
@@ -587,6 +656,21 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             .as_array()
             .filter(|v| v.len() <= MAX_NODES)
             .ok_or(E::Groups)?;
+        let leaves = if groups
+            .iter()
+            .filter_map(Value::as_object)
+            .any(has_static_include_all)
+        {
+            static_leaf_names(top).ok_or(E::Proxies)?
+        } else {
+            BTreeSet::new()
+        };
+        // A lower bound on JSON bytes of the materialized names alone,
+        // excluding separators and original payload. Reject impossible-size
+        // expansions before cloning thousands of long names.
+        let leaf_bytes: usize = leaves.iter().map(|n| n.len() + 2).sum();
+        let mut added_name_bytes = 0usize;
+        let mut effective_members = 0usize;
         let mut members = Vec::new();
         for g in groups {
             let m = crate::only_keys(
@@ -658,14 +742,31 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
                 if (!include_all && a.is_empty()) || a.len() > MAX_NODES {
                     return Err(E::Groups);
                 }
-                if a.len() > 32_768usize.saturating_sub(members.len()) {
-                    return Err(E::Groups);
-                }
+            } else if !include_all {
+                return Err(E::Groups);
+            }
+            let authored = seq(m.get("proxies")).map_or(0, Vec::len);
+            let additional = if static_select_prefix(m, &leaves).is_some() {
+                added_name_bytes = added_name_bytes
+                    .checked_add(leaf_bytes)
+                    .filter(|n| *n <= crate::MAX_BYTES)
+                    .ok_or(E::Size)?;
+                leaves.len()
+            } else {
+                0
+            };
+            let effective = authored.checked_add(additional).ok_or(E::Groups)?;
+            if effective > MAX_NODES {
+                return Err(E::Groups);
+            }
+            effective_members = effective_members
+                .checked_add(effective)
+                .filter(|n| *n <= 32_768)
+                .ok_or(E::Groups)?;
+            if let Some(a) = seq(m.get("proxies")) {
                 for item in a {
                     members.push(label(Some(item)).ok_or(E::Groups)?)
                 }
-            } else if !include_all {
-                return Err(E::Groups);
             }
         }
         if members.into_iter().any(|m| !names.contains(m)) {

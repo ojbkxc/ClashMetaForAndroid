@@ -13,7 +13,8 @@ from test_pure_meow_loader import (LEGACY_PRIMARIES, LEGACY_SOURCE, LOADER_TESTS
                                    verify_empty_provider_fixture, require_jni_hosted_ci,
                                    verify_jni_receipt, JNI_LIFECYCLE_RECEIPT, jni_load_failure, OFFLINE_NATIVE_PARAMS_TESTS,
                                    NATIVE_PARAMS_FIXTURE, NATIVE_PARAMS_SHA256, stage_native_params,
-                                   SING_DURATIONS_FIXTURE, SING_DURATIONS_SHA256)
+                                   SING_DURATIONS_FIXTURE, SING_DURATIONS_SHA256,
+                                   stage_static_select, STATIC_SELECT_FIXTURE, STATIC_SELECT_SHA256, OFFLINE_STATIC_SELECT_TESTS)
 
 
 def receipt(names=LOADER_TESTS, summary="4 passed; 0 failed; 0 ignored; 0 measured;"):
@@ -229,6 +230,28 @@ class NativeParameterFixtureTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 stage_native_params(root, duration_fixture=bad)
             self.assertFalse((root / "native-parameter-fixture").exists())
+
+    def test_static_select_receipt_and_fixture(self):
+        good = receipt(OFFLINE_STATIC_SELECT_TESTS, summary="1 passed; 0 failed; 0 ignored; 0 measured;")
+        verify_results(good, OFFLINE_STATIC_SELECT_TESTS)
+        for bad in (receipt([], summary="0 passed; 0 failed; 0 ignored; 0 measured;"),
+                    receipt(OFFLINE_STATIC_SELECT_TESTS, summary="1 passed; 0 failed; 1 ignored; 0 measured;"),
+                    receipt(list(OFFLINE_STATIC_SELECT_TESTS)*2, summary="2 passed; 0 failed; 0 ignored; 0 measured;")):
+            with self.assertRaises(RuntimeError):
+                verify_results(bad, OFFLINE_STATIC_SELECT_TESTS)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertTrue(stage_static_select(root).is_dir())
+            data = (root / "static-select-fixture/profile.yaml").read_bytes()
+            self.assertEqual(data, STATIC_SELECT_FIXTURE.read_bytes())
+            self.assertEqual(hashlib.sha256(data).hexdigest(), STATIC_SELECT_SHA256)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "bad.yaml"
+            bad.write_bytes(STATIC_SELECT_FIXTURE.read_bytes() + b"\n")
+            with self.assertRaises(RuntimeError):
+                stage_static_select(root, bad)
+            self.assertFalse((root / "static-select-fixture").exists())
 
 
 if __name__ == "__main__":

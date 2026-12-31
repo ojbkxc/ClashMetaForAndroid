@@ -226,15 +226,39 @@ fn with_runtime_fields<T>(
             }
             "proxy-groups" => {
                 if let Some(groups) = value.as_array() {
+                    let leaves = if groups
+                        .iter()
+                        .filter_map(Value::as_object)
+                        .any(gate::has_static_include_all)
+                    {
+                        gate::static_leaf_names(tree.as_object()?)?
+                    } else {
+                        std::collections::BTreeSet::new()
+                    };
                     let mut changed = false;
                     let mut next = Vec::with_capacity(groups.len());
                     for g in groups {
                         if let Some(obj) = g.as_object() {
                             if let Some(t) = obj.get("type").and_then(Value::as_str) {
                                 let lower = t.to_ascii_lowercase();
-                                if lower != t {
+                                let expansion = gate::static_select_prefix(obj, &leaves);
+                                if lower != t || expansion.is_some() {
                                     let mut copy = obj.clone();
-                                    copy.insert("type".into(), Value::String(lower));
+                                    if lower != t {
+                                        copy.insert("type".into(), Value::String(lower));
+                                    }
+                                    if let Some(prefix) = expansion {
+                                        // Bounded by gate::check, including total materialized members.
+                                        let mut names =
+                                            Vec::with_capacity(prefix.len() + leaves.len());
+                                        names.extend(prefix.iter().cloned());
+                                        names.extend(
+                                            leaves.iter().map(|n| Value::String((*n).to_owned())),
+                                        );
+                                        copy.insert("proxies".into(), Value::Array(names));
+                                        copy.remove("include-all");
+                                        copy.remove("include-all-proxies");
+                                    }
                                     next.push(Value::Object(copy));
                                     changed = true;
                                     continue;

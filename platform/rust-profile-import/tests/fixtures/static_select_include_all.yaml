@@ -1,0 +1,9 @@
+mode: rule
+profile: {store-selected: false}
+proxies:
+  - {name: Z, type: socks5, server: 192.0.2.9, port: 1080}
+  - {name: A, type: socks5, server: 192.0.2.10, port: 1080}
+  - {name: B, type: socks5, server: 192.0.2.11, port: 1080}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [Z], include-all: true}
+rules: ['MATCH,Routes']

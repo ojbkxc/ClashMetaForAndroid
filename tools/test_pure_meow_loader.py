@@ -30,12 +30,16 @@ OFFLINE_MIXED_GEO_TESTS = {
 GEO_FIXTURE = ROOT / "tools/fixtures/geo-mmdb/GeoIP2-Country-Test.mmdb"
 GEO_SHA256 = "36d2b906033bf2d0337f0600e9ff7bba7120671ec32ac5418c986c39f5490274"
 OFFLINE_NATIVE_PARAMS_TESTS = {"offline_meow_native_params::common_native_parameters_reach_pinned_loader"}
+OFFLINE_STATIC_SELECT_TESTS = {"offline_meow_static_select::static_select_include_all_reaches_pinned_loader"}
+STATIC_SELECT_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/static_select_include_all.yaml"
+STATIC_SELECT_SHA256 = "a44e455dc0540fbf67e51688581ad2fcb957bd9a34f2fa18f4c06e27d61e76b3"
 NATIVE_PARAMS_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/native_parameter_parity.yaml"
 SING_DURATIONS_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/singbox_anytls_durations.json"
 SING_DURATIONS_SHA256 = "60a74f3ed1c21065a181bd696e7ebdf5dede3c4b4ece8529c8ecd7e3d572584e"
 NATIVE_PARAMS_SHA256 = "93c099c527f9bb7f63477fa689788d3f264c8ec2e80c97c52a6ed36fd3cc925f"
 LOADER_MODULES = ("pure_meow_loader", "pure_meow_node_feeds", "pure_meow_legacy_primary",
-                  "offline_meow_clash_profile", "offline_meow_mixed_geo", "offline_meow_native_params")
+                  "offline_meow_clash_profile", "offline_meow_mixed_geo", "offline_meow_native_params",
+                  "offline_meow_static_select")
 LEGACY_PRIMARIES = ("native-static", "old-singbox-nodes")
 LEGACY_SOURCE = ROOT / "platform/rust-profile-import/tests/fixtures/legacy_go"
 
@@ -112,6 +116,23 @@ def stage_native_params(crate, fixture=NATIVE_PARAMS_FIXTURE, duration_fixture=S
     (target / "native_parameter_parity.yaml").write_bytes(data)
     (target / "singbox_anytls_durations.json").write_bytes(duration_data)
     home = crate / "native-params-home"
+    home.mkdir(mode=0o700)
+    return home
+
+
+def stage_static_select(crate, fixture=STATIC_SELECT_FIXTURE):
+    if not fixture.is_file() or fixture.is_symlink():
+        raise RuntimeError("Missing synthetic static selector fixture")
+    data = fixture.read_bytes()
+    if hashlib.sha256(data).hexdigest() != STATIC_SELECT_SHA256:
+        raise RuntimeError("Synthetic static selector fixture digest mismatch")
+    target = crate / "static-select-fixture"
+    target.mkdir(mode=0o700)
+    with (target / "profile.yaml").open("xb") as stream:
+        stream.write(data)
+    if hashlib.sha256((target / "profile.yaml").read_bytes()).hexdigest() != STATIC_SELECT_SHA256:
+        raise RuntimeError("Synthetic static selector staging mismatch")
+    home = crate / "static-select-home"
     home.mkdir(mode=0o700)
     return home
 
@@ -339,6 +360,7 @@ def main(argv=None):
         stage_legacy_primaries(crate)
         geo_home = stage_mixed_geo(crate)
         params_home = stage_native_params(crate)
+        static_select_home = stage_static_select(crate)
         with (crate / "src/lib.rs").open("a") as lib:
             for module in LOADER_MODULES:
                 shutil.copyfile(ROOT / f"tools/fixtures/{module}.rs",
@@ -372,6 +394,12 @@ def main(argv=None):
         print(result.stdout)
         result.check_returncode()
         verify_results(result.stdout, OFFLINE_NATIVE_PARAMS_TESTS)
+        env.update(HOME=str(static_select_home), XDG_CONFIG_HOME=str(static_select_home))
+        result = subprocess.run(command + ["offline_meow_static_select::", "--", "--format", "pretty", "--test-threads=1"],
+                                cwd=crate, env=env, stdout=subprocess.PIPE, text=True, check=False)
+        print(result.stdout)
+        result.check_returncode()
+        verify_results(result.stdout, OFFLINE_STATIC_SELECT_TESTS)
         if opts.jni_lifecycle:
             verify_jni_lifecycle(crate, tmp)
 
