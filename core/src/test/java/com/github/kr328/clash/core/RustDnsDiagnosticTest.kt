@@ -29,4 +29,18 @@ class RustDnsDiagnosticTest {
             assertEquals(RustDnsDiagnostic.Format, RustDnsDiagnostic.importFailure(frame, 1))
         }
     }
+
+    @Test fun rowReceiptRequiresBoundedNumbersAndExactEnums() {
+        assertEquals("subscription:rust:node:2:anytls:invalid-parameters",
+            RustDnsDiagnostic.importFailure(byteArrayOf(2, 0, 2, 2, 3), 8))
+        assertEquals("subscription:rust:node:4096:unknown:unsupported-format",
+            RustDnsDiagnostic.importFailure(byteArrayOf(2, 16, 0, 0, 1), 8))
+        assertEquals("subscription:rust:node:255:http:invalid-endpoint",
+            RustDnsDiagnostic.importFailure(byteArrayOf(2, 0, -1, 3, 2), 8))
+        for (frame in listOf(
+            byteArrayOf(2, 0, 0, 2, 3), byteArrayOf(2, 16, 1, 2, 3),
+            byteArrayOf(2, 0, 2, 5, 3), byteArrayOf(2, 0, 2, 2, 4),
+            byteArrayOf(2, 0, 2, 2, 0), byteArrayOf(2, 0, 2, 2, 3, 0)
+        )) assertEquals(RustDnsDiagnostic.Format, RustDnsDiagnostic.importFailure(frame, 8))
+    }
 }

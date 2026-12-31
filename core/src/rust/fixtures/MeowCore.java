@@ -40,6 +40,21 @@ public final class MeowCore {
             + "\nunsupported://fixture@example.invalid:443#bad").getBytes(UTF_8);
         assert call(2, invalidFeed, "") == null;
         assert call(2, Base64.getEncoder().encode(invalidFeed), "") == null;
+        // Actual framed entry rejects malformed row 2 without emitting credentials or labels.
+        byte[] badAnyTls = ("hysteria2://fixture@example.invalid:443#first\n"
+            + "anytls://synthetic-secret@example.invalid:443?unknown=private#second").getBytes(UTF_8);
+        byte[] badSingBox = ("{\"outbounds\":[{\"type\":\"http\",\"server\":\"example.invalid\",\"server_port\":80},"
+            + "{\"type\":\"anytls\",\"server\":\"example.invalid\",\"server_port\":443,"
+            + "\"password\":\"synthetic-secret\",\"tls\":{\"enabled\":true},\"idle_session_timeout\":\"30.5s\"}]}").getBytes(UTF_8);
+        for (byte[] input : new byte[][]{badAnyTls, badSingBox}) {
+            for (byte[] wire : new byte[][]{input, Base64.getEncoder().encode(input)}) {
+                assert Arrays.equals(new byte[]{2, 0, 2, 2, 3}, call(10, wire, ""));
+                assert call(2, wire, "") == null;
+                assert Arrays.equals(new byte[]{1, 'f', 'o', 'r', 'm', 'a', 't'}, call(9, wire, ""));
+            }
+        }
+        assert Arrays.equals(new byte[]{2, 0, 3, 0, 1}, call(10, invalidFeed, ""));
+
         assert call(2, ("{\"route\":{\"final\":\"direct\"},"
             + new String(singBox, UTF_8).substring(1)).getBytes(UTF_8), "") == null;
 

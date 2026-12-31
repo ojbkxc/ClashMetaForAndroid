@@ -2,6 +2,7 @@ package com.github.kr328.clash.service
 
 /** Finite private service-to-UI failure codes. Never transmit arbitrary Rust exception text. */
 object RustVpnStartIssue {
+    const val WEBSITE_ROUTES = "subscription:rust:website-routes"
     const val NETWORK_SETTINGS = "vpn:rust:network-settings"
     const val PROFILE_MISSING = "vpn:rust:profile-missing"
     const val PROFILE_SELECTION = "vpn:rust:profile-selection"
@@ -14,7 +15,7 @@ object RustVpnStartIssue {
         PROFILE_MISSING, PROFILE_SELECTION,
         "subscription:rust:credentials", "subscription:rust:protocol",
         "subscription:rust:rules", "subscription:rust:app-routes",
-        "subscription:rust:website-routes", "subscription:rust:options",
+        WEBSITE_ROUTES, "subscription:rust:options",
         "subscription:rust:providers", "subscription:rust:dns", "subscription:rust:format",
         "subscription:rust:dns:enable",
         "subscription:rust:dns:enhanced-mode",
@@ -35,6 +36,9 @@ object RustVpnStartIssue {
 
     fun isNetworkSettings(engine: String, reason: String?): Boolean =
         engine == "rust" && reason == NETWORK_SETTINGS
+
+    fun isWebsiteRoutes(engine: String, reason: String?): Boolean =
+        engine == "rust" && reason == WEBSITE_ROUTES
 
     // For a configuration load, preserve only exact known admission/receipt
     // failures. A native/attachment/unknown failure is not evidence of bad DNS.

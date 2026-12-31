@@ -19,7 +19,7 @@ internal object RustDnsDiagnostic {
         else -> null
     }
 
-    /** Private import frame: 0 + exact nonempty primary, or 1 + fixed ASCII code.
+    /** Private import frame: 0 + exact nonempty primary, 1 + fixed ASCII code, or 2 + bounded row/protocol/reason.
      * A null/unknown/malformed frame never becomes a writable configuration.
      * Caller owns and erases the frame bytes after consumption. */
     fun importFailure(frame: ByteArray?, maxPrimary: Int): String? {
@@ -29,6 +29,26 @@ internal object RustDnsDiagnostic {
             1 -> {
                 if (frame.size !in 2..64) return Format
                 reason(String(frame, 1, frame.size - 1, Charsets.US_ASCII)) ?: Format
+            }
+            2 -> {
+                if (frame.size != 5) return Format
+                val row = ((frame[1].toInt() and 0xff) shl 8) or (frame[2].toInt() and 0xff)
+                if (row !in 1..4096) return Format
+                val protocol = when (frame[3].toInt()) {
+                    0 -> "unknown"
+                    1 -> "hysteria2"
+                    2 -> "anytls"
+                    3 -> "http"
+                    4 -> "socks5"
+                    else -> return Format
+                }
+                val reason = when (frame[4].toInt()) {
+                    1 -> "unsupported-format"
+                    2 -> "invalid-endpoint"
+                    3 -> "invalid-parameters"
+                    else -> return Format
+                }
+                "subscription:rust:node:$row:$protocol:$reason"
             }
             else -> Format
         }

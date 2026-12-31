@@ -74,7 +74,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
     val isPurposeRecoveryOpen: Boolean get() = recoverySheet?.isShowing == true
 
     private fun recoveryAllowed(): Boolean =
-        loaded && hasActiveProfile && !running && targetRunning == null && !toggleRequested
+        HomeHeroChrome.showPurposeRecovery(rustPreview, loaded, hasActiveProfile, running, targetRunning, toggleRequested)
 
     fun openPurposeRecovery() {
         if (!recoveryAllowed() || isPurposeRecoveryOpen) return
@@ -476,6 +476,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
                     HomeStartIssue.LegacyNetwork -> context.getString(R.string.home_scope_ready_failed)
                     HomeStartIssue.RustNetwork -> context.getString(R.string.rust_network_start_blocked)
                     HomeStartIssue.RustProfile -> context.getString(R.string.home_rust_profile_failed)
+                    HomeStartIssue.RustWebsiteRoutes -> context.getString(R.string.home_rust_website_routes_failed)
                     HomeStartIssue.RustRuntime -> context.getString(R.string.home_rust_runtime_failed)
                     HomeStartIssue.None -> ""
                 }

@@ -21,6 +21,17 @@ class RustVpnStartIssueTest {
             assertFalse(RustVpnStartIssue.isNetworkSettings("rust", reason))
     }
 
+    @Test fun onlyExactWebsiteOverlayBlockerMayUseSpecificRecoveryText() {
+        val code = RustVpnStartIssue.WEBSITE_ROUTES
+        assertTrue(RustVpnStartIssue.isWebsiteRoutes("rust", code))
+        for (reason in listOf(null, "", "$code ", code.uppercase(), "prefix:$code",
+            "subscription:rust:app-routes", "subscription:rust:dns", RustVpnStartIssue.NETWORK_SETTINGS,
+            RustVpnStartIssue.PROFILE_SELECTION, RustVpnStartIssue.RUNTIME))
+            assertFalse(RustVpnStartIssue.isWebsiteRoutes("rust", reason))
+        for (engine in listOf("go", "", "RUST", "unknown"))
+            assertFalse(RustVpnStartIssue.isWebsiteRoutes(engine, code))
+    }
+
     @Test fun exactAdmissionReasonsStayProfileIssuesNotNetwork() {
         val profile = listOf("subscription:rust:dns", "subscription:rust:providers", "subscription:rust:options",
             "subscription:rust:credentials", "subscription:rust:protocol", "subscription:rust:rules",

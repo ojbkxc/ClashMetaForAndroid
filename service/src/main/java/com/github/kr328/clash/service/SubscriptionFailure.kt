@@ -60,13 +60,18 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
                 "(missing-auth|missing-reality-key|invalid-reality|invalid-endpoint|invalid-parameters|unsupported-format)"
         )
 
+        private val rustNodeError = Regex(
+            "subscription:rust:node:([1-9][0-9]{0,3}):(hysteria2|anytls|http|socks5|unknown):" +
+                "(invalid-endpoint|invalid-parameters|unsupported-format)"
+        )
+
         data class NodeIssue(val index: Int, val protocol: String, val reasonId: Int)
 
         /** Strictly parse only the native bridge's finite code alphabet. */
         fun nodeIssue(error: Throwable?): NodeIssue? {
             val message = error?.message ?: return null
             if (message.length > 90) return null
-            val match = nodeError.matchEntire(message) ?: return null
+            val match = nodeError.matchEntire(message) ?: rustNodeError.matchEntire(message) ?: return null
             val index = match.groupValues[1].toIntOrNull()?.takeIf { it in 1..4096 } ?: return null
             val protocol = when (match.groupValues[2]) {
                 "hysteria2" -> "HY2"
@@ -101,7 +106,7 @@ enum class SubscriptionFailure(val messageId: Int, val transient: Boolean = fals
 
         fun from(error: Throwable?): SubscriptionFailure {
             val msg = error?.message ?: return Unknown
-            if (nodeIssue(error) != null) return Format
+            if (nodeIssue(error) != null) return if (msg.startsWith("subscription:rust:node:")) RustFormat else Format
             return when (msg) {
                 "subscription:https" -> Https
                 "panel:not_authenticated", "Not logged in" -> NotSignedIn

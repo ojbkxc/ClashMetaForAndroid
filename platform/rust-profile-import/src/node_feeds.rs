@@ -16,6 +16,11 @@ pub struct FeedFailure {
     pub protocol: FeedProtocol,
     pub reason: E,
 }
+impl From<E> for FeedFailure {
+    fn from(reason: E) -> Self {
+        Self::whole(reason)
+    }
+}
 impl FeedFailure {
     pub(super) fn whole(reason: E) -> Self {
         Self {

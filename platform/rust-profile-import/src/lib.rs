@@ -371,20 +371,24 @@ fn native_envelope(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 /// Caller proves origin and validates exact prepared runtime bytes with pinned Meow before commit.
 pub fn normalize(bytes: &[u8], origin: Origin) -> Result<PreparedProfile, ImportError> {
-    normalize_with(bytes, origin, prepare)
+    normalize_with(bytes, origin, prepare).map_err(|e| e.reason)
 }
 /// Same gate and serialized runtime byte boundary as normalize; returns only the checked primary.
 /// The host must still validate the exact runtime configuration before installation.
 pub fn normalize_primary_bytes(bytes: &[u8], origin: Origin) -> Result<Vec<u8>, ImportError> {
+    normalize_primary_detailed(bytes, origin).map_err(|e| e.reason)
+}
+/// Same bounded import, retaining only the already typed node-feed diagnostic.
+pub fn normalize_primary_detailed(bytes: &[u8], origin: Origin) -> Result<Vec<u8>, FeedFailure> {
     normalize_with(bytes, origin, prepare_primary_bytes)
 }
 fn normalize_with<T>(
     bytes: &[u8],
     origin: Origin,
     finish: impl FnOnce(Vec<u8>, Value, ImportKind) -> Result<T, ImportError>,
-) -> Result<T, ImportError> {
+) -> Result<T, FeedFailure> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
-        return Err(ImportError::Size);
+        return Err(ImportError::Size.into());
     }
     let text = std::str::from_utf8(bytes).map_err(|_| ImportError::Format)?;
     if origin == Origin::Fetched {
@@ -395,14 +399,14 @@ fn normalize_with<T>(
         || text.starts_with("vless://")
     {
         if origin != Origin::LocalFile {
-            return Err(ImportError::UnsupportedFormat);
+            return Err(ImportError::UnsupportedFormat.into());
         }
         let tree = local_share::parse(text)?;
         let primary = serde_json::to_vec(&tree).map_err(|_| ImportError::Format)?;
-        return finish(primary, tree, ImportKind::ExactLocalShare);
+        return Ok(finish(primary, tree, ImportKind::ExactLocalShare)?);
     }
     let size_err = match tree::parse(bytes) {
-        Ok(v) if v.is_object() => return finish(bytes.to_vec(), v, ImportKind::Native),
+        Ok(v) if v.is_object() => return Ok(finish(bytes.to_vec(), v, ImportKind::Native)?),
         Err(ImportError::Size) => true,
         _ => false,
     };
@@ -411,8 +415,8 @@ fn normalize_with<T>(
     // decoded tree, profile, and runtime bounds still apply.
     if let Some(decoded) = native_envelope(bytes) {
         match tree::parse(&decoded) {
-            Ok(v) if v.is_object() => return finish(decoded, v, ImportKind::NativeBase64),
-            Err(e) if !size_err => return Err(e),
+            Ok(v) if v.is_object() => return Ok(finish(decoded, v, ImportKind::NativeBase64)?),
+            Err(e) if !size_err => return Err(e.into()),
             _ => {}
         }
     }
@@ -420,7 +424,8 @@ fn normalize_with<T>(
         ImportError::Size
     } else {
         ImportError::UnsupportedFormat
-    })
+    }
+    .into())
 }
 
 enum FetchedChunk {
@@ -449,11 +454,11 @@ fn looks_singbox(value: &Value) -> bool {
     }
 }
 
-fn fetched_chunk(bytes: &[u8]) -> Result<FetchedChunk, ImportError> {
+fn fetched_chunk(bytes: &[u8]) -> Result<FetchedChunk, FeedFailure> {
     let unknown = match tree::parse(bytes) {
         Ok(v) if looks_singbox(&v) => {
             return Ok(FetchedChunk::Converted(
-                foreign_singbox::singbox_tree(bytes, &v).map_err(|e| e.reason)?,
+                foreign_singbox::singbox_tree(bytes, &v)?,
                 ImportKind::ForeignSingBox,
             ));
         }
@@ -464,7 +469,7 @@ fn fetched_chunk(bytes: &[u8]) -> Result<FetchedChunk, ImportError> {
     let text = std::str::from_utf8(bytes).map_err(|_| ImportError::Format)?;
     if node_feeds::looks_uri_feed(text) {
         return Ok(FetchedChunk::Converted(
-            node_feeds::remote_uri_tree(text).map_err(|e| e.reason)?,
+            node_feeds::remote_uri_tree(text)?,
             ImportKind::RemoteUriList,
         ));
     }
@@ -486,22 +491,22 @@ fn finish_converted<T>(
 fn normalize_fetched_with<T>(
     bytes: &[u8],
     finish: impl FnOnce(Vec<u8>, Value, ImportKind) -> Result<T, ImportError>,
-) -> Result<T, ImportError> {
+) -> Result<T, FeedFailure> {
     let original_error = match fetched_chunk(bytes)? {
-        FetchedChunk::Native(v) => return finish(bytes.to_vec(), v, ImportKind::Native),
-        FetchedChunk::Converted(v, kind) => return finish_converted(v, kind, finish),
+        FetchedChunk::Native(v) => return Ok(finish(bytes.to_vec(), v, ImportKind::Native)?),
+        FetchedChunk::Converted(v, kind) => return Ok(finish_converted(v, kind, finish)?),
         FetchedChunk::Unknown(e) => e,
     };
     if let Some(decoded) = native_envelope(bytes) {
         match fetched_chunk(&decoded)? {
-            FetchedChunk::Native(v) => return finish(decoded, v, ImportKind::NativeBase64),
-            FetchedChunk::Converted(v, kind) => return finish_converted(v, kind, finish),
+            FetchedChunk::Native(v) => return Ok(finish(decoded, v, ImportKind::NativeBase64)?),
+            FetchedChunk::Converted(v, kind) => return Ok(finish_converted(v, kind, finish)?),
             FetchedChunk::Unknown(e) => {
                 if original_error == Some(ImportError::Size) {
-                    return Err(ImportError::Size);
+                    return Err(ImportError::Size.into());
                 }
                 if let Some(error) = e {
-                    return Err(error);
+                    return Err(error.into());
                 }
             }
         }
@@ -510,7 +515,8 @@ fn normalize_fetched_with<T>(
         ImportError::Size
     } else {
         ImportError::UnsupportedFormat
-    })
+    }
+    .into())
 }
 
 pub mod local_policy;

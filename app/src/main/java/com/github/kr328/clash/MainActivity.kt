@@ -1191,7 +1191,11 @@ class MainActivity : BaseActivity<MainDesign>() {
     override fun onStopped(cause: String?) {
         when (RustVpnStartIssue.classify(BuildConfig.CORE_ENGINE, cause)) {
             RustVpnStartIssue.Kind.Network -> design?.recordRustStartIssue(HomeStartIssue.RustNetwork)
-            RustVpnStartIssue.Kind.Profile -> design?.recordRustStartIssue(HomeStartIssue.RustProfile)
+            RustVpnStartIssue.Kind.Profile -> {
+                if (RustVpnStartIssue.isWebsiteRoutes(BuildConfig.CORE_ENGINE, cause))
+                    design?.recordRustStartIssue(HomeStartIssue.RustWebsiteRoutes)
+                else design?.recordRustStartIssue(HomeStartIssue.RustProfile)
+            }
             RustVpnStartIssue.Kind.Runtime -> design?.recordRustStartIssue(HomeStartIssue.RustRuntime)
             null -> Unit
         }

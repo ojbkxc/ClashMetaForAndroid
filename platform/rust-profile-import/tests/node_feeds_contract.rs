@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose, Engine as _};
 use rust_profile_import::{
-    prepare_remote_uri_list, prepare_singbox_nodes, FeedProtocol, ImportError, ImportKind,
+    prepare_remote_uri_list, prepare_singbox_nodes, FeedProtocol, ImportError, ImportKind, Origin,
 };
 use serde_json::{json, Value};
 const URI:&str="# remote fixture\nhysteria2://fixture%3A%40%2F%E5%AF%86@hy.example.invalid:443?alpn=h3&down=20+Mbps&sni=hy.example.invalid&up=10+Mbps#Tokyo\nanytls://fixture%3A%40%2F%23%3F%E5%AF%86@at.example.invalid:8443?sni=at.example.invalid#Tokyo\nhy2://fixture@[2001:db8::1]?insecure=0&sni=hy.example.invalid#DIRECT\nanytls://fixture@a.example.invalid:443#Tokyo-01\nanytls://fixture@b.example.invalid:443\n";
@@ -370,4 +370,37 @@ fn fetched_single_nodes_and_native_document_priority() {
         normalize_primary_bytes(wrapped.as_bytes(), Origin::Fetched).unwrap(),
         native
     );
+}
+
+#[test]
+fn actual_primary_normalization_retains_bounded_feed_error_identity() {
+    let malformed_singbox = SING.replace("\"30s\"", "\"30.5s\"");
+    let uri = "hysteria2://fixture@example.invalid:443#first\nanytls://fixture@example.invalid:443?unknown=private#second";
+    for input in [malformed_singbox.as_bytes(), uri.as_bytes()] {
+        for wire in [
+            input.to_vec(),
+            general_purpose::STANDARD.encode(input).into_bytes(),
+        ] {
+            let error = rust_profile_import::normalize_primary_detailed(&wire, Origin::Fetched)
+                .err()
+                .unwrap();
+            assert_eq!(error.row, Some(2));
+            assert_eq!(error.protocol, FeedProtocol::AnyTls);
+            assert_eq!(error.reason, ImportError::NodeOptions);
+            assert_eq!(
+                rust_profile_import::normalize_primary_bytes(&wire, Origin::Fetched).err(),
+                Some(error.reason)
+            );
+        }
+    }
+    let unknown = format!(
+        "{uri_prefix}\nfixture-secret://private@private.invalid:443",
+        uri_prefix = URI
+    );
+    let error =
+        rust_profile_import::normalize_primary_detailed(unknown.as_bytes(), Origin::Fetched)
+            .err()
+            .unwrap();
+    assert_eq!(error.protocol, FeedProtocol::Unknown);
+    assert_eq!(error.reason, ImportError::Protocol);
 }

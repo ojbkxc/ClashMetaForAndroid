@@ -14,7 +14,7 @@ class RustHomeStartIssueTest {
             assertEquals(issue != Issue.None, Chrome.showIssueDetails(State.Ready, Scope.Tun, issue))
             assertEquals(issue == Issue.LegacyNetwork || issue == Issue.RustNetwork,
                 Chrome.showNetworkSettings(State.Ready, Scope.Tun, issue))
-            assertEquals(issue == Issue.RustProfile, Chrome.showProfiles(State.Ready, issue))
+            assertEquals(issue == Issue.RustProfile || issue == Issue.RustWebsiteRoutes, Chrome.showProfiles(State.Ready, issue))
             for (state in State.values().filter { it != State.Ready }) {
                 assertFalse(Chrome.showProfiles(state, issue))
                 assertFalse(Chrome.showNetworkSettings(state, Scope.Tun, issue))
@@ -25,12 +25,23 @@ class RustHomeStartIssueTest {
     }
 
     @Test fun duplicateUnknownStopNeverReplacesSpecificFailure() {
-        for (specific in listOf(Issue.RustProfile, Issue.RustNetwork)) {
+        for (specific in listOf(Issue.RustProfile, Issue.RustNetwork, Issue.RustWebsiteRoutes)) {
             assertEquals(specific, Chrome.mergeRustIssue(Issue.None, specific))
             assertEquals(specific, Chrome.mergeRustIssue(Issue.RustRuntime, specific))
             assertEquals(specific, Chrome.mergeRustIssue(specific, Issue.RustRuntime))
             assertEquals(specific, Chrome.mergeRustIssue(specific, Issue.None))
         }
+    }
+
+    @Test fun offlinePurposeRecoveryOnlyForGoWhenReadyAndNotTransitioning() {
+        for (rust in listOf(false, true))
+            for (loaded in listOf(false, true))
+                for (profile in listOf(false, true))
+                    for (running in listOf(false, true))
+                        for (target in listOf(null, false, true))
+                            for (toggle in listOf(false, true))
+                                assertEquals(!rust && loaded && profile && !running && target == null && !toggle,
+                                    Chrome.showPurposeRecovery(rust, loaded, profile, running, target, toggle))
     }
 
     @Test fun homeReceivesCauseBeforeSettledReadbackAndRoutesOnlyUserClick() {
@@ -40,6 +51,8 @@ class RustHomeStartIssueTest {
         val stopped = main.substringAfter("override fun onStopped(cause: String?)").substringBefore("override fun onStart()")
         assertTrue(stopped.indexOf("RustVpnStartIssue.classify") in 0 until stopped.indexOf("super.onStopped(cause)"))
         assertTrue(stopped.contains("recordRustStartIssue(HomeStartIssue.RustProfile)"))
+        assertTrue(stopped.contains("RustVpnStartIssue.isWebsiteRoutes(BuildConfig.CORE_ENGINE, cause)"))
+        assertTrue(stopped.contains("recordRustStartIssue(HomeStartIssue.RustWebsiteRoutes)"))
         assertTrue(stopped.contains("recordRustStartIssue(HomeStartIssue.RustNetwork)"))
         for (callback in listOf("onStarted", "onServiceRecreated", "onProfileChanged")) {
             assertTrue(main.substringAfter("override fun $callback()").substringBefore("super.$callback()")
@@ -49,6 +62,10 @@ class RustHomeStartIssueTest {
         assertTrue(design.contains("if (targetRunning != null) connectionIssue = HomeStartIssue.None"))
         assertTrue(design.contains("HomeStartIssue.RustProfile -> context.getString(R.string.home_rust_profile_failed)"))
         assertTrue(design.contains("HomeStartIssue.RustRuntime -> context.getString(R.string.home_rust_runtime_failed)"))
+        assertTrue(design.contains("HomeStartIssue.RustWebsiteRoutes -> context.getString(R.string.home_rust_website_routes_failed)"))
+        assertTrue(design.contains("HomeHeroChrome.showPurposeRecovery(rustPreview, loaded, hasActiveProfile, running, targetRunning, toggleRequested)"))
+        assertTrue(design.contains("if (!recoveryAllowed() || isPurposeRecoveryOpen) return"))
+        assertTrue(design.contains("binding.homePurposeRecovery.visibility = if (recoveryAllowed()) View.VISIBLE else View.GONE"))
         assertTrue(design.contains("HomeHeroChrome.showProfiles(state, connectionIssue) -> request(Request.OpenProfiles)"))
         assertTrue(design.contains("HomeHeroChrome.showNetworkSettings(state, proxyScope, connectionIssue) -> request(Request.OpenNetworkSettings)"))
     }

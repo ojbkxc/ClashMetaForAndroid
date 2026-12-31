@@ -11,6 +11,7 @@
     <string name="home_scope_network_settings">网络设置 ›</string>
     <string name="home_scope_ready_failed">连接失败，请检查网络设置。</string>
     <string name="home_rust_profile_failed">当前订阅无法载入，请检查订阅。</string>
+    <string name="home_rust_website_routes_failed">当前 Rust 版无法应用已保存的网站分流。原设置已保留，请在 Go 版管理。</string>
     <string name="home_rust_runtime_failed">未能建立连接，请重试。</string>
     <string name="home_rust_profile_missing">请先选择已导入的订阅。</string>
     <string name="home_rust_profile_selection">Rust 版无法恢复已保存的线路，请使用 Go 版或兼容的订阅。</string>

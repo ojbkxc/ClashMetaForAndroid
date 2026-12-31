@@ -11,6 +11,7 @@
     <string name="home_scope_network_settings">Network settings ›</string>
     <string name="home_scope_ready_failed">Connection failed. Check network settings.</string>
     <string name="home_rust_profile_failed">Could not load this subscription. Review subscriptions.</string>
+    <string name="home_rust_website_routes_failed">Saved website routes cannot be applied by this Rust build. Settings are unchanged. Manage them in the Go build.</string>
     <string name="home_rust_runtime_failed">Connection could not be established. Try again.</string>
     <string name="home_rust_profile_missing">Select an installed subscription before connecting.</string>
     <string name="home_rust_profile_selection">Saved routes cannot be restored in this Rust build. Use the Go build or a compatible subscription.</string>

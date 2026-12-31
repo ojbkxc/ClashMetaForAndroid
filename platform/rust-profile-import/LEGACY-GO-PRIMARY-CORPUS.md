@@ -126,3 +126,16 @@ two fixtures has **not** been run locally. CI must show all four exact
 named host validation/controller receipts with no failures or ignored
 tests. No larger dependency build, production wiring, APK signing or real
 Android upgrade/rollback is performed by this extension.
+
+### Fetched node-feed error receipts
+
+The Android pure-Rust primary import adapter retains the parser's existing
+one-based row index (1–4096) only for recognized URI and sing-box node-feed
+failures. Private JNI operations 9/10 retain the exact success bytes and
+existing DNS codes; an indexed failure may return a fixed five-byte frame
+(tag 2, big-endian row, allowlisted protocol, allowlisted reason). No input
+strings, addresses, credentials, or parser text are emitted. The Android
+bridge rejects unknown/out-of-range frames and the localized UI uses the
+existing node issue wording. Unsupported whole-profile features still use
+the existing generic diagnostic. This does not add accepted formats or
+change Go parsing, profile installation, or the existing subscription.

@@ -100,4 +100,24 @@ class SubscriptionNodeFailureTest {
             assertEquals(RustVpnStartIssue.RUNTIME, RustVpnStartIssue.configurationReason("$code?secret=fixture"))
         }
     }
+
+    @Test fun rustRowReceiptUsesExistingLocalizedMessagesAndCompatibilityState() {
+        val failure = Exception("subscription:rust:node:2:anytls:invalid-parameters")
+        val issue = requireNotNull(SubscriptionFailure.nodeIssue(failure))
+        assertEquals(2, issue.index)
+        assertEquals("AnyTLS", issue.protocol)
+        assertEquals(R.string.subscription_node_invalid_parameters, issue.reasonId)
+        assertEquals(SubscriptionFailure.RustFormat, SubscriptionFailure.from(failure))
+        assertTrue(SubscriptionFailure.from(failure).rustCompatibility)
+        for (code in listOf(
+            "subscription:rust:node:4097:anytls:invalid-parameters",
+            "subscription:rust:node:2:vless:invalid-parameters",
+            "subscription:rust:node:2:anytls:missing-auth",
+            "subscription:rust:node:2:anytls:unknown-reason",
+            "subscription:rust:node:2:anytls:invalid-parameters?secret=fixture"
+        )) {
+            assertNull(SubscriptionFailure.nodeIssue(Exception(code)))
+            assertEquals(SubscriptionFailure.Unknown, SubscriptionFailure.from(Exception(code)))
+        }
+    }
 }

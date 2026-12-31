@@ -15,7 +15,7 @@ enum class HomeProxyScope {
 }
 
 /** A classified startup issue is not inferred from a missing readiness receipt. */
-enum class HomeStartIssue { None, LegacyNetwork, RustNetwork, RustProfile, RustRuntime }
+enum class HomeStartIssue { None, LegacyNetwork, RustNetwork, RustProfile, RustWebsiteRoutes, RustRuntime }
 
 /** Normal ready/confirmed TUN states need no troubleshooting chrome. */
 object HomeHeroChrome {
@@ -27,6 +27,11 @@ object HomeHeroChrome {
         else if (current == HomeStartIssue.None || current == HomeStartIssue.RustRuntime) observed
         else current
 
+    /** Rust offline website restoration requires a live rule receipt today. */
+    fun showPurposeRecovery(rustPreview: Boolean, loaded: Boolean, hasActiveProfile: Boolean,
+                            running: Boolean, targetRunning: Boolean?, toggleRequested: Boolean): Boolean =
+        !rustPreview && loaded && hasActiveProfile && !running && targetRunning == null && !toggleRequested
+
     fun showIssueDetails(state: HomeConnectionState, scope: HomeProxyScope, connectionIssue: HomeStartIssue): Boolean =
         (state == HomeConnectionState.Ready && connectionIssue != HomeStartIssue.None) ||
             (state == HomeConnectionState.Connected && scope != HomeProxyScope.Tun)
@@ -36,7 +41,7 @@ object HomeHeroChrome {
             (state == HomeConnectionState.Connected && scope != HomeProxyScope.Tun)
 
     fun showProfiles(state: HomeConnectionState, connectionIssue: HomeStartIssue): Boolean =
-        state == HomeConnectionState.Ready && connectionIssue == HomeStartIssue.RustProfile
+        state == HomeConnectionState.Ready && (connectionIssue == HomeStartIssue.RustProfile || connectionIssue == HomeStartIssue.RustWebsiteRoutes)
 
     // Preserve the existing Go presentation contract and its tests.
     fun showIssueDetails(state: HomeConnectionState, scope: HomeProxyScope, connectionIssue: Boolean): Boolean =
