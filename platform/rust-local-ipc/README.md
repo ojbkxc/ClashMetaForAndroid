@@ -538,4 +538,12 @@ automatic `LocalReadGrant` retirement on completion, failure, or drop.
   CSPRNG nonces via `libc::getrandom`).
 - Same-origin browser access alone is not authorization; no production launcher
   or live `Ready` engine claim is added.
-
+- Explicit verification: `control_fixture::tests::actual_control_fixture_web_status_once`
+  (gated on `control-fixture-status,local-web-status`) exercises the real
+  official Meow v0.34.1 binary on native AMD64 (`52937685792`, `342d3c1`) and
+  ARM64 (`52936453944`, `d4077d4`); opt-in example
+  `examples/local_web_status_browser_fixture.{rs,py}` warms isolated Chromium
+  151.0.7922.34 before binding the gateway, validates `GET /`, authenticated
+  `POST /v1/status`, replay refusal, and Node `StatusLocalHostPort` +
+  `model.mjs` (`OFFLINE -> 已停止 -> replay rejected -> retired`). ARM64
+  browser remains explicitly untested.
