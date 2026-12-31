@@ -1,0 +1,133 @@
+# Guarded same-source dual-APK tag release workflow (Go formal + Pure Rust manual preview).
+# Creates a new public tag (e.g. v2.0.4) targeting main HEAD and leaves v2.0.3 intact.
+name: Dual APK tag release
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Sign and verify both same-source APKs, or publish verified signed pair
+        required: true
+        type: choice
+        options:
+          - sign
+          - publish
+        default: sign
+      go-source:
+        description: Exact Build Debug Go CI RUN:ARTIFACT:APK_SHA256
+        required: true
+        type: string
+      rust-source:
+        description: Exact Verify pure Rust Android CI RUN:ARTIFACT:APK_SHA256
+        required: true
+        type: string
+      sign-run:
+        description: Publish only previous successful sign RUN:ATTEMPT
+        required: false
+        type: string
+      pair-proof:
+        description: Publish only independently verified signed pair ARTIFACT:ZIP_SHA256
+        required: false
+        type: string
+      confirm-publish:
+        description: Publish only confirm creating new public release tag while keeping v2.0.3 intact
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: android-stable-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GO_SOURCE: ${{ inputs.go-source }}
+  RUST_SOURCE: ${{ inputs.rust-source }}
+  RELEASE_OPERATION: ${{ inputs.operation }}
+  CONFIRM_PUBLISH: ${{ inputs.confirm-publish }}
+  GH_TOKEN: ${{ github.token }}
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  sign:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.operation == 'sign' && inputs.confirm-publish == false && inputs.sign-run == '' && inputs.pair-proof == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Setup Android verification and signing tools
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Run offline release and APK gate unit tests
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tools -p test_publish_dual_release.py
+          python3 -B -m unittest discover -s tools -p test_signed_rust_preview.py
+          python3 -B -m unittest discover -s tools -p test_pure_rust_apk.py
+          python3 -B -m unittest discover -s tools -p test_engine_apk.py
+      - name: Determine release tag from build.gradle.kts
+        id: meta
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^ *versionName = "\([^"]*\)"$/\1/p' build.gradle.kts)
+          [[ -n "$version" && "$version" != "2.0.3" ]]
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+      - name: Verify and sign both same-source APKs with historical CI keystore
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_STORE_PASSWORD:?}" "${SIGNING_KEY_ALIAS:?}" "${SIGNING_KEY_PASSWORD:?}"
+          python3 -B tools/publish_dual_release.py sign \
+            --go-source "$GO_SOURCE" --rust-source "$RUST_SOURCE" \
+            --bt "$ANDROID_HOME/build-tools/35.0.0" --work "$RUNNER_TEMP/cmfa-dual-tag"
+      - name: Upload verified signed pair artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-${{ steps.meta.outputs.tag }}-signed-pair-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cmfa-dual-tag/pair/
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
+
+  publish:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.operation == 'publish' && inputs.confirm-publish == true && inputs.sign-run != '' && inputs.pair-proof != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Setup Android verification tools
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Re-verify signed pair, publish new tag release and check all public assets
+        env:
+          SIGN_RUN: ${{ inputs.sign-run }}
+          PAIR_PROOF: ${{ inputs.pair-proof }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/publish_dual_release.py publish \
+            --go-source "$GO_SOURCE" --rust-source "$RUST_SOURCE" \
+            --sign-run "$SIGN_RUN" --pair-proof "$PAIR_PROOF" \
+            --bt "$ANDROID_HOME/build-tools/35.0.0" --work "$RUNNER_TEMP/cmfa-dual-tag-publish"
