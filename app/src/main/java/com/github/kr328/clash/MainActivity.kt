@@ -129,11 +129,8 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var pendingModeUntil = 0L
     private var nextModeRead = 0L
     private val homeReadback = HomeReadbackGate()
-    private data class HomeIpAttempt(val watch: ExitIpHomeMemory.Watch, val key: ExitIpHomeScope, val generation: Long)
     private var homeIpTarget: HomeIpAttempt? = null
     private var homeIpJob: Job? = null
-    private val homeIpAttempts = LinkedHashSet<HomeIpAttempt>()
-    private var homeIpLastStart = Long.MIN_VALUE
 
     private fun cancelHomeIp() {
         homeIpTarget = null
@@ -152,27 +149,22 @@ class MainActivity : BaseActivity<MainDesign>() {
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null } ?: return
         val generation = watch.generation.get()
-        fun sameRoute(attempt: HomeIpAttempt) = attempt.watch === watch && attempt.generation == generation &&
-            attempt.key.profile == profile && attempt.key.mode == mode && attempt.key.node == node
+        fun sameRoute(attempt: HomeIpAttempt) = attempt.sameRoute(watch.attemptEpoch, generation, profile, mode, node)
         if (homeIpTarget?.let { !sameRoute(it) } == true) cancelHomeIp()
-        if (homeIpJob?.isActive == true || homeIpAttempts.any(::sameRoute)) return
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (homeIpLastStart != Long.MIN_VALUE && now - homeIpLastStart < 30_000L) return
-        homeIpLastStart = now
+        val attempts = ExitIpHomeMemory.attempts
+        if (homeIpJob?.isActive == true || attempts.hasAttempted(::sameRoute)) return
+        val ticket = attempts.reserve(android.os.SystemClock.elapsedRealtime()) ?: return
         val prepared = try { ExitIpDialog.homeScope(applicationContext, watch, profile, mode, node) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null } ?: return
         val (key, checkedGeneration) = prepared
         if (!homeIpForeground() || !canDetectExitIp || epoch != homeReadback.epoch ||
             homeReadback.activeProfileId != profile || checkedGeneration != watch.generation.get()) return
-        val target = HomeIpAttempt(watch, key, checkedGeneration)
-        if (target in homeIpAttempts) return
+        val target = HomeIpAttempt(watch.attemptEpoch, key, checkedGeneration)
         homeIpTarget = target
-        homeIpAttempts.add(target)
-        if (homeIpAttempts.size > 64) homeIpAttempts.remove(homeIpAttempts.first())
         homeIpJob = lifecycleScope.launch {
             try {
-                ExitIpDialog.observeHome(applicationContext, watch, key, checkedGeneration) {
+                ExitIpDialog.observeHome(applicationContext, watch, target, ticket) {
                     homeIpForeground() && canDetectExitIp && homeIpTarget == target && epoch == homeReadback.epoch &&
                         homeReadback.activeProfileId == profile
                 }

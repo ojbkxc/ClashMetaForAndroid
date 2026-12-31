@@ -17,7 +17,11 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Only one foreground, in-memory observation. Network callbacks do not perform network I/O. */
 internal object ExitIpHomeMemory {
+    private val watchEpochs = AtomicLong()
+    internal val attempts = HomeExitIpAttemptGate()
+
     class Watch(val manager: ConnectivityManager) {
+        val attemptEpoch = watchEpochs.incrementAndGet()
         val generation = AtomicLong()
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = changed()
@@ -61,6 +65,8 @@ internal object ExitIpHomeMemory {
     fun clear(expected: Watch? = null) {
         val current = watch ?: return
         if (expected != null && current !== expected) return
+        current.generation.incrementAndGet()
+        attempts.retireReservations()
         observed = null
         watch = null
         Remote.broadcasts.removeObserver(current.broadcasts)

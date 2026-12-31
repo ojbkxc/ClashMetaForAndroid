@@ -12,6 +12,8 @@ import com.github.kr328.clash.service.model.HomeRouteReadback
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.ConnectionPool
@@ -55,7 +57,9 @@ internal object ExitIpDialog {
     private data class PathScope(val network: Network, val scope: ExitIpHomeScope, val generation: Long)
     private data class Observed(val value: ExitIpResult, val scope: ExitIpHomeScope, val generation: Long)
     private suspend fun lookup(context: Context, watch: ExitIpHomeMemory.Watch,
-                               expected: ExitIpHomeScope, expectedGeneration: Long): Observed? = withContext(Dispatchers.IO) {
+                               attempt: HomeIpAttempt, ticket: HomeExitIpAttemptGate.Preflight): Observed? = withContext(Dispatchers.IO) {
+        val expected = attempt.key
+        val expectedGeneration = attempt.generation
         val manager = watch.manager
         val generation = watch.generation
         kotlinx.coroutines.delay(200)
@@ -72,7 +76,13 @@ internal object ExitIpDialog {
                         it.generation == expectedGeneration } else null
         }, fetch = { scope ->
             observedScope = scope
-            if (generation.get() == scope.generation) fetch(scope.network) else null
+            currentCoroutineContext().ensureActive()
+            if (watch.attemptEpoch == attempt.watchEpoch && generation.get() == scope.generation &&
+                scope.scope == attempt.key && scope.generation == attempt.generation &&
+                ExitIpHomeMemory.attempts.commit(ticket, attempt, android.os.SystemClock.elapsedRealtime())) {
+                currentCoroutineContext().ensureActive()
+                if (generation.get() == scope.generation) fetch(scope.network) else null
+            } else null
         })
         val confirmed = observedScope
         if (confirmed != null && value != null && confirmed.generation == generation.get())
@@ -127,10 +137,10 @@ internal object ExitIpDialog {
             currentVpn(context, watch.manager) == net }
     }
 
-    suspend fun observeHome(context: Context, watch: ExitIpHomeMemory.Watch, scope: ExitIpHomeScope,
-                            generation: Long, mayPublish: () -> Boolean): Boolean {
-        if (!mayPublish()) return false
-        val result = lookup(context, watch, scope, generation) ?: return false
+    suspend fun observeHome(context: Context, watch: ExitIpHomeMemory.Watch, attempt: HomeIpAttempt,
+                            ticket: HomeExitIpAttemptGate.Preflight, mayPublish: () -> Boolean): Boolean {
+        if (!mayPublish() || watch.attemptEpoch != attempt.watchEpoch) return false
+        val result = lookup(context, watch, attempt, ticket) ?: return false
         if (!mayPublish()) return false
         return ExitIpHomeMemory.publish(watch, result.scope, result.generation, result.value)
     }
