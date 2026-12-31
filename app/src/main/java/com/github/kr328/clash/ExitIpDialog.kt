@@ -6,20 +6,12 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Process
-import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.lifecycleScope
 import com.github.kr328.clash.remote.StatusClient
 import com.github.kr328.clash.design.store.UiStore
 import com.github.kr328.clash.service.model.HomeRouteReadback
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.ConnectionPool
@@ -29,25 +21,12 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
 import java.net.Proxy
-import java.text.DateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** A one-shot, explicitly confirmed observation; no saved IP, background refresh or direct fallback. */
+/** A bounded foreground observation; no saved IP, background refresh or direct fallback. */
 internal object ExitIpDialog {
     private const val endpoint = "https://api.ip.sb/geoip"
     private const val maxBytes = 16384L
-
-    fun show(activity: AppCompatActivity) {
-        if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
-        MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.exit_ip_title)
-            .setMessage(R.string.exit_ip_consent)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.exit_ip_detect) { _, _ -> detect(activity) }
-            .show()
-    }
 
     private fun currentVpn(context: Context, manager: ConnectivityManager): Network? {
         // The owner identity cannot be reliably verified across old Android releases.
@@ -75,7 +54,8 @@ internal object ExitIpDialog {
 
     private data class PathScope(val network: Network, val scope: ExitIpHomeScope, val generation: Long)
     private data class Observed(val value: ExitIpResult, val scope: ExitIpHomeScope, val generation: Long)
-    private suspend fun lookup(context: Context, watch: ExitIpHomeMemory.Watch): Observed? = withContext(Dispatchers.IO) {
+    private suspend fun lookup(context: Context, watch: ExitIpHomeMemory.Watch,
+                               expected: ExitIpHomeScope, expectedGeneration: Long): Observed? = withContext(Dispatchers.IO) {
         val manager = watch.manager
         val generation = watch.generation
         kotlinx.coroutines.delay(200)
@@ -88,7 +68,8 @@ internal object ExitIpDialog {
                 ?: return@snapshot null
             if (before == generation.get() && currentVpn(context, manager) == network)
                 PathScope(network, ExitIpHomeScope(route.engine, route.profile, route.mode, route.node,
-                    session, network.networkHandle), before) else null
+                    session, network.networkHandle), before).takeIf { it.scope == expected &&
+                        it.generation == expectedGeneration } else null
         }, fetch = { scope ->
             observedScope = scope
             if (generation.get() == scope.generation) fetch(scope.network) else null
@@ -135,56 +116,22 @@ internal object ExitIpDialog {
         }
     }
 
-    private fun detect(activity: AppCompatActivity) {
-        if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
-        val progress = MaterialAlertDialogBuilder(activity).setTitle(R.string.exit_ip_title)
-            .setMessage(R.string.exit_ip_checking).setNegativeButton(android.R.string.cancel, null).create()
-        val watch = ExitIpHomeMemory.begin(activity.applicationContext)
-        val observer = object : DefaultLifecycleObserver {
-            override fun onStop(owner: LifecycleOwner) { progress.dismiss() }
-        }
-        val job = activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            val observed = try {
-                watch?.let { lookup(activity.applicationContext, it) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-            if (!progress.isShowing || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
-            activity.lifecycle.removeObserver(observer)
-            progress.setOnDismissListener(null)
-            progress.dismiss()
-            val result = observed?.takeIf { it.generation == watch?.generation?.get() }?.value
-            if (watch != null) {
-                if (result == null || observed == null ||
-                    !ExitIpHomeMemory.publish(watch, observed.scope, observed.generation, result))
-                    ExitIpHomeMemory.clear(watch)
-            }
-            val message = if (result == null) activity.getString(R.string.exit_ip_unknown) else {
-                val region = result.country?.let { Locale("", it).displayCountry }
-                    ?: activity.getString(R.string.exit_ip_region_unknown)
-                activity.getString(R.string.exit_ip_result, result.address,
-                    if (result.ipv6) "IPv6" else "IPv4", region,
-                    DateFormat.getDateTimeInstance().format(Date(result.measuredAt)))
-            }
-            val report = MaterialAlertDialogBuilder(activity).setTitle(R.string.exit_ip_title).setMessage(message)
-                .setPositiveButton(android.R.string.ok, null).create()
-            val dismissObserver = object : DefaultLifecycleObserver {
-                override fun onStop(owner: LifecycleOwner) { report.dismiss() }
-            }
-            activity.lifecycle.addObserver(dismissObserver)
-            report.setOnDismissListener { activity.lifecycle.removeObserver(dismissObserver) }
-            report.show()
-        }
-        // Cancel actual HTTP call if the operation or activity closes.
-        activity.lifecycle.addObserver(observer)
-        progress.setOnDismissListener {
-            activity.lifecycle.removeObserver(observer)
-            if (watch != null) ExitIpHomeMemory.clear(watch)
-            job.cancel()
-        }
-        progress.show()
-        job.start()
+    /** Snapshot identity before the bounded foreground attempt; no external network I/O here. */
+    suspend fun homeScope(context: Context, watch: ExitIpHomeMemory.Watch, profile: String,
+                          mode: String, node: String): Pair<ExitIpHomeScope, Long>? = withContext(Dispatchers.IO) {
+        val generation = watch.generation.get()
+        val net = currentVpn(context, watch.manager) ?: return@withContext null
+        val session = StatusClient(context).currentStatus()?.takeIf { it.tun == true }?.generation ?: return@withContext null
+        val scope = ExitIpHomeScope(BuildConfig.CORE_ENGINE, profile, mode, node, session, net.networkHandle)
+        (scope to generation).takeIf { scope.matches(scope) && generation == watch.generation.get() &&
+            currentVpn(context, watch.manager) == net }
+    }
+
+    suspend fun observeHome(context: Context, watch: ExitIpHomeMemory.Watch, scope: ExitIpHomeScope,
+                            generation: Long, mayPublish: () -> Boolean): Boolean {
+        if (!mayPublish()) return false
+        val result = lookup(context, watch, scope, generation) ?: return false
+        if (!mayPublish()) return false
+        return ExitIpHomeMemory.publish(watch, result.scope, result.generation, result.value)
     }
 }

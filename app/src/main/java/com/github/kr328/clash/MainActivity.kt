@@ -12,6 +12,8 @@ import com.github.kr328.clash.remote.Remote
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -109,6 +111,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private fun invalidateUpdatePath(reason: Int, serviceBoundary: Boolean = false) {
+        cancelHomeIp()
         val now = android.os.SystemClock.elapsedRealtime()
         updatePath.invalidateForRetry(now, reason, serviceBoundary)
         checkedWithVpn = false
@@ -126,6 +129,58 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var pendingModeUntil = 0L
     private var nextModeRead = 0L
     private val homeReadback = HomeReadbackGate()
+    private data class HomeIpAttempt(val watch: ExitIpHomeMemory.Watch, val key: ExitIpHomeScope, val generation: Long)
+    private var homeIpTarget: HomeIpAttempt? = null
+    private var homeIpJob: Job? = null
+    private val homeIpAttempts = LinkedHashSet<HomeIpAttempt>()
+    private var homeIpLastStart = Long.MIN_VALUE
+
+    private fun cancelHomeIp() {
+        homeIpTarget = null
+        homeIpJob?.cancel()
+        homeIpJob = null
+    }
+
+    private fun homeIpForeground() = activityStarted && !isFinishing && !isDestroyed &&
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && clashRunning && pendingMode == null &&
+        connectionTimeout?.isActive != true
+
+    private suspend fun MainDesign.maybeObserveHomeIp(profile: String, mode: String, node: String) {
+        if (!homeIpForeground() || !canDetectExitIp) { cancelHomeIp(); return }
+        val epoch = homeReadback.epoch
+        val watch = try { ExitIpHomeMemory.currentOrBegin(applicationContext) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null } ?: return
+        val generation = watch.generation.get()
+        fun sameRoute(attempt: HomeIpAttempt) = attempt.watch === watch && attempt.generation == generation &&
+            attempt.key.profile == profile && attempt.key.mode == mode && attempt.key.node == node
+        if (homeIpTarget?.let { !sameRoute(it) } == true) cancelHomeIp()
+        if (homeIpJob?.isActive == true || homeIpAttempts.any(::sameRoute)) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (homeIpLastStart != Long.MIN_VALUE && now - homeIpLastStart < 30_000L) return
+        homeIpLastStart = now
+        val prepared = try { ExitIpDialog.homeScope(applicationContext, watch, profile, mode, node) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null } ?: return
+        val (key, checkedGeneration) = prepared
+        if (!homeIpForeground() || !canDetectExitIp || epoch != homeReadback.epoch ||
+            homeReadback.activeProfileId != profile || checkedGeneration != watch.generation.get()) return
+        val target = HomeIpAttempt(watch, key, checkedGeneration)
+        if (target in homeIpAttempts) return
+        homeIpTarget = target
+        homeIpAttempts.add(target)
+        if (homeIpAttempts.size > 64) homeIpAttempts.remove(homeIpAttempts.first())
+        homeIpJob = lifecycleScope.launch {
+            try {
+                ExitIpDialog.observeHome(applicationContext, watch, key, checkedGeneration) {
+                    homeIpForeground() && canDetectExitIp && homeIpTarget == target && epoch == homeReadback.epoch &&
+                        homeReadback.activeProfileId == profile
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Failed observation remains hidden. */ }
+        }
+    }
+
     private val rustHomeTrafficRead = RustHomeTrafficReadGate<com.github.kr328.clash.service.remote.IRemoteService>()
     private var homeFetchSequence = 0L
     private var homeServiceBoundary = false
@@ -484,11 +539,6 @@ class MainActivity : BaseActivity<MainDesign>() {
                             design.scheduleTrafficHistoryRead(force = true)
                         MainDesign.Request.ClearTrafficHistory ->
                             design.takeTrafficHistoryClear()?.let { design.clearHomeTrafficHistory(it) }
-                        MainDesign.Request.OpenExitIp -> {
-                            if (activityStarted && clashRunning && design.canDetectExitIp &&
-                                connectionTimeout?.isActive != true && pendingMode == null)
-                                ExitIpDialog.show(this@MainActivity)
-                        }
                         MainDesign.Request.OpenPurposeRecovery -> {
                             if (activityStarted && !clashRunning && connectionTimeout?.isActive != true)
                                 design.openPurposeRecovery()
@@ -1026,6 +1076,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         // A busy lock does not prove a new value. Keep confirmed text for
         // this UUID only, but don't allow another mode tap until a fresh read.
         if (busy) {
+            cancelHomeIp()
             markHomeRouteUnconfirmed(pending = pendingMode != null)
         } else {
             val node = snapshot?.node?.takeIf {
@@ -1047,10 +1098,13 @@ class MainActivity : BaseActivity<MainDesign>() {
             if (!activityStarted || ticket != null && !homeReadback.accepts(ticket, snapshot?.profileId ?: ticket.profileId)) return
             applyHomeRoute(mode, node?.name, delay,
                 (snapshot?.sampledAtMs ?: 0L) + (node?.nodeFreshForMs ?: 0L).coerceIn(0L, 60_000L),
-                pending = pendingMode != null, observedIp = observedIp?.let(::compactHomeIp),
+                pending = pendingMode != null, observedIp = observedIp,
                 region = node?.takeIf { RouteLatencyLabel.isRemote(it.isGroup, it.type) }?.let {
                     com.github.kr328.clash.common.region.RouteRegionPreset.classifyAutomatic(it.name)
                 })
+            if (observedIp == null && confirmed && snapshot != null && mode != null && pendingMode == null && node != null)
+                maybeObserveHomeIp(snapshot.profileId, mode.name, node.name)
+            else if (!confirmed || node == null || pendingMode != null) cancelHomeIp()
         }
         // Only pending/busy refresh needs the fast cadence.
         nextModeRead = now + if (pendingMode != null || busy || !confirmed) 1_000L else 5_000L
@@ -1139,6 +1193,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     private fun formatBytes(bytes: Long): String = HomeAllowanceFormat.bytes(bytes)
 
     private fun invalidateHomeReadback() {
+        cancelHomeIp()
         homeReadback.invalidate()
         if (Clash.isRust) {
             rustHomeTrafficRead.confirm(null, homeReadback.epoch, null, null)
@@ -1237,7 +1292,13 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
+    override fun onPause() {
+        cancelHomeIp()
+        super.onPause()
+    }
+
     override fun onStop() {
+        cancelHomeIp()
         retireTrafficHistoryScope()
         if (historyClockRegistered) {
             unregisterReceiver(historyClockChanged)

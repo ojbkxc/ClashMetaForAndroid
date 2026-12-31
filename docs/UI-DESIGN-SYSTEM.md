@@ -83,7 +83,7 @@ Compile resources and the arm64 release package; preserve functional tests. Revi
 
 ## Settings and app routing
 
-- Home keeps active connections and the exit IP check. App settings show
+- Home keeps active connections and the passive, full observed exit IP next to the node, hiding unknown values. App settings show
   appearance, language and startup behavior first. The “Icons and notifications”
   row expands to show launcher visibility, recent apps and notification options.
   Its accessible state follows the disclosure arrow.

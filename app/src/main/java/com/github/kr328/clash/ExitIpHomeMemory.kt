@@ -45,7 +45,9 @@ internal object ExitIpHomeMemory {
     private var watch: Watch? = null
     private var observed: Observation? = null
 
-    // Main thread. Starting a new explicit check invalidates the previous observation.
+    // Main thread. Starting a new observation invalidates the previous one.
+    fun currentOrBegin(context: Context): Watch? = watch ?: begin(context)
+
     fun begin(context: Context): Watch? {
         clear()
         if (Build.VERSION.SDK_INT < 30) return null

@@ -22,7 +22,7 @@ class HomeActiveConnectionsEntryTest {
         assertTrue(design.resolve("MainDesign.kt").readText().contains(
             "binding.homeTrafficRanking.setOnOpenConnectionsListener { request(Request.OpenConnections) }"))
         val action = main.substringAfter("MainDesign.Request.OpenConnections -> {")
-            .substringBefore("MainDesign.Request.OpenExitIp ->")
+            .substringBefore("MainDesign.Request.RefreshTrafficHistory ->")
         assertTrue(action.contains("!connectionsLaunchPending && !isFinishing && !isDestroyed"))
         assertTrue(action.contains("design.trafficRankingVisibleNow()"))
         assertTrue(action.contains("design.canOpenActiveConnections(homeReadback.activeProfileId)"))

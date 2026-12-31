@@ -12,10 +12,10 @@ class ExitIpHomeScopeTest {
         val missing = initial.copy(node=null)
         assertFalse(missing.matches(missing))
     }
-    @Test fun v4StaysWholeAndLongV6KeepsBothEnds() {
-        assertEquals("123.123.123.123", compactHomeIp("123.123.123.123"))
-        val v6="2001:4860:1234:5678:9abc:def0:1234:5678"
-        assertEquals("2001:4860:…1234:5678", compactHomeIp(v6))
-        assertEquals("2001:4860::1", compactHomeIp("2001:4860::1"))
+    @Test fun v4AndLongV6RemainExact() {
+        val ip4 = "123.123.123.123"
+        val ip6 = "2001:4860:1234:5678:9abc:def0:1234:5678"
+        assertEquals(ip4, ExitIpResult.parse(ip4, null, 1L)?.address)
+        assertEquals(ip6, ExitIpResult.parse(ip6, null, 1L)?.address)
     }
 }

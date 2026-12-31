@@ -9,7 +9,3 @@ internal data class ExitIpHomeScope(
         node?.isNotBlank() == true && mode in setOf("Rule", "Global") &&
             session > 0L && this == other
 }
-
-/** IPv4 is always kept complete; compact IPv6 preserves both ends. */
-internal fun compactHomeIp(ip: String): String =
-    if (':' in ip && ip.length > 20) ip.take(10) + "…" + ip.takeLast(9) else ip

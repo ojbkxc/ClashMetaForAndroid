@@ -8,9 +8,8 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Places the single-line node name and its inline IP pill tightly together on
- * one row, with an optional plan line underneath. Supports RTL cleanly without
- * pushing the IP pill to the far trailing edge or wrapping onto a second line.
+ * Places the node name with its full observed IP. On narrow displays the IP
+ * gets its own naturally wrapping line rather than truncating either value.
  */
 class HomeNodeHeadlineLayout @JvmOverloads constructor(
     context: Context,
@@ -21,6 +20,7 @@ class HomeNodeHeadlineLayout @JvmOverloads constructor(
     var availableTitleWidthPx: Int = 0
         private set
 
+    private var ipStacked = false
     private val density get() = resources.displayMetrics.density
     private fun dp(value: Float) = (value * density).roundToInt()
 
@@ -40,38 +40,24 @@ class HomeNodeHeadlineLayout @JvmOverloads constructor(
         val bounded = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED
         val available = (MeasureSpec.getSize(widthMeasureSpec) - horizontalPadding).coerceAtLeast(0)
         val gap = dp(6f)
-        val minTitle = dp(56f)
-        val maxIp = dp(144f)
         val naturalHeight = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-
+        val fullWidth = if (bounded) MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST)
+            else MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         val ipVisible = ip.visibility != View.GONE
-        if (ipVisible) {
-            val ipMax = if (bounded) {
-                (available - minTitle - gap).coerceAtLeast(0).coerceAtMost(maxIp)
-            } else {
-                maxIp
-            }
-            ip.measure(MeasureSpec.makeMeasureSpec(ipMax, MeasureSpec.AT_MOST), naturalHeight)
-        }
+        if (ipVisible) ip.measure(fullWidth, naturalHeight)
+        title.measure(fullWidth, naturalHeight)
         val ipW = if (ipVisible) ip.measuredWidth else 0
         val ipH = if (ipVisible) ip.measuredHeight else 0
-
-        val titleMax = if (bounded) {
-            (available - if (ipW > 0) ipW + gap else 0).coerceAtLeast(0)
-        } else {
-            0
-        }
+        ipStacked = bounded && ipVisible && ipW > 0 &&
+            (title.measuredWidth + gap + ipW > available || ipH > title.measuredHeight + dp(4f))
+        val titleMax = if (bounded && !ipStacked && ipW > 0)
+            (available - ipW - gap).coerceAtLeast(0) else available
         availableTitleWidthPx = titleMax
-        val titleWidthSpec = if (bounded) {
-            MeasureSpec.makeMeasureSpec(titleMax, MeasureSpec.AT_MOST)
-        } else {
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-        }
-        title.measure(titleWidthSpec, naturalHeight)
+        if (bounded && !ipStacked && ipW > 0)
+            title.measure(MeasureSpec.makeMeasureSpec(titleMax, MeasureSpec.AT_MOST), naturalHeight)
         val titleW = if (title.visibility == View.GONE) 0 else title.measuredWidth
         val titleH = if (title.visibility == View.GONE) 0 else title.measuredHeight
-
-        val firstRowHeight = max(titleH, ipH)
+        val firstRowHeight = if (ipStacked) titleH + dp(2f) + ipH else max(titleH, ipH)
         val planVisible = plan.visibility != View.GONE
         if (planVisible) {
             val planWidthSpec = if (bounded) {
@@ -120,7 +106,7 @@ class HomeNodeHeadlineLayout @JvmOverloads constructor(
         val gap = dp(6f)
         val titleH = if (title.visibility == View.GONE) 0 else title.measuredHeight
         val ipH = if (ip.visibility == View.GONE) 0 else ip.measuredHeight
-        val firstRowHeight = max(titleH, ipH)
+        val firstRowHeight = if (ipStacked) titleH + dp(2f) + ipH else max(titleH, ipH)
 
         fun place(child: View, start: Int, y: Int) {
             if (child.visibility == View.GONE) return
@@ -128,9 +114,14 @@ class HomeNodeHeadlineLayout @JvmOverloads constructor(
             child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
         }
 
-        place(title, 0, paddingTop + (firstRowHeight - titleH).coerceAtLeast(0) / 2)
-        val ipStart = if (title.visibility == View.GONE) 0 else title.measuredWidth + gap
-        place(ip, ipStart, paddingTop + (firstRowHeight - ipH).coerceAtLeast(0) / 2)
+        if (ipStacked) {
+            place(title, 0, paddingTop)
+            place(ip, 0, paddingTop + titleH + dp(2f))
+        } else {
+            place(title, 0, paddingTop + (firstRowHeight - titleH).coerceAtLeast(0) / 2)
+            val ipStart = if (title.visibility == View.GONE) 0 else title.measuredWidth + gap
+            place(ip, ipStart, paddingTop + (firstRowHeight - ipH).coerceAtLeast(0) / 2)
+        }
         if (plan.visibility != View.GONE) {
             place(plan, 0, paddingTop + firstRowHeight + dp(2f))
         }

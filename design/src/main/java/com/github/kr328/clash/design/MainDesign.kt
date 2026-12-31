@@ -46,7 +46,6 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         Connect,
         Disconnect,
         OpenProxy,
-        OpenExitIp,
         OpenConnections,
         RefreshTrafficHistory,
         ClearTrafficHistory,
@@ -351,7 +350,6 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
             if (targetRunning != null) connectionIssue = HomeStartIssue.None
             if (targetRunning != null) rustStartIssueDetail = null
             this@MainDesign.targetRunning = targetRunning
-            updateExitIpActionEnabled()
             pauseTrafficRanking()
             renderHero()
         }
@@ -398,7 +396,6 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
     }
 
     private fun renderHero() {
-        updateExitIpActionEnabled()
         val state = HomeConnectionState.resolve(
             loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning
         )
@@ -712,7 +709,6 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         }
         button(binding.homeModeRule, TunnelState.Mode.Rule)
         button(binding.homeModeGlobal, TunnelState.Mode.Global)
-        updateExitIpActionEnabled()
     }
 
     suspend fun setModePending(pending: Boolean) = withContext(Dispatchers.Main) {
@@ -785,10 +781,6 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         get() = running && routeReadable && !modePending && targetRunning == null &&
             !toggleRequested && proxyScope == HomeProxyScope.Tun
 
-    private fun updateExitIpActionEnabled() {
-        binding.homeNodeIp.isEnabled = canDetectExitIp
-    }
-
     fun clearHomeExitIp() {
         if (homeNodeIp == null) return
         homeNodeIp = null
@@ -803,11 +795,8 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         val ip = binding.homeNodeIp
         val rawIp = homeNodeIp?.takeIf { name != null }
         val ipLabel = rawIp?.let { context.getString(R.string.home_observed_ip, it) }
-        ip.setTextIfChanged(rawIp ?: context.getString(R.string.settings_exit_ip_entry))
-        ip.setDescriptionIfChanged(listOfNotNull(
-            context.getString(R.string.settings_exit_ip_entry_summary), ipLabel,
-        ).joinToString(" · "))
-        updateExitIpActionEnabled()
+        ip.setTextIfChanged(rawIp)
+        ip.setVisibilityIfChanged(if (rawIp == null) View.GONE else View.VISIBLE)
         val directLatency = homeNodeDelay.takeIf { name != null }
         delay.setTextIfChanged(directLatency?.let { context.getString(R.string.home_node_delay_ms, it) })
         delay.setVisibilityIfChanged(if (directLatency == null) View.GONE else View.VISIBLE)
@@ -831,7 +820,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         val description = if (directLatency != null) {
             context.getString(R.string.home_node_delay_description, fullTitle, directLatency)
         } else fullTitle
-        binding.cardProxy.setDescriptionIfChanged(description)
+        binding.cardProxy.setDescriptionIfChanged(listOfNotNull(description, ipLabel).joinToString(" · "))
     }
 
     suspend fun setProfileCard(
@@ -922,11 +911,9 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         if (action == Request.Connect || action == Request.Disconnect) {
             if (toggleRequested) return
             toggleRequested = true
-            updateExitIpActionEnabled()
             renderHero()
             if (!requests.trySend(action).isSuccess) {
                 toggleRequested = false
-                updateExitIpActionEnabled()
                 renderHero()
             }
             return
@@ -935,7 +922,6 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
     }
 
     fun request(request: Request) {
-        if (request == Request.OpenExitIp && !canDetectExitIp) return
         val modeRequest = request == Request.ModeRule || request == Request.ModeGlobal
         if (modeRequest) {
             val desired = if (request == Request.ModeRule) TunnelState.Mode.Rule else TunnelState.Mode.Global

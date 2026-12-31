@@ -15,7 +15,7 @@ class HomeExitIpEntryTest {
     private fun layout(name: String) = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
         .newDocumentBuilder().parse(repo.resolve("design/src/main/res/layout/$name.xml"))
 
-    @Test fun oneSharedHomeEntryIsReachableAndSeparateFromProxySelection() {
+    @Test fun oneSharedPassiveAddressIsInsideTheProxySelectionCard() {
         val nodes = layout("design_main").getElementsByTagName("*")
         val elements = (0 until nodes.length).map { nodes.item(it) as Element }
         val action = elements.single { it.getAttributeNS(android, "id") == "@+id/home_node_ip" }
@@ -32,16 +32,15 @@ class HomeExitIpEntryTest {
         assertEquals(listOf(title, action, plan), children)
         assertEquals("@+id/home_node_summary", (headline.parentNode as Element).getAttributeNS(android, "id"))
         assertTrue(proxy.getAttributeNS(android, "onClick").contains("Request.OpenProxy"))
-        assertTrue(action.tagName.endsWith("MaterialButton"))
-        assertEquals("48dp", action.getAttributeNS(android, "minHeight"))
+        assertEquals("TextView", action.tagName)
         assertEquals("wrap_content", action.getAttributeNS(android, "layout_height"))
-        assertEquals("true", action.getAttributeNS(android, "singleLine"))
-        assertEquals("1", action.getAttributeNS(android, "maxLines"))
-        assertEquals("middle", action.getAttributeNS(android, "ellipsize"))
+        assertEquals("false", action.getAttributeNS(android, "singleLine"))
+        assertFalse(action.hasAttributeNS(android, "ellipsize"))
+        assertFalse(action.hasAttributeNS(android, "maxLines"))
         assertEquals("tnum", action.getAttributeNS(android, "fontFeatureSettings"))
-        assertEquals("@string/settings_exit_ip_entry", action.getAttributeNS(android, "text"))
-        assertEquals("@string/settings_exit_ip_entry_summary", action.getAttributeNS(android, "contentDescription"))
-        assertEquals(1, elements.count { it.getAttributeNS(android, "onClick").contains("Request.OpenExitIp") })
+        assertEquals("gone", action.getAttributeNS(android, "visibility"))
+        assertFalse(action.hasAttributeNS(android, "onClick"))
+        assertEquals(0, elements.count { it.getAttributeNS(android, "onClick").contains("Request.OpenExitIp") })
         assertFalse(read("design/src/main/res/layout/design_settings.xml").contains("Request.OpenExitIp"))
         for (locale in listOf("values", "values-zh", "values-zh-rHK", "values-zh-rTW")) {
             val xml = read("design/src/main/res/$locale/network_session_settings.xml")
@@ -49,25 +48,32 @@ class HomeExitIpEntryTest {
         }
     }
 
-    @Test fun onlyExplicitHomeRequestReusesTheSameConsentAndVpnuPathForBothEngines() {
+    @Test fun foregroundObservationUsesSameVerifiedVpnForBothEngines() {
         val main = read("app/src/main/java/com/github/kr328/clash/MainActivity.kt")
         val settings = read("app/src/main/java/com/github/kr328/clash/SettingsActivity.kt")
         val design = read("design/src/main/java/com/github/kr328/clash/design/MainDesign.kt")
-        val dialog = read("app/src/main/java/com/github/kr328/clash/ExitIpDialog.kt")
-        assertEquals(1, Regex("ExitIpDialog\\.show\\(").findAll(main).count())
+        val observer = read("app/src/main/java/com/github/kr328/clash/ExitIpDialog.kt")
+        assertFalse(main.contains("Request.OpenExitIp"))
         assertFalse(settings.contains("ExitIpDialog.show"))
-        val route = main.substringAfter("MainDesign.Request.OpenExitIp ->").substringBefore("MainDesign.Request.OpenPurposeRecovery")
-        assertTrue(route.contains("activityStarted && clashRunning && design.canDetectExitIp"))
-        assertTrue(route.contains("connectionTimeout?.isActive != true && pendingMode == null"))
-        assertTrue(route.contains("ExitIpDialog.show(this@MainActivity)"))
-        assertFalse(route.contains("Clash.isRust"))
-        assertTrue(design.contains("if (request == Request.OpenExitIp && !canDetectExitIp) return"))
+        assertTrue(main.contains("maybeObserveHomeIp(snapshot.profileId, mode.name, node.name)"))
+        assertTrue(main.contains("lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)"))
+        assertTrue(main.contains("homeIpAttempts.any(::sameRoute)"))
+        assertTrue(main.contains("now - homeIpLastStart < 30_000L"))
+        assertTrue(main.contains("override fun onPause() {\n        cancelHomeIp()"))
+        assertTrue(main.contains("observedIp = observedIp"))
+        assertFalse(main.contains("compactHomeIp"))
         assertTrue(design.contains("running && routeReadable && !modePending && targetRunning == null"))
         assertTrue(design.contains("proxyScope == HomeProxyScope.Tun"))
-        assertTrue(design.contains("rawIp ?: context.getString(R.string.settings_exit_ip_entry)"))
-        assertTrue(dialog.contains("setPositiveButton(R.string.exit_ip_detect)"))
-        assertTrue(dialog.contains("caps.ownerUid == Process.myUid()"))
-        assertTrue(dialog.contains(".socketFactory(network.socketFactory)"))
-        assertTrue(dialog.contains(".proxy(Proxy.NO_PROXY)"))
+        assertTrue(design.contains("ip.setTextIfChanged(rawIp)"))
+        assertTrue(design.contains("if (rawIp == null) View.GONE else View.VISIBLE"))
+        assertTrue(observer.contains("caps.ownerUid == Process.myUid()"))
+        assertTrue(observer.contains(".socketFactory(network.socketFactory)"))
+        assertTrue(observer.contains(".proxy(Proxy.NO_PROXY)"))
+        assertTrue(observer.contains(".followRedirects(false)"))
+        assertTrue(observer.contains("if (!mayPublish()) return false"))
+        assertFalse(observer.contains("MaterialAlertDialogBuilder"))
+        val layout = read("design/src/main/java/com/github/kr328/clash/design/view/HomeNodeHeadlineLayout.kt")
+        assertTrue(layout.contains("ipStacked"))
+        assertTrue(layout.contains("place(ip, 0, paddingTop + titleH + dp(2f))"))
     }
 }

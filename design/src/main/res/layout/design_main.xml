@@ -364,35 +364,20 @@
                                     android:importantForAccessibility="no"
                                     android:text="@string/home_choose_node" />
 
-                                <!-- One explicit single-line observation pill right after the node name. -->
-                                <com.google.android.material.button.MaterialButton
+                                <!-- The actual observed address: no separate action or placeholder. -->
+                                <TextView
                                     android:id="@+id/home_node_ip"
-                                    style="@style/Widget.MaterialComponents.Button.TextButton"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:minWidth="48dp"
-                                    android:minHeight="48dp"
-                                    android:maxWidth="144dp"
-                                    android:insetTop="10dp"
-                                    android:insetBottom="10dp"
-                                    android:insetLeft="0dp"
-                                    android:insetRight="0dp"
-                                    android:paddingStart="8dp"
-                                    android:paddingEnd="8dp"
-                                    android:gravity="center"
-                                    android:singleLine="true"
-                                    android:maxLines="1"
-                                    android:ellipsize="middle"
-                                    android:textAllCaps="false"
                                     android:textColor="?attr/colorTextSecondary"
-                                    android:textSize="11sp"
+                                    android:textSize="12sp"
                                     android:fontFeatureSettings="tnum"
-                                    android:text="@string/settings_exit_ip_entry"
-                                    android:contentDescription="@string/settings_exit_ip_entry_summary"
-                                    android:enabled="false"
-                                    android:onClick="@{() -> self.request(Request.OpenExitIp)}"
-                                    app:backgroundTint="?attr/colorSubtlePill"
-                                    app:cornerRadius="100dp" />
+                                    android:singleLine="false"
+                                    android:breakStrategy="simple"
+                                    android:hyphenationFrequency="none"
+                                    android:textDirection="ltr"
+                                    android:importantForAccessibility="no"
+                                    android:visibility="gone" />
 
                                 <TextView
                                     android:id="@+id/home_node_plan"

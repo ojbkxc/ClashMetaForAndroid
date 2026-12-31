@@ -4,6 +4,8 @@
 
 **当前版本 v2.0.4（200049）** · [Android 发布页](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/v2.0.4) · [Go 正式 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-alpha-arm64-v8a.apk) · [纯 Rust 手动试用 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-rust-pure-alpha-arm64-v8a-manual-preview.apk) · [多平台 Rust 核心/CLI 预览 (`desktop-v2.0.4`)](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/desktop-v2.0.4)
 
+**首页出口 IP：** 默认在 Android 30+ 的首页前台、已确认本应用 VPN 路径时，对新的连接/节点/网络范围有限次请求 `https://api.ip.sb/geoip`，直接显示本次实际观测地址。该服务可以看到请求实际出口 IP；不发送订阅、账号、节点凭据，不写盘、不后台轮询、无直连回退。规则模式下该地址是检测请求命中的实际出口，并非所有网站都必然通过同一节点；失败或未验证时留空。
+
 ## 设计哲学与接手规范
 
 **原生集成优先、可选扩展预留。** 迁移 Rust 的核心目标是同等功能下更强的真实运行性能、更少 CPU/内存/后台资源和更小实际安装体积。普通规则及已支持的基础功能原生内置；按新架构优先开发独立选装的 WASM 宿主和签名数据包，AI/AIGX 网关以可选连接器方式对接，核心只提供受控接口。
