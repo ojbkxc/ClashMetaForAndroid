@@ -12,6 +12,8 @@ description = "Single-session private Linux read-only IPC, not a management serv
 pathname-tests = []
 # Explicit native control-only fixture source, not a product service.
 control-fixture-status = ["lxseek-rust-host/control-fixture"]
+# Explicit opt-in one-shot loopback HTTP status gateway, not a default listener or service.
+local-web-status = []
 
 [dependencies]
 lxseek-rust-control = { path = "../rust-control" }

@@ -31,7 +31,7 @@ jobs:
           python3 tools/globe-atlas/export_web_globe_texture.py --check
       - name: Verify offline model and static safety
         working-directory: platform/web-ui
-        run: node --test tests/model.test.mjs tests/static.test.mjs tests/globe-model.test.mjs tests/globe-texture.test.mjs tests/plugin-model.test.mjs
+        run: node --test tests/model.test.mjs tests/static.test.mjs tests/globe-model.test.mjs tests/globe-texture.test.mjs tests/plugin-model.test.mjs tests/plugin-local-port.test.mjs tests/status-local-port.test.mjs
   projection:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

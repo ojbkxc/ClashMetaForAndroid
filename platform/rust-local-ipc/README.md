@@ -515,3 +515,27 @@ native IPC test and explicitly records browser untested, not passed.
 Browser-only synthetic-shape smoke tests cannot create that CI receipt
 or substitute for actual authenticated native IPC. There is no general
 browser transport, live VPN/data-plane proof, production startup or release.
+
+## Opt-in one-shot loopback HTTP status gateway (`local-web-status`)
+
+Feature `local-web-status` (off by default, zero new crate dependencies) adds
+an optional one-shot IPv4 loopback (`127.0.0.1:0`) HTTP read-only adapter
+(`BrokerAuthorization::bind_web_status` -> `LocalWebStatusGateway::serve_one`,
+plus `bind_control_fixture_web_status` / `serve_control_fixture` when
+`control-fixture-status` is also enabled). It reuses the exact same
+`BrokerScope` double-read fence, shared `build_status_projection` v1 serializer,
+`decode_local_status` double-check, original authorization deadline, and
+automatic `LocalReadGrant` retirement on completion, failure, or drop.
+
+- No default listener, caller-supplied bind address, accept loop, retry, CORS,
+  cookies, or write/management endpoints.
+- Accepts at most two IPv4 loopback connections: an optional neutral static
+  `GET /` (credentials forbidden) and one authenticated `POST /v1/status` with
+  `Content-Length: 0`, strict `Host`/`Origin`/`Referer`/`Sec-Fetch-*` checks,
+  header allowlist, zero pipelined surplus bytes, and opaque one-use
+  `NativeWebStatusHandoff` headers (`authorization: Lxseek-Status <64-hex>`,
+  `x-lxseek-csrf`, `x-lxseek-owner`, `x-lxseek-version`, `x-lxseek-epoch`,
+  CSPRNG nonces via `libc::getrandom`).
+- Same-origin browser access alone is not authorization; no production launcher
+  or live `Ready` engine claim is added.
+

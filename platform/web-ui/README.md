@@ -161,3 +161,15 @@ retirement behavior as above. It is not a browser bridge or production
 adapter. Do not add the test file to the static deploy allowlist. The
 separate production entry remains OFFLINE until a reviewed host provides
 a real authorized transport.
+
+### Typed offline local host status port (`status-local-port.mjs`)
+
+`status-local-port.mjs` provides `StatusLocalHostPort`, a fetch-free,
+storage-free, timer-free session wrapper mirroring `plugin-local-port.mjs`
+around `ProjectionSessionFence`. A trusted native host adapter may supply a
+typed `{ read(scope), retire(scope) }` closure bound to an authenticated
+`(owner, host)` scope; the port starts `OFFLINE`, serializes reads without
+overlap, admits only strictly monotonic v1 status frames for the exact scope,
+and fails closed to `OFFLINE` (calling `retire(scope)` once) on any foreign,
+stale, malformed, or disconnected response. Production `main.mjs` and
+`index.html` remain strictly offline.

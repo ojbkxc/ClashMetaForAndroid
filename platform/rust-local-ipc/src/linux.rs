@@ -430,28 +430,14 @@ fn serve_connected(
     )
 }
 
-fn serve_connected_fenced(
-    mut stream: UnixStream,
+fn build_status_projection(
     grant: &LocalReadGrant,
     deadline: Instant,
     journal: &HostJournal,
     lifecycle: &Lifecycle,
     control: &mut ControlState,
-    fence: PublicationFence<'_, impl Fn() -> Result<(), IpcError>>,
-) -> Result<(), IpcError> {
-    grant.active(deadline)?;
-    journal_fence(journal, lifecycle, grant.owner)?;
-    (fence.check)()?;
-    // Authenticate at kernel connection admission before parsing input.
-    if peer_uid(&stream)? != grant.uid {
-        return Err(IpcError::Unauthorized);
-    }
-    stream.set_nonblocking(true).map_err(|_| IpcError::Io)?;
-    let request = read_request(&mut stream, grant, deadline)?;
-    match request {
-        Request::ReadStatus => {}
-        _ => return Err(IpcError::Unsupported),
-    }
+    fence: &PublicationFence<'_, impl Fn() -> Result<(), IpcError>>,
+) -> Result<Vec<u8>, IpcError> {
     (fence.check)()?;
     let before_j = journal_fence(journal, lifecycle, grant.owner)?;
     let now = grant.active(deadline)?;
@@ -517,6 +503,32 @@ fn serve_connected_fenced(
     if journal_fence(journal, lifecycle, grant.owner)? != after_j {
         return Err(IpcError::Stale);
     }
+    Ok(payload)
+}
+
+fn serve_connected_fenced(
+    mut stream: UnixStream,
+    grant: &LocalReadGrant,
+    deadline: Instant,
+    journal: &HostJournal,
+    lifecycle: &Lifecycle,
+    control: &mut ControlState,
+    fence: PublicationFence<'_, impl Fn() -> Result<(), IpcError>>,
+) -> Result<(), IpcError> {
+    grant.active(deadline)?;
+    journal_fence(journal, lifecycle, grant.owner)?;
+    (fence.check)()?;
+    // Authenticate at kernel connection admission before parsing input.
+    if peer_uid(&stream)? != grant.uid {
+        return Err(IpcError::Unauthorized);
+    }
+    stream.set_nonblocking(true).map_err(|_| IpcError::Io)?;
+    let request = read_request(&mut stream, grant, deadline)?;
+    match request {
+        Request::ReadStatus => {}
+        _ => return Err(IpcError::Unsupported),
+    }
+    let payload = build_status_projection(grant, deadline, journal, lifecycle, control, &fence)?;
     let mut frame = Vec::with_capacity(4 + payload.len());
     frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
     frame.extend_from_slice(&payload);

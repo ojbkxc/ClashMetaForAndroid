@@ -11,6 +11,10 @@ use lxseek_rust_module_lifecycle::{Child, Command, Manager, Ticket};
 mod control_fixture;
 #[cfg(feature = "control-fixture-status")]
 pub use control_fixture::ControlFixtureReadSources;
+#[cfg(feature = "local-web-status")]
+mod web_gateway;
+#[cfg(feature = "local-web-status")]
+pub use web_gateway::{LocalWebStatusGateway, NativeWebStatusHandoff, MAX_WEB_STATUS_SESSION_MS};
 
 pub const MAX_BROKER_GRANTS: usize = 256;
 
