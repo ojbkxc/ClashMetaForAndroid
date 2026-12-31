@@ -113,10 +113,53 @@ def require_jni_hosted_ci():
         raise RuntimeError("Hosted CI isolated JNI fixture required")
 
 
+JNI_PHASES = ("VM", "LIBRARY", "HOME", "INIT", "HOME_SET", "SYSTEM_DNS", "NEGATIVE", "VALIDATE",
+              "FIRST_START", "FIRST_STOP", "SECOND_START", "SECOND_STOP")
+JNI_ASSERTIONS = frozenset((
+    "controller status framing", "old controller still accepting connections", "stopped engine",
+    "retired secret", "stopped IPv6", "fixture starts without primary", "malformed YAML rejected",
+    "missing config must not fallback", "failed validation and start do not create primary",
+    "actual JNI validates synthetic config", "successful validation does not create primary",
+    "distinct restart port", "actual JNI start", "engine ownership", "native family readback",
+    "actual loopback auth", "retired credential rejected", "duplicate start leaves current owner",
+    "authored synthetic primary unchanged", "arguments", "fixture home basename",
+))
+
+
 def verify_jni_receipt(stdout, stderr, returncode):
-    if (returncode != 0 or stdout.splitlines().count(JNI_LIFECYCLE_RECEIPT) != 1 or
-            "WARNING in native method" in stdout + stderr):
-        raise RuntimeError("Expected exactly one successful warning-free JNI lifecycle receipt")
+    lines = stdout.splitlines()
+    count = lines.count(JNI_LIFECYCLE_RECEIPT)
+    warning = "WARNING in native method" in stdout + stderr
+    if returncode == 0 and count == 1 and not warning:
+        return
+    phases = [p for p in JNI_PHASES if f"PINNED_JNI_PHASE:{p}" in lines]
+    phase = phases[-1] if phases else ("LOOPBACK_READY" if "PINNED_JNI_ISOLATION:LO" in lines else "NOT_ENTERED")
+    assertion = "UNKNOWN"
+    prefix = 'Exception in thread "main" java.lang.AssertionError: '
+    for line in stderr.splitlines():
+        if line.startswith(prefix) and line[len(prefix):] in JNI_ASSERTIONS:
+            assertion = line[len(prefix):]
+            break
+    # Report only allowlisted stage and assertion labels, never child output.
+    reason = "unclassified"
+    if warning:
+        reason = "jni-warning"
+    elif returncode in (124, 137):
+        reason = "timeout-or-killed"
+    elif phase in ("NOT_ENTERED", "LOOPBACK_READY") and any(
+            line.startswith(("sudo:", "unshare:", "runuser:", "RTNETLINK answers:")) for line in stderr.splitlines()):
+        reason = "isolation-or-launch"
+    elif "java.lang.UnsatisfiedLinkError" in stderr:
+        reason = "jni-linkage"
+    elif assertion != "UNKNOWN":
+        reason = "fixture-assertion"
+    elif returncode != 0:
+        reason = "process-exit"
+    elif count != 1:
+        reason = "receipt-count"
+    status = returncode if type(returncode) is int and -255 <= returncode <= 255 else "unknown"
+    raise RuntimeError(f"JNI lifecycle failed: reason={reason}; exit={status}; receipts={min(count, 2)}; "
+                       f"phase={phase}; assertion={assertion}")
 
 
 def verify_jni_lifecycle(crate, tmp):
@@ -157,14 +200,17 @@ def verify_jni_lifecycle(crate, tmp):
     home = tmp / "jni-lifecycle-private"
     home.mkdir(mode=0o700)
     command = [sudo, "-n", unshare, "--net", "--", "/bin/bash", "-p", "-ceu",
-               '"$1" link set lo up; shift; exec "$@"', "jni-loopback", ip,
+               '"$1" link set lo up; printf "%s\\n" PINNED_JNI_ISOLATION:LO; shift; exec "$@"', "jni-loopback", ip,
                runuser, "-u", owner, "--", "/usr/bin/env", "-i", "PATH=/usr/bin:/bin",
                f"HOME={home}", f"XDG_CONFIG_HOME={home}", timeout, "--signal=TERM", "--kill-after=5s", "165s",
                str(Path(java).resolve()),
                "-ea", "-Xcheck:jni", "-Xss1m", "-cp", str(classes),
                "io.github.madeye.meow.core.MeowCore", str(libraries[0]), str(home / "meow")]
-    result = subprocess.run(command, cwd=home, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, timeout=180, check=False)
+    try:
+        result = subprocess.run(command, cwd=home, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, timeout=180, check=False)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("JNI lifecycle timed out; no complete receipt") from None
     verify_jni_receipt(result.stdout, result.stderr, result.returncode)
     print(JNI_LIFECYCLE_RECEIPT)
 

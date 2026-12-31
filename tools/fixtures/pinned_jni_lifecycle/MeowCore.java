@@ -70,8 +70,11 @@ public final class MeowCore {
     }
     private void exercise(Path home) throws Exception {
         nativeInit();
+        System.out.println("PINNED_JNI_PHASE:INIT");
         nativeSetHomeDir(home.toString());
+        System.out.println("PINNED_JNI_PHASE:HOME_SET");
         nativeSetSystemDns(new String[0]);
+        System.out.println("PINNED_JNI_PHASE:SYSTEM_DNS");
         stopped();
         Path file = home.resolve("config.yaml");
         check(!Files.exists(file), "fixture starts without primary");
@@ -82,6 +85,7 @@ public final class MeowCore {
         stopped();
         retired(vacant);
         check(!Files.exists(file), "failed validation and start do not create primary");
+        System.out.println("PINNED_JNI_PHASE:NEGATIVE");
         // Listenerless reject-only route. Unused proxy and DNS use numeric loopback only.
         String config = """
             mode: rule
@@ -103,6 +107,7 @@ public final class MeowCore {
         stopped();
         check(!Files.exists(file), "successful validation does not create primary");
         Files.writeString(file, config, StandardOpenOption.CREATE_NEW);
+        System.out.println("PINNED_JNI_PHASE:VALIDATE");
         int previous = -1;
         String previousSecret = null;
         try {
@@ -118,12 +123,14 @@ public final class MeowCore {
                 if (previousSecret != null) check(status(p, previousSecret) == 401, "retired credential rejected");
                 check(start(p, secret(), ipv6) != 0 && current.equals(nativeApiSecret()) &&
                     status(p, current) == 200, "duplicate start leaves current owner");
+                System.out.println(ipv6 ? "PINNED_JNI_PHASE:SECOND_START" : "PINNED_JNI_PHASE:FIRST_START");
                 nativeStopEngine();
                 stopped();
                 retired(p);
                 nativeStopEngine();
                 stopped();
                 check(Files.readString(file).equals(config), "authored synthetic primary unchanged");
+                System.out.println(ipv6 ? "PINNED_JNI_PHASE:SECOND_STOP" : "PINNED_JNI_PHASE:FIRST_STOP");
                 previous = p;
                 previousSecret = current;
             }
@@ -136,10 +143,13 @@ public final class MeowCore {
     }
     public static void main(String[] args) throws Exception {
         check(args.length == 2, "arguments");
+        System.out.println("PINNED_JNI_PHASE:VM");
         System.load(Path.of(args[0]).toAbsolutePath().toString());
+        System.out.println("PINNED_JNI_PHASE:LIBRARY");
         Path home = Path.of(args[1]).toAbsolutePath();
         check(home.getFileName().toString().equals("meow"), "fixture home basename");
         Files.createDirectory(home);
+        System.out.println("PINNED_JNI_PHASE:HOME");
         new MeowCore().exercise(home);
     }
 }

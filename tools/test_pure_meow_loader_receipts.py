@@ -143,6 +143,22 @@ class JniLifecycleReceiptTest(unittest.TestCase):
                                      "RUNNER_ENVIRONMENT": "self-hosted"}, clear=True), self.assertRaises(RuntimeError):
             require_jni_hosted_ci()
 
+    def test_failure_receipt_discloses_only_finite_stage_labels(self):
+        out = "PINNED_JNI_PHASE:VM\nPINNED_JNI_PHASE:HOME_SET\nfixture-private-credential\n"
+        err = 'Exception in thread "main" java.lang.AssertionError: retired secret\n/private/fixture/token'
+        with self.assertRaises(RuntimeError) as failure:
+            verify_jni_receipt(out, err, 1)
+        self.assertEqual(str(failure.exception),
+                         "JNI lifecycle failed: reason=fixture-assertion; exit=1; receipts=0; phase=HOME_SET; assertion=retired secret")
+        with self.assertRaises(RuntimeError) as failure:
+            verify_jni_receipt("", 'unshare: /private/fixture/token', 1)
+        self.assertEqual(str(failure.exception),
+                         "JNI lifecycle failed: reason=isolation-or-launch; exit=1; receipts=0; phase=NOT_ENTERED; assertion=UNKNOWN")
+        with self.assertRaises(RuntimeError) as failure:
+            verify_jni_receipt("PINNED_JNI_ISOLATION:LO", 'Exception in thread "main" java.lang.AssertionError: fixture-private-credential', 1)
+        self.assertEqual(str(failure.exception),
+                         "JNI lifecycle failed: reason=process-exit; exit=1; receipts=0; phase=LOOPBACK_READY; assertion=UNKNOWN")
+
     def test_exact_warning_free_receipt(self):
         good = JNI_LIFECYCLE_RECEIPT + "\n"
         verify_jni_receipt(good, "", 0)
