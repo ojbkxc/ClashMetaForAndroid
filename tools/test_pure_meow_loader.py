@@ -31,6 +31,7 @@ GEO_FIXTURE = ROOT / "tools/fixtures/geo-mmdb/GeoIP2-Country-Test.mmdb"
 GEO_SHA256 = "36d2b906033bf2d0337f0600e9ff7bba7120671ec32ac5418c986c39f5490274"
 OFFLINE_NATIVE_PARAMS_TESTS = {"offline_meow_native_params::common_native_parameters_reach_pinned_loader"}
 OFFLINE_STATIC_SELECT_TESTS = {"offline_meow_static_select::static_select_include_all_reaches_pinned_loader"}
+OFFLINE_FALLBACK_GEOSITE_TESTS = {"offline_meow_fallback_geosite::pinned_meow_fallback_geosite_gap"}
 STATIC_SELECT_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/static_select_include_all.yaml"
 STATIC_SELECT_SHA256 = "a44e455dc0540fbf67e51688581ad2fcb957bd9a34f2fa18f4c06e27d61e76b3"
 NATIVE_PARAMS_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/native_parameter_parity.yaml"
@@ -349,12 +350,58 @@ def verify_jni_lifecycle(crate, tmp):
     print(JNI_LIFECYCLE_RECEIPT)
 
 
+def verify_fallback_geosite_gap(crate, command, env):
+    """Reuse the compiled FFI lib-test target, running only this probe under seccomp."""
+    home = crate / "fallback-geosite-home"
+    subprocess.run([sys.executable, "-B", str(ROOT / "tools/fixtures/fallback_geosite_fixture.py"),
+                    str(home)], check=True)
+    probe_env = dict(env)
+    probe_env.update(HOME=str(home), XDG_CONFIG_HOME=str(home), CARGO_NET_OFFLINE="true",
+                     CMFA_FALLBACK_GEOSITE_FIXTURE="1")
+    built = subprocess.run(command + ["--offline", "--no-run", "--message-format=json"],
+                           cwd=crate, env=probe_env, text=True, stdout=subprocess.PIPE, check=True)
+    rows = [json.loads(line) for line in built.stdout.splitlines()]
+    paths = [Path(row["executable"]) for row in rows
+             if row.get("reason") == "compiler-artifact" and
+             row.get("target", {}).get("name") == "meow_android_ffi" and
+             row.get("profile", {}).get("test") is True and row.get("executable")]
+    if len(paths) != 1:
+        raise RuntimeError("Expected one exact compiled Meow FFI lib-test executable")
+    binary = paths[0]
+    target = Path(probe_env.get("CARGO_TARGET_DIR", crate / "target"))
+    if not target.is_absolute():
+        target = crate / target
+    if (not binary.is_absolute() or binary.resolve(strict=True) != binary or
+            not binary.is_file() or not binary.is_relative_to(target.resolve(strict=True))):
+        raise RuntimeError("Meow FFI lib-test executable outside expected target")
+    deny = home / "deny_socket"
+    subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-Werror",
+                    str(ROOT / "tools/fixtures/rust-region-private/deny_network_linux_x86_64.c"),
+                    "-o", str(deny)], check=True)
+    launcher = home / "run-probe"
+    launcher.write_text('#!/bin/sh\nexec "$CMFA_FALLBACK_RUST_TEST_BIN" '
+                        'offline_meow_fallback_geosite::pinned_meow_fallback_geosite_gap '
+                        '--exact --format pretty --test-threads=1\n', encoding="ascii")
+    launcher.chmod(0o700)
+    probe_env["CMFA_FALLBACK_RUST_TEST_BIN"] = str(binary)
+    result = subprocess.run([str(deny), str(launcher)], cwd=crate, env=probe_env,
+                            stdout=subprocess.PIPE, text=True, timeout=60, check=False)
+    print(result.stdout)
+    result.check_returncode()
+    verify_results(result.stdout, OFFLINE_FALLBACK_GEOSITE_TESTS)
+    print("SCOPE=PINNED_MEOW_CORE_ONLY_IN_MEMORY_FALLBACK_GAP")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jni-lifecycle", action="store_true")
+    parser.add_argument("--fallback-geosite-gap", action="store_true",
+                        help="opt-in, x86_64 Linux seccomp-isolated synthetic core probe")
     opts = parser.parse_args(argv)
     if opts.jni_lifecycle:
         require_jni_hosted_ci()
+    if opts.fallback_geosite_gap and (sys.platform != "linux" or os.uname().machine != "x86_64"):
+        parser.error("fallback GeoSite probe requires x86_64 Linux seccomp")
     verify_empty_provider_fixture()
     with tempfile.TemporaryDirectory() as workspace:
         tmp = Path(workspace)
@@ -370,7 +417,9 @@ def main(argv=None):
         params_home = stage_native_params(crate)
         static_select_home = stage_static_select(crate)
         with (crate / "src/lib.rs").open("a") as lib:
-            for module in LOADER_MODULES:
+            modules = LOADER_MODULES + (("offline_meow_fallback_geosite",)
+                                        if opts.fallback_geosite_gap else ())
+            for module in modules:
                 shutil.copyfile(ROOT / f"tools/fixtures/{module}.rs",
                                 crate / f"src/{module}.rs")
                 lib.write(f"\n#[cfg(test)] mod {module};\n")
@@ -408,6 +457,8 @@ def main(argv=None):
         print(result.stdout)
         result.check_returncode()
         verify_results(result.stdout, OFFLINE_STATIC_SELECT_TESTS)
+        if opts.fallback_geosite_gap:
+            verify_fallback_geosite_gap(crate, command, env)
         if opts.jni_lifecycle:
             verify_jni_lifecycle(crate, tmp)
 

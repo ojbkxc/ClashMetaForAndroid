@@ -21,6 +21,9 @@ on:
       - 'tools/fixtures/pinned_jni_lifecycle/**'
       - 'tools/fixtures/offline_meow_native_params.rs'
       - 'tools/fixtures/offline_meow_static_select.rs'
+      - 'tools/fixtures/offline_meow_fallback_geosite.rs'
+      - 'tools/fixtures/fallback_geosite_fixture.py'
+      - 'tools/fixtures/rust-region-private/deny_network_linux_x86_64.c'
       - 'core/src/main/golang/native/config/rust_static_select_include_all_test.go'
       - 'core/src/main/golang/native/config/rust_native_parameter_parity_test.go'
       - 'tools/prepare_pure_profile.py'
@@ -90,4 +93,4 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt
           rustup run 1.100.1 rustfmt --edition 2021 --check core/src/rust/profile_jni.rs tools/fixtures/pure_meow_loader.rs tools/fixtures/pure_meow_node_feeds.rs tools/fixtures/pure_meow_legacy_primary.rs tools/fixtures/offline_meow_clash_profile.rs tools/fixtures/offline_meow_mixed_geo.rs tools/fixtures/offline_meow_native_params.rs tools/fixtures/offline_meow_static_select.rs
           python3 -B -m unittest discover -s tools -p test_pure_meow_loader_receipts.py
-          python3 -B tools/test_pure_meow_loader.py
+          python3 -B tools/test_pure_meow_loader.py --fallback-geosite-gap

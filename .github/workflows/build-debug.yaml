@@ -90,6 +90,9 @@ jobs:
           cd $GITHUB_WORKSPACE/core/src/main/golang
           go test -mod=mod -v -tags "foss with_gvisor cmfa no_naive no_tailscale no_zerotier no_easytier" ./native/... github.com/metacubex/mihomo/dns github.com/metacubex/mihomo/transport/anytls/session github.com/metacubex/mihomo/adapter/outboundgroup
 
+      - name: Characterize pinned Go fallback GeoSite matcher (isolated synthetic data)
+        run: bash tools/run_fallback_geosite_go.sh
+
       - name: Build and test the unsigned arm64 package
         run: ./gradlew --no-daemon --stacktrace app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest app:assembleAlphaRelease
 
