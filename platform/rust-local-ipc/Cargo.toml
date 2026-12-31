@@ -29,3 +29,7 @@ sha2 = "=0.10.9"
 
 [target.'cfg(all(target_os = "linux", target_pointer_width = "64", target_endian = "little", any(target_arch = "x86_64", target_arch = "aarch64")))'.dev-dependencies]
 tempfile = "=3.27.0"
+
+[[example]]
+name = "local_web_status_browser_fixture"
+required-features = ["local-web-status"]

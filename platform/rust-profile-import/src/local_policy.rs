@@ -9,7 +9,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "local_policy_catalog.rs"]
@@ -114,7 +113,7 @@ impl PreparedLocalPolicy {
 }
 
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::sha256_hex(bytes)
 }
 fn hex(s: &str, n: usize) -> bool {
     s.len() == n

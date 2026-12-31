@@ -265,13 +265,13 @@ pub fn prepare_download(
     if primary_state(&dir)? != previous {
         return Err(StageError::Changed);
     }
-    let name = format!(
-        ".download-{}",
-        operation
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    );
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut name = String::with_capacity(10 + operation.len() * 2);
+    name.push_str(".download-");
+    for &b in &operation {
+        name.push(char::from(HEX[(b >> 4) as usize]));
+        name.push(char::from(HEX[(b & 15) as usize]));
+    }
     let path = dir.join(name);
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);

@@ -93,18 +93,13 @@ fn string(h: &mut Sha256, s: &str) {
     let mut start = 0;
     for (i, c) in s.char_indices() {
         let escape = match c {
-            '"' => Some("\\\""),
-            '\\' => Some("\\\\"),
-            '\u{8}' => Some("\\b"),
-            '\u{c}' => Some("\\f"),
-            '\n' => Some("\\n"),
-            '\r' => Some("\\r"),
-            '\t' => Some("\\t"),
-            '<' => Some("\\u003c"),
-            '>' => Some("\\u003e"),
-            '&' => Some("\\u0026"),
-            '\u{2028}' => Some("\\u2028"),
-            '\u{2029}' => Some("\\u2029"),
+            '"' => Some(b"\\\"".as_slice()),
+            '\\' => Some(b"\\\\".as_slice()),
+            '\u{8}' => Some(b"\\b".as_slice()),
+            '\u{c}' => Some(b"\\f".as_slice()),
+            '\n' => Some(b"\\n".as_slice()),
+            '\r' => Some(b"\\r".as_slice()),
+            '\t' => Some(b"\\t".as_slice()),
             c if c <= '\u{1f}' => {
                 h.update(&s.as_bytes()[start..i]);
                 const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -120,11 +115,11 @@ fn string(h: &mut Sha256, s: &str) {
                 start = i + c.len_utf8();
                 None
             }
-            _ => None,
+            other => crate::go_html_escape(other),
         };
         if let Some(escaped) = escape {
             h.update(&s.as_bytes()[start..i]);
-            h.update(escaped.as_bytes());
+            h.update(escaped);
             start = i + c.len_utf8();
         }
     }
@@ -200,7 +195,7 @@ fn fingerprint(
         h.update(b"null");
     }
     h.update(b"]");
-    Ok(format!("{:x}", h.finalize()))
+    Ok(crate::hex_lower(&h.finalize()))
 }
 
 /// Construct exact Go rust-local-target-v1 fingerprints from a checked

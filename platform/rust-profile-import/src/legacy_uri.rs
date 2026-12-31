@@ -1,6 +1,6 @@
 //! Compare a legacy Go URI primary with an independently fetched URI feed.
 //! A match alone cannot establish file origin or authorize replacement.
-use crate::local_share::{bandwidth, host_port};
+use crate::local_share::{bandwidth, format_endpoint, host_port};
 use crate::node_feeds::{remote_uri_source, RESERVED_NAMES};
 use crate::{
     finish_converted, gate, prepare, prepare_primary_bytes, tree, ImportError as E, ImportKind,
@@ -121,11 +121,7 @@ fn compare_row(row: &mut Value) -> Option<()> {
     {
         return None;
     }
-    let endpoint = if server.contains(':') {
-        format!("[{server}]:{port}")
-    } else {
-        format!("{server}:{port}")
-    };
+    let endpoint = format_endpoint(server, port);
     if host_port(&endpoint).ok()?.0 != server {
         return None;
     }
@@ -193,17 +189,11 @@ impl Write for GoBytes<'_> {
         let text = std::str::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
         let mut start = 0;
         for (i, ch) in text.char_indices() {
-            let escape = match ch {
-                '<' => br"\u003c",
-                '>' => br"\u003e",
-                '&' => br"\u0026",
-                '\u{2028}' => br"\u2028",
-                '\u{2029}' => br"\u2029",
-                _ => continue,
-            };
-            self.consume(&bytes[start..i])?;
-            self.consume(escape)?;
-            start = i + ch.len_utf8();
+            if let Some(escape) = crate::go_html_escape(ch) {
+                self.consume(&bytes[start..i])?;
+                self.consume(escape)?;
+                start = i + ch.len_utf8();
+            }
         }
         self.consume(&bytes[start..])?;
         Ok(bytes.len())

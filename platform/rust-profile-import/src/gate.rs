@@ -1,14 +1,6 @@
 use crate::{ImportError as E, MAX_NODES};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
-fn only<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a Map<String, Value>> {
-    let m = v.as_object()?;
-    if m.keys().all(|k| keys.contains(&k.as_str())) {
-        Some(m)
-    } else {
-        None
-    }
-}
 fn string(v: Option<&Value>) -> Option<&str> {
     v?.as_str().filter(|s| !s.is_empty())
 }
@@ -30,12 +22,7 @@ fn opt_uint(m: &Map<String, Value>, k: &str) -> bool {
 // legacy base-zero coercion is ambiguous), sign, whitespace or Unicode digit.
 fn valid_port(value: Option<&Value>) -> bool {
     match value {
-        Some(Value::String(text)) => {
-            (1..=5).contains(&text.len())
-                && !text.starts_with('0')
-                && text.bytes().all(|byte| byte.is_ascii_digit())
-                && text.parse::<u16>().is_ok_and(|port| port != 0)
-        }
+        Some(Value::String(text)) => crate::parse_canonical_port(text).is_some(),
         Some(value) => value
             .as_u64()
             .is_some_and(|port| (1..=65535).contains(&port)),
@@ -168,7 +155,7 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
                 return Err(E::NodeOptions);
             }
             if let Some(r) = m.get("reality-opts") {
-                let r = only(r, &["public-key", "short-id"]).ok_or(E::Reality)?;
+                let r = crate::only_keys(r, &["public-key", "short-id"]).ok_or(E::Reality)?;
                 if string(r.get("public-key")).is_none()
                     || string(m.get("servername")).is_none()
                     || m.get("tls").and_then(Value::as_bool) != Some(true)
@@ -209,7 +196,7 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             .ok_or(E::Groups)?;
         let mut members = Vec::new();
         for g in groups {
-            let m = only(
+            let m = crate::only_keys(
                 g,
                 &[
                     "name",

@@ -30,13 +30,7 @@ fn literal_upstream(value: &Value) -> Option<(Transport, Ipv4Addr, u16)> {
     };
     let (address, port) = match authority.split_once(':') {
         None => (authority, 53),
-        Some((address, port)) => {
-            let number = port.parse::<u16>().ok()?;
-            if number == 0 || number.to_string() != port {
-                return None;
-            }
-            (address, number)
-        }
+        Some((address, port)) => (address, crate::parse_canonical_port(port)?),
     };
     let ip = address.parse::<Ipv4Addr>().ok()?;
     let first = ip.octets()[0];

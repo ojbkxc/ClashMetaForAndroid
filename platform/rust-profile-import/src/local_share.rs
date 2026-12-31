@@ -76,11 +76,70 @@ pub(super) fn host_port(s: &str) -> Result<(&str, u16), E> {
     if host.len() > 1024 {
         return Err(E::UnsupportedFormat);
     }
-    let n = port.parse::<u16>().map_err(|_| E::UnsupportedFormat)?;
-    if n == 0 || n.to_string() != port {
+    let n = crate::parse_canonical_port(port).ok_or(E::UnsupportedFormat)?;
+    Ok((host, n))
+}
+pub(super) fn format_endpoint(host: &str, port: impl std::fmt::Display) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+pub(super) fn parse_uri_params(
+    query: Option<&str>,
+    reject_semicolon: bool,
+    reject_empty: bool,
+    allow: impl Fn(&str) -> bool,
+    bad_key_err: E,
+    dup_err: E,
+) -> Result<BTreeMap<String, String>, E> {
+    let mut params = BTreeMap::new();
+    let Some(query) = query else {
+        return Ok(params);
+    };
+    if reject_semicolon && query.contains(';') {
         return Err(E::UnsupportedFormat);
     }
-    Ok((host, n))
+    if query.is_empty() {
+        return if reject_empty {
+            Err(E::UnsupportedFormat)
+        } else {
+            Ok(params)
+        };
+    }
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').ok_or(E::UnsupportedFormat)?;
+        let key = unescape(k, true)?;
+        let value = unescape(v, true)?;
+        if !allow(&key) {
+            return Err(bad_key_err);
+        }
+        if params.insert(key, value).is_some() {
+            return Err(dup_err);
+        }
+    }
+    Ok(params)
+}
+pub(super) fn build_uri_proxy_row(
+    name: &str,
+    kind: &str,
+    host: &str,
+    port: u16,
+    password: &str,
+    params: BTreeMap<String, String>,
+) -> Result<Value, E> {
+    let mut row = json!({"name":name,"type":kind,"server":host,"port":port,"password":password,"skip-cert-verify":false});
+    let m = row.as_object_mut().ok_or(E::Format)?;
+    if kind == "anytls" {
+        m.insert("udp".into(), json!(true));
+    }
+    for (k, v) in params {
+        if k != "insecure" {
+            m.insert(k.clone(), if k == "alpn" { json!([v]) } else { json!(v) });
+        }
+    }
+    Ok(row)
 }
 pub(super) fn bandwidth(s: &str) -> bool {
     let (n, unit) = s.split_once(' ').map_or((s, None), |(a, b)| (a, Some(b)));
@@ -115,36 +174,23 @@ pub(super) fn parse(raw: &str) -> Result<Value, E> {
     let rest = rest
         .strip_suffix("#Shared%20node")
         .ok_or(E::UnsupportedFormat)?;
-    let (authority, query) = if let Some((a, q)) = rest.split_once('?') {
-        (a, Some(q))
-    } else {
-        (rest, None)
-    };
+    let (authority, query) = rest
+        .split_once('?')
+        .map_or((rest, None), |(a, q)| (a, Some(q)));
     let (user, endpoint) = authority.split_once('@').ok_or(E::UnsupportedFormat)?;
     if user.contains(':') || endpoint.contains('@') {
         return Err(E::UnsupportedFormat);
     }
     let password = unescape(user, false)?;
     let (host, port) = host_port(endpoint)?;
-    let mut params = BTreeMap::new();
-    if let Some(query) = query {
-        if query.is_empty() {
-            return Err(E::UnsupportedFormat);
-        }
-        for pair in query.split('&') {
-            let (k, v) = pair.split_once('=').ok_or(E::UnsupportedFormat)?;
-            let key = unescape(k, true)?;
-            let value = unescape(v, true)?;
-            if key != "sni"
-                && !(kind == "hysteria2" && matches!(key.as_str(), "alpn" | "up" | "down"))
-            {
-                return Err(E::UnsupportedFormat);
-            }
-            if params.insert(key, value).is_some() {
-                return Err(E::UnsupportedFormat);
-            }
-        }
-    }
+    let params = parse_uri_params(
+        query,
+        false,
+        true,
+        |key| key == "sni" || (kind == "hysteria2" && matches!(key, "alpn" | "up" | "down")),
+        E::UnsupportedFormat,
+        E::UnsupportedFormat,
+    )?;
     if params.get("alpn").is_some_and(|v| v != "h3")
         || ["up", "down"]
             .iter()
@@ -156,14 +202,7 @@ pub(super) fn parse(raw: &str) -> Result<Value, E> {
     if rebuilt != raw {
         return Err(E::UnsupportedFormat);
     }
-    let mut row = json!({"name":"Shared node","type":kind,"server":host,"port":port,"password":password,"skip-cert-verify":false});
-    let m = row.as_object_mut().ok_or(E::Format)?;
-    if kind == "anytls" {
-        m.insert("udp".into(), json!(true));
-    }
-    for (k, v) in params {
-        m.insert(k.clone(), if k == "alpn" { json!([v]) } else { json!(v) });
-    }
+    let row = build_uri_proxy_row("Shared node", kind, host, port, &password, params)?;
     Ok(
         json!({"mode":"rule","proxies":[row],"proxy-groups":[{"name":"PROXY","type":"select","proxies":["Shared node"]}],"rules":["MATCH,PROXY"]}),
     )
@@ -176,11 +215,7 @@ fn render(
     password: &str,
     params: &BTreeMap<String, String>,
 ) -> String {
-    let endpoint = if host.contains(':') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    };
+    let endpoint = format_endpoint(host, port);
     let mut rebuilt = format!("{kind}://{}@{endpoint}", escape(password, false));
     for (i, (k, v)) in params.iter().enumerate() {
         rebuilt.push(if i == 0 { '?' } else { '&' });
@@ -202,13 +237,12 @@ pub fn local_node_share(
     source_digest: &str,
     confirmed_row: Option<&str>,
 ) -> Option<String> {
-    use sha2::{Digest, Sha256};
     if source.len() > crate::MAX_BYTES
         || source_digest.len() != 64
         || [group, name]
             .iter()
             .any(|s| s.is_empty() || s.len() > 512 || s.chars().any(char::is_control))
-        || format!("{:x}", Sha256::digest(source)) != source_digest
+        || crate::sha256_hex(source) != source_digest
     {
         return None;
     }
@@ -260,14 +294,7 @@ pub fn local_node_share(
         return None;
     }
     // Match encoding/json's escaping convention used by the old row receipt.
-    let canonical = serde_json::to_string(row)
-        .ok()?
-        .replace('&', "\\u0026")
-        .replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029");
-    let digest = format!("{:x}", Sha256::digest(canonical.as_bytes()));
+    let digest = crate::hash_go_json_escaped(row)?;
     match confirmed_row {
         None => Some(digest),
         Some(d) if d == digest => Some(uri),

@@ -261,8 +261,89 @@ fn prepare(
         kind,
     })
 }
+pub(crate) fn strip_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)
+}
+
+pub(crate) fn strip_bom_str(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+pub(crate) fn only_map_keys(m: &serde_json::Map<String, Value>, allow: &[&str]) -> bool {
+    m.keys().all(|k| allow.contains(&k.as_str()))
+}
+
+pub(crate) fn only_keys<'a>(
+    v: &'a Value,
+    allow: &[&str],
+) -> Option<&'a serde_json::Map<String, Value>> {
+    let m = v.as_object()?;
+    only_map_keys(m, allow).then_some(m)
+}
+
+pub(crate) fn parse_canonical_port(port: &str) -> Option<u16> {
+    if !(1..=5).contains(&port.len()) || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = port.parse::<u16>().ok()?;
+    (n != 0 && n.to_string() == port).then_some(n)
+}
+
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(char::from(HEX[(b >> 4) as usize]));
+        out.push(char::from(HEX[(b & 15) as usize]));
+    }
+    out
+}
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    hex_lower(&Sha256::digest(bytes))
+}
+
+pub(crate) fn go_html_escape(ch: char) -> Option<&'static [u8]> {
+    match ch {
+        '<' => Some(br"\u003c"),
+        '>' => Some(br"\u003e"),
+        '&' => Some(br"\u0026"),
+        '\u{2028}' => Some(br"\u2028"),
+        '\u{2029}' => Some(br"\u2029"),
+        _ => None,
+    }
+}
+
+pub(crate) fn hash_go_json_escaped(value: &Value) -> Option<String> {
+    use sha2::{Digest as _, Sha256};
+    struct HashWriter(Sha256);
+    impl std::io::Write for HashWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "utf8"))?;
+            let mut start = 0;
+            for (i, ch) in text.char_indices() {
+                if let Some(escaped) = go_html_escape(ch) {
+                    self.0.update(&bytes[start..i]);
+                    self.0.update(escaped);
+                    start = i + ch.len_utf8();
+                }
+            }
+            self.0.update(&bytes[start..]);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = HashWriter(Sha256::new());
+    serde_json::to_writer(&mut writer, value).ok()?;
+    Some(hex_lower(&writer.0.finalize()))
+}
+
 fn native_envelope(bytes: &[u8]) -> Option<Vec<u8>> {
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+    let bytes = strip_bom(bytes);
     let whitespace = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
     // Reject non-envelope input before allocating a compacted copy.
     if !bytes.iter().all(|b| {
@@ -320,30 +401,26 @@ fn normalize_with<T>(
         let primary = serde_json::to_vec(&tree).map_err(|_| ImportError::Format)?;
         return finish(primary, tree, ImportKind::ExactLocalShare);
     }
-    match tree::parse(bytes) {
+    let size_err = match tree::parse(bytes) {
         Ok(v) if v.is_object() => return finish(bytes.to_vec(), v, ImportKind::Native),
-        Err(ImportError::Size) => {
-            // An encoded native profile may itself exceed the YAML scalar
-            // limit. Only retry a strict envelope that decodes to a mapping;
-            // the same decoded tree, profile, and runtime bounds still apply.
-            if let Some(decoded) = native_envelope(bytes) {
-                if let Ok(v) = tree::parse(&decoded) {
-                    if v.is_object() {
-                        return finish(decoded, v, ImportKind::NativeBase64);
-                    }
-                }
-            }
-            return Err(ImportError::Size);
-        }
-        _ => {}
-    }
+        Err(ImportError::Size) => true,
+        _ => false,
+    };
+    // An encoded native profile may itself exceed the YAML scalar limit.
+    // Only retry a strict envelope that decodes to a mapping; the same
+    // decoded tree, profile, and runtime bounds still apply.
     if let Some(decoded) = native_envelope(bytes) {
-        let parsed = tree::parse(&decoded)?;
-        if parsed.is_object() {
-            return finish(decoded, parsed, ImportKind::NativeBase64);
+        match tree::parse(&decoded) {
+            Ok(v) if v.is_object() => return finish(decoded, v, ImportKind::NativeBase64),
+            Err(e) if !size_err => return Err(e),
+            _ => {}
         }
     }
-    Err(ImportError::UnsupportedFormat)
+    Err(if size_err {
+        ImportError::Size
+    } else {
+        ImportError::UnsupportedFormat
+    })
 }
 
 enum FetchedChunk {

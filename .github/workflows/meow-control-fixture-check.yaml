@@ -161,7 +161,7 @@ jobs:
               assert ipc_manifest["features"]["control-fixture-status"]==["lxseek-rust-host/control-fixture"]
               expected.update({"ipc-default":(33,"6bc72e9883b3f5a1281f56c45bcfc649b8a5cb45128b45730f7c43bb1be1fd3b"),
                                "ipc-fixture":(33,"d52898427ff25a8e873cd9fccc7ab7ebd3d273a224933abe5a6049efdb38b828"),
-                               "ipc-all":(33,"778b7d756a3a0bb453662ccbfd32afffb038b75e35937286891fbee0d63456c3")})
+                               "ipc-all":(33,"54b9eb0243e646567325c4e0a89640c74e0fe6b8da4d1b3e847b54e603681d7d")})
           else:
               assert manifest["features"]["control-fixture-cli"]==["control-fixture"]
               assert manifest["bin"]==[{"name":"lxseek-control-fixture","path":"src/bin/lxseek-control-fixture.rs","required-features":["control-fixture-cli"]}]
@@ -190,7 +190,7 @@ jobs:
                   assert ("lxseek-rust-local-ipc","0.1.0","") in rows
               else:
                   assert ("lxseek-rust-host","0.1.0","control-fixture,default") in rows
-                  assert ("lxseek-rust-local-ipc","0.1.0","control-fixture-status"+(",pathname-tests" if mode=="ipc-all" else "")) in rows
+                  assert ("lxseek-rust-local-ipc","0.1.0","control-fixture-status"+(",local-web-status,pathname-tests" if mode=="ipc-all" else "")) in rows
               receipt[mode]={"package_feature_rows":len(rows),"sha256":digest}
           (out/"graph-receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
           PY
@@ -360,7 +360,9 @@ jobs:
             cargo test "${common[@]}" --all-features -- --test-threads=1 \
             2>&1 | tee ci-control-fixture/ipc-pathname-tests.log
           test_name=linux::broker::control_fixture::tests::actual_control_fixture_status_once
+          web_test_name=linux::broker::control_fixture::tests::actual_control_fixture_web_status_once
           grep -Fx "test $test_name ... ignored, requires explicit verified native control fixture binary and Node" ci-control-fixture/ipc-pathname-tests.log
+          grep -Fx "test $web_test_name ... ignored, requires explicit verified native control fixture binary and Node" ci-control-fixture/ipc-pathname-tests.log
           for name in real_pathname_composition_reuses_same_broker_and_real_offline_receipts \
                       real_pathname_minted_read_client_roundtrip_real_offline_broker_states \
                       read_client_refuses_replaced_endpoint_leaves_foreign_file_untouched \
@@ -369,9 +371,9 @@ jobs:
                       actual_private_host_entry_drop_replaces_nothing_and_valid_session_exits_cleanly; do
             grep -Fx "test linux::broker::tests::$name ... ok" ci-control-fixture/ipc-pathname-tests.log
           done
-          grep -E '^test result: ok\. 35 passed; 0 failed; 1 ignored;' ci-control-fixture/ipc-pathname-tests.log
+          grep -E '^test result: ok\. 39 passed; 0 failed; 2 ignored;' ci-control-fixture/ipc-pathname-tests.log
           # Only after real kernel/official host gates and pathname suite:
-          # explicitly execute that single real approved fixture test.
+          # explicitly execute both approved official fixture tests.
           browser_env=(env -u LXSEEK_TEST_CONTROL_BROWSER)
           if [[ "$FIXTURE_ARCH" == amd64 ]]; then
             # Match the already-verified provisioning/receipt normalization:
@@ -403,6 +405,18 @@ jobs:
             2>&1 | tee ci-control-fixture/ipc-official-control-test.log
           grep -Fx "test $test_name ... ok" ci-control-fixture/ipc-official-control-test.log
           grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' ci-control-fixture/ipc-official-control-test.log
+          timeout --kill-after=10s 90s cargo test "${common[@]}" --features control-fixture-status,local-web-status \
+            "$web_test_name" -- --ignored --exact --test-threads=1 \
+            2>&1 | tee ci-control-fixture/ipc-official-web-status-test.log
+          grep -Fx "test $web_test_name ... ok" ci-control-fixture/ipc-official-web-status-test.log
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' ci-control-fixture/ipc-official-web-status-test.log
+          if [[ "$FIXTURE_ARCH" == amd64 ]]; then
+            timeout --kill-after=10s 90s cargo run --locked --offline --release \
+              --manifest-path platform/rust-local-ipc/Cargo.toml --no-default-features \
+              --features local-web-status --example local_web_status_browser_fixture \
+              2>&1 | tee ci-control-fixture/ipc-web-status-browser-fixture.log
+            grep -Fx 'real localhost Chromium web-status + StatusLocalHostPort PASS' ci-control-fixture/ipc-web-status-browser-fixture.log
+          fi
           python3 -B - <<'PY'
           import hashlib,json,os,re
           from pathlib import Path
@@ -420,17 +434,24 @@ jobs:
           assert host["official_archive_sha256"]==os.environ["ARCHIVE_SHA"]
           pathname=(out/"ipc-pathname-tests.log").read_text()
           actual=(out/"ipc-official-control-test.log").read_text()
+          actual_web=(out/"ipc-official-web-status-test.log").read_text()
           name="linux::broker::control_fixture::tests::actual_control_fixture_status_once"
+          web_name="linux::broker::control_fixture::tests::actual_control_fixture_web_status_once"
           assert f"test {name} ... ignored, requires explicit verified native control fixture binary and Node" in pathname.splitlines()
-          assert re.search(r"^test result: ok\. 35 passed; 0 failed; 1 ignored;",pathname,re.M)
+          assert f"test {web_name} ... ignored, requires explicit verified native control fixture binary and Node" in pathname.splitlines()
+          assert re.search(r"^test result: ok\. 39 passed; 0 failed; 2 ignored;",pathname,re.M)
           assert f"test {name} ... ok" in actual.splitlines()
           assert re.search(r"^test result: ok\. 1 passed; 0 failed; 0 ignored;",actual,re.M)
+          assert f"test {web_name} ... ok" in actual_web.splitlines()
+          assert re.search(r"^test result: ok\. 1 passed; 0 failed; 0 ignored;",actual_web,re.M)
           browser_verified=os.environ["FIXTURE_ARCH"]=="amd64"
           browser_marker=Path(os.environ["RUNNER_TEMP"])/"control-status-browser-receipt/browser-verified.txt"
           if browser_verified:
               import subprocess
               assert browser_marker.is_file() and not browser_marker.is_symlink()
               assert browser_marker.read_bytes()==b"real authenticated native projection rendered in Chromium and retired PASS\n"
+              web_browser=(out/"ipc-web-status-browser-fixture.log").read_text()
+              assert "real localhost Chromium web-status + StatusLocalHostPort PASS" in web_browser.splitlines()
               assert subprocess.check_output([os.environ["CHROMIUM_BINARY"],"--version"],text=True,timeout=15).strip().endswith(" 151.0.7922.34")
               (out/"browser-verified.txt").write_bytes(browser_marker.read_bytes())
           else:
@@ -446,9 +467,11 @@ jobs:
                    "official_archive_sha256":host["official_archive_sha256"],"binary_sha256":digest,
                    "ipc_lock_sha256":lock_sha,"ipc_graphs":{k:v for k,v in graph.items() if k.startswith("ipc-")},
                    "node_version":(out/"node-version.txt").read_text().strip(),
-                   "ipc_all_feature_tests":35,"actual_named_pathname_tests":6,
+                   "ipc_all_feature_tests":39,"actual_named_pathname_tests":6,
                    "official_fixture_intentionally_ignored_in_regular_suite":True,"official_native_control_observation_tests":3,
-                   "official_native_ipc_control_projection_tests":1,
+                   "official_native_ipc_control_projection_tests":2,
+                   "official_native_ipc_web_status_verified":True,
+                   "actual_web_status_gateway_chromium_verified":browser_verified,
                    "fresh_capture_single_use_and_revocation_verified":True,
                    "authenticated_native_status_and_web_projection_verified":True,
                    "actual_native_projection_chromium_dom_verified":browser_verified,

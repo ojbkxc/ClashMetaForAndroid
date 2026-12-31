@@ -348,7 +348,7 @@ fn owner_hex(owner: OwnerEpoch) -> Result<String, IpcError> {
     Ok(text.to_owned())
 }
 
-fn header_end(raw: &[u8]) -> Option<usize> {
+pub(super) fn header_end(raw: &[u8]) -> Option<usize> {
     raw.windows(4).position(|x| x == b"\r\n\r\n").map(|n| n + 4)
 }
 

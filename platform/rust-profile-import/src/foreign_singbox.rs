@@ -31,9 +31,6 @@ fn uint(m: &Map<String, Value>, key: &str, min: u64, max: u64) -> Result<Option<
         })
         .transpose()
 }
-fn only(m: &Map<String, Value>, allow: &[&str]) -> bool {
-    m.keys().all(|k| allow.contains(&k.as_str()))
-}
 fn protocol(v: &Value) -> P {
     match v.get("type").and_then(Value::as_str) {
         Some("hysteria2") => P::Hysteria2,
@@ -48,7 +45,7 @@ fn tls(m: &Map<String, Value>, row: &mut Map<String, Value>, p: P) -> Result<boo
         return Ok(false);
     };
     let t = value.as_object().ok_or(E::NodeOptions)?;
-    if !only(t, &["enabled", "server_name", "insecure", "alpn"]) {
+    if !crate::only_map_keys(t, &["enabled", "server_name", "insecure", "alpn"]) {
         return Err(E::NodeOptions);
     }
     let enabled = boolean(t, "enabled", false)?;
@@ -196,9 +193,6 @@ fn row(v: &Value, p: P, root_name: &str) -> Result<Value, E> {
     }
     Ok(out)
 }
-fn strip_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)
-}
 /// Strict sing-box node exports, not complete sing-box configurations.
 /// Local and fetched byte feeds only: no independent download or file reads.
 pub fn prepare_singbox_nodes(bytes: &[u8]) -> Result<PreparedProfile, FeedFailure> {
@@ -206,13 +200,13 @@ pub fn prepare_singbox_nodes(bytes: &[u8]) -> Result<PreparedProfile, FeedFailur
         return Err(FeedFailure::whole(E::Size));
     }
     let decoded;
-    let raw = strip_bom(bytes);
+    let raw = crate::strip_bom(bytes);
     let source = if matches!(raw.trim_ascii().first(), Some(b'{' | b'[')) {
         raw
     } else {
         decoded = crate::native_envelope(bytes)
             .ok_or_else(|| FeedFailure::whole(E::UnsupportedFormat))?;
-        strip_bom(&decoded)
+        crate::strip_bom(&decoded)
     };
     // Strict JSON syntax AND same duplicate/tag/lexeme-checked document; do not
     // let serde's ordinary JSON map overwrite a duplicate authored field.
@@ -221,14 +215,14 @@ pub fn prepare_singbox_nodes(bytes: &[u8]) -> Result<PreparedProfile, FeedFailur
 }
 
 pub(super) fn singbox_tree(source: &[u8], root: &Value) -> Result<Value, FeedFailure> {
-    let standard: Value =
-        serde_json::from_slice(strip_bom(source)).map_err(|_| FeedFailure::whole(E::Format))?;
+    let standard: Value = serde_json::from_slice(crate::strip_bom(source))
+        .map_err(|_| FeedFailure::whole(E::Format))?;
     if root != &standard {
         return Err(FeedFailure::whole(E::Format));
     }
     let (records, root_name): (&[Value], &str) = match root {
         Value::Object(m) if m.contains_key("outbounds") => {
-            if !only(m, &["outbounds", "remarks", "name"]) {
+            if !crate::only_map_keys(m, &["outbounds", "remarks", "name"]) {
                 return Err(FeedFailure::whole(E::ProfileOptions));
             }
             let list = m
