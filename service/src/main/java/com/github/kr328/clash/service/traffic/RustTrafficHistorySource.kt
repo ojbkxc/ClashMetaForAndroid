@@ -115,21 +115,24 @@ internal class RustTrafficHistorySource {
         if (sampled.scope != lease.scope || sampled.dataEpoch != lease.dataEpoch ||
             sampled.sequence != permit.sequence || sampled.zoneId != lease.zoneId ||
             sampled.elapsedNanos < 0 || sampled.elapsedNanos / 1_000_000L < permit.issuedElapsedMs ||
-            sampled.entries.size > TrafficHistoryStore.MAX_BATCH_ROWS) return null
+            sampled.entries.size > TrafficHistoryStore.MAX_BATCH_ROWS ||
+            sampled.priorEntries.size > TrafficHistoryStore.MAX_BATCH_ROWS) return null
         // Lossless transfer of already verified, bounded aggregate rows.
         // Never trim, relabel, reinterpret a host or transform an unknown into
         // a named row. The durable store independently checks all totals and
         // canonical labels again, then verifies the exact on-disk digest.
+        fun project(rows: List<RustTrafficDeltaWindow.Delta>) = rows.map { row ->
+            val dimension = when (row.dimension) {
+                RustTrafficDeltaWindow.Dimension.APPLICATION -> TrafficHistoryDimension.APPLICATION
+                RustTrafficDeltaWindow.Dimension.WEBSITE -> TrafficHistoryDimension.WEBSITE
+                RustTrafficDeltaWindow.Dimension.NODE -> TrafficHistoryDimension.NODE
+            }
+            TrafficHistoryDelta(dimension, row.label, row.upload, row.download)
+        }
         val batch = TrafficHistoryBatch(
             sampled.scope, sampled.dataEpoch, sampled.sequence, sampled.capturedAtMillis,
-            sampled.elapsedNanos, sampled.zoneId, sampled.entries.map { row ->
-                val dimension = when (row.dimension) {
-                    RustTrafficDeltaWindow.Dimension.APPLICATION -> TrafficHistoryDimension.APPLICATION
-                    RustTrafficDeltaWindow.Dimension.WEBSITE -> TrafficHistoryDimension.WEBSITE
-                    RustTrafficDeltaWindow.Dimension.NODE -> TrafficHistoryDimension.NODE
-                }
-                TrafficHistoryDelta(dimension, row.label, row.upload, row.download)
-            },
+            sampled.elapsedNanos, sampled.zoneId, project(sampled.entries),
+            sampled.priorCapturedAtMillis, project(sampled.priorEntries),
         )
         val result = TrafficHistoryCoordinator.SourceReceipt(batch) { confirmedScope, confirmedEpoch, confirmedSequence ->
             // Invoked solely by authority after APPLIED/ALREADY_APPLIED durable

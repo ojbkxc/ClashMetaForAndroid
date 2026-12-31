@@ -33,9 +33,13 @@ internal class TrafficHistoryBatch(
     val scope: ConnectionScope, val dataEpoch: UUID, val sequence: Long,
     val capturedAtMillis: Long, val elapsedNanos: Long, val zoneId: String,
     entries: List<TrafficHistoryDelta>,
+    val priorCapturedAtMillis: Long? = null,
+    priorEntries: List<TrafficHistoryDelta> = emptyList(),
 ) {
     val entries: List<TrafficHistoryDelta> =
         Collections.unmodifiableList(entries.take(TrafficHistoryStore.MAX_BATCH_ROWS + 1))
+    val priorEntries: List<TrafficHistoryDelta> =
+        Collections.unmodifiableList(priorEntries.take(TrafficHistoryStore.MAX_BATCH_ROWS + 1))
     override fun toString() = "TrafficHistoryBatch(<redacted>)"
 }
 internal class TrafficHistoryLease internal constructor(
@@ -226,6 +230,7 @@ internal class TrafficHistoryStore(
     private var provisional: State? = null
     private var captureLast: Last? = null
     private var captureHighWater: Long = 0
+    private var activatedAtMillis: Long = 0
     private var uncertain: Pair<Long, ByteArray>? = null
 
     private fun scope(s: ConnectionScope) = TrafficHistoryScope(s.engine, s.profileId)
@@ -253,12 +258,13 @@ internal class TrafficHistoryStore(
             val previous = state.last?.takeIf { it.owner == scope.ownerEpoch && it.generation == scope.generation }
             captureLast = state.last
             captureHighWater = state.highWaterMillis
+            activatedAtMillis = nowMillis
             TrafficHistoryLease(scope, state.epoch, add(previous?.sequence ?: 0, 1), state.zone)
                 .also { lease = it }
         } catch (_: Exception) { null }
     }
     private fun invalidateLease() {
-        lease = null; provisional = null; captureLast = null; captureHighWater = 0; uncertain = null
+        lease = null; provisional = null; captureLast = null; captureHighWater = 0; activatedAtMillis = 0; uncertain = null
     }
     @Synchronized
     fun retire(authority: TrafficHistoryLease) {
@@ -291,20 +297,27 @@ internal class TrafficHistoryStore(
         if (lease !== authority || batch.scope != authority.scope || batch.dataEpoch != authority.dataEpoch ||
             batch.zoneId != authority.zoneId || batch.sequence <= 0 || batch.elapsedNanos < 0 ||
             batch.capturedAtMillis !in 0..nowMillis ||
-            batch.entries.size > MAX_BATCH_ROWS) return TrafficHistoryCommit.REJECTED
+            batch.entries.size > MAX_BATCH_ROWS || batch.priorEntries.size > MAX_BATCH_ROWS ||
+            (batch.priorCapturedAtMillis == null) != batch.priorEntries.isEmpty() ||
+            (batch.priorCapturedAtMillis != null && batch.scope.engine != ConnectionEngine.RUST)) return TrafficHistoryCommit.REJECTED
         return try {
-            val rows = batch.entries.sortedWith { a, b ->
-                (a.dimension.ordinal - b.dimension.ordinal).takeIf { it != 0 } ?: utf8Compare(a.label, b.label)
+            fun checkedRows(input: List<TrafficHistoryDelta>): List<TrafficHistoryDelta> {
+                val rows = input.sortedWith { a, b ->
+                    (a.dimension.ordinal - b.dimension.ordinal).takeIf { it != 0 } ?: utf8Compare(a.label, b.label)
+                }
+                val totals = Array(3) { Counts() }
+                val seen = HashSet<Pair<TrafficHistoryDimension, String>>()
+                for (r in rows) {
+                    require(durableLabelOk(batch.scope.engine, r.dimension, r.label) && (r.upload > 0 || r.download > 0))
+                    require(seen.add(r.dimension to r.label))
+                    totals[r.dimension.ordinal].merge(r.upload, r.download)
+                }
+                require(totals.all { it.up == totals[0].up && it.down == totals[0].down })
+                return rows
             }
-            val totals = Array(3) { Counts() }
-            val seen = HashSet<Pair<TrafficHistoryDimension, String>>()
-            for (r in rows) {
-                require(durableLabelOk(batch.scope.engine, r.dimension, r.label) && (r.upload > 0 || r.download > 0))
-                require(seen.add(r.dimension to r.label))
-                totals[r.dimension.ordinal].merge(r.upload, r.download)
-            }
-            require(totals.all { it.up == totals[0].up && it.down == totals[0].down })
-            val digest = batchDigest(batch, rows)
+            val rows = checkedRows(batch.entries)
+            val priorRows = checkedRows(batch.priorEntries)
+            val digest = batchDigest(batch, rows, priorRows)
             uncertain?.let { (sequence, expected) ->
                 if (sequence != batch.sequence || !expected.contentEquals(digest)) return TrafficHistoryCommit.REJECTED
             }
@@ -326,22 +339,34 @@ internal class TrafficHistoryStore(
             require(previous == null || (batch.elapsedNanos > previous.elapsedNanos && batch.capturedAtMillis >= previous.observedAt))
             if (!cadenceReady(state.last, batch.scope, batch.capturedAtMillis, batch.elapsedNanos))
                 return TrafficHistoryCommit.THROTTLED
-            // No splitting/guessing a cross-midnight interval. Source resets baseline
-            // across days; additionally never accept a late prior-day batch.
-            val (today, _) = dates(nowMillis, state.zone)
-            require(dates(batch.capturedAtMillis, state.zone).first == today)
+            // Only Rust can carry previously observed totals across midnight.
+            // The existing 30-second admission bound above applies to first write;
+            // exact already-applied retries are checked before that bound.
+            val (today, earliest) = dates(nowMillis, state.zone)
+            val captureDay = dates(batch.capturedAtMillis, state.zone).first
+            require(captureDay == today || (batch.scope.engine == ConnectionEngine.RUST &&
+                batch.capturedAtMillis >= activatedAtMillis && captureDay in earliest..today))
+            val priorDay = batch.priorCapturedAtMillis?.let { at ->
+                require(at >= maxOf(state.highWaterMillis, activatedAtMillis) && at < batch.capturedAtMillis)
+                dates(at, state.zone).first.also { require(it in earliest until captureDay) }
+            }
             prune(state, nowMillis)
-            if (rows.isNotEmpty()) {
-                val day = state.days.getOrPut(today) { Day() }
-                for (r in rows) {
+            fun mergeRows(dayKey: Int, dayRows: List<TrafficHistoryDelta>) {
+                if (dayRows.isEmpty()) return
+                val day = state.days.getOrPut(dayKey) { Day() }
+                for (r in dayRows) {
                     val buckets = day.rows[r.dimension.ordinal]
                     val key = if (r.label.isEmpty() || buckets.containsKey(r.label) ||
                         buckets.keys.count { !it.isNullOrEmpty() } < MAX_NAMES) r.label else null
                     buckets.getOrPut(key) { Counts() }.merge(r.upload, r.download)
                 }
+                state.recorded = true
+            }
+            if (priorDay != null) mergeRows(priorDay, priorRows)
+            mergeRows(captureDay, rows)
+            if (rows.isNotEmpty() || priorRows.isNotEmpty()) {
                 // Reject aggregate overflow before replacing any durable data.
                 for (month in state.days.keys.map { it / 100 }.distinct()) sums(state, month)
-                state.recorded = true
             }
             state.revision = add(state.revision, 1)
             state.highWaterMillis = batch.capturedAtMillis
@@ -451,14 +476,24 @@ internal class TrafficHistoryStore(
         return cleaned
     }
 
-    private fun batchDigest(batch: TrafficHistoryBatch, rows: List<TrafficHistoryDelta>): ByteArray {
+    private fun batchDigest(batch: TrafficHistoryBatch, rows: List<TrafficHistoryDelta>,
+                            priorRows: List<TrafficHistoryDelta>): ByteArray {
         val raw = ByteArrayOutputStream()
         DataOutputStream(raw).use { out ->
             out.writeLong(batch.sequence); out.writeLong(batch.capturedAtMillis); out.writeLong(batch.elapsedNanos)
-            out.writeInt(rows.size)
-            for (r in rows) {
-                out.writeByte(r.dimension.ordinal); writeText(out, r.label)
-                out.writeLong(r.upload); out.writeLong(r.download)
+            fun writeRows(values: List<TrafficHistoryDelta>) {
+                out.writeInt(values.size)
+                for (r in values) {
+                    out.writeByte(r.dimension.ordinal); writeText(out, r.label)
+                    out.writeLong(r.upload); out.writeLong(r.download)
+                }
+            }
+            writeRows(rows)
+            // Keep the single-day/Go digest bytes exactly as before. The
+            // optional trailing block is unambiguous after length-framed rows.
+            batch.priorCapturedAtMillis?.let { at ->
+                out.writeLong(at)
+                writeRows(priorRows)
             }
         }
         return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())

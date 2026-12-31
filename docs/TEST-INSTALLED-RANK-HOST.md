@@ -75,6 +75,23 @@ selection and no mutation of the previous slot. Without an authentic prior
 archive the receipt explicitly reports that upgrade was **not** verified.
 Do not manufacture an earlier commit/manifest to claim upgrade success.
 
+The optional Linux candidate workflow now exposes
+`verify_previous_rank_host` (default **false**). When explicitly selected,
+it verifies the same-repository successful main run **52849972905**, source
+`96714f84551f92fea8f667efb27eb97a23b45967`, AMD64 artifact **18281891248**
+and ARM64 artifact **18280254215**, against independent hard-pinned GitHub
+ZIP and rank-host TAR SHA256 values. A full exact-source checkout proves
+the earlier commit is a strict ancestor; expired, missing, altered or
+unrelated artifacts fail this opt-in gate rather than falling back.
+Only the selected prior TAR is staged privately, never uploaded or
+executed. The existing fixture installs and reads back both distinct
+inactive slots, refuses overwrite, then executes only the newly built
+host. The legacy receipt key `previous_rank_host_upgrade_verified`
+denotes **immutable slot coexistence**, not an in-place upgrade,
+previous-host execution or state migration; the separate evidence records
+those latter claims as false. This is not production signing or release.
+
+
 Only the redacted JSON evidence, approved candidate archive and checksum are
 eligible for CI artifact retention. Never upload the test harness, public
 fixture test signing material, fixture trust/catalogue, source test copies,

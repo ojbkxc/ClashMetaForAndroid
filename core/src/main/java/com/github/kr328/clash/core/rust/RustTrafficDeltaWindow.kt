@@ -58,8 +58,11 @@ class RustTrafficDeltaWindow(
         val elapsedNanos: Long,
         val zoneId: String,
         entries: List<Delta>,
+        val priorCapturedAtMillis: Long? = null,
+        priorEntries: List<Delta> = emptyList(),
     ) {
         val entries: List<Delta> = Collections.unmodifiableList(entries.toList())
+        val priorEntries: List<Delta> = Collections.unmodifiableList(priorEntries.toList())
         val partial: Boolean get() = true
         override fun toString() = "RustTrafficDeltaBatch(<redacted>)"
     }
@@ -69,17 +72,19 @@ class RustTrafficDeltaWindow(
     private data class Capture(val token: ConnectionSampleToken, val wall: Long, val day: Day)
     private data class Pending(
         val batch: Batch, val capture: Capture, val marks: Map<UUID, Mark>,
-        val intermediate: Map<Key, Counts>?,
+        val intermediate: Buffered?,
     )
     private data class Key(val dimension: Dimension, val label: String)
     private data class Counts(val up: Long, val down: Long)
+    private data class Prior(val capturedAtMillis: Long, val counts: Map<Key, Counts>)
+    private data class Buffered(val current: Map<Key, Counts>, val prior: Prior?)
 
     private var lastCapture: Capture? = null
     private var sequence = firstSequence - 1L
     private var marks: Map<UUID, Mark> = emptyMap()
     private var pending: Pending? = null
-    // Only de-identified totals for this foreground lease and calendar day.
-    private var accumulated: Map<Key, Counts> = emptyMap()
+    // At most two de-identified calendar buckets for this foreground lease.
+    private var accumulated = Buffered(emptyMap(), null)
 
     /** Retrieve only the current scope's exact retry object after an uncertain
      * persistence result. Recheck storage's data epoch before *every* write. */
@@ -130,7 +135,14 @@ class RustTrafficDeltaWindow(
         val nextMarks = LinkedHashMap<UUID, Mark>()
         // Retain already observed increments after a flow closes, even when
         // it disappears before the next scheduled durable batch.
-        val base = if (continuous) accumulated else emptyMap()
+        val sameDay = prior?.day == capture.day
+        // Existing accepted increments retain their original civil day.
+        // A boundary affects new differences, not an already accepted total.
+        val carried = if (!sameDay && accumulated.current.isNotEmpty()) {
+            if (accumulated.prior != null) return null // never hold a third day
+            Prior(requireNotNull(prior).wall, accumulated.current)
+        } else accumulated.prior
+        val base = if (sameDay) accumulated.current else emptyMap()
         var updated: MutableMap<Key, Counts>? = null
         var uploadSum = 0L
         var downloadSum = 0L
@@ -190,12 +202,15 @@ class RustTrafficDeltaWindow(
             nextMarks.putIfAbsent(id, mark)
         }
         val totals = updated ?: base
-        val entries = if (bufferOnly) emptyList() else totals.map { (key, count) ->
+        fun entries(counts: Map<Key, Counts>): List<Delta> = counts.map { (key, count) ->
             Delta(key.dimension, key.label, count.up, count.down)
         }.sortedWith(compareBy<Delta> { it.dimension.ordinal }.thenBy { it.label })
+        val rows = if (bufferOnly) emptyList() else entries(totals)
+        val priorRows = if (bufferOnly || carried == null) emptyList() else entries(carried.counts)
         checkpoint()
-        val batch = Batch(scope, dataEpoch, nextSequence, capturedAtMillis, token.elapsedNanos, zoneId, entries)
-        pending = Pending(batch, capture, nextMarks, totals.takeIf { bufferOnly })
+        val batch = Batch(scope, dataEpoch, nextSequence, capturedAtMillis, token.elapsedNanos, zoneId, rows,
+            carried?.capturedAtMillis?.takeUnless { bufferOnly }, priorRows)
+        pending = Pending(batch, capture, nextMarks, Buffered(totals, carried).takeIf { bufferOnly })
         return batch
     }
 
@@ -235,7 +250,7 @@ class RustTrafficDeltaWindow(
         val p = pending ?: return false
         if (currentScope != scope || currentDataEpoch != dataEpoch ||
             p.intermediate != null || p.batch !== batch || appliedSequence != batch.sequence) return false
-        accumulated = emptyMap()
+        accumulated = Buffered(emptyMap(), null)
         sequence = batch.sequence
         marks = p.marks
         lastCapture = p.capture

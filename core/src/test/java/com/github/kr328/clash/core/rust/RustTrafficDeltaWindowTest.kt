@@ -118,7 +118,18 @@ class RustTrafficDeltaWindowTest {
         observe(listOf(row(30, 3, 6)), 86395)
         observe(listOf(row(30, 30, 60)), 86402)
         observe(listOf(row(30, 33, 62)), 86405)
-        sums(commit(listOf(row(30, 34, 65)), 86420), 4, 5)
+        val pending = prepare(listOf(row(30, 34, 65)), 86420)!!
+        sums(pending, 4, 5)
+        assertEquals(startWall + 86395 * 1000L, pending.priorCapturedAtMillis)
+        for (dim in dimensions) {
+            assertEquals(2L, pending.priorEntries.filter { it.dimension == dim }.sumOf { it.upload })
+            assertEquals(5L, pending.priorEntries.filter { it.dimension == dim }.sumOf { it.download })
+        }
+        assertSame(pending, window.pendingBatch(scope, epoch))
+        assertNull(window.pendingBatch(scope.copy(generation = 8), epoch))
+        assertFalse(window.confirm(pending, scope, id(999), pending.sequence))
+        assertTrue(window.confirm(pending, scope, epoch, pending.sequence))
+        assertFalse(window.confirm(pending, scope, epoch, pending.sequence))
         observe(listOf(row(30, 90, 100)), 86423)
         val next = id(4)
         assertNull(prepare(emptyList(), 86450, dataEpoch = next))

@@ -172,6 +172,67 @@ class TrafficHistoryStoreTest {
         assertEquals(TrafficHistoryCommit.REJECTED, store.append(fresh, batch(fresh, 2, tomorrow - 1), tomorrow))
         assertArrayEquals(prior, storage.data.getValue(key))
     }
+    @Test fun rustMidnightTwoDayReceiptIsAtomicAndRetryKeepsBothCivilDays() {
+        val storage = Blobs()
+        val store = TrafficHistoryStore(storage)
+        val midnight = time(2024, 3, 1, 0)
+        val baseline = midnight - 20_000
+        val l = store.activate(scope, zone, baseline)!!
+        assertEquals(TrafficHistoryCommit.APPLIED, store.append(l,
+            batch(l, 1, baseline, emptyList(), 0), baseline))
+        fun receipt(priorAt: Long, prior: List<TrafficHistoryDelta>, current: List<TrafficHistoryDelta> = rows(4, 5)) =
+            TrafficHistoryBatch(l.scope, l.dataEpoch, 2, midnight + 10_000, 30_000_000_000L, zone,
+                current, priorAt, prior)
+        val b = receipt(midnight - 5_000, rows(2, 3))
+        assertEquals(TrafficHistoryCommit.REJECTED,
+            store.append(l, receipt(midnight - 21_000, rows(2, 3)), midnight + 10_000))
+        assertEquals(TrafficHistoryCommit.REJECTED,
+            store.append(l, receipt(midnight + 1_000, rows(2, 3)), midnight + 10_000))
+        assertEquals(TrafficHistoryCommit.REJECTED,
+            store.append(l, receipt(midnight - 5_000, rows(2, 3).drop(1)), midnight + 10_000))
+        storage.failBefore = true
+        assertEquals(TrafficHistoryCommit.UNAVAILABLE, store.append(l, b, midnight + 10_000))
+        assertTotals(read(store, at = midnight + 10_000), 0)
+        assertTotals(read(store, TrafficHistoryPeriod.LAST_MONTH, midnight + 10_000), 0)
+        storage.failBefore = false
+        storage.failAfter = true
+        assertEquals(TrafficHistoryCommit.UNAVAILABLE, store.append(l, b, midnight + 10_000))
+        assertEquals(TrafficHistoryCommit.REJECTED,
+            store.append(l, receipt(midnight - 4_000, rows(2, 3)), midnight + 10_000))
+        assertEquals(TrafficHistoryCommit.REJECTED,
+            store.append(l, receipt(midnight - 5_000, rows(3, 3)), midnight + 10_000))
+        storage.failAfter = false
+        assertEquals(TrafficHistoryCommit.ALREADY_APPLIED,
+            store.append(l, receipt(midnight - 5_000, rows(2, 3).reversed()), midnight + 60_000))
+        assertEquals(2, storage.writes)
+        assertTotals(read(store, at = midnight + 60_000), 4, 5)
+        assertTotals(read(store, TrafficHistoryPeriod.LAST_MONTH, midnight + 60_000), 2, 3)
+        store.retire(l)
+        assertEquals(TrafficHistoryCommit.REJECTED, store.append(l, b, midnight + 60_000))
+    }
+    @Test fun rustFirstWriteMayCrossMidnightOnlyInsideLeaseAndExistingAgeBoundButGoCannot() {
+        val midnight = time(2024, 3, 1, 0)
+        for (engine in ConnectionEngine.values()) {
+            val store = fixture()
+            val l = store.activate(scope.copy(engine = engine), zone, midnight - 2_000)!!
+            val payload = rows(7).map {
+                if (it.dimension == dims[1] && engine == ConnectionEngine.GO)
+                    TrafficHistoryDelta(dims[1], "service:openai", it.upload, it.download) else it
+            }
+            val b = batch(l, 1, midnight - 1_000, payload)
+            assertEquals(TrafficHistoryCommit.REJECTED, store.append(l, b, midnight + 29_001))
+            assertEquals(if (engine == ConnectionEngine.RUST) TrafficHistoryCommit.APPLIED else TrafficHistoryCommit.REJECTED,
+                store.append(l, b, midnight + 29_000))
+            if (engine == ConnectionEngine.RUST) {
+                assertTotals(read(store, TrafficHistoryPeriod.LAST_MONTH, midnight + 29_000), 7)
+                assertTotals(read(store, at = midnight + 29_000), 0)
+            } else {
+                val forged = TrafficHistoryBatch(l.scope, l.dataEpoch, 1, midnight, 1, zone,
+                    emptyList(), midnight - 1_000, payload)
+                assertEquals(TrafficHistoryCommit.REJECTED, store.append(l, forged, midnight))
+            }
+        }
+    }
     @Test fun malformedPrivateLabelsAndNonConservedAxesFailWithoutWrites() {
         val storage = Blobs(); val store = TrafficHistoryStore(storage, minWriteIntervalMillis = 0); val l = store.activate(scope, zone, now)!!
         val bad = listOf("https://example.invalid/path?t=secret", "127.0.0.1", "abc:123", "a@b")

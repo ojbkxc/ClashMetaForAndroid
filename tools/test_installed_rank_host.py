@@ -208,7 +208,17 @@ def run(a):
     prior = [a.previous_rank_host_archive, a.previous_rank_host_sha256, a.previous_rank_host_source_commit]
     need(all(prior) or not any(prior), "incomplete actual previous rank-host expectation")
     if all(prior):
-        need(a.previous_rank_host_source_commit != a.source_commit, "previous rank-host must be a different actual source")
+        need(COMMIT.fullmatch(a.previous_rank_host_source_commit) is not None
+             and a.previous_rank_host_source_commit != a.source_commit,
+             "previous rank-host must be a different actual source")
+        source_root = a.bundle_tool.parent.parent
+        need(subprocess.check_output(["git", "-C", str(source_root), "rev-parse", "HEAD"],
+                                     stderr=subprocess.DEVNULL, timeout=15).strip() == a.source_commit.encode(),
+             "current source mismatch")
+        need(subprocess.run(["git", "-C", str(source_root), "merge-base", "--is-ancestor",
+                             a.previous_rank_host_source_commit, a.source_commit],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            timeout=15, check=False).returncode == 0, "previous source not a proven ancestor")
 
     # Fixture directory is entirely independent of any user's system/catalog.
     # Only this exact testing subtree is ever adjusted. On failure preserve it
@@ -306,6 +316,8 @@ def run(a):
                  and observed_rank_worker_sha == worker_sha
                  and observed_metadata_worker_sha == observed_rank_worker_sha,
                  "installed metadata variant identity changed")
+        need(set(root.iterdir()) == {root / c.slot for c in (rank, author, metadata, previous) if c},
+             "unexpected installed slot inventory")
         need(hash_file(guest, 2 * 1024 * 1024) == a.guest_sha256
              and hash_file(source, 64 * 1024) == a.guest_source_sha256
              and hash_file(test_binary, MAX_FILE) == a.test_sha256,
@@ -337,6 +349,9 @@ def run(a):
         "metadata_manager_sha256": metadata_manager_sha,
         "previous_rank_host_upgrade_verified": previous is not None,
         "previous_rank_host_source_commit": previous.source if previous else None,
+        "previous_rank_host_archive_sha256": previous.sha if previous else None,
+        "previous_rank_host_executed": False,
+        "previous_rank_host_state_migration_tested": False,
         "fixture_only": True,
         "published": False,
         "production_trust_enrolled": False,
@@ -347,6 +362,6 @@ def run(a):
 if __name__ == "__main__":
     try:
         print(json.dumps(run(parse()), sort_keys=True, separators=(",", ":")))
-    except (Reject, OSError, subprocess.TimeoutExpired) as exc:
+    except (Reject, OSError, subprocess.SubprocessError) as exc:
         # Only fixed diagnostic vocabulary from our checks, never child output.
         sys.exit(str(exc) if isinstance(exc, Reject) else "installed-host fixture unavailable")

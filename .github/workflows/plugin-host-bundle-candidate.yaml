@@ -1,8 +1,14 @@
 name: Optional Linux plugin host bundle candidate
 on:
   workflow_dispatch:
+    inputs:
+      verify_previous_rank_host:
+        description: "Verify pinned prior inactive slot alongside this candidate (no execution or migration)"
+        type: boolean
+        default: false
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: optional-plugin-host-bundle-${{ github.sha }}-${{ github.run_attempt }}
   cancel-in-progress: false
@@ -35,6 +41,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
+          fetch-depth: ${{ inputs.verify_previous_rank_host && '0' || '1' }}
           persist-credentials: false
           submodules: false
       - name: Verify exact native source and toolchain
@@ -54,6 +61,30 @@ jobs:
           runner_var="CARGO_TARGET_$(printf '%s' "$TARGET" | tr '[:lower:]-' '[:upper:]_')_RUNNER"
           if printenv "$runner_var" >/dev/null; then exit 1; fi
           python3 -B -m unittest discover -s tools -p test_plugin_host_bundle.py -v
+          python3 -B -m unittest discover -s tools -p test_verify_previous_rank_host.py -v
+      - name: Verify explicitly pinned previous archive (optional; never execute)
+        if: inputs.verify_previous_rank_host
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY" == ojbkxc/ClashMetaForAndroid ]]
+          previous="$RUNNER_TEMP/previous-rank-host"
+          mkdir -m 700 "$previous"
+          case "$ARCH" in
+            amd64) artifact=18281891248 ;;
+            arm64) artifact=18280254215 ;;
+            *) exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52849972905" > "$previous/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact" > "$previous/artifact.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$previous/previous.zip"
+          python3 -B tools/verify_previous_rank_host.py --arch "$ARCH" \
+            --source-root "$GITHUB_WORKSPACE" --source-commit "$GITHUB_SHA" \
+            --run-json "$previous/run.json" --artifact-json "$previous/artifact.json" \
+            --zip "$previous/previous.zip" --archive "$previous/previous.tar" > "$previous/proof.json"
       - name: Build exact locked optional executables, no signing
         shell: bash
         run: |
@@ -185,6 +216,13 @@ jobs:
           rank="$out/lxseek-plugin-rank-host-linux-$ARCH-v0.1.0-$GITHUB_SHA-candidate.tar"
           publisher="$out/lxseek-plugin-publisher-linux-$ARCH-v0.1.0-$GITHUB_SHA-candidate.tar"
           digest() { sha256sum "$1" | cut -d' ' -f1; }
+          previous_args=()
+          if [[ "${{ inputs.verify_previous_rank_host }}" == true ]]; then
+            previous="$RUNNER_TEMP/previous-rank-host"
+            previous_sha="$(python3 -B -c 'import json,sys;print(json.load(open(sys.argv[1]))["archive_sha256"])' "$previous/proof.json")"
+            previous_args=(--previous-rank-host-archive "$previous/previous.tar" --previous-rank-host-sha256 "$previous_sha" --previous-rank-host-source-commit 96714f84551f92fea8f667efb27eb97a23b45967)
+            cp -- "$previous/proof.json" "$out/previous-rank-host-proof.json"
+          fi
           python3 -B tools/test_installed_rank_host.py --bundle-tool "$GITHUB_WORKSPACE/tools/plugin_host_bundle.py" \
             --arch "$ARCH" --source-commit "$GITHUB_SHA" \
             --rank-host-archive "$rank" --rank-host-sha256 "$(digest "$rank")" \
@@ -192,7 +230,7 @@ jobs:
             --metadata-host-archive "$host" --metadata-host-sha256 "$(digest "$host")" \
             --guest-wasm "$guest" --guest-sha256 "$(digest "$guest")" \
             --guest-source "$guest_source" --guest-source-sha256 "$(digest "$guest_source")" \
-            --test-executable "$test_exe" --test-sha256 "$(digest "$test_exe")" > "$out/installed-rank-host-receipt.json"
+            --test-executable "$test_exe" --test-sha256 "$(digest "$test_exe")" "${previous_args[@]}" > "$out/installed-rank-host-receipt.json"
           export OUT="$out" RANK_ARCHIVE="$rank" PUBLISHER_ARCHIVE="$publisher" METADATA_ARCHIVE="$host" GUEST="$guest" GUEST_SOURCE="$guest_source" TEST_EXE="$test_exe"
           python3 -B - <<'PYTHON'
           import hashlib,json,os
@@ -213,6 +251,9 @@ jobs:
           metadata_manager=metadata_m["files"]["bin/lxseek-plugin-manager"]["sha256"]
           assert metadata_manager!=rank_m["files"]["bin/lxseek-plugin-manager"]["sha256"]
           assert metadata_m["files"]["bin/lxseek-plugin-worker"]["sha256"]==rank_m["files"]["bin/lxseek-plugin-worker"]["sha256"]
+          previous_path=out/"previous-rank-host-proof.json"
+          previous=json.loads(previous_path.read_text()) if previous_path.exists() else None
+          assert (previous is not None)==("${{ inputs.verify_previous_rank_host }}"=="true")
           expected={
               "status":"installed_host_e2e_verified","arch":os.environ["ARCH"],"source_commit":os.environ["GITHUB_SHA"],
               "rank_host_archive_sha256":digest(rank),"publisher_archive_sha256":digest(publisher),
@@ -224,8 +265,11 @@ jobs:
               "test_executable_sha256":digest(os.environ["TEST_EXE"]),"local_cli_tests":9,
               "installed_publisher_prepare_detached_fixture_assemble_verify":True,
               "installed_rank_pty_worker_readback":True,"bad_permissions_and_no_overwrite_recovery":True,
-              "metadata_variant_coexistence_verified":True,"previous_rank_host_upgrade_verified":False,
-              "previous_rank_host_source_commit":None,"fixture_only":True,"published":False,
+              "metadata_variant_coexistence_verified":True,"previous_rank_host_upgrade_verified":previous is not None,
+              "previous_rank_host_source_commit":previous["source_commit"] if previous else None,
+              "previous_rank_host_archive_sha256":previous["archive_sha256"] if previous else None,
+              "previous_rank_host_executed":False,"previous_rank_host_state_migration_tested":False,
+              "fixture_only":True,"published":False,
               "production_trust_enrolled":False,"live_vpn_tested":False}
           receipt=json.loads((out/"installed-rank-host-receipt.json").read_text())
           assert set(receipt)==set(expected) and all(type(receipt[k]) is type(v) and receipt[k]==v for k,v in expected.items())
