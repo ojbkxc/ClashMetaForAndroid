@@ -146,7 +146,18 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
                 StatusProvider.profileInvalidated(service)
                 // A newer profile must not carry packets with the previous Rust
                 // rules while the coordinator decides whether to reconnect.
-                if (Clash.isRust) Clash.stopTun()
+                var cleanupConfirmed = true
+                if (Clash.isRust) {
+                    try { Clash.stopTun() }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: LinkageError) { cleanupConfirmed = false }
+                    catch (_: Exception) { cleanupConfirmed = false }
+                    if (!cleanupConfirmed) {
+                        e.addSuppressed(IllegalStateException("vpn:rust:runtime"))
+                        try { D.record(D.Source.TUN, D.Event.SERVICE_FAILED, D.Level.ERROR) }
+                        catch (_: LinkageError) { } catch (_: Exception) { }
+                    }
+                }
                 D.recordServiceException(D.Source.PROFILE, e)
                 val subscriptionFailure = com.github.kr328.clash.service.SubscriptionFailure.from(e)
                 // Preserve finite typed Rust admission reasons until the UI
@@ -156,7 +167,7 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
                     subscriptionFailure == com.github.kr328.clash.service.SubscriptionFailure.StorageRecovery)
                     com.github.kr328.clash.service.SubscriptionFailure.message(service, e)
                 else e.message ?: "Unknown"
-                val failure = LoadException(message, attempted, identityKnown)
+                val failure = LoadException(message, attempted, identityKnown && cleanupConfirmed)
                 enqueueEvent(failure)
                 if (failure.stopDecision.await()) return
                 // No automatic selection/fallback. Re-read the latest user

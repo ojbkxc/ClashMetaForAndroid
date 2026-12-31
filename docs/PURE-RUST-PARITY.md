@@ -125,3 +125,6 @@ native owner 仅 MeowCore。基线 15 个方法和新增的 nativeProfile 共 16
 2027-01-01 主线 `d54b826` 的 [CI 53028767245](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/53028767245) 中，固定 Meow 原生配置加载 4+2+1+1 项全部实际通过，含混合 22 节点真实格式 Geo 测试库及 HY2/VLESS/AnyTLS 参数共享合成样本。原有加载回执继续作为 main 自动验证，不能将其等同于 Android VPN/TUN 真机生命周期。
 
 额外的 Linux AMD64 桌面 JVM 实验在 `System.load()` 阶段失败（`jni-linkage`，`UNKNOWN/OTHER`；ELF64 AMD64 DYN，5 个动态依赖，239 个未定义全局符号）。未执行到 nativeInit、原生启停或 JNI 鉴权；尚无证据确定具体缺失依赖或符号，也不是已签名 Android APK 缺陷的证明。独立 `experimental-pinned-jni-lifecycle.yaml` 仅手动触发，保留严格回执、托管 CI 独立回环网络、无真实节点及失败即红色的条件，不设 continue-on-error、不更改生产内核或提供假符号。待宿主环境/ABI 有实际变化或有适用 Android 设备后继续验证，不盲目重试同一宿主。实际 Android JNI/TUN、设备权限及完整连接生命周期仍须单独验收。
+
+
+- Rust Android 生命周期（main 开发中）：停止先注销控制端点及就绪信息，Native owner 和控制凭据回读确认退休后才允许重新启动。停止未确认时保留 Native 所有权、阻止配置切换后直接再启动；仅关闭 Kotlin 持有的 TUN dup，原 Android descriptor 仍由原拥有者关闭。普通清理错误用有限补充码保留原始安全错误，取消与严重异常原样传播；Go 行为不变。该回读只证明 Native 引擎所有权退休，不证明全部 Native worker/TUN 退出时限，也不替代设备验收。

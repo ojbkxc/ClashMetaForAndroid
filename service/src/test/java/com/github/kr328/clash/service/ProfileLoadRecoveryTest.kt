@@ -58,6 +58,16 @@ class ProfileLoadRecoveryTest {
         assertEquals(3, terminal)
     }
 
+    @Test fun knownPriorProfileWithUnconfirmedNativeCleanupCannotRestartLatestChoice() = runBlocking {
+        val old = UUID.randomUUID()
+        val latest = UUID.randomUUID()
+        val failure = LoadException("vpn:rust:runtime", old, false)
+        var stopped = 0
+        assertTrue(failure.resolve(latest) { stopped++ })
+        assertTrue(failure.stopDecision.await())
+        assertEquals(1, stopped)
+    }
+
     @Test fun cancellationWhileWaitingForRuntimeDoesNotRetryOrPublishReady() = runBlocking {
         val failure = LoadException("fixed error", UUID.randomUUID(), true)
         var continued = false

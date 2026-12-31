@@ -1,6 +1,8 @@
 package com.github.kr328.clash.service.clash
 
 import com.github.kr328.clash.common.log.Log
+import com.github.kr328.clash.common.log.DiagnosticJournal as D
+import com.github.kr328.clash.service.cleanupPreservingRustPrimary
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.service.clash.module.Module
 import kotlinx.coroutines.*
@@ -28,6 +30,7 @@ fun CoroutineScope.clashRuntime(
                 globalLock.withLock {
                     Log.d("ClashRuntime: initialize")
 
+                    var primary: Throwable? = null
                     try {
                         Clash.reset()
                         Clash.clearOverride(Clash.OverrideSlot.Session)
@@ -49,10 +52,18 @@ fun CoroutineScope.clashRuntime(
                                 stopRuntimeModules(jobs)
                             }
                         }
+                    } catch (e: Throwable) {
+                        primary = e
+                        throw e
                     } finally {
                         withContext(NonCancellable) {
-                            Clash.reset()
-                            Clash.clearOverride(Clash.OverrideSlot.Session)
+                            cleanupPreservingRustPrimary(
+                                primary, Clash.isRust,
+                                { D.record(D.Source.TUN, D.Event.SERVICE_FAILED, D.Level.ERROR) },
+                            ) {
+                                Clash.reset()
+                                Clash.clearOverride(Clash.OverrideSlot.Session)
+                            }
 
                             Log.d("ClashRuntime: destroyed")
                         }

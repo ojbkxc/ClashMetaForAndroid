@@ -62,7 +62,8 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
             traceTunOperation(TS.CLEANUP_STARTED, TS.CLEANUP_RETURNED, TS.CLEANUP_EXCEPTION) {
                 tun.close()
             }
-        }) {
+        }, preservePrimary = Clash.isRust,
+            recordCleanupFailure = { D.record(D.Source.TUN, D.Event.SERVICE_FAILED, D.Level.ERROR) }) {
             val network = install(NetworkObserveModule(self))
 
             if (store.dynamicNotification)

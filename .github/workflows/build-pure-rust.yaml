@@ -104,6 +104,25 @@ jobs:
           fi
           ./gradlew "${args[@]}" "${tasks[@]}" --stacktrace
           test -f build-rust-pure/core/test-results/testAlphaDebugUnitTest/TEST-com.github.kr328.clash.core.bridge.ProfilePayloadTest.xml
+          python3 -B - <<'PYTEST'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          base = Path("build-rust-pure")
+          for module, name, min_tests in (
+              ("core", "com.github.kr328.clash.core.rust.RustNativeLeaseTest", 7),
+              ("service", "com.github.kr328.clash.service.RustCleanupPreservationTest", 4),
+              ("service", "com.github.kr328.clash.service.ProfileLoadRecoveryTest", 5),
+          ):
+              receipt = base / module / "test-results/testAlphaDebugUnitTest" / f"TEST-{name}.xml"
+              suite = ET.parse(receipt).getroot()
+              assert int(suite.get("tests", "0")) >= min_tests
+              assert all(int(suite.get(field, "0")) == 0 for field in ("failures", "errors", "skipped"))
+              if name.endswith("ProfileLoadRecoveryTest"):
+                  assert "knownPriorProfileWithUnconfirmedNativeCleanupCannotRestartLatestChoice" in {
+                      row.get("name") for row in suite.findall("testcase")
+                  }
+              print(f"Rust lifecycle JVM receipt: {name}")
+          PYTEST
       - name: Verify packaged ELF, DEX, JNI and resources
         run: |
           set -euo pipefail
