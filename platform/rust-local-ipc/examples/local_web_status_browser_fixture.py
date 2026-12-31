@@ -56,7 +56,13 @@ def main():
         page.goto(origin + "/", wait_until="domcontentloaded", timeout=5000)
         assert page.title() == "Local read-only status session"
         assert "Local read-only status session" in page.locator("body").inner_text()
-        assert all(secret not in page.content() and secret not in page.url for secret in auth.values())
+        secrets = (
+            auth["authorization"],
+            auth["authorization"].split(" ", 1)[1],
+            auth["x-lxseek-csrf"],
+            auth["x-lxseek-epoch"],
+        )
+        assert all(secret not in page.content() and secret not in page.url for secret in secrets)
         reply = page.evaluate(
             """async () => {
               const r = await fetch('/v1/status', { method: 'POST', credentials: 'omit', cache: 'no-store' });
