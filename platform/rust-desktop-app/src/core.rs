@@ -36,10 +36,46 @@ pub struct CoreSnapshot {
 struct RunningCore {
     child: Child,
     controller_port: u16,
+    mixed_port: u16,
     secret: String,
     profile_name: String,
     version: Option<String>,
     runtime_yaml: PathBuf,
+}
+
+// The secret is an in-memory part of exact owner identity; never log or serialize it.
+#[derive(PartialEq, Eq)]
+pub(crate) struct ExitProxyScope {
+    pid: u32,
+    controller_port: u16,
+    pub(crate) mixed_port: u16,
+    secret: String,
+    version: String,
+}
+
+impl ExitProxyScope {
+    pub(crate) fn verify_control(&self) -> Option<&'static str> {
+        let client = MeowApiClient::new(self.controller_port, self.secret.clone());
+        if client.version().ok().as_deref() != Some(self.version.as_str()) {
+            return None;
+        }
+        let response = client.request("GET", "/configs", None).ok()?;
+        if response.status != 200 {
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_slice(&response.body).ok()?;
+        if value.get("mixed-port").and_then(|v| v.as_u64()) != Some(self.mixed_port as u64) {
+            return None;
+        }
+        let mode = value.get("mode").and_then(|v| v.as_str())?;
+        if mode.eq_ignore_ascii_case("rule") {
+            Some("rule")
+        } else if mode.eq_ignore_ascii_case("global") {
+            Some("global")
+        } else {
+            None
+        }
+    }
 }
 
 struct CoreInner {
@@ -64,6 +100,26 @@ impl CoreSupervisor {
                 logs: VecDeque::with_capacity(MAX_LOG_LINES),
             })),
         }
+    }
+
+    pub(crate) fn exit_proxy_scope(&self) -> Option<ExitProxyScope> {
+        let mut guard = self.inner.lock().ok()?;
+        let rc = guard.running.as_mut()?;
+        let version = rc.version.as_ref()?.trim();
+        if version.is_empty()
+            || version.eq_ignore_ascii_case("unknown")
+            || rc.mixed_port == 0
+            || !matches!(rc.child.try_wait(), Ok(None))
+        {
+            return None;
+        }
+        Some(ExitProxyScope {
+            pid: rc.child.id(),
+            controller_port: rc.controller_port,
+            mixed_port: rc.mixed_port,
+            secret: rc.secret.clone(),
+            version: version.to_string(),
+        })
     }
 
     pub fn find_core_binary() -> Option<PathBuf> {
@@ -344,6 +400,7 @@ impl CoreSupervisor {
             guard.running = Some(RunningCore {
                 child,
                 controller_port,
+                mixed_port,
                 secret,
                 profile_name: profile_name.to_string(),
                 version,

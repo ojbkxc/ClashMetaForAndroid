@@ -5,6 +5,7 @@
 
 mod autostart;
 mod core;
+mod exit_probe;
 mod meow_api;
 mod profiles;
 mod runtime_security;

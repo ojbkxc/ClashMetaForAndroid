@@ -1,5 +1,8 @@
 use crate::autostart;
 use crate::core::CoreSupervisor;
+use crate::exit_probe::confirmed_exit_probe;
+#[path = "../../rust-shared/address_category.rs"]
+mod address_policy;
 use crate::profiles::ProfileStore;
 use crate::sysproxy;
 use serde::Deserialize;
@@ -574,6 +577,65 @@ fn handle_connection(mut stream: TcpStream, state: AppState) {
     handle_api(&mut stream, &req, &state);
 }
 
+const MAX_EXIT_RESPONSE: usize = 64 * 1024;
+
+fn parse_exit_response(status: u16, bytes: &[u8]) -> Result<serde_json::Value, &'static str> {
+    if status != 200 || bytes.len() > MAX_EXIT_RESPONSE {
+        return Err("出口 IP 服务返回异常");
+    }
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "出口 IP 响应无效")?;
+    let ip = value
+        .get("ip")
+        .and_then(|v| v.as_str())
+        .filter(|s| s.len() <= 45 && *s == s.trim())
+        .and_then(|s| s.parse::<std::net::IpAddr>().ok())
+        .filter(|ip| {
+            address_policy::address_category(*ip)
+                == address_policy::AddressCategory::PublicCandidate
+        })
+        .ok_or("出口 IP 服务未返回有效公网地址")?;
+    Ok(serde_json::json!({
+        "ok": true, "ip": ip.to_string(),
+        "country_code": value.get("country_code").and_then(|v|v.as_str()).unwrap_or(""),
+        "country": value.get("country").and_then(|v|v.as_str()).unwrap_or(""),
+        "isp": value.get("isp").and_then(|v|v.as_str()).unwrap_or(""),
+        "via_proxy": true,
+    }))
+}
+
+fn fetch_exit_via_proxy(port: u16) -> Result<serde_json::Value, &'static str> {
+    if port == 0 {
+        return Err("代理出口未验证");
+    }
+    let proxy =
+        ureq::Proxy::new(&format!("http://127.0.0.1:{port}")).map_err(|_| "代理出口未验证")?;
+    let agent = ureq::AgentBuilder::new()
+        .proxy(proxy)
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .build();
+    let response = agent
+        .get("https://api.ip.sb/geoip")
+        .set(
+            "User-Agent",
+            concat!("lxseek-desktop/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|_| "检测代理出口失败")?;
+    let status = response.status();
+    if status != 200 {
+        return Err("出口 IP 服务返回异常");
+    }
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take((MAX_EXIT_RESPONSE + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "读取出口 IP 响应失败")?;
+    parse_exit_response(status, &bytes)
+}
+
 fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/health") => {
@@ -868,72 +930,14 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             );
         }
         ("POST", "/api/exit-ip") => {
-            let settings = state.profiles.load_settings();
-            let via_proxy = state.core.is_running();
-            let mut builder = ureq::AgentBuilder::new()
-                .timeout_connect(Duration::from_secs(5))
-                .timeout(Duration::from_secs(10));
-            if via_proxy {
-                let proxy_url = format!("http://127.0.0.1:{}", settings.mixed_port);
-                match ureq::Proxy::new(&proxy_url) {
-                    Ok(proxy) => builder = builder.proxy(proxy),
-                    Err(e) => {
-                        return write_err(stream, "500 Internal Server Error", &e.to_string())
-                    }
-                }
+            match confirmed_exit_probe(
+                || state.core.exit_proxy_scope(),
+                |scope| scope.verify_control(),
+                |scope| fetch_exit_via_proxy(scope.mixed_port),
+            ) {
+                Ok(value) => write_json(stream, "200 OK", &value),
+                Err((status, message)) => write_err(stream, status, message),
             }
-            let agent = builder.build();
-            let resp = match agent
-                .get("https://api.ip.sb/geoip")
-                .set(
-                    "User-Agent",
-                    concat!("lxseek-desktop/", env!("CARGO_PKG_VERSION")),
-                )
-                .call()
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    return write_err(stream, "502 Bad Gateway", &format!("检测出口 IP 失败: {e}"));
-                }
-            };
-            let mut buf = Vec::new();
-            if let Err(e) = resp.into_reader().take(64 * 1024).read_to_end(&mut buf) {
-                return write_err(
-                    stream,
-                    "502 Bad Gateway",
-                    &format!("读取出口 IP 响应失败: {e}"),
-                );
-            }
-            let json: serde_json::Value = match serde_json::from_slice(&buf) {
-                Ok(v) => v,
-                Err(e) => {
-                    return write_err(
-                        stream,
-                        "502 Bad Gateway",
-                        &format!("解析出口 IP 响应失败: {e}"),
-                    );
-                }
-            };
-            let Some(ip) = json
-                .get("ip")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            else {
-                return write_err(stream, "502 Bad Gateway", "出口 IP 服务未返回有效地址");
-            };
-            write_json(
-                stream,
-                "200 OK",
-                &serde_json::json!({
-                    "ok": true,
-                    "ip": ip,
-                    "country_code": json.get("country_code").and_then(|v| v.as_str()).unwrap_or(""),
-                    "country": json.get("country").and_then(|v| v.as_str()).unwrap_or(""),
-                    "isp": json.get("isp").and_then(|v| v.as_str()).unwrap_or(""),
-                    "via_proxy": via_proxy,
-                }),
-            );
         }
         ("POST", "/api/autostart") => {
             #[derive(Deserialize)]
@@ -1290,5 +1294,61 @@ mod tests {
 
         st.shutdown.store(true, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod exit_probe_tests {
+    use super::*;
+    use crate::exit_probe::EXIT_SCOPE_ERROR;
+
+    #[test]
+    fn stopped_core_never_calls_control_or_external_fetch() {
+        let core = CoreSupervisor::new(std::path::PathBuf::from("unused-exit-probe-fixture"));
+        let result = confirmed_exit_probe(
+            || core.exit_proxy_scope(),
+            |_| -> Option<&str> { panic!("stopped core queried controller") },
+            |_| -> Result<(), &'static str> { panic!("stopped core attempted external fetch") },
+        );
+        assert_eq!(result, Err(EXIT_SCOPE_ERROR));
+    }
+
+    #[test]
+    fn exit_parser_rejects_redirects_oversize_nonpublic_or_malformed_addresses() {
+        // Synthetic literal inputs only; no address is observed, requested or bound.
+        let good = br#"{"ip":"8.8.8.8","country_code":"US"}"#;
+        let value = parse_exit_response(200, good).unwrap();
+        assert_eq!(value["ip"], "8.8.8.8");
+        assert_eq!(value["via_proxy"], true);
+        assert!(parse_exit_response(200, br#"{"ip":"2606:4700::1111"}"#).is_ok());
+        for status in [204, 301, 302, 303, 307, 308, 500] {
+            assert!(parse_exit_response(status, good).is_err());
+        }
+        assert!(parse_exit_response(200, &vec![0; MAX_EXIT_RESPONSE + 1]).is_err());
+        for ip in [
+            "",
+            "not-an-address",
+            " 8.8.8.8",
+            "010.1.2.3",
+            "10.1.2.3",
+            "127.0.0.1",
+            "100.64.1.2",
+            "169.254.169.254",
+            "192.168.1.1",
+            "192.0.2.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "::1",
+            "::ffff:8.8.8.8",
+            "fe80::1",
+            "fd00::1",
+            "2001:db8::1",
+            "3fff::1",
+            "2002::1",
+        ] {
+            let bytes = serde_json::to_vec(&serde_json::json!({"ip":ip})).unwrap();
+            assert!(parse_exit_response(200, &bytes).is_err());
+        }
     }
 }

@@ -8,6 +8,15 @@
   let settingsDirty = false;
   let toastTimer = null;
   const nodeDelays = new Map();
+  let exitProbeKey = "";
+  let exitProbeGeneration = 0;
+  let exitProbeBusy = false;
+  let exitRouteMutations = 0;
+  const EXIT_ROUTE_MUTATIONS = new Set([
+    "/api/core/start", "/api/core/stop", "/api/mode", "/api/proxies/select",
+    "/api/profiles/import", "/api/profiles/select", "/api/profiles/delete",
+    "/api/profiles/refresh", "/api/settings", "/api/app/quit",
+  ]);
 
   const $ = (id) => document.getElementById(id);
 
@@ -32,13 +41,44 @@
     return `${formatBytes(bps)}/s`;
   }
 
+  function invalidateExitProbe() {
+    exitProbeKey = "";
+    exitProbeGeneration++;
+    $("exit-ip-result").textContent = "连接后检测代理出口";
+    $("btn-check-exit-ip").disabled = true;
+  }
+
+  function updateExitProbeScope(st) {
+    const c = st && st.core;
+    const v = typeof c?.core_version === "string" ? c.core_version.trim() : "";
+    const mode = st?.settings?.mode || "";
+    const next = exitRouteMutations === 0 && c?.running && c.pid && c.controller_port &&
+      v && v.toLowerCase() !== "unknown" && (mode === "rule" || mode === "global")
+      ? `${c.pid}:${c.controller_port}:${v}:${mode}:${st.active_profile?.id || ""}` : "";
+    if (next !== exitProbeKey) {
+      exitProbeKey = next;
+      exitProbeGeneration++;
+      $("exit-ip-result").textContent = next ? "点击检测代理出口" : "连接后检测代理出口";
+    }
+    $("btn-check-exit-ip").disabled = !exitProbeKey || exitProbeBusy;
+  }
+
   async function api(path, opts = {}) {
-    const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
-    if (token) headers["X-Lxseek-Token"] = token;
-    const res = await fetch(path, Object.assign({}, opts, { headers }));
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    return data;
+    const mutatesRoute = opts.method === "POST" && EXIT_ROUTE_MUTATIONS.has(path);
+    if (mutatesRoute) {
+      exitRouteMutations++;
+      invalidateExitProbe();
+    }
+    try {
+      const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+      if (token) headers["X-Lxseek-Token"] = token;
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    } finally {
+      if (mutatesRoute) exitRouteMutations--;
+    }
   }
 
   function applyTheme(theme) {
@@ -63,6 +103,7 @@
 
   function renderState(st) {
     currentState = st;
+    updateExitProbeScope(st);
     const running = Boolean(st.core && st.core.running);
     const settings = st.settings || {};
     applyTheme(settings.theme || "system");
@@ -141,6 +182,7 @@
       const st = await api("/api/state");
       renderState(st);
     } catch (e) {
+      invalidateExitProbe();
       showToast(`连接本地服务失败: ${e.message}`, 4000);
     }
   }
@@ -515,22 +557,28 @@
   };
 
   $("btn-check-exit-ip").onclick = async () => {
+    if (!exitProbeKey || exitProbeBusy) return;
+    const generation = exitProbeGeneration;
     const btn = $("btn-check-exit-ip");
     const out = $("exit-ip-result");
+    exitProbeBusy = true;
     btn.disabled = true;
     btn.textContent = "检测中…";
-    out.textContent = "正在查询 api.ip.sb…";
+    out.textContent = "正在检测代理出口…";
     try {
       const res = await api("/api/exit-ip", { method: "POST", body: "{}" });
+      if (generation !== exitProbeGeneration) return;
+      if (res.via_proxy !== true || !res.ip) throw new Error("未能验证代理出口");
       const parts = [res.ip];
       if (res.country_code || res.country) parts.push(res.country || res.country_code);
       if (res.isp) parts.push(res.isp);
-      parts.push(res.via_proxy ? "经代理" : "直连");
+      parts.push("经本地代理");
       out.textContent = parts.join(" · ");
-    } catch (e) {
-      out.textContent = `检测失败：${e.message}`;
+    } catch {
+      if (generation === exitProbeGeneration) out.textContent = "检测失败，请稍后重试";
     } finally {
-      btn.disabled = false;
+      exitProbeBusy = false;
+      btn.disabled = !exitProbeKey;
       btn.textContent = "检测出口 IP";
     }
   };
