@@ -499,6 +499,18 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             "ip",
             "ipv6",
         ] {
+            // Both pinned engines interpret explicitly empty VLESS encryption
+            // like an absent extra VLESS encryption layer. Admit only the
+            // verified TLS path; do not weaken certificate or REALITY checks.
+            if kind == "vless"
+                && k == "encryption"
+                && m.get(k).and_then(Value::as_str) == Some("")
+                && m.get("tls").and_then(Value::as_bool) == Some(true)
+                && m.get("skip-cert-verify").and_then(Value::as_bool) != Some(true)
+                && !m.contains_key("reality-opts")
+            {
+                continue;
+            }
             if m.contains_key(k) && string(m.get(k)).is_none() {
                 return Err(E::NodeOptions);
             }

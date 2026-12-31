@@ -62,5 +62,37 @@ fn common_native_parameters_reach_pinned_loader() {
         assert_eq!(cfg.rules.len(), 1);
         assert_eq!(cfg.rules[0].adapter(), "Routes");
     });
+    let source = include_bytes!("../native-parameter-fixture/vless_empty_encryption.yaml");
+    let prepared = normalize(source, Origin::Fetched).expect("synthetic VLESS encryption fixture");
+    assert_eq!(prepared.primary_bytes(), source);
+    let runtime = checked_runtime(source).unwrap();
+    assert_eq!(prepared.runtime_bytes(), runtime.as_bytes());
+    crate::validate_config(runtime.clone()).expect("pinned VLESS validation path");
+    let stripped = crate::engine::strip_and_inject_with_policy(
+        &runtime,
+        crate::engine::DnsUpstreams::Profile,
+        false,
+        &crate::engine::CaptivePortalPolicy::disabled(),
+    )
+    .unwrap();
+    let expected: Value = serde_json::from_str(&runtime).unwrap();
+    crate::block_on_worker(async move {
+        let cfg = meow_config::load_config_from_str(&stripped)
+            .await
+            .expect("pinned VLESS loader");
+        let actual = cfg.raw.proxies.as_ref().unwrap();
+        assert_eq!(actual.len(), 3);
+        assert_eq!(serde_json::to_value(actual).unwrap(), expected["proxies"]);
+        assert!(!actual[0].contains_key("encryption"));
+        assert_eq!(actual[1]["encryption"], json!("none"));
+        assert_eq!(actual[2]["encryption"], json!(""));
+        for name in ["VL-default", "VL-none", "VL-empty", "Routes"] {
+            assert!(cfg.proxies.contains_key(name));
+        }
+        assert!(cfg.listeners.named.is_empty());
+        assert!(cfg.listeners.mixed_port.is_none());
+        assert!(cfg.listeners.http_port.is_none());
+        assert!(cfg.listeners.socks_port.is_none());
+    });
     assert!(crate::ENGINE.lock().is_none());
 }

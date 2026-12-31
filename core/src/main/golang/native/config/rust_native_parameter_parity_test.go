@@ -118,3 +118,41 @@ func TestSingBoxAnyTLSDurationParityOnPinnedGo(t *testing.T) {
 		}
 	}
 }
+
+func TestVlessEmptyExtraEncryptionOnPinnedGo(t *testing.T) {
+	shared := filepath.Join("..", "..", "..", "..", "..", "..", "platform", "rust-profile-import", "tests", "fixtures", "vless_empty_encryption.yaml")
+	source, err := os.ReadFile(shared)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(source)) != "8328be49146b12c463c7aecd6fba40dc9c0545c1bd8c96b9c023c420f99b133f" {
+		t.Fatal("shared synthetic fixture missing or changed")
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, source, 0600); err != nil || normalizePrimarySubscription(path) != nil {
+		t.Fatal("Go normalize rejected")
+	}
+	observed, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(source, observed) {
+		t.Fatal("Go changed original native bytes")
+	}
+	raw, err := MC.UnmarshalRawConfig(observed)
+	if err != nil || validatePrimaryImportAuthentication(raw) != nil || len(raw.Proxy) != 3 {
+		t.Fatal("Go raw parse/auth failed")
+	}
+	if _, exists := raw.Proxy[0]["encryption"]; exists || raw.Proxy[1]["encryption"] != "none" || raw.Proxy[2]["encryption"] != "" {
+		t.Fatal("Go changed authored encryption scalar")
+	}
+	for _, row := range raw.Proxy {
+		if row["tls"] != true || row["skip-cert-verify"] != false || row["servername"] != "fixture.invalid" {
+			t.Fatal("Go changed TLS fields")
+		}
+	}
+	cfg, err := MC.ParseRawConfig(raw)
+	if err != nil {
+		t.Fatal("pinned Mihomo rejects shared fixture")
+	}
+	defer discardUnappliedConfig(cfg)
+	for _, name := range []string{"VL-default", "VL-none", "VL-empty", "Routes"} {
+		if cfg.Proxies[name] == nil {
+			t.Fatal("actual parser missing node/group")
+		}
+	}
+}

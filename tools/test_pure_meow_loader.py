@@ -35,6 +35,8 @@ STATIC_SELECT_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/stat
 STATIC_SELECT_SHA256 = "a44e455dc0540fbf67e51688581ad2fcb957bd9a34f2fa18f4c06e27d61e76b3"
 NATIVE_PARAMS_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/native_parameter_parity.yaml"
 SING_DURATIONS_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/singbox_anytls_durations.json"
+VLESS_EMPTY_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/vless_empty_encryption.yaml"
+VLESS_EMPTY_SHA256 = "8328be49146b12c463c7aecd6fba40dc9c0545c1bd8c96b9c023c420f99b133f"
 SING_DURATIONS_SHA256 = "60a74f3ed1c21065a181bd696e7ebdf5dede3c4b4ece8529c8ecd7e3d572584e"
 NATIVE_PARAMS_SHA256 = "93c099c527f9bb7f63477fa689788d3f264c8ec2e80c97c52a6ed36fd3cc925f"
 LOADER_MODULES = ("pure_meow_loader", "pure_meow_node_feeds", "pure_meow_legacy_primary",
@@ -100,7 +102,7 @@ def stage_mixed_geo(crate, fixture=GEO_FIXTURE):
     return home
 
 
-def stage_native_params(crate, fixture=NATIVE_PARAMS_FIXTURE, duration_fixture=SING_DURATIONS_FIXTURE):
+def stage_native_params(crate, fixture=NATIVE_PARAMS_FIXTURE, duration_fixture=SING_DURATIONS_FIXTURE, vless_fixture=VLESS_EMPTY_FIXTURE):
     if not fixture.is_file() or fixture.is_symlink():
         raise RuntimeError("Missing native parameter fixture")
     data = fixture.read_bytes()
@@ -111,10 +113,16 @@ def stage_native_params(crate, fixture=NATIVE_PARAMS_FIXTURE, duration_fixture=S
     duration_data = duration_fixture.read_bytes()
     if hashlib.sha256(duration_data).hexdigest() != SING_DURATIONS_SHA256:
         raise RuntimeError("Sing-box duration fixture digest mismatch")
+    if not vless_fixture.is_file() or vless_fixture.is_symlink():
+        raise RuntimeError("Missing VLESS empty encryption fixture")
+    vless_data = vless_fixture.read_bytes()
+    if hashlib.sha256(vless_data).hexdigest() != VLESS_EMPTY_SHA256:
+        raise RuntimeError("VLESS empty encryption fixture digest mismatch")
     target = crate / "native-parameter-fixture"
     target.mkdir(mode=0o700)
     (target / "native_parameter_parity.yaml").write_bytes(data)
     (target / "singbox_anytls_durations.json").write_bytes(duration_data)
+    (target / "vless_empty_encryption.yaml").write_bytes(vless_data)
     home = crate / "native-params-home"
     home.mkdir(mode=0o700)
     return home

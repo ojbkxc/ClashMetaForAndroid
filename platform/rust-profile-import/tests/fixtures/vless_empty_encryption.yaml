@@ -1,0 +1,8 @@
+mode: rule
+proxies:
+  - {name: VL-default, type: vless, server: 192.0.2.10, port: 443, uuid: 00000000-0000-4000-8000-000000000001, tls: true, servername: fixture.invalid, skip-cert-verify: false, network: tcp}
+  - {name: VL-none, type: vless, server: 192.0.2.11, port: 443, uuid: 00000000-0000-4000-8000-000000000002, tls: true, servername: fixture.invalid, skip-cert-verify: false, network: tcp, encryption: none}
+  - {name: VL-empty, type: vless, server: 192.0.2.12, port: 443, uuid: 00000000-0000-4000-8000-000000000003, tls: true, servername: fixture.invalid, skip-cert-verify: false, network: tcp, encryption: ''}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [VL-default, VL-none, VL-empty]}
+rules: ['MATCH,Routes']
