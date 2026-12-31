@@ -13,7 +13,7 @@ from test_pure_meow_loader import (LEGACY_PRIMARIES, LEGACY_SOURCE, LOADER_TESTS
                                    verify_empty_provider_fixture, require_jni_hosted_ci,
                                    verify_jni_receipt, JNI_LIFECYCLE_RECEIPT, jni_load_failure, OFFLINE_NATIVE_PARAMS_TESTS,
                                    NATIVE_PARAMS_FIXTURE, NATIVE_PARAMS_SHA256, stage_native_params,
-                                   SING_DURATIONS_FIXTURE, SING_DURATIONS_SHA256, VLESS_EMPTY_FIXTURE, VLESS_EMPTY_SHA256,
+                                   SING_DURATIONS_FIXTURE, SING_DURATIONS_SHA256, VLESS_EMPTY_FIXTURE, VLESS_EMPTY_SHA256, IDNA_RULES_FIXTURE, IDNA_RULES_SHA256,
                                    stage_static_select, STATIC_SELECT_FIXTURE, STATIC_SELECT_SHA256, OFFLINE_STATIC_SELECT_TESTS)
 
 
@@ -216,6 +216,9 @@ class NativeParameterFixtureTest(unittest.TestCase):
             vless = (root / "native-parameter-fixture/vless_empty_encryption.yaml").read_bytes()
             self.assertEqual(vless, VLESS_EMPTY_FIXTURE.read_bytes())
             self.assertEqual(hashlib.sha256(vless).hexdigest(), VLESS_EMPTY_SHA256)
+            idna = (root / "native-parameter-fixture/idna_domain_rules.yaml").read_bytes()
+            self.assertEqual(idna, IDNA_RULES_FIXTURE.read_bytes())
+            self.assertEqual(hashlib.sha256(idna).hexdigest(), IDNA_RULES_SHA256)
             self.assertTrue(home.is_dir())
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -263,6 +266,15 @@ class NativeParameterFixtureTest(unittest.TestCase):
             bad.write_bytes(VLESS_EMPTY_FIXTURE.read_bytes() + b"\n")
             with self.assertRaises(RuntimeError):
                 stage_native_params(root, vless_fixture=bad)
+            self.assertFalse((root / "native-parameter-fixture").exists())
+
+    def test_changed_idna_fixture_is_not_staged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "bad.yaml"
+            bad.write_bytes(IDNA_RULES_FIXTURE.read_bytes() + b"\n")
+            with self.assertRaises(RuntimeError):
+                stage_native_params(root, idna_fixture=bad)
             self.assertFalse((root / "native-parameter-fixture").exists())
 
 

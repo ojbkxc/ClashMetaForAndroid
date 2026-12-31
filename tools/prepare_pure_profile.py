@@ -6,7 +6,7 @@ import subprocess
 
 from prepare_meow_ffi import PINS, ROOT
 
-LOCK = "c41bd0f241ec3bce48bfc7a893f44deacf72b6244ca467ced207f6cf5955f718"
+LOCK = "0e0e6fc09228ba21d5b54a44d498c0a977992b157180128eabef3738318feb1f"
 
 
 def attach(crate):

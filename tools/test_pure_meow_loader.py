@@ -38,6 +38,8 @@ NATIVE_PARAMS_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/nati
 SING_DURATIONS_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/singbox_anytls_durations.json"
 VLESS_EMPTY_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/vless_empty_encryption.yaml"
 VLESS_EMPTY_SHA256 = "8328be49146b12c463c7aecd6fba40dc9c0545c1bd8c96b9c023c420f99b133f"
+IDNA_RULES_FIXTURE = ROOT / "platform/rust-profile-import/tests/fixtures/idna_domain_rules.yaml"
+IDNA_RULES_SHA256 = "ea713e537a960a50f279e4c92265b85283167418321c0e9d52a4f5cc78ca8f9b"
 SING_DURATIONS_SHA256 = "60a74f3ed1c21065a181bd696e7ebdf5dede3c4b4ece8529c8ecd7e3d572584e"
 NATIVE_PARAMS_SHA256 = "93c099c527f9bb7f63477fa689788d3f264c8ec2e80c97c52a6ed36fd3cc925f"
 LOADER_MODULES = ("pure_meow_loader", "pure_meow_node_feeds", "pure_meow_legacy_primary",
@@ -103,7 +105,7 @@ def stage_mixed_geo(crate, fixture=GEO_FIXTURE):
     return home
 
 
-def stage_native_params(crate, fixture=NATIVE_PARAMS_FIXTURE, duration_fixture=SING_DURATIONS_FIXTURE, vless_fixture=VLESS_EMPTY_FIXTURE):
+def stage_native_params(crate, fixture=NATIVE_PARAMS_FIXTURE, duration_fixture=SING_DURATIONS_FIXTURE, vless_fixture=VLESS_EMPTY_FIXTURE, idna_fixture=IDNA_RULES_FIXTURE):
     if not fixture.is_file() or fixture.is_symlink():
         raise RuntimeError("Missing native parameter fixture")
     data = fixture.read_bytes()
@@ -119,11 +121,17 @@ def stage_native_params(crate, fixture=NATIVE_PARAMS_FIXTURE, duration_fixture=S
     vless_data = vless_fixture.read_bytes()
     if hashlib.sha256(vless_data).hexdigest() != VLESS_EMPTY_SHA256:
         raise RuntimeError("VLESS empty encryption fixture digest mismatch")
+    if not idna_fixture.is_file() or idna_fixture.is_symlink():
+        raise RuntimeError("Missing synthetic IDNA rule fixture")
+    idna_data = idna_fixture.read_bytes()
+    if hashlib.sha256(idna_data).hexdigest() != IDNA_RULES_SHA256:
+        raise RuntimeError("Synthetic IDNA rule fixture digest mismatch")
     target = crate / "native-parameter-fixture"
     target.mkdir(mode=0o700)
     (target / "native_parameter_parity.yaml").write_bytes(data)
     (target / "singbox_anytls_durations.json").write_bytes(duration_data)
     (target / "vless_empty_encryption.yaml").write_bytes(vless_data)
+    (target / "idna_domain_rules.yaml").write_bytes(idna_data)
     home = crate / "native-params-home"
     home.mkdir(mode=0o700)
     return home

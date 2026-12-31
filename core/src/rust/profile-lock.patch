@@ -30,7 +30,7 @@
   "serde",
   "serde_json",
   "serde_yaml",
-@@ -3006,6 +3015,17 @@
+@@ -3006,6 +3015,18 @@
  ]
 
  [[package]]
@@ -39,6 +39,7 @@
 +dependencies = [
 + "base64 0.22.1",
 + "granit-parser",
++ "idna",
 + "serde",
 + "serde_json",
 + "sha2",

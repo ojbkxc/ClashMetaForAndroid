@@ -135,3 +135,5 @@ native owner 仅 MeowCore。基线 15 个方法和新增的 nativeProfile 共 16
 
 
 - Rust Android 生命周期（main 开发中）：停止先注销控制端点及就绪信息，Native owner 和控制凭据回读确认退休后才允许重新启动。停止未确认时保留 Native 所有权、阻止配置切换后直接再启动；仅关闭 Kotlin 持有的 TUN dup，原 Android descriptor 仍由原拥有者关闭。普通清理错误用有限补充码保留原始安全错误，取消与严重异常原样传播；Go 行为不变。该回读只证明 Native 引擎所有权退休，不证明全部 Native worker/TUN 退出时限，也不替代设备验收。
+
+- 国际化域名兼容：纯 Rust 运行配置对 `DOMAIN`、`DOMAIN-SUFFIX` 中合法非 ASCII 域名执行严格 IDNA/UTS #46 ASCII 转换；保留原订阅字节、规则顺序和策略目标，不删除规则，也不转换关键字、正则或通配符规则。非法国际化域名继续拒绝。合成样本验证原生加载和域名边界匹配；不等同于 Go 的全部匹配语义或 Android 真机连接验收。

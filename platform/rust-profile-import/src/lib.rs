@@ -283,6 +283,28 @@ fn with_runtime_fields<T>(
                                 if let Some(canon) = gate::canonical_rule_type(raw_kind.trim()) {
                                     let target_kind =
                                         if canon == "FINAL" { "MATCH" } else { canon };
+                                    // Meow matches normalized ASCII host names. Preserve the
+                                    // authored IDN in the primary bytes, but encode valid complete
+                                    // host/domain-suffix payloads in the runtime rule. Never
+                                    // reinterpret substring/regex/wildcard or invalid payloads.
+                                    if matches!(target_kind, "DOMAIN" | "DOMAIN-SUFFIX") {
+                                        if let Some((payload, target)) = rest.split_once(',') {
+                                            let domain = payload.trim();
+                                            if !domain.is_ascii() {
+                                                let ascii =
+                                                    idna::domain_to_ascii_strict(domain).ok()?;
+                                                if ascii.is_empty() || !ascii.is_ascii() {
+                                                    return None;
+                                                }
+                                                let leading = &payload
+                                                    [..payload.len() - payload.trim_start().len()];
+                                                let trailing = &payload[payload.trim_end().len()..];
+                                                next.push(Value::String(format!("{target_kind},{leading}{ascii}{trailing},{target}")));
+                                                changed = true;
+                                                continue;
+                                            }
+                                        }
+                                    }
                                     if raw_kind != target_kind {
                                         next.push(Value::String(format!("{target_kind},{rest}")));
                                         changed = true;

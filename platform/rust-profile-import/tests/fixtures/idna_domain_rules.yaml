@@ -1,0 +1,11 @@
+mode: rule
+proxies:
+  - {name: Fixture, type: socks5, server: 192.0.2.9, port: 1080}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [Fixture]}
+rules:
+  - 'DOMAIN,例子.example,DIRECT'
+  - 'DOMAIN-SUFFIX,测试.example,REJECT'
+  - 'DOMAIN,plain.example,Routes'
+  - 'IP-CIDR,192.0.2.0/24,DIRECT,no-resolve'
+  - 'MATCH,REJECT'

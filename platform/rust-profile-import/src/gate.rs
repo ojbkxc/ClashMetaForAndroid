@@ -818,6 +818,13 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
         if payload.is_empty() || !names.contains(target) {
             return Err(E::Rules);
         }
+        if matches!(kind, "DOMAIN" | "DOMAIN-SUFFIX")
+            && !payload.is_ascii()
+            && !idna::domain_to_ascii_strict(payload)
+                .is_ok_and(|ascii| !ascii.is_empty() && ascii.is_ascii())
+        {
+            return Err(E::Rules);
+        }
         let is_flag =
             |f: &&str| f.eq_ignore_ascii_case("no-resolve") || f.eq_ignore_ascii_case("src");
         let allowed = match kind {
