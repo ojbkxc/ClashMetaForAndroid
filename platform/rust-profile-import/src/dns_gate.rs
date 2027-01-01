@@ -3,10 +3,7 @@
 //! (`28.0.0.0/8`, empty listen socket) while preserving user resolvers.
 use crate::ImportError;
 use serde_json::Value;
-use std::{
-    collections::BTreeSet,
-    net::{Ipv4Addr, Ipv6Addr},
-};
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 const MAX_UPSTREAMS: usize = 64;
 const MAX_FILTERS: usize = 512;
@@ -218,11 +215,16 @@ fn valid_upstreams(value: Option<&Value>, allow_empty: bool) -> bool {
     if (!allow_empty && rows.is_empty()) || rows.len() > MAX_UPSTREAMS {
         return false;
     }
-    let mut seen = BTreeSet::new();
-    if !rows
-        .iter()
-        .all(|row| parse_upstream(row).is_some_and(|entry| seen.insert(entry)))
-    {
+    // Sort only the validation keys (at most 64), never the resolver list.
+    let mut seen = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(entry) = parse_upstream(row) else {
+            return false;
+        };
+        seen.push(entry);
+    }
+    seen.sort_unstable();
+    if seen.windows(2).any(|pair| pair[0] == pair[1]) {
         return false;
     }
     if seen
@@ -233,7 +235,7 @@ fn valid_upstreams(value: Option<&Value>, allow_empty: bool) -> bool {
         // or a nondefault port. Preserve the existing bracketed-only gate.
         return !rows.iter().filter_map(Value::as_str).any(|raw| {
             bracketed_default_udp_ipv6(raw)
-                .is_some_and(|ip| seen.contains(&CanonicalUpstream::BareIpv6(ip)))
+                .is_some_and(|ip| seen.binary_search(&CanonicalUpstream::BareIpv6(ip)).is_ok())
         });
     }
     true

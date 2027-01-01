@@ -406,3 +406,20 @@ fn bare_ipv6_never_weakens_resolver_bounds_or_allows_udp_alias_duplicates() {
     value["nameserver"] = json!(["[2001:db8::53]", "[2001:db8::53]:53"]);
     assert!(checked_runtime(&profile(value)).is_ok());
 }
+
+#[test]
+fn full_resolver_list_keeps_order_and_rejects_nonadjacent_aliases() {
+    let mut list = (1..=64)
+        .rev()
+        .map(|n| format!("192.0.2.{n}"))
+        .collect::<Vec<_>>();
+    let mut config = dns();
+    config["nameserver"] = json!(list);
+    let runtime = checked_runtime(&profile(config.clone())).unwrap();
+    let parsed: Value = serde_json::from_str(&runtime).unwrap();
+    assert_eq!(parsed["dns"]["nameserver"], json!(list));
+
+    list[63] = "udp://192.0.2.64:53".into();
+    config["nameserver"] = json!(list);
+    reject(config);
+}

@@ -130,10 +130,11 @@ impl Order {
         }
         for (name, keys) in [(NORMAL, &order.normal), (PROXY, &order.proxy)] {
             if let Some(map) = policy(tree, name) {
-                let unique: BTreeSet<_> = keys.iter().collect();
-                if unique.len() != keys.len()
-                    || keys.len() != map.len()
-                    || keys.iter().any(|k| !map.contains_key(k))
+                let mut unique = BTreeSet::new();
+                if keys.len() != map.len()
+                    || keys
+                        .iter()
+                        .any(|k| !unique.insert(k.as_str()) || !map.contains_key(k))
                 {
                     return None;
                 }
