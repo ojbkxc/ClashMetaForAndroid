@@ -299,6 +299,7 @@ pub fn spawn_server(listener: TcpListener, state: AppState) {
         while !state.shutdown.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
                     let st = state.clone();
                     thread::spawn(move || handle_connection(stream, st));
                 }
