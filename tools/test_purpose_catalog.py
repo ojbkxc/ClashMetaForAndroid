@@ -221,12 +221,17 @@ class PurposeCatalogTest(unittest.TestCase):
                     self.assertIn("無需啟動", recovery)
                     self.assertIn("手動", recovery)
 
-    def test_configured_first_library_and_local_target_search(self):
+    def test_common_first_library_and_local_target_search(self):
         sheet = SHEET.read_text()
         choice = CHOICE.read_text()
         self.assertIn("private var catalogOpen = fullPage", sheet)
         self.assertRegex(sheet, r"scopeFilters\s*=\s*listOf\(LocalPurposeFilter.Configured,\s*LocalPurposeFilter.Common,\s*LocalPurposeFilter.All\)")
-        self.assertIn("filter = if (hasConfigured(snapshot)) LocalPurposeFilter.Configured else LocalPurposeFilter.Common", sheet)
+        # Standalone page defaults to Common; successful saves still reveal the configured row.
+        self.assertIn("if (fullPage && (previous == null || changedProfile)) {\n            filter = LocalPurposeFilter.Common", sheet)
+        self.assertIn("if (fullPage && savedPurpose != null)", sheet)
+        self.assertIn("filter = if (exists || highlightedPurpose == null) LocalPurposeFilter.Configured else LocalPurposeFilter.All", sheet)
+        self.assertIn("LocalPurposeFilter.Common && onSwitchCategory != null", sheet)
+        self.assertIn("onSwitchCategory.invoke()", sheet)
         self.assertIn("val savedOnly = !catalogOpen || restoreOnly", sheet)
         self.assertIn("LocalPurposeWebsites.visible(snapshot, scope, query, savedOnly)", sheet)
         self.assertIn("LocalPurposeBrowse.visibleCustom(snapshot, scope, query, savedOnly)", sheet)
