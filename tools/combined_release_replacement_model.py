@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import publish_dual_release as android
@@ -79,6 +80,28 @@ def plan_replacement(previous, version, code, source, backup_dir, signed_pair_di
     not just tag/version strings. No passed-in 'verified' booleans authorize IO.
     """
     old = previous.release
+    # Validate even callers constructing Observed directly rather than through
+    # observed(): normalized immutable asset identities, not trusted dataclasses.
+    for release, layout, ver in ((old, "combined", version),
+                                  (previous.preserved, "android", "2.0.3")):
+        allowed = roles.role_names(ver, layout)
+        need(android.oid(release.id) and roles.COMMIT.fullmatch(release.source)
+             and not release.draft and not release.prerelease
+             and release.tag == "v" + ver and isinstance(release.title, str)
+             and isinstance(release.body, str), "invalid stable release identity")
+        canonical = roles.asset_inventory(
+            [{"id": a.id, "name": a.name, "size": a.size, "digest": a.digest,
+              "state": a.state, "browser_download_url": a.url} for a in release.assets],
+            release.tag, allowed, complete=True)
+        need(tuple(sorted(canonical.values(), key=lambda a: a.name)) == release.assets,
+             "noncanonical stable asset identity")
+    markers = re.findall(r"<!-- android-version-code: ([0-9]+) -->", old.body)
+    need(type(code) is int and len(markers) == 1
+         and old.body.count("<!-- android-version-code:") == 1
+         and android.MIN_CODE < int(markers[0]) <= code
+         and "<!-- android-rust-version-code:" not in old.body
+         and "<!-- android-rust-pure-version-code:" not in old.body,
+         "existing updater marker differs")
     need(version != "2.0.3" and android.MIN_CODE < code <= android.MAX_CODE
          and type(code) is int and roles.COMMIT.fullmatch(source)
          and source != old.source and old.tag == "v" + version and not old.draft
