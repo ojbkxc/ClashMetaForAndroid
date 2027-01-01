@@ -27,7 +27,14 @@ enum class TunDiagnosticStage(val code: Int, val text: String, val level: D.Leve
     FOREGROUND_REQUEST_RETURNED(19, "前台服务启动请求已返回（不代表已连接）"),
     FOREGROUND_REQUEST_EXCEPTION(20, "前台服务启动请求异常", D.Level.ERROR),
     RUNTIME_EXCEPTION(21, "VPN 运行异常（具体阶段见前序日志）", D.Level.ERROR),
-    STOP_BROADCAST_RECEIVED(22, "VPN 服务收到停止请求");
+    STOP_BROADCAST_RECEIVED(22, "VPN 服务收到停止请求"),
+    RUST_DUP_STARTED(23, "Rust 开始复制 VPN 描述符"),
+    RUST_DUP_RETURNED(24, "Rust 已复制 VPN 描述符"),
+    RUST_DUP_EXCEPTION(25, "Rust 复制 VPN 描述符异常", D.Level.ERROR),
+    RUST_JNI_ATTACH_STARTED(26, "调用 Rust 原生接管 VPN"),
+    RUST_JNI_ATTACH_ZERO(27, "Rust 原生接管返回成功（未验证数据转发）"),
+    RUST_JNI_ATTACH_NONZERO(28, "Rust 原生接管返回失败", D.Level.ERROR),
+    RUST_JNI_ATTACH_EXCEPTION(29, "Rust 原生接管调用异常", D.Level.ERROR);
 
     fun record() = D.record(D.Source.TUN, D.Event.TUN_STAGE, level, code)
 
@@ -75,5 +82,28 @@ inline fun <T> traceTunOperation(
         throw error
     }
     emit(returned)
+    return result
+}
+
+
+/** A native return code and a thrown exception are distinct observations.
+ * Never serialize the code, descriptor, callback or exception text. */
+inline fun traceRustTunNativeAttach(
+    emit: (TunDiagnosticStage) -> Unit = { it.record() },
+    action: () -> Int,
+): Int {
+    emit(TunDiagnosticStage.RUST_JNI_ATTACH_STARTED)
+    val result = try {
+        action()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: LinkageError) {
+        emit(TunDiagnosticStage.RUST_JNI_ATTACH_EXCEPTION)
+        throw error
+    } catch (error: Exception) {
+        emit(TunDiagnosticStage.RUST_JNI_ATTACH_EXCEPTION)
+        throw error
+    }
+    emit(if (result == 0) TunDiagnosticStage.RUST_JNI_ATTACH_ZERO else TunDiagnosticStage.RUST_JNI_ATTACH_NONZERO)
     return result
 }

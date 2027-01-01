@@ -24,7 +24,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     private var serviceStops = 0L
     private var serviceReady = 0L
     private var serviceFailed = 0L
-    private val tunStages = LongArray(23)
+    private val tunStages = LongArray(tunLabels.size)
     private var profileFailures = 0L
     private var subscriptionFailures = 0L
     private var updateFailures = 0L
@@ -70,7 +70,7 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     // remain unclassified rather than being assigned a transport category.
     private fun observeExtension(entry: D.Entry) {
         if (entry.source == D.Source.TUN && entry.event.name == "TUN_STAGE") {
-            tunStages[entry.detail?.takeIf { it in 1..22 } ?: 0]++
+            tunStages[entry.detail?.takeIf { it in 1 until tunLabels.size } ?: 0]++
             return
         }
         if (entry.source != D.Source.NETWORK) return
@@ -516,7 +516,9 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
             "attach_exception", "cleanup_call", "cleanup_returned", "cleanup_exception", "on_revoke",
             "owner_rejected", "loopback_unavailable", "prepare_no_ui", "prepare_exception",
             "permission_result_not_ok", "foreground_request_returned", "foreground_request_exception",
-            "runtime_exception", "stop_broadcast"
+            "runtime_exception", "stop_broadcast",
+            "rust_dup_call", "rust_dup_returned", "rust_dup_exception",
+            "rust_jni_attach_call", "rust_jni_attach_zero", "rust_jni_attach_nonzero", "rust_jni_attach_exception"
         )
         val serviceSources = setOf(D.Source.PROXY, D.Source.TUN)
         val protocols = setOf("anytls", "hy2", "vless", "other", "all")

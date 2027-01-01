@@ -7,6 +7,9 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.annotation.Keep
 import com.github.kr328.clash.common.Global
+import com.github.kr328.clash.common.log.TunDiagnosticStage as TS
+import com.github.kr328.clash.common.log.traceRustTunNativeAttach
+import com.github.kr328.clash.common.log.traceTunOperation
 import com.github.kr328.clash.core.ObservedTrafficWindow
 import com.github.kr328.clash.core.model.TunnelState
 import io.github.madeye.meow.core.MeowCore
@@ -290,13 +293,21 @@ object RustEngineRuntime {
                 check(purpose.verifier == null && verifiedOwners(purpose.plan, verifyPurposeBinding).size == purpose.plan.apps.size)
                 verifyPurposeEngine(purpose, purpose.startMode)
             }
-            lifetime.attach({ ParcelFileDescriptor.fromFd(fd) }) { duplicate ->
+            lifetime.attach({
+                traceTunOperation(TS.RUST_DUP_STARTED, TS.RUST_DUP_RETURNED, TS.RUST_DUP_EXCEPTION) {
+                    ParcelFileDescriptor.fromFd(fd)
+                }
+            }) { duplicate ->
                 val callbacks = RustVpnCallbacks(vpnService, verifyPurposePackage)
                 val result = if (purpose != null && purpose.plan.apps.isNotEmpty()) {
                     val frame = purpose.plan.guardFrame()
                     check(frame.toByteArray(Charsets.UTF_8).size <= 64 * 1024)
-                    MeowCore.nativeStartTunWithPurpose(callbacks, duplicate.fd, 1053, frame)
-                } else MeowCore.nativeStartTun2Socks(callbacks, duplicate.fd, 1053)
+                    traceRustTunNativeAttach {
+                        MeowCore.nativeStartTunWithPurpose(callbacks, duplicate.fd, 1053, frame)
+                    }
+                } else traceRustTunNativeAttach {
+                    MeowCore.nativeStartTun2Socks(callbacks, duplicate.fd, 1053)
+                }
                 check(result == 0) { "Rust 隧道未能启动，请重新连接" }
             }
             if (purpose != null) {

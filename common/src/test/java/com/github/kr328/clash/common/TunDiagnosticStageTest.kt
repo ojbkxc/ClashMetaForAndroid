@@ -4,6 +4,7 @@ import com.github.kr328.clash.common.log.DiagnosticJournal as D
 import com.github.kr328.clash.common.log.TunDiagnosticStage as TS
 import com.github.kr328.clash.common.log.traceTunEstablish
 import com.github.kr328.clash.common.log.traceTunOperation
+import com.github.kr328.clash.common.log.traceRustTunNativeAttach
 import java.util.concurrent.CancellationException
 import org.junit.Assert.*
 import org.junit.Test
@@ -58,8 +59,32 @@ class TunDiagnosticStageTest {
         assertEquals(listOf(TS.ATTACH_STARTED), recorded)
     }
 
+    @Test fun rustJniReturnCodesAreNotLoggedAndDoNotImplyTraffic() {
+        for (code in listOf(0, -1, Int.MIN_VALUE, Int.MAX_VALUE)) {
+            val observed = mutableListOf<TS>()
+            assertEquals(code, traceRustTunNativeAttach({ observed.add(it) }) { code })
+            assertEquals(listOf(TS.RUST_JNI_ATTACH_STARTED,
+                if (code == 0) TS.RUST_JNI_ATTACH_ZERO else TS.RUST_JNI_ATTACH_NONZERO), observed)
+        }
+    }
+
+    @Test fun rustJniExceptionsAreRethrownAndCancellationIsNotAnAttachFailure() {
+        for (failure in listOf(IllegalStateException("private"), UnsatisfiedLinkError("private"), CancellationException())) {
+            val observed = mutableListOf<TS>()
+            try {
+                traceRustTunNativeAttach({ observed.add(it) }) { throw failure }
+                fail("native failure swallowed")
+            } catch (actual: Throwable) {
+                assertSame(failure, actual)
+            }
+            val expected = if (failure is CancellationException) listOf(TS.RUST_JNI_ATTACH_STARTED)
+                else listOf(TS.RUST_JNI_ATTACH_STARTED, TS.RUST_JNI_ATTACH_EXCEPTION)
+            assertEquals(expected, observed)
+        }
+    }
+
     @Test fun stageCodesAreStableBoundedAndNeverSerializeRawErrors() {
-        assertEquals((1..22).toList(), TS.values().map { it.code })
+        assertEquals((1..29).toList(), TS.values().map { it.code })
         TS.values().forEach { stage ->
             val line = D.Entry(1, D.Source.TUN, stage.level, D.Event.TUN_STAGE, stage.code).line()
             assertEquals(stage.code, D.Entry.parse(line)?.detail)

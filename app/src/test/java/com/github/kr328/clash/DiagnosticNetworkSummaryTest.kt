@@ -107,6 +107,20 @@ class DiagnosticNetworkSummaryTest {
         assertTrue(summary.contains("attach returned is not profile readiness"))
     }
 
+    @Test fun rustNativeAttachStagesRemainSeparateFromServiceReady() {
+        val summary = DiagnosticNetworkSummary(listOf(
+            entry(D.Source.TUN, D.Event.TUN_STAGE, 23),
+            entry(D.Source.TUN, D.Event.TUN_STAGE, 24),
+            entry(D.Source.TUN, D.Event.TUN_STAGE, 26),
+            entry(D.Source.TUN, D.Event.TUN_STAGE, 28)
+        )).journalLines().joinToString("\n")
+        assertTrue(summary.contains("rust_dup_call=1"))
+        assertTrue(summary.contains("rust_jni_attach_nonzero=1"))
+        assertTrue(summary.contains("rust_jni_attach_zero=0"))
+        assertTrue(summary.contains("ready_events=0"))
+        assertTrue(summary.contains("TUN_STAGES: unknown=0"))
+    }
+
     @Test fun bufferLossIsCoverageNotAProtocolFailureAndInvalidFieldsAreRejected() {
         val summary = DiagnosticNetworkSummary(emptyList())
         val row = "[APP] NETDIAG v1 kind=buffer protocol=all phase=queue result=dropped count=12 elapsed_ms=0"
