@@ -20,4 +20,6 @@
     <string name="route_combined_test_note">分批直測，失敗或無法直測時透過代理補測，可能涉及其他群組。</string>
     <string name="route_proxy_failed_short">網站失敗</string>
     <string name="route_proxy_failed_description">透過此節點存取測試網站失敗，不代表節點完全不可用。</string>
+    <string name="node_test_rust_no_target">目前分組暫無可測速節點。</string>
+    <string name="node_test_no_results">未取得測速結果，請重試。</string>
 </resources>

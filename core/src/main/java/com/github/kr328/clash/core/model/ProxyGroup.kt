@@ -11,7 +11,7 @@ data class ProxyGroup(
     val type: String,
     val proxies: List<Proxy>,
     val now: String,
-    // A resolved exact group test URL exists; never fabricate a URL for fallback.
+    // A verified group website test target exists (configured or explicit manual default).
     val routeHealthAvailable: Boolean = false,
 ) : Parcelable {
     class SliceProxyList(data: List<Proxy>) : List<Proxy> by data, Parcelable {

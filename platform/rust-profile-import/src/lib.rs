@@ -9,6 +9,7 @@ mod gate;
 mod legacy_uri;
 mod node_feeds;
 mod static_options;
+mod subscription_hints;
 pub use foreign_singbox::prepare_singbox_nodes;
 pub use legacy_uri::{prepare_legacy_uri_update, prepare_legacy_uri_update_primary_bytes};
 pub use node_feeds::{prepare_remote_uri_list, FeedFailure, FeedProtocol};
@@ -304,6 +305,12 @@ fn with_runtime_fields<T>(
             }
             "proxy-groups" => {
                 if let Some(groups) = value.as_array() {
+                    let hints = subscription_hints::HintMembers::new(
+                        tree.get("proxies")
+                            .and_then(Value::as_array)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default(),
+                    );
                     let leaves = if groups
                         .iter()
                         .filter_map(Value::as_object)
@@ -320,10 +327,14 @@ fn with_runtime_fields<T>(
                             if let Some(t) = obj.get("type").and_then(Value::as_str) {
                                 let lower = t.to_ascii_lowercase();
                                 let expansion = gate::static_select_prefix(obj, &leaves);
-                                if lower != t || expansion.is_some() {
+                                let filtered = hints.filter(obj);
+                                if lower != t || expansion.is_some() || filtered.is_some() {
                                     let mut copy = obj.clone();
                                     if lower != t {
                                         copy.insert("type".into(), Value::String(lower));
+                                    }
+                                    if let Some(names) = filtered {
+                                        copy.insert("proxies".into(), Value::Array(names));
                                     }
                                     if let Some(prefix) = expansion {
                                         // Bounded by gate::check, including total materialized members.

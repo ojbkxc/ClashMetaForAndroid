@@ -126,7 +126,7 @@ class RustControlTest {
             assertEquals(listOf("manual"), s.client.queryGroupNames(true))
             assertEquals(listOf("auto","manual"), s.client.queryGroupNames(false))
             val g = s.client.queryGroup("manual", ProxySort.Default)
-            assertEquals("auto", g.now); assertFalse(g.routeHealthAvailable); assertTrue(s.client.queryGroup("auto", ProxySort.Default).routeHealthAvailable)
+            assertEquals("auto", g.now); assertTrue(g.routeHealthAvailable); assertTrue(s.client.queryGroup("auto", ProxySort.Default).routeHealthAvailable)
             assertEquals(listOf("line","auto"), g.proxies.map { it.name })
             assertEquals(0xffff,g.proxies.first().delay); assertEquals(0xffff,g.proxies.first().nodeDelay)
             assertEquals(listOf("line","",""),s.client.queryProxyGroupSelections("manual",listOf("auto","line","other")))
@@ -648,4 +648,55 @@ class RustControlTest {
             } finally { release.countDown() }
         }
     }
+    @Test fun manualAndGlobalSelectorsUseActualDefaultLeafProbes() {
+        val names = (0..7).map { if (it == 0) "HK / 1" else "n$it" }
+        val all = names.joinToString(",") { "\"$it\"" }
+        val snapshot = """{"proxies":{"manual":{"name":"manual","type":"Selector","all":[$all],"now":"${names[0]}"},"GLOBAL":{"name":"GLOBAL","type":"Selector","all":[$all,"manual"],"now":"manual"},${names.joinToString(",") { "\"$it\":${leaf(it)}" }}}}"""
+        val busy = AtomicInteger()
+        val peak = AtomicInteger()
+        Stub { r -> when (r.path) {
+            "/proxies" -> Resp(body = snapshot)
+            "/providers/proxies" -> Resp(body = """{"providers":{}}""")
+            else -> {
+                val n = busy.incrementAndGet()
+                synchronized(peak) { peak.set(maxOf(peak.get(), n)) }
+                Thread.sleep(25)
+                busy.decrementAndGet()
+                Resp(body = """{"delay":123}""")
+            }
+        } }.use { s ->
+            assertTrue(s.client.queryGroup("manual", ProxySort.Default).routeHealthAvailable)
+            assertTrue(s.client.queryGroup("manual", ProxySort.Default).proxies.all { it.delay == 0xffff })
+            s.client.healthCheck("manual")
+            assertTrue(s.client.queryGroup("manual", ProxySort.Default).proxies.all { it.delay == 123 && it.routeFreshForMs > 0 })
+            assertTrue(s.client.queryGroup("GLOBAL", ProxySort.Default).proxies.all { it.delay == 0xffff })
+            val probes = s.calls.filter { "/delay?" in it.path }
+            assertEquals(8, probes.size)
+            assertTrue(peak.get() in 2..6)
+            assertTrue(probes.any { it.path.startsWith("/proxies/HK%20%2F%201/delay?") })
+            assertTrue(probes.all { URLDecoder.decode(it.path, "UTF-8").contains("url=https://www.gstatic.com/generate_204&expected=204") && it.method == "GET" })
+            assertFalse(s.calls.any { it.path.startsWith("/group/") || it.method == "PUT" })
+            s.client.healthCheck("GLOBAL")
+            val global = s.client.queryGroup("GLOBAL", ProxySort.Default)
+            assertEquals(8, global.proxies.count { it.delay == 123 })
+            assertEquals(0xffff, global.proxies.single { it.name == "manual" }.delay)
+        }
+    }
+
+    @Test fun invalidExplicitManualTargetIsNeverReplacedByDefault() {
+        for (meta in listOf(", \"testUrl\":\"file:///bad\"", ", \"testUrl\":42", ", \"testUrl\":null", ", \"expectedStatus\":\"bogus\"")) {
+            val row = """{"name":"manual","type":"Selector","all":["line"],"now":"line"$meta}"""
+            val index = """{"proxies":{"manual":$row,"line":${leaf("line")}}}"""
+            Stub { r -> when (r.path) {
+                "/proxies" -> Resp(body = index)
+                "/providers/proxies" -> Resp(body = """{"providers":{}}""")
+                else -> kotlin.error("must not probe")
+            } }.use { s ->
+                assertFalse(s.client.queryGroup("manual", ProxySort.Default).routeHealthAvailable)
+                error("no_probe_target") { s.client.healthCheck("manual") }
+                assertFalse(s.calls.any { "/delay?" in it.path })
+            }
+        }
+    }
+
 }

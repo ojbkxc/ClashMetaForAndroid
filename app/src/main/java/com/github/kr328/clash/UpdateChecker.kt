@@ -3,6 +3,7 @@ package com.github.kr328.clash
 import com.github.kr328.clash.common.log.DiagnosticJournal as D
 
 import android.content.Context
+import com.github.kr328.clash.service.RustFirstConnection
 import android.content.Intent
 import android.content.DialogInterface
 import android.content.pm.PackageManager
@@ -43,9 +44,9 @@ internal object UpdateChecker {
     private val engine = ReleasePolicy.Engine.fromId(BuildConfig.CORE_ENGINE)
     private val checkLock = Mutex()
     private val installLock = Mutex()
-    // The preview must not start a new engine simply to check for updates.
-    // Manual/quick-control and same-install authorized boot restore are separate.
-    private val startupConnectionClaim = StartupConnectionClaim(allowed = engine == ReleasePolicy.Engine.GO)
+    // Rust has one fresh-install user connection, independent of update metadata.
+    // Go retains its existing update bootstrap behavior.
+    private val startupConnectionClaim = StartupConnectionClaim(allowed = engine != null)
     @Volatile private var gate = StartupUpdateGate()
     private data class Prompt(
         val activity: java.lang.ref.WeakReference<AppCompatActivity>,
@@ -76,10 +77,17 @@ internal object UpdateChecker {
 
     // Once per app process, only for an actual update check that needs fresh
     // metadata or a known newer build. Do not reconnect after a manual stop.
-    fun claimStartupConnection(context: Context): Boolean =
-        supported(context) && gate.needsStartupConnection(
-            android.os.SystemClock.elapsedRealtime(), BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE
-        ) && startupConnectionClaim.claim()
+    fun claimStartupConnection(context: Context): Boolean {
+        if (!supported(context)) return false
+        if (engine == ReleasePolicy.Engine.GO) {
+            return gate.needsStartupConnection(android.os.SystemClock.elapsedRealtime(),
+                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) && startupConnectionClaim.claim()
+        }
+        if (!RustFirstConnection.available(context) || !startupConnectionClaim.claim()) return false
+        if (RustFirstConnection.claim(context)) return true
+        startupConnectionClaim.suppress()
+        return false
+    }
 
     fun canDispatchStartupConnection(): Boolean = startupConnectionClaim.canDispatch()
 

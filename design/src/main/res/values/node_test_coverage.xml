@@ -32,4 +32,6 @@
     <string name="route_combined_test_note">Test nodes in batches. Failed or unsupported tests may use a shared provider, including other groups.</string>
     <string name="route_proxy_failed_short">Site failed</string>
     <string name="route_proxy_failed_description">The configured website test through this node failed; the node may still be reachable.</string>
+    <string name="node_test_rust_no_target">No testable nodes in this group.</string>
+    <string name="node_test_no_results">No test results. Try again.</string>
 </resources>

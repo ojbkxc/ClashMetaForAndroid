@@ -5,6 +5,7 @@ import com.github.kr328.clash.core.model.ProxyGroup
 import com.github.kr328.clash.design.model.RouteNodePresentation
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 class QuickRouteTestPlanTest {
     private fun row(
@@ -96,4 +97,37 @@ class QuickRouteTestPlanTest {
         assertFalse(plan(pending.copy(routeTestFailed = true, routeFreshForMs = 0)).fallback)
         assertFalse(plan(pending.copy(routeTestFailed = true), available = false).fallback)
     }
+    @Test fun rustExplicitWebsiteDispatchRetestsFreshAndMissingValues() = runBlocking {
+        val missing = row("")
+        val fresh = missing.copy(delay = 93, routeFreshForMs = 1000)
+        var calls = 0
+        for (node in listOf(missing, fresh)) {
+            val group = ProxyGroup("Selector", listOf(node), "", true)
+            assertTrue(QuickRouteTestPlan.dispatchRustWebsite(group) { calls++ })
+        }
+        assertEquals(2, calls)
+    }
+
+    @Test fun rustNoConfirmedTargetOrRemoteMembersDoesNotDispatch() = runBlocking {
+        var calls = 0
+        val node = row("")
+        for (group in listOf(
+            ProxyGroup("Selector", listOf(node), "", false),
+            ProxyGroup("Selector", listOf(node.copy(type = "Direct"), node.copy(isGroup = true)), "", true),
+            ProxyGroup("Selector", emptyList(), "", true)
+        )) assertFalse(QuickRouteTestPlan.dispatchRustWebsite(group) { calls++ })
+        assertEquals(0, calls)
+    }
+
+    @Test fun rustWebsiteFailureIsNotRetriedOrSwallowed() = runBlocking {
+        var calls = 0
+        val failure = IllegalStateException("synthetic")
+        val group = ProxyGroup("Selector", listOf(row("")), "", true)
+        try {
+            QuickRouteTestPlan.dispatchRustWebsite(group) { calls++; throw failure }
+            fail("failure swallowed")
+        } catch (e: IllegalStateException) { assertSame(failure, e) }
+        assertEquals(1, calls)
+    }
+
 }

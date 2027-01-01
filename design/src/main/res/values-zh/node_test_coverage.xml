@@ -32,4 +32,6 @@
     <string name="route_combined_test_note">分批直测，失败或无法直测时通过代理补测，可能涉及其他分组。</string>
     <string name="route_proxy_failed_short">站点失败</string>
     <string name="route_proxy_failed_description">通过此节点访问测试网站失败，不代表节点完全不可用。</string>
+    <string name="node_test_rust_no_target">当前分组暂无可测速节点。</string>
+    <string name="node_test_no_results">未取得测速结果，请重试。</string>
 </resources>

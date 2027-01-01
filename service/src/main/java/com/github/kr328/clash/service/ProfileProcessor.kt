@@ -95,7 +95,7 @@ object ProfileProcessor {
                 }
             }.await()
             caller?.ensureActive()
-            if (Clash.isRust) Clash.validateRustProfile(context.processingDir)
+            if (Clash.isRust) Clash.validateRustProfile(context.processingDir) { captureColdImportSystemDns(context) }
         }
         currentCoroutineContext().ensureActive()
         if (draft.type == Profile.Type.Url) {

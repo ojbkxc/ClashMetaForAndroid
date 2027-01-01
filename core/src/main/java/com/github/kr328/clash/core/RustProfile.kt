@@ -9,7 +9,7 @@ import java.io.File
 
 /** Only explicitly equivalent configurations enter the preview data plane. No profile is rewritten. */
 internal object RustProfile {
-    fun read(dir: File): String {
+    fun read(dir: File, coldSystemDns: (() -> List<String>)? = null): String {
         val prepared = try { Bridge.nativeRustProfileCheck(dir.absolutePath) }
             catch (_: LinkageError) { throw IllegalStateException("subscription:rust:core") }
         // The success value is sensitive; only fixed messages may leave this method.
@@ -24,7 +24,7 @@ internal object RustProfile {
             }
         }
         return prepared.substring(3).also {
-            val status = try { RustEngineRuntime.validateCode(it) }
+            val status = try { RustEngineRuntime.validateCode(it, coldSystemDns) }
                 catch (e: RustGeoUnavailable) { throw e }
                 catch (_: Exception) { throw IllegalStateException("subscription:rust:core") }
             check(status == 0) {

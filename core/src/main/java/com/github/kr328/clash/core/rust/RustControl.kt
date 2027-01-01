@@ -67,7 +67,7 @@ private fun JsonObject.testUrl(): String? = str("testUrl")?.takeIf {
     if (it.length > 2048) return@takeIf false
     try {
         val uri = URI(it)
-        uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.fragment == null
+        uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.fragment == null && (uri.port == -1 || uri.port in 1..65535)
     } catch (_: java.net.URISyntaxException) { false }
 }
 private fun Provider.Type.path() = if (this == Provider.Type.Proxy) "proxies" else "rules"
@@ -248,8 +248,52 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
     @Volatile private var generation = 0L
     private val checkLock = ReentrantLock()
     private val probeSlots = Semaphore(6, true)
-    private fun target(name: String, group: JsonObject): Target? =
-        group.testUrl()?.let { Target(name, it, group.str("expectedStatus").orEmpty()) }
+    private fun validExpected(raw: String): Boolean {
+        if (raw.length > 512 || raw.any { it.isISOControl() }) return false
+        val text = raw.trim()
+        if (text.isEmpty() || text == "*") return true
+        fun code(v: String): Int? {
+            val s = v.trim().removePrefix("+")
+            return s.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }
+                ?.toIntOrNull()?.takeIf { it in 0..65535 }
+        }
+        val parts = text.split(',', '/').map { it.trim() }.filter { it.isNotEmpty() }
+        return parts.isNotEmpty() && parts.all { p ->
+            val dash = p.indexOf('-')
+            if (dash < 0) code(p) != null
+            else {
+                val lo = code(p.substring(0, dash))
+                val hi = code(p.substring(dash + 1))
+                lo != null && hi != null && lo <= hi
+            }
+        }
+    }
+
+    private fun target(name: String, group: JsonObject): Target? {
+        if (group.str("name") != name || group["all"] !is JsonArray) return null
+        val expected = when (val value = group["expectedStatus"]) {
+            null -> ""
+            is JsonPrimitive -> value.takeIf { it.isString && validExpected(it.content) }?.content ?: return null
+            else -> return null
+        }
+        group.testUrl()?.let { return Target(name, it, expected) }
+        // Meow selectors omit testUrl. Use the same app-default manual website
+        // target as Go, never substitute for an explicitly malformed URL.
+        val raw = group["testUrl"]
+        if (raw != null && (raw !is JsonPrimitive || !raw.isString || raw.content.isNotEmpty())) return null
+        if (group.str("type") != "Selector") return null
+        return Target(name, "https://www.gstatic.com/generate_204", expected.ifEmpty { "204" })
+    }
+
+    private fun probeLeaf(name: String, item: JsonObject): Boolean {
+        if (item.str("name") != name) controlError("invalid_member")
+        val type = item.str("type") ?: controlError("invalid_member")
+        return when (item["all"]) {
+            null -> type !in setOf("Direct", "Reject", "RejectDrop", "Compatible", "Pass", "Dns")
+            is JsonArray -> false
+            else -> controlError("invalid_group")
+        }
+    }
 
     private fun currentBatch(ep: RustControllerEndpoint, name: String, target: Target?) = synchronized(batches) {
         batches[name]?.takeIf { !it.canceled.get() && it.ep === ep && it.target == target }
@@ -288,7 +332,7 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
             ProxySort.Default -> data
             ProxySort.Title -> data.sortedBy { it.title }
             ProxySort.Delay -> data.sortedBy { it.delay }
-        }, group.choice(members).orEmpty(), test != null && data.isNotEmpty())
+        }, group.choice(members).orEmpty(), test != null && items.any { (member, item) -> probeLeaf(member, item) })
         if (generation != epoch || active() !== ep) controlError("engine_changed")
         return result
     }
@@ -402,22 +446,27 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
         try {
             val epoch = generation
             val ep = endpoint()
-            val eligible = routes(ep).filterValues { it.obj().testUrl() != null && it.obj()["all"] is JsonArray }
+            val eligible = routes(ep).filter { (name, row) -> target(name, row.obj()) != null }
             if (eligible.isEmpty()) controlError("no_probe_target")
             if (eligible.size > 128) controlError("too_many_groups")
             val deadline = deadline()
             var firstError: RustControlException? = null
+            var attempted = false
             for (name in eligible.keys.sorted()) {
-                try { checkGroup(ep, name, deadline, epoch) } catch (e: RustControlException) {
+                try {
+                    if (checkGroup(ep, name, deadline, epoch, skipWithoutLeaf = true)) attempted = true
+                } catch (e: RustControlException) {
                     if (e.code != "no_successful_probe") throw e
+                    attempted = true
                     firstError = e
                 }
             }
+            if (!attempted) controlError("no_probe_target")
             firstError?.let { throw it }
         } finally { checkLock.unlock() }
     }
     private fun deadline() = System.nanoTime() + TimeUnit.MINUTES.toNanos(3)
-    private fun checkGroup(ep: RustControllerEndpoint, name: String, deadline: Long, expectedGeneration: Long) {
+    private fun checkGroup(ep: RustControllerEndpoint, name: String, deadline: Long, expectedGeneration: Long, skipWithoutLeaf: Boolean = false): Boolean {
         if (generation != expectedGeneration || active() !== ep) controlError("engine_changed")
         if (System.nanoTime() >= deadline) controlError("batch_timeout")
         val index = routes(ep)
@@ -426,10 +475,11 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
         val members = group.members() ?: controlError("not_group")
         val unique = members.toSet()
         if (unique.size != members.size || unique.size > 4096) controlError("invalid_group")
-        val nodes = memberIndex(ep, index, unique).values.filter {
-            it["all"] !is JsonArray && it.str("type") !in setOf("Direct", "Reject", "RejectDrop", "Compatible", "Pass", "Dns")
+        val nodes = memberIndex(ep, index, unique).filter { (member, item) -> probeLeaf(member, item) }.values.toList()
+        if (nodes.isEmpty()) {
+            if (skipWithoutLeaf) return false
+            controlError("no_probe_target")
         }
-        if (nodes.isEmpty()) controlError("no_probe_target")
         val batch = Batch(ep, target)
         synchronized(batches) {
             if (generation != expectedGeneration || active() !== ep) controlError("engine_changed")
@@ -490,6 +540,7 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
             pool.shutdownNow()
         }
         if (batch.values.values.none { it.delay != null }) controlError("no_successful_probe")
+        return true
     }
     // Upstream emits RFC3339 UTC and omits unknown timestamps. Support API 21 without java.time.
     private fun isoMillis(s: String?): Long {

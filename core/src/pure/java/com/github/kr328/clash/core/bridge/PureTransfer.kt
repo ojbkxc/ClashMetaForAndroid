@@ -13,13 +13,11 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.net.Proxy
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -98,6 +96,9 @@ internal object ProfilePayload {
     // behaves the same way). Explicit serializers also survive minification.
     private val strings = ListSerializer(String.serializer())
     private val headerLists = ListSerializer(strings)
+    fun metadataOrAbsent(headers: List<List<String>>, normalize: (String) -> String?): List<String>? =
+        if (headers.all { it.isEmpty() }) null else metadata(headers, normalize)
+
     fun metadata(headers: List<List<String>>, normalize: (String) -> String?): List<String> {
         return try {
             val result = normalize(Json.encodeToString(headerLists, headers))
@@ -116,18 +117,7 @@ internal object ProfilePayload {
  * and checks cancellation and the account generation before installing it.
  */
 internal object PureTransfer {
-    private val client by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            // Match the Go subscription transport, not the device HTTP proxy.
-            .protocols(listOf(Protocol.HTTP_1_1))
-            .proxy(Proxy.NO_PROXY)
-            .retryOnConnectionFailure(false)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
-    }
+    private val client by lazy { profileTransferClientBuilder().build() }
 
     private class Failed(val code: String) : Exception()
     private class Received(val data: ByteArray, val headers: List<String>? = null)
@@ -140,14 +130,20 @@ internal object PureTransfer {
         var next = origin
         repeat(6) {
             if (!ProfilePayload.allowed(next, origin)) throw Failed("subscription:https")
+            val guard = ProfileAttemptGuard()
             val request = Request.Builder().url(next).header("User-Agent", "ClashMetaForAndroid/$version")
-                .header("Connection", "close").build()
+                .header("Connection", "close").tag(ProfileAttemptGuard::class.java, guard).build()
             val call = client.newCall(request)
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) throw Failed("subscription:network")
             call.timeout().timeout(remaining, TimeUnit.NANOSECONDS)
             ProfilePayload.cancellable(owner, call::cancel) {
-                call.execute().use { response ->
+                val response = try { call.execute() } catch (e: IOException) {
+                    val code = guard.responseCode.get()
+                    if (code in 400..599) throw Failed("subscription:http:" + code)
+                    throw e
+                }
+                response.use { response ->
                     if (response.code in listOf(301, 302, 303, 307, 308)) {
                         val location = response.headers("Location").singleOrNull() ?: throw Failed("subscription:invalid")
                         next = next.resolve(location) ?: throw Failed("subscription:invalid")
@@ -158,7 +154,7 @@ internal object PureTransfer {
                         }
                         val body = requireNotNull(response.body)
                         val headers = listOf(response.headers("Subscription-Userinfo"), response.headers("Profile-Update-Interval"))
-                        val metadata = ProfilePayload.metadata(headers) {
+                        val metadata = ProfilePayload.metadataOrAbsent(headers) {
                             PureProfiles.text(PureProfiles.HEADERS, ByteArray(0), it)
                         }
                         return Received(ProfilePayload.read(body.byteStream(), body.contentLength()), metadata)
@@ -232,7 +228,7 @@ internal object PureTransfer {
             framed.fill(0)
         }
         report(FetchStatus.Action.Verifying)
-        // A complete GET owns its metadata, including the absence of headers.
+        // A present GET header owns its metadata, even if invalid; truly absent headers permit the existing HEAD compatibility read.
         received.headers?.let { report(FetchStatus.Action.SubscriptionMetadata, it) }
     }
 

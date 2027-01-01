@@ -16,6 +16,7 @@ import com.github.kr328.clash.service.util.sendBroadcastSelf
 /** All ordinary starts use the system VPN. An old saved enable_vpn value is
  * deliberately ignored; it must neither bypass Android consent nor start a local core. */
 fun Context.startClashService(): Intent? {
+    com.github.kr328.clash.service.RustFirstConnection.suppress(this)
     D.record(D.Source.TUN, D.Event.START_REQUEST)
     return dispatchVpnStart(
         prepare = {
@@ -38,6 +39,7 @@ fun Context.startClashService(): Intent? {
 }
 
 fun Context.stopClashService() {
+    com.github.kr328.clash.service.RustFirstConnection.suppress(this)
     D.record(D.Source.PROXY, D.Event.STOP_REQUEST)
     // Also clear a previous-session restore request when no service owns the
     // stop receiver yet (e.g. the user stops a pending startup).

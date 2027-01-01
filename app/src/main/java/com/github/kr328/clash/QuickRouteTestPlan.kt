@@ -35,6 +35,15 @@ internal data class QuickRouteTestPlan(
             return QuickRouteTestPlan(direct, fallback, direct && websiteOnly)
         }
 
+        /** An explicit Rust lightning action always measures the current eligible
+         * website group; freshness is presentation state, not a dispatch gate. */
+        suspend fun dispatchRustWebsite(group: ProxyGroup, dispatch: suspend () -> Unit): Boolean {
+            if (!group.routeHealthAvailable || !RouteNodePresentation.measurementRows(group.proxies).any())
+                return false
+            dispatch()
+            return true
+        }
+
         // Only a throttled recent phase may still supplement missing results.
         // Busy/stale/errors must not launch another provider-wide check.
         fun canContinueAfterDirectError(message: String?): Boolean = message == "node_test_recent"

@@ -474,7 +474,10 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                     val hint = when (error.message) {
                                         "node_test_recent" -> DesignR.string.node_test_recent
                                         "node_changed" -> DesignR.string.node_test_changed
-                                        "node_batch_busy" -> DesignR.string.node_test_busy
+                                        "node_batch_busy", "Rust controller: probe_busy" -> DesignR.string.node_test_busy
+                                        "Rust controller: no_probe_target" -> DesignR.string.node_test_rust_no_target
+                                        "Rust controller: no_successful_probe" -> DesignR.string.node_test_no_results
+                                        "Rust controller: engine_changed" -> DesignR.string.node_test_changed
                                         else -> null
                                     }
                                     if (hint != null) design.showToast(hint, ToastDuration.Short) else design.showExceptionToast(error)
@@ -499,8 +502,17 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                         is ProxyDesign.Request.ManualTest.Direct ->
                                             awaitDispatchedProbe(remote, manager) { retestNode(names[index], test.nodeId.orEmpty()) }
                                         is ProxyDesign.Request.ManualTest.Combined -> {
-                                            val initial = QuickRouteTestPlan.from(readTestGroup())
+                                            val group = readTestGroup()
                                             if (!testIsCurrent()) return@launch
+                                            if (Clash.isRust) {
+                                                val sent = QuickRouteTestPlan.dispatchRustWebsite(group) {
+                                                    awaitDispatchedProbe(remote, manager) { healthCheck(names[index]) }
+                                                }
+                                                if (!sent && testIsCurrent())
+                                                    design.showToast(DesignR.string.node_test_rust_no_target, ToastDuration.Short)
+                                                return@launch
+                                            }
+                                            val initial = QuickRouteTestPlan.from(group)
                                             if (initial.overlap) {
                                                 val completed = awaitDispatchedProbe(remote, manager) {
                                                     tryQuickTest(names[index])

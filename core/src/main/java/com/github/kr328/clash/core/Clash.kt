@@ -41,8 +41,8 @@ object Clash {
     }
 
     /** Validating a staging folder does not expose its prepared credentials to callers. */
-    fun validateRustProfile(path: File) {
-        RustProfile.read(path)
+    fun validateRustProfile(path: File, coldSystemDns: (() -> List<String>)? = null) {
+        RustProfile.read(path, coldSystemDns)
     }
     fun startRustProfile(path: File, ipv6: Boolean, shareLocalFile: Boolean = false) {
         RustNodeShareRuntime.shares.clear()
@@ -190,6 +190,9 @@ object Clash {
         if (isRust) { RustEngineRuntime.setSystemDns(dns); if (resetConnections) rustNetworkChanged(); return }
         Bridge.nativeNotifyDnsChanged(dns.toSet().joinToString(separator = ","), resetConnections)
     }
+
+    fun claimSystemDnsObserver(owner: Any) { if (isRust) RustEngineRuntime.claimSystemDnsObserver(owner) }
+    fun releaseSystemDnsObserver(owner: Any) { if (isRust) RustEngineRuntime.releaseSystemDnsObserver(owner) }
 
     /** Bind only dedicated direct-node probe sockets. Null retires the physical path. */
     private var nodeProbeOwner: Any? = null

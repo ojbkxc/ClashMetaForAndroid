@@ -58,6 +58,16 @@ class ProfilePayloadTest {
         }
     }
 
+    @Test fun absentMetadataAllowsHeadButPresentInvalidMetadataOwnsGet() {
+        assertNull(ProfilePayload.metadataOrAbsent(listOf(emptyList(), emptyList())) { error("absent headers") })
+        assertEquals(listOf("", ""), ProfilePayload.metadataOrAbsent(listOf(listOf(""), emptyList())) { null })
+        assertEquals(listOf("", ""), ProfilePayload.metadataOrAbsent(listOf(listOf("conflict", "other"), emptyList())) { null })
+        assertEquals(listOf("upload=1; total=3", "12"),
+            ProfilePayload.metadataOrAbsent(listOf(listOf("upload=1; total=3"), listOf("12"))) {
+                "[\"upload=1; total=3\",\"12\"]"
+            })
+    }
+
     @Test fun completeResponsesOnly() {
         assertTrue(ProfilePayload.complete(200, false))
         assertFalse(ProfilePayload.complete(200, true))

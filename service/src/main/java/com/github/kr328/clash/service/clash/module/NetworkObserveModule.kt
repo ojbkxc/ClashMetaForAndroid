@@ -179,6 +179,7 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
         }
         ownership.claim(this) {
             Clash.claimNodeProbeNetwork(this)
+            Clash.claimSystemDnsObserver(this)
             observing = true
             D.record(D.Source.NETWORK, D.Event.NETWORK_OBSERVE_REGISTRATION, detail = 1)
         }
@@ -244,7 +245,7 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
             probePath = null
             ownership.release(this) {
                 Clash.releaseNodeProbeNetwork(this)
-                Clash.notifyDnsChanged(emptyList())
+                if (Clash.isRust) Clash.releaseSystemDnsObserver(this) else Clash.notifyDnsChanged(emptyList())
             }
             runCatching { connectivity.unregisterNetworkCallback(callback) }
             updates.close()

@@ -72,6 +72,7 @@ object RustEngineRuntime {
     private var tunIpv6: Boolean? = null
     private var lastNetwork: String? = null
     private var dns = emptyList<String>()
+    private var dnsObserver: Any? = null
     // Only an explicitly prepared trusted policy can arm a guard. Never retain
     // the credential-bearing prepared YAML or publish a receipt before attach.
     private var purposeStagedDigest: String? = null
@@ -242,7 +243,7 @@ object RustEngineRuntime {
     fun validate(yaml: String): Boolean = validateCode(yaml) == 0
 
     @Synchronized
-    internal fun validateCode(yaml: String): Int {
+    internal fun validateCode(yaml: String, coldSystemDns: (() -> List<String>)? = null): Int {
         check(!lifetime.stopUncertain) { "vpn:rust:runtime" }
         if (yaml.isBlank() || yaml.length > MAX_CONFIG || yaml.toByteArray(Charsets.UTF_8).size > MAX_CONFIG) return -2
         return try {
@@ -251,12 +252,15 @@ object RustEngineRuntime {
                 val home = app.noBackupFilesDir.resolve("rust-validation/meow")
                 RustGeoRuntimeHome.prepare(app.filesDir.resolve("clash"), home)
                 MeowCore.nativeSetHomeDir(home.absolutePath)
-                MeowCore.nativeSetSystemDns(dns.toTypedArray())
+                withRustValidationSystemDns(dns, dnsObserver != null, coldSystemDns,
+                    { MeowCore.nativeSetSystemDns(it.toTypedArray()) }) {
+                    MeowCore.nativeValidateConfig(yaml)
+                }
             } else {
                 val home = activeGeoHome ?: throw RustGeoUnavailable()
                 RustGeoRuntimeHome.verify(home)
+                MeowCore.nativeValidateConfig(yaml)
             }
-            MeowCore.nativeValidateConfig(yaml)
         } catch (_: LinkageError) { throw IllegalStateException("Rust 内核组件未能载入，请检查安装包") }
     }
 
@@ -357,6 +361,19 @@ object RustEngineRuntime {
     @Synchronized fun trafficTotals(): Pair<Long, Long> = if (endpoint == null) 0L to 0L else
         MeowCore.nativeGetUploadTraffic() to MeowCore.nativeGetDownloadTraffic()
     fun version(): String = MeowCore.nativeVersion()
+
+    @Synchronized fun claimSystemDnsObserver(owner: Any) {
+        if (dnsObserver !== owner) {
+            dnsObserver = owner
+            setSystemDns(emptyList())
+        }
+    }
+
+    @Synchronized fun releaseSystemDnsObserver(owner: Any) {
+        if (dnsObserver !== owner) return
+        dnsObserver = null
+        setSystemDns(emptyList())
+    }
 
     /** Call with literal DHCP server addresses from LinkProperties, never a subscription host. */
     @Synchronized fun setSystemDns(servers: List<String>) {

@@ -123,6 +123,8 @@ class MainActivity : BaseActivity<MainDesign>() {
         nextForegroundUpdateAttempt = now + updatePath.settleRemaining(now)
         if (updateMetadataInFlight) updateCheckJob?.cancel()
     }
+    private var rustFirstConnectionJob: Job? = null
+    private var rustFirstCheckAgain = false
     private var userConnectionAction = false
     private var autoStartedForUpdate = false
     private var pendingMode: TunnelState.Mode? = null
@@ -442,6 +444,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                 quickStart.onReceive {
                     userConnectionAction = true
                     UpdateChecker.suppressStartupConnection()
+                    com.github.kr328.clash.service.RustFirstConnection.suppress(this@MainActivity)
                     autoStartedForUpdate = false
                     if (!clashRunning && connectionTimeout?.isActive != true) design.requestConnection(true)
                 }
@@ -451,7 +454,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                     val accepted = if (!activityStarted || userConnectionAction ||
                         !UpdateChecker.canDispatchStartupConnection()) false
                         else if (clashRunning || connectionTimeout?.isActive == true) true
-                        else design.requestConnection(true, automaticForUpdate = true).also { autoStartedForUpdate = it }
+                        else design.requestConnection(true, automaticForUpdate = true).also { autoStartedForUpdate = it && !Clash.isRust }
                     reply.complete(accepted)
                 }
                 events.onReceive {
@@ -460,12 +463,16 @@ class MainActivity : BaseActivity<MainDesign>() {
                             design.markHomeRouteUnconfirmed()
                             design.fetch()
                             design.scheduleUpdateCheck(allowAutoConnect = true)
+                            scheduleRustFirstConnection()
                         }
                         Event.ServiceRecreated, Event.ProfileLoaded -> {
                             invalidateUpdatePath(reason = 4, serviceBoundary = true)
                             design.fetch()
                         }
-                        Event.ProfileChanged, Event.V2BoardLoginChanged -> design.fetch()
+                        Event.ProfileChanged, Event.V2BoardLoginChanged -> {
+                            design.fetch()
+                            scheduleRustFirstConnection()
+                        }
                         Event.ClashStop, Event.ClashStart -> {
                             invalidateUpdatePath(reason = 1, serviceBoundary = true)
                             pendingMode = null
@@ -484,6 +491,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                         MainDesign.Request.Connect, MainDesign.Request.Disconnect -> {
                             userConnectionAction = true
                             UpdateChecker.suppressStartupConnection()
+                            com.github.kr328.clash.service.RustFirstConnection.suppress(this@MainActivity)
                             autoStartedForUpdate = false
                             if (connectionTimeout?.isActive == true) return@onReceive
                             design.requestConnection(it == MainDesign.Request.Connect)
@@ -631,6 +639,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                                         ToastDuration.Short
                                     )
                                     design.fetch()
+                                    scheduleRustFirstConnection()
                                 },
                                 onDuplicateSwitched = { name ->
                                     design.showToast(
@@ -638,6 +647,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                                         ToastDuration.Short
                                     )
                                     design.fetch()
+                                    scheduleRustFirstConnection()
                                 },
                                 onError = { msg ->
                                     design.showToast(msg, ToastDuration.Long)
@@ -726,6 +736,36 @@ class MainActivity : BaseActivity<MainDesign>() {
         null
     }
 
+    private fun scheduleRustFirstConnection() {
+        if (!Clash.isRust || !activityStarted || userConnectionAction || clashRunning ||
+            connectionTimeout?.isActive == true ||
+            !com.github.kr328.clash.service.RustFirstConnection.available(this)) return
+        if (rustFirstConnectionJob?.isActive == true) {
+            rustFirstCheckAgain = true
+            return
+        }
+        rustFirstConnectionJob = launch(Dispatchers.Main) {
+            try {
+                val imported = try {
+                    withTimeoutOrNull(5000L) { withProfile { hasActiveImportedProfile() } } == true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { false }
+                if (imported && activityStarted && !userConnectionAction && !clashRunning &&
+                    connectionTimeout?.isActive != true && UpdateChecker.claimStartupConnection(this@MainActivity)) {
+                    val reply = CompletableDeferred<Boolean>()
+                    updateConnect.send(reply)
+                    reply.await()
+                }
+            } finally {
+                val again = rustFirstCheckAgain
+                rustFirstCheckAgain = false
+                rustFirstConnectionJob = null
+                if (again && isActive) scheduleRustFirstConnection()
+            }
+        }
+    }
+
     private fun MainDesign.scheduleUpdateCheck(allowAutoConnect: Boolean) {
         // A cancelled job is not finished until its finally block releases
         // request ownership. Do not overlap that cleanup with a successor.
@@ -739,7 +779,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             try {
                 if (allowAutoConnect) delay(1000)
                 if (!activityStarted || isFinishing || isDestroyed) return@launch
-                if (allowAutoConnect && !userConnectionAction && !clashRunning && connectionTimeout?.isActive != true) {
+                if (allowAutoConnect && !Clash.isRust && !userConnectionAction && !clashRunning && connectionTimeout?.isActive != true) {
                     val imported = try {
                         withTimeoutOrNull(5000L) { withProfile { hasActiveImportedProfile() } } == true
                     } catch (cancelled: CancellationException) {
@@ -1287,6 +1327,9 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onStop() {
+        rustFirstCheckAgain = false
+        rustFirstConnectionJob?.cancel()
+        rustFirstConnectionJob = null
         cancelHomeIp()
         retireTrafficHistoryScope()
         if (historyClockRegistered) {

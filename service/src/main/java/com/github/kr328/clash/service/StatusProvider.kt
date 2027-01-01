@@ -102,9 +102,10 @@ class StatusProvider : ContentProvider() {
 
         internal fun claim(owner: Any): Boolean =
             readiness.begin(owner, requiresTunReceipt = BuildConfig.CORE_ENGINE == "rust") {
-                if (BuildConfig.CORE_ENGINE == "rust")
+                if (BuildConfig.CORE_ENGINE == "rust") {
+                    RustFirstConnection.suppress(Global.application)
                     rustBootSession = rustBootReceipt().begin()
-                else shouldStartClashOnBoot = false
+                } else shouldStartClashOnBoot = false
             }
 
         internal fun tunAttached(owner: TunService, ipv6: Boolean) =
