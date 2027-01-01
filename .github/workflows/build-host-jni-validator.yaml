@@ -1,0 +1,62 @@
+name: Build offline host JNI validator
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-host-jni-validator.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+      CLANG_PATH: /usr/bin/clang-18
+      CARGO_BUILD_JOBS: 3
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the exact pinned Android JNI source for local host diagnostics
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libclang-18-dev clang-18 ninja-build cmake make perl pkg-config
+          rustup toolchain install 1.100.1 --profile minimal
+          python3 -B tools/prepare_meow_ffi.py --dest "$RUNNER_TEMP/host-ffi"
+          PYTHONPATH=tools python3 -B - "$RUNNER_TEMP/host-ffi" <<'PY'
+          from pathlib import Path
+          from prepare_pure_profile import attach
+          import sys
+          attach(Path(sys.argv[1]))
+          PY
+          cd "$RUNNER_TEMP/host-ffi"
+          rustup run 1.100.1 cargo build --locked --lib --message-format=json > "$RUNNER_TEMP/host-receipts.jsonl"
+          python3 -B - "$RUNNER_TEMP/host-receipts.jsonl" "$RUNNER_TEMP/host-ffi/target" "$GITHUB_WORKSPACE/host-validator" <<'PY'
+          import hashlib, json, shutil, sys
+          from pathlib import Path
+          receipt, target, out = map(Path, sys.argv[1:])
+          libraries = []
+          for line in receipt.read_text().splitlines():
+              row = json.loads(line)
+              t = row.get("target", {})
+              if row.get("reason") == "compiler-artifact" and t.get("name") == "meow_android_ffi" and "cdylib" in t.get("crate_types", []):
+                  libraries.extend(Path(f).resolve(strict=True) for f in row["filenames"] if f.endswith("/libmeow_android_ffi.so"))
+          assert len(libraries) == 1 and libraries[0].is_relative_to(target.resolve(strict=True))
+          out.mkdir()
+          lib = out / "libmeow_android_ffi.so"
+          shutil.copyfile(libraries[0], lib)
+          (out / "SHA256SUMS").write_text(hashlib.file_digest(lib.open("rb"), "sha256").hexdigest() + "  " + lib.name + "\n")
+          PY
+      # This artifact is host-only and contains no configuration. Never upload
+      # credentials, a subscription, a device database, or the local diagnostic log.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cmfa-linux-amd64-host-jni-validation-only
+          path: host-validator/
+          if-no-files-found: error
+          retention-days: 3
