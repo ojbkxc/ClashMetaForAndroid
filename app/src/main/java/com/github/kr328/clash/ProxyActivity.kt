@@ -477,6 +477,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                         "node_batch_busy", "Rust controller: probe_busy" -> DesignR.string.node_test_busy
                                         "Rust controller: no_probe_target" -> DesignR.string.node_test_rust_no_target
                                         "Rust controller: no_successful_probe" -> DesignR.string.node_test_no_results
+                                        "Rust controller: batch_timeout" -> DesignR.string.rust_speed_batch_partial
                                         "Rust controller: engine_changed" -> DesignR.string.node_test_changed
                                         else -> null
                                     }

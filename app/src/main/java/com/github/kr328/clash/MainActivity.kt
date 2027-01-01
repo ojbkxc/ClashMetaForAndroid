@@ -489,6 +489,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                             scheduleRustFirstConnection()
                         }
                         Event.ClashStop, Event.ClashStart -> {
+                            if (Clash.isRust && it == Event.ClashStart)
+                                UpdateChecker.suppressStartupConnection()
                             invalidateUpdatePath(reason = 1, serviceBoundary = true)
                             pendingMode = null
                             design.setModePending(false)
@@ -752,9 +754,15 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private fun scheduleRustFirstConnection() {
-        if (!Clash.isRust || !activityStarted || userConnectionAction || clashRunning ||
-            connectionTimeout?.isActive == true ||
-            !com.github.kr328.clash.service.RustFirstConnection.available(this)) return
+        if (!Clash.isRust || !activityStarted || userConnectionAction) return
+        if (clashRunning) {
+            // A cold launch into an already-running service is not permission
+            // to reconnect later in this same process after the user stops it.
+            UpdateChecker.claimRustColdConnection(this, profileReady = false,
+                foreground = false, alreadyConnected = true)
+            return
+        }
+        if (connectionTimeout?.isActive == true || !UpdateChecker.canClaimStartupConnection()) return
         if (rustFirstConnectionJob?.isActive == true) {
             rustFirstCheckAgain = true
             return
@@ -768,10 +776,13 @@ class MainActivity : BaseActivity<MainDesign>() {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) { false }
-                if (imported && owner === rustFirstConnectionJob && epoch == rustFirstEpoch &&
-                    activityStarted && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                    !userConnectionAction && !clashRunning && connectionTimeout?.isActive != true &&
-                    UpdateChecker.claimStartupConnection(this@MainActivity)) {
+                if (owner === rustFirstConnectionJob && epoch == rustFirstEpoch &&
+                    !userConnectionAction && connectionTimeout?.isActive != true &&
+                    UpdateChecker.claimRustColdConnection(this@MainActivity,
+                        profileReady = imported,
+                        foreground = activityStarted && !isFinishing && !isDestroyed &&
+                            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+                        alreadyConnected = clashRunning)) {
                     val reply = CompletableDeferred<Boolean>()
                     rustFirstConnect.send(RustFirstRequest(epoch, owner, reply))
                     reply.await()
@@ -925,7 +936,18 @@ class MainActivity : BaseActivity<MainDesign>() {
         val running = clashRunning
         val sync = V2BoardSync.getInstance(this@MainActivity)
         val session = sync.session
-        val active = withProfile { queryActive() }
+        val (active, noSavedProfiles) = withProfile {
+            val selected = queryActive()
+            // A missing selection is not proof that the subscription list is empty.
+            val empty = if (selected != null) false else try {
+                queryAll().isEmpty()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            selected to empty
+        }
         // No frame from an older fetch may overwrite a newer profile or a
         // service transition that arrived while the database read suspended.
         if (!activityStarted || fetchSequence != homeFetchSequence ||
@@ -1052,6 +1074,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             running = running,
             loggedIn = account.loggedIn,
             hasActiveProfile = active?.imported == true,
+            noSavedProfiles = noSavedProfiles,
             connectionSettled = settled,
             resetRoute = routeReset,
             routePrefix = HomeProxyCardTitle.prefix(planName),

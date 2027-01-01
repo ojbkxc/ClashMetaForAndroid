@@ -14,6 +14,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 
 enum class RustSelectorRestoreResult { Restored, Stale, Unverified }
@@ -46,7 +47,7 @@ interface RustControlApi {
     fun healthCheckAll()
 }
 
-object RustControl : RustControlApi by RustControlClient(RustNodeShareRuntime.shares, RustEngineRuntime::controller)
+object RustControl : RustControlApi by RustControlClient(RustNodeShareRuntime.shares, active = RustEngineRuntime::controller)
 
 private fun JsonObject.str(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -79,7 +80,12 @@ private fun modeOf(value: String?): TunnelState.Mode = when (value?.lowercase(Lo
 }
 
 /** Blocking methods; invoke from service I/O workers, not Android's main looper. */
-internal class RustControlClient(private val nodeShares: RustNodeShares? = null, private val active: () -> RustControllerEndpoint?) : RustControlApi {
+internal class RustControlClient(
+    private val nodeShares: RustNodeShares? = null,
+    private val manualBudgetMillis: Long = 180_000L,
+    private val active: () -> RustControllerEndpoint?,
+) : RustControlApi {
+    init { require(manualBudgetMillis in 1L..180_000L) }
     private val http = RustControlHttp(active)
     private fun endpoint() = active() ?: controlError("offline")
     private fun mode(ep: RustControllerEndpoint) = modeOf(http.request(ep, "GET", "/configs").str("mode"))
@@ -238,11 +244,12 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
     }
     private data class Target(val group: String, val url: String, val expected: String)
     private class Reading(
-        val delay: Int?, val nanos: Long, val provider: String, val type: String,
+        val delay: Int?, val confirmedFailure: Boolean, val nanos: Long, val provider: String, val type: String,
     )
     private class Batch(val ep: RustControllerEndpoint, val target: Target) {
         val values = ConcurrentHashMap<String, Reading>()
         val canceled = AtomicBoolean(false)
+        val timedOut = AtomicBoolean(false)
     }
     private val batches = LinkedHashMap<String, Batch>()
     @Volatile private var generation = 0L
@@ -305,11 +312,12 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
             "all" !in p && it.type == type && it.provider == p.str("provider-name").orEmpty() &&
                 !batch.canceled.get() && batch.ep === active()
         }
-        val remaining = reading?.let { (60_000 - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it.nanos)).coerceIn(0, 60_000) } ?: 0L
+        val remaining = reading?.takeIf { it.delay != null || it.confirmedFailure }
+            ?.let { (60_000 - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it.nanos)).coerceIn(0, 60_000) } ?: 0L
         // Generic Meow history doesn't identify the tested URL; only exact-target receipts qualify.
         return Proxy(name, name, "", type,
             reading?.delay?.takeIf { remaining > 0 } ?: 0xffff, p["all"] is JsonArray,
-            routeFreshForMs = remaining, nodeShareId = shareId, routeTestFailed = reading != null && remaining > 0 && reading.delay == null)
+            routeFreshForMs = remaining, nodeShareId = shareId, routeTestFailed = reading?.confirmedFailure == true && remaining > 0)
     }
     override fun queryGroup(name: String, sort: ProxySort): ProxyGroup {
         val epoch = generation
@@ -438,7 +446,7 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
         if (!checkLock.tryLock()) controlError("probe_busy")
         try {
             val epoch = generation
-            checkGroup(endpoint(), name, deadline(), epoch)
+            checkGroup(endpoint(), name, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(manualBudgetMillis), epoch)
         } finally { checkLock.unlock() }
     }
     override fun healthCheckAll() {
@@ -468,14 +476,15 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
     private fun deadline() = System.nanoTime() + TimeUnit.MINUTES.toNanos(3)
     private fun checkGroup(ep: RustControllerEndpoint, name: String, deadline: Long, expectedGeneration: Long, skipWithoutLeaf: Boolean = false): Boolean {
         if (generation != expectedGeneration || active() !== ep) controlError("engine_changed")
-        if (System.nanoTime() >= deadline) controlError("batch_timeout")
+        if (deadline - System.nanoTime() <= 0L) controlError("batch_timeout")
         val index = routes(ep)
         val group = index[name]?.obj() ?: controlError("group_missing")
         val target = target(name, group) ?: controlError("no_probe_target")
         val members = group.members() ?: controlError("not_group")
         val unique = members.toSet()
         if (unique.size != members.size || unique.size > 4096) controlError("invalid_group")
-        val nodes = memberIndex(ep, index, unique).filter { (member, item) -> probeLeaf(member, item) }.values.toList()
+        val items = memberIndex(ep, index, unique)
+        val nodes = members.mapNotNull { member -> items.getValue(member).takeIf { probeLeaf(member, it) } }
         if (nodes.isEmpty()) {
             if (skipWithoutLeaf) return false
             controlError("no_probe_target")
@@ -496,39 +505,97 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
         val query = "?timeout=5000&url=" + controlEncode(target.url) +
             if (target.expected.isEmpty()) "" else "&expected=" + controlEncode(target.expected)
         var completed = false
+        val fatal = AtomicReference<RustControlException?>()
+        fun identityCheckpoint() {
+            if (batch.canceled.get() || active() !== ep || generation != expectedGeneration) controlError("engine_changed")
+        }
+        fun checkpoint() {
+            identityCheckpoint()
+            // A worker interrupted by time-limit retirement is not evidence
+            // that previous receipts or the current endpoint became invalid.
+            if (batch.timedOut.get()) controlError("batch_timeout")
+            if (Thread.currentThread().isInterrupted) controlError("interrupted")
+        }
+        fun canRetainTimeLimit() = fatal.get() == null && batch.timedOut.get() &&
+            !batch.canceled.get() && active() === ep && generation == expectedGeneration
+        fun remainingNanos(): Long = (deadline - System.nanoTime()).takeIf { it > 0L }
+            ?: controlError("batch_timeout")
         try {
             val futures = List(workers) { pool.submit {
-                while (!Thread.currentThread().isInterrupted) {
-                    val i = cursor.getAndIncrement()
-                    if (i >= nodes.size) break
-                    if (System.nanoTime() >= deadline) controlError("batch_timeout")
-                    if (batch.canceled.get() || active() !== ep) controlError("engine_changed")
-                    val item = nodes[i]
-                    val node = item.str("name") ?: controlError("invalid_member")
-                    val type = item.str("type") ?: controlError("invalid_member")
-                    val escaped = controlSegment(node)
-                    val provider = item.str("provider-name").orEmpty()
-                    val path = if (provider.isEmpty()) "/proxies/$escaped/delay" else
-                        "/providers/proxies/" + controlSegment(provider) + "/$escaped/healthcheck"
-                    probeSlots.acquire()
-                    val delay = try {
-                        if (batch.canceled.get() || active() !== ep) controlError("engine_changed")
-                        if (System.nanoTime() >= deadline) controlError("batch_timeout")
-                        val result = http.request(ep, "GET", path + query)
-                        (result["delay"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
-                            ?.takeIf { it in 1 until 65535 } ?: controlError("invalid_delay")
-                    } catch (e: RustControlException) {
-                        if (e.status == 503 || e.status == 504) null else throw e
-                    } finally { probeSlots.release() }
-                    if (batch.canceled.get() || active() !== ep) controlError("engine_changed")
-                    batch.values[node] = Reading(delay, System.nanoTime(), provider, type)
+                try {
+                    while (true) {
+                        checkpoint()
+                        val i = cursor.getAndIncrement()
+                        if (i >= nodes.size) break
+                        val item = nodes[i]
+                        val node = item.str("name") ?: controlError("invalid_member")
+                        val type = item.str("type") ?: controlError("invalid_member")
+                        val escaped = controlSegment(node)
+                        val provider = item.str("provider-name").orEmpty()
+                        val path = if (provider.isEmpty()) "/proxies/$escaped/delay" else
+                            "/providers/proxies/" + controlSegment(provider) + "/$escaped/healthcheck"
+                        if (!probeSlots.tryAcquire(remainingNanos(), TimeUnit.NANOSECONDS)) controlError("batch_timeout")
+                        val reading = try {
+                            checkpoint()
+                            val timeout = minOf(8_000L, TimeUnit.NANOSECONDS.toMillis(remainingNanos()).coerceAtLeast(1L))
+                            val result = http.request(ep, "GET", path + query, timeoutMillis = timeout, checkpoint = ::checkpoint)
+                            val delay = (result["delay"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+                                ?.takeIf { it in 1 until 65535 } ?: controlError("invalid_delay")
+                            Reading(delay, false, System.nanoTime(), provider, type)
+                        } catch (e: RustControlException) {
+                            identityCheckpoint()
+                            // Shared authorization/membership/contract failure must not
+                            // be swallowed by another leaf reaching the time limit.
+                            if (e.status in setOf(400, 401, 403, 404, 405, 422)) throw e
+                            val confirmedFailure = e.status == 503 || e.status == 504
+                            val leafUnknown = e.status != 0 || e.code in setOf("timeout", "transport", "invalid_delay",
+                                    "invalid_http", "invalid_headers", "invalid_size", "invalid_json",
+                                    "truncated", "missing_size", "unexpected_response", "unsupported_encoding")
+                            if (!confirmedFailure && !leafUnknown) throw e
+                            checkpoint()
+                            // Unknown controller receipts are not proof of node failure.
+                            Reading(null, confirmedFailure, System.nanoTime(), provider, type)
+                        } finally { probeSlots.release() }
+                        synchronized(batch) {
+                            // Retirement and publication are ordered: a late worker
+                            // cannot write a result after the partial batch was fenced.
+                            checkpoint()
+                            batch.values[node] = reading
+                        }
+                    }
+                } catch (e: RustControlException) {
+                    synchronized(batch) {
+                        when {
+                            e.code == "batch_timeout" -> batch.timedOut.set(true)
+                            // RustControlHttp may see shutdownNow's interrupt before
+                            // its checkpoint. Do not invalidate a retired partial batch.
+                            e.code == "interrupted" && canRetainTimeLimit() -> Unit
+                            else -> {
+                                fatal.compareAndSet(null, e)
+                                batch.canceled.set(true)
+                            }
+                        }
+                    }
+                    throw e
                 }
             } }
             futures.forEach { it.get() }
-            if (batch.canceled.get() || active() !== ep) controlError("engine_changed")
+            checkpoint()
+            if (batch.values.size != nodes.size) controlError("probe_incomplete")
             completed = true
         } catch (e: ExecutionException) {
-            throw (e.cause as? RustControlException ?: RustControlException("probe_error"))
+            // Reaching the existing hard time limit is not evidence that
+            // earlier authenticated measurements were invalid. Stop queued
+            // work without manufacturing failures for the unsent leaves.
+            if (canRetainTimeLimit()) {
+                completed = true
+                controlError("batch_timeout")
+            }
+            throw (fatal.get() ?: e.cause as? RustControlException ?: RustControlException("probe_error"))
+        } catch (e: RustControlException) {
+            // Defensive coverage for a direct checkpoint after the futures.
+            if (e.code == "batch_timeout" && canRetainTimeLimit()) completed = true
+            throw e
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             controlError("probe_interrupted")

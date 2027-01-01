@@ -58,6 +58,20 @@ internal class StartupConnectionClaim(allowed: Boolean = true) {
     )
 
     fun claim(): Boolean = state.compareAndSet(State.AVAILABLE, State.CLAIMED)
+
+    fun available(): Boolean = state.get() == State.AVAILABLE
+
+    /** Rust cold foreground launch, independent of installation age or update metadata.
+     * A running owner consumes this process's auto-start opportunity. A missing
+     * valid profile or a retired foreground request does not consume it. */
+    fun claimCold(profileReady: Boolean, foreground: Boolean, alreadyConnected: Boolean): Boolean {
+        if (alreadyConnected) {
+            suppress()
+            return false
+        }
+        return profileReady && foreground && claim()
+    }
+
     fun canDispatch(): Boolean = state.get() == State.CLAIMED
     fun suppress() { state.set(State.SUPPRESSED) }
 }

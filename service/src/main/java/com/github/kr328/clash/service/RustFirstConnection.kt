@@ -3,8 +3,9 @@ package com.github.kr328.clash.service
 import android.content.Context
 import java.io.File
 
-/** A single attempt on a fresh installation; deliberate stop/denial/earlier
- * external or boot start consumes it. Package upgrades never imply consent. */
+/** Legacy installation-wide marker retained for existing callers and data.
+ * Cold foreground auto-start is now process-scoped in the app's StartupConnectionClaim.
+ * This marker does not authorize VPN consent or automatic startup. */
 object RustFirstConnection {
     private fun marker(context: Context) = FirstConnectionMarker(
         File(context.filesDir, "rust-first-connection.attempted")

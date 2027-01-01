@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rust_speed_batch_partial">測速已達時間上限，保留已測結果。</string>
+</resources>

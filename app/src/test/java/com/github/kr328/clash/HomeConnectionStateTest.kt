@@ -5,9 +5,26 @@ import com.github.kr328.clash.design.model.HomeAccountPresentation
 import com.github.kr328.clash.design.model.HomeConnectionState.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeConnectionStateTest {
+    @Test fun firstSetupRequiresConfirmedEmptyInventoryAndSignedOutState() {
+        for (state in HomeConnectionState.values()) {
+            assertFalse(state.isFirstSetup(null))
+            assertFalse(state.isFirstSetup(false))
+            assertEquals(state == SignIn, state.isFirstSetup(true))
+        }
+        assertFalse(SignIn.usesPowerControl)
+        assertTrue(SignIn.primaryActionEnabled())
+        assertFalse(SignIn.primaryActionEnabled(awaitingDispatch = true))
+        // Setup import is an extra entry only for confirmed empty SignIn;
+        // existing profiles and logged-in sync retain their current controls.
+        assertFalse(Ready.isFirstSetup(true))
+        assertFalse(GetRoutes.isFirstSetup(true))
+        assertFalse(Connected.isFirstSetup(true))
+    }
+
     private fun state(
         loaded: Boolean = true,
         running: Boolean = false,

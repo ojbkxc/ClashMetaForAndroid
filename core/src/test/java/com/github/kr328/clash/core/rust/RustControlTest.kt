@@ -17,11 +17,11 @@ import kotlin.concurrent.thread
 class RustControlTest {
     private data class Req(val method: String, val path: String, val auth: String?, val body: String)
     private data class Resp(val status: Int = 200, val body: String = "{}", val extra: String = "", val size: Int? = null)
-    private class Stub(val respond: (Req) -> Resp) : Closeable {
+    private class Stub(manualBudgetMillis: Long = 180_000L, val respond: (Req) -> Resp) : Closeable {
         val calls = CopyOnWriteArrayList<Req>()
         val server = ServerSocket(0, 32, InetAddress.getByAddress(byteArrayOf(127,0,0,1)))
         @Volatile var ep: RustControllerEndpoint? = RustControllerEndpoint(server.localPort, "test-token")
-        val client = RustControlClient { ep }
+        val client = RustControlClient(manualBudgetMillis = manualBudgetMillis) { ep }
         init {
             thread(isDaemon = true) {
                 while (!server.isClosed) {
@@ -195,6 +195,110 @@ class RustControlTest {
             s.ep=null; error("offline") { s.client.queryTunnelState() }; assertTrue(s.calls.isEmpty())
         }
     }
+    private fun speedFixture(labels: List<String>): String {
+        val group = """{"name":"auto","type":"URLTest","all":[${labels.joinToString(",") { "\"$it\"" }}],"now":"${labels.first()}","testUrl":"https://example.invalid/test","expectedStatus":"204"}"""
+        return """{"proxies":{"auto":$group,${labels.joinToString(",") { "\"$it\":${leaf(it)}" }}}}"""
+    }
+
+    @Test fun batchTimeLimitRetainsVerifiedRowsAndLeavesUnsentRowsUnknown() {
+        val labels = (0 until 19).map { "n$it" }
+        val snapshot = speedFixture(labels)
+        Stub(manualBudgetMillis = 1_500L) { r -> when (r.path) {
+            "/proxies" -> Resp(body = snapshot)
+            "/providers/proxies" -> Resp(body = """{"providers":{}}""")
+            else -> if (r.path.startsWith("/proxies/n0/")) Resp(body = """{"delay":37}""")
+                else { Thread.sleep(2_000L); Resp(body = """{"delay":999}""") }
+        } }.use { s ->
+            error("batch_timeout") { s.client.healthCheck("auto") }
+            val probes = s.calls.filter { "/delay?" in it.path }
+            assertTrue(probes.size in 1 until labels.size)
+            assertEquals(probes.size, probes.map { it.path }.distinct().size)
+            fun assertRetained() {
+                val rows = s.client.queryGroup("auto", ProxySort.Default).proxies
+                assertEquals(37, rows.first().delay)
+                assertTrue(rows.drop(1).all { it.delay == 0xffff && !it.routeTestFailed })
+            }
+            assertRetained()
+            // Slow handlers are still winding down when the time limit
+            // interrupts their workers. They must not erase or append to the
+            // retired partial batch, even after their delayed replies arrive.
+            Thread.sleep(750L)
+            assertRetained()
+            assertEquals(probes.size, s.calls.count { "/delay?" in it.path })
+        }
+    }
+
+    @Test fun manualBatchAttemptsEveryAdmittedLeafAndRetainsOnlyRealMeasurements() {
+        for (count in listOf(19, 500)) {
+            val labels = (0 until count).map { "n$it" }
+            val snapshot = speedFixture(labels)
+            val outstanding = AtomicInteger()
+            val peak = AtomicInteger()
+            Stub { r -> when (r.path) {
+                "/proxies" -> Resp(body = snapshot)
+                "/providers/proxies" -> Resp(body = """{"providers":{}}""")
+                else -> {
+                    val concurrent = outstanding.incrementAndGet()
+                    synchronized(peak) { peak.set(maxOf(peak.get(), concurrent)) }
+                    try {
+                        val index = r.path.substringAfter("/proxies/n").substringBefore("/delay?").toInt()
+                        when {
+                            count == 19 && index == 1 -> {
+                                // Exercise the actual local controller timeout once;
+                                // no deliberate 8s sleeps in the 500-node test.
+                                Thread.sleep(8_300L)
+                                Resp(body = """{"delay":999}""")
+                            }
+                            index % 7 == 0 -> Resp(503)
+                            index % 7 == 1 -> Resp(body = """{"delay":0}""")
+                            index % 7 == 2 -> Resp(body = "{malformed")
+                            index % 7 == 3 -> Resp(500)
+                            else -> Resp(body = """{"delay":37}""")
+                        }
+                    } finally { outstanding.decrementAndGet() }
+                }
+            } }.use { s ->
+                s.client.healthCheck("auto")
+                val probes = s.calls.filter { "/delay?" in it.path }
+                assertEquals(count, probes.size)
+                assertEquals(labels.toSet(), probes.map { it.path.substringAfter("/proxies/").substringBefore("/delay?") }.toSet())
+                assertTrue(probes.all { it.auth == "Bearer test-token" && it.method == "GET" })
+                assertTrue(peak.get() in 1..6)
+                val rows = s.client.queryGroup("auto", ProxySort.Default).proxies
+                assertEquals(labels, rows.map { it.name })
+                rows.forEachIndexed { i, row ->
+                    when (i % 7) {
+                        0 -> { assertEquals(0xffff, row.delay); assertTrue(row.routeTestFailed) }
+                        1, 2, 3 -> {
+                            assertEquals(0xffff, row.delay)
+                            assertFalse(row.routeTestFailed)
+                            assertEquals(0L, row.routeFreshForMs)
+                        }
+                        else -> { assertEquals(37, row.delay); assertTrue(row.routeFreshForMs > 0) }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun authorizationAndMissingMembershipInvalidateEntireManualBatch() {
+        val labels = (0 until 19).map { "n$it" }
+        val snapshot = speedFixture(labels)
+        for (status in listOf(401, 403, 404)) {
+            Stub { r -> when (r.path) {
+                "/proxies" -> Resp(body = snapshot)
+                "/providers/proxies" -> Resp(body = """{"providers":{}}""")
+                else -> if (r.path.startsWith("/proxies/n7/")) Resp(status)
+                    else Resp(body = """{"delay":37}""")
+            } }.use { s ->
+                error("http_$status") { s.client.healthCheck("auto") }
+                assertTrue(s.client.queryGroup("auto", ProxySort.Default).proxies.all {
+                    it.delay == 0xffff && !it.routeTestFailed
+                })
+            }
+        }
+    }
+
     @Test fun reportsRealMeasurementsBoundedAtSixAndLeavesAutomaticPinsAlone() {
         val labels = (0..7).map { "n$it" }
         val group = """{"name":"auto","type":"URLTest","all":[${labels.joinToString(",") { "\"$it\"" }}],"now":"n7","testUrl":"https://example.invalid/test","expectedStatus":"204"}"""

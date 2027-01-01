@@ -3,7 +3,6 @@ package com.github.kr328.clash
 import com.github.kr328.clash.common.log.DiagnosticJournal as D
 
 import android.content.Context
-import com.github.kr328.clash.service.RustFirstConnection
 import android.content.Intent
 import android.content.DialogInterface
 import android.content.pm.PackageManager
@@ -44,7 +43,7 @@ internal object UpdateChecker {
     private val engine = ReleasePolicy.Engine.fromId(BuildConfig.CORE_ENGINE)
     private val checkLock = Mutex()
     private val installLock = Mutex()
-    // Rust has one fresh-install user connection, independent of update metadata.
+    // Rust has one cold-foreground user connection per process, independent of update metadata.
     // Go retains its existing update bootstrap behavior.
     private val startupConnectionClaim = StartupConnectionClaim(allowed = engine != null)
     @Volatile private var gate = StartupUpdateGate()
@@ -75,19 +74,19 @@ internal object UpdateChecker {
     private fun supported(context: Context): Boolean =
         engine != null && context.packageName == "com.lxseek.alpha" && "arm64-v8a" in Build.SUPPORTED_ABIS
 
-    // Once per app process, only for an actual update check that needs fresh
-    // metadata or a known newer build. Do not reconnect after a manual stop.
+    // Keep the existing Go update bootstrap separate from normal Rust cold launch.
     fun claimStartupConnection(context: Context): Boolean {
-        if (!supported(context)) return false
-        if (engine == ReleasePolicy.Engine.GO) {
-            return gate.needsStartupConnection(android.os.SystemClock.elapsedRealtime(),
-                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) && startupConnectionClaim.claim()
-        }
-        if (!RustFirstConnection.available(context) || !startupConnectionClaim.claim()) return false
-        if (RustFirstConnection.claim(context)) return true
-        startupConnectionClaim.suppress()
-        return false
+        if (!supported(context) || engine != ReleasePolicy.Engine.GO) return false
+        return gate.needsStartupConnection(android.os.SystemClock.elapsedRealtime(),
+            BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) && startupConnectionClaim.claim()
     }
+
+    fun claimRustColdConnection(context: Context, profileReady: Boolean,
+        foreground: Boolean, alreadyConnected: Boolean): Boolean =
+        supported(context) && engine == ReleasePolicy.Engine.RUST &&
+            startupConnectionClaim.claimCold(profileReady, foreground, alreadyConnected)
+
+    fun canClaimStartupConnection(): Boolean = startupConnectionClaim.available()
 
     fun canDispatchStartupConnection(): Boolean = startupConnectionClaim.canDispatch()
 

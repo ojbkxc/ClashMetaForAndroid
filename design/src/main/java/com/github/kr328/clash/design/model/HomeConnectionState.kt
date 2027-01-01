@@ -19,12 +19,15 @@ enum class HomeConnectionState {
         Loading, Syncing, Connecting, Disconnecting -> false
     }
 
-    /** Exactly one action surface: power circle for a real connection, setup pill otherwise. */
+    /** Power states have one action surface; setup may offer direct subscription import. */
     val usesPowerControl: Boolean get() = primaryAction == PrimaryAction.Connect ||
         primaryAction == PrimaryAction.Disconnect
 
     val showsSetupAction: Boolean get() = primaryAction == PrimaryAction.SignIn ||
         primaryAction == PrimaryAction.Sync
+
+    /** Only a confirmed empty inventory is first setup; unavailable or saved-but-unselected is not. */
+    fun isFirstSetup(noSavedProfiles: Boolean?): Boolean = this == SignIn && noSavedProfiles == true
 
     fun powerActionEnabled(awaitingDispatch: Boolean = false): Boolean =
         usesPowerControl && primaryActionEnabled(awaitingDispatch)

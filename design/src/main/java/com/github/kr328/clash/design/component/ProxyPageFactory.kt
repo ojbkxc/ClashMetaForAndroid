@@ -89,7 +89,8 @@ class ProxyPageFactory(private val config: ProxyViewConfig, private val changeCo
             }
             setRecycledViewPool(childrenPool)
 
-            clipToPadding = false
+            // Keep the top viewport inset clear even during scrolling and item moves.
+            clipToPadding = true
         }
 
         return Holder(recyclerView, root).apply {

@@ -10,6 +10,7 @@ import com.github.kr328.clash.design.component.ProxyViewState
 import com.github.kr328.clash.design.model.ProxyPageState
 import com.github.kr328.clash.design.model.ProxyCardInteraction
 import com.github.kr328.clash.design.model.RouteRegionFilter
+import com.github.kr328.clash.design.model.RouteFilterViewport
 import com.github.kr328.clash.design.model.RouteNodePresentation
 import com.github.kr328.clash.design.model.ProxyState
 import com.github.kr328.clash.design.model.NodeShareInteraction
@@ -33,6 +34,7 @@ class ProxyPageAdapter(
     private val confirmedParents = arrayOfNulls<ProxyState>(adapters.size)
     private val generations = IntArray(adapters.size)
     private val filterVersions = IntArray(adapters.size)
+    private val filterViewports = List(adapters.size) { RouteFilterViewport() }
     private val committedVersions = IntArray(adapters.size) { -1 }
     private val counts = IntArray(adapters.size) { -1 }
     private val interactions = List(adapters.size) { ProxyCardInteraction() }
@@ -91,6 +93,7 @@ class ProxyPageAdapter(
         adapters[position].updateStates(result.visible) {
             if (version == filterVersions[position] && source === snapshots[position] && confirmedParents[position]?.now == selectedName) {
                 committedVersions[position] = version
+                if (filterViewports[position].committed(pattern, query)) scrollToFirst(position)
                 onCommitted()
             }
         }
@@ -156,6 +159,14 @@ class ProxyPageAdapter(
     fun hasSelectionAt(position: Int): Boolean =
         selectedNameAt(position) != null
 
+    private fun scrollToFirst(position: Int) {
+        val recycler = (parent?.findViewHolderForAdapterPosition(position) as? ProxyPageFactory.Holder)?.recyclerView
+            ?: return
+        if (adapters[position].currentList.isEmpty()) return
+        (recycler.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager)
+            ?.scrollToPositionWithOffset(0, 0)
+    }
+
     fun scrollToSelected(position: Int): Boolean {
         val name = selectedNameAt(position) ?: return false
         if (committedVersions[position] != filterVersions[position]) return false
@@ -201,7 +212,7 @@ class ProxyPageAdapter(
         val holder = factory.newInstance()
         val density = config.context.resources.displayMetrics.density
         val padH = (12f * density).toInt()
-        val padTop = (4f * density).toInt()
+        val padTop = (8f * density).toInt()
         val padBottom = (8f * density).toInt()
 
         holder.recyclerView.apply {

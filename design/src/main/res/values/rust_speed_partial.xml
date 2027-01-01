@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rust_speed_batch_partial">Time limit reached. Completed results are retained.</string>
+</resources>

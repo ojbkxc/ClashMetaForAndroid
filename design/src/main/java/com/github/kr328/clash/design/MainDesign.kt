@@ -117,12 +117,14 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
     private var toggleRequested = false
     private var lastHero: Triple<HomeConnectionState, HomeProxyScope, HomeStartIssue>? = null
     private var lastHeroMode: TunnelState.Mode? = null
+    private var lastFirstSetup: Boolean? = null
     private var connectionIssue = HomeStartIssue.None
     private var proxyScope = HomeProxyScope.Unknown
     private var loaded = false
     private var running = false
     private var loggedIn = false
     private var hasActiveProfile = false
+    private var noSavedProfiles: Boolean? = null
     private var syncing = false
     private var showSyncShortcut = false
     private var syncRotation: ObjectAnimator? = null
@@ -157,9 +159,10 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
 
     private fun renderGlobe() {
         val state = HomeConnectionState.resolve(loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning)
+        val firstSetup = state.isFirstSetup(noSavedProfiles)
         val actual = state == HomeConnectionState.Connected && routeReadable && !modePending && !toggleRequested
-        binding.statusIcon.setGlobe(state.usesPowerControl, state == HomeConnectionState.Connected,
-            globeRegions, globeCurrentRegion.takeIf { actual })
+        binding.statusIcon.setGlobe(state.usesPowerControl || firstSetup, state == HomeConnectionState.Connected,
+            if (firstSetup) emptyList() else globeRegions, globeCurrentRegion.takeIf { actual })
         if (!actual) { globePulse.clear(); binding.statusIcon.clearTraffic() }
     }
 
@@ -295,6 +298,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         connectionSettled: Boolean,
         resetRoute: Boolean = false,
         routePrefix: String? = null,
+        noSavedProfiles: Boolean? = null,
     ) {
         withContext(Dispatchers.Main) {
             loaded = true
@@ -303,6 +307,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
             this@MainDesign.proxyScope = HomeProxyScope.resolve(running, activeTun)
             this@MainDesign.loggedIn = loggedIn
             this@MainDesign.hasActiveProfile = hasActiveProfile
+            this@MainDesign.noSavedProfiles = noSavedProfiles
             if (running || !hasActiveProfile) connectionIssue = HomeStartIssue.None
             if (connectionSettled) {
                 if (targetRunning == true && !running && hasActiveProfile && connectionIssue == HomeStartIssue.None)
@@ -400,6 +405,9 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         val state = HomeConnectionState.resolve(
             loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning
         )
+        val firstSetup = state.isFirstSetup(noSavedProfiles)
+        binding.showFirstSetup = firstSetup
+        binding.statusTitle.visibility = if (firstSetup) View.GONE else View.VISIBLE
         // Login can change while the service stays connected.
         // Refresh the quick-sync affordance independently of the hero cache.
         showSyncShortcut = state.showSyncShortcut(loggedIn)
@@ -425,6 +433,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         binding.statusIcon.alpha = if (state.usesPowerControl && !powerEnabled) 0.65f else 1f
         binding.statusActionPill.isEnabled = actionEnabled && state.showsSetupAction
         binding.statusActionPill.alpha = if (actionEnabled) 1f else 0.55f
+        binding.statusSetupImport.isEnabled = firstSetup && actionEnabled
         val next = nextStatusMode()
         binding.statusTitle.isClickable = next != null
         binding.statusTitle.isFocusable = next != null
@@ -445,7 +454,8 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         val presentation = Triple(state, proxyScope, connectionIssue)
         val heroMode = effectiveMode.takeIf { state == HomeConnectionState.Connected && proxyScope == HomeProxyScope.Tun }
         val activeDetail = rustStartIssueDetail.takeIf { state == HomeConnectionState.Ready && connectionIssue == HomeStartIssue.RustProfile }
-        if (presentation == lastHero && heroMode == lastHeroMode && activeDetail == lastHeroIssueDetail) return
+        if (presentation == lastHero && heroMode == lastHeroMode && activeDetail == lastHeroIssueDetail &&
+            firstSetup == lastFirstSetup) return
         val modeChanged = presentation == lastHero && (
             (lastHeroMode == TunnelState.Mode.Rule && heroMode == TunnelState.Mode.Global) ||
             (lastHeroMode == TunnelState.Mode.Global && heroMode == TunnelState.Mode.Rule)
@@ -455,6 +465,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         resetPowerAnimation()
         lastHero = presentation
         lastHeroMode = heroMode
+        lastFirstSetup = firstSetup
         lastHeroIssueDetail = activeDetail
 
         heroAction = when (state) {
@@ -481,7 +492,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         }
 
         val subtitle = when (state) {
-            HomeConnectionState.SignIn -> context.getString(R.string.home_first_subscription_hint)
+            HomeConnectionState.SignIn -> if (firstSetup) "" else context.getString(R.string.home_first_subscription_hint)
             HomeConnectionState.GetRoutes -> context.getString(R.string.home_routes_hint)
             HomeConnectionState.Ready ->
                 when (connectionIssue) {
@@ -501,7 +512,8 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         }
         val displaySubtitle = activeDetail ?: subtitle
 
-        // Login/sync use text buttons; power actions use the circle exclusively.
+        // Login/sync use text buttons; initial setup also offers direct import.
+        // Power actions use the circle exclusively.
         // The setup pill stays visible while syncing, but never accepts duplicate taps.
         val cta = when (state.primaryAction) {
             HomeConnectionState.PrimaryAction.SignIn -> R.string.home_onboarding_cta
@@ -509,7 +521,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
             HomeConnectionState.PrimaryAction.Connect, HomeConnectionState.PrimaryAction.Disconnect, null -> null
         }
         val icon = when (state) {
-            HomeConnectionState.SignIn -> R.drawable.ic_home_account_line
+            HomeConnectionState.SignIn -> if (firstSetup) 0 else R.drawable.ic_home_account_line
             HomeConnectionState.GetRoutes, HomeConnectionState.Syncing,
             HomeConnectionState.Loading -> R.drawable.ic_home_sync_outline
             HomeConnectionState.Ready, HomeConnectionState.Connecting,
@@ -526,7 +538,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
             // circular state drawable instead, with no inherited button shadow.
             statusIcon.backgroundTintList = null
             statusIcon.setBackgroundResource(when {
-                state.usesPowerControl -> R.drawable.bg_home_globe_touch
+                state.usesPowerControl || firstSetup -> R.drawable.bg_home_globe_touch
                 active -> R.drawable.bg_home_hero_symbol_active
                 state == HomeConnectionState.Ready -> R.drawable.bg_home_hero_symbol_ready
                 else -> R.drawable.bg_home_hero_symbol
@@ -904,6 +916,12 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
     fun onSetupClicked() {
         val state = HomeConnectionState.resolve(loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning)
         if (state.showsSetupAction && state.primaryActionEnabled()) onHeroClicked()
+    }
+
+    fun onFirstSetupImportClicked() {
+        val state = HomeConnectionState.resolve(loaded, running, hasActiveProfile, loggedIn, syncing, targetRunning)
+        if (state.isFirstSetup(noSavedProfiles) && state.primaryActionEnabled(toggleRequested))
+            request(Request.AddSubscription)
     }
 
     private fun onHeroClicked() {
