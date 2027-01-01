@@ -68,7 +68,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     }
     private var group = Group.Apps
     private var expanded = false
-    private var collapsed = false
+    private var collapsed = true
     private val presentation = HomeTrafficRankingPresentation()
     private val history = HomeTrafficHistoryPresentation()
     private var snapshot: ActiveTrafficRanking? = null

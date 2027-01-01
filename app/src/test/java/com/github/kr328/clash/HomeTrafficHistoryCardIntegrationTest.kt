@@ -111,7 +111,7 @@ class HomeTrafficHistoryCardIntegrationTest {
         assertTrue(click.contains("if (collapsed) leaveConnections()"))
         assertTrue(click.contains("updateDisclosure()"))
         assertFalse(click.contains("history.selectPeriod"))
-        assertTrue(card.contains("private var collapsed = false"))
+        assertTrue(card.contains("private var collapsed = true"))
         assertTrue(card.contains("body.visibility = if (collapsed) GONE else VISIBLE"))
         assertTrue(card.contains("ViewCompat.setStateDescription(heading"))
         assertTrue(card.contains("body.addView(HorizontalScrollView"))
