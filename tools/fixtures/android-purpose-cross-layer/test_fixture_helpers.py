@@ -53,6 +53,83 @@ class PinnedJvmTests(unittest.TestCase):
             self.assertNotIn("Cache-Control: no-cache", attempts[0][0])
             self.assertIn("Cache-Control: no-cache", attempts[1][0])
 
+    def test_only_server_supplied_exact_official_alias_redirect(self):
+        body = b"synthetic exact artifact"
+        digest = hashlib.sha256(body).hexdigest()
+        coordinate = "/maven2/synthetic/fixture/1/fixture-1.jar"
+        origin = "https://repo.maven.apache.org" + coordinate
+        alias = "https://repo1.maven.org:443" + coordinate
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "fixture.jar"
+            visited = []
+            def curl(argv, **kwargs):
+                path = Path(argv[argv.index("--output") + 1])
+                visited.append(argv[-1])
+                if len(visited) == 1:
+                    path.write_bytes(b"redirect")
+                    return subprocess.CompletedProcess(argv, 0, f"301 8\n{alias}", "")
+                path.write_bytes(body)
+                return subprocess.CompletedProcess(argv, 0, f"200 {len(body)}\n", "")
+            with patch.object(pinned_jvm.subprocess, "run", side_effect=curl), patch.object(pinned_jvm.time, "sleep"):
+                pinned_jvm.download_exact(root, origin, dest, digest)
+            self.assertEqual(visited, [origin, alias])
+            self.assertEqual(dest.read_bytes(), body)
+
+    def test_unknown_redirect_or_denial_stops_without_retry(self):
+        coordinate = "/maven2/synthetic/fixture/1/fixture-1.jar"
+        origin = "https://repo.maven.apache.org" + coordinate
+        for location in (
+            "https://unrelated.invalid" + coordinate,
+            "https://repo1.maven.org" + coordinate + "?secret=value",
+            "https://repo1.maven.org" + coordinate + "#fragment",
+            "https://repo1.maven.org" + coordinate + "?",
+            "https://user:pw@repo1.maven.org" + coordinate,
+            "http://repo1.maven.org" + coordinate,
+            "https://repo1.maven.org:444" + coordinate,
+            "https://repo1.maven.org/maven2/other.jar",
+            "https://repo1.maven.org" + coordinate.replace("fixture-1", "%66ixture-1"),
+            origin, "", "https://repo1.maven.org.invalid" + coordinate,
+        ):
+            with self.subTest(location=location), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                dest = root / "fixture.jar"
+                with patch.object(pinned_jvm.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, f"301 0\n{location}", "")) as curl, \
+                     patch.object(pinned_jvm.time, "sleep") as sleep:
+                    with self.assertRaises(RuntimeError):
+                        pinned_jvm.download_exact(root, origin, dest, "0"*64)
+                    self.assertEqual(curl.call_count, 1)
+                    sleep.assert_not_called()
+                self.assertFalse(dest.exists())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "fixture.jar"
+            for status in (401, 403, 407, 429, 451):
+                with patch.object(pinned_jvm.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 22, f"{status} 0\n", "")) as curl:
+                    with self.assertRaises(RuntimeError):
+                        pinned_jvm.download_exact(root, origin, dest, "0"*64)
+                    self.assertEqual(curl.call_count, 1)
+            self.assertFalse(dest.exists())
+
+    def test_second_redirect_is_terminal(self):
+        coordinate = "/maven2/synthetic/fixture/1/fixture-1.jar"
+        origin = "https://repo.maven.apache.org" + coordinate
+        alias = "https://repo1.maven.org" + coordinate
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "fixture.jar"
+            with patch.object(pinned_jvm.subprocess, "run", side_effect=[
+                subprocess.CompletedProcess([], 0, f"301 0\n{alias}", ""),
+                subprocess.CompletedProcess([], 0, f"301 0\n{origin}", ""),
+            ]) as curl, patch.object(pinned_jvm.time, "sleep") as sleep:
+                with self.assertRaises(RuntimeError):
+                    pinned_jvm.download_exact(root, origin, dest, "0"*64)
+                self.assertEqual([call.args[0][-1] for call in curl.call_args_list], [origin, alias])
+                sleep.assert_not_called()
+            self.assertFalse(dest.exists())
+
     def test_retry_exhaustion_never_promotes_invalid_bytes(self):
         digest = hashlib.sha256(b"valid").hexdigest()
         with tempfile.TemporaryDirectory() as tmp:

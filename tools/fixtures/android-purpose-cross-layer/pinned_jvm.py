@@ -6,8 +6,17 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+from urllib.parse import urlsplit
 
 MAVEN = "https://repo.maven.apache.org/maven2"
+# Sonatype documents these as canonical TLS endpoints of the same service:
+# https://central.sonatype.org/faq/ssl/
+# https://central.sonatype.org/faq/429-shared-egress/
+# The original coordinate is always requested first. The other spelling may
+# only be contacted if the response itself explicitly supplies it.
+CANONICAL_HOSTS = frozenset(("repo.maven.apache.org", "repo1.maven.org"))
+REDIRECT_CODES = frozenset((301, 302, 303, 307, 308))
+MAX_REDIRECTS = 1
 ARTIFACTS = (
     ("org.jetbrains.kotlin", "kotlin-compiler-embeddable", "2.1.0", "c1b139a6f251c3b99e92befa326cb75d93a001d74c3ac601155a8cdb0d253783"),
     ("org.jetbrains.kotlin", "kotlin-daemon-embeddable", "2.1.0", "6aa581bd53c3500e380e4bb6b2407f6d233910012f425349c2ed5a8ddbe29eac"),
@@ -55,47 +64,107 @@ def verified_paths(root):
     return compiler, runtime
 
 
+class PermanentDownloadError(RuntimeError):
+    """External denial or untrusted redirect; no automatic retry."""
+
+
+def response_fields(result):
+    # curl produces its status/size on the first line, and redirect_url
+    # (resolved Location) on the second line, if present. No raw output is
+    # logged. Unknown/multiline destinations are never followed.
+    lines = result.stdout.splitlines()
+    fields = lines[0].split() if lines else []
+    if (len(fields) != 2 or len(fields[0]) != 3 or not fields[0].isascii()
+            or not fields[0].isdigit() or not fields[1].isascii() or not fields[1].isdigit()):
+        return None, None, None
+    location = lines[1] if len(lines) == 2 else None
+    return int(fields[0]), int(fields[1]), location
+
+
+def canonical_redirect(original, location):
+    # Compare exact coordinate paths, not decoded/prefix-matched strings.
+    # Do not send credentials, queries or fragments; do not follow a
+    # same-host self-loop. Port 443 and no explicit port are equivalent.
+    if (not location or not location.isascii() or any(ord(c) <= 32 or ord(c) >= 127 for c in location)
+            or "?" in location or "#" in location):
+        raise PermanentDownloadError("redirect destination not approved")
+    try:
+        source = urlsplit(original)
+        target = urlsplit(location)
+        allowed = (source.scheme == target.scheme == "https"
+                   and source.hostname in CANONICAL_HOSTS and target.hostname in CANONICAL_HOSTS
+                   and target.hostname != source.hostname
+                   and target.netloc in (target.hostname, target.hostname + ":443")
+                   and target.port in (None, 443)
+                   and target.username is None and target.password is None
+                   and not target.query and not target.fragment
+                   and target.path == source.path)
+    except ValueError:
+        allowed = False
+    if not allowed:
+        raise PermanentDownloadError("redirect destination not approved")
+    return location
+
+
 def verify_download(result, staged, digest):
     # curl --fail does not reject HTTP 206 by itself; require the complete
     # representation, and independently verify exact bytes with pinned SHA256.
+    status, size, _ = response_fields(result)
+    if status is not None and (300 <= status < 500):
+        raise PermanentDownloadError(f"external HTTP status {status}; no retry")
     if result.returncode != 0:
         raise RuntimeError(f"curl exit {result.returncode}")
-    fields = result.stdout.strip().split()
-    if len(fields) != 2 or fields[0] != "200" or not fields[1].isascii() or not fields[1].isdigit():
-        status = fields[0] if fields and len(fields[0]) == 3 and fields[0].isascii() and fields[0].isdigit() else "unknown"
-        raise RuntimeError(f"expected complete HTTP 200 response; status={status}")
-    if not staged.is_file() or int(fields[1]) != staged.stat().st_size:
+    if status != 200:
+        raise RuntimeError(f"expected complete HTTP 200 response; status={status if status is not None else 'unknown'}")
+    if not staged.is_file() or size != staged.stat().st_size:
         raise RuntimeError("downloaded byte count differs from staged file")
     return verified_jar(staged, digest)
 
 
 def download_exact(root, url, dest, digest):
-    # A malformed/incomplete CDN response is not a reason to change the
-    # pinned SHA, choose a mirror, or accept a partial file. Retry from a new
-    # temporary location against the identical official HTTPS coordinate.
+    # Retry only an incomplete/transient response from the original exact
+    # coordinate. Stop on external 4xx denial or an unverified 3xx; no
+    # proactive alternate endpoint, and never promote partial bytes.
     for attempt in range(1, MAX_FETCH_ATTEMPTS + 1):
         with tempfile.TemporaryDirectory(prefix="maven-pinned-", dir=root) as tmp:
-            staged = Path(tmp) / dest.name
             headers = ["--header", "Cache-Control: no-cache"] if attempt > 1 else []
-            result = subprocess.run(["curl", "-q", "--fail", "--silent", "--show-error",
-                                     "--proto", "=https", "--tlsv1.2", "--max-redirs", "0",
-                                     "--connect-timeout", "15", "--max-time", "180",
-                                     "--max-filesize", str(MAX_JAR), *headers,
-                                     "--write-out", "%{http_code} %{size_download}",
-                                     "--output", str(staged), url],
-                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+            current = url
+            hops = 0
             try:
-                verify_download(result, staged, digest)
+                while True:
+                    # A redirect response remains in its own temporary file.
+                    # The next request uses a fresh staging file.
+                    hop_dir = Path(tmp) / f"hop-{hops}"
+                    hop_dir.mkdir()
+                    staged = hop_dir / dest.name
+                    result = subprocess.run(["curl", "-q", "--fail", "--silent", "--show-error",
+                                             "--proto", "=https", "--tlsv1.2", "--max-redirs", "0",
+                                             "--connect-timeout", "15", "--max-time", "180",
+                                             "--max-filesize", str(MAX_JAR), *headers,
+                                             "--write-out", "%{http_code} %{size_download}\n%{redirect_url}",
+                                             "--output", str(staged), current],
+                                            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+                    status, _, location = response_fields(result)
+                    if status is not None and 300 <= status < 400:
+                        if result.returncode != 0 or status not in REDIRECT_CODES or hops >= MAX_REDIRECTS:
+                            raise PermanentDownloadError(f"unapproved or exhausted redirect; status={status}")
+                        current = canonical_redirect(url, location)
+                        hops += 1
+                        print(f"pinned Maven fetch {dest.name}: approved official coordinate redirect; status={status}",
+                              flush=True)
+                        continue
+                    verify_download(result, staged, digest)
+                    staged.replace(dest)
+                    return
+            except PermanentDownloadError as error:
+                # No raw Location/response/header/body; do not retry an
+                # unrelated redirect, denied status, or excessive chain.
+                raise RuntimeError(f"pinned Maven fetch {dest.name} stopped: {error}") from None
             except RuntimeError as error:
-                # Only public build-artifact name, length, status and digest.
-                # Never print response content/headers.
                 print(f"pinned Maven fetch {dest.name}: attempt {attempt}/{MAX_FETCH_ATTEMPTS} failed: {error}",
                       flush=True)
                 if attempt == MAX_FETCH_ATTEMPTS:
                     raise RuntimeError(f"unable to verify pinned Maven artifact after bounded retries: {dest.name}") from None
-            else:
-                staged.replace(dest)
-                return
         time.sleep(2 ** (attempt - 1))
 
 
