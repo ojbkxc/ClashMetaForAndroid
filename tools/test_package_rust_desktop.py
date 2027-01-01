@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import stat
 from pathlib import Path
 import struct
 import tarfile
@@ -16,6 +18,7 @@ from package_rust_desktop import (
     PINNED_MEOW_COMMIT,
     TARGETS,
     consolidate_dist,
+    checked_archive_inventory,
     expected_asset_names,
     package_target,
     validate_release_tag,
@@ -124,6 +127,58 @@ class PackageRustDesktopTest(unittest.TestCase):
         for bad in ("v2.0.3", "v2.0.4", "desktop-v2.0", "desktop-2.0.4", "desktop-v2.0.4-rc1", ""):
             with self.assertRaises(ValueError):
                 validate_release_tag(bad)
+
+    def test_archive_inventory_rejects_unsafe_zip_and_tar_metadata(self) -> None:
+        stem = "lxseek-rust-v2.0.4-windows-amd64"
+        invalid = [
+            f"{stem}/../escape", f"{stem}/C:foo", f"{stem}/a\\b",
+            f"{stem}/CON.txt", f"{stem}/dot.", "/absolute", "foreign/member",
+        ]
+        for name in invalid:
+            with self.subTest(name=name):
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf,"w") as z:
+                    z.writestr(name,b"x")
+                with zipfile.ZipFile(buf) as z:
+                    with self.assertRaisesRegex(ValueError,"unsafe archive member path"):
+                        checked_archive_inventory(z,stem,True)
+        for entries in [[f"{stem}/Foo/a",f"{stem}/foo/b"],[f"{stem}/file",f"{stem}/file/child"]]:
+            buf=io.BytesIO()
+            with zipfile.ZipFile(buf,"w") as z:
+                for name in entries:
+                    z.writestr(name,b"x")
+            with zipfile.ZipFile(buf) as z:
+                with self.assertRaisesRegex(ValueError,"collision"):
+                    checked_archive_inventory(z,stem,True)
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,"w") as z:
+            item=zipfile.ZipInfo(f"{stem}/link")
+            item.create_system=3
+            item.external_attr=(stat.S_IFLNK|0o777)<<16
+            z.writestr(item,b"outside")
+        with zipfile.ZipFile(buf) as z:
+            with self.assertRaisesRegex(ValueError,"unsafe archive member type"):
+                checked_archive_inventory(z,stem,True)
+        for kind in [tarfile.SYMTYPE,tarfile.LNKTYPE,tarfile.FIFOTYPE]:
+            buf=io.BytesIO()
+            with tarfile.open(fileobj=buf,mode="w") as a:
+                item=tarfile.TarInfo(f"{stem}/unsafe")
+                item.type=kind
+                item.linkname="outside"
+                a.addfile(item)
+            buf.seek(0)
+            with tarfile.open(fileobj=buf,mode="r") as a:
+                with self.assertRaisesRegex(ValueError,"unsafe archive member type"):
+                    checked_archive_inventory(a,stem,False)
+        buf=io.BytesIO()
+        with tarfile.open(fileobj=buf,mode="w") as a:
+            good=tarfile.TarInfo(f"{stem}/lxseek")
+            good.mode=0o755
+            good.size=1
+            a.addfile(good,io.BytesIO(b"x"))
+        buf.seek(0)
+        with tarfile.open(fileobj=buf,mode="r") as a:
+            self.assertIn(f"{stem}/lxseek",checked_archive_inventory(a,stem,False))
 
     def test_package_all_six_targets_and_consolidate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -287,8 +342,46 @@ class PackageRustDesktopTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, mismatch):
                         consolidate_dist(dist=dist, version="2.0.4", out_sums=sums,
                                          out_notes=notes, source_sha="a" * 40)
+            for changed, mismatch in (
+                ("Country.mmdb","archive payload receipt mismatch"),
+                ("wintun.dll","PE machine mismatch"),
+                ("LICENSE.wintun.txt","missing or unexpected packaged payload"),
+                ("web-ui/index.html","archive payload receipt mismatch"),
+            ):
+                with self.subTest(changed=changed):
+                    modified=dict(members)
+                    name=f"lxseek-rust-v2.0.4-windows-amd64/{changed}"
+                    if changed=="LICENSE.wintun.txt":
+                        modified.pop(name)
+                    elif changed=="wintun.dll":
+                        modified[name]=make_pe(0xAA64)
+                    else:
+                        modified[name]+=b"unexpected bytes"
+                    with zipfile.ZipFile(win_zip,"w") as z:
+                        for filename,data in modified.items():
+                            z.writestr(filename,data)
+                    write_sha256_sidecar(win_zip)
+                    with self.assertRaisesRegex(ValueError,mismatch):
+                        consolidate_dist(dist=dist,version="2.0.4",out_sums=sums,out_notes=notes,source_sha="a"*40)
             win_zip.write_bytes(original_zip)
             write_sha256_sidecar(win_zip)
+
+            # A repacked tar with correct outer hash but no executable bit
+            # cannot be marked runnable. Check both Mac and Linux archives.
+            for target in ["linux-amd64","macos-arm64"]:
+                archive_path=dist/f"lxseek-rust-v2.0.4-{target}.tar.gz"
+                prior=archive_path.read_bytes()
+                with tarfile.open(fileobj=io.BytesIO(prior),mode="r:gz") as old, tarfile.open(archive_path,"w:gz") as new:
+                    for info in old.getmembers():
+                        data=old.extractfile(info) if info.isfile() else None
+                        if info.name.endswith("/lxseek-desktop"):
+                            info.mode=0o644
+                        new.addfile(info,data)
+                write_sha256_sidecar(archive_path)
+                with self.assertRaisesRegex(ValueError,"archive binary lacks executable mode"):
+                    consolidate_dist(dist=dist,version="2.0.4",out_sums=sums,out_notes=notes,source_sha="a"*40)
+                archive_path.write_bytes(prior)
+                write_sha256_sidecar(archive_path)
 
             # Tampering a payload must fail consolidation
             win_exe.write_bytes(make_pe(0x8664) + b"x")

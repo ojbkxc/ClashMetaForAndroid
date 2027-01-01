@@ -229,3 +229,37 @@ func TestOrderedDNSPoliciesOnPinnedGo(t *testing.T) {
 		})
 	}
 }
+
+// Both engines consume the existing synthetic fixture with exactly the same
+// DNS extension. Parsing/validation does not apply the config or query DNS.
+func TestBareIPv6DNSOnPinnedGo(t *testing.T) {
+	shared := filepath.Join("..", "..", "..", "..", "..", "..", "platform", "rust-profile-import", "tests", "fixtures", "native_parameter_parity.yaml")
+	source, err := os.ReadFile(shared)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(source)) != "93c099c527f9bb7f63477fa689788d3f264c8ec2e80c97c52a6ed36fd3cc925f" {
+		t.Fatal("shared fixture changed")
+	}
+	source = append(source, []byte("dns:\n  enable: true\n  ipv6: true\n  nameserver: ['2001:db8::53', '[2001:db8::54]:5353']\n  default-nameserver: [192.0.2.53]\n  proxy-server-nameserver: ['2001:db8::55']\n")...)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, source, 0600); err != nil || normalizePrimarySubscription(path) != nil {
+		t.Fatal("Go normalize rejected IPv6 literal fixture")
+	}
+	observed, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(observed, source) {
+		t.Fatal("Go changed authored profile")
+	}
+	raw, err := MC.UnmarshalRawConfig(observed)
+	if err != nil || validatePrimaryImportAuthentication(raw) != nil {
+		t.Fatal("Go raw parse/auth failed")
+	}
+	cfg, err := MC.ParseRawConfig(raw)
+	if err != nil {
+		t.Fatal("pinned Go rejected IPv6 DNS literals")
+	}
+	defer discardUnappliedConfig(cfg)
+	if len(cfg.DNS.NameServer) != 2 || cfg.DNS.NameServer[0].Addr != "[2001:db8::53]:53" || cfg.DNS.NameServer[0].Net != "" || cfg.DNS.NameServer[1].Addr != "[2001:db8::54]:5353" || cfg.DNS.NameServer[1].Net != "" {
+		t.Fatal("Go DNS endpoint semantics changed")
+	}
+	if len(cfg.DNS.ProxyServerNameserver) != 1 || cfg.DNS.ProxyServerNameserver[0].Addr != "[2001:db8::55]:53" || cfg.DNS.ProxyServerNameserver[0].Net != "" {
+		t.Fatal("Go proxy DNS endpoint semantics changed")
+	}
+}

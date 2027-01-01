@@ -8,11 +8,12 @@ internal object HistorySiteLabels {
     fun label(host: String, catalogOnly: Boolean): String? {
         if (!TrafficHistoryStore.labelOk(TrafficHistoryDimension.WEBSITE, host) || host.startsWith("service:"))
             return null
-        val canonical = try {
-            HttpUrl.Builder().scheme("https").host(host).build().host.takeIf { it == host }
+        val verified = try {
+            HttpUrl.Builder().scheme("https").host(host).build().takeIf { it.host == host }
         } catch (_: IllegalArgumentException) { null } ?: return null
+        val canonical = verified.host
         val root = try {
-            HttpUrl.Builder().scheme("https").host(canonical).build().topPrivateDomain()?.takeIf {
+            verified.topPrivateDomain()?.takeIf {
                 TrafficHistoryStore.labelOk(TrafficHistoryDimension.WEBSITE, it)
             }
         } catch (_: IllegalArgumentException) { null } ?: return null

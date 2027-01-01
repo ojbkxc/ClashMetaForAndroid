@@ -191,8 +191,36 @@
         </header>
         <div class="card">
           <h3>当前能力</h3>
-          <p class="small">订阅规则可查看；暂不支持单独设置网站、应用、节点或国家路线。节点页可选择订阅代理组的出口。</p>
+          <p class="small" id="rules-capability-note">订阅规则可查看；暂不支持单独设置网站、应用、节点或国家路线。节点页可选择订阅代理组的出口。</p>
           <p class="small">仅规则模式展示。规则清单不是连接命中记录；实际连接请查看连接页。</p>
+        </div>
+        <div class="card" id="website-preview-panel" hidden>
+          <div class="section-title"><h3>网站分流预览</h3><button class="btn compact" id="btn-preview-inspect">查看草稿</button></div>
+          <p class="small">保存不会修改订阅或启动代理。试用仅规则模式、已停止时可用；国家按节点名称分类，不代表实际出口地区。</p>
+          <p class="small" id="preview-status" role="status">读取草稿后可编辑。</p>
+          <div id="preview-rows"></div>
+          <div class="search-bar">
+            <input id="preview-host" placeholder="完整网站域名" aria-label="网站域名" />
+            <select id="preview-kind" aria-label="路线类型"><option value="node">指定节点</option><option value="country">指定国家/地区</option></select>
+            <select id="preview-target" aria-label="路线目标"><option value="">请选择目标</option></select>
+            <button class="btn" id="btn-preview-add" disabled>添加 / 替换</button>
+          </div>
+          <div class="header-actions">
+            <button class="btn" id="btn-preview-save" disabled>保存草稿</button>
+            <button class="btn" id="btn-preview-reset" disabled>放弃未保存修改</button>
+            <button class="btn" id="btn-preview-discard" disabled>删除全部草稿</button>
+          </div>
+          <div class="search-bar" id="preview-health-row" hidden>
+            <select id="preview-health" aria-label="国家故障转移健康检查"><option value="">请选择并确认健康检查地址</option></select>
+          </div>
+          <div class="header-actions">
+            <button class="btn strong" id="btn-preview-prepare" disabled>准备试用</button>
+            <button class="btn" id="btn-preview-status" disabled>查看本次会话</button>
+          </div>
+          <div class="notice" id="preview-confirmation" hidden>
+            <p id="preview-confirm-text"></p>
+            <div class="header-actions"><button class="btn" id="btn-preview-cancel">取消</button><button class="btn strong" id="btn-preview-apply">确认并试用</button></div>
+          </div>
         </div>
         <div class="search-bar"><input type="search" id="rule-search" placeholder="搜索规则类型、内容或目标…" aria-label="搜索规则" /></div>
         <p class="small" id="rules-summary" role="status">连接并切换规则模式后可查看</p>

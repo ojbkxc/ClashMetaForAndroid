@@ -23,7 +23,7 @@ mod history_api;
 #[path = "route_rules.rs"]
 mod route_rules;
 pub use traffic::TrafficTracker;
-use traffic::{parse_connections, row_total, state_traffic};
+use traffic::{parse_connections, state_traffic, top_connections};
 
 const MAX_REQUEST_BYTES: usize = 9 * 1024 * 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -237,6 +237,7 @@ impl AppState {
             "service_port": self.service_port,
             "service_mode": self.service_mode,
             "has_tray": self.has_tray,
+            "website_preview_available": cfg!(feature = "website-policy-preview"),
             "data_dir": self.profiles.data_dir().display().to_string(),
             "core": core_snap,
             "settings": settings,
@@ -246,6 +247,7 @@ impl AppState {
             "traffic": traffic_json,
             "sysproxy": sysproxy::status(settings.mixed_port),
             "autostart": autostart::status(self.service_mode),
+            "machine_service": autostart::machine_service_status(),
         })
     }
 }
@@ -895,9 +897,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                         .map(|mut t| t.update(up_total, down_total))
                         .unwrap_or(Value::Null);
                     let total = rows.len();
-                    let mut items = rows.to_vec();
-                    items.sort_by_key(|row| std::cmp::Reverse(row_total(row)));
-                    items.truncate(MAX_CONNECTIONS_RETURNED);
+                    let items = top_connections(rows, MAX_CONNECTIONS_RETURNED);
                     write_json(
                         stream,
                         "200 OK",
@@ -985,6 +985,19 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                     }
                     if let Some(map)=data.as_object_mut() {
                         map.insert("regionModel".to_owned(),projection.unwrap_or(Value::Null));
+                        #[cfg(feature="website-policy-preview")]
+                        {
+                            let preview=match state.website_preview.try_lock(){
+                                Ok(preview)=>preview,
+                                Err(_)=>return write_err(stream,"409 Conflict","website_preview_busy"),
+                            };
+                            if let Some(group)=preview.protected_group(&state.core){
+                                map.insert("previewProtectedGroup".into(),Value::String(group));
+                            }
+                        }
+                    }
+                    if state.core.exit_proxy_scope().as_ref()!=Some(&scope){
+                        return write_err(stream,"409 Conflict","core control scope changed");
                     }
                     write_json(stream,"200 OK",&data)
                 }
@@ -1001,6 +1014,16 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Ok(b) => b,
                 Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
             };
+            #[cfg(feature="website-policy-preview")]
+            {
+                let preview=match state.website_preview.try_lock(){
+                    Ok(preview)=>preview,
+                    Err(_)=>return write_err(stream,"409 Conflict","website_preview_busy"),
+                };
+                if preview.protected_group(&state.core).as_deref()==Some(body.group.as_str()){
+                    return write_err(stream,"409 Conflict","website_country_group_automatic_only");
+                }
+            }
             let client = match state.core.api_client() {
                 Ok(c) => c,
                 Err(e) => return write_err(stream, "409 Conflict", &e),
@@ -1524,8 +1547,25 @@ mod tests {
         let script=r#"#!/usr/bin/env python3
 import json, sys, pathlib, http.server
 v=json.loads(pathlib.Path(sys.argv[sys.argv.index("-f")+1]).read_text())
-assert v["rules"]==["DOMAIN,web.example.com,Special","MATCH,Routes"]
+group=next((g for g in v.get("proxy-groups",[]) if g["name"].startswith("LXSEEK-COUNTRY-")),None)
 assert v["mode"]=="rule" and not v["allow-lan"]
+if group is None:
+    assert v["rules"]==["DOMAIN,web.example.com,Special","MATCH,Routes"]
+    rules=[
+      {"index":0,"type":"Domain","payload":"web.example.com","proxy":"Special","extra":{"disabled":False}},
+      {"index":1,"type":"Match","payload":"","proxy":"Routes","extra":{"disabled":False}}]
+    proxies={"Special":{"name":"Special","type":"AnyTLS","provider-name":""}}
+else:
+    assert group["type"]=="fallback" and group["proxies"]==["日本2","日本1"]
+    assert group["url"]=="https://www.gstatic.com/generate_204" and group["expected-status"]=="204"
+    assert group["interval"]==300 and group["lazy"] is True
+    assert v["rules"]==["DOMAIN,country.example.com,"+group["name"],"MATCH,REJECT"]
+    rules=[
+      {"index":0,"type":"Domain","payload":"country.example.com","proxy":group["name"],"extra":{"disabled":False}},
+      {"index":1,"type":"Match","payload":"","proxy":"REJECT","extra":{"disabled":False}}]
+    proxies={name:{"name":name,"type":"Http","provider-name":""} for name in group["proxies"]}
+    proxies[group["name"]]={"name":group["name"],"type":"Fallback","all":group["proxies"],
+        "now":"日本2","fixed":"","testUrl":group["url"],"expectedStatus":"204","provider-name":""}
 if "-t" in sys.argv: sys.exit(0)
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -1533,13 +1573,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(401); return
         if self.path=="/version": data={"version":"fixture"}
         elif self.path=="/configs": data={"mode":"rule","mixed-port":v["mixed-port"]}
-        elif self.path=="/rules": data={"rules":[
-          {"index":0,"type":"Domain","payload":"web.example.com","proxy":"Special","extra":{"disabled":False}},
-          {"index":1,"type":"Match","payload":"","proxy":"Routes","extra":{"disabled":False}}]}
-        elif self.path=="/proxies": data={"proxies":{"Special":{"name":"Special","type":"AnyTLS","provider-name":""}}}
+        elif self.path=="/rules": data={"rules":rules}
+        elif self.path=="/proxies": data={"proxies":proxies}
         else: self.send_error(404); return
         body=json.dumps(data).encode()
         self.send_response(200); self.send_header("Content-Length",str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_PUT(self):
+        if self.headers.get("Authorization")!="Bearer "+v["secret"]:
+            self.send_error(401); return
+        if self.path!="/proxies/JP-authored":
+            self.send_error(404); return
+        data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert data=={"name":"日本1"}
+        self.send_response(204); self.end_headers()
     def log_message(self,*args): pass
 host,port=v["external-controller"].rsplit(":",1)
 assert host=="127.0.0.1"
@@ -1618,6 +1664,72 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
         let (_,retained)=post("/api/website-preview/inspect",empty(),true);
         assert_eq!(retained["revision"],revision);
         assert_eq!(retained["rows"][0]["host"],"web.example.com");
+        // A separate profile and explicit typed country draft. The binary
+        // above is only a loopback mock: it does not send health requests.
+        let country_source="mode: rule\nproxies:\n  - {name: '日本2', type: http, server: 127.0.0.1, port: 24441}\n  - {name: '日本1', type: http, server: 127.0.0.1, port: 24442}\nproxy-groups:\n  - {name: JP-authored, type: fallback, proxies: ['日本2','日本1'], url: 'https://www.gstatic.com/generate_204', expected-status: '204', interval: 300}\nrules:\n  - MATCH,REJECT\n";
+        let country=profiles.import_yaml("Country",country_source,None).unwrap();
+        profiles.select(&country.id).unwrap();
+        let (_,choice)=post("/api/website-preview/inspect",empty(),true);
+        assert_eq!(choice["countries"][0]["id"],"JP");
+        assert_eq!(choice["countries"][0]["members"],serde_json::json!(["日本2","日本1"]));
+        assert_eq!(choice["countries"][0]["authoredProbes"],serde_json::json!(["https://www.gstatic.com/generate_204"]));
+        let (code,saved)=post("/api/website-preview/save",serde_json::json!({
+            "nonce":choice["editNonce"],"expectedRevision":null,
+            "rows":[{"host":"country.example.com","region":"JP"}]}),true);
+        assert_eq!(code,200);
+        let country_revision=saved["revision"].clone();
+        let prepare_country=|health:Value|{
+            let (_,basis)=post("/api/website-preview/inspect",empty(),true);
+            assert_eq!(basis["revision"],country_revision);
+            post("/api/website-preview/prepare",serde_json::json!({
+                "nonce":basis["editNonce"],"expectedRevision":country_revision,"healthUrl":health}),true)
+        };
+        assert_eq!(prepare_country(Value::Null).0,409);
+        assert_eq!(prepare_country(serde_json::json!("http://127.0.0.1/secret")).0,409);
+        assert_eq!(prepare_country(serde_json::json!("https://unknown.example/check")).0,409);
+        assert!(!st.core.snapshot().running);
+        let (code,confirmation)=prepare_country(serde_json::json!("https://www.gstatic.com/generate_204"));
+        assert_eq!(code,200);
+        assert_eq!(confirmation["route"]["region"],"JP");
+        assert_eq!(confirmation["route"]["members"],serde_json::json!(["日本2","日本1"]));
+        assert_eq!(confirmation["healthIntervalSeconds"],300);
+        assert!(!st.core.snapshot().running);
+        let (code,applied)=post("/api/website-preview/apply",serde_json::json!({
+            "nonce":confirmation["applyNonce"],"confirm":true}),true);
+        assert_eq!(code,200,"{applied}");
+        assert_eq!(post("/api/website-preview/status",empty(),true).1["session"],"verified");
+        let protected=format!("LXSEEK-COUNTRY-JP-{}",&confirmation["applyNonce"].as_str().unwrap()[..24]);
+        let raw=send_raw(port,&format!("GET /api/proxies HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: preview-local-fixture\r\n\r\n"));
+        let receipt:Value=serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(receipt["previewProtectedGroup"],protected);
+        assert_eq!(post("/api/proxies/select",serde_json::json!({"group":protected,"name":"日本1"}),true).0,409);
+        assert_eq!(post("/api/proxies/select",serde_json::json!({"group":"JP-authored","name":"日本1"}),true).0,200);
+
+        assert_eq!(post("/api/core/stop",empty(),true).0,200);
+        assert!(st.website_preview.lock().unwrap().protected_group(&st.core).is_none());
+        assert_eq!(post("/api/website-preview/status",empty(),true).1["session"],"none");
+        assert_eq!(profiles.read_active_yaml().unwrap().1,country_source);
+        assert_eq!(post("/api/website-preview/inspect",empty(),true).1["rows"][0]["region"],"JP");
+        // Simulate an external source refresh, not a draft write. The new
+        // node fingerprint must not be silently accepted by editing another row.
+        let changed=country_source.replace("port: 24441","port: 24451");
+        std::fs::write(dir.join("profiles").join(format!("{}.yaml",country.id)),&changed).unwrap();
+        let (_,stale_basis)=post("/api/website-preview/inspect",empty(),true);
+        assert_eq!(stale_basis["status"],"source_changed");
+        let stale_revision=stale_basis["revision"].clone();
+        let (code,_)=post("/api/website-preview/save",serde_json::json!({
+            "nonce":stale_basis["editNonce"],"expectedRevision":stale_revision,
+            "rows":[{"host":"country.example.com","region":"JP"}]}),true);
+        assert_eq!(code,409);
+        let (_,fresh_basis)=post("/api/website-preview/inspect",empty(),true);
+        assert_eq!(fresh_basis["revision"],stale_revision);
+        let (code,reviewed)=post("/api/website-preview/save",serde_json::json!({
+            "nonce":fresh_basis["editNonce"],"expectedRevision":stale_revision,
+            "rows":[{"host":"country.example.com","region":"JP"}],
+            "reselectedHosts":["country.example.com"]}),true);
+        assert_eq!(code,200);
+        assert_ne!(reviewed["revision"],stale_revision);
+        assert_eq!(profiles.read_active_yaml().unwrap().1,changed);
         st.shutdown.store(true,Ordering::Relaxed);
         std::fs::write(dir.join("api-complete"),"verified-api").unwrap();
     }
@@ -1632,6 +1744,34 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
             st.service_port, body.len(), body));
         assert!(response.starts_with("HTTP/1.1 409"), "invalid profile must be rejected before touching login registration");
         assert_eq!(st.core.snapshot().phase, "stopped");
+        st.shutdown.store(true, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+
+    #[test]
+    fn machine_service_state_is_not_inferred_from_desktop_profile_or_manager() {
+        let (st, dir) = test_state();
+        let response = send_raw(st.service_port, &format!(
+            "GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Lxseek-Token: secret-tok-abc\r\n\r\n",
+            st.service_port));
+        assert!(response.starts_with("HTTP/1.1 200"));
+        let body: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let machine = &body["machine_service"];
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            assert_eq!(machine["registration"],"unavailable");
+            assert_eq!(machine["registration_supported"],false);
+            assert!(machine["auto_start"].is_null());
+            assert!(machine["manager_active"].is_null());
+            assert!(machine["core_ready"].is_null());
+            #[cfg(windows)]
+            assert_eq!(machine["manager"],"windows-scm");
+            #[cfg(target_os = "macos")]
+            assert_eq!(machine["manager"],"macos-launchdaemon");
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        assert!(machine.is_null());
         st.shutdown.store(true, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(dir);
     }

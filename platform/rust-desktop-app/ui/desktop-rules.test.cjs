@@ -22,7 +22,7 @@ function harness(){
     console, setTimeout:()=>0, clearTimeout(){}, setInterval(){throw Error('unexpected production timer in test');},
     fetch(url,opts){return new Promise((resolve,reject)=>requests.push({url,method:opts.method||'GET',resolve(body){resolve({ok:true,status:200,json:async()=>body});},reject}));}});
   const src=fs.readFileSync(path.join(__dirname,'desktop.js'),'utf8');
-  const marker='  refreshState();\n  refreshProfiles();\n  setInterval('; const i=src.lastIndexOf(marker);assert.ok(i>0,'bootstrap marker');
+  const marker='  pollTelemetry();\n  refreshProfiles();\n  setInterval('; const i=src.lastIndexOf(marker);assert.ok(i>0,'bootstrap marker');
   vm.runInContext(src.slice(0,i)+'  globalThis.__test={renderState,refreshState,refreshRules,api};\n})();',context);
   const take=(url,method='GET')=>{const i=requests.findIndex(x=>x.url===url&&x.method===method);assert.ok(i>=0,method+' '+url);return requests.splice(i,1)[0];};
   return {get,take,pending:()=>requests.length,...context.__test,rows:()=>get('connections-tbody').children,speed:()=>get('stat-speed').textContent,status:()=>get('hero-title').textContent};

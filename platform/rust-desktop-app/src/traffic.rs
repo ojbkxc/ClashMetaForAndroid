@@ -101,6 +101,22 @@ pub(super) fn row_total(row: &Value) -> u128 {
         + u128::from(row["download"].as_u64().expect("validated download"))
 }
 
+/// Return at most `limit` largest validated connection rows without cloning
+/// the full native payload. The original position breaks byte-count ties,
+/// preserving the prior stable sort even when selection crosses the limit.
+pub(super) fn top_connections(rows: &[Value], limit: usize) -> Vec<&Value> {
+    if limit == 0 { return Vec::new(); }
+    let mut ranked: Vec<_> = rows.iter().enumerate()
+        .map(|(index,row)| (std::cmp::Reverse(row_total(row)), index, row)).collect();
+    let key = |item: &(std::cmp::Reverse<u128>,usize,&Value)| (item.0,item.1);
+    if ranked.len() > limit {
+        ranked.select_nth_unstable_by_key(limit,key);
+        ranked.truncate(limit);
+    }
+    ranked.sort_unstable_by_key(key);
+    ranked.into_iter().map(|(_,_,row)|row).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +166,25 @@ mod tests {
             100
         );
         assert!(t.update_at(0, 0, now + Duration::from_secs(3))["up_bps"].is_null());
+    }
+
+    #[test]
+    fn top_connections_matches_stable_full_sort_without_cloning() {
+        let rows: Vec<_>=(0..4096).map(|i| {
+            let bytes=if i%17==0 {u64::MAX} else {((i*19)%71) as u64};
+            serde_json::json!({"id":i,"upload":bytes,"download":bytes})
+        }).collect();
+        let mut reference:Vec<_>=rows.iter().collect();
+        reference.sort_by_key(|row|std::cmp::Reverse(row_total(row)));
+        for limit in [0,1,20,200,4096,8192] {
+            let actual=top_connections(&rows,limit);
+            assert_eq!(actual,reference[..limit.min(rows.len())]);
+            for row in actual {
+                let idx=row["id"].as_u64().unwrap() as usize;
+                assert!(std::ptr::eq(row,&rows[idx]));
+            }
+        }
+        assert!(top_connections(&[],200).is_empty());
     }
 
     #[test]

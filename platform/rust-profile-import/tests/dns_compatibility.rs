@@ -329,3 +329,80 @@ rules: ['MATCH,REJECT']
     assert_ne!(first.runtime_bytes(), second.runtime_bytes());
     assert!(first.checked_static_targets().unwrap() == second.checked_static_targets().unwrap());
 }
+
+#[test]
+fn bare_ipv6_resolvers_preserve_original_primary_and_runtime_semantics() {
+    let mut value = dns();
+    value["nameserver"] = json!(["2001:db8::53", "[2001:db8::54]:5353"]);
+    value["proxy-server-nameserver"] = json!(["2001:db8::55"]);
+    value["default-nameserver"] = json!(["2001:db8::56"]);
+    value["fallback"] = json!(["2001:db8::57"]);
+    value["direct-nameserver"] = json!(["2001:db8::58"]);
+    value["nameserver-policy"] = json!({"example.invalid": "2001:db8::59"});
+    value["proxy-server-nameserver-policy"] = json!({"example.invalid": ["2001:db8::60"]});
+    let bytes = profile(value.clone());
+    let runtime = checked_runtime(&bytes).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&runtime).unwrap()["dns"],
+        value
+    );
+    for origin in [Origin::Fetched, Origin::LocalFile] {
+        let parsed = normalize(&bytes, origin).unwrap();
+        assert_eq!(parsed.primary_bytes(), bytes);
+        assert_eq!(parsed.runtime_bytes(), runtime.as_bytes());
+    }
+    // Same deterministic extension of the existing Go/native loader fixture.
+    let mut source = include_bytes!("fixtures/native_parameter_parity.yaml").to_vec();
+    source.extend_from_slice(b"dns:\n  enable: true\n  ipv6: true\n  nameserver: ['2001:db8::53', '[2001:db8::54]:5353']\n  default-nameserver: [192.0.2.53]\n  proxy-server-nameserver: ['2001:db8::55']\n");
+    let runtime = checked_runtime(&source).unwrap();
+    let parsed = serde_json::from_str::<Value>(&runtime).unwrap();
+    assert_eq!(
+        parsed["dns"]["nameserver"],
+        json!(["2001:db8::53", "[2001:db8::54]:5353"])
+    );
+    assert_eq!(
+        parsed["dns"]["proxy-server-nameserver"],
+        json!(["2001:db8::55"])
+    );
+    for origin in [Origin::Fetched, Origin::LocalFile] {
+        assert_eq!(normalize_primary_bytes(&source, origin).unwrap(), source);
+        assert_eq!(
+            normalize(&source, origin).unwrap().runtime_bytes(),
+            runtime.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn bare_ipv6_never_weakens_resolver_bounds_or_allows_udp_alias_duplicates() {
+    for upstream in [
+        json!(["::"]),
+        json!(["::1"]),
+        json!(["ff02::1"]),
+        json!(["fe80::1"]),
+        json!(["fe80::1%7"]),
+        json!(["::ffff:127.0.0.1"]),
+        json!(["::ffff:169.254.1.1"]),
+        json!(["::192.0.2.53"]),
+        json!(["2001:db8::53#PROXY"]),
+        json!(["udp://2001:db8::53"]),
+        json!(["2001:db8::53", "2001:0db8:0:0:0:0:0:53"]),
+        json!(["2001:db8::53", "[2001:db8::53]"]),
+        json!(["udp://[2001:db8::53]:53", "2001:db8::53"]),
+    ] {
+        let mut value = dns();
+        value["nameserver"] = upstream;
+        reject(value);
+    }
+    let mut value = dns();
+    value["nameserver"] = json!([
+        "2001:db8::53",
+        "tcp://[2001:db8::53]:53",
+        "[2001:db8::53]:5353"
+    ]);
+    assert!(checked_runtime(&profile(value)).is_ok());
+    // Existing bracketed-only spelling rules remain unchanged.
+    let mut value = dns();
+    value["nameserver"] = json!(["[2001:db8::53]", "[2001:db8::53]:53"]);
+    assert!(checked_runtime(&profile(value)).is_ok());
+}

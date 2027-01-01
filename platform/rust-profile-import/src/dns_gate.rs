@@ -71,6 +71,34 @@ fn literal_ipv4_upstream(raw: &str) -> Option<(Transport, Ipv4Addr, u16)> {
     Some((transport, valid_unicast_ipv4(address)?, port))
 }
 
+// The pinned readers both interpret a bare IPv6 literal as UDP/53.
+// Only add plain unscoped IPv6 here; do not introduce mapped/compatible
+// IPv4 addresses or local/special destinations via this new spelling.
+fn bare_ipv6_upstream(raw: &str) -> Option<Ipv6Addr> {
+    let ip = raw.parse::<Ipv6Addr>().ok()?;
+    if ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_unicast_link_local()
+        || ip.to_ipv4().is_some()
+    {
+        return None;
+    }
+    Some(ip)
+}
+
+// Identify the existing accepted bracketed UDP/53 aliases for duplicate
+// detection when a bare address is present. Do not change admission of
+// legacy bracketed-only lists.
+fn bracketed_default_udp_ipv6(raw: &str) -> Option<Ipv6Addr> {
+    let raw = raw.strip_prefix("udp://").unwrap_or(raw);
+    let (address, tail) = raw.strip_prefix('[')?.split_once(']')?;
+    if !matches!(tail, "" | ":53") {
+        return None;
+    }
+    address.parse().ok()
+}
+
 fn valid_bracketed_ipv6_upstream(raw: &str) -> bool {
     let rest = raw
         .strip_prefix("udp://")
@@ -151,6 +179,7 @@ fn valid_encrypted_upstream(raw: &str) -> bool {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum CanonicalUpstream<'a> {
     Ipv4(Transport, Ipv4Addr, u16),
+    BareIpv6(Ipv6Addr),
     Other(&'a str),
 }
 
@@ -168,6 +197,9 @@ fn parse_upstream(value: &Value) -> Option<CanonicalUpstream<'_>> {
     }
     if let Some((t, ip, port)) = literal_ipv4_upstream(raw) {
         return Some(CanonicalUpstream::Ipv4(t, ip, port));
+    }
+    if let Some(ip) = bare_ipv6_upstream(raw) {
+        return Some(CanonicalUpstream::BareIpv6(ip));
     }
     if raw == "system"
         || raw.starts_with("dhcp://") && raw.len() > "dhcp://".len()
@@ -187,8 +219,24 @@ fn valid_upstreams(value: Option<&Value>, allow_empty: bool) -> bool {
         return false;
     }
     let mut seen = BTreeSet::new();
-    rows.iter()
+    if !rows
+        .iter()
         .all(|row| parse_upstream(row).is_some_and(|entry| seen.insert(entry)))
+    {
+        return false;
+    }
+    if seen
+        .iter()
+        .any(|entry| matches!(entry, CanonicalUpstream::BareIpv6(_)))
+    {
+        // A bare literal is equivalent to bracketed UDP/53, but not TCP
+        // or a nondefault port. Preserve the existing bracketed-only gate.
+        return !rows.iter().filter_map(Value::as_str).any(|raw| {
+            bracketed_default_udp_ipv6(raw)
+                .is_some_and(|ip| seen.contains(&CanonicalUpstream::BareIpv6(ip)))
+        });
+    }
+    true
 }
 
 fn valid_policy_map(value: &Value) -> bool {

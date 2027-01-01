@@ -1,5 +1,33 @@
 use serde::Serialize;
 
+#[cfg(any(windows, target_os = "macos", test))]
+#[path = "machine_service.rs"]
+mod machine_service;
+
+/// Separate machine registration from current-user login registration and
+/// Linux's user systemd manager. No installed machine authority currently.
+pub(crate) fn machine_service_status() -> serde_json::Value {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        #[cfg(windows)]
+        let platform = machine_service::Platform::WindowsScm;
+        #[cfg(target_os = "macos")]
+        let platform = machine_service::Platform::MacLaunchDaemon;
+        let receipt = machine_service::current_unavailable(platform);
+        serde_json::json!({
+            "manager": receipt.manager,
+            "registration": receipt.registration.wire(),
+            "auto_start": receipt.auto_start,
+            "manager_active": receipt.manager_active,
+            "core_ready": receipt.core_ready,
+            "registration_supported": false,
+            "detail": "尚未具备独立受保护的机器服务授权及安装器；与当前用户登录注册无关。"
+        })
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    { serde_json::Value::Null }
+}
+
 #[cfg(target_os = "linux")]
 #[path = "linux_user_service.rs"]
 pub(crate) mod linux_user_service;

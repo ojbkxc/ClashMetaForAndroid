@@ -23,7 +23,8 @@ enum TargetReceipt {
     Country { members: Vec<(String, &'static str)>, probe_url: String },
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct CountryMember {
     pub(crate) name: String,
     pub(crate) fingerprint: String,
@@ -52,30 +53,77 @@ fn checked_source(source: &[u8], digest: &str) -> Result<PreparedProfile, &'stat
     Ok(prepared)
 }
 
+pub(crate) const COUNTRY_HTTPS_PROBES: [&str;2]=[
+    "https://www.gstatic.com/generate_204",
+    "https://cp.cloudflare.com/generate_204",
+];
+
+/// One versioned source model for both the draft selector and compiler.
+pub(crate) fn country_catalogue(prepared: &PreparedProfile,
+    catalogue: &std::collections::BTreeMap<String,rust_profile_import::LocalTarget>)
+    -> std::collections::BTreeMap<String,Vec<CountryMember>> {
+    use std::collections::{BTreeMap,BTreeSet};
+    let mut result=BTreeMap::<String,Vec<CountryMember>>::new();
+    let mut blocked=BTreeSet::new();
+    if let Some(names)=prepared.home_region_names() {
+        for name in names {
+            let Some(region)=crate::portable_region::automatic_region(name) else {continue};
+            if blocked.contains(&region){continue}
+            let row=catalogue.get(name).filter(|row|row.members.is_empty() && leaf_type(&row.kind).is_some());
+            let members=result.entry(region.clone()).or_default();
+            if let Some(row)=row.filter(|_|members.len()<MAX_COUNTRY_MEMBERS) {
+                members.push(CountryMember{name:name.to_owned(),fingerprint:row.fingerprint.clone()});
+            } else {
+                blocked.insert(region);
+            }
+        }
+    }
+    result.retain(|id,members|!blocked.contains(id) && members.len()>=2);
+    result
+}
+
+/// Only exact known public check endpoints from an authored explicit group
+/// matching this same set of leaves. Never adopt a third-party arbitrary URL.
+pub(crate) fn authored_country_probes(prepared: &PreparedProfile,
+    countries: &std::collections::BTreeMap<String,Vec<CountryMember>>)
+    -> std::collections::BTreeMap<String,Vec<String>> {
+    use std::collections::{BTreeMap,BTreeSet};
+    let mut result=BTreeMap::new();
+    let Some(groups)=prepared.checked_tree().get("proxy-groups").and_then(Value::as_array) else{return result};
+    for (region,members) in countries {
+        let expected:BTreeSet<_>=members.iter().map(|row|row.name.as_str()).collect();
+        let mut urls=BTreeSet::new();
+        for group in groups {
+            if !matches!(group.get("type").and_then(Value::as_str),Some("fallback"|"url-test")) ||
+                ["use","filter","exclude-filter","exclude-type","include-all","include-all-proxies","include-all-providers"]
+                    .iter().any(|key|group.get(*key).is_some()) {continue}
+            let Some(proxies)=group.get("proxies").and_then(Value::as_array) else{continue};
+            let actual=proxies.iter().map(Value::as_str).collect::<Option<BTreeSet<_>>>();
+            if proxies.len()!=members.len() || actual.as_ref()!=Some(&expected){continue}
+            if let Some(url)=group.get("url").and_then(Value::as_str).filter(|u|COUNTRY_HTTPS_PROBES.contains(u)){
+                if group.get("expected-status").is_none_or(|v|v.as_str()==Some("204") || v.as_u64()==Some(204)){
+                    urls.insert(url.to_owned());
+                }
+            }
+        }
+        if !urls.is_empty(){result.insert(region.clone(),urls.into_iter().collect());}
+    }
+    result
+}
+
 fn country_members(prepared: &PreparedProfile, region: &str)
     -> Result<Vec<(CountryMember, &'static str)>, &'static str> {
     if !crate::portable_region::known_region(region) {
         return Err("country selection unsupported");
     }
-    let names = prepared.home_region_names().ok_or("country names unavailable")?;
     let catalogue = prepared.checked_static_targets().map_err(|_| "country targets unavailable")?;
-    let mut result = Vec::new();
-    for name in names {
-        if crate::portable_region::automatic_region(name).as_deref() != Some(region) {
-            continue;
-        }
-        // No silent omission of any positively classified same-region leaf.
-        let target = catalogue.get(name).ok_or("country target unsupported")?;
-        let kind = leaf_type(&target.kind).ok_or("country target unsupported")?;
-        if !target.members.is_empty() || result.len() >= MAX_COUNTRY_MEMBERS {
-            return Err("country target unsupported");
-        }
-        result.push((CountryMember { name: name.to_owned(), fingerprint: target.fingerprint.clone() }, kind));
-    }
-    if result.len() < 2 {
-        return Err("country requires two verified static leaves");
-    }
-    Ok(result)
+    let rows=country_catalogue(prepared,&catalogue).remove(region)
+        .ok_or("country requires verified supported static leaves")?;
+    rows.into_iter().map(|row|{
+        let kind=catalogue.get(&row.name).and_then(|target|leaf_type(&target.kind))
+            .ok_or("country target unsupported")?;
+        Ok((row,kind))
+    }).collect()
 }
 
 #[derive(PartialEq, Eq)]
@@ -181,7 +229,31 @@ impl PreparedWebsiteRuntime {
     pub(crate) fn prepare_country(source: &[u8], digest: &str, website: &str, region: &str,
         expected_members: &[CountryMember], local_probe_port: u16)
         -> Result<Self, &'static str> {
-        if !host(website) || local_probe_port == 0 {
+        if local_probe_port == 0 { return Err("country selection invalid"); }
+        let nonce = crate::runtime_security::secure_hex::<12>(|b|getrandom::getrandom(b).map_err(|_|()))
+            .map_err(|_|"country group identity unavailable")?;
+        Self::prepare_country_with_probe(source,digest,website,region,expected_members,
+            format!("http://127.0.0.1:{local_probe_port}/health"),&nonce,1,false)
+    }
+
+    // Explicit selected standard endpoint only. No default, no arbitrary
+    // third-party URL, redirects, query credentials, or local privileged host.
+    pub(crate) fn prepare_country_https(source: &[u8], digest: &str, website: &str, region: &str,
+        expected_members: &[CountryMember], probe_url: &str, session_nonce: &str)
+        -> Result<Self,&'static str> {
+        if !COUNTRY_HTTPS_PROBES.contains(&probe_url) {
+            return Err("country health endpoint unsupported");
+        }
+        Self::prepare_country_with_probe(source,digest,website,region,expected_members,
+            probe_url.to_owned(),session_nonce,300,true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_country_with_probe(source: &[u8], digest: &str, website: &str, region: &str,
+        expected_members: &[CountryMember], probe_url:String, nonce:&str, interval:u64,lazy:bool)
+        -> Result<Self,&'static str> {
+        if !host(website) || nonce.len()!=24 ||
+            !nonce.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){
             return Err("country selection invalid");
         }
         let prepared = checked_source(source, digest)?;
@@ -189,8 +261,6 @@ impl PreparedWebsiteRuntime {
         if !members.iter().map(|(row,_)|row).eq(expected_members.iter()) {
             return Err("country members changed");
         }
-        let nonce = crate::runtime_security::secure_hex::<12>(|b|getrandom::getrandom(b).map_err(|_|()))
-            .map_err(|_|"country group identity unavailable")?;
         let group_name = format!("LXSEEK-COUNTRY-{region}-{nonce}");
         // Generated names are never aliases for an authored node/group.
         for key in ["proxies","proxy-groups"] {
@@ -199,10 +269,9 @@ impl PreparedWebsiteRuntime {
                 return Err("country group identity conflict");
             }
         }
-        let probe_url=format!("http://127.0.0.1:{local_probe_port}/health");
         let group=json!({"name":group_name,"type":"fallback","proxies":
             members.iter().map(|(row,_)|row.name.as_str()).collect::<Vec<_>>(),
-            "url":probe_url,"expected-status":"204","interval":1,"lazy":false,"hidden":true});
+            "url":probe_url,"expected-status":"204","interval":interval,"lazy":lazy,"hidden":true});
         let receipt=TargetReceipt::Country {members:members.into_iter().map(|(row,kind)|(row.name,kind)).collect(),probe_url};
         Self::compose(&prepared,website,&group_name,receipt,Some(group))
     }
@@ -343,5 +412,36 @@ impl PreparedWebsiteRuntime {
             }
         }
         Verification::Ready
+    }
+}
+
+#[cfg(test)]
+mod country_preview_tests {
+    use super::*;
+    #[test]
+    fn explicit_known_https_only_and_session_name_stable() {
+        let source=r#"mode: rule
+proxies:
+  - {name: "日本2", type: http, server: 127.0.0.1, port: 24441}
+  - {name: "日本1", type: http, server: 127.0.0.1, port: 24442}
+rules:
+  - MATCH,REJECT
+"#.as_bytes();
+        let digest=format!("{:x}",Sha256::digest(source));
+        let members=PreparedWebsiteRuntime::country_evidence(source,&digest,"JP").unwrap();
+        let nonce="a".repeat(24);
+        let prepare=|url|PreparedWebsiteRuntime::prepare_country_https(source,&digest,
+            "example.com","JP",&members,url,&nonce);
+        assert!(prepare("http://127.0.0.1/health").is_err());
+        assert!(prepare("https://www.gstatic.com/generate_204?token=secret").is_err());
+        assert!(prepare("https://example.com/check").is_err());
+        let a=prepare(COUNTRY_HTTPS_PROBES[0]).unwrap();
+        let b=prepare(COUNTRY_HTTPS_PROBES[0]).unwrap();
+        assert_eq!(a.target_name(),b.target_name());
+        let runtime:Value=serde_json::from_str(a.runtime()).unwrap();
+        let group=&runtime["proxy-groups"][0];
+        assert_eq!(group["url"],COUNTRY_HTTPS_PROBES[0]);
+        assert_eq!(group["interval"],300);
+        assert_eq!(group["lazy"],true);
     }
 }

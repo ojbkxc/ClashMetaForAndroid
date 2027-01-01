@@ -177,6 +177,55 @@ fn common_native_parameters_reach_pinned_loader() {
         assert!(cfg.listeners.http_port.is_none());
         assert!(cfg.listeners.socks_port.is_none());
     });
+    // Same deterministic DNS extension used by the strict importer and Go.
+    let mut ipv6_source =
+        include_bytes!("../native-parameter-fixture/native_parameter_parity.yaml").to_vec();
+    ipv6_source.extend_from_slice(b"dns:\n  enable: true\n  ipv6: true\n  nameserver: ['2001:db8::53', '[2001:db8::54]:5353']\n  default-nameserver: [192.0.2.53]\n  proxy-server-nameserver: ['2001:db8::55']\n");
+    let prepared = normalize(&ipv6_source, Origin::Fetched).unwrap();
+    assert_eq!(prepared.primary_bytes(), ipv6_source);
+    let runtime = checked_runtime(&ipv6_source).unwrap();
+    assert_eq!(prepared.runtime_bytes(), runtime.as_bytes());
+    crate::validate_config(runtime.clone()).expect("pinned IPv6 DNS validation path");
+    let stripped = crate::engine::strip_and_inject_with_policy(
+        &runtime,
+        crate::engine::DnsUpstreams::Profile,
+        false,
+        &crate::engine::CaptivePortalPolicy::disabled(),
+    )
+    .unwrap();
+    for (raw, ip, port) in [
+        ("2001:db8::53", "2001:db8::53", 53),
+        ("[2001:db8::54]:5353", "2001:db8::54", 5353),
+        ("2001:db8::55", "2001:db8::55", 53),
+    ] {
+        assert!(matches!(
+            meow_dns::NameServerUrl::parse(raw).unwrap(),
+            meow_dns::NameServerUrl::Udp {
+                addr: meow_dns::HostOrIp::Ip(actual),
+                port: actual_port,
+            } if actual == ip.parse::<std::net::IpAddr>().unwrap() && actual_port == port
+        ));
+    }
+    crate::block_on_worker(async move {
+        let cfg = meow_config::load_config_from_str(&stripped).await.unwrap();
+        let raw = cfg.raw.dns.as_ref().unwrap();
+        assert_eq!(
+            raw.nameserver.as_deref().unwrap(),
+            ["2001:db8::53", "[2001:db8::54]:5353"]
+        );
+        assert_eq!(
+            raw.proxy_server_nameserver.as_deref().unwrap(),
+            ["2001:db8::55"]
+        );
+        let main = cfg.dns.resolver.main_nameservers();
+        assert_eq!(main.len(), 2);
+        assert_eq!(main[0].upstream_label(), "2001:db8::53");
+        assert_eq!(main[1].upstream_label(), "[2001:db8::54]:5353");
+        let proxy = cfg.dns.proxy_resolver.as_ref().unwrap().main_nameservers();
+        assert_eq!(proxy.len(), 1);
+        assert_eq!(proxy[0].upstream_label(), "2001:db8::55");
+        assert!(cfg.dns.listen_addr.is_none());
+    });
     // Exact synthetic U-label rules: the authored profile stays unchanged,
     // while pinned Meow accepts and matches only the converted A-labels.
     let source = include_bytes!("../native-parameter-fixture/idna_domain_rules.yaml");

@@ -127,6 +127,10 @@ pub(crate) fn automatic_region(name:&str)->Option<String> {
     model()?.classify(name).1
 }
 
+pub(crate) fn ordered_region_ids()->Option<&'static [String]> {
+    Some(model()?.ids.as_slice())
+}
+
 pub(crate) fn known_region(id:&str)->bool {
     model().is_some_and(|m|m.ids.iter().any(|x|x==id))
 }

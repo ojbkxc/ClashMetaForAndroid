@@ -1,0 +1,98 @@
+# Manual, source-built inert viewer acceptance; not a launch authorization.
+name: Optional native inert viewer GUI acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-x64:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CRATE: platform/rust-browser-preview
+      TOOLCHAIN: 1.100.1-x86_64-unknown-linux-gnu
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      LOCK_SHA256: b061c0b36c6a1f7b1e41795e388450f7ebf2c864bd4648b8d105ec45982bf30b
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Verify exact native source and install optional fixture dependencies
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
+          [[ "$(sha256sum "$CRATE/Cargo.lock" | cut -d' ' -f1)" == "$LOCK_SHA256" ]]
+          if printenv CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER >/dev/null; then exit 1; fi
+          rustup toolchain install "$TOOLCHAIN" --profile minimal --no-self-update
+          [[ "$(rustc "+$TOOLCHAIN" -vV | sed -n 's/^host: //p')" == x86_64-unknown-linux-gnu ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev pkg-config xvfb xauth openbox wmctrl imagemagick tesseract-ocr tesseract-ocr-eng dbus-x11 iproute2
+          python3 -B "$CRATE/tests/test_inert_fixture.py"
+      - name: Build only the inert binary from locked sources
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/browser-inert-acceptance-target"
+          cargo "+$TOOLCHAIN" fetch --locked --manifest-path "$CRATE/Cargo.toml" --target x86_64-unknown-linux-gnu
+          cargo "+$TOOLCHAIN" test --offline --locked --manifest-path "$CRATE/Cargo.toml" --no-default-features --lib
+          cargo "+$TOOLCHAIN" build --offline --locked --manifest-path "$CRATE/Cargo.toml" --release --no-default-features --features native-viewer --bin lxseek-browser-preview
+          binary="$CARGO_TARGET_DIR/release/lxseek-browser-preview"
+          [[ -x "$binary" && ! -e "$CARGO_TARGET_DIR/release/lxseek-browser-origin" ]]
+          printf 'INERT_BINARY=%s\nINERT_SHA=%s\n' "$binary" "$(sha256sum "$binary" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          git diff --exit-code
+      - name: Actual native WebView rendering and graceful close in isolated virtual display
+        run: |
+          set -euo pipefail
+          fixture="$(mktemp -d "$RUNNER_TEMP/inert-gui.XXXXXXXX")"
+          ns="inert-preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          owner="$(id -un)"
+          test "$(id -u)" != 0
+          cleanup() {
+            result=$?
+            trap - EXIT
+            if sudo ip netns list | cut -d' ' -f1 | grep -Fxq "$ns"; then
+              survivors="$(sudo ip netns pids "$ns")"
+              if [[ -n "$survivors" ]]; then
+                result=1
+                while read -r pid; do
+                  [[ "$pid" =~ ^[0-9]+$ ]] && sudo kill -TERM "$pid" || true
+                done <<< "$survivors"
+                sleep 1
+              fi
+              sudo ip netns delete "$ns" || result=1
+            fi
+            rm -rf -- "$fixture"
+            [[ ! -e "$fixture" ]] || result=1
+            exit "$result"
+          }
+          trap cleanup EXIT
+          mkdir -m 700 "$fixture/home" "$fixture/config" "$fixture/cache" "$fixture/data" "$fixture/runtime" "$fixture/tmp"
+          sudo ip netns add "$ns"
+          # No veth, no default route, loopback remains down. No sandbox weakening.
+          script="$GITHUB_WORKSPACE/$CRATE/tests/linux_native_inert_acceptance.py"
+          sudo ip netns exec "$ns" runuser -u "$owner" -- env -i \
+            PATH=/usr/bin:/bin HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/config" \
+            XDG_CACHE_HOME="$fixture/cache" XDG_DATA_HOME="$fixture/data" \
+            XDG_RUNTIME_DIR="$fixture/runtime" TMPDIR="$fixture/tmp" LANG=C.UTF-8 \
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' \
+            bash -eu -c '
+              cd "$HOME"
+              openbox >"$TMPDIR/wm.log" 2>&1 & wm=$!
+              trap "kill $wm 2>/dev/null || true; wait $wm 2>/dev/null || true" EXIT
+              for attempt in {1..50}; do
+                wmctrl -m >/dev/null 2>&1 && break
+                sleep .1
+              done
+              wmctrl -m >/dev/null
+              python3 -B "$1" "$2" "$3"
+            ' bash "$script" "$INERT_BINARY" "$INERT_SHA"
+          # Never treat forced cleanup as pass.
+          for attempt in {1..20}; do
+            [[ -z "$(sudo ip netns pids "$ns")" ]] && break
+            sleep .25
+          done
+          [[ -z "$(sudo ip netns pids "$ns")" ]]
+          echo 'isolated_native_preview_session_drained=true'

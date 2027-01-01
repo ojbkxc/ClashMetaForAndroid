@@ -20,9 +20,9 @@ function harness(){
   const get=id=>{if(!elements.has(id))elements.set(id,new El());return elements.get(id);};
   const context=vm.createContext({window:{__LXSEEK_TOKEN__:'fixture-only'},document:{getElementById:get,createElement:()=>new El(),querySelectorAll:()=>[],documentElement:new El()},
     console, setTimeout:()=>0, clearTimeout(){}, setInterval(){throw Error('unexpected production timer in test');},
-    fetch(url,opts){return new Promise((resolve,reject)=>requests.push({url,method:opts.method||'GET',resolve(body){resolve({ok:true,status:200,json:async()=>body});},reject}));}});
+    fetch(url,opts){return new Promise((resolve,reject)=>requests.push({url,method:opts.method||'GET',body:opts.body,resolve(body){resolve({ok:true,status:200,json:async()=>body});},reject}));}});
   const src=fs.readFileSync(path.join(__dirname,'desktop.js'),'utf8');
-  const marker='  refreshState();\n  refreshProfiles();\n  setInterval('; const i=src.lastIndexOf(marker);assert.ok(i>0,'bootstrap marker');
+  const marker='  pollTelemetry();\n  refreshProfiles();\n  setInterval('; const i=src.lastIndexOf(marker);assert.ok(i>0,'bootstrap marker');
   vm.runInContext(src.slice(0,i)+'  globalThis.__test={renderState,refreshState,refreshConnections,refreshProxies,api};\n})();',context);
   const take=(url,method='GET')=>{const i=requests.findIndex(x=>x.url===url&&x.method===method);assert.ok(i>=0,method+' '+url);return requests.splice(i,1)[0];};
   return {get,take,pending:()=>requests.length,...context.__test,rows:()=>get('connections-tbody').children,speed:()=>get('stat-speed').textContent,status:()=>get('hero-title').textContent};
@@ -322,4 +322,99 @@ test('missing or retired region receipt never hides ordinary new catalogue',asyn
   assert.deepEqual(names(h),['new1','new2']);
   assert.equal(h.get('proxy-region').disabled,true);
   assert.equal(h.get('proxy-region').value,'');
+});
+
+const previewState=(running=false)=>({...state('a',0,running),website_preview_available:true});
+const probeUrl='https://www.gstatic.com/generate_204';
+const countryDraft=(revision='rev1',rows=[{host:'country.example.com',region:'JP',members:['日本2','日本1']}])=>({
+  ok:true,draftOnly:true,profileId:'a',revision,status:revision?'current_draft':'none',
+  rows,targets:['美国1'],countries:[{id:'JP',members:['日本2','日本1'],authoredProbes:[probeUrl]}],
+  healthOptions:[probeUrl],canEdit:true,canPrepare:!!revision&&rows.length===1,editNonce:'edit-'+revision
+});
+test('preview hidden without feature; country draft and health selection require explicit confirmation',async()=>{
+  const h=harness();
+  h.renderState(state('a',0,false));
+  assert.equal(h.get('website-preview-panel').hidden,true);
+  h.renderState(previewState());
+  assert.equal(h.get('website-preview-panel').hidden,false);
+  assert.equal(h.pending(),0);
+  const read=h.get('btn-preview-inspect').onclick();
+  h.take('/api/website-preview/inspect','POST').resolve(countryDraft());await read;
+  assert.equal(h.get('btn-preview-prepare').disabled,true);
+  await h.get('btn-preview-prepare').onclick();
+  assert.equal(h.pending(),0);
+  h.get('preview-health').value=probeUrl;h.get('preview-health').onchange();
+  assert.equal(h.get('btn-preview-prepare').disabled,false);
+  const preparing=h.get('btn-preview-prepare').onclick(),request=h.take('/api/website-preview/prepare','POST');
+  assert.equal(JSON.parse(request.body).healthUrl,probeUrl);
+  request.resolve({ok:true,confirmationRequired:true,applyNonce:'apply-1',profileId:'a',revision:'rev1',
+    route:{host:'country.example.com',region:'JP',members:['日本2','日本1']},healthUrl:probeUrl,
+    healthIntervalSeconds:300,scope:'current_session_only'});
+  await preparing;
+  assert.equal(h.pending(),0);assert.equal(h.get('preview-confirmation').hidden,false);
+  assert.match(h.get('preview-confirm-text').textContent,/日本2、日本1/);
+  const applying=h.get('btn-preview-apply').onclick(),r=h.take('/api/website-preview/apply','POST');
+  assert.deepEqual(JSON.parse(r.body),{nonce:'apply-1',confirm:true});
+  r.resolve({ok:true,nativeReadback:true,scope:'current_session_only',profileId:'a',revision:'rev1'});
+  const status=await nextRequest(h,'/api/website-preview/status','POST');
+  status.resolve({ok:true,session:'verified',profileId:'a',revision:'rev1'});
+  const refresh=await nextRequest(h,'/api/state');
+  refresh.resolve(previewState(true));await applying;
+  assert.match(h.get('toast').textContent,/本次会话已验证/);
+});
+test('country draft saves exact typed target, rejects mismatched confirmation, no auto request',async()=>{
+  const h=harness();h.renderState(previewState());
+  const read=h.get('btn-preview-inspect').onclick();h.take('/api/website-preview/inspect','POST').resolve(countryDraft(null,[]));await read;
+  h.get('preview-host').value='country.example.com';h.get('preview-kind').value='country';h.get('preview-kind').onchange();
+  h.get('preview-target').value='JP';h.get('btn-preview-add').onclick();
+  assert.equal(h.get('btn-preview-inspect').disabled,true);
+  const saving=h.get('btn-preview-save').onclick(),save=h.take('/api/website-preview/save','POST');
+  assert.deepEqual(JSON.parse(save.body).rows,[{host:'country.example.com',region:'JP'}]);
+  save.resolve({ok:true,draftOnly:true,revision:'rev1'});
+  const readback=await nextRequest(h,'/api/website-preview/inspect','POST');
+  readback.resolve(countryDraft());await saving;
+  assert.match(h.get('preview-status').textContent,/尚未应用/);
+  h.get('preview-health').value=probeUrl;h.get('preview-health').onchange();
+  const preparing=h.get('btn-preview-prepare').onclick(),req=h.take('/api/website-preview/prepare','POST');
+  req.resolve({ok:true,confirmationRequired:true,applyNonce:'bad',profileId:'a',revision:'rev1',
+    route:{host:'country.example.com',region:'JP',members:['日本2','美国1']},healthUrl:probeUrl,scope:'current_session_only'});
+  await preparing;
+  assert.equal(h.get('preview-confirmation').hidden,true);
+  await h.get('btn-preview-apply').onclick();
+  assert.equal(h.pending(),0);
+});
+
+test('only current verified preview country group is hidden; ordinary and stale-prefix groups remain',async()=>{
+  const h=harness();h.renderState(state());
+  const data=catalogue(['日本1']);
+  data.proxies['LXSEEK-COUNTRY-JP-verified']={name:'LXSEEK-COUNTRY-JP-verified',type:'Fallback',all:['日本1'],now:'日本1'};
+  data.proxies['LXSEEK-COUNTRY-JP-authored']={name:'LXSEEK-COUNTRY-JP-authored',type:'Fallback',all:['日本1'],now:'日本1'};
+  data.previewProtectedGroup='LXSEEK-COUNTRY-JP-verified';
+  await loadCatalogue(h,data);
+  assert.deepEqual(h.get('group-select').children.map(x=>x.value),['Group','LXSEEK-COUNTRY-JP-authored']);
+  const late=h.refreshProxies(),r=h.take('/api/proxies');h.renderState(state('b'));
+  const fresh=catalogue(['日本1']);
+  fresh.proxies['LXSEEK-COUNTRY-JP-verified']={name:'LXSEEK-COUNTRY-JP-verified',type:'Fallback',all:['日本1'],now:'日本1'};
+  await loadCatalogue(h,fresh);r.resolve(data);await late;
+  assert.deepEqual(h.get('group-select').children.map(x=>x.value),['Group','LXSEEK-COUNTRY-JP-verified']);
+});
+
+test('stale draft cannot silently rebind retained route; explicit reselection required',async()=>{
+  const h=harness();h.renderState(previewState());
+  const read=h.get('btn-preview-inspect').onclick();
+  h.take('/api/website-preview/inspect','POST').resolve({...countryDraft(),status:'source_changed',canPrepare:false});
+  await read;
+  h.get('preview-host').value='new.example.com';h.get('preview-kind').value='node';h.get('preview-kind').onchange();
+  h.get('preview-target').value='美国1';h.get('btn-preview-add').onclick();
+  await h.get('btn-preview-save').onclick();
+  assert.equal(h.pending(),0);assert.match(h.get('preview-status').textContent,/重新选择/);
+  h.get('preview-host').value='country.example.com';h.get('preview-kind').value='country';h.get('preview-kind').onchange();
+  h.get('preview-target').value='JP';h.get('btn-preview-add').onclick();
+  const saving=h.get('btn-preview-save').onclick(),req=h.take('/api/website-preview/save','POST');
+  assert.ok(JSON.parse(req.body).reselectedHosts.includes('country.example.com'));
+  req.resolve({ok:true,draftOnly:true,revision:'rev2'});
+  const readback=await nextRequest(h,'/api/website-preview/inspect','POST');
+  readback.resolve(countryDraft('rev2',[{host:'country.example.com',region:'JP',members:['日本2','日本1']},{host:'new.example.com',target:'美国1'}]));
+  await saving;
+  assert.match(h.get('preview-status').textContent,/尚未应用/);
 });

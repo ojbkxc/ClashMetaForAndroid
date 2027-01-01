@@ -19,6 +19,7 @@ import struct
 import sys
 import tarfile
 import tempfile
+import unicodedata
 import zipfile
 
 PINNED_MEOW_COMMIT = "5ace53975cb654b8d26b7359bbe7390cb2c7ef61"
@@ -247,7 +248,7 @@ def _readme_text(
         else ""
     )
     linux_extra = (
-        f"  {prefix}lxseek-desktop --print-systemd-unit  # Print systemd --user unit for current binary path\n"
+        f"  {prefix}lxseek-desktop --print-systemd-unit  # Reference template only; not an installed service\n"
         if not ext and label.startswith("linux-")
         else ""
     )
@@ -258,6 +259,16 @@ def _readme_text(
         "  - For remote management use an existing authenticated SSH tunnel; never expose the management port publicly.\n"
         "  - The private runtime.json contains the per-session token. Use it only in the local browser; do not share it.\n"
         if headless_only else ""
+    )
+    platform_note = (
+        "  - Windows: extract the whole ZIP and launch lxseek-desktop.exe; the separate .exe is the CLI core only.\n"
+        "  - The system WebView2 runtime is required for the graphical shell. No Windows SCM service installer.\n"
+        if label.startswith("windows-") else
+        "  - macOS: use Terminal in the extracted directory, then ./lxseek-desktop. No .app bundle, verified bundle identity or notarization.\n"
+        "  - Do not bypass OS security checks; use a verified signed distribution when required.\n"
+        if label.startswith("macos-") else
+        "  - Linux: launch as an ordinary user, then configure a valid subscription and explicitly register the user service in Settings if desired.\n"
+        "  - The included service file and printed unit are reference templates, not installation or machine-boot proof. Do not install with sudo.\n"
     )
     return (
         f"LanXing Network (lxseek) Multi-Platform Rust Desktop Preview\n"
@@ -275,8 +286,8 @@ def _readme_text(
         f"  - Local service binds strictly to 127.0.0.1 with a random per-session token stored privately in runtime.json.\n"
         f"  - Unified subscription normalization supports Clash YAML/JSON, Base64 envelopes, URI node lists, and sing-box JSON.\n"
         f"  - Windows (HKCU Internet Settings) and Linux (GNOME gsettings / KDE kioslaverc) system proxy use persisted crash-recovery backup.\n"
-        f"  - On Windows, wintun.dll (0.14.1, signed official build) is included for TUN mode.\n"
-        f"{geo_note}{headless_note}"
+        f"  - On Windows, wintun.dll 0.14.1 from the upstream SHA-256-pinned archive is included; the packager checks architecture and byte receipts, not Authenticode trust or TUN operation.\n"
+        f"{geo_note}{headless_note}{platform_note}"
         f"  - {smoke_note}\n"
         f"  - Independent from Android v{version} APK releases.\n"
     )
@@ -374,10 +385,12 @@ def package_target(
                 "[Unit]\n"
                 "Description=LanXing Network (lxseek) Local Proxy Service\n"
                 "After=network-online.target\n"
-                "Wants=network-online.target\n\n"
+                "Wants=network-online.target\n"
+                "StartLimitIntervalSec=60\n"
+                "StartLimitBurst=3\n\n"
                 "[Service]\n"
                 "Type=simple\n"
-                "# Replace /path/to with your extracted directory, or run ./lxseek-desktop --print-systemd-unit\n"
+                "# Reference only. Use Settings for explicit user-service registration; never install as root.\n"
                 "ExecStart=/path/to/lxseek-desktop --service\n"
                 "Restart=on-failure\n"
                 "RestartSec=3\n"
@@ -411,9 +424,12 @@ def package_target(
             shutil.copyfile(dll_src, staging / "wintun.dll")
             wintun_meta = verify_binary(staging / "wintun.dll", target)
             lic_src = wintun_dir / "LICENSE.txt"
-            if lic_src.is_file():
-                shutil.copyfile(lic_src, staging / "LICENSE.wintun.txt")
+            if not lic_src.is_file() or lic_src.stat().st_size == 0:
+                raise ValueError("official Wintun license missing or empty")
+            shutil.copyfile(lic_src, staging / "LICENSE.wintun.txt")
 
+        if geo_dir is None:
+            raise ValueError("--geo-dir is required for runnable desktop packages")
         geo_meta: dict[str, dict[str, object]] | None = None
         if geo_dir is not None:
             mmdb_src = next(
@@ -465,6 +481,15 @@ def package_target(
             manifest["wintun_dll"] = wintun_meta
         if geo_meta is not None:
             manifest["geo_files"] = geo_meta
+        # Recheck every packaged regular payload at consolidation, not only
+        # executable headers. The manifest and outer checksum still require
+        # trusted same-source build/release provenance; this is not a signer.
+        payloads = {}
+        for file in sorted(staging.rglob("*")):
+            if file.is_file():
+                rel = file.relative_to(staging).as_posix()
+                payloads[rel] = {"bytes": file.stat().st_size, "sha256": sha256_file(file)}
+        manifest["payloads"] = payloads
         (staging / "BUILD-MANIFEST.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
@@ -522,6 +547,74 @@ def package_target(
     return {"target": target, "label": label, "artifacts": artifacts}
 
 
+MAX_ARCHIVE_MEMBERS = 4096
+MAX_ARCHIVE_BYTES = 1 << 30
+MAX_PAYLOAD_BYTES = 128 << 20
+
+
+def checked_archive_inventory(archive, stem: str, is_zip: bool) -> dict[str, object]:
+    """Inspect member metadata without extracting arbitrary archive paths."""
+    members = archive.infolist() if is_zip else archive
+    index = {}
+    aliases = set()
+    canonical_paths = {}
+    total_bytes = 0
+    for info in members:
+        if len(index) >= MAX_ARCHIVE_MEMBERS:
+            raise ValueError("invalid archive member count")
+        raw = info.filename if is_zip else info.name
+        directory = info.is_dir() if is_zip else info.isdir()
+        name = raw[:-1] if directory and raw.endswith("/") else raw
+        parts = name.split("/")
+        # Constrain all platforms to portable names, including case-insensitive
+        # extraction (Windows/macOS) and Windows aliases/alternate streams.
+        if (len(name) > 512 or len(parts) < 2 or parts[0] != stem
+                or any(not p or p in (".", "..") or p.rstrip(" .") != p
+                       or any(ord(c) < 32 or c in '\\:*?"<>|' for c in p)
+                       or p.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL",
+                            *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+                       for p in parts)):
+            raise ValueError(f"unsafe archive member path: {raw}")
+        alias = unicodedata.normalize("NFC", name).casefold()
+        if name in index or alias in aliases:
+            raise ValueError(f"ambiguous archive member: {raw}")
+        for length in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:length])
+            canonical = unicodedata.normalize("NFC", prefix).casefold()
+            if canonical_paths.setdefault(canonical, prefix) != prefix:
+                raise ValueError("archive case-alias parent collision")
+        if is_zip:
+            kind = stat.S_IFMT(info.external_attr >> 16)
+            regular = (not directory and kind in (0, stat.S_IFREG))
+            safe_dir = directory and kind in (0, stat.S_IFDIR)
+            size = info.file_size
+        else:
+            regular = info.isfile()
+            safe_dir = directory
+            size = info.size
+        if not regular and not safe_dir:
+            raise ValueError(f"unsafe archive member type: {raw}")
+        if safe_dir and size != 0 or regular and not 0 <= size <= MAX_PAYLOAD_BYTES:
+            raise ValueError(f"invalid archive member size: {raw}")
+        total_bytes += size
+        if total_bytes > MAX_ARCHIVE_BYTES:
+            raise ValueError("archive exceeds uncompressed size limit")
+        index[name] = info
+        aliases.add(alias)
+    if not index:
+        raise ValueError("invalid archive member count")
+    for name, info in index.items():
+        for i in range(2, len(name.split("/"))):
+            ancestor = "/".join(name.split("/")[:i])
+            if ancestor in index:
+                parent = index[ancestor]
+                if not (parent.is_dir() if is_zip else parent.isdir()):
+                    raise ValueError("archive file/directory collision")
+            elif unicodedata.normalize("NFC", ancestor).casefold() in aliases:
+                raise ValueError("archive case-alias parent collision")
+    return index
+
+
 def verify_packaged_manifest(path: Path, version: str, source_sha: str) -> dict[str, object]:
     """Bind the archive to the release source and recheck its embedded binaries.
 
@@ -539,11 +632,9 @@ def verify_packaged_manifest(path: Path, version: str, source_sha: str) -> dict[
     manifest_name = f"{stem}/BUILD-MANIFEST.json"
     is_zip = path.name.endswith(".zip")
     with (zipfile.ZipFile(path, "r") if is_zip else tarfile.open(path, "r:gz")) as archive:
-        members = archive.infolist() if is_zip else archive.getmembers()
-        names = [m.filename if is_zip else m.name for m in members]
-        if len(names) != len(set(names)) or [n for n in names if n.endswith("/BUILD-MANIFEST.json")] != [manifest_name]:
+        index = checked_archive_inventory(archive, stem, is_zip)
+        if [n for n in index if n.endswith("/BUILD-MANIFEST.json")] != [manifest_name]:
             raise ValueError(f"missing or ambiguous manifest: {path.name}")
-        index = dict(zip(names, members))
 
         def member(name: str, limit: int):
             info = index.get(f"{stem}/{name}")
@@ -558,7 +649,7 @@ def verify_packaged_manifest(path: Path, version: str, source_sha: str) -> dict[
                 raise ValueError(f"unreadable archive member {name}: {path.name}")
             return stream, size
 
-        stream, size = member("BUILD-MANIFEST.json", 64 * 1024)
+        stream, size = member("BUILD-MANIFEST.json", 1024 * 1024)
         with stream:
             raw = stream.read(size + 1)
         if len(raw) != size:
@@ -578,6 +669,28 @@ def verify_packaged_manifest(path: Path, version: str, source_sha: str) -> dict[
                 or m.get("gui_installer") is not False or m.get("os_code_signed") is not False):
             raise ValueError(f"manifest release identity mismatch: {path.name}")
 
+        regular_names = {
+            name.removeprefix(f"{stem}/") for name, info in index.items()
+            if not (info.is_dir() if is_zip else info.isdir()) and name != manifest_name
+        }
+        required = {f"lxseek{ext}", f"lxseek-cli{ext}", f"lxseek-desktop{ext}",
+                    "LICENSE", "NOTICE", "MEOW-LICENSE", "README.txt",
+                    "Country.mmdb", "geosite.dat", "web-ui/index.html"}
+        if spec["os"] == "windows":
+            required |= {"wintun.dll", "LICENSE.wintun.txt"}
+        if spec["os"] == "linux":
+            required.add("lxseek-desktop.service")
+            if not m["headless_only"]:
+                required.add("lxseek-desktop.desktop")
+        # Only known root payloads and static web assets are allowed.
+        if not required <= regular_names or any(
+            n not in required and not n.startswith("web-ui/") for n in regular_names
+        ):
+            raise ValueError(f"missing or unexpected packaged payload: {path.name}")
+        receipt_index = m.get("payloads")
+        if not isinstance(receipt_index, dict) or set(receipt_index) != regular_names:
+            raise ValueError(f"archive payload inventory mismatch: {path.name}")
+
         with tempfile.TemporaryDirectory(prefix="lxseek-verify-archive-") as d:
             for field, binary in (("core_binary", f"lxseek{ext}"),
                                   ("cli_binary", f"lxseek-cli{ext}"),
@@ -585,7 +698,10 @@ def verify_packaged_manifest(path: Path, version: str, source_sha: str) -> dict[
                 receipt = m.get(field)
                 if not isinstance(receipt, dict) or receipt.get("packaged_name") != binary:
                     raise ValueError(f"manifest binary identity mismatch: {path.name}")
-                stream, size = member(binary, 128 << 20)
+                stream, size = member(binary, MAX_PAYLOAD_BYTES)
+                if not is_zip and index[f"{stem}/{binary}"].mode & 0o111 != 0o111:
+                    stream.close()
+                    raise ValueError(f"archive binary lacks executable mode: {binary}")
                 local = Path(d) / binary
                 with stream, local.open("xb") as out:
                     remaining = size
@@ -606,6 +722,46 @@ def verify_packaged_manifest(path: Path, version: str, source_sha: str) -> dict[
                     if (not exe.is_file() or exe.stat().st_size != verified["bytes"]
                             or sha256_file(exe) != verified["sha256"]):
                         raise ValueError(f"standalone executable differs from archived core: {path.name}")
+            # Driver must be the right native architecture, not merely present.
+            if spec["os"] == "windows":
+                stream, _ = member("wintun.dll", 16 << 20)
+                local = Path(d) / "wintun.dll"
+                with stream, local.open("xb") as out:
+                    shutil.copyfileobj(stream, out, length=1024 * 1024)
+                driver = verify_binary(local, target)
+                if m.get("wintun_dll") != driver:
+                    raise ValueError(f"archive Wintun receipt mismatch: {path.name}")
+            elif "wintun_dll" in m:
+                raise ValueError(f"unexpected Wintun receipt on non-Windows package: {path.name}")
+
+        # Verify bytes of all remaining runtime data and required licenses;
+        # never use archive extraction APIs that interpret paths.
+        geo = m.get("geo_files")
+        if not isinstance(geo, dict) or set(geo) != {"Country.mmdb", "geosite.dat"}:
+            raise ValueError(f"missing Geo receipt: {path.name}")
+        for name in sorted(regular_names):
+            info = index[f"{stem}/{name}"]
+            limit = MAX_PAYLOAD_BYTES
+            size = info.file_size if is_zip else info.size
+            if size == 0 and name.startswith("web-ui/"):
+                stream = archive.open(info) if is_zip else archive.extractfile(info)
+            else:
+                stream, size = member(name, limit)
+            if stream is None:
+                raise ValueError(f"unreadable payload: {name}")
+            digest = hashlib.sha256()
+            consumed = 0
+            with stream:
+                while chunk := stream.read(1024 * 1024):
+                    consumed += len(chunk)
+                    if consumed > size:
+                        raise ValueError(f"oversized payload: {name}")
+                    digest.update(chunk)
+            actual = {"bytes": consumed, "sha256": digest.hexdigest()}
+            if consumed != size or receipt_index[name] != actual:
+                raise ValueError(f"archive payload receipt mismatch: {name}")
+            if name in geo and geo[name] != actual:
+                raise ValueError(f"archive Geo receipt mismatch: {name}")
     return m
 
 
@@ -663,12 +819,12 @@ def consolidate_dist(
         f"- **源码提交**：`{source_sha}`",
         f"- **固定上游引擎**：`meow-rs` `v0.34.1` (`{PINNED_MEOW_COMMIT}`)",
         "- **渠道隔离**：本预发布版为独立 `desktop-v*` 渠道，**不会**替换 Android `Latest`（`v2.0.4`）或回退版 `v2.0.3`。",
-        "- **Windows 说明**：便携 `.zip` 解压后双击 **`lxseek-desktop.exe`** 即可启动本地服务、系统托盘与桌面界面（内含 `lxseek.exe`、`lxseek-cli.exe`、已校验 SHA-256 的官方 `wintun.dll` 0.14.1、离线 `Country.mmdb` + `geosite.dat` 与静态资源）；独立单文件 `lxseek-rust-v{0}-windows-*.exe` 为命令行核心可执行程序。".format(
+        "- **Windows 说明**：便携 `.zip` 解压后双击 **`lxseek-desktop.exe`** 即可启动本地服务、系统托盘与桌面界面（内含 `lxseek.exe`、`lxseek-cli.exe`、固定官方归档 SHA-256 来源的 `wintun.dll` 0.14.1（本打包器核对字节和架构，未重新验 Authenticode）、离线 `Country.mmdb` + `geosite.dat` 与静态资源）；独立单文件 `lxseek-rust-v{0}-windows-*.exe` 为命令行核心可执行程序。".format(
             version
         ),
         "- **macOS / Linux 说明**：`.tar.gz` 内含 `lxseek-desktop`（本地服务与统一 Web 界面；各包是否带内嵌桌面 Shell 以清单和验证表为准）、`lxseek`、`lxseek-cli`、离线 `Country.mmdb` + `geosite.dat`、静态 `web-ui/` 与许可证。管理地址仅回环，凭据写入私有 `runtime.json`，不打印至终端。",
-        "- **桌面体验更新**：新增「连接」标签页（实时速率、累计流量、单条/全部断开）、并发延迟测速与按延迟排序、订阅链接刷新与本地 YAML 文件导入/拖放、按需出口 IP 检测、开机自启与自动启动核心开关、托盘动态状态提示。",
-        "- **重要边界声明**：当前为绿色便携预览包（无 MSI/NSIS/DMG 安装器）；未经过 Windows 代码签名、macOS 公证或桌面真机 GUI/TUN 验收。交叉编译架构已在表格中如实标注。",
+        "- **桌面体验更新**：新增「连接」标签页（实时速率、累计流量、单条/全部断开）、并发延迟测速与按延迟排序、订阅链接刷新与本地 YAML 文件导入/拖放、按需出口 IP 检测、用户级启动注册与自动启动核心开关、托盘动态状态提示。不表示 Windows/macOS 机器级开机服务已实现。",
+        "- **重要边界声明**：当前为绿色便携预览包（无 MSI/NSIS/DMG 安装器，macOS 尚无签名 .app bundle）；未经过 Windows 代码签名、macOS 公证或桌面真机 GUI/TUN 验收。Linux 用户服务注册须显式确认，不自动提权。交叉编译架构已在表格中如实标注。",
         "",
         "| 平台 | 文件 | 大小 (B) | SHA-256 前 12 位 | 验证状态 |",
         "| --- | --- | ---: | --- | --- |",

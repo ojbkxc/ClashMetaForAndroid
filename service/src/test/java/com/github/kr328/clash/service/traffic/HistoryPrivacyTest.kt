@@ -21,6 +21,36 @@ class HistoryPrivacyTest {
             assertNull(HistorySiteLabels.label(s, false))
     }
 
+    @Test fun stableLeafSnapshotIsReusedWithoutMutableOrRetiredAliases() {
+        for (engine in listOf(ConnectionEngine.GO, ConnectionEngine.RUST)) {
+            val cache = HistoryLeafCatalogue()
+            val scope = ConnectionScope(engine, UUID(0, 1), UUID(0, 2), 1L)
+            val groups = (0 until 4096).map { "Node $it" to false }
+            cache.remember(scope, scope, groups)
+            val initial = cache.names(scope)
+            assertEquals(4096, initial.size)
+            repeat(30) { assertSame(initial, cache.names(scope)) }
+            try {
+                (initial as MutableSet<String>).remove("Node 0")
+                fail("published snapshot must reject mutation")
+            } catch (_: UnsupportedOperationException) {
+                assertTrue("Node 0" in cache.names(scope))
+            }
+            // Full snapshot does not admit arbitrary extra name.
+            cache.rememberSelected(scope, scope, "New Node")
+            assertSame(initial, cache.names(scope))
+            cache.remember(scope, scope, listOf("Only Leaf" to false, "Group" to true))
+            val replacement = cache.names(scope)
+            assertEquals(setOf("Only Leaf"), replacement)
+            assertEquals(4096, initial.size)
+            cache.rememberSelected(scope, scope, "New Node")
+            assertEquals(setOf("Only Leaf", "New Node"), cache.names(scope))
+            assertEquals(setOf("Only Leaf"), replacement)
+            assertTrue(cache.names(scope.copy(generation = 2)).isEmpty())
+            assertTrue(cache.names(scope).isEmpty())
+        }
+    }
+
     @Test fun leafCacheUsesOnlyExactReadyScopeAndExistingNames() {
         val cache = HistoryLeafCatalogue()
         val scope = ConnectionScope(ConnectionEngine.GO, UUID(0, 1), UUID(0, 2), 1L)

@@ -30,7 +30,7 @@
   const EXIT_ROUTE_MUTATIONS = new Set([
     "/api/core/start", "/api/core/stop", "/api/mode", "/api/proxies/select",
     "/api/profiles/import", "/api/profiles/select", "/api/profiles/delete",
-    "/api/profiles/refresh", "/api/settings", "/api/app/quit",
+    "/api/profiles/refresh", "/api/settings", "/api/app/quit", "/api/website-preview/apply",
   ]);
 
   const $ = (id) => document.getElementById(id);
@@ -185,6 +185,231 @@
     }
   }
 
+  // Experimental website editor. Hidden unless the authenticated service
+  // explicitly advertises the opt-in build capability. No background probe.
+  let previewSnapshot=null, previewRows=[], previewConfirmation=null;
+  let previewSerial=0, previewBusy=false, previewDirty=false, previewDiscardArmed=false;
+  const previewReselected=new Set();
+  function previewScope(st) {
+    return st?.website_preview_available===true && st?.active_profile?.id
+      ? JSON.stringify([st.active_profile.id,st.core?.phase,st.core?.pid,st.settings?.mode]) : "";
+  }
+  function previewMessage(message) { $("preview-status").textContent=message; }
+  function clearWebsitePreview() {
+    ++previewSerial;
+    previewSnapshot=null;previewRows=[];previewConfirmation=null;
+    previewBusy=false;previewDirty=false;previewDiscardArmed=false;previewReselected.clear();
+    $("preview-host").value="";
+    $("preview-target").value="";
+    $("preview-health").value="";
+    previewMessage("读取草稿后可编辑。");
+    renderWebsitePreview();
+  }
+  function previewChoice(row) {
+    return typeof row?.region==="string" ? {host:row.host,region:row.region}
+      : {host:row.host,target:row.target};
+  }
+  function validPreviewSnapshot(data) {
+    return data?.ok===true && data.draftOnly===true &&
+      data.profileId===currentState?.active_profile?.id &&
+      Array.isArray(data.rows) && data.rows.length<=32 &&
+      Array.isArray(data.targets) && data.targets.length<=4096 && Array.isArray(data.countries) && data.countries.length<=249 &&
+      Array.isArray(data.healthOptions) &&
+      data.rows.every(row=>typeof row?.host==="string" &&
+        ((typeof row.target==="string") !== (typeof row.region==="string"))) &&
+      data.targets.every(name=>typeof name==="string") &&
+      data.countries.every(c=>typeof c?.id==="string" && /^[A-Z]{2}$/.test(c.id) && Array.isArray(c.members) &&
+        c.members.length>=2 && c.members.length<=32 && c.members.every(name=>typeof name==="string")) &&
+      data.healthOptions.every(url=>["https://www.gstatic.com/generate_204","https://cp.cloudflare.com/generate_204"].includes(url));
+  }
+  function previewEditable() {
+    return !!previewScope(currentState) && !!previewSnapshot?.canEdit &&
+      typeof previewSnapshot.editNonce==="string" && !previewBusy && !previewConfirmation;
+  }
+  function updatePreviewTargets() {
+    const input=$("preview-target"),old=input.value;
+    input.innerHTML="";
+    const placeholder=document.createElement("option");
+    placeholder.value="";placeholder.textContent="请选择目标";input.append(placeholder);
+    const countries=$("preview-kind").value==="country";
+    const items=countries?(previewSnapshot?.countries||[]):(previewSnapshot?.targets||[]);
+    const values=[];
+    for(const item of items){
+      const opt=document.createElement("option");
+      opt.value=countries?item.id:item;
+      opt.textContent=countries?`${regionName(item.id)} (${item.members.length} 个已核验名称)`:item;
+      input.append(opt);values.push(opt.value);
+    }
+    input.value=values.includes(old)?old:"";
+    input.disabled=!previewEditable();
+  }
+  function renderWebsitePreview() {
+    const enabled=currentState?.website_preview_available===true;
+    $("website-preview-panel").hidden=!enabled;
+    $("rules-capability-note").textContent=enabled
+      ? "网站与国家草稿仅供本次会话试用；应用级分流暂不支持。订阅原规则优先。"
+      : "订阅规则可查看；暂不支持单独设置网站、应用、节点或国家路线。节点页可选择订阅代理组的出口。";
+    if (!enabled) return;
+    const editable=previewEditable();
+    $("btn-preview-inspect").disabled=!previewScope(currentState)||previewBusy||previewDirty;
+    $("btn-preview-status").disabled=!previewScope(currentState)||previewBusy;
+    $("preview-host").disabled=!editable;
+    $("preview-kind").disabled=!editable;
+    $("btn-preview-add").disabled=!editable;
+    $("btn-preview-save").disabled=!editable||!previewDirty||previewRows.length===0;
+    $("btn-preview-reset").disabled=!editable||!previewDirty;
+    $("btn-preview-discard").disabled=!editable||!previewSnapshot?.revision;
+    $("btn-preview-discard").textContent=previewDiscardArmed?"确认删除全部草稿":"删除全部草稿";
+    updatePreviewTargets();
+    const list=$("preview-rows");list.textContent="";
+    for (const row of previewRows) {
+      const item=document.createElement("div");item.className="card";
+      const title=document.createElement("strong");title.textContent=row.host;
+      const description=document.createElement("p");description.className="small";
+      const country=previewSnapshot?.countries.find(c=>c.id===row.region);
+      description.textContent=row.region
+        ? `${regionName(row.region)} · ${(row.members||country?.members||[]).join("、")||"需重新选择"}`
+        : row.target;
+      const remove=document.createElement("button");remove.className="btn compact";
+      remove.textContent="移除";remove.disabled=!editable;
+      remove.onclick=()=>{
+        if(!previewEditable())return;
+        previewRows=previewRows.filter(r=>r.host!==row.host);previewReselected.delete(row.host);
+        previewDirty=true;previewDiscardArmed=false;
+        previewMessage("草稿有未保存的修改。");renderWebsitePreview();
+      };
+      item.append(title,description,remove);list.append(item);
+    }
+    const countryRow=previewRows.length===1 && previewRows[0].region;
+    $("preview-health-row").hidden=!countryRow;
+    const health=$("preview-health"),prior=health.value;
+    health.innerHTML="";
+    const choose=document.createElement("option");choose.value="";
+    choose.textContent="请选择并确认健康检查地址";health.append(choose);
+    const selectedCountry=previewSnapshot?.countries.find(c=>c.id===countryRow);
+    const healths=countryRow?(previewSnapshot?.healthOptions||[]):[];
+    for(const url of healths){
+      const option=document.createElement("option");option.value=url;
+      option.textContent=(selectedCountry?.authoredProbes||[]).includes(url)?`${url}（订阅已有）`:url;
+      health.append(option);
+    }
+    health.value=healths.includes(prior)?prior:"";
+    health.disabled=!editable;
+    $("btn-preview-prepare").disabled=!editable||previewDirty||!previewSnapshot?.canPrepare||
+      previewRows.length!==1||!!countryRow&&!health.value;
+    const receipt=previewConfirmation;
+    $("preview-confirmation").hidden=!receipt;
+    if(receipt){
+      const route=receipt.route||{};
+      $("preview-confirm-text").textContent=route.region
+        ? `${route.host} → ${regionName(route.region)}（${(route.members||[]).join("、")}）。将启动已停止核心，仅本次会话。健康检查：${receipt.healthUrl}（使用期间约每 ${receipt.healthIntervalSeconds} 秒/故障时检查）。不改变系统代理或原订阅。`
+        : `${route.host} → ${route.target}。将启动已停止核心，仅本次会话。不改变系统代理或原订阅。`;
+      $("btn-preview-apply").disabled=previewBusy;
+      $("btn-preview-cancel").disabled=previewBusy;
+    }
+  }
+  function beginPreviewRequest() {
+    const scope=previewScope(currentState);
+    if(!scope||previewBusy)return null;
+    previewBusy=true;renderWebsitePreview();
+    return {scope,serial:++previewSerial};
+  }
+  function previewCurrent(t) {
+    return t && t.serial===previewSerial && t.scope===previewScope(currentState);
+  }
+  async function previewPost(path,body) {
+    return api("/api/website-preview/"+path,{method:"POST",body:JSON.stringify(body)});
+  }
+  function acceptPreviewSnapshot(data) {
+    if(!validPreviewSnapshot(data))throw new Error("草稿回执无效");
+    previewSnapshot=data;previewRows=data.rows.map(r=>({...r}));previewDirty=false;
+    previewConfirmation=null;previewDiscardArmed=false;previewReselected.clear();
+    const labels={current_draft:"已保存草稿，尚未应用",source_changed:"订阅已变化，请重新选择每条保留路线。",needs_reselect:"路线已变化，请重新选择每条保留路线。",unsupported_source:"当前订阅暂不支持",none:"暂无草稿"};
+    previewMessage(labels[data.status]||"草稿状态未知");
+  }
+  async function inspectWebsitePreview() {
+    const t=beginPreviewRequest();if(!t)return;
+    previewConfirmation=null;
+    try {const receipt=await previewPost("inspect",{});if(previewCurrent(t))acceptPreviewSnapshot(receipt);}
+    catch(_){if(previewCurrent(t)){previewSnapshot=null;previewRows=[];previewMessage("草稿暂不可用，请重新读取。");}}
+    finally{if(previewCurrent(t)){previewBusy=false;renderWebsitePreview();}}
+  }
+  function samePreviewRows(a,b) {
+    const key=rows=>JSON.stringify(rows.map(previewChoice).sort((x,y)=>x.host.localeCompare(y.host)));
+    return key(a)===key(b);
+  }
+  async function saveWebsitePreview(discard=false) {
+    if(!previewEditable())return;
+    const snap=previewSnapshot;
+    const wanted=discard?[]:previewRows.map(previewChoice);
+    if(!discard&&!wanted.length)return;
+    if(!discard&&["source_changed","needs_reselect","unsupported_source"].includes(snap.status)&&
+        snap.rows.some(old=>wanted.some(row=>row.host===old.host)&&!previewReselected.has(old.host))){
+      previewMessage("订阅或路线已变化，请显式重新选择每条保留的网站路线。");return;
+    }
+    const t=beginPreviewRequest();if(!t)return;
+    const body={nonce:snap.editNonce,expectedRevision:snap.revision??null};
+    if(!discard){body.rows=wanted;body.reselectedHosts=[...previewReselected].filter(host=>wanted.some(row=>row.host===host));}
+    try{
+      const saved=await previewPost(discard?"discard":"save",body);
+      if(!previewCurrent(t))return;
+      if(saved?.ok!==true||saved.draftOnly!==true)throw new Error("草稿回执无效");
+      const receipt=await previewPost("inspect",{});
+      if(!previewCurrent(t))return;
+      if(!validPreviewSnapshot(receipt)||!samePreviewRows(wanted,receipt.rows)||
+          (discard?receipt.revision!=null:receipt.revision!==saved.revision))throw new Error("草稿未能确认");
+      acceptPreviewSnapshot(receipt);
+      previewMessage(discard?"草稿已删除":"草稿已保存，尚未应用");
+    }catch(_){if(previewCurrent(t)){previewSnapshot=null;previewConfirmation=null;previewMessage("未能确认保存结果，请重新读取；不会自动重试。");}}
+    finally{if(previewCurrent(t)){previewBusy=false;renderWebsitePreview();}}
+  }
+  async function prepareWebsitePreview(){
+    if(!previewEditable()||previewDirty||!previewSnapshot.canPrepare||previewRows.length!==1)return;
+    const row=previewRows[0], snap=previewSnapshot;
+    const health=row.region?$("preview-health").value:null;
+    if(row.region&&!health)return;
+    const t=beginPreviewRequest();if(!t)return;
+    try{
+      const receipt=await previewPost("prepare",{nonce:snap.editNonce,expectedRevision:snap.revision,healthUrl:health});
+      if(!previewCurrent(t))return;
+      if(receipt?.ok!==true||receipt.confirmationRequired!==true||typeof receipt.applyNonce!=="string"||
+         receipt.profileId!==snap.profileId||receipt.revision!==snap.revision||receipt.scope!=="current_session_only"||
+         !samePreviewRows([row],[receipt.route])||
+         (row.region&&(receipt.healthUrl!==health||
+            JSON.stringify(receipt.route.members)!==JSON.stringify(row.members))))throw new Error("确认回执无效");
+      previewConfirmation=receipt;
+      previewMessage("请检查路线与健康检查地址，再确认是否试用。");
+    }catch(_){if(previewCurrent(t)){previewSnapshot=null;previewConfirmation=null;previewMessage("不能准备试用，请重新读取草稿；不影响现有配置。");}}
+    finally{if(previewCurrent(t)){previewBusy=false;renderWebsitePreview();}}
+  }
+  async function applyWebsitePreview(){
+    if(!previewConfirmation||previewBusy)return;
+    const receipt=previewConfirmation;
+    const t=beginPreviewRequest();if(!t)return;
+    previewConfirmation=null;previewSnapshot=null;renderWebsitePreview();
+    try{
+      const applied=await previewPost("apply",{nonce:receipt.applyNonce,confirm:true});
+      if(!previewCurrent(t))return;
+      if(applied?.ok!==true||applied.nativeReadback!==true||applied.scope!=="current_session_only"||
+         applied.profileId!==receipt.profileId||applied.revision!==receipt.revision)throw new Error("未确认试用");
+      const status=await previewPost("status",{});
+      if(!previewCurrent(t))return;
+      if(status?.session!=="verified"||status.profileId!==receipt.profileId||status.revision!==receipt.revision)
+        throw new Error("会话未确认");
+      showToast("本次会话已验证；草稿仍保留");
+      previewMessage("本次会话已验证；草稿仍保留。");
+    }catch(_){if(previewCurrent(t))previewMessage("未能确认试用结果，请查看本次会话；不会自动重试。");}
+    finally{if(previewCurrent(t)){previewBusy=false;renderWebsitePreview();}await refreshState();}
+  }
+  async function queryWebsitePreviewStatus(){
+    const t=beginPreviewRequest();if(!t)return;
+    try{const status=await previewPost("status",{});if(previewCurrent(t))previewMessage(
+      status?.session==="verified"?"本次会话已验证":
+      status?.session==="none"?"暂无已验证的试用会话":"本次会话无法确认");}
+    catch(_){if(previewCurrent(t))previewMessage("本次会话无法确认");}
+    finally{if(previewCurrent(t)){previewBusy=false;renderWebsitePreview();}}
+  }
+
   function coreToggleAction(st) {
     const c = st?.core;
     if (!c || typeof c.running !== "boolean" || telemetryMutations !== 0) return "";
@@ -274,7 +499,9 @@
     const proxiesChanged = proxyScope(currentState) !== proxyScope(st);
     const ruleScopeChanged = ruleScope(currentState) !== ruleScope(st);
     const historyProfileChanged = currentState?.active_profile?.id !== st?.active_profile?.id;
+    const websitePreviewChanged=previewScope(currentState)!==previewScope(st);
     currentState = st;
+    if(websitePreviewChanged)clearWebsitePreview();else renderWebsitePreview();
     if (ruleScopeChanged) clearRules();
     if (historyProfileChanged) retireHistory();
     $("btn-refresh-rules").disabled = !ruleScope(st) || telemetryMutations !== 0;
@@ -413,6 +640,7 @@
       if (telemetryReadIsCurrent(epoch, serial, stateReadSerial)) {
         invalidateExitProbe();
         currentState = null;
+        clearWebsitePreview();
         clearRules();
         $("sidebar-dot").classList.toggle("running", false);
         $("hero-orb").classList.toggle("running", false);
@@ -603,7 +831,7 @@
     const map = (current && catalogue.proxies) || {};
     const groups = Object.values(map).filter((p) =>
       p && typeof p.name === "string" && Array.isArray(p.all) && p.all.length > 0 &&
-      p.name !== "GLOBAL" && map[p.name] === p
+      p.name !== "GLOBAL" && p.name !== catalogue?.previewProtectedGroup && map[p.name] === p
     );
     $("btn-test-all-proxies").disabled = !groups.length || !!proxyBatch;
     $("btn-test-all-proxies").textContent = proxyBatch ? "测速中…" : "全部测速";
@@ -1176,6 +1404,42 @@
   $("btn-refresh-rules").onclick = refreshRules;
   $("rule-search").oninput = renderRules;
 
+  $("btn-preview-inspect").onclick=inspectWebsitePreview;
+  $("btn-preview-status").onclick=queryWebsitePreviewStatus;
+  $("preview-kind").onchange=()=>{$("preview-target").value="";updatePreviewTargets();};
+  $("preview-health").onchange=renderWebsitePreview;
+  $("btn-preview-add").onclick=()=>{
+    if(!previewEditable())return;
+    const host=$("preview-host").value.trim().toLowerCase(),choice=$("preview-target").value;
+    if(!host||!choice){previewMessage("请填写完整网站域名并选择目标。");return;}
+    const country=$("preview-kind").value==="country";
+    const found=country?previewSnapshot.countries.find(c=>c.id===choice):previewSnapshot.targets.includes(choice);
+    if(!found){previewMessage("请选择当前可用目标。");return;}
+    const row=country?{host,region:choice,members:found.members}:{host,target:choice};
+    const rows=previewRows.filter(r=>r.host!==host);
+    if(rows.length>=32){previewMessage("最多保存 32 个网站。");return;}
+    previewRows=[...rows,row];previewDirty=true;previewDiscardArmed=false;previewReselected.add(host);
+    $("preview-host").value="";$("preview-target").value="";
+    previewMessage("草稿有未保存的修改。");renderWebsitePreview();
+  };
+  $("btn-preview-save").onclick=()=>saveWebsitePreview();
+  $("btn-preview-reset").onclick=()=>{
+    if(!previewEditable())return;
+    previewRows=previewSnapshot.rows.map(row=>({...row}));previewDirty=false;previewDiscardArmed=false;previewReselected.clear();
+    previewMessage("已放弃未保存的修改。");renderWebsitePreview();
+  };
+  $("btn-preview-discard").onclick=()=>{
+    if(!previewEditable()||!previewSnapshot.revision)return;
+    if(!previewDiscardArmed){previewDiscardArmed=true;previewMessage("再次点击确认删除全部草稿。");renderWebsitePreview();return;}
+    return saveWebsitePreview(true);
+  };
+  $("btn-preview-prepare").onclick=prepareWebsitePreview;
+  $("btn-preview-apply").onclick=applyWebsitePreview;
+  $("btn-preview-cancel").onclick=()=>{
+    previewConfirmation=null;previewSnapshot=null;previewMessage("已取消试用；草稿未修改，请重新读取。");
+    renderWebsitePreview();
+  };
+
   $("btn-core-toggle").onclick = async () => {
     const action = coreToggleAction(currentState);
     if (!action) return;
@@ -1459,12 +1723,28 @@
     }
   };
 
-  refreshState();
-  refreshProfiles();
-  setInterval(() => {
-    refreshState();
-    if (activeTab === "connections" && currentState && currentState.core && currentState.core.running) {
-      refreshConnections();
+  // Periodic telemetry is best-effort and single-flight. A slow controller
+  // must not create an unbounded chain of queued reads, and a hidden page
+  // need not read sensitive connection snapshots. Explicit actions keep
+  // their existing independent refresh/invalidation path.
+  let telemetryPollPending = false;
+  async function pollTelemetry() {
+    if (telemetryPollPending || telemetryMutations !== 0 || document.visibilityState === "hidden") return;
+    telemetryPollPending = true;
+    try {
+      const requests = [refreshState()];
+      if (activeTab === "connections" && connectionScope(currentState)) {
+        requests.push(refreshConnections());
+      }
+      await Promise.allSettled(requests);
+    } finally {
+      telemetryPollPending = false;
     }
-  }, 3000);
+  }
+  pollTelemetry();
+  refreshProfiles();
+  setInterval(pollTelemetry, 3000);
+  document.addEventListener?.("visibilitychange", () => {
+    if (document.visibilityState === "visible") pollTelemetry();
+  });
 })();

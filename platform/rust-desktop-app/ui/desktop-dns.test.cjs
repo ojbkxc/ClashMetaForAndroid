@@ -31,7 +31,7 @@ function harness() {
     }));}
   });
   const src=fs.readFileSync(path.join(__dirname,"desktop.js"),"utf8");
-  const marker="  refreshState();\n  refreshProfiles();\n  setInterval(";
+  const marker="  pollTelemetry();\n  refreshProfiles();\n  setInterval(";
   const i=src.lastIndexOf(marker);
   assert.ok(i>0,"production bootstrap");
   vm.runInContext(src.slice(0,i)+"  globalThis.__test={renderState,switchTab};\n})();",context);

@@ -1,0 +1,2 @@
+## Independent offline test/review only; not a base app/runtime requirement.
+cryptography==50.0.0

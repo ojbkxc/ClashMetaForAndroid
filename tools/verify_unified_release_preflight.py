@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import stat
 import tempfile
 import zipfile
@@ -137,7 +138,8 @@ def release_summary(release):
             "metadata_sha256": metadata_sha, "assets": [asset_summary(a) for a in release.assets]}
 
 
-def preflight(root, bt, *, verify_signed=android.verify_signed, verify_archive=verify_desktop_archive):
+def preflight(root, bt, *, verify_signed=android.verify_signed, verify_archive=verify_desktop_archive,
+              desktop_out=None):
     """Only filesystem IO. Injection points are for offline synthetic unit tests."""
     need(root.is_dir() and not root.is_symlink() and (root / "public-android").is_dir()
          and not (root / "public-android").is_symlink(), "invalid evidence directory")
@@ -247,6 +249,13 @@ def preflight(root, bt, *, verify_signed=android.verify_signed, verify_archive=v
                        sorted(desktop.expected_asset_names(version)) if not name.endswith(".sha256"))
         (dist / "SHA256SUMS.txt").write_text(sums, encoding="ascii", newline="\n")
         desktop_files = roles.check_file_inventory(dist, version, "desktop")
+        if desktop_out is not None:
+            # New private staging directory; only verified bytes are copied.
+            desktop_out.mkdir(mode=0o700)
+            for name in sorted(desktop_files):
+                shutil.copyfile(dist / name, desktop_out / name)
+            need(roles.check_file_inventory(desktop_out, version, "desktop") == desktop_files,
+                 "desktop staging changed after verification")
     return {
         "schema": 1, "preflight_only": True, "publish_authorized": False,
         "public_release": False, "device_verified": False, "desktop_gui_verified": False,
