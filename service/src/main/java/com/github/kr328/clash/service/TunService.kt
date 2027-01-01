@@ -82,6 +82,12 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
             currentCoroutineContext().ensureActive()
             if (!Clash.isRust) tun.open()
             currentCoroutineContext().ensureActive()
+            // Avoid racing the physical DNS publisher against the synchronous
+            // Rust validation/start monitor. Timeout is not an admission gate.
+            if (Clash.isRust) {
+                network.awaitInitialSystemDns()
+                currentCoroutineContext().ensureActive()
+            }
             // Native TUN must have accepted the socket before a profile can signal ready.
             val config = install(ConfigurationModule(self, attachRust = { tun.open() }))
 

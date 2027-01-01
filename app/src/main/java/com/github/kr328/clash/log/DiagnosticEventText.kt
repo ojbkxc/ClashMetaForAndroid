@@ -64,6 +64,7 @@ object DiagnosticEventText {
                 11 -> "分流补充规则加载失败"
                 else -> "分流状态未知"
             }
+            D.Event.PROFILE_SELECTION_STALE -> "历史节点已失效，保留订阅默认选择"
             D.Event.PROFILE_LOAD_SUPERSEDED -> "旧配置加载失败，按最新选择重试"
             D.Event.START_REQUEST -> "请求启动代理"
             D.Event.STOP_REQUEST -> "请求停止代理"

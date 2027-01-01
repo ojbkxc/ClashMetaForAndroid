@@ -6,6 +6,9 @@ import android.app.Service
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.core.rust.RustControl
+import com.github.kr328.clash.core.rust.RustControlException
+import com.github.kr328.clash.core.rust.RustSelectorRestoreResult
 import com.github.kr328.clash.service.ensureBundledGeo
 import com.github.kr328.clash.service.StatusProvider
 import com.github.kr328.clash.service.ProfileProcessor
@@ -102,18 +105,33 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
                     // Restore saved selections while still owning the same edit
                     // lock as manual patches. A new accepted tap cannot be
                     // overwritten by a late restoration or stale-row cleanup.
-                    val remove = SelectionDao().querySelections(profile.uuid)
-                        .filterNot { Clash.patchSelector(it.proxy, it.selected) }
-                        .map { it.proxy }
-                    if (remove.isNotEmpty()) {
-                        // Never delete valid Go selections just because this engine lacks a group.
-                        check(!Clash.isRust) { RustVpnStartIssue.PROFILE_SELECTION }
-                        SelectionDao().removeSelections(profile.uuid, remove)
+                    val selections = SelectionDao().querySelections(profile.uuid)
+                    var stale = 0
+                    if (Clash.isRust) {
+                        for (selection in selections) {
+                            val result = try {
+                                RustControl.restoreSelector(selection.proxy, selection.selected)
+                            } catch (e: RustControlException) {
+                                throw IllegalStateException(RustVpnStartIssue.PROFILE_SELECTION, e)
+                            }
+                            when (result) {
+                                RustSelectorRestoreResult.Restored -> Unit
+                                // Keep the shared Go row: a valid Go choice may
+                                // be absent only from this Rust runtime.
+                                RustSelectorRestoreResult.Stale -> stale++
+                                RustSelectorRestoreResult.Unverified -> error(RustVpnStartIssue.PROFILE_SELECTION)
+                            }
+                        }
+                    } else {
+                        val remove = selections.filterNot { Clash.patchSelector(it.proxy, it.selected) }.map { it.proxy }
+                        if (remove.isNotEmpty()) SelectionDao().removeSelections(profile.uuid, remove)
                     }
 
                     if (Clash.isRust) {
                         attachRust!!.invoke()
                         LocalPurposeRoutes.assertRustAttached(service, current)
+                        if (stale > 0) D.record(D.Source.PROFILE, D.Event.PROFILE_SELECTION_STALE, D.Level.WARNING,
+                            detail = stale.coerceAtMost(999))
                     }
 
                     StatusProvider.profileLoaded(service, profile.name) { first ->

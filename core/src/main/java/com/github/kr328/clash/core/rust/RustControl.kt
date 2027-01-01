@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 
+enum class RustSelectorRestoreResult { Restored, Stale, Unverified }
+
 interface RustControlApi {
     fun invalidate()
     fun invalidateMeasurements()
@@ -37,6 +39,7 @@ interface RustControlApi {
     fun queryProxyGroupSelections(parent: String, names: List<String>): List<String>
     fun querySelectedHomeProxy(group: String): Proxy?
     fun patchSelector(selector: String, name: String): Boolean
+    fun restoreSelector(selector: String, name: String): RustSelectorRestoreResult
     fun queryProviders(): List<Provider>
     fun updateProvider(type: Provider.Type, name: String)
     fun healthCheck(name: String)
@@ -319,6 +322,39 @@ internal class RustControlClient(private val nodeShares: RustNodeShares? = null,
         }
         return null
     }
+    /** Restore startup history, not a fresh manual choice. Missing history
+     * may be ignored only with authenticated same-engine evidence. */
+    override fun restoreSelector(selector: String, name: String): RustSelectorRestoreResult {
+        val ep = endpoint()
+        val path = "/proxies/" + controlSegment(selector)
+        val group = try { http.request(ep, "GET", path) } catch (e: RustControlException) {
+            if (e.status != 404 || active() !== ep) throw e
+            val snapshot = routes(ep)
+            val global = snapshot["GLOBAL"] as? JsonObject ?: return RustSelectorRestoreResult.Unverified
+            val globalMembers = global.members()
+            if (global.str("name") != "GLOBAL" || globalMembers == null ||
+                globalMembers.distinct().size != globalMembers.size || global.choice(globalMembers) == null ||
+                snapshot.containsKey(selector) || active() !== ep)
+                return RustSelectorRestoreResult.Unverified
+            return RustSelectorRestoreResult.Stale
+        }
+        if (group.str("name") != selector) return RustSelectorRestoreResult.Unverified
+        val members = group.members() ?: return RustSelectorRestoreResult.Unverified
+        if (members.distinct().size != members.size || active() !== ep)
+            return RustSelectorRestoreResult.Unverified
+        val current = group.choice(members) ?: return RustSelectorRestoreResult.Unverified
+        if (name !in members) return RustSelectorRestoreResult.Stale
+        if (group.str("type") != "Selector") return RustSelectorRestoreResult.Unverified
+        if (current == name) return RustSelectorRestoreResult.Restored
+        nodeShares?.invalidate()
+        http.request(ep, "PUT", path, buildJsonObject { put("name", name) })
+        val result = http.request(ep, "GET", path)
+        val after = result.members() ?: return RustSelectorRestoreResult.Unverified
+        return if (result.str("name") == selector && result.str("type") == "Selector" &&
+            after.distinct().size == after.size && result.choice(after) == name && active() === ep)
+            RustSelectorRestoreResult.Restored else RustSelectorRestoreResult.Unverified
+    }
+
     override fun patchSelector(selector: String, name: String): Boolean {
         val ep = endpoint()
         val path = "/proxies/" + controlSegment(selector)

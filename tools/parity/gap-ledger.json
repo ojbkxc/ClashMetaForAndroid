@@ -137,7 +137,7 @@
       "mismatch_fields": [],
       "rust_error_code": null,
       "go_contract": "NetworkObserveModule notifies native system DNS immediately when physical LinkProperties arrive and tracks active network transitions.",
-      "rust_current": "Rust TunService can start Meow before the first NetworkObserveModule callback pushes bare-IP system DNS into Meow.",
+      "rust_current": "Rust startup now waits at most 3 seconds for an owned, current nonempty physical-DNS publication before native validation and startup; cold import without an observer and DNS loss after publication still require separate verification.",
       "target_alignment": "Prime physical network DNS synchronously before or atomically with Meow runtime startup and keep NetworkObserveModule updates bound."
     },
     {
@@ -176,8 +176,8 @@
       "mismatch_fields": [],
       "rust_error_code": null,
       "go_contract": "ConfigurationModule prunes invalid saved SelectionDao entries when node/group names change and continues starting VPN cleanly.",
-      "rust_current": "Rust startup path raises RustVpnStartIssue.PROFILE_SELECTION when restoring saved selections fails.",
-      "target_alignment": "Align Rust selection recovery to prune stale group/node selections and fall back to valid defaults while keeping real internal errors explicit."
+      "rust_current": "Rust now skips only a confirmed missing group or member in the authenticated current runtime, retaining shared Go history; ambiguous, failed or unconfirmed writes still raise PROFILE_SELECTION. Device and engine-isolated selection persistence remain unverified.",
+      "target_alignment": "Verify fallback to the authored default for genuinely missing groups/members on ARM64; preserve Go history and solve engine-isolated cleanup without treating controller errors as stale."
     },
     {
       "id": "s4-local-purpose-routes-runtime",

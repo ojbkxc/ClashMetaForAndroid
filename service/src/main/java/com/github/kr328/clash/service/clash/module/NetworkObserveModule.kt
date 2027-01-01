@@ -29,6 +29,9 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
     private val connectivity = service.getSystemService<ConnectivityManager>()!!
     private val updates = Channel<Unit>(Channel.CONFLATED)
     private val selection = NetworkSelection<Network>()
+    private val initialSystemDns = if (Clash.isRust) InitialSystemDnsGate<Network>(selection::isProbePath) else null
+
+    internal suspend fun awaitInitialSystemDns() { initialSystemDns?.await() }
     @Volatile private var observing = false
     @Volatile private var probePath: Pair<Network, Long>? = null
 
@@ -171,6 +174,7 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
         } catch (e: RuntimeException) {
             Log.w("Network observation unavailable", e)
             D.record(D.Source.NETWORK, D.Event.NETWORK_OBSERVE_REGISTRATION, D.Level.WARNING, detail = 0)
+            initialSystemDns?.unavailable()
             return // leave Android's default network intact
         }
         ownership.claim(this) {
@@ -202,6 +206,7 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
                         },
                         path = { Clash.notifyNetworkChanged() },
                     )
+                    initialSystemDns?.published(next)
                     if (change.resetConnections) {
                         service.sendBroadcastSelf(Intent(Intents.ACTION_PHYSICAL_NETWORK_CHANGED))
                     }
@@ -234,6 +239,7 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
                 event?.let { enqueueEvent(it.network) }
             }
         } finally {
+            initialSystemDns?.unavailable()
             observing = false
             probePath = null
             ownership.release(this) {

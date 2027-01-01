@@ -100,9 +100,9 @@
 | **标尺基础设施** | 落地本规范、12 组黄金语料、Go 实时参考校验、Rust 双跑差分门禁、全量差距账本与 CI 联动 | **已接入 CI** |
 | **S1 订阅下载与事务** | ① 已对齐：`OkHttpClient` HTTP/1.1 + `Proxy.NO_PROXY` + `Connection: close` + R8 显式元数据序列化（`4134294`）；② 待收口：首次建连前网络重置 1 次安全重试、状态码/重定向上限对齐、强制刷新保留旧 WS `User-Agent`，以及 `proxy-providers` / `rule-providers` 预拉取 | **部分已销账**，余项已入账 |
 | **S2 解析、14 步补丁与覆写** | ① 已对齐：`hy2` 与大小写协议规整、`servername→sni` 互补、HY2 `obfs: none/plain` 运行态剥离、校验/启动统一策略（`4134294`）；② 待收口：`dns.enable: false` / 缺省 DNS 自动内置化与 `proxy-server-nameserver` 三态对齐、策略组 `include-all`/`filter`/`url-test` 展开对齐、完整 Persist+Session 覆写存储、`sniffer` 运行态保留 | **部分已销账**，余项已入账 |
-| **S3 Geo 与系统 DNS** | ① 已对齐：`RustCountry.mmdb` 隔离 Go `Meta-geoip0` 碰撞与校验态注入系统 DNS（`4134294`）、物理网口 DNS 裸 IP/IPv6 scope 与 DNS 策略顺序（`9dfbc61`）；② 待收口：消除首启系统 DNS 空窗口、联合上游修复 `fallback-filter.geosite` | **部分已销账**，余项已入账 |
-| **S4 配置加载、选节点、热重载与分流** | 解除 `PROFILE_RELOAD` 硬拒绝实现运行态安全热重载/切订阅、失效 `SelectionDao` 选择自动跳过不阻断启动（`PROFILE_SELECTION`）、验收并开放 `LocalPurposeRoutes` 应用/网站分流 | 差距已入账，待按 S4 状态机对齐 |
-| **S5 VPN/TUN 与生命周期** | 贯通 `store.tunStackMode` / `store.dnsHijacking` / `store.systemProxy`（回环 HTTP）与 MTU 契约，补齐 `SuspendModule` / `TimeZoneModule` / 生命周期全状态机对齐与真机实测 | 差距已入账（`protect` 失败围栏已在 `9dfbc61` 落地） |
+| **S3 Geo 与系统 DNS** | ① 已对齐：`RustCountry.mmdb` 隔离 Go `Meta-geoip0` 碰撞与校验态注入系统 DNS（`4134294`）、物理网口 DNS 裸 IP/IPv6 scope 与 DNS 策略顺序（`9dfbc61`）；② 待收口：首启最多等待 3 秒由当前网络观察器实际发布物理 DNS，冷导入及网络消失仍须验证；联合上游修复 `fallback-filter.geosite` | **部分已销账**，余项已入账 |
+| **S4 配置加载、选节点、热重载与分流** | 解除 `PROFILE_RELOAD` 硬拒绝实现运行态安全热重载/切订阅；Rust 启动仅跳过当前认证控制器证实已不存在的历史组/节点，保留共享 Go 选择，未确认的恢复仍失败；验收并开放 `LocalPurposeRoutes` 应用/网站分流 | 差距已入账，待按 S4 状态机对齐 |
+| **S5 VPN/TUN 与生命周期** | 贯通 `store.tunStackMode` / `store.dnsHijacking` / `store.systemProxy`（回环 HTTP）与 MTU 契约，补齐 `SuspendModule` / `TimeZoneModule` / 生命周期全状态机对齐与真机实测；Rust Ready 必须收到当前所有者的新 TUN 附加回执 | 差距已入账（`protect` 失败围栏已在 `9dfbc61` 落地） |
 | **S6 控制面与观测** | 补齐实时内核日志流（`subscribeLogcat`）、单节点入口测速（`retestNode`）及诊断缓存清理 | 差距已入账 |
 
 > **证据边界**：主机合成与 CI 双跑差分能严格证明解析、转换、配置加载与状态机等价性，但不能替代真机 Android VPN/TUN、真实网络切换、覆写升级与功耗实测。

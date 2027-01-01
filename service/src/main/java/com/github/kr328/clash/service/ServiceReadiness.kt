@@ -12,27 +12,43 @@ internal class ServiceReadiness {
     private var stopping = false
     private var generation = 0L
     private var tunIpv6: Boolean? = null
+    private var requireTunReceipt = false
+    private var pendingTunReceipt = false
 
     data class ReadySnapshot(val owner: Any, val name: String, val tunIpv6: Boolean?, val generation: Long)
 
-    @Synchronized fun begin(session: Any, onBegin: () -> Unit): Boolean {
+    @Synchronized fun begin(session: Any, requiresTunReceipt: Boolean = false, onBegin: () -> Unit): Boolean {
         if (owner != null) return false
         onBegin()
         owner = session
         stopping = false
         profile = null
         tunIpv6 = null
+        requireTunReceipt = requiresTunReceipt
+        pendingTunReceipt = false
         return true
     }
 
     @Synchronized fun tunAttached(session: Any, ipv6: Boolean) {
-        if (session === owner && !stopping) tunIpv6 = ipv6
+        if (session === owner && !stopping) {
+            tunIpv6 = ipv6
+            if (requireTunReceipt) pendingTunReceipt = true
+        }
     }
 
     @Synchronized fun loaded(session: Any, name: String, emit: (first: Boolean) -> Unit) {
         if (session !== owner || stopping) return
+        // Rust must have a fresh, same-owner attach receipt before publishing.
+        // IPv6=false is a valid receipt; null means no confirmed attach.
+        if (requireTunReceipt && (!pendingTunReceipt || tunIpv6 == null)) {
+            profile = null
+            tunIpv6 = null
+            pendingTunReceipt = false
+            error("vpn:rust:runtime")
+        }
         val first = profile == null
         profile = name
+        pendingTunReceipt = false
         generation++
         emit(first)
     }
@@ -42,6 +58,10 @@ internal class ServiceReadiness {
     @Synchronized fun invalidateProfile(session: Any, onInvalidated: () -> Unit = {}) {
         if (session === owner) {
             profile = null
+            if (requireTunReceipt) {
+                tunIpv6 = null
+                pendingTunReceipt = false
+            }
             onInvalidated()
         }
     }
@@ -51,6 +71,7 @@ internal class ServiceReadiness {
         stopping = true
         profile = null
         tunIpv6 = null
+        pendingTunReceipt = false
         onQuiesce()
         return true
     }
@@ -60,6 +81,8 @@ internal class ServiceReadiness {
         owner = null
         profile = null
         tunIpv6 = null
+        pendingTunReceipt = false
+        requireTunReceipt = false
         onEnd()
         return true
     }

@@ -64,6 +64,58 @@ class RustControlTest {
         try { f(); fail("expected $code") } catch (e: RustControlException) { assertEquals(code, e.code) }
     }
 
+    @Test fun restorationSkipsOnlyVerifiedMissingGroupOrMember() {
+        Stub { r -> when (r.path) {
+            "/proxies/gone" -> Resp(404)
+            "/proxies" -> Resp(body=base())
+            else -> kotlin.error("unexpected request")
+        } }.use { s ->
+            assertEquals(RustSelectorRestoreResult.Stale,s.client.restoreSelector("gone","old"))
+            assertEquals(listOf("/proxies/gone","/proxies"),s.calls.map { it.path })
+            assertTrue(s.calls.all { it.method == "GET" && it.auth == "Bearer test-token" })
+        }
+        Stub { Resp(body="""{"name":"manual","type":"Selector","all":["new","other"],"now":"new"}""") }.use {
+            assertEquals(RustSelectorRestoreResult.Stale,it.client.restoreSelector("manual","old"))
+            assertEquals(1,it.calls.size)
+            assertEquals("GET",it.calls.single().method)
+        }
+    }
+
+    @Test fun restorationDoesNotTreatAmbiguityOrUnconfirmedMutationAsStale() {
+        for (body in listOf(
+            """{"name":"manual","type":"Selector","all":["old","new","new"],"now":"old"}""",
+            """{"name":"manual","type":"URLTest","all":["old","new"],"now":"old"}""",
+            """{"name":"manual","type":"Fallback","all":["old","new"],"now":"new"}""",
+            """{"name":"manual","type":"Selector","all":["old"],"now":"absent"}""",
+            """{"name":"different","type":"Selector","all":["old"],"now":"old"}"""
+        )) Stub { Resp(body=body) }.use {
+            assertEquals(RustSelectorRestoreResult.Unverified,it.client.restoreSelector("manual","new"))
+            assertEquals(1,it.calls.size)
+        }
+        Stub { r -> if(r.path=="/proxies") Resp(body=base()) else Resp(404) }.use {
+            assertEquals(RustSelectorRestoreResult.Unverified,it.client.restoreSelector("manual","line"))
+            assertTrue(it.calls.all { c -> c.method=="GET" })
+        }
+        Stub { Resp(401) }.use { s -> error("http_401") { s.client.restoreSelector("manual","new") }; assertEquals(1,s.calls.size) }
+        val response="""{"name":"manual","type":"Selector","all":["old","new"],"now":"old"}"""
+        Stub { r -> if(r.method=="PUT") Resp(404) else Resp(body=response) }.use { s -> error("http_404") { s.client.restoreSelector("manual","new") }; assertEquals(2,s.calls.size) }
+        Stub { r -> if(r.method=="PUT") Resp(204,"") else Resp(body=response) }.use { s ->
+            assertEquals(RustSelectorRestoreResult.Unverified,s.client.restoreSelector("manual","new"))
+            assertEquals(3,s.calls.size)
+        }
+    }
+
+    @Test fun restorationRequiresActualSelectorReadback() {
+        var selected="old"
+        Stub { r -> if(r.method=="PUT") { selected="new"; Resp(204,"") } else
+            Resp(body="""{"name":"manual","type":"Selector","all":["old","new"],"now":"$selected"}""") }.use { s ->
+            assertEquals(RustSelectorRestoreResult.Restored,s.client.restoreSelector("manual","new"))
+            assertEquals(1,s.calls.count { it.method=="PUT" })
+            assertEquals(RustSelectorRestoreResult.Restored,s.client.restoreSelector("manual","new"))
+            assertEquals(1,s.calls.count { it.method=="PUT" })
+        }
+    }
+
     @Test fun snapshotsSeparateManualGroupAutomaticGroupAndUnmeasuredRtt() {
         Stub { r -> Resp(body = when (r.path) {
             "/configs" -> """{"mode":"rule"}"""

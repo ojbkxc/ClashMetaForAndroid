@@ -101,7 +101,7 @@ class StatusProvider : ContentProvider() {
         }
 
         internal fun claim(owner: Any): Boolean =
-            readiness.begin(owner) {
+            readiness.begin(owner, requiresTunReceipt = BuildConfig.CORE_ENGINE == "rust") {
                 if (BuildConfig.CORE_ENGINE == "rust")
                     rustBootSession = rustBootReceipt().begin()
                 else shouldStartClashOnBoot = false
