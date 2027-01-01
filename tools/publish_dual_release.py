@@ -367,30 +367,85 @@ class GitHubClient:
         write_new(backup_dir / "previous-release.json", canonical(previous))
         return previous
 
-    def restore_existing_release(self, tag, previous, backup_dir, expected_names):
+    def restore_existing_release(self, tag, previous, backup_dir, expected_names, *,
+                                 source, title, body, uploaded_assets):
         old_rel = previous["release"]
         rel_id = old_rel["id"]
         old_tag_sha = previous["tag_sha"]
-        self.api(f"git/refs/tags/{tag}", method="PATCH", payload={"sha": old_tag_sha, "force": True})
-        need(self.tag_sha(tag) == old_tag_sha, f"rollback failed to restore tag {tag}")
+        old_metadata = {k: v for k, v in old_rel.items() if k != "assets"}
+        new_metadata = dict(old_metadata, name=title, target_commitish=source, body=body,
+                            draft=False, prerelease=False)
+        known_assets = {a[0]: tuple(a) for a in old_rel["assets"]}
+        known_assets.update({a[0]: tuple(a) for a in uploaded_assets.values()})
         expected_map = {name: (size, digest) for _, name, size, digest, _ in old_rel["assets"]}
-        current = self.api(f"releases/{rel_id}")
-        kept = set()
-        for asset in current["assets"]:
-            name = asset["name"]
-            if expected_map.get(name) == (asset["size"], asset["digest"]):
-                kept.add(name)
-            else:
-                self.api(f"releases/assets/{asset['id']}", method="DELETE", empty=True)
-        for name in sorted(expected_names):
-            if name in kept:
-                continue
+
+        def checked_current(*, require_restored=False):
+            # A release mutation is not an atomic GitHub transaction. Re-check
+            # before every destructive write and address only vetted IDs; a
+            # concurrent write between this read and the API call remains possible.
+            try:
+                current_tag = self.tag_sha(tag)
+                current = self.api(f"releases/{rel_id}")
+                identity = self.release_identity(current)
+                observed = identity.pop("assets")
+                ids = [a[0] for a in observed]
+                names = [a[1] for a in observed]
+                owned = (current_tag in (old_tag_sha, source)
+                         and identity in (old_metadata, new_metadata)
+                         and len(set(ids)) == len(ids) and len(set(names)) == len(names)
+                         and all(known_assets.get(a[0]) == tuple(a) for a in observed)
+                         and (not require_restored or (current_tag == old_tag_sha and identity == old_metadata)))
+            except Exception:
+                raise Refused("rollback ownership could not be verified; backup retained") from None
+            need(owned, "rollback ownership changed; backup retained")
+            return current_tag, observed
+
+        # Before *any* mutation verify backup contents and the live ownership.
+        for name in expected_names:
             want_size, want_digest = expected_map[name]
             local = backup_dir / name
             need(local.is_file() and local.stat().st_size == want_size and "sha256:" + file_sha(local) == want_digest,
                  f"backup file invalid during rollback for {name}")
+        current_tag, observed = checked_current()
+        if current_tag != old_tag_sha:
+            # Revalidate as close to the tag mutation as possible.
+            current_tag, observed = checked_current()
+            if current_tag != old_tag_sha:
+                self.api(f"git/refs/tags/{tag}", method="PATCH", payload={"sha": old_tag_sha, "force": True})
+        need(self.tag_sha(tag) == old_tag_sha, f"rollback failed to restore tag {tag}")
+
+        # Only IDs actually observed in a vetted state are eligible for deletion.
+        _, observed = checked_current()
+        for asset in observed:
+            asset_id, name, size, digest, _ = asset
+            if expected_map.get(name) == (size, digest):
+                continue
+            current_tag, latest = checked_current()
+            need(current_tag == old_tag_sha, "rollback tag changed; backup retained")
+            if asset in latest:
+                self.api(f"releases/assets/{asset_id}", method="DELETE", empty=True)
+
+        for name in sorted(expected_names):
+            current_tag, latest = checked_current()
+            need(current_tag == old_tag_sha, "rollback tag changed; backup retained")
+            want_size, want_digest = expected_map[name]
+            matching = [a for a in latest if a[1] == name]
+            if matching:
+                need(matching[0][2:4] == (want_size, want_digest),
+                     "rollback asset changed; backup retained")
+                continue
+            local = backup_dir / name
             receipt = self.upload_asset(rel_id, local, expected_names)
-            need(receipt["size"] == want_size and receipt["digest"] == want_digest, f"rollback upload mismatch for {name}")
+            need(oid(receipt["id"]) and receipt["id"] not in known_assets
+                 and receipt["name"] == name and receipt["size"] == want_size
+                 and receipt["digest"] == want_digest and receipt["state"] == "uploaded",
+                 f"rollback upload mismatch for {name}")
+            known_assets[receipt["id"]] = (receipt["id"], name, want_size, want_digest, "uploaded")
+        current_tag, observed = checked_current()
+        need(current_tag == old_tag_sha and
+             sorted((a[1], a[2], a[3]) for a in observed) ==
+             sorted((name, size, digest) for _, name, size, digest, _ in old_rel["assets"]),
+             "rollback state changed before metadata restore; backup retained")
         self.api(
             f"releases/{rel_id}",
             method="PATCH",
@@ -404,17 +459,10 @@ class GitHubClient:
                 "make_latest": "true",
             },
         )
-        restored = self.api(f"releases/{rel_id}")
-        restored_assets = sorted((a["name"], a["size"], a["digest"]) for a in restored["assets"])
+        _, restored = checked_current(require_restored=True)
+        restored_assets = sorted((a[1], a[2], a[3]) for a in restored)
         original_assets = sorted((name, size, digest) for _, name, size, digest, _ in old_rel["assets"])
-        need(
-            self.tag_sha(tag) == old_tag_sha
-            and restored["body"] == old_rel["body"]
-            and restored["name"] == old_rel["name"]
-            and restored["target_commitish"] == old_rel["target_commitish"]
-            and restored_assets == original_assets,
-            f"rollback verification failed for {tag}",
-        )
+        need(restored_assets == original_assets, f"rollback verification failed for {tag}")
 
     def upload_asset(self, release_id, path, allowed_names):
         need(oid(release_id) and path.name in allowed_names and 0 < path.stat().st_size <= MAX_APK, "invalid upload")
@@ -838,13 +886,14 @@ def cmd_publish(args, work):
              "existing release changed after backup")
         rel_id = previous["release"]["id"]
         mutated = False
+        uploaded_assets = {}
+        uploaded_receipts = {}
         try:
             mutated = True
             api.api(f"git/refs/tags/{names['tag']}", method="PATCH", payload={"sha": source, "force": True})
             need(api.tag_sha(names["tag"]) == source, "updated tag SHA mismatch")
             for asset_id, _, _, _, _ in previous["release"]["assets"]:
                 api.api(f"releases/assets/{asset_id}", method="DELETE", empty=True)
-            uploaded_assets = {}
             for name in sorted(names["all_public"]):
                 local = signed_dir / name
                 receipt = api.upload_asset(rel_id, local, names["all_public"])
@@ -859,6 +908,7 @@ def cmd_publish(args, work):
                      and receipt["id"] not in {a[0] for a in previous["release"]["assets"]},
                      f"invalid or reused uploaded asset id for {name}")
                 uploaded_assets[name] = receipt["id"]
+                uploaded_receipts[name] = (receipt["id"], name, receipt["size"], receipt["digest"], receipt["state"])
             api.api(
                 f"releases/{rel_id}",
                 method="PATCH",
@@ -939,9 +989,11 @@ def cmd_publish(args, work):
             print(json.dumps(summary, sort_keys=True, ensure_ascii=False))
             return
         except BaseException as exc:
-            print(f"Replace-existing publish failed before completion: {exc!r}", file=sys.stderr)
+            print(f"Replace-existing publish failed before completion: {type(exc).__name__}", file=sys.stderr)
             if mutated:
-                api.restore_existing_release(names["tag"], previous, backup_dir, names["all_public"])
+                api.restore_existing_release(names["tag"], previous, backup_dir, names["all_public"],
+                                             source=source, title=names["title"], body=body,
+                                             uploaded_assets=uploaded_receipts)
             raise
 
     api.ensure_target_absent(names["tag"])

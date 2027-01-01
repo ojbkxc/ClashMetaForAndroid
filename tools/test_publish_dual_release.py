@@ -2,6 +2,7 @@
 import hashlib
 import io
 import contextlib
+import copy
 from pathlib import Path
 import tempfile
 import unittest
@@ -154,15 +155,21 @@ class PublishDualReleaseTest(unittest.TestCase):
                 }),
             }
 
+            writes = []
+
             class FakeClient(mod.GitHubClient):
                 def tag_sha(self, tag):
                     return state["tag_sha"]
 
                 def api(self, path, *, method="GET", payload=None, paged=False, empty=False):
+                    if method != "GET":
+                        writes.append((method, path))
                     if path == "git/refs/tags/v2.0.4" and method == "PATCH":
                         state["tag_sha"] = payload["sha"]
                         return {}
                     if path == "releases/77" and method == "GET":
+                        if state.get("readback_error"):
+                            raise RuntimeError("external response not suitable for diagnostics")
                         return state["release"]
                     if path == "releases/77" and method == "PATCH":
                         state["release"]["body"] = payload["body"]
@@ -176,6 +183,7 @@ class PublishDualReleaseTest(unittest.TestCase):
                     raise AssertionError(f"unexpected api call: {method} {path}")
 
                 def upload_asset(self, release_id, path, allowed_names):
+                    writes.append(("UPLOAD", path.name))
                     data = path.read_bytes()
                     item = {
                         "id": state["next_id"],
@@ -188,7 +196,48 @@ class PublishDualReleaseTest(unittest.TestCase):
                     state["release"]["assets"].append(item)
                     return item
 
-            FakeClient("3" * 40).restore_existing_release("v2.0.4", previous, backup, names["all_public"])
+            known = {assets[0]["name"]: (
+                999, assets[0]["name"], 3, "sha256:" + hashlib.sha256(b"bad").hexdigest(), "uploaded")}
+            original_partial = copy.deepcopy(state)
+            def restore():
+                FakeClient("3" * 40).restore_existing_release(
+                    "v2.0.4", previous, backup, names["all_public"],
+                    source=new_tag, title="蓝星网络 v2.0.4", body="broken-partial-body",
+                    uploaded_assets=known)
+
+            for foreign in ("asset-id", "asset-bytes", "lost-upload-receipt", "tag", "name", "body"):
+                with self.subTest(foreign=foreign):
+                    state.clear()
+                    state.update(copy.deepcopy(original_partial))
+                    if foreign in ("asset-id", "lost-upload-receipt"):
+                        # Even correct expected bytes cannot establish ownership of an unknown ID.
+                        state["release"]["assets"][0]["id"] = 777
+                        if foreign == "lost-upload-receipt":
+                            known.clear()
+                    elif foreign == "asset-bytes":
+                        state["release"]["assets"][0]["digest"] = "sha256:" + "9" * 64
+                    elif foreign == "tag":
+                        state["tag_sha"] = "4" * 40
+                    else:
+                        state["release"][foreign] = "foreign metadata"
+                    with self.assertRaisesRegex(mod.Refused, "rollback ownership changed"):
+                        restore()
+                    self.assertEqual(writes, [])
+                    # Backup remains intact/recoverable.
+                    self.assertEqual((backup / assets[0]["name"]).read_bytes(), orig_files[assets[0]["name"]])
+                    if foreign == "lost-upload-receipt":
+                        known[assets[0]["name"]] = (999, assets[0]["name"], 3,
+                            "sha256:" + hashlib.sha256(b"bad").hexdigest(), "uploaded")
+            state.clear()
+            state.update(copy.deepcopy(original_partial))
+            state["readback_error"] = True
+            with self.assertRaisesRegex(mod.Refused, "rollback ownership could not be verified"):
+                restore()
+            self.assertEqual(writes, [])
+            state.clear()
+            state.update(copy.deepcopy(original_partial))
+            restore()
+            self.assertTrue(writes)
             self.assertEqual(state["tag_sha"], old_tag)
             self.assertEqual(state["release"]["body"], "old-body")
             self.assertEqual(state["release"]["target_commitish"], old_tag)
