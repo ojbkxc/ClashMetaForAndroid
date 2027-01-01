@@ -14,8 +14,12 @@ on:
         type: boolean
         required: true
         default: false
-      review-base64:
-        description: Approved canonical read-only review JSON, strict base64
+      review-run:
+        description: Exact successful read-only administrator review RUN:1
+        type: string
+        required: true
+      review-proof:
+        description: Exact immutable review artifact ARTIFACT:ZIP_SHA256
         type: string
         required: true
       review-sha:
@@ -56,7 +60,8 @@ concurrency:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   PRODUCT_SOURCE: cfc7e3de4926b912fcae31bc61ef8fe6ef9e33f4
-  REVIEW_BASE64: ${{ inputs.review-base64 }}
+  REVIEW_RUN: ${{ inputs.review-run }}
+  REVIEW_PROOF: ${{ inputs.review-proof }}
   REVIEW_SHA: ${{ inputs.review-sha }}
   PLAN_SHA: ${{ inputs.plan-sha }}
   CONTROLLER_SHA: ${{ inputs.controller-sha }}
