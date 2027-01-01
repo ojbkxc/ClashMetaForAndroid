@@ -266,3 +266,66 @@ fn diagnostics_are_fixed_categories_not_authored_values() {
         }
     }
 }
+
+#[test]
+fn dns_policy_document_order_is_preserved_in_every_native_import_path() {
+    use base64::{engine::general_purpose, Engine as _};
+    // These two selectors overlap at exactly the apex; pinned Go/Meow use
+    // last-written precedence for that shared slot. No DNS requests are made.
+    let normal = r#""corp.example":"192.0.2.1","+.corp.example":["192.0.2.2","192.0.2.3"]"#;
+    let proxy = r#""corp.example":"198.51.100.1","+.corp.example":["198.51.100.2","198.51.100.3"]"#;
+    let json = format!(
+        r#"{{"dns":{{"enable":true,"nameserver":["192.0.2.53"],"proxy-server-nameserver":["198.51.100.53"],"nameserver-policy":{{{normal}}},"proxy-server-nameserver-policy":{{{proxy}}}}},"proxies":[{{"name":"Fixture","type":"anytls","server":"example.invalid","port":443,"password":"fixture"}}],"rules":["MATCH,REJECT"]}}"#
+    );
+    let yaml = r#"dns:
+  enable: true
+  nameserver: [192.0.2.53]
+  proxy-server-nameserver: [198.51.100.53]
+  nameserver-policy:
+    corp.example: 192.0.2.1
+    '+.corp.example': [192.0.2.2, 192.0.2.3]
+  proxy-server-nameserver-policy:
+    corp.example: 198.51.100.1
+    '+.corp.example': [198.51.100.2, 198.51.100.3]
+proxies: [{name: Fixture, type: anytls, server: example.invalid, port: 443, password: fixture}]
+rules: ['MATCH,REJECT']
+"#;
+    let reversed_normal =
+        r#""+.corp.example":["192.0.2.2","192.0.2.3"],"corp.example":"192.0.2.1""#;
+    let reversed_proxy =
+        r#""+.corp.example":["198.51.100.2","198.51.100.3"],"corp.example":"198.51.100.1""#;
+    let reversed = json
+        .replace(normal, reversed_normal)
+        .replace(proxy, reversed_proxy);
+    for (source, expected_normal, expected_proxy) in [
+        (json.as_str(), normal, proxy),
+        (yaml, normal, proxy),
+        (reversed.as_str(), reversed_normal, reversed_proxy),
+    ] {
+        let runtime = checked_runtime(source.as_bytes()).unwrap();
+        assert!(runtime.contains(&format!(r#""nameserver-policy":{{{expected_normal}}}"#)));
+        assert!(runtime.contains(&format!(
+            r#""proxy-server-nameserver-policy":{{{expected_proxy}}}"#
+        )));
+        assert_eq!(
+            serde_json::from_str::<Value>(&runtime).unwrap()["dns"],
+            checked_native_tree(source.as_bytes()).unwrap()["dns"]
+        );
+        let encoded = general_purpose::STANDARD.encode(source.as_bytes());
+        for bytes in [source.as_bytes(), encoded.as_bytes()] {
+            for origin in [Origin::Fetched, Origin::LocalFile] {
+                let p = normalize(bytes, origin).unwrap();
+                assert_eq!(p.primary_bytes(), source.as_bytes());
+                assert_eq!(p.runtime_bytes(), runtime.as_bytes());
+                assert_eq!(
+                    normalize_primary_bytes(bytes, origin).unwrap(),
+                    source.as_bytes()
+                );
+            }
+        }
+    }
+    let first = normalize(json.as_bytes(), Origin::Fetched).unwrap();
+    let second = normalize(reversed.as_bytes(), Origin::Fetched).unwrap();
+    assert_ne!(first.runtime_bytes(), second.runtime_bytes());
+    assert!(first.checked_static_targets().unwrap() == second.checked_static_targets().unwrap());
+}

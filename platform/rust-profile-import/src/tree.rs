@@ -1,8 +1,8 @@
 use crate::{ImportError, MAX_BYTES};
 use granit_parser::{Event, Parser, ScalarStyle};
 use serde_json::{Map, Number, Value};
-const MAX_EVENTS: usize = 262_144;
-const MAX_DEPTH: usize = 30;
+pub(super) const MAX_EVENTS: usize = 262_144;
+pub(super) const MAX_DEPTH: usize = 30;
 enum Frame {
     Seq(Vec<Value>),
     Map(Map<String, Value>, Option<String>),

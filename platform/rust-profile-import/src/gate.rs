@@ -511,6 +511,17 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             {
                 continue;
             }
+            // The pinned Mihomo decoder and Meow HY2 parser both accept an
+            // unsigned single port in the hopping range. Keep the authored
+            // scalar, and retain the separate required endpoint port check.
+            if kind == "hysteria2"
+                && k == "ports"
+                && m.get(k)
+                    .and_then(Value::as_u64)
+                    .is_some_and(|v| (1..=65535).contains(&v))
+            {
+                continue;
+            }
             if m.contains_key(k) && string(m.get(k)).is_none() {
                 return Err(E::NodeOptions);
             }

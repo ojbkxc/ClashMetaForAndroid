@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 from build_meow_ffi import (DEFAULT_RELEASE_PROFILE, build, check_elf, profile_target_dir,
                             release_profile_environment, release_profile_overrides)
-from prepare_meow_ffi import ANDROID_REV, PATCHED_LIB, digest, prepare, repository
+from prepare_meow_ffi import ANDROID_REV, PATCHED_LIB, PATCHED_PROTECT, digest, prepare, repository
 
 class ReleaseProfileTests(unittest.TestCase):
     def test_default_is_exact_tested_profile(self):
@@ -122,6 +122,12 @@ class NativeBuildTests(unittest.TestCase):
         subprocess.run([sys.executable, str(ROOT / "tools/prepare_meow_ffi.py"),
                         "--source", str(local), "--dest", str(out), "--offline"], check=True)
         self.assertEqual(PATCHED_LIB, digest((out / "src/lib.rs").read_bytes()))
+        self.assertEqual(PATCHED_PROTECT, digest((out / "src/protect.rs").read_bytes()))
+        start = (out / "src/lib.rs").read_text().split("fn start_checked_tun(", 1)[1].split("#[no_mangle]", 1)[0]
+        rejection = start.split("if !protect::install(env, vpn_service)", 1)[1].split("match tun2socks::start", 1)[0]
+        self.assertIn("owner::clear()", rejection)
+        self.assertIn("protect::clear()", rejection)
+        self.assertIn("return -1", rejection)
         self.assertEqual("uncommitted input must be ignored", path.read_text())
         self.assertEqual(29, len((ROOT / "core/src/rust/jni.exports").read_text().splitlines()))
 

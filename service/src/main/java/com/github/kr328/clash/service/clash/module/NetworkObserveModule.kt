@@ -18,7 +18,7 @@ import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.bridge.NodeProbeNetwork
-import com.github.kr328.clash.service.util.asSocketAddressText
+import com.github.kr328.clash.service.util.asDnsServerText
 import com.github.kr328.clash.service.util.sendBroadcastSelf
 import kotlinx.coroutines.channels.Channel
 
@@ -104,7 +104,7 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service, Channel
         caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
     private fun dns(properties: LinkProperties?) =
-        properties?.dnsServers.orEmpty().map { it.asSocketAddressText(53) }.distinct()
+        properties?.dnsServers.orEmpty().map { it.asDnsServerText(Clash.isRust) }.distinct()
 
     private fun linkPath(properties: LinkProperties?) = properties?.let {
         val defaults = it.routes.filter { route -> route.isDefaultRoute }

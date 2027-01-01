@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	MC "github.com/metacubex/mihomo/config"
+	"github.com/metacubex/mihomo/dns"
 	_ "github.com/metacubex/mihomo/hub/executor" // parser linkname; no ApplyConfig
 )
 
@@ -154,5 +155,77 @@ func TestVlessEmptyExtraEncryptionOnPinnedGo(t *testing.T) {
 		if cfg.Proxies[name] == nil {
 			t.Fatal("actual parser missing node/group")
 		}
+	}
+}
+
+func TestHysteria2NumericHoppingPortParityOnPinnedGo(t *testing.T) {
+	shared := filepath.Join("..", "..", "..", "..", "..", "..", "platform", "rust-profile-import", "tests", "fixtures", "native_parameter_parity.yaml")
+	source, err := os.ReadFile(shared)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(source)) != "93c099c527f9bb7f63477fa689788d3f264c8ec2e80c97c52a6ed36fd3cc925f" {
+		t.Fatal("shared synthetic fixture missing or changed")
+	}
+	for _, port := range []int{1, 8443, 65535} {
+		t.Run(fmt.Sprint(port), func(t *testing.T) {
+			derived := bytes.Replace(source, []byte("ports: '8443-8444'"), []byte(fmt.Sprintf("ports: %d", port)), 1)
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, derived, 0600); err != nil || normalizePrimarySubscription(path) != nil {
+				t.Fatal("Go normalize rejected numeric hopping port")
+			}
+			observed, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(observed, derived) {
+				t.Fatal("Go changed original bytes")
+			}
+			raw, err := MC.UnmarshalRawConfig(observed)
+			if err != nil || validatePrimaryImportAuthentication(raw) != nil || len(raw.Proxy) != 8 {
+				t.Fatal("Go parse/auth failed")
+			}
+			if _, quoted := raw.Proxy[0]["ports"].(string); quoted || fmt.Sprint(raw.Proxy[0]["ports"]) != fmt.Sprint(port) || fmt.Sprint(raw.Proxy[0]["port"]) != "8443" || raw.Proxy[0]["skip-cert-verify"] != false {
+				t.Fatal("hopping port or TLS scalar changed")
+			}
+			cfg, err := MC.ParseRawConfig(raw)
+			if err != nil {
+				t.Fatal("pinned Mihomo rejects numeric hopping port")
+			}
+			defer discardUnappliedConfig(cfg)
+			if cfg.Proxies["HY2-zero"] == nil || cfg.Proxies["Routes"] == nil || len(cfg.Rules) != 1 || cfg.Rules[0].Adapter() != "Routes" {
+				t.Fatal("actual parser lost node/group/rule")
+			}
+		})
+	}
+}
+
+func TestOrderedDNSPoliciesOnPinnedGo(t *testing.T) {
+	shared := filepath.Join("..", "..", "..", "..", "..", "..", "platform", "rust-profile-import", "tests", "fixtures", "native_parameter_parity.yaml")
+	source, err := os.ReadFile(shared)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(source)) != "93c099c527f9bb7f63477fa689788d3f264c8ec2e80c97c52a6ed36fd3cc925f" {
+		t.Fatal("shared fixture changed")
+	}
+	for _, exactFirst := range []bool{true, false} {
+		t.Run(fmt.Sprint(exactFirst), func(t *testing.T) {
+			n := "    corp.example: 192.0.2.1\n    '+.corp.example': [192.0.2.2, 192.0.2.3]\n"
+			first, second := "corp.example", "+.corp.example"
+			firstCount, secondCount := 1, 2
+			if !exactFirst {
+				n = "    '+.corp.example': [192.0.2.2, 192.0.2.3]\n    corp.example: 192.0.2.1\n"
+				first, second = second, first
+				firstCount, secondCount = secondCount, firstCount
+			}
+			p := bytes.ReplaceAll([]byte(n), []byte("192.0.2."), []byte("198.51.100."))
+			raw := append(append([]byte{}, source...), []byte(fmt.Sprintf("dns:\n  enable: true\n  nameserver: [192.0.2.53]\n  proxy-server-nameserver: [198.51.100.53]\n  nameserver-policy:\n%s  proxy-server-nameserver-policy:\n%s", n, p))...)
+			c, err := MC.UnmarshalRawConfig(raw)
+			if err != nil {
+				t.Fatal("Go raw parse failed")
+			}
+			cfg, err := MC.ParseRawConfig(c)
+			if err != nil {
+				t.Fatal("pinned Go DNS parse rejected")
+			}
+			defer discardUnappliedConfig(cfg)
+			for _, policy := range [][]dns.Policy{cfg.DNS.NameServerPolicy, cfg.DNS.ProxyServerPolicy} {
+				if len(policy) != 2 || policy[0].Domain != first || policy[1].Domain != second || len(policy[0].NameServers) != firstCount || len(policy[1].NameServers) != secondCount {
+					t.Fatal("Go parser lost authored policy order")
+				}
+			}
+		})
 	}
 }

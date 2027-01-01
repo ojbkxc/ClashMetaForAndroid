@@ -3,6 +3,7 @@
 use base64::{engine::general_purpose, Engine as _};
 use serde_json::{json, Value};
 mod dns_gate;
+mod dns_order;
 mod foreign_singbox;
 mod gate;
 mod legacy_uri;
@@ -162,7 +163,7 @@ fn checked_tree(bytes: &[u8], diagnose_legacy: bool) -> Result<Value, ImportErro
 /// and local share links.
 pub fn checked_runtime(bytes: &[u8]) -> Result<String, ImportError> {
     let tree = checked_tree(bytes, true)?;
-    let runtime = runtime_json(&tree).ok_or(ImportError::Format)?;
+    let runtime = runtime_json(&tree, bytes).ok_or(ImportError::Format)?;
     if runtime.len() > MAX_BYTES {
         return Err(ImportError::Size);
     }
@@ -191,8 +192,9 @@ pub fn project_home_regions<T>(
 }
 
 // The top-level allowlist excludes runtime switches. Borrow the validated
-// subtrees so the import and local policy paths share the same sorted bytes
-// without copying every credential, proxy, group and rule.
+// subtrees so the import and local policy paths share canonical bytes
+// without copying every credential, proxy, group and rule. The separate
+// DNS policy serializer retains authored priority for the two ordered maps.
 fn with_runtime_fields<T>(
     tree: &Value,
     f: impl FnOnce(&std::collections::BTreeMap<&str, &Value>) -> Option<T>,
@@ -338,8 +340,15 @@ fn with_runtime_fields<T>(
     f(&fields)
 }
 
-fn runtime_json(tree: &Value) -> Option<String> {
-    with_runtime_fields(tree, |fields| serde_json::to_string(fields).ok())
+fn runtime_json(tree: &Value, primary: &[u8]) -> Option<String> {
+    let order = dns_order::Order::capture(primary, tree)?;
+    with_runtime_fields(tree, |fields| {
+        serde_json::to_string(&dns_order::Runtime {
+            fields,
+            order: &order,
+        })
+        .ok()
+    })
 }
 #[derive(Default)]
 struct CountBytes(usize);
@@ -361,8 +370,16 @@ fn prepare_primary_bytes(
 ) -> Result<Vec<u8>, ImportError> {
     gate::check(&tree)?;
     let mut count = CountBytes::default();
+    let order = dns_order::Order::capture(&primary, &tree).ok_or(ImportError::Format)?;
     with_runtime_fields(&tree, |fields| {
-        serde_json::to_writer(&mut count, fields).ok()
+        serde_json::to_writer(
+            &mut count,
+            &dns_order::Runtime {
+                fields,
+                order: &order,
+            },
+        )
+        .ok()
     })
     .ok_or(ImportError::Format)?;
     if primary.len() > MAX_BYTES || count.0 > MAX_BYTES {
@@ -377,7 +394,9 @@ fn prepare(
     kind: ImportKind,
 ) -> Result<PreparedProfile, ImportError> {
     gate::check(&tree)?;
-    let runtime = runtime_json(&tree).ok_or(ImportError::Format)?.into_bytes();
+    let runtime = runtime_json(&tree, &primary)
+        .ok_or(ImportError::Format)?
+        .into_bytes();
     if primary.len() > MAX_BYTES || runtime.len() > MAX_BYTES {
         return Err(ImportError::Size);
     }

@@ -1,0 +1,107 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -792,7 +792,13 @@
+         set_error("purpose owner unavailable".into());
+         return -1;
+     }
+-    protect::install(env, vpn_service);
++    if !protect::install(env, vpn_service) {
++        let _ = env.exception_clear();
++        owner::clear();
++        protect::clear();
++        set_error("TUN socket protector unavailable".into());
++        return -1;
++    }
+     match tun2socks::start(fd, dns_port as u16) {
+         Ok(()) => 0,
+         Err(_) => { owner::clear(); protect::clear(); set_error("TUN initialization failed".into()); -1 }
+--- a/src/protect.rs
++++ b/src/protect.rs
+@@ -7,6 +7,18 @@
+ //! The `SocketProtector` trait and registry only exist on Android in
+ //! upstream meow-common; this module compiles to no-op stubs elsewhere
+ //! so the cdylib still type-checks against the host target.
++
++// Acquisition failure must never publish or claim a protector.
++#[cfg(any(target_os = "android", test))]
++fn install_result<T, E>(candidate: Result<T, E>, publish: impl FnOnce(T)) -> bool {
++    match candidate {
++        Ok(value) => {
++            publish(value);
++            true
++        }
++        Err(_) => false,
++    }
++}
+ 
+ #[cfg(target_os = "android")]
+ mod inner {
+@@ -57,16 +69,19 @@
+         }
+     }
+ 
+-    pub(super) fn install(env: &jni::JNIEnv, service: &jni::objects::JObject) {
+-        match VpnSocketProtector::new(env, service) {
+-            Ok(p) => {
+-                meow_common::set_socket_protector(Arc::new(p));
+-                crate::logging::bridge_log("protect: SocketProtector installed");
+-            }
+-            Err(e) => {
+-                crate::logging::bridge_log(&format!("protect: install failed: {e}"));
+-            }
++    pub(super) fn install(env: &mut jni::JNIEnv, service: &jni::objects::JObject) -> bool {
++        if service.is_null() || env.get_object_class(service).and_then(|class| env.get_method_id(class, "protect", "(I)Z")).is_err() {
++            crate::logging::bridge_log("protect: callback unavailable");
++            return false;
+         }
++        let installed = super::install_result(VpnSocketProtector::new(env, service), |p| {
++            meow_common::set_socket_protector(Arc::new(p));
++            crate::logging::bridge_log("protect: SocketProtector installed");
++        });
++        if !installed {
++            crate::logging::bridge_log("protect: install failed");
++        }
++        installed
+     }
+ 
+     pub(super) fn clear() {
+@@ -77,17 +92,36 @@
+ 
+ #[cfg(not(target_os = "android"))]
+ mod inner {
+-    pub(super) fn install(_env: &jni::JNIEnv, _service: &jni::objects::JObject) {}
++    pub(super) fn install(_env: &mut jni::JNIEnv, _service: &jni::objects::JObject) -> bool {
++        true
++    }
+     pub(super) fn clear() {}
+ }
+ 
+ /// Install the global protector. Called from `nativeStartTun2Socks` with the
+ /// live `VpnService` reference; safe to call again across VPN restarts.
+-pub fn install(env: &jni::JNIEnv, service: &jni::objects::JObject) {
+-    inner::install(env, service);
++pub fn install(env: &mut jni::JNIEnv, service: &jni::objects::JObject) -> bool {
++    inner::install(env, service)
+ }
+ 
+ /// Remove the protector on VPN tear-down.
+ pub fn clear() {
+     inner::clear();
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::install_result;
++    use std::cell::Cell;
++
++    #[test]
++    fn acquisition_failure_never_publishes_or_claims_protection() {
++        let published = Cell::new(false);
++        let failed = install_result::<u8, _>(Err("synthetic JNI failure"), |_| published.set(true));
++        assert!(!failed);
++        assert!(!published.get());
++        let ok = install_result::<_, ()>(Ok(7), |value| published.set(value == 7));
++        assert!(ok);
++        assert!(published.get());
++    }
++}

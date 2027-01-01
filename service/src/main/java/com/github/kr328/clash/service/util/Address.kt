@@ -14,6 +14,15 @@ fun InetAddress.asSocketAddressText(port: Int): String {
     }
 }
 
+/** Meow's system DNS accepts bare IP tokens, including numeric IPv6 scope.
+ * Mihomo's dynamic DNS observer still expects host:port endpoints. */
+internal fun InetAddress.asDnsServerText(rust: Boolean): String =
+    if (!rust) asSocketAddressText(53) else when (this) {
+        is Inet6Address -> numericToTextFormat(this)
+        is Inet4Address -> hostAddress
+        else -> throw IllegalArgumentException("Unsupported Inet type ${this.javaClass}")
+    }
+
 private const val INT16SZ = 2
 private const val INADDRSZ = 16
 private fun numericToTextFormat(address: Inet6Address): String {

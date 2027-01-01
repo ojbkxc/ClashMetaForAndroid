@@ -62,6 +62,89 @@ fn common_native_parameters_reach_pinned_loader() {
         assert_eq!(cfg.rules.len(), 1);
         assert_eq!(cfg.rules[0].adapter(), "Routes");
     });
+    // Same derived fixture as the pinned Mihomo test: integer HY2 range.
+    for port in [1, 8443, 65535] {
+        let source = std::str::from_utf8(source).unwrap().replacen(
+            "ports: '8443-8444'",
+            &format!("ports: {port}"),
+            1,
+        );
+        let prepared = normalize(source.as_bytes(), Origin::Fetched).unwrap();
+        assert_eq!(prepared.primary_bytes(), source.as_bytes());
+        let runtime = checked_runtime(source.as_bytes()).unwrap();
+        assert_eq!(prepared.runtime_bytes(), runtime.as_bytes());
+        crate::validate_config(runtime.clone()).expect("pinned HY2 numeric hopping port");
+        let stripped = crate::engine::strip_and_inject_with_policy(
+            &runtime,
+            crate::engine::DnsUpstreams::Profile,
+            false,
+            &crate::engine::CaptivePortalPolicy::disabled(),
+        )
+        .unwrap();
+        crate::block_on_worker(async move {
+            let cfg = meow_config::load_config_from_str(&stripped).await.unwrap();
+            let actual = cfg.raw.proxies.as_ref().unwrap();
+            assert_eq!(actual[0]["ports"], json!(port));
+            assert_eq!(actual[0]["port"], json!(8443));
+            assert_eq!(actual[0]["skip-cert-verify"], json!(false));
+            assert!(cfg.proxies.contains_key("HY2-zero"));
+            assert!(cfg.proxies.contains_key("Routes"));
+            assert_eq!(cfg.rules[0].adapter(), "Routes");
+            assert!(cfg.listeners.named.is_empty());
+        });
+    }
+    // Android passes engine-specific literals, not Mihomo's host:port text.
+    let literal = ["192.0.2.53", "fe80:0:0:0:0:0:0:1%7"].map(str::to_owned);
+    let old = ["192.0.2.53:53", "[fe80:0:0:0:0:0:0:1%7]:53"].map(str::to_owned);
+    assert!(crate::system_dns::parse_servers(&old).is_empty());
+    let addresses = crate::system_dns::parse_servers(&literal);
+    assert_eq!(addresses.len(), 2);
+    assert_eq!(addresses[0], "192.0.2.53:53".parse().unwrap());
+    assert_eq!(addresses[1], "[fe80::1%7]:53".parse().unwrap());
+    // Actual policy resolver: overlapping selectors use the last-written
+    // apex slot and the wildcard's subdomain slot, regardless of JSON sorting.
+    for exact_first in [true, false] {
+        let n = if exact_first {
+            "    corp.example: 192.0.2.1\n    '+.corp.example': [192.0.2.2, 192.0.2.3]\n"
+        } else {
+            "    '+.corp.example': [192.0.2.2, 192.0.2.3]\n    corp.example: 192.0.2.1\n"
+        };
+        let p = n.replace("192.0.2.", "198.51.100.");
+        let raw = format!("{}dns:\n  enable: true\n  nameserver: [192.0.2.53]\n  proxy-server-nameserver: [198.51.100.53]\n  nameserver-policy:\n{n}  proxy-server-nameserver-policy:\n{p}", std::str::from_utf8(source).unwrap());
+        let prepared = normalize(raw.as_bytes(), Origin::Fetched).unwrap();
+        assert_eq!(prepared.primary_bytes(), raw.as_bytes());
+        let runtime = checked_runtime(raw.as_bytes()).unwrap();
+        assert_eq!(prepared.runtime_bytes(), runtime.as_bytes());
+        let stripped = crate::engine::strip_and_inject_with_policy(
+            &runtime,
+            crate::engine::DnsUpstreams::Profile,
+            false,
+            &crate::engine::CaptivePortalPolicy::disabled(),
+        )
+        .unwrap();
+        crate::block_on_worker(async move {
+            let cfg = meow_config::load_config_from_str(&stripped).await.unwrap();
+            let normal = cfg.dns.resolver.nameserver_policy().unwrap();
+            let proxy = cfg
+                .dns
+                .proxy_resolver
+                .as_ref()
+                .unwrap()
+                .nameserver_policy()
+                .unwrap();
+            for policy in [normal, proxy] {
+                assert_eq!(
+                    policy.lookup("corp.example").unwrap().nameservers.len(),
+                    if exact_first { 2 } else { 1 }
+                );
+                assert_eq!(
+                    policy.lookup("a.corp.example").unwrap().nameservers.len(),
+                    2
+                );
+                assert!(policy.lookup("unrelated.example").is_none());
+            }
+        });
+    }
     let source = include_bytes!("../native-parameter-fixture/vless_empty_encryption.yaml");
     let prepared = normalize(source, Origin::Fetched).expect("synthetic VLESS encryption fixture");
     assert_eq!(prepared.primary_bytes(), source);

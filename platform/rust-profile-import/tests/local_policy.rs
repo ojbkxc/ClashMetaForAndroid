@@ -144,3 +144,29 @@ fn maximum_authored_rule_set_is_preserved_without_overlay_or_reordering() {
     assert_eq!(prepared.source_digest, digest(&source));
     assert_eq!(prepared.runtime_digest, digest(prepared.runtime_bytes()));
 }
+
+#[test]
+fn local_policy_overlay_keeps_authored_dns_priority_and_actual_digest() {
+    let source = br#"mode: rule
+proxies: [{name: Test, type: anytls, server: example.invalid, port: 443, password: synthetic}]
+rules: ['MATCH,REJECT']
+dns:
+  enable: true
+  nameserver: [192.0.2.53]
+  nameserver-policy:
+    corp.example: 192.0.2.1
+    '+.corp.example': [192.0.2.2, 192.0.2.3]
+"#;
+    let req = LocalPolicyRequest {
+        profile_id: "11111111-1111-4111-8111-111111111111".into(),
+        revision: "22222222-2222-4222-8222-222222222222".into(),
+        source_digest: digest(source),
+        websites: vec![],
+        apps: vec![],
+    };
+    let prepared = prepare_local_policy(source, &req).unwrap();
+    let runtime = std::str::from_utf8(prepared.runtime_bytes()).unwrap();
+    assert!(runtime.contains(r#""nameserver-policy":{"corp.example":"192.0.2.1","+.corp.example":["192.0.2.2","192.0.2.3"]}"#));
+    assert_eq!(prepared.source_digest, digest(source));
+    assert_eq!(prepared.runtime_digest, digest(prepared.runtime_bytes()));
+}

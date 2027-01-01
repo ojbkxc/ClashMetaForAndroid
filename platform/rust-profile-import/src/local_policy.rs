@@ -420,7 +420,7 @@ pub fn prepare_local_policy(
 
     let map = tree.as_object_mut().ok_or(PolicyError::Format)?;
     map.insert("rules".into(), Value::Array(raw));
-    let yaml = crate::runtime_json(&tree).ok_or(PolicyError::Format)?;
+    let yaml = crate::runtime_json(&tree, source).ok_or(PolicyError::Format)?;
     if yaml.len() > MAX_INPUT {
         return Err(PolicyError::TooLarge);
     }

@@ -129,3 +129,46 @@ fn disable_reuse_requires_exact_boolean() {
         );
     }
 }
+
+#[test]
+fn hysteria2_single_numeric_hopping_port_preserves_authored_scalar() {
+    for port in [1, 8443, 65535] {
+        let source = std::str::from_utf8(SHARED).unwrap().replacen(
+            "ports: '8443-8444'",
+            &format!("ports: {port}"),
+            1,
+        );
+        for origin in [Origin::Fetched, Origin::LocalFile] {
+            let normalized = normalize(source.as_bytes(), origin).unwrap();
+            assert_eq!(normalized.primary_bytes(), source.as_bytes());
+            assert_eq!(
+                normalize_primary_bytes(source.as_bytes(), origin).unwrap(),
+                source.as_bytes()
+            );
+            let value: Value = serde_json::from_slice(normalized.runtime_bytes()).unwrap();
+            assert_eq!(value["proxies"][0]["ports"], json!(port));
+            assert_eq!(value["proxies"][0]["port"], json!(8443));
+            assert_eq!(value["proxies"][0]["skip-cert-verify"], json!(false));
+        }
+    }
+    for invalid in [
+        json!(0),
+        json!(65536),
+        json!(-1),
+        json!(1.5),
+        json!(true),
+        json!(null),
+    ] {
+        let mut tree = checked_native_tree(SHARED).unwrap();
+        let expected = if invalid.is_null() || invalid.is_f64() {
+            ImportError::Format
+        } else {
+            ImportError::NodeOptions
+        };
+        tree["proxies"][0]["ports"] = invalid;
+        assert_eq!(
+            checked_runtime(&serde_json::to_vec(&tree).unwrap()).err(),
+            Some(expected)
+        );
+    }
+}

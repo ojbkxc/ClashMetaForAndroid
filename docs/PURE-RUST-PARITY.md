@@ -137,3 +137,5 @@ native owner 仅 MeowCore。基线 15 个方法和新增的 nativeProfile 共 16
 - Rust Android 生命周期（main 开发中）：停止先注销控制端点及就绪信息，Native owner 和控制凭据回读确认退休后才允许重新启动。停止未确认时保留 Native 所有权、阻止配置切换后直接再启动；仅关闭 Kotlin 持有的 TUN dup，原 Android descriptor 仍由原拥有者关闭。普通清理错误用有限补充码保留原始安全错误，取消与严重异常原样传播；Go 行为不变。该回读只证明 Native 引擎所有权退休，不证明全部 Native worker/TUN 退出时限，也不替代设备验收。
 
 - 国际化域名兼容：纯 Rust 运行配置对 `DOMAIN`、`DOMAIN-SUFFIX` 中合法非 ASCII 域名执行严格 IDNA/UTS #46 ASCII 转换；保留原订阅字节、规则顺序和策略目标，不删除规则，也不转换关键字、正则或通配符规则。非法国际化域名继续拒绝。合成样本验证原生加载和域名边界匹配；不等同于 Go 的全部匹配语义或 Android 真机连接验收。
+
+- 基础访问对照 Go 的开发增量：HY2 显式 `port` 配合 `ports` 为合法单一整数（1–65535）时保留原标量与 TLS/认证；拒绝无效值。运行态保留两个 DNS 策略映射的文档顺序（重叠域名按固定内核已有的后写优先规则），其他映射和节点指纹保持原有规范。Android 物理网络 DNS 通知为 Go 保留原 `host:port` 表示，为 Rust 传递固定 Meow 接受的裸 IP 与数字 IPv6 scope。TUN 的 JNI socket protector 安装失败时明确停止启动，不把未保护的连接报告成功。以上为源码和合成回归范围；仍需同源 Android ARM64 与真实设备验证 DNS、协议连接、流量和重启，不等同于全部 Go 功能已经移植。
