@@ -105,6 +105,26 @@ class HomeTrafficHistoryCardIntegrationTest {
         assertTrue(remote.contains("resource.isCurrent(remote)"))
     }
 
+    @Test fun collapsingTheCardClosesConnectionsAndHidesBothTheHeaderActionsAndBody() {
+        val click = card.substringAfter("heading.setOnClickListener {").substringBefore("\n        }")
+        assertTrue(click.contains("collapsed = !collapsed"))
+        assertTrue(click.contains("if (collapsed) leaveConnections()"))
+        assertTrue(click.contains("updateDisclosure()"))
+        assertFalse(click.contains("history.selectPeriod"))
+        assertTrue(card.contains("private var collapsed = false"))
+        assertTrue(card.contains("body.visibility = if (collapsed) GONE else VISIBLE"))
+        assertTrue(card.contains("ViewCompat.setStateDescription(heading"))
+        assertTrue(card.contains("body.addView(HorizontalScrollView"))
+        assertTrue(card.contains("body.addView(connections.pager"))
+        assertTrue(card.contains("body.addView(more,"))
+        assertTrue(card.contains("!collapsed && group == Group.Connections"))
+        val folded = card.substringAfter("private fun render()").substringAfter("if (collapsed) {")
+            .substringBefore("val canOpen =")
+        for (view in listOf("periodSelector", "scope", "historyAction"))
+            assertTrue(folded.contains("$view.visibility = GONE"))
+        assertTrue(folded.contains("return"))
+    }
+
     @Test fun headingAndPeriodControlsRemainAccessibleAtTargetWidths() {
         val button = card.substringAfter("private val historyAction = ImageButton(context).apply")
             .substringBefore("private val periodSelector")
@@ -148,7 +168,8 @@ class HomeTrafficHistoryCardIntegrationTest {
             val estimatedClear = 48
             val trailing = estimatedPeriods + estimatedClear
             assertTrue(trailing <= available)
-            val primary = (104 * scale).roundToInt()
+            // Allow for the localised title, 20 dp arrow, 4 dp gap and rounding.
+            val primary = (92 * scale + 26).roundToInt()
             val arrange = HomeSummaryGeometry.arrange(available, trailing, primary, 8)
             if (arrange.stacked) assertEquals(available, arrange.primaryWidth)
             else assertTrue(arrange.primaryWidth >= primary)

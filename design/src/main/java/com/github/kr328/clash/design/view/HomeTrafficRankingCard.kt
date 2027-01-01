@@ -68,6 +68,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     }
     private var group = Group.Apps
     private var expanded = false
+    private var collapsed = false
     private val presentation = HomeTrafficRankingPresentation()
     private val history = HomeTrafficHistoryPresentation()
     private var snapshot: ActiveTrafficRanking? = null
@@ -164,10 +165,39 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         orientation = VERTICAL
         setBackgroundResource(R.drawable.bg_home_dashboard_card)
         setPadding(dp(16), dp(14), dp(16), dp(8))
+        val body = LinearLayout(context).apply { orientation = VERTICAL }
         val title = text(15.5f, primary, medium = true).apply {
             setText(R.string.home_rank_title)
+        }
+        val arrow = ImageView(context).apply {
+            setImageResource(R.drawable.ic_settings_disclosure)
+            imageTintList = ColorStateList.valueOf(muted)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val heading = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = headerTarget
+            isFocusable = true
+            setBackgroundResource(R.drawable.bg_home_card_press)
+            addView(title, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+            addView(arrow, LayoutParams(dp(20), dp(20)).apply { marginStart = dp(4) })
             androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
         }
+        fun updateDisclosure() {
+            arrow.rotation = if (collapsed) 0f else 180f
+            androidx.core.view.ViewCompat.setStateDescription(heading, context.getString(
+                if (collapsed) R.string.local_purpose_section_collapsed else R.string.local_purpose_section_expanded
+            ))
+            body.visibility = if (collapsed) GONE else VISIBLE
+        }
+        heading.setOnClickListener {
+            collapsed = !collapsed
+            if (collapsed) leaveConnections()
+            updateDisclosure()
+            render()
+        }
+        updateDisclosure()
         periodTabs = HomeTrafficHistoryPresentation.periodOrder.map { period ->
             Button(context).apply {
                 text = when (period) {
@@ -202,10 +232,12 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             }
         }
         addView(HomeAdaptiveSummaryRow(context).apply {
-            primaryTextWidthDp = 104f
+            // The measured title already includes locale and font scaling.
+            primaryTextWidthDp = 0f
+            primaryChromeWidthDp = title.paint.measureText(title.text.toString()) / resources.displayMetrics.density + 26f
             addView(LinearLayout(context).apply {
                 orientation = VERTICAL
-                addView(title)
+                addView(heading)
                 scope.layoutParams = spaced(2)
                 addView(scope)
             })
@@ -250,17 +282,17 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 }
             }
         // Natural labels remain readable at large fonts; fill the row when they fit.
-        addView(HorizontalScrollView(context).apply {
+        body.addView(HorizontalScrollView(context).apply {
             isFillViewport = true
             isHorizontalScrollBarEnabled = false
             addView(selector, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         }, spaced(4))
-        addView(View(context).apply { setBackgroundColor(stroke) }, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)))
-        addView(hint, spaced(8))
-        addView(list, spaced(2))
-        addView(connectionList, spaced(2))
-        addView(connections.pager, spaced(2))
-        addView(moreDivider, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(2) })
+        body.addView(View(context).apply { setBackgroundColor(stroke) }, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)))
+        body.addView(hint, spaced(8))
+        body.addView(list, spaced(2))
+        body.addView(connectionList, spaced(2))
+        body.addView(connections.pager, spaced(2))
+        body.addView(moreDivider, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(2) })
         more.apply {
             gravity = Gravity.CENTER
             minHeight = dp(48)
@@ -269,7 +301,8 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             setBackgroundResource(R.drawable.bg_home_card_press)
             setOnClickListener { expanded = !expanded; render() }
         }
-        addView(more, spaced(2))
+        body.addView(more, spaced(2))
+        addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         render()
     }
 
@@ -288,7 +321,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     }
 
     fun connectionsVisible(profileId: String?): Boolean =
-        group == Group.Connections && hasVisibleRanking(profileId)
+        !collapsed && group == Group.Connections && hasVisibleRanking(profileId)
 
     private fun hasVisibleRanking(profileId: String?): Boolean {
         val past = historyView()
@@ -491,6 +524,13 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val past = historyView()
         renderedHistoryStatus = past.status
         val hasSnapshot = past.visible || snapshot != null
+        visibility = if (hasSnapshot) VISIBLE else GONE
+        if (collapsed) {
+            scope.visibility = GONE
+            periodSelector.visibility = GONE
+            historyAction.visibility = GONE
+            return
+        }
         val canOpen = if (past.visible) past.canOpenActiveConnections else live
         if (!canOpen) leaveConnections()
         val showingConnections = group == Group.Connections
@@ -510,7 +550,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             isEnabled = canOpen
             alpha = if (canOpen) 1f else 0.45f
         }
-        visibility = if (hasSnapshot) VISIBLE else GONE
         list.visibility = if (showingConnections) GONE else VISIBLE
         connectionList.visibility = if (showingConnections) VISIBLE else GONE
         val canRefresh = showingConnections || past.status == HomeTrafficHistoryPresentation.Status.PREVIOUS ||
