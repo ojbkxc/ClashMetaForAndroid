@@ -91,6 +91,12 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private val scope = text(12f, muted).apply {
         visibility = GONE
     }
+    private val headerTarget = dp(48)
+    private val headerIcon = dp(18)
+    private val headerInset = (headerTarget - headerIcon) / 2
+
+    private fun headerButtonParams() = LayoutParams(headerTarget, headerTarget)
+
     private val historyAction = ImageButton(context).apply {
         scaleType = ImageView.ScaleType.CENTER_INSIDE
         setImageResource(R.drawable.ic_home_broom)
@@ -98,7 +104,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         contentDescription = context.getString(R.string.home_history_clear)
         minimumWidth = dp(48)
         minimumHeight = dp(48)
-        setPadding(dp(15), dp(15), dp(15), dp(15))
+        setPadding(headerInset, headerInset, headerInset, headerInset)
         background = RippleDrawable(
             ColorStateList.valueOf(primary and 0x1fffffff),
             null,
@@ -124,11 +130,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private val periodSelector = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = GradientDrawable().apply {
-            cornerRadius = dp(11).toFloat()
-            setColor(idleBg)
-        }
-        setPadding(dp(2), dp(2), dp(2), dp(2))
         visibility = GONE
     }
     private val periodTabs: List<TextView>
@@ -167,7 +168,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             setText(R.string.home_rank_title)
             androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
         }
-        periodTabs = HomeTrafficHistoryPresentation.periodOrder.mapIndexed { index, period ->
+        periodTabs = HomeTrafficHistoryPresentation.periodOrder.map { period ->
             Button(context).apply {
                 text = when (period) {
                     TrafficHistoryPeriod.TODAY -> "D"
@@ -180,7 +181,8 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                     TrafficHistoryPeriod.LAST_MONTH -> R.string.home_history_last_month
                 })
                 isAllCaps = false
-                textSize = 11.5f
+                textSize = 12f
+                includeFontPadding = false
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 maxLines = 1
                 minWidth = dp(48)
@@ -188,12 +190,9 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 minHeight = dp(48)
                 minimumHeight = dp(48)
                 backgroundTintList = null
-                setPadding(dp(4), 0, dp(4), 0)
                 isFocusable = true
                 gravity = Gravity.CENTER
-                periodSelector.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48)).apply {
-                    if (index > 0) marginStart = dp(2)
-                })
+                periodSelector.addView(this, headerButtonParams())
                 setOnClickListener {
                     if (historyView().period == period) return@setOnClickListener
                     history.selectPeriod(period)
@@ -214,9 +213,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 addView(periodSelector, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-                addView(historyAction, LayoutParams(dp(48), dp(48)).apply {
-                    marginStart = dp(4)
-                })
+                addView(historyAction, headerButtonParams())
             }, android.view.ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val selector = LinearLayout(context).apply {
@@ -459,12 +456,22 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private fun stylePeriodTab(tab: TextView, selected: Boolean, enabled: Boolean) {
         tab.isSelected = selected
         tab.setTextColor(if (selected) selectedText else muted)
-        tab.background = insetPill(
-            fillColor = if (selected) selectedBg else 0x00000000,
-            rippleColor = if (selected) selectedText and 0x33ffffff else primary and 0x1fffffff,
-            cornerRadiusDp = 9,
-            insetVerticalDp = 6,
+        // Match the broom at normal scale. Allow the chip to grow around enlarged text.
+        val glyph = maxOf(headerIcon, kotlin.math.ceil(tab.paint.fontSpacing).toInt() + dp(2))
+        val inset = ((headerTarget - glyph) / 2).coerceAtLeast(0)
+        val chip = GradientDrawable().apply {
+            cornerRadius = dp(5).toFloat()
+            setColor(if (selected) selectedBg else idleBg)
+        }
+        tab.background = RippleDrawable(
+            ColorStateList.valueOf(primary and 0x14ffffff),
+            InsetDrawable(chip, inset),
+            GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0xffffffff.toInt())
+            },
         )
+        tab.setPadding(0, 0, 0, 0)
         tab.isEnabled = enabled
     }
 
@@ -772,25 +779,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             addView(details, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
         return Row(container, details, icon, name, total, bytes, bar)
-    }
-
-    private fun insetPill(
-        fillColor: Int,
-        rippleColor: Int,
-        cornerRadiusDp: Int,
-        insetVerticalDp: Int,
-        strokeColor: Int = 0,
-    ): InsetDrawable {
-        val ripple = RippleDrawable(
-            ColorStateList.valueOf(rippleColor),
-            GradientDrawable().apply {
-                cornerRadius = dp(cornerRadiusDp).toFloat()
-                setColor(fillColor)
-                if (strokeColor != 0) setStroke(dp(1), strokeColor)
-            },
-            null,
-        )
-        return InsetDrawable(ripple, 0, dp(insetVerticalDp), 0, dp(insetVerticalDp))
     }
 
     private class UnderlineIndicator(

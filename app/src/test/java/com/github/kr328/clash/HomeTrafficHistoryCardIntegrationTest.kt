@@ -114,7 +114,11 @@ class HomeTrafficHistoryCardIntegrationTest {
         assertTrue(button.contains("isClickable = true"))
         assertTrue(button.contains("minimumWidth = dp(48)"))
         assertTrue(button.contains("minimumHeight = dp(48)"))
-        assertTrue(button.contains("setPadding(dp(15), dp(15), dp(15), dp(15))"))
+        assertTrue(card.contains("private val headerTarget = dp(48)"))
+        assertTrue(card.contains("private val headerIcon = dp(18)"))
+        assertTrue(card.contains("private val headerInset = (headerTarget - headerIcon) / 2"))
+        assertTrue(card.contains("headerButtonParams() = LayoutParams(headerTarget, headerTarget)"))
+        assertTrue(button.contains("setPadding(headerInset, headerInset, headerInset, headerInset)"))
         assertTrue(card.contains("R.drawable.ic_home_sync_outline"))
         val periods = card.substringAfter("periodTabs = HomeTrafficHistoryPresentation.periodOrder")
             .substringBefore("addView(HomeAdaptiveSummaryRow(context).apply")
@@ -127,20 +131,22 @@ class HomeTrafficHistoryCardIntegrationTest {
         assertTrue(periods.contains("R.string.home_history_last_month"))
         assertTrue(periods.contains("minimumWidth = dp(48)"))
         assertTrue(periods.contains("minimumHeight = dp(48)"))
-        assertTrue(periods.contains("periodSelector.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48))"))
+        assertTrue(periods.contains("periodSelector.addView(this, headerButtonParams())"))
         val header = card.substringAfter("addView(HomeAdaptiveSummaryRow(context).apply")
             .substringBefore("val selector = LinearLayout(context).apply")
         assertTrue(header.indexOf("addView(periodSelector") in 0 until header.indexOf("addView(historyAction"))
-        assertTrue(header.contains("addView(historyAction, LayoutParams(dp(48), dp(48))"))
+        assertTrue(header.contains("addView(historyAction, headerButtonParams())"))
         val periodStyle = card.substringAfter("private fun stylePeriodTab(").substringBefore("private fun styleCategoryTab(")
-        assertTrue(periodStyle.contains("insetVerticalDp = 6"))
+        assertTrue(periodStyle.contains("maxOf(headerIcon, kotlin.math.ceil(tab.paint.fontSpacing)"))
+        assertTrue(periodStyle.contains("InsetDrawable(chip, inset)"))
+        assertTrue(periodStyle.contains("tab.setPadding(0, 0, 0, 0)"))
         assertFalse(card.contains("home_history_sampled_scope"))
         assertTrue(card.contains("context.resolveThemedColor"))
         for (screen in listOf(320, 360, 393, 412)) for (scale in listOf(1f, 1.3f, 1.5f)) {
             val available = screen - 32 - 32
-            val estimatedPeriods = (48 * 3 + 4 + 4)
+            val estimatedPeriods = 48 * 3
             val estimatedClear = 48
-            val trailing = estimatedPeriods + 4 + estimatedClear
+            val trailing = estimatedPeriods + estimatedClear
             assertTrue(trailing <= available)
             val primary = (104 * scale).roundToInt()
             val arrange = HomeSummaryGeometry.arrange(available, trailing, primary, 8)
