@@ -99,7 +99,7 @@ pub fn inject_into_json_rules(raw_rules_json: &str, extra_lines: &[String]) -> O
     if extra_lines.is_empty() {
         return Some(raw_rules_json.to_string());
     }
-    let mut rules: Vec<Value> = serde_json::from_str(raw_rules_json).ok()?;
+    let mut rules: Vec<Value> = serde_json::from_slice(raw_rules_json.as_bytes()).ok()?;
     let insert_at = rules
         .last()
         .and_then(Value::as_str)
@@ -228,6 +228,14 @@ mod tests {
         assert!(LocalRouteRule::normalize("app", "a,b", "DIRECT").is_err());
         assert!(LocalRouteRule::normalize("domain", "not-a-domain", "DIRECT").is_err());
         assert!(LocalRouteRule::normalize("domain", "site.example", "bad,target").is_err());
+    }
+
+    #[test]
+    fn json_routes_keep_unicode_and_reject_malformed_rules() {
+        let extra = ["DOMAIN,example.org,节点".to_owned()];
+        let rules = inject_into_json_rules(r#"["\u0046INAL,兜底"]"#, &extra).unwrap();
+        assert_eq!(rules, r#"["DOMAIN,example.org,节点","FINAL,兜底"]"#);
+        assert!(inject_into_json_rules(r#"["FINAL,兜底",]"#, &extra).is_none());
     }
 
     #[test]

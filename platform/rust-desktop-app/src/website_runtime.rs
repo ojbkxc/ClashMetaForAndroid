@@ -281,7 +281,7 @@ impl PreparedWebsiteRuntime {
         });
         let runtime = std::str::from_utf8(prepared.runtime_bytes())
             .map_err(|_| "website draft runtime unsupported")?;
-        let runtime_tree: Value = serde_json::from_str(runtime)
+        let runtime_tree: Value = serde_json::from_slice(runtime.as_bytes())
             .map_err(|_| "website draft runtime unsupported")?;
         if runtime_tree.get("rules").and_then(Value::as_array) != Some(raw_rules) {
             return Err("website draft normalized rules changed");

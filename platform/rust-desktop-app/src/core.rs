@@ -1310,7 +1310,7 @@ pub(crate) fn split_top_level_json_entries(json: &str) -> Option<Vec<(String, &s
             return None;
         }
         let key_end = scan_json_string(bytes, i)?;
-        let key: String = serde_json::from_str(&json[i..key_end]).ok()?;
+        let key: String = serde_json::from_slice(&bytes[i..key_end]).ok()?;
         i = key_end;
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
             i += 1;
@@ -1530,6 +1530,16 @@ fn stage_geo_files(data_dir: &Path, work_dir: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn runtime_entries_decode_escaped_keys_and_preserve_raw_utf8() {
+        let json = r#"{"\u0072ules" : ["FINAL,节点"],"区域":"香港"}"#;
+        let entries = split_top_level_json_entries(json).unwrap();
+        assert_eq!(entries[0].0, "rules");
+        assert_eq!(entries[0].1, r#""\u0072ules" : ["FINAL,节点"]"#);
+        assert_eq!(entries[1].0, "区域");
+        assert!(split_top_level_json_entries(r#"{"\uZZZZ":[]}"#).is_none());
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         static SEQ: AtomicU64 = AtomicU64::new(0);

@@ -644,7 +644,7 @@ fn describe_import_error(err: ImportError) -> String {
 
 fn looks_like_desktop_native_clash(text: &str) -> bool {
     if text.starts_with('{') {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
+        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(text.as_bytes()) {
             if let Some(obj) = val.as_object() {
                 return obj.contains_key("proxies")
                     || obj.contains_key("proxy-providers")
