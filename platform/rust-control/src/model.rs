@@ -68,14 +68,11 @@ fn decode_id(s: &str) -> Result<[u8; 16], ErrorCode> {
     Ok(out)
 }
 
+#[path = "../../rust-shared/hex_util.rs"]
+mod hex_util;
+
 fn encode_id(bytes: &[u8; 16]) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(32);
-    for b in bytes {
-        // String's formatter is infallible.
-        let _ = write!(out, "{b:02x}");
-    }
-    out
+    hex_util::hex_lower(bytes)
 }
 
 macro_rules! ids {

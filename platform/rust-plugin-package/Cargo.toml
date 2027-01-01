@@ -25,3 +25,9 @@ offline-publisher = []
 name = "lxseek-plugin-publisher"
 path = "src/bin/lxseek-plugin-publisher.rs"
 required-features = ["offline-publisher"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "symbols"

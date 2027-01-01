@@ -8,7 +8,7 @@ use crate::{
     local_targets::{checked_static_targets, current_target, LocalTarget, LocalTargetError},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "local_policy_catalog.rs"]
@@ -225,58 +225,62 @@ fn authored(raw: &str, terminal: bool) -> Result<ExpectedRule, PolicyError> {
         })
     };
     match kind {
-        "DOMAIN" if flags.is_empty() => {
+        "DOMAIN" | "DOMAIN-SUFFIX" | "DOMAIN-KEYWORD" if flags.is_empty() => {
             if !payload.is_ascii() {
                 return Err(PolicyError::Unsupported);
             }
-            rule("Domain", payload.to_ascii_lowercase())
+            let api_kind = match kind {
+                "DOMAIN" => "Domain",
+                "DOMAIN-SUFFIX" => "DomainSuffix",
+                _ => "DomainKeyword",
+            };
+            rule(api_kind, payload.to_ascii_lowercase())
         }
-        "DOMAIN-SUFFIX" if flags.is_empty() => {
-            if !payload.is_ascii() {
-                return Err(PolicyError::Unsupported);
-            }
-            rule("DomainSuffix", payload.to_ascii_lowercase())
-        }
-        "DOMAIN-KEYWORD" if flags.is_empty() => {
-            if !payload.is_ascii() {
-                return Err(PolicyError::Unsupported);
-            }
-            rule("DomainKeyword", payload.to_ascii_lowercase())
-        }
-        "DOMAIN-WILDCARD" if flags.is_empty() => rule("DomainWildcard", payload.into()),
         "GEOSITE"
             if flags.is_empty()
                 || (flags.len() == 1 && flags[0].eq_ignore_ascii_case("no-resolve")) =>
         {
             rule("GeoSite", payload.to_ascii_lowercase())
         }
-        "GEOIP" if flags.len() <= 2 && all_known_flags => rule(
-            if has_src { "SrcGeoIP" } else { "GeoIP" },
+        "GEOIP" | "SRC-GEOIP" if flags.len() <= 2 && all_known_flags => rule(
+            if kind == "SRC-GEOIP" || has_src {
+                "SrcGeoIP"
+            } else {
+                "GeoIP"
+            },
             payload.to_ascii_uppercase(),
         ),
-        "SRC-GEOIP" if flags.len() <= 2 && all_known_flags => {
-            rule("SrcGeoIP", payload.to_ascii_uppercase())
-        }
-        "IP-CIDR" | "IP-CIDR6" if flags.len() <= 2 && all_known_flags => rule(
-            if has_src { "SrcIPCIDR" } else { "IPCIDR" },
+        "IP-CIDR" | "IP-CIDR6" | "SRC-IP-CIDR" if flags.len() <= 2 && all_known_flags => rule(
+            if kind == "SRC-IP-CIDR" || has_src {
+                "SrcIPCIDR"
+            } else {
+                "IPCIDR"
+            },
             payload.into(),
         ),
-        "SRC-IP-CIDR" if flags.len() <= 2 && all_known_flags => rule("SrcIPCIDR", payload.into()),
-        "IP-SUFFIX" if flags.len() <= 2 && all_known_flags => rule(
-            if has_src { "SrcIPSuffix" } else { "IPSuffix" },
+        "IP-SUFFIX" | "SRC-IP-SUFFIX" if flags.len() <= 2 && all_known_flags => rule(
+            if kind == "SRC-IP-SUFFIX" || has_src {
+                "SrcIPSuffix"
+            } else {
+                "IPSuffix"
+            },
             payload.into(),
         ),
-        "SRC-IP-SUFFIX" if flags.len() <= 2 && all_known_flags => {
-            rule("SrcIPSuffix", payload.into())
+        _ if flags.is_empty() => {
+            let api_kind = match kind {
+                "DOMAIN-WILDCARD" => "DomainWildcard",
+                "SRC-PORT" => "SrcPort",
+                "DST-PORT" => "DstPort",
+                "IN-PORT" => "InPort",
+                "IN-NAME" => "InName",
+                "IN-TYPE" => "InType",
+                "IN-USER" => "InUser",
+                "NETWORK" => "Network",
+                "DSCP" => "DSCP",
+                _ => return Err(PolicyError::Format),
+            };
+            rule(api_kind, payload.into())
         }
-        "SRC-PORT" if flags.is_empty() => rule("SrcPort", payload.into()),
-        "DST-PORT" if flags.is_empty() => rule("DstPort", payload.into()),
-        "IN-PORT" if flags.is_empty() => rule("InPort", payload.into()),
-        "IN-NAME" if flags.is_empty() => rule("InName", payload.into()),
-        "IN-TYPE" if flags.is_empty() => rule("InType", payload.into()),
-        "IN-USER" if flags.is_empty() => rule("InUser", payload.into()),
-        "NETWORK" if flags.is_empty() => rule("Network", payload.into()),
-        "DSCP" if flags.is_empty() => rule("DSCP", payload.into()),
         _ => Err(PolicyError::Format),
     }
 }
@@ -519,9 +523,10 @@ pub fn prepare_local_policy(
 /// it must never be exposed across Binder/UI/logs.
 pub fn prepare_local_policy_wire(source: &[u8], request: &[u8]) -> String {
     fn fail(error: PolicyError) -> String {
-        json!({"ok":false,"error":error.code(),"expected":null,"targets":null,
-               "websiteStatus":null,"appStatus":null,"appliedApps":null})
-        .to_string()
+        format!(
+            r#"{{"appStatus":null,"appliedApps":null,"error":"{}","expected":null,"ok":false,"targets":null,"websiteStatus":null}}"#,
+            error.code()
+        )
     }
     if request.is_empty() || request.len() > MAX_REQUEST {
         return fail(PolicyError::InvalidPolicy);

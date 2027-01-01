@@ -3,7 +3,7 @@
 use crate::local_share::{bandwidth, format_endpoint, host_port};
 use crate::node_feeds::{remote_uri_source, RESERVED_NAMES};
 use crate::{
-    finish_converted, gate, prepare, prepare_primary_bytes, tree, ImportError as E, ImportKind,
+    converted_primary, gate, prepare, prepare_primary_bytes, tree, ImportError as E, ImportKind,
     PreparedProfile, MAX_BYTES, MAX_NODES,
 };
 use serde_json::Value;
@@ -14,7 +14,8 @@ use std::io::{self, Write};
 /// Only the freshly parsed URI feed can be returned. The comparison tree
 /// derived from the installed file is never executable or exported.
 pub fn prepare_legacy_uri_update(installed: &[u8], fetched: &[u8]) -> Result<PreparedProfile, E> {
-    prepare_update_with(installed, fetched, prepare)
+    let (primary, tree, kind) = prepare_update_primary(installed, fetched)?;
+    prepare(primary, tree, kind)
 }
 
 /// Same comparison and runtime bounds, returning the owned primary only.
@@ -23,14 +24,14 @@ pub fn prepare_legacy_uri_update_primary_bytes(
     installed: &[u8],
     fetched: &[u8],
 ) -> Result<Vec<u8>, E> {
-    prepare_update_with(installed, fetched, prepare_primary_bytes)
+    let (primary, tree, kind) = prepare_update_primary(installed, fetched)?;
+    prepare_primary_bytes(primary, tree, kind)
 }
 
-fn prepare_update_with<T>(
+fn prepare_update_primary(
     installed: &[u8],
     fetched: &[u8],
-    finish: impl FnOnce(Vec<u8>, Value, ImportKind) -> Result<T, E>,
-) -> Result<T, E> {
+) -> Result<(Vec<u8>, Value, ImportKind), E> {
     if [installed, fetched]
         .iter()
         .any(|b| b.is_empty() || b.len() > MAX_BYTES)
@@ -54,7 +55,7 @@ fn prepare_update_with<T>(
     }
     // Release the comparison tree before preparing primary and runtime bytes.
     drop(old);
-    finish_converted(fresh, ImportKind::RemoteUriList, finish)
+    converted_primary(fresh, ImportKind::RemoteUriList)
 }
 
 pub(super) fn matches_installed(bytes: &[u8], tree: Value) -> bool {

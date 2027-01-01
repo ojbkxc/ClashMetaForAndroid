@@ -92,11 +92,11 @@ pub(crate) struct DraftSnapshot {
 }
 
 fn lower_hex(value: &str, len: usize) -> bool {
-    value.len() == len && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    crate::hex_util::is_lower_hex(value, len)
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::hex_util::hex_lower(&Sha256::digest(bytes))
 }
 
 fn nonce<const N: usize>() -> Result<String, DraftError> {

@@ -1,6 +1,6 @@
 use crate::local_share::{bandwidth, build_uri_proxy_row, host_port, parse_uri_params, unescape};
 use crate::{ImportError as E, ImportKind, PreparedProfile, MAX_BYTES, MAX_NODES};
-use serde_json::{json, Value};
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FeedProtocol {
@@ -47,6 +47,24 @@ pub(super) const RESERVED_NAMES: [&str; 8] = [
     "GLOBAL",
     "PROXY",
 ];
+pub(super) fn wrap_proxy_profile(rows: Vec<Value>, names: Vec<Value>) -> Value {
+    let mut group = Map::new();
+    group.insert("name".into(), Value::String("PROXY".into()));
+    group.insert("type".into(), Value::String("select".into()));
+    group.insert("proxies".into(), Value::Array(names));
+    let mut root = Map::new();
+    root.insert("mode".into(), Value::String("rule".into()));
+    root.insert("proxies".into(), Value::Array(rows));
+    root.insert(
+        "proxy-groups".into(),
+        Value::Array(vec![Value::Object(group)]),
+    );
+    root.insert(
+        "rules".into(),
+        Value::Array(vec![Value::String("MATCH,PROXY".into())]),
+    );
+    Value::Object(root)
+}
 // Exactly old Go buildImportedProfile deterministic label/selector policy for
 // node-only feeds; does not change original protocol/credential fields.
 pub(super) fn build_tree(mut rows: Vec<Value>) -> Result<Value, FeedFailure> {
@@ -82,11 +100,10 @@ pub(super) fn build_tree(mut rows: Vec<Value>) -> Result<Value, FeedFailure> {
             }
         }
         used.insert(name.clone());
-        names.push(name.clone());
-        m.insert("name".into(), json!(name));
+        names.push(Value::String(name.clone()));
+        m.insert("name".into(), Value::String(name));
     }
-    let value = json!({"mode":"rule","proxies":rows,"proxy-groups":[{"name":"PROXY","type":"select","proxies":names}],"rules":["MATCH,PROXY"]});
-    Ok(value)
+    Ok(wrap_proxy_profile(rows, names))
 }
 pub(super) fn prepared_tree(
     value: Value,
@@ -168,7 +185,7 @@ fn parse_line(
         query,
         true,
         false,
-        |key| {
+        &|key| {
             key == "sni"
                 || key == "insecure"
                 || (kind == "hysteria2" && matches!(key, "alpn" | "up" | "down"))

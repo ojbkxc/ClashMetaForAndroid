@@ -578,13 +578,7 @@ pub fn random_hex(num_bytes: usize) -> String {
             *b = ((fallback >> ((i % 16) * 8)) & 0xFF) as u8;
         }
     }
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(num_bytes * 2);
-    for b in buf {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+    crate::hex_util::hex_lower(&buf)
 }
 
 fn generate_id() -> String {

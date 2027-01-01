@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 #[path = "traffic_history.rs"]
 mod history;
 pub(crate) use history::{Dimension, Period, Projection};
-pub(crate) use history::{Attribution, HistoryView};
+pub(crate) use history::Attribution;
 #[cfg(test)]
-pub(crate) use history::{CalendarBasis, utc_anchor};
+pub(crate) use history::{CalendarBasis, HistoryView, utc_anchor};
 
 const ROOT: &str = "profile-runtime-v1";
 const MARKER: &str = "ledger-owner.json";
@@ -71,7 +71,7 @@ fn validate_profile(id: &str) -> Result<(), LedgerError> {
 }
 
 fn valid_identity(value: &str) -> bool {
-    value.len() == 32 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    crate::hex_util::is_lower_hex(value, 32)
 }
 
 impl LedgerHome {

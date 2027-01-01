@@ -4,26 +4,17 @@
 //! via feature `local-web-status` and bound from an authorized host broker.
 use super::*;
 use crate::decode_local_status;
-use std::{
-    collections::BTreeMap,
-    net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream},
-};
+#[path = "../../../../rust-shared/hex_util.rs"]
+mod hex_util;
+#[path = "../../../../rust-shared/local_web_http.rs"]
+mod web_http;
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
+#[cfg(test)]
+pub(super) use web_http::{header_end, MAX_HEADERS};
 
-const MAX_HEADERS: usize = 8192;
 pub const MAX_WEB_STATUS_SESSION_MS: u64 = MAX_SESSION_MS;
 const READ_PATH: &str = "/v1/status";
 const BOOT: &[u8] = b"<!doctype html><html><meta charset=utf-8><title>Local read-only status session</title><body><p>Local read-only status session. No runtime authority or management permission.</p></body></html>";
-const SECURITY_HEADERS: &str = concat!(
-    "Connection: close\r\n",
-    "Cache-Control: no-store, max-age=0\r\n",
-    "Pragma: no-cache\r\n",
-    "Referrer-Policy: no-referrer\r\n",
-    "X-Content-Type-Options: nosniff\r\n",
-    "X-Frame-Options: DENY\r\n",
-    "Cross-Origin-Resource-Policy: same-origin\r\n",
-    "Cross-Origin-Opener-Policy: same-origin\r\n",
-    "Content-Security-Policy: default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'\r\n",
-);
 
 /// Opaque one-use native request handoff. Never Debug/Serialize/Clone/persist,
 /// put credentials in a URL/page/DOM/script/storage, or deliver them to an
@@ -304,16 +295,6 @@ enum Method {
     Status,
 }
 
-fn hex_lower(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(DIGITS[(b >> 4) as usize] as char);
-        out.push(DIGITS[(b & 0x0f) as usize] as char);
-    }
-    out
-}
-
 fn nonce() -> Result<String, IpcError> {
     let mut bytes = [0u8; 16];
     let mut filled = 0;
@@ -336,20 +317,16 @@ fn nonce() -> Result<String, IpcError> {
     if bytes == [0u8; 16] {
         return Err(IpcError::Io);
     }
-    Ok(hex_lower(&bytes))
+    Ok(hex_util::hex_lower(&bytes))
 }
 
 fn owner_hex(owner: OwnerEpoch) -> Result<String, IpcError> {
     let value = serde_json::to_value(owner).map_err(|_| IpcError::Unavailable)?;
     let text = value.as_str().ok_or(IpcError::Unavailable)?;
-    if text.len() != 32 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+    if !hex_util::is_lower_hex(text, 32) {
         return Err(IpcError::Unavailable);
     }
     Ok(text.to_owned())
-}
-
-pub(super) fn header_end(raw: &[u8]) -> Option<usize> {
-    raw.windows(4).position(|x| x == b"\r\n\r\n").map(|n| n + 4)
 }
 
 fn read_headers(
@@ -357,161 +334,34 @@ fn read_headers(
     grant: &LocalReadGrant,
     lease: &WebLease,
 ) -> Result<Vec<u8>, IpcError> {
-    let mut raw = Vec::new();
-    let mut chunk = [0u8; 1024];
-    loop {
-        lease.active(grant)?;
-        match stream.read(&mut chunk) {
-            Ok(0) => return Err(IpcError::BadRequest),
-            Ok(n) => {
-                if n > MAX_HEADERS - raw.len() {
-                    return Err(IpcError::BadRequest);
-                }
-                raw.extend_from_slice(&chunk[..n]);
-                if let Some(end) = header_end(&raw) {
-                    if end != raw.len() {
-                        return Err(IpcError::BadRequest);
-                    }
-                    // Reject already queued surplus; later pipeline bytes
-                    // are never parsed and the single connection is closed.
-                    let mut tail = [0u8; 1];
-                    match stream.peek(&mut tail) {
-                        Ok(0) => {}
-                        Ok(_) => return Err(IpcError::BadRequest),
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                        Err(_) => return Err(IpcError::Io),
-                    }
-                    return Ok(raw);
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => pause(),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return Err(IpcError::Io),
-        }
-    }
-}
-
-fn exact_secret(a: &str, b: &str) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.bytes()
-        .zip(b.bytes())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-        == 0
-}
-
-fn allowed_header(name: &str) -> bool {
-    matches!(
-        name,
-        "host"
-            | "origin"
-            | "content-length"
-            | "authorization"
-            | "x-lxseek-csrf"
-            | "x-lxseek-owner"
-            | "x-lxseek-version"
-            | "x-lxseek-epoch"
-            | "accept"
-            | "accept-encoding"
-            | "accept-language"
-            | "connection"
-            | "user-agent"
-            | "cache-control"
-            | "pragma"
-            | "sec-fetch-dest"
-            | "sec-fetch-mode"
-            | "sec-fetch-site"
-            | "sec-fetch-user"
-            | "sec-ch-ua"
-            | "sec-ch-ua-mobile"
-            | "sec-ch-ua-platform"
-            | "priority"
-            | "upgrade-insecure-requests"
-            | "referer"
+    web_http::read_headers(
+        stream,
+        || lease.active(grant).map(|_| ()),
+        pause,
+        IpcError::BadRequest,
+        IpcError::Io,
     )
 }
 
 fn parse_request(raw: &[u8], lease: &WebLease) -> Result<Method, IpcError> {
-    if raw.len() > MAX_HEADERS || header_end(raw) != Some(raw.len()) {
-        return Err(IpcError::BadRequest);
-    }
-    let text = std::str::from_utf8(raw).map_err(|_| IpcError::BadRequest)?;
-    let mut lines = text
-        .strip_suffix("\r\n\r\n")
-        .ok_or(IpcError::BadRequest)?
-        .split("\r\n");
-    let method = match lines.next() {
-        Some("GET / HTTP/1.1") => Method::Boot,
-        Some(line)
-            if line
-                .strip_prefix("POST ")
-                .and_then(|s| s.strip_suffix(" HTTP/1.1"))
-                == Some(READ_PATH) =>
-        {
-            Method::Status
-        }
-        _ => return Err(IpcError::BadRequest),
+    let spec = web_http::ReadAuthSpec {
+        read_path: READ_PATH,
+        authority: &lease.authority,
+        origin: &lease.origin,
+        owner_hex: &lease.owner_hex,
+        extra_header: "x-lxseek-version",
+        extra_value: &lease.version_str,
+        epoch: &lease.epoch,
+        csrf: &lease.csrf,
+        auth_prefix: "Lxseek-Status ",
+        secret: &lease.secret,
     };
-    let mut headers = BTreeMap::new();
-    for line in lines {
-        let (name, value) = line.split_once(':').ok_or(IpcError::BadRequest)?;
-        if name.is_empty()
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            || value.bytes().any(|b| !(0x20..=0x7e).contains(&b))
-        {
-            return Err(IpcError::BadRequest);
-        }
-        let name = name.to_ascii_lowercase();
-        if headers.len() >= 40
-            || !allowed_header(&name)
-            || headers.insert(name, value.trim_matches(' ')).is_some()
-        {
-            return Err(IpcError::BadRequest);
-        }
+    match web_http::parse_request(raw, &spec) {
+        Ok(web_http::HttpRequestKind::Boot) => Ok(Method::Boot),
+        Ok(web_http::HttpRequestKind::Read) => Ok(Method::Status),
+        Err(web_http::ParseError::BadRequest) => Err(IpcError::BadRequest),
+        Err(web_http::ParseError::Unauthorized) => Err(IpcError::Unauthorized),
     }
-    let get = |key: &str| headers.get(key).copied();
-    if get("host") != Some(lease.authority.as_str())
-        || get("origin").is_some_and(|x| x != lease.origin)
-        || get("referer").is_some_and(|x| x != format!("{}/", lease.origin))
-    {
-        return Err(IpcError::Unauthorized);
-    }
-    match method {
-        Method::Boot => {
-            if get("content-length").is_some_and(|x| x != "0")
-                || [
-                    "authorization",
-                    "x-lxseek-csrf",
-                    "x-lxseek-owner",
-                    "x-lxseek-version",
-                    "x-lxseek-epoch",
-                ]
-                .iter()
-                .any(|k| get(k).is_some())
-            {
-                return Err(IpcError::BadRequest);
-            }
-        }
-        Method::Status => {
-            if get("origin") != Some(lease.origin.as_str())
-                || get("content-length") != Some("0")
-                || get("sec-fetch-site").is_some_and(|x| x != "same-origin")
-                || get("sec-fetch-mode").is_some_and(|x| !matches!(x, "same-origin" | "cors"))
-                || get("sec-fetch-dest").is_some_and(|x| x != "empty")
-                || get("x-lxseek-owner") != Some(lease.owner_hex.as_str())
-                || get("x-lxseek-version") != Some(lease.version_str.as_str())
-                || get("x-lxseek-epoch") != Some(lease.epoch.as_str())
-                || !get("x-lxseek-csrf").is_some_and(|x| exact_secret(x, &lease.csrf))
-                || !get("authorization")
-                    .and_then(|x| x.strip_prefix("Lxseek-Status "))
-                    .is_some_and(|x| exact_secret(x, &lease.secret))
-            {
-                return Err(IpcError::Unauthorized);
-            }
-        }
-    }
-    Ok(method)
 }
 
 fn write_response(
@@ -522,40 +372,29 @@ fn write_response(
     lease: &WebLease,
     recheck: &impl Fn() -> Result<(), IpcError>,
 ) -> Result<(), IpcError> {
-    if body.is_empty() || body.len() > MAX_REPLY_BYTES {
-        return Err(IpcError::Unavailable);
-    }
-    let headers = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n{SECURITY_HEADERS}\r\n",
-        body.len()
-    );
-    for mut piece in [headers.as_bytes(), body] {
-        while !piece.is_empty() {
+    web_http::write_chunked_response(
+        mime,
+        body,
+        MAX_REPLY_BYTES,
+        IpcError::Unavailable,
+        IpcError::Io,
+        |chunk| {
             lease.active(grant)?;
             recheck()?;
-            let result = {
-                let gate = grant.revoke.gate.lock().map_err(|_| IpcError::Revoked)?;
-                if *gate {
-                    return Err(IpcError::Revoked);
-                }
-                if Instant::now() >= lease.deadline {
-                    return Err(IpcError::Timeout);
-                }
-                if monotonic_ms()? >= grant.grant.expires_at_ms {
-                    return Err(IpcError::Unauthorized);
-                }
-                stream.write(&piece[..piece.len().min(16 * 1024)])
-            };
-            match result {
-                Ok(0) => return Err(IpcError::Io),
-                Ok(n) => piece = &piece[n..],
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => pause(),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => return Err(IpcError::Io),
+            let gate = grant.revoke.gate.lock().map_err(|_| IpcError::Revoked)?;
+            if *gate {
+                return Err(IpcError::Revoked);
             }
-        }
-    }
-    Ok(())
+            if Instant::now() >= lease.deadline {
+                return Err(IpcError::Timeout);
+            }
+            if monotonic_ms()? >= grant.grant.expires_at_ms {
+                return Err(IpcError::Unauthorized);
+            }
+            Ok(stream.write(chunk))
+        },
+        pause,
+    )
 }
 
 #[cfg(test)]

@@ -13,6 +13,9 @@ pub const MAX_MANIFEST: usize = 64 * 1024;
 pub const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
 pub const MAX_PACK: usize = HEADER + MAX_MANIFEST + MAX_PAYLOAD;
 
+#[path = "../../rust-shared/hex_util.rs"]
+mod hex_util;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Digest([u8; 32]);
 impl Digest {
@@ -20,12 +23,7 @@ impl Digest {
         Self(Sha256::digest(bytes).into())
     }
     pub fn hex(self) -> String {
-        let mut value = String::with_capacity(64);
-        use std::fmt::Write;
-        for b in self.0 {
-            write!(&mut value, "{b:02x}").expect("String write");
-        }
-        value
+        hex_util::hex_lower(&self.0)
     }
     pub fn bytes(self) -> [u8; 32] {
         self.0

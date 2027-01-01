@@ -84,8 +84,9 @@ pub(super) fn read(state: &AppState, bytes: &[u8]) -> Result<Value, WireError> {
 pub(super) fn clear(state: &AppState, bytes: &[u8]) -> Result<Value, WireError> {
     if bytes.len()>MAX_BODY {return Err(BAD);}
     let body:ClearBody=serde_json::from_slice(bytes).map_err(|_|BAD)?;
-    if !body.confirmed || body.scope.len()!=64 ||
-        !body.scope.bytes().all(|x|x.is_ascii_digit() || (b'a'..=b'f').contains(&x)) {return Err(BAD);}
+    if !body.confirmed || !crate::hex_util::is_lower_hex(&body.scope, 64) {
+        return Err(BAD);
+    }
     let guard=state.transition().map_err(|_|STALE)?;
     state.mutation_allowed().map_err(|_|STALE)?;
     let initial=owner(state,&body.id).ok_or(UNAVAILABLE)?;

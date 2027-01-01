@@ -1,6 +1,6 @@
 use crate::node_feeds::{self, FeedFailure, FeedProtocol as P};
 use crate::{ImportError as E, ImportKind, PreparedProfile, MAX_BYTES, MAX_NODES};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 fn text<'a>(m: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, E> {
     match m.get(key) {
         None => Ok(None),
@@ -59,10 +59,10 @@ fn tls(m: &Map<String, Value>, row: &mut Map<String, Value>, p: P) -> Result<boo
     if boolean(t, "insecure", false)? {
         return Err(E::NodeOptions);
     }
-    row.insert("skip-cert-verify".into(), json!(false));
+    row.insert("skip-cert-verify".into(), Value::Bool(false));
     if let Some(sni) = text(t, "server_name")? {
         if !sni.is_empty() {
-            row.insert("sni".into(), json!(sni));
+            row.insert("sni".into(), Value::String(sni.into()));
         }
     }
     if let Some(alpn) = t.get("alpn") {
@@ -146,32 +146,38 @@ fn row(v: &Value, p: P, root_name: &str) -> Result<Value, E> {
     let name = text(m, "tag")?
         .filter(|s| !s.is_empty())
         .unwrap_or(root_name);
-    let mut out = json!({"name":name,"type":kind,"server":host,"port":port});
-    let map = out.as_object_mut().ok_or(E::Format)?;
+    let mut map = Map::new();
+    map.insert("name".into(), Value::String(name.into()));
+    map.insert("type".into(), Value::String(kind.into()));
+    map.insert("server".into(), Value::String(host.into()));
+    map.insert("port".into(), Value::from(port));
     match p {
         P::Hysteria2 | P::AnyTls => {
-            map.insert("password".into(), json!(required(m, "password")?));
-            if !tls(m, map, p)? {
+            map.insert(
+                "password".into(),
+                Value::String(required(m, "password")?.into()),
+            );
+            if !tls(m, &mut map, p)? {
                 return Err(E::NodeOptions);
             }
             if p == P::Hysteria2 {
                 for (from, to) in [("up_mbps", "up"), ("down_mbps", "down")] {
                     if let Some(rate) = uint(m, from, 0, 1_000_000)? {
-                        map.insert(to.into(), json!(format!("{rate} Mbps")));
+                        map.insert(to.into(), Value::String(format!("{rate} Mbps")));
                     }
                 }
             } else {
-                map.insert("udp".into(), json!(true));
+                map.insert("udp".into(), Value::Bool(true));
                 for (from, to) in [
                     ("idle_session_check_interval", "idle-session-check-interval"),
                     ("idle_session_timeout", "idle-session-timeout"),
                 ] {
                     if let Some(s) = text(m, from)? {
-                        map.insert(to.into(), json!(exact_seconds(s)?));
+                        map.insert(to.into(), Value::from(exact_seconds(s)?));
                     }
                 }
                 if let Some(count) = uint(m, "min_idle_session", 0, 64)? {
-                    map.insert("min-idle-session".into(), json!(count));
+                    map.insert("min-idle-session".into(), Value::from(count));
                 }
             }
         }
@@ -181,14 +187,14 @@ fn row(v: &Value, p: P, root_name: &str) -> Result<Value, E> {
             match (user, pass) {
                 (None, None) => {}
                 (Some(u), Some(p)) if !u.is_empty() && !p.is_empty() => {
-                    map.insert("username".into(), json!(u));
-                    map.insert("password".into(), json!(p));
+                    map.insert("username".into(), Value::String(u.into()));
+                    map.insert("password".into(), Value::String(p.into()));
                 }
                 _ => return Err(E::Credentials),
             }
             if p == P::Http {
-                let enabled = tls(m, map, p)?;
-                map.insert("tls".into(), json!(enabled));
+                let enabled = tls(m, &mut map, p)?;
+                map.insert("tls".into(), Value::Bool(enabled));
             } else {
                 if !matches!(text(m, "version")?, None | Some("" | "5")) {
                     return Err(E::NodeOptions);
@@ -198,12 +204,12 @@ fn row(v: &Value, p: P, root_name: &str) -> Result<Value, E> {
                     Some("tcp") => false,
                     _ => return Err(E::NodeOptions),
                 };
-                map.insert("udp".into(), json!(udp));
+                map.insert("udp".into(), Value::Bool(udp));
             }
         }
         P::Unknown => return Err(E::Protocol),
     }
-    Ok(out)
+    Ok(Value::Object(map))
 }
 /// Strict sing-box node exports, not complete sing-box configurations.
 /// Local and fetched byte feeds only: no independent download or file reads.

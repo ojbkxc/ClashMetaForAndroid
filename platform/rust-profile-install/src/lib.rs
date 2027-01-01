@@ -150,14 +150,11 @@ fn read_marker(root: &Path) -> Result<Option<Checkpoint>, Error> {
     }
     Checkpoint::decode(&data).map(Some)
 }
+#[path = "../../rust-shared/hex_util.rs"]
+mod hex_util;
+
 fn write_marker(root: &Path, c: &Checkpoint) -> Result<(), Error> {
-    let name = format!(
-        ".checkpoint-{}.tmp",
-        c.operation
-            .iter()
-            .map(|x| format!("{x:02x}"))
-            .collect::<String>()
-    );
+    let name = format!(".checkpoint-{}.tmp", hex_util::hex_lower(&c.operation));
     let temp = root.join(name);
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);

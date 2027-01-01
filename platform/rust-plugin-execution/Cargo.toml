@@ -37,3 +37,9 @@ required-features = ["compiled-guest"]
 [dev-dependencies]
 wat = { version = "=1.228.0", default-features = false }
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "symbols"

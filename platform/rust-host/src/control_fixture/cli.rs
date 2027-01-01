@@ -216,10 +216,7 @@ fn wait_tty(t: &fs::File, events: i16, end: Instant) -> Result<(), Failure> {
 }
 fn consent(mut t: fs::File) -> Result<(), Failure> {
     let nonce = random_bytes::<16>().map_err(|_| Failure::Unavailable)?;
-    let challenge = format!(
-        "RUN {}",
-        nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
-    );
+    let challenge = format!("RUN {}", super::hex(&nonce));
     let prompt=format!("Control-only pinned Meow v0.34.1 test; fixed MATCH REJECT, no VPN, IP traffic, or service. Owned child automatically stopped; uncertain evidence retained.\nType exactly {challenge} within 30 seconds to run once.\n");
     let end = Instant::now() + Duration::from_secs(30);
     let mut left = prompt.as_bytes();

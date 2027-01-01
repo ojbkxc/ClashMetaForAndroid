@@ -2,6 +2,7 @@ use crate::meow_api::MeowApiClient;
 #[path = "profile_ledger.rs"]
 pub(crate) mod profile_ledger;
 use crate::runtime_lifecycle::{settle, LifecycleGate, Phase, ProcessOwner};
+#[cfg(any(test, feature = "website-policy-preview"))]
 use crate::website_runtime::{PreparedWebsiteRuntime, Verification};
 #[cfg(target_os = "linux")]
 #[path = "linux_spawn_owner.rs"]
@@ -425,6 +426,8 @@ impl CoreSupervisor {
         }
     }
 
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub fn start(
         &self,
         profile_name: &str,
@@ -433,13 +436,30 @@ impl CoreSupervisor {
         allow_lan: bool,
         mode: &str,
     ) -> Result<CoreSnapshot, String> {
-        self.start_inner(profile_name, raw_yaml, mixed_port, allow_lan, mode, None, None, None, None, &[])
+        self.start_inner(
+            profile_name,
+            raw_yaml,
+            mixed_port,
+            allow_lan,
+            mode,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn start_profile(
-        &self, profile_id: &str, profile_name: &str, raw_yaml: &str,
-        mixed_port: u16, allow_lan: bool, mode: &str, history_requested: bool,
+        &self,
+        profile_id: &str,
+        profile_name: &str,
+        raw_yaml: &str,
+        mixed_port: u16,
+        allow_lan: bool,
+        mode: &str,
+        history_requested: bool,
         local_routes: &[crate::local_routes::LocalRouteRule],
     ) -> Result<CoreSnapshot, String> {
         let ledger = if history_requested {
@@ -447,46 +467,119 @@ impl CoreSupervisor {
         } else {
             profile_ledger::LedgerMode::Off
         };
-        self.start_inner(profile_name, raw_yaml, mixed_port, allow_lan, mode,
-            None, None, None, Some((profile_id, ledger)), local_routes)
+        self.start_inner(
+            profile_name,
+            raw_yaml,
+            mixed_port,
+            allow_lan,
+            mode,
+            #[cfg(any(test, feature = "website-policy-preview"))]
+            None,
+            #[cfg(any(test, feature = "website-policy-preview"))]
+            None,
+            None,
+            Some((profile_id, ledger)),
+            local_routes,
+        )
     }
 
     // Private candidate only: stopped owner, rule mode, no OS proxy side
     // effects, no source/draft mutation. Service transition + draft CAS
     // are mandatory for any future production call.
+    #[cfg(any(test, feature = "website-policy-preview"))]
     #[allow(dead_code)]
     pub(crate) fn start_website_candidate(
-        &self, profile_name: &str, mixed_port: u16, candidate: &PreparedWebsiteRuntime,
+        &self,
+        profile_name: &str,
+        mixed_port: u16,
+        candidate: &PreparedWebsiteRuntime,
         authority: &dyn Fn() -> bool,
     ) -> Result<CoreSnapshot, String> {
-        self.start_inner(profile_name, "", mixed_port, false, "rule", Some(candidate), Some(authority), None, None, &[])
+        self.start_inner(
+            profile_name,
+            "",
+            mixed_port,
+            false,
+            "rule",
+            Some(candidate),
+            Some(authority),
+            None,
+            None,
+            &[],
+        )
     }
 
     #[cfg(all(test, feature = "website-policy-preview"))]
     pub(crate) fn start_website_fixture(
-        &self, profile_name: &str, mixed_port: u16, candidate: &PreparedWebsiteRuntime,
-        authority: &dyn Fn() -> bool, binary: &Path,
+        &self,
+        profile_name: &str,
+        mixed_port: u16,
+        candidate: &PreparedWebsiteRuntime,
+        authority: &dyn Fn() -> bool,
+        binary: &Path,
     ) -> Result<CoreSnapshot, String> {
-        self.start_inner(profile_name, "", mixed_port, false, "rule", Some(candidate), Some(authority), Some(binary), None, &[])
+        self.start_inner(
+            profile_name,
+            "",
+            mixed_port,
+            false,
+            "rule",
+            Some(candidate),
+            Some(authority),
+            Some(binary),
+            None,
+            &[],
+        )
+    }
+
+    fn spawn_log_reader(
+        reader: Box<dyn std::io::Read + Send>,
+        inner: Arc<Mutex<CoreInner>>,
+        secret: String,
+        private_candidate: bool,
+    ) {
+        thread::spawn(move || {
+            for line in BufReader::new(reader).lines().map_while(Result::ok) {
+                if let Ok(mut g) = inner.lock() {
+                    if !private_candidate && g.running.as_ref().is_some_and(|r| r.secret == secret) {
+                        Self::append_log_inner(&mut g.logs, &line, Some(&secret));
+                    }
+                }
+            }
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
     fn start_inner(
-        &self, profile_name: &str, raw_yaml: &str, mixed_port: u16,
-        allow_lan: bool, mode: &str, candidate: Option<&PreparedWebsiteRuntime>,
+        &self,
+        profile_name: &str,
+        raw_yaml: &str,
+        mixed_port: u16,
+        allow_lan: bool,
+        mode: &str,
+        #[cfg(any(test, feature = "website-policy-preview"))]
+        candidate: Option<&PreparedWebsiteRuntime>,
+        #[cfg(any(test, feature = "website-policy-preview"))]
         candidate_authority: Option<&dyn Fn() -> bool>,
         fixture_binary: Option<&Path>,
         profile_history: Option<(&str, profile_ledger::LedgerMode)>,
         local_routes: &[crate::local_routes::LocalRouteRule],
     ) -> Result<CoreSnapshot, String> {
         let _transaction = self.owner.gate.begin_start().map_err(str::to_string)?;
-        if candidate.is_some() {
+        #[cfg(any(test, feature = "website-policy-preview"))]
+        let private_candidate = candidate.is_some();
+        #[cfg(not(any(test, feature = "website-policy-preview")))]
+        let private_candidate = false;
+        #[cfg(any(test, feature = "website-policy-preview"))]
+        if private_candidate {
             let initial = self.snapshot_inner(false);
             if initial.phase != "stopped" || initial.closing || mode != "rule" || allow_lan {
                 return Err("网站草稿仅支持确认停止后启动".into());
             }
         }
-        let bin = fixture_binary.map(Path::to_path_buf).or_else(Self::find_core_binary)
+        let bin = fixture_binary
+            .map(Path::to_path_buf)
+            .or_else(Self::find_core_binary)
             .ok_or_else(|| {
                 "未找到核心程序 lxseek(.exe)，请将 lxseek 与桌面程序放在同一目录或设置 LXSEEK_CORE_BIN"
                     .to_string()
@@ -502,45 +595,79 @@ impl CoreSupervisor {
         .map_err(str::to_string)?;
         let mut history_home = None;
         let mut work_dir = shared_work.clone();
-        let mut patched = if let Some(candidate) = candidate {
+        #[allow(unused_mut)]
+        let mut candidate_config: Option<String> = None;
+        #[cfg(any(test, feature = "website-policy-preview"))]
+        if let Some(candidate) = candidate {
             // The independent website draft candidate never enables history.
-            splice_desktop_runtime_json(candidate.runtime(), mixed_port, allow_lan,
-                mode, controller_port, &secret, profile_ledger::LedgerMode::Off, &[])
-                .ok_or_else(|| "网站草稿运行配置无法生成".to_string())?
+            candidate_config = Some(
+                splice_desktop_runtime_json(
+                    candidate.runtime(),
+                    mixed_port,
+                    allow_lan,
+                    mode,
+                    controller_port,
+                    &secret,
+                    profile_ledger::LedgerMode::Off,
+                    &[],
+                )
+                .ok_or_else(|| "网站草稿运行配置无法生成".to_string())?,
+            );
+        }
+        let mut patched = if let Some(config) = candidate_config {
+            config
         } else if let Some((profile_id, requested)) = profile_history {
-            match prepare_profile_history_runtime_with_routes(&self.data_dir, profile_id, raw_yaml,
-                mixed_port, allow_lan, mode, controller_port, &secret, requested, local_routes) {
-                ProfileHistoryRuntimePlan::Normalized { config, home, ledger_mode } => {
-                    if let Some(home) = home {
-                        work_dir = home.path().to_owned();
-                        history_home = Some((home, ledger_mode));
+                match prepare_profile_history_runtime_with_routes(
+                    &self.data_dir,
+                    profile_id,
+                    raw_yaml,
+                    mixed_port,
+                    allow_lan,
+                    mode,
+                    controller_port,
+                    &secret,
+                    requested,
+                    local_routes,
+                ) {
+                    ProfileHistoryRuntimePlan::Normalized {
+                        config,
+                        home,
+                        ledger_mode,
+                    } => {
+                        if let Some(home) = home {
+                            work_dir = home.path().to_owned();
+                            history_home = Some((home, ledger_mode));
+                        }
+                        if requested != ledger_mode {
+                            self.append_log("历史统计暂不可用，将保持普通代理连接");
+                        }
+                        config
                     }
-                    if requested != ledger_mode {
-                        self.append_log("历史统计暂不可用，将保持普通代理连接");
+                    ProfileHistoryRuntimePlan::RawFallback {
+                        config,
+                        ledger_off_verified,
+                    } => {
+                        if !ledger_off_verified {
+                            self.append_log("当前高级配置的原生历史记录关闭状态无法核实");
+                        }
+                        if requested != profile_ledger::LedgerMode::Off {
+                            self.append_log("当前高级配置的历史统计尚不可验证，将保持普通代理连接");
+                        }
+                        config
                     }
-                    config
                 }
-                ProfileHistoryRuntimePlan::RawFallback { config, ledger_off_verified } => {
-                    if !ledger_off_verified {
-                        self.append_log("当前高级配置的原生历史记录关闭状态无法核实");
-                    }
-                    if requested != profile_ledger::LedgerMode::Off {
-                        self.append_log("当前高级配置的历史统计尚不可验证，将保持普通代理连接");
-                    }
-                    config
-                }
-            }
-        } else {
-            prepare_runtime_yaml(raw_yaml, mixed_port, allow_lan, mode, controller_port, &secret)
-        };
+            } else {
+                prepare_runtime_yaml(raw_yaml, mixed_port, allow_lan, mode, controller_port, &secret)
+            };
 
         // Isolated runtime preparation and offline validation must use the
         // exact intended home. A failure in optional history preflight falls
         // back once to ordinary normalized ledger-off, before any live spawn.
-        let validate = |work: &Path, config: &str,
-                        home: Option<&(profile_ledger::LedgerHome,profile_ledger::LedgerMode)>|
-            -> Result<PathBuf,String> {
-            if let Some((private_home,_)) = home {
+        let validate = |work: &Path,
+                        config: &str,
+                        home: Option<&(profile_ledger::LedgerHome, profile_ledger::LedgerMode)>|
+         -> Result<PathBuf, String> {
+            if let Some((private_home, _)) = home {
                 if private_home.path() != work || private_home.verify().is_err() {
                     return Err("历史统计私有目录无法核实".into());
                 }
@@ -554,10 +681,16 @@ impl CoreSupervisor {
             if home.is_some() {
                 #[cfg(unix)]
                 {
-                    let suffix = crate::runtime_security::secure_hex::<12>(|b|
-                        getrandom::getrandom(b).map_err(|_| ())).map_err(str::to_string)?;
-                    crate::runtime_security::write_private_runtime(&runtime, config.as_bytes(), &suffix)
-                        .map_err(str::to_string)?;
+                    let suffix = crate::runtime_security::secure_hex::<12>(|b| {
+                        getrandom::getrandom(b).map_err(|_| ())
+                    })
+                    .map_err(str::to_string)?;
+                    crate::runtime_security::write_private_runtime(
+                        &runtime,
+                        config.as_bytes(),
+                        &suffix,
+                    )
+                    .map_err(str::to_string)?;
                 }
                 #[cfg(not(unix))]
                 return Err("历史统计私有目录尚不支持".into());
@@ -566,8 +699,15 @@ impl CoreSupervisor {
             }
 
             let mut check_cmd = Command::new(&bin);
-            check_cmd.arg("-t").arg("-d").arg(work).arg("-f").arg(&runtime)
-                .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            check_cmd
+                .arg("-t")
+                .arg("-d")
+                .arg(work)
+                .arg("-f")
+                .arg(&runtime)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
             #[cfg(windows)]
             check_cmd.creation_flags(CREATE_NO_WINDOW);
             let check_out = check_cmd.output().map_err(|e| {
@@ -576,7 +716,7 @@ impl CoreSupervisor {
             })?;
             if !check_out.status.success() {
                 let _ = fs::remove_file(&runtime);
-                let msg = if candidate.is_some() {
+                let msg = if private_candidate {
                     "网站草稿核心配置校验未通过".to_string()
                 } else if home.is_some() {
                     "历史统计隔离配置校验未通过".to_string()
@@ -588,7 +728,7 @@ impl CoreSupervisor {
                 };
                 return Err(msg);
             }
-            if let Some((private_home,_)) = home {
+            if let Some((private_home, _)) = home {
                 if private_home.verify().is_err() {
                     let _ = fs::remove_file(&runtime);
                     return Err("历史统计私有目录校验后发生变化".into());
@@ -596,7 +736,7 @@ impl CoreSupervisor {
             }
             Ok(runtime)
         };
-        let mut validated = validate(&work_dir,&patched,history_home.as_ref());
+        let mut validated = validate(&work_dir, &patched, history_home.as_ref());
         if validated.is_err() && history_home.is_some() && self.owner.gate.open() {
             self.append_log("历史统计隔离校验未通过，将保持普通代理连接");
             history_home = None;
@@ -604,8 +744,8 @@ impl CoreSupervisor {
             // The first plan proved this profile normalized. Its ordinary
             // runtime explicitly disables the native ledger, never enables
             // the legacy shared database by default.
-            patched = prepare_runtime_yaml(raw_yaml,mixed_port,allow_lan,mode,controller_port,&secret);
-            validated = validate(&work_dir,&patched,None);
+            patched = prepare_runtime_yaml(raw_yaml, mixed_port, allow_lan, mode, controller_port, &secret);
+            validated = validate(&work_dir, &patched, None);
         }
         let runtime_yaml = match validated {
             Ok(path) => path,
@@ -684,32 +824,21 @@ impl CoreSupervisor {
             // Keep the exact child registered if stop cannot be established.
             return Err(Self::reject_unverified_job(&self.owner.inner));
         }
-        let private_candidate = candidate.is_some();
-        let inner_out = self.owner.inner.clone();
-        let secret_out = secret.clone();
         if let Some(stdout) = stdout {
-            thread::spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if let Ok(mut g) = inner_out.lock() {
-                        if !private_candidate && g.running.as_ref().is_some_and(|r| r.secret == secret_out) {
-                            Self::append_log_inner(&mut g.logs, &line, Some(&secret_out));
-                        }
-                    }
-                }
-            });
+            Self::spawn_log_reader(
+                Box::new(stdout),
+                self.owner.inner.clone(),
+                secret.clone(),
+                private_candidate,
+            );
         }
-        let inner_err = self.owner.inner.clone();
-        let secret_err = secret.clone();
         if let Some(stderr) = stderr {
-            thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    if let Ok(mut g) = inner_err.lock() {
-                        if !private_candidate && g.running.as_ref().is_some_and(|r| r.secret == secret_err) {
-                            Self::append_log_inner(&mut g.logs, &line, Some(&secret_err));
-                        }
-                    }
-                }
-            });
+            Self::spawn_log_reader(
+                Box::new(stderr),
+                self.owner.inner.clone(),
+                secret.clone(),
+                private_candidate,
+            );
         }
         let client = MeowApiClient::new(controller_port, secret.clone());
         let deadline = Instant::now() + READY_TIMEOUT;
@@ -740,6 +869,7 @@ impl CoreSupervisor {
                     && readback_mode(&client, mixed_port)
                         .is_some_and(|m| m.eq_ignore_ascii_case(mode))
                 {
+                    #[cfg(any(test, feature = "website-policy-preview"))]
                     if let Some(candidate) = candidate {
                         match candidate.verify(&client) {
                             Verification::Ready => {
@@ -753,8 +883,10 @@ impl CoreSupervisor {
                                 }
                             }
                             Verification::Pending => {
-                                thread::sleep(Duration::from_millis(120).min(
-                                    deadline.saturating_duration_since(Instant::now())));
+                                thread::sleep(
+                                    Duration::from_millis(120)
+                                        .min(deadline.saturating_duration_since(Instant::now())),
+                                );
                                 continue;
                             }
                             Verification::Mismatch => {
@@ -799,7 +931,7 @@ impl CoreSupervisor {
         }
         match Self::settle_owned(&self.owner.inner) {
             Ok(()) => {
-                if candidate.is_some() && work_dir.join("runtime.yaml").exists() {
+                if private_candidate && work_dir.join("runtime.yaml").exists() {
                     reason = "网站草稿运行文件清理待核实".into();
                 }
                 if let Ok(mut g) = self.owner.inner.lock() {

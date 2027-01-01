@@ -207,10 +207,7 @@ pub(super) fn publisher_rank_pack(f: &Fixture, wasm: &[u8]) -> Vec<u8> {
     );
     let prepared = value(&prepared);
     let message = fs::read(&message_path).unwrap();
-    assert_eq!(
-        message,
-        manifest_signing_message(manifest).unwrap()
-    );
+    assert_eq!(message, manifest_signing_message(manifest).unwrap());
     // Independently check the actual installed publisher output against
     // the preflight's exact unsigned domain-separated signing message.
     assert_eq!(message, materials.signing_message_bytes());

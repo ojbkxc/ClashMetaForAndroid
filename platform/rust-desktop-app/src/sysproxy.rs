@@ -12,6 +12,8 @@ mod restore_guard;
 mod backup_schema;
 #[cfg(any(windows, target_os = "linux"))]
 use restore_guard::{restore_confirmed, OwnedBackup};
+#[cfg(target_os = "windows")]
+pub(crate) use platform::wide;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SysProxyStatus {
@@ -137,7 +139,7 @@ mod platform {
 
     static BACKUP: Mutex<Option<OwnedBackup<Backup>>> = Mutex::new(None);
 
-    fn wide(s: &str) -> Vec<u16> {
+    pub(crate) fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 

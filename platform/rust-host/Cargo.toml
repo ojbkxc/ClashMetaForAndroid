@@ -26,3 +26,8 @@ serde_json = { version = "=1.0.157", optional = true }
 name = "lxseek-control-fixture"
 path = "src/bin/lxseek-control-fixture.rs"
 required-features = ["control-fixture-cli"]
+
+[profile.release]
+opt-level = "z"
+codegen-units = 1
+strip = "symbols"

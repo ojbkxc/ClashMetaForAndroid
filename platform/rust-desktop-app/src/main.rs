@@ -6,18 +6,22 @@
 mod autostart;
 mod core;
 mod exit_probe;
+#[path = "../../rust-shared/hex_util.rs"]
+mod hex_util;
 mod local_routes;
 mod meow_api;
-mod profiles;
 mod portable_region;
-mod website_drafts;
-mod website_runtime;
-#[cfg(feature = "website-policy-preview")]
-mod website_preview;
+mod profiles;
 mod runtime_lifecycle;
 mod runtime_security;
 mod server;
 mod sysproxy;
+#[cfg(any(test, feature = "website-policy-preview"))]
+mod website_drafts;
+#[cfg(feature = "website-policy-preview")]
+mod website_preview;
+#[cfg(any(test, feature = "website-policy-preview"))]
+mod website_runtime;
 
 use crate::core::{default_data_dir, CoreSupervisor};
 use crate::profiles::ProfileStore;

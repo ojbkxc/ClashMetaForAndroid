@@ -1,5 +1,5 @@
 use crate::ImportError as E;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{collections::BTreeMap, net::Ipv6Addr};
 const LIMIT: usize = 1800;
 fn hex(b: u8) -> Option<u8> {
@@ -90,7 +90,7 @@ pub(super) fn parse_uri_params(
     query: Option<&str>,
     reject_semicolon: bool,
     reject_empty: bool,
-    allow: impl Fn(&str) -> bool,
+    allow: &dyn Fn(&str) -> bool,
     bad_key_err: E,
     dup_err: E,
 ) -> Result<BTreeMap<String, String>, E> {
@@ -129,17 +129,27 @@ pub(super) fn build_uri_proxy_row(
     password: &str,
     params: BTreeMap<String, String>,
 ) -> Result<Value, E> {
-    let mut row = json!({"name":name,"type":kind,"server":host,"port":port,"password":password,"skip-cert-verify":false});
-    let m = row.as_object_mut().ok_or(E::Format)?;
+    let mut m = serde_json::Map::new();
+    m.insert("name".into(), Value::String(name.into()));
+    m.insert("type".into(), Value::String(kind.into()));
+    m.insert("server".into(), Value::String(host.into()));
+    m.insert("port".into(), Value::from(port));
+    m.insert("password".into(), Value::String(password.into()));
+    m.insert("skip-cert-verify".into(), Value::Bool(false));
     if kind == "anytls" {
-        m.insert("udp".into(), json!(true));
+        m.insert("udp".into(), Value::Bool(true));
     }
     for (k, v) in params {
         if k != "insecure" {
-            m.insert(k.clone(), if k == "alpn" { json!([v]) } else { json!(v) });
+            let val = if k == "alpn" {
+                Value::Array(vec![Value::String(v)])
+            } else {
+                Value::String(v)
+            };
+            m.insert(k, val);
         }
     }
-    Ok(row)
+    Ok(Value::Object(m))
 }
 pub(super) fn bandwidth(s: &str) -> bool {
     let (n, unit) = s.split_once(' ').map_or((s, None), |(a, b)| (a, Some(b)));
@@ -187,7 +197,7 @@ pub(super) fn parse(raw: &str) -> Result<Value, E> {
         query,
         false,
         true,
-        |key| key == "sni" || (kind == "hysteria2" && matches!(key, "alpn" | "up" | "down")),
+        &|key| key == "sni" || (kind == "hysteria2" && matches!(key, "alpn" | "up" | "down")),
         E::UnsupportedFormat,
         E::UnsupportedFormat,
     )?;
@@ -203,9 +213,10 @@ pub(super) fn parse(raw: &str) -> Result<Value, E> {
         return Err(E::UnsupportedFormat);
     }
     let row = build_uri_proxy_row("Shared node", kind, host, port, &password, params)?;
-    Ok(
-        json!({"mode":"rule","proxies":[row],"proxy-groups":[{"name":"PROXY","type":"select","proxies":["Shared node"]}],"rules":["MATCH,PROXY"]}),
-    )
+    Ok(crate::node_feeds::wrap_proxy_profile(
+        vec![row],
+        vec![Value::String("Shared node".into())],
+    ))
 }
 
 fn render(

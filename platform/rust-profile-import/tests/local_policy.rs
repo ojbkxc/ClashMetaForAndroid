@@ -227,7 +227,11 @@ rules:
             ("DomainRegex", r"^foo[0-9]{1,3}\.example$", "Test"),
             ("DstPort", "443", "Test"),
             ("Domain", "site.example.org", "Test"),
-            ("AND", "((Uid,10042) && (ProcessName,com.example.app))", "Test"),
+            (
+                "AND",
+                "((Uid,10042) && (ProcessName,com.example.app))",
+                "Test"
+            ),
             ("Match", "", "DIRECT"),
         ]
     );
@@ -235,4 +239,3 @@ rules:
     assert!(runtime.contains(r#""MATCH,DIRECT""#));
     assert!(!runtime.contains(r#""FINAL,DIRECT""#));
 }
-

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Pure bounded import candidate, no I/O/network/runtime startup.
 use base64::{engine::general_purpose, Engine as _};
-use serde_json::{json, Value};
+use serde_json::{Map, Value};
 mod desktop_yaml;
 pub use desktop_yaml::explicit_desktop_raw_ledger_off;
 mod dns_gate;
@@ -14,12 +14,12 @@ mod static_options;
 mod subscription_hints;
 pub use foreign_singbox::prepare_singbox_nodes;
 pub use legacy_uri::{prepare_legacy_uri_update, prepare_legacy_uri_update_primary_bytes};
-pub use node_feeds::{prepare_remote_uri_list, FeedFailure, FeedProtocol};
+pub use local_policy::is_valid_custom_host;
 mod local_share;
 pub use local_share::local_node_share;
-pub use local_policy::is_valid_custom_host;
 mod local_targets;
 pub use local_targets::{current_target, is_valid_target_name, LocalTarget, LocalTargetError};
+pub use node_feeds::{prepare_remote_uri_list, FeedFailure, FeedProtocol};
 mod tree;
 pub const MAX_BYTES: usize = 8 << 20;
 pub const MAX_NODES: usize = 4096;
@@ -199,10 +199,8 @@ pub fn project_home_regions<T>(
 // subtrees so the import and local policy paths share canonical bytes
 // without copying every credential, proxy, group and rule. The separate
 // DNS policy serializer retains authored priority for the two ordered maps.
-fn with_runtime_fields<T>(
-    tree: &Value,
-    f: impl FnOnce(&std::collections::BTreeMap<&str, &Value>) -> Option<T>,
-) -> Option<T> {
+fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write) -> Option<()> {
+    let order = dns_order::Order::capture(primary, tree)?;
     let mut fields = std::collections::BTreeMap::new();
     let mut normalized = std::collections::BTreeMap::<&str, Value>::new();
     for (key, value) in tree.as_object()? {
@@ -420,25 +418,29 @@ fn with_runtime_fields<T>(
     for (k, v) in &normalized {
         fields.insert(*k, v);
     }
-    let disabled = json!({"enable":false});
+    let mut disabled_map = Map::with_capacity(1);
+    disabled_map.insert("enable".into(), Value::Bool(false));
+    let disabled = Value::Object(disabled_map);
     let strict = Value::Bool(true);
     let notes = Value::Bool(false);
     fields.insert("strict", &strict);
     fields.insert("logbook", &disabled);
     fields.insert("traffic-ledger", &disabled);
     fields.insert("connection-notes", &notes);
-    f(&fields)
+    serde_json::to_writer(
+        out,
+        &dns_order::Runtime {
+            fields: &fields,
+            order: &order,
+        },
+    )
+    .ok()
 }
 
 fn runtime_json(tree: &Value, primary: &[u8]) -> Option<String> {
-    let order = dns_order::Order::capture(primary, tree)?;
-    with_runtime_fields(tree, |fields| {
-        serde_json::to_string(&dns_order::Runtime {
-            fields,
-            order: &order,
-        })
-        .ok()
-    })
+    let mut buf = Vec::new();
+    write_runtime_json(tree, primary, &mut buf)?;
+    String::from_utf8(buf).ok()
 }
 #[derive(Default)]
 struct CountBytes(usize);
@@ -460,18 +462,7 @@ fn prepare_primary_bytes(
 ) -> Result<Vec<u8>, ImportError> {
     gate::check(&tree)?;
     let mut count = CountBytes::default();
-    let order = dns_order::Order::capture(&primary, &tree).ok_or(ImportError::Format)?;
-    with_runtime_fields(&tree, |fields| {
-        serde_json::to_writer(
-            &mut count,
-            &dns_order::Runtime {
-                fields,
-                order: &order,
-            },
-        )
-        .ok()
-    })
-    .ok_or(ImportError::Format)?;
+    write_runtime_json(&tree, &primary, &mut count).ok_or(ImportError::Format)?;
     if primary.len() > MAX_BYTES || count.0 > MAX_BYTES {
         return Err(ImportError::Size);
     }
@@ -621,7 +612,8 @@ fn native_envelope(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 /// Caller proves origin and validates exact prepared runtime bytes with pinned Meow before commit.
 pub fn normalize(bytes: &[u8], origin: Origin) -> Result<PreparedProfile, ImportError> {
-    normalize_with(bytes, origin, prepare).map_err(|e| e.reason)
+    let (primary, tree, kind) = parse_primary(bytes, origin).map_err(|e| e.reason)?;
+    prepare(primary, tree, kind)
 }
 /// Same gate and serialized runtime byte boundary as normalize; returns only the checked primary.
 /// The host must still validate the exact runtime configuration before installation.
@@ -630,19 +622,19 @@ pub fn normalize_primary_bytes(bytes: &[u8], origin: Origin) -> Result<Vec<u8>, 
 }
 /// Same bounded import, retaining only the already typed node-feed diagnostic.
 pub fn normalize_primary_detailed(bytes: &[u8], origin: Origin) -> Result<Vec<u8>, FeedFailure> {
-    normalize_with(bytes, origin, prepare_primary_bytes)
+    let (primary, tree, kind) = parse_primary(bytes, origin)?;
+    Ok(prepare_primary_bytes(primary, tree, kind)?)
 }
-fn normalize_with<T>(
+fn parse_primary(
     bytes: &[u8],
     origin: Origin,
-    finish: impl FnOnce(Vec<u8>, Value, ImportKind) -> Result<T, ImportError>,
-) -> Result<T, FeedFailure> {
+) -> Result<(Vec<u8>, Value, ImportKind), FeedFailure> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err(ImportError::Size.into());
     }
     let text = std::str::from_utf8(bytes).map_err(|_| ImportError::Format)?;
     if origin == Origin::Fetched {
-        return normalize_fetched_with(bytes, finish);
+        return parse_fetched(bytes);
     }
     if text.starts_with("hysteria2://")
         || text.starts_with("anytls://")
@@ -653,10 +645,10 @@ fn normalize_with<T>(
         }
         let tree = local_share::parse(text)?;
         let primary = serde_json::to_vec(&tree).map_err(|_| ImportError::Format)?;
-        return Ok(finish(primary, tree, ImportKind::ExactLocalShare)?);
+        return Ok((primary, tree, ImportKind::ExactLocalShare));
     }
     let size_err = match tree::parse(bytes) {
-        Ok(v) if v.is_object() => return Ok(finish(bytes.to_vec(), v, ImportKind::Native)?),
+        Ok(v) if v.is_object() => return Ok((bytes.to_vec(), v, ImportKind::Native)),
         Err(ImportError::Size) => true,
         _ => false,
     };
@@ -665,7 +657,7 @@ fn normalize_with<T>(
     // decoded tree, profile, and runtime bounds still apply.
     if let Some(decoded) = native_envelope(bytes) {
         match tree::parse(&decoded) {
-            Ok(v) if v.is_object() => return Ok(finish(decoded, v, ImportKind::NativeBase64)?),
+            Ok(v) if v.is_object() => return Ok((decoded, v, ImportKind::NativeBase64)),
             Err(e) if !size_err => return Err(e.into()),
             _ => {}
         }
@@ -726,31 +718,27 @@ fn fetched_chunk(bytes: &[u8]) -> Result<FetchedChunk, FeedFailure> {
     Ok(FetchedChunk::Unknown(unknown))
 }
 
-fn finish_converted<T>(
+fn converted_primary(
     tree: Value,
     kind: ImportKind,
-    finish: impl FnOnce(Vec<u8>, Value, ImportKind) -> Result<T, ImportError>,
-) -> Result<T, ImportError> {
+) -> Result<(Vec<u8>, Value, ImportKind), ImportError> {
     let primary = serde_json::to_vec(&tree).map_err(|_| ImportError::Format)?;
-    finish(primary, tree, kind)
+    Ok((primary, tree, kind))
 }
 
 // Decode at most one envelope; recognized malformed feeds fail terminally.
-// The same finish callback preserves all primary/runtime limits, with no
-// full runtime materialization in the primary-only JNI operation.
-fn normalize_fetched_with<T>(
-    bytes: &[u8],
-    finish: impl FnOnce(Vec<u8>, Value, ImportKind) -> Result<T, ImportError>,
-) -> Result<T, FeedFailure> {
+// Returning the parsed primary lets normalize and normalize_primary_detailed
+// share one compiled parse path without duplicating generic code.
+fn parse_fetched(bytes: &[u8]) -> Result<(Vec<u8>, Value, ImportKind), FeedFailure> {
     let original_error = match fetched_chunk(bytes)? {
-        FetchedChunk::Native(v) => return Ok(finish(bytes.to_vec(), v, ImportKind::Native)?),
-        FetchedChunk::Converted(v, kind) => return Ok(finish_converted(v, kind, finish)?),
+        FetchedChunk::Native(v) => return Ok((bytes.to_vec(), v, ImportKind::Native)),
+        FetchedChunk::Converted(v, kind) => return Ok(converted_primary(v, kind)?),
         FetchedChunk::Unknown(e) => e,
     };
     if let Some(decoded) = native_envelope(bytes) {
         match fetched_chunk(&decoded)? {
-            FetchedChunk::Native(v) => return Ok(finish(decoded, v, ImportKind::NativeBase64)?),
-            FetchedChunk::Converted(v, kind) => return Ok(finish_converted(v, kind, finish)?),
+            FetchedChunk::Native(v) => return Ok((decoded, v, ImportKind::NativeBase64)),
+            FetchedChunk::Converted(v, kind) => return Ok(converted_primary(v, kind)?),
             FetchedChunk::Unknown(e) => {
                 if original_error == Some(ImportError::Size) {
                     return Err(ImportError::Size.into());

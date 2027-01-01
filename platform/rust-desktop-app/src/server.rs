@@ -3,9 +3,9 @@ use crate::core::CoreSupervisor;
 use crate::exit_probe::confirmed_exit_probe;
 #[path = "../../rust-shared/address_category.rs"]
 mod address_policy;
+use crate::hex_util::constant_time_eq;
 use crate::profiles::ProfileStore;
 use crate::sysproxy;
-use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
@@ -313,17 +313,6 @@ pub fn spawn_server(listener: TcpListener, state: AppState) {
     });
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
 fn host_is_loopback(host: &str) -> bool {
     let h = host.trim().to_ascii_lowercase();
     let without_port = if let Some(stripped) = h.strip_prefix('[') {
@@ -491,7 +480,8 @@ fn write_response(
         body.len()
     );
     for (k, v) in extra_headers {
-        header.push_str(&format!("{k}: {v}\r\n"));
+        use std::fmt::Write as _;
+        let _ = write!(header, "{k}: {v}\r\n");
     }
     header.push_str("\r\n");
     let _ = stream.write_all(header.as_bytes());
@@ -510,12 +500,119 @@ fn write_json(stream: &mut TcpStream, status: &str, val: &serde_json::Value) {
     );
 }
 
+fn write_ok(stream: &mut TcpStream) {
+    write_response(
+        stream,
+        "200 OK",
+        "application/json; charset=utf-8",
+        &[],
+        br#"{"ok":true}"#,
+    );
+}
+
 fn write_err(stream: &mut TcpStream, status: &str, msg: &str) {
     write_json(
         stream,
         status,
         &serde_json::json!({ "ok": false, "error": msg }),
     );
+}
+
+type JsonObj = serde_json::Map<String, Value>;
+
+fn parse_json_obj(body: &[u8]) -> Option<JsonObj> {
+    match serde_json::from_slice::<Value>(body).ok()? {
+        Value::Object(m) => Some(m),
+        _ => None,
+    }
+}
+
+fn parse_strict_json_obj(body: &[u8], allowed: &'static [&'static str]) -> Option<JsonObj> {
+    use serde::de::DeserializeSeed as _;
+    struct Seed(&'static [&'static str]);
+    impl<'de> serde::de::DeserializeSeed<'de> for Seed {
+        type Value = JsonObj;
+        fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<JsonObj, D::Error> {
+            struct V(&'static [&'static str]);
+            impl<'de> serde::de::Visitor<'de> for V {
+                type Value = JsonObj;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("object")
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> Result<JsonObj, A::Error> {
+                    let mut out = JsonObj::new();
+                    while let Some((k, v)) = map.next_entry::<String, Value>()? {
+                        if !self.0.contains(&k.as_str()) || out.insert(k, v).is_some() {
+                            return Err(serde::de::Error::custom("bad field"));
+                        }
+                    }
+                    Ok(out)
+                }
+            }
+            d.deserialize_map(V(self.0))
+        }
+    }
+    let mut de = serde_json::Deserializer::from_slice(body);
+    let obj = Seed(allowed).deserialize(&mut de).ok()?;
+    de.end().ok()?;
+    Some(obj)
+}
+
+fn req_str<'a>(m: &'a JsonObj, key: &str) -> Option<&'a str> {
+    m.get(key)?.as_str()
+}
+
+fn req_bool(m: &JsonObj, key: &str) -> Option<bool> {
+    m.get(key)?.as_bool()
+}
+
+fn opt_str(m: &JsonObj, key: &str) -> Option<Option<String>> {
+    match m.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(s)) => Some(Some(s.clone())),
+        _ => None,
+    }
+}
+
+fn opt_bool(m: &JsonObj, key: &str) -> Option<Option<bool>> {
+    match m.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::Bool(b)) => Some(Some(*b)),
+        _ => None,
+    }
+}
+
+fn opt_u16(m: &JsonObj, key: &str) -> Option<Option<u16>> {
+    match m.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(v) => u16::try_from(v.as_u64()?).ok().map(Some),
+    }
+}
+
+fn opt_default_str<'a>(m: &'a JsonObj, key: &str, default: &'a str) -> Option<&'a str> {
+    match m.get(key) {
+        None => Some(default),
+        Some(Value::String(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+fn opt_default_u32(m: &JsonObj, key: &str, default: u32) -> Option<u32> {
+    match m.get(key) {
+        None => Some(default),
+        Some(v) => u32::try_from(v.as_u64()?).ok(),
+    }
+}
+
+fn req_str_vec<'a>(m: &'a JsonObj, key: &str) -> Option<Vec<&'a str>> {
+    m.get(key)?
+        .as_array()?
+        .iter()
+        .map(Value::as_str)
+        .collect()
 }
 
 fn handle_connection(mut stream: TcpStream, state: AppState) {
@@ -786,19 +883,18 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
         }
         ("POST", "/api/window/show") => {
             (state.on_show_window)();
-            write_json(stream, "200 OK", &serde_json::json!({ "ok": true }));
+            write_ok(stream);
         }
         ("POST", "/api/app/open-browser") => {
             let url = state.browser_url();
-            let res = open_in_browser(&url);
-            match res {
-                Ok(()) => write_json(stream, "200 OK", &serde_json::json!({ "ok": true })),
+            match open_in_browser(&url) {
+                Ok(()) => write_ok(stream),
                 Err(e) => write_err(stream, "500 Internal Server Error", &e),
             }
         }
         ("POST", "/api/app/quit") => match state.close_core_and_restore_proxy() {
             Ok(()) => {
-                write_json(stream, "200 OK", &serde_json::json!({ "ok": true }));
+                write_ok(stream);
                 (state.on_quit)();
             }
             Err(e) => write_err(stream, "409 Conflict", &e),
@@ -824,15 +920,13 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             Err(e) => write_err(stream, "409 Conflict", &e),
         },
         ("POST", "/api/mode") => {
-            #[derive(Deserialize)]
-            struct Body {
-                mode: String,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
-            if !matches!(body.mode.as_str(), "rule" | "global" | "direct") {
+            let Some(mode) = req_str(&obj, "mode") else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            if !matches!(mode, "rule" | "global" | "direct") {
                 return write_err(
                     stream,
                     "400 Bad Request",
@@ -840,13 +934,13 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 );
             }
             let mut settings = state.profiles.load_settings();
-            settings.mode = body.mode.clone();
+            settings.mode = mode.to_owned();
             if let Err(e) = state.profiles.save_settings(&settings) {
                 return write_err(stream, "400 Bad Request", &e);
             }
             if state.core.is_running() {
                 if let Ok(client) = state.core.api_client() {
-                    if let Err(e) = client.set_mode(&body.mode) {
+                    if let Err(e) = client.set_mode(mode) {
                         return write_err(stream, "502 Bad Gateway", &e);
                     }
                 }
@@ -854,16 +948,12 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             write_json(stream, "200 OK", &state.state_json());
         }
         ("POST", "/api/sysproxy") => {
-            #[derive(Deserialize)]
-            struct Body {
-                enabled: bool,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(enabled) = parse_json_obj(&req.body).and_then(|o| req_bool(&o, "enabled"))
+            else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
             let settings = state.profiles.load_settings();
-            match sysproxy::set_enabled(body.enabled, settings.mixed_port) {
+            match sysproxy::set_enabled(enabled, settings.mixed_port) {
                 Ok(_) => {
                     (state.on_sync_tray)();
                     write_json(stream, "200 OK", &state.state_json());
@@ -917,20 +1007,18 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             }
         }
         ("POST", "/api/connections/close") => {
-            #[derive(Deserialize)]
-            struct Body {
-                id: String,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            let Some(id) = req_str(&obj, "id") else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
             let client = match state.core.api_client() {
                 Ok(c) => c,
                 Err(e) => return write_err(stream, "409 Conflict", &e),
             };
-            match client.close_connection(&body.id) {
-                Ok(()) => write_json(stream, "200 OK", &serde_json::json!({ "ok": true })),
+            match client.close_connection(id) {
+                Ok(()) => write_ok(stream),
                 Err(e) => write_err(stream, "502 Bad Gateway", &e),
             }
         }
@@ -940,7 +1028,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Err(e) => return write_err(stream, "409 Conflict", &e),
             };
             match client.close_all_connections() {
-                Ok(()) => write_json(stream, "200 OK", &serde_json::json!({ "ok": true })),
+                Ok(()) => write_ok(stream),
                 Err(e) => write_err(stream, "502 Bad Gateway", &e),
             }
         }
@@ -1031,38 +1119,31 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 return write_err(stream, "400 Bad Request", "请先导入并选中订阅配置");
             };
             let routes = if req.path.ends_with("/add") {
-                #[derive(Deserialize)]
-                struct Body {
-                    kind: String,
-                    pattern: String,
-                    target: String,
-                }
-                let body: Body = match serde_json::from_slice(&req.body) {
-                    Ok(b) => b,
-                    Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+                let Some(obj) = parse_json_obj(&req.body) else {
+                    return write_err(stream, "400 Bad Request", "invalid JSON");
                 };
-                let rule = match crate::local_routes::LocalRouteRule::normalize(
-                    &body.kind,
-                    &body.pattern,
-                    &body.target,
-                ) {
+                let (Some(kind), Some(pattern), Some(target)) = (
+                    req_str(&obj, "kind"),
+                    req_str(&obj, "pattern"),
+                    req_str(&obj, "target"),
+                ) else {
+                    return write_err(stream, "400 Bad Request", "invalid JSON");
+                };
+                let rule = match crate::local_routes::LocalRouteRule::normalize(kind, pattern, target)
+                {
                     Ok(r) => r,
                     Err(msg) => return write_err(stream, "400 Bad Request", msg),
                 };
                 state.profiles.upsert_local_route(&active_id, rule)
             } else if req.path.ends_with("/remove") {
-                #[derive(Deserialize)]
-                struct Body {
-                    kind: String,
-                    pattern: String,
-                }
-                let body: Body = match serde_json::from_slice(&req.body) {
-                    Ok(b) => b,
-                    Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+                let Some(obj) = parse_json_obj(&req.body) else {
+                    return write_err(stream, "400 Bad Request", "invalid JSON");
                 };
-                state
-                    .profiles
-                    .remove_local_route(&active_id, &body.kind, &body.pattern)
+                let (Some(kind), Some(pattern)) = (req_str(&obj, "kind"), req_str(&obj, "pattern"))
+                else {
+                    return write_err(stream, "400 Bad Request", "invalid JSON");
+                };
+                state.profiles.remove_local_route(&active_id, kind, pattern)
             } else {
                 state.profiles.clear_local_routes(&active_id)
             };
@@ -1092,8 +1173,8 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             )
         }
         ("GET", "/api/proxies") => {
-            let Some(scope)=state.core.exit_proxy_scope() else {
-                return write_err(stream,"409 Conflict","core control scope unavailable");
+            let Some(scope) = state.core.exit_proxy_scope() else {
+                return write_err(stream, "409 Conflict", "core control scope unavailable");
             };
             let client = match state.core.api_client() {
                 Ok(c) => c,
@@ -1101,91 +1182,79 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             };
             match client.proxies() {
                 Ok(mut data) => {
-                    let projection=crate::portable_region::project_live_catalogue(&data);
-                    if state.core.exit_proxy_scope().as_ref()!=Some(&scope) {
-                        return write_err(stream,"409 Conflict","core control scope changed");
+                    let projection = crate::portable_region::project_live_catalogue(&data);
+                    if state.core.exit_proxy_scope().as_ref() != Some(&scope) {
+                        return write_err(stream, "409 Conflict", "core control scope changed");
                     }
-                    if let Some(map)=data.as_object_mut() {
-                        map.insert("regionModel".to_owned(),projection.unwrap_or(Value::Null));
-                        #[cfg(feature="website-policy-preview")]
+                    if let Some(map) = data.as_object_mut() {
+                        map.insert("regionModel".to_owned(), projection.unwrap_or(Value::Null));
+                        #[cfg(feature = "website-policy-preview")]
                         {
-                            let preview=match state.website_preview.try_lock(){
-                                Ok(preview)=>preview,
-                                Err(_)=>return write_err(stream,"409 Conflict","website_preview_busy"),
+                            let preview = match state.website_preview.try_lock() {
+                                Ok(preview) => preview,
+                                Err(_) => return write_err(stream, "409 Conflict", "website_preview_busy"),
                             };
-                            if let Some(group)=preview.protected_group(&state.core){
-                                map.insert("previewProtectedGroup".into(),Value::String(group));
+                            if let Some(group) = preview.protected_group(&state.core) {
+                                map.insert("previewProtectedGroup".into(), Value::String(group));
                             }
                         }
                     }
-                    if state.core.exit_proxy_scope().as_ref()!=Some(&scope){
-                        return write_err(stream,"409 Conflict","core control scope changed");
+                    if state.core.exit_proxy_scope().as_ref() != Some(&scope) {
+                        return write_err(stream, "409 Conflict", "core control scope changed");
                     }
-                    write_json(stream,"200 OK",&data)
+                    write_json(stream, "200 OK", &data)
                 }
                 Err(e) => write_err(stream, "502 Bad Gateway", &e),
             }
         }
         ("POST", "/api/proxies/select") => {
-            #[derive(Deserialize)]
-            struct Body {
-                group: String,
-                name: String,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
-            #[cfg(feature="website-policy-preview")]
+            let (Some(group), Some(name)) = (req_str(&obj, "group"), req_str(&obj, "name")) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            #[cfg(feature = "website-policy-preview")]
             {
-                let preview=match state.website_preview.try_lock(){
-                    Ok(preview)=>preview,
-                    Err(_)=>return write_err(stream,"409 Conflict","website_preview_busy"),
+                let preview = match state.website_preview.try_lock() {
+                    Ok(preview) => preview,
+                    Err(_) => return write_err(stream, "409 Conflict", "website_preview_busy"),
                 };
-                if preview.protected_group(&state.core).as_deref()==Some(body.group.as_str()){
-                    return write_err(stream,"409 Conflict","website_country_group_automatic_only");
+                if preview.protected_group(&state.core).as_deref() == Some(group) {
+                    return write_err(stream, "409 Conflict", "website_country_group_automatic_only");
                 }
             }
             let client = match state.core.api_client() {
                 Ok(c) => c,
                 Err(e) => return write_err(stream, "409 Conflict", &e),
             };
-            match client.select_proxy(&body.group, &body.name) {
+            match client.select_proxy(group, name) {
                 Ok(()) => {
                     if let Some(active_id) = state.profiles.load_settings().active_profile_id {
-                        let _ = state
-                            .profiles
-                            .save_selection(&active_id, &body.group, &body.name);
+                        let _ = state.profiles.save_selection(&active_id, group, name);
                     }
-                    write_json(stream, "200 OK", &serde_json::json!({ "ok": true }))
+                    write_ok(stream)
                 }
                 Err(e) => write_err(stream, "502 Bad Gateway", &e),
             }
         }
         ("POST", "/api/proxies/delay") => {
-            #[derive(Deserialize)]
-            struct Body {
-                name: String,
-                #[serde(default = "default_delay_url")]
-                url: String,
-                #[serde(default = "default_timeout_ms")]
-                timeout_ms: u32,
-            }
-            fn default_delay_url() -> String {
-                "https://www.gstatic.com/generate_204".to_string()
-            }
-            fn default_timeout_ms() -> u32 {
-                5000
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            const DEFAULT_DELAY_URL: &str = "https://www.gstatic.com/generate_204";
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            let (Some(name), Some(url), Some(timeout_ms)) = (
+                req_str(&obj, "name"),
+                opt_default_str(&obj, "url", DEFAULT_DELAY_URL),
+                opt_default_u32(&obj, "timeout_ms", 5000),
+            ) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
             let client = match state.core.api_client() {
                 Ok(c) => c,
                 Err(e) => return write_err(stream, "409 Conflict", &e),
             };
-            match client.delay(&body.name, &body.url, body.timeout_ms) {
+            match client.delay(name, url, timeout_ms) {
                 Ok(delay) => write_json(
                     stream,
                     "200 OK",
@@ -1195,30 +1264,23 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             }
         }
         ("POST", "/api/proxies/delay-group") => {
-            #[derive(Deserialize)]
-            struct Body {
-                names: Vec<String>,
-                #[serde(default = "default_delay_url")]
-                url: String,
-                #[serde(default = "default_timeout_ms")]
-                timeout_ms: u32,
-            }
-            fn default_delay_url() -> String {
-                "https://www.gstatic.com/generate_204".to_string()
-            }
-            fn default_timeout_ms() -> u32 {
-                5000
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            const DEFAULT_DELAY_URL: &str = "https://www.gstatic.com/generate_204";
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            let (Some(raw_names), Some(test_url), Some(raw_timeout)) = (
+                req_str_vec(&obj, "names"),
+                opt_default_str(&obj, "url", DEFAULT_DELAY_URL),
+                opt_default_u32(&obj, "timeout_ms", 5000),
+            ) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
             let client = match state.core.api_client() {
                 Ok(c) => c,
                 Err(e) => return write_err(stream, "409 Conflict", &e),
             };
             let mut unique = BTreeSet::new();
-            for name in body.names {
+            for name in raw_names {
                 let trimmed = name.trim();
                 if !trimmed.is_empty() && unique.len() < MAX_DELAY_GROUP_NODES {
                     unique.insert(trimmed.to_string());
@@ -1228,8 +1290,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 return write_err(stream, "400 Bad Request", "nodes list is empty");
             }
             let names: Vec<String> = unique.into_iter().collect();
-            let timeout_ms = body.timeout_ms.clamp(500, 15_000);
-            let test_url = body.url;
+            let timeout_ms = raw_timeout.clamp(500, 15_000);
             let worker_count = DELAY_GROUP_WORKERS.min(names.len());
             let next_idx = std::sync::atomic::AtomicUsize::new(0);
             let results: Mutex<HashMap<String, Option<u64>>> =
@@ -1242,7 +1303,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                             break;
                         }
                         let name = &names[idx];
-                        let measured = client.delay(name, &test_url, timeout_ms).ok();
+                        let measured = client.delay(name, test_url, timeout_ms).ok();
                         if let Ok(mut map) = results.lock() {
                             map.insert(name.clone(), measured);
                         }
@@ -1276,39 +1337,45 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
         }
         #[cfg(target_os = "linux")]
         ("POST", "/api/user-service") => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Body { enabled: bool, confirmed: bool }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid user service request"),
+            let Some(obj) = parse_strict_json_obj(&req.body, &["enabled", "confirmed"]) else {
+                return write_err(stream, "400 Bad Request", "invalid user service request");
             };
-            if !body.confirmed {
+            let (Some(enabled), Some(confirmed)) =
+                (req_bool(&obj, "enabled"), req_bool(&obj, "confirmed"))
+            else {
+                return write_err(stream, "400 Bad Request", "invalid user service request");
+            };
+            if !confirmed {
                 return write_err(stream, "409 Conflict", "请明确确认用户服务自启操作");
             }
-            let valid = !body.enabled || state.profiles.autostart_profile_valid();
+            let valid = !enabled || state.profiles.autostart_profile_valid();
             if !valid {
                 return write_err(stream, "409 Conflict", "当前配置尚未确认可用于自启");
             }
-            match autostart::linux_user_service::set_enabled(state.profiles.data_dir(), body.enabled, true, valid) {
+            match autostart::linux_user_service::set_enabled(
+                state.profiles.data_dir(),
+                enabled,
+                true,
+                valid,
+            ) {
                 Ok(status) => write_json(stream, "200 OK", &user_service_json(state, status)),
-                Err(_) => write_err(stream, "409 Conflict", "用户服务注册未确认，请刷新状态；如已开启桌面登录自启，请先关闭"),
+                Err(_) => write_err(
+                    stream,
+                    "409 Conflict",
+                    "用户服务注册未确认，请刷新状态；如已开启桌面登录自启，请先关闭",
+                ),
             }
         }
         ("POST", "/api/autostart") => {
             if state.service_mode {
                 return write_err(stream, "409 Conflict", "服务模式不支持修改桌面登录自启项");
             }
-            #[derive(Deserialize)]
-            struct Body {
-                enabled: bool,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(enabled) = parse_json_obj(&req.body).and_then(|o| req_bool(&o, "enabled"))
+            else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
             #[cfg(any(target_os = "windows", target_os = "macos"))]
-            if body.enabled {
+            if enabled {
                 let current = std::fs::canonicalize(state.profiles.data_dir()).ok();
                 let default = std::fs::canonicalize(crate::core::default_data_dir()).ok();
                 if !autostart::login_registration::enable_admitted(
@@ -1316,14 +1383,19 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                     state.core.snapshot().phase == "stopped",
                     || state.profiles.autostart_profile_valid(),
                 ) {
-                    return write_err(stream, "409 Conflict", "请使用默认数据目录中有效的订阅并先停止核心，再注册登录自启");
+                    return write_err(
+                        stream,
+                        "409 Conflict",
+                        "请使用默认数据目录中有效的订阅并先停止核心，再注册登录自启",
+                    );
                 }
             }
             #[cfg(target_os = "linux")]
-            if body.enabled && !autostart::linux_user_service::allow_desktop_login(state.profiles.data_dir()) {
+            if enabled && !autostart::linux_user_service::allow_desktop_login(state.profiles.data_dir())
+            {
                 return write_err(stream, "409 Conflict", "用户服务自启已开启或状态未确认，请先处理该服务");
             }
-            match autostart::set_enabled(body.enabled) {
+            match autostart::set_enabled(enabled) {
                 Ok(_) => write_json(stream, "200 OK", &state.state_json()),
                 Err(e) => write_err(stream, "400 Bad Request", &e),
             }
@@ -1340,23 +1412,20 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             );
         }
         ("POST", "/api/profiles/import") => {
-            #[derive(Deserialize)]
-            struct Body {
-                #[serde(default)]
-                name: String,
-                #[serde(default)]
-                url: String,
-                #[serde(default)]
-                yaml: String,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
-            let res = if !body.url.trim().is_empty() {
-                state.profiles.import_url(&body.name, &body.url)
+            let (Some(name), Some(url), Some(yaml)) = (
+                opt_default_str(&obj, "name", ""),
+                opt_default_str(&obj, "url", ""),
+                opt_default_str(&obj, "yaml", ""),
+            ) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            let res = if !url.trim().is_empty() {
+                state.profiles.import_url(name, url)
             } else {
-                state.profiles.import_yaml(&body.name, &body.yaml, None)
+                state.profiles.import_yaml(name, yaml, None)
             };
             match res {
                 Ok(meta) => {
@@ -1376,15 +1445,13 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             }
         }
         ("POST", "/api/profiles/refresh") => {
-            #[derive(Deserialize)]
-            struct Body {
-                id: String,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
-            let meta = match state.profiles.refresh(&body.id) {
+            let Some(id) = req_str(&obj, "id") else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            let meta = match state.profiles.refresh(id) {
                 Ok(m) => m,
                 Err(e) => return write_err(stream, "400 Bad Request", &e),
             };
@@ -1413,38 +1480,36 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             );
         }
         ("POST", "/api/profiles/history-preference") => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Body {
-                id: String,
-                enabled: bool,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(obj) = parse_strict_json_obj(&req.body, &["id", "enabled"]) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            let (Some(id), Some(enabled)) = (req_str(&obj, "id"), req_bool(&obj, "enabled")) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
             // A preference cannot silently restart an owned proxy or imply
             // that the current process changed its recording mode.
             if state.core.snapshot().phase != "stopped" {
                 return write_err(stream, "409 Conflict", "请先停止代理再修改历史统计");
             }
-            match state.profiles.set_traffic_history_requested(&body.id, body.enabled) {
-                Ok(meta) => write_json(stream, "200 OK", &serde_json::json!({
-                    "ok": true, "profile": meta.public_view(), "applies_next_start": true,
-                })),
+            match state.profiles.set_traffic_history_requested(id, enabled) {
+                Ok(meta) => write_json(
+                    stream,
+                    "200 OK",
+                    &serde_json::json!({
+                        "ok": true, "profile": meta.public_view(), "applies_next_start": true,
+                    }),
+                ),
                 Err(_) => write_err(stream, "400 Bad Request", "历史统计设置未保存"),
             }
         }
         ("POST", "/api/profiles/select") => {
-            #[derive(Deserialize)]
-            struct Body {
-                id: String,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
-            if let Err(e) = state.profiles.select(&body.id) {
+            let Some(id) = req_str(&obj, "id") else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            if let Err(e) = state.profiles.select(id) {
                 return write_err(stream, "400 Bad Request", &e);
             }
             if state.core.is_running() {
@@ -1459,68 +1524,75 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             write_json(stream, "200 OK", &state.state_json());
         }
         ("POST", "/api/profiles/delete") => {
-            #[derive(Deserialize)]
-            struct Body {
-                id: String,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            let Some(id) = req_str(&obj, "id") else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
             let was_active =
-                state.profiles.load_settings().active_profile_id.as_deref() == Some(&body.id);
+                state.profiles.load_settings().active_profile_id.as_deref() == Some(id);
             if was_active && state.core.is_running() {
                 if let Err(e) = state.stop_core_and_restore_proxy_locked() {
                     return write_err(stream, "409 Conflict", &e);
                 }
             }
-            if let Err(e) = state.profiles.delete(&body.id) {
+            if let Err(e) = state.profiles.delete(id) {
                 return write_err(stream, "400 Bad Request", &e);
             }
             write_json(stream, "200 OK", &state.state_json());
         }
         ("POST", "/api/settings") => {
-            #[derive(Deserialize)]
-            struct Body {
-                mixed_port: Option<u16>,
-                allow_lan: Option<bool>,
-                service_port: Option<u16>,
-                close_quits: Option<bool>,
-                theme: Option<String>,
-                auto_start_core: Option<bool>,
-                auto_sysproxy: Option<bool>,
-            }
-            let body: Body = match serde_json::from_slice(&req.body) {
-                Ok(b) => b,
-                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
+            };
+            let (
+                Some(mixed_port),
+                Some(allow_lan),
+                Some(service_port),
+                Some(close_quits),
+                Some(theme),
+                Some(auto_start_core),
+                Some(auto_sysproxy),
+            ) = (
+                opt_u16(&obj, "mixed_port"),
+                opt_bool(&obj, "allow_lan"),
+                opt_u16(&obj, "service_port"),
+                opt_bool(&obj, "close_quits"),
+                opt_str(&obj, "theme"),
+                opt_bool(&obj, "auto_start_core"),
+                opt_bool(&obj, "auto_sysproxy"),
+            )
+            else {
+                return write_err(stream, "400 Bad Request", "invalid JSON");
             };
             let mut settings = state.profiles.load_settings();
             let mut restart_core = false;
-            if let Some(p) = body.mixed_port {
+            if let Some(p) = mixed_port {
                 if p != settings.mixed_port {
                     settings.mixed_port = p;
                     restart_core = true;
                 }
             }
-            if let Some(lan) = body.allow_lan {
+            if let Some(lan) = allow_lan {
                 if lan != settings.allow_lan {
                     settings.allow_lan = lan;
                     restart_core = true;
                 }
             }
-            if let Some(sp) = body.service_port {
+            if let Some(sp) = service_port {
                 settings.service_port = sp;
             }
-            if let Some(cq) = body.close_quits {
+            if let Some(cq) = close_quits {
                 settings.close_quits = cq;
             }
-            if let Some(theme) = body.theme {
+            if let Some(theme) = theme {
                 settings.theme = theme;
             }
-            if let Some(auto_start) = body.auto_start_core {
+            if let Some(auto_start) = auto_start_core {
                 settings.auto_start_core = auto_start;
             }
-            if let Some(auto_sp) = body.auto_sysproxy {
+            if let Some(auto_sp) = auto_sysproxy {
                 settings.auto_sysproxy = auto_sp;
             }
             if let Err(e) = state.profiles.save_settings(&settings) {

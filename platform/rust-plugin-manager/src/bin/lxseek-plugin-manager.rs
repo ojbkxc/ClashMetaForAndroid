@@ -241,13 +241,16 @@ mod linux {
             digest: Digest::parse(&view.digest).ok_or(Failure::RecoveryRequired)?,
         })
     }
+    #[path = "../../../../rust-shared/hex_util.rs"]
+    mod hex_util;
+
     fn request_id() -> Result<String, Failure> {
         let mut bytes = [0u8; 16];
         getrandom::getrandom(&mut bytes).map_err(|_| Failure::Unavailable)?;
         if bytes == [0; 16] {
             return Err(Failure::Unavailable);
         }
-        Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+        Ok(hex_util::hex_lower(&bytes))
     }
     fn emit(v: &impl Serialize) -> Result<(), Failure> {
         let mut out = std::io::stdout().lock();

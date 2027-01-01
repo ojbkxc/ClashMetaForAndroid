@@ -65,24 +65,19 @@ fn uid() -> Result<u32, Failure> {
     }
     Ok(effective)
 }
+#[path = "../../rust-shared/hex_util.rs"]
+mod hex_util;
+
 fn nonce() -> Result<String, Failure> {
     let mut bytes = [0u8; 16];
     getrandom::getrandom(&mut bytes).map_err(|_| Failure::Unavailable)?;
     if bytes == [0; 16] {
         return Err(Failure::Unavailable);
     }
-    let mut out = String::with_capacity(32);
-    for b in bytes {
-        use std::fmt::Write;
-        write!(&mut out, "{b:02x}").map_err(|_| Failure::Unavailable)?;
-    }
-    Ok(out)
+    Ok(hex_util::hex_lower(&bytes))
 }
 fn opaque_id(v: &str) -> bool {
-    v.len() == 32
-        && v.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        && v.bytes().any(|b| b != b'0')
+    hex_util::is_lower_hex(v, 32) && v.bytes().any(|b| b != b'0')
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

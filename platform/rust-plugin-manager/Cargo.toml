@@ -35,3 +35,9 @@ installed-host-fixture = ["rank-cli-fixture", "dep:lxseek-rust-plugin-release-pr
 name = "lxseek-plugin-manager"
 path = "src/bin/lxseek-plugin-manager.rs"
 required-features = ["local-cli"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "symbols"

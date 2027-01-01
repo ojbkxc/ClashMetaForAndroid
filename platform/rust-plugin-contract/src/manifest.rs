@@ -24,10 +24,11 @@ fn canonical_signer(s: &str) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
 }
+#[path = "../../rust-shared/hex_util.rs"]
+mod hex_util;
+
 fn canonical_hex(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    hex_util::is_lower_hex(s, 64)
 }
 fn canonical_license(s: &str) -> bool {
     // A simple single license-identifier syntax; not a claim that the identifier

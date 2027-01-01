@@ -407,19 +407,7 @@ impl PluginStore {
         approved_previous: Digest,
     ) -> Result<Receipt, StoreError> {
         let cat = self.current()?;
-        if cat.stamp() != Ok(expected) {
-            return Err(StoreError::Conflict);
-        }
-        let row = cat.entries.get(id).ok_or(StoreError::Missing)?;
-        if row.state == InstallState::Removed
-            || Digest::parse(&row.pack_sha256) != Some(current_pack)
-        {
-            return Err(StoreError::Conflict);
-        }
-        let prior = row.rollback.as_ref().ok_or(StoreError::Conflict)?;
-        if Digest::parse(&prior.pack_sha256) != Some(approved_previous) {
-            return Err(StoreError::Conflict);
-        }
+        let (row, _) = cat.rollback_target(expected, id, current_pack, approved_previous)?;
         let bytes = read_file(&pack_path(&self.root, approved_previous), MAX_PACK)?;
         let verified = trust.verify(&SourceId::new(&row.source_id)?, &bytes)?;
         self.commit(cat.plan_rollback(&verified, expected, id, current_pack, approved_previous)?)

@@ -55,7 +55,7 @@ mod platform {
     };
     const SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     const VALUE_NAME: &str = "LanXingNetwork";
-    fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+    use crate::sysproxy::wide;
 
     struct Key(HKEY);
     impl Drop for Key {
@@ -202,7 +202,7 @@ mod platform {
                 // Never expose an incomplete plist at the launchd registration name.
                 let mut entropy=[0u8;16];
                 getrandom::getrandom(&mut entropy).map_err(|_|"无法创建私有注册草稿")?;
-                let suffix=entropy.iter().map(|b|format!("{b:02x}")).collect::<String>();
+                let suffix=crate::hex_util::hex_lower(&entropy);
                 let draft=path.with_file_name(format!(".lxseek-login-{suffix}.tmp"));
                 let result=(||->Result<(),String>{
                     let mut f=fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)
@@ -229,7 +229,7 @@ mod platform {
         #[test]
         fn synthetic_plist_readback_never_accepts_foreign_file_or_symlink() {
             let mut entropy=[0u8;16];getrandom::getrandom(&mut entropy).unwrap();
-            let suffix=entropy.iter().map(|b|format!("{b:02x}")).collect::<String>();
+            let suffix=crate::hex_util::hex_lower(&entropy);
             let root=std::env::temp_dir().join(format!("lxseek-login-fixture-{suffix}"));
             fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
             let library=root.join("Library");fs::DirBuilder::new().mode(0o700).create(&library).unwrap();

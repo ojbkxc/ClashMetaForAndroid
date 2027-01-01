@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -12,7 +12,7 @@ pub struct MeowApiClient {
     secret: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct ApiResponse {
     pub status: u16,
     pub body: Vec<u8>,
@@ -26,13 +26,31 @@ impl MeowApiClient {
         }
     }
 
-    pub fn version(&self) -> Result<String, String> {
-        let resp = self.request("GET", "/version", None)?;
+    fn get_json(&self, path: &str) -> Result<serde_json::Value, String> {
+        let resp = self.request("GET", path, None)?;
         if resp.status != 200 {
-            return Err(format!("controller /version returned HTTP {}", resp.status));
+            return Err(format!("controller {path} returned HTTP {}", resp.status));
         }
-        let val: serde_json::Value = serde_json::from_slice(&resp.body)
-            .map_err(|e| format!("invalid /version JSON: {e}"))?;
+        serde_json::from_slice(&resp.body).map_err(|e| format!("invalid {path} JSON: {e}"))
+    }
+
+    fn request_ok(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        label: &str,
+    ) -> Result<(), String> {
+        let resp = self.request(method, path, body)?;
+        if resp.status == 204 || resp.status == 200 {
+            Ok(())
+        } else {
+            Err(format!("{label} failed with HTTP {}", resp.status))
+        }
+    }
+
+    pub fn version(&self) -> Result<String, String> {
+        let val = self.get_json("/version")?;
         Ok(val
             .get("version")
             .and_then(|v| v.as_str())
@@ -41,22 +59,13 @@ impl MeowApiClient {
     }
 
     pub fn proxies(&self) -> Result<serde_json::Value, String> {
-        let resp = self.request("GET", "/proxies", None)?;
-        if resp.status != 200 {
-            return Err(format!("controller /proxies returned HTTP {}", resp.status));
-        }
-        serde_json::from_slice(&resp.body).map_err(|e| format!("invalid /proxies JSON: {e}"))
+        self.get_json("/proxies")
     }
 
     pub fn select_proxy(&self, group: &str, name: &str) -> Result<(), String> {
         let path = format!("/proxies/{}", encode_path_segment(group));
         let payload = serde_json::json!({ "name": name }).to_string();
-        let resp = self.request("PUT", &path, Some(payload.as_bytes()))?;
-        if resp.status == 204 || resp.status == 200 {
-            Ok(())
-        } else {
-            Err(format!("select proxy failed with HTTP {}", resp.status))
-        }
+        self.request_ok("PUT", &path, Some(payload.as_bytes()), "select proxy")
     }
 
     pub fn delay(&self, name: &str, test_url: &str, timeout_ms: u32) -> Result<u64, String> {
@@ -85,35 +94,15 @@ impl MeowApiClient {
 
     pub fn set_mode(&self, mode: &str) -> Result<(), String> {
         let payload = serde_json::json!({ "mode": mode }).to_string();
-        let resp = self.request("PATCH", "/configs", Some(payload.as_bytes()))?;
-        if resp.status == 204 || resp.status == 200 {
-            Ok(())
-        } else {
-            Err(format!("set mode failed with HTTP {}", resp.status))
-        }
+        self.request_ok("PATCH", "/configs", Some(payload.as_bytes()), "set mode")
     }
 
     pub fn connections(&self) -> Result<serde_json::Value, String> {
-        let resp = self.request("GET", "/connections", None)?;
-        if resp.status != 200 {
-            return Err(format!(
-                "controller /connections returned HTTP {}",
-                resp.status
-            ));
-        }
-        serde_json::from_slice(&resp.body).map_err(|e| format!("invalid /connections JSON: {e}"))
+        self.get_json("/connections")
     }
 
     pub fn close_all_connections(&self) -> Result<(), String> {
-        let resp = self.request("DELETE", "/connections", None)?;
-        if resp.status == 204 || resp.status == 200 {
-            Ok(())
-        } else {
-            Err(format!(
-                "close all connections failed with HTTP {}",
-                resp.status
-            ))
-        }
+        self.request_ok("DELETE", "/connections", None, "close all connections")
     }
 
     pub fn close_connection(&self, id: &str) -> Result<(), String> {
@@ -122,12 +111,7 @@ impl MeowApiClient {
             return Err("invalid connection id".to_string());
         }
         let path = format!("/connections/{}", encode_path_segment(trimmed));
-        let resp = self.request("DELETE", &path, None)?;
-        if resp.status == 204 || resp.status == 200 {
-            Ok(())
-        } else {
-            Err(format!("close connection failed with HTTP {}", resp.status))
-        }
+        self.request_ok("DELETE", &path, None, "close connection")
     }
 
     pub fn request(
@@ -165,10 +149,11 @@ impl MeowApiClient {
             self.secret
         );
         if body.is_some() {
-            req.push_str(&format!(
+            let _ = write!(
+                req,
                 "Content-Type: application/json\r\nContent-Length: {}\r\n",
                 body_bytes.len()
-            ));
+            );
         }
         req.push_str("\r\n");
 

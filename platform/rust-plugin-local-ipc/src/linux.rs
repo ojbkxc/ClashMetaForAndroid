@@ -64,11 +64,11 @@ fn current_uid() -> Result<u32, IpcError> {
     }
     Ok(effective)
 }
+#[path = "../../rust-shared/hex_util.rs"]
+mod hex_util;
+
 fn opaque(v: &str) -> bool {
-    v.len() == 32
-        && v.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        && v.bytes().any(|b| b != b'0')
+    hex_util::is_lower_hex(v, 32) && v.bytes().any(|b| b != b'0')
 }
 fn nonce() -> Result<String, IpcError> {
     let mut bytes = [0u8; 16];
@@ -76,12 +76,7 @@ fn nonce() -> Result<String, IpcError> {
     if bytes == [0; 16] {
         return Err(IpcError::Unavailable);
     }
-    let mut s = String::with_capacity(32);
-    for b in bytes {
-        use std::fmt::Write as _;
-        write!(&mut s, "{b:02x}").map_err(|_| IpcError::Unavailable)?;
-    }
-    Ok(s)
+    Ok(hex_util::hex_lower(&bytes))
 }
 
 /// The host alone can revoke. Already-written bytes cannot be recalled;

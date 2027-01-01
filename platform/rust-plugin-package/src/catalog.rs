@@ -413,20 +413,17 @@ impl CatalogModel {
         new.revision = new.revision.checked_add(1).ok_or(StoreError::Capacity)?;
         Self::draft(cat, new, operation, pack)
     }
-    pub fn plan_rollback(
+    pub(crate) fn rollback_target(
         &self,
-        verified: &VerifiedPluginPack<'_>,
         expected: CatalogStamp,
         id: &str,
         current_pack: Digest,
         approved_previous: Digest,
-    ) -> Result<CatalogDraft, StoreError> {
-        crate::data_catalog::validate_if_data(verified).map_err(StoreError::DataCatalog)?;
-        let cat = self;
-        if cat.stamp() != Ok(expected) {
+    ) -> Result<(&Record, &RollbackRecord), StoreError> {
+        if self.stamp() != Ok(expected) {
             return Err(StoreError::Conflict);
         }
-        let row = cat.entries.get(id).ok_or(StoreError::Missing)?;
+        let row = self.entries.get(id).ok_or(StoreError::Missing)?;
         if row.state == InstallState::Removed
             || Digest::parse(&row.pack_sha256) != Some(current_pack)
         {
@@ -436,6 +433,18 @@ impl CatalogModel {
         if Digest::parse(&prior.pack_sha256) != Some(approved_previous) {
             return Err(StoreError::Conflict);
         }
+        Ok((row, prior))
+    }
+    pub fn plan_rollback(
+        &self,
+        verified: &VerifiedPluginPack<'_>,
+        expected: CatalogStamp,
+        id: &str,
+        current_pack: Digest,
+        approved_previous: Digest,
+    ) -> Result<CatalogDraft, StoreError> {
+        crate::data_catalog::validate_if_data(verified).map_err(StoreError::DataCatalog)?;
+        let (row, prior) = self.rollback_target(expected, id, current_pack, approved_previous)?;
         if verified.pack_digest() != approved_previous
             || verified.source().as_str() != row.source_id
             || verified.manifest().id().as_str() != id
@@ -449,7 +458,7 @@ impl CatalogModel {
         {
             return Err(StoreError::RecoveryRequired);
         }
-        let mut new = cat.clone();
+        let mut new = self.clone();
         let revised = new.entries.get_mut(id).ok_or(StoreError::Conflict)?;
         revised.version = prior.version.clone();
         revised.pack_sha256 = prior.pack_sha256.clone();
@@ -462,7 +471,7 @@ impl CatalogModel {
             Operation::RolledBackInactive
         };
         new.revision = new.revision.checked_add(1).ok_or(StoreError::Capacity)?;
-        Self::draft(cat, new, operation, approved_previous)
+        Self::draft(self, new, operation, approved_previous)
     }
     /// A verified previously disabled package must still be exactly the
     /// currently installed bytes/source/signer, not a newly supplied package.

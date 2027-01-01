@@ -211,14 +211,11 @@ fn random_bytes<const N: usize>() -> Result<[u8; N], FixtureError> {
     }
     Ok(bytes)
 }
+#[path = "../../rust-shared/hex_util.rs"]
+mod hex_util;
+
 fn hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(char::from(HEX[(b >> 4) as usize]));
-        out.push(char::from(HEX[(b & 0x0f) as usize]));
-    }
-    out
+    hex_util::hex_lower(bytes)
 }
 fn journal_error(error: JournalError) -> FixtureError {
     match error {

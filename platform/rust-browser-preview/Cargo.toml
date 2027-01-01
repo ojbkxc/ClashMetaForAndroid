@@ -30,3 +30,9 @@ required-features = ["native-viewer"]
 name = "lxseek-browser-origin"
 path = "src/origin_main.rs"
 required-features = ["origin-viewer"]
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
