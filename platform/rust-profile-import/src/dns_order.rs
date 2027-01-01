@@ -5,7 +5,8 @@ use granit_parser::{Event, Parser};
 use serde::ser::{Error, SerializeMap};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 const NORMAL: &str = "nameserver-policy";
 const PROXY: &str = "proxy-server-nameserver-policy";
@@ -205,24 +206,31 @@ impl Serialize for Dns<'_> {
         out.end()
     }
 }
+// Borrow unchanged rows even when another entry in the same array
+// needs rewriting, so credentials and rule strings need no extra copy.
+pub(super) enum Field<'a> {
+    Value(Cow<'a, Value>),
+    Rows(Vec<Cow<'a, Value>>),
+}
+
 pub(super) struct Runtime<'a> {
-    pub fields: &'a BTreeMap<&'a str, &'a Value>,
+    pub fields: &'a [(&'a str, Field<'a>)],
     pub order: &'a Order,
 }
 impl Serialize for Runtime<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut out = s.serialize_map(Some(self.fields.len()))?;
         for (k, v) in self.fields {
-            if *k == "dns" {
-                out.serialize_entry(
+            match v {
+                Field::Value(value) if *k == "dns" => out.serialize_entry(
                     k,
                     &Dns {
-                        value: v,
+                        value,
                         order: self.order,
                     },
-                )?;
-            } else {
-                out.serialize_entry(k, v)?;
+                )?,
+                Field::Value(value) => out.serialize_entry(k, value.as_ref())?,
+                Field::Rows(rows) => out.serialize_entry(k, rows)?,
             }
         }
         out.end()

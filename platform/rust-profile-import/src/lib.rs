@@ -200,12 +200,26 @@ pub fn project_home_regions<T>(
 // without copying every credential, proxy, group and rule. The separate
 // DNS policy serializer retains authored priority for the two ordered maps.
 fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write) -> Option<()> {
+    use dns_order::Field;
+    use std::borrow::Cow;
+
     let order = dns_order::Order::capture(primary, tree)?;
-    let mut fields = std::collections::BTreeMap::new();
-    let mut normalized = std::collections::BTreeMap::<&str, Value>::new();
-    for (key, value) in tree.as_object()? {
+    let top = tree.as_object()?;
+    let mut disabled_map = Map::with_capacity(1);
+    disabled_map.insert("enable".into(), Value::Bool(false));
+    let disabled = Value::Object(disabled_map);
+    let forced = [
+        ("strict", &Value::Bool(true)),
+        ("logbook", &disabled),
+        ("traffic-ledger", &disabled),
+        ("connection-notes", &Value::Bool(false)),
+    ];
+    let mut fields = Vec::with_capacity(top.len() + forced.len());
+    for (key, value) in top {
         let name = key.as_str();
-        if static_options::should_omit_in_runtime(name, value) {
+        if forced.iter().any(|(k, _)| *k == name)
+            || static_options::should_omit_in_runtime(name, value)
+        {
             continue;
         }
         match name {
@@ -213,7 +227,7 @@ fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write
                 if let Some(s) = value.as_str() {
                     let lower = s.to_ascii_lowercase();
                     if lower != s {
-                        normalized.insert(name, Value::String(lower));
+                        fields.push((name, Field::Value(Cow::Owned(Value::String(lower)))));
                         continue;
                     }
                 }
@@ -223,14 +237,13 @@ fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write
                     if obj.get("store-fake-ip").and_then(Value::as_bool) == Some(true) {
                         let mut copy = obj.clone();
                         copy.insert("store-fake-ip".into(), Value::Bool(false));
-                        normalized.insert("profile", Value::Object(copy));
+                        fields.push((name, Field::Value(Cow::Owned(Value::Object(copy)))));
                         continue;
                     }
                 }
             }
             "proxies" => {
                 if let Some(rows) = value.as_array() {
-                    let mut changed = false;
                     let mut next = Vec::with_capacity(rows.len());
                     for row in rows {
                         if let Some(obj) = row.as_object() {
@@ -289,19 +302,16 @@ fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write
                                                 }
                                             }
                                         }
-                                        next.push(Value::Object(copy));
-                                        changed = true;
+                                        next.push(Cow::Owned(Value::Object(copy)));
                                         continue;
                                     }
                                 }
                             }
                         }
-                        next.push(row.clone());
+                        next.push(Cow::Borrowed(row));
                     }
-                    if changed {
-                        normalized.insert("proxies", Value::Array(next));
-                        continue;
-                    }
+                    fields.push((name, Field::Rows(next)));
+                    continue;
                 }
             }
             "proxy-groups" => {
@@ -317,11 +327,10 @@ fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write
                         .filter_map(Value::as_object)
                         .any(gate::has_static_include_all)
                     {
-                        gate::static_leaf_names(tree.as_object()?)?
+                        gate::static_leaf_names(top)?
                     } else {
                         std::collections::BTreeSet::new()
                     };
-                    let mut changed = false;
                     let mut next = Vec::with_capacity(groups.len());
                     for g in groups {
                         if let Some(obj) = g.as_object() {
@@ -349,23 +358,19 @@ fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write
                                         copy.remove("include-all");
                                         copy.remove("include-all-proxies");
                                     }
-                                    next.push(Value::Object(copy));
-                                    changed = true;
+                                    next.push(Cow::Owned(Value::Object(copy)));
                                     continue;
                                 }
                             }
                         }
-                        next.push(g.clone());
+                        next.push(Cow::Borrowed(g));
                     }
-                    if changed {
-                        normalized.insert("proxy-groups", Value::Array(next));
-                        continue;
-                    }
+                    fields.push((name, Field::Rows(next)));
+                    continue;
                 }
             }
             "rules" => {
                 if let Some(rules) = value.as_array() {
-                    let mut changed = false;
                     let mut next = Vec::with_capacity(rules.len());
                     for r in rules {
                         if let Some(raw) = r.as_str() {
@@ -389,44 +394,36 @@ fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write
                                                 let leading = &payload
                                                     [..payload.len() - payload.trim_start().len()];
                                                 let trailing = &payload[payload.trim_end().len()..];
-                                                next.push(Value::String(format!("{target_kind},{leading}{ascii}{trailing},{target}")));
-                                                changed = true;
+                                                next.push(Cow::Owned(Value::String(format!("{target_kind},{leading}{ascii}{trailing},{target}"))));
                                                 continue;
                                             }
                                         }
                                     }
                                     if raw_kind != target_kind {
-                                        next.push(Value::String(format!("{target_kind},{rest}")));
-                                        changed = true;
+                                        next.push(Cow::Owned(Value::String(format!(
+                                            "{target_kind},{rest}"
+                                        ))));
                                         continue;
                                     }
                                 }
                             }
                         }
-                        next.push(r.clone());
+                        next.push(Cow::Borrowed(r));
                     }
-                    if changed {
-                        normalized.insert("rules", Value::Array(next));
-                        continue;
-                    }
+                    fields.push((name, Field::Rows(next)));
+                    continue;
                 }
             }
             _ => {}
         }
-        fields.insert(name, value);
+        fields.push((name, Field::Value(Cow::Borrowed(value))));
     }
-    for (k, v) in &normalized {
-        fields.insert(*k, v);
+    for (name, value) in forced {
+        fields.push((name, Field::Value(Cow::Borrowed(value))));
     }
-    let mut disabled_map = Map::with_capacity(1);
-    disabled_map.insert("enable".into(), Value::Bool(false));
-    let disabled = Value::Object(disabled_map);
-    let strict = Value::Bool(true);
-    let notes = Value::Bool(false);
-    fields.insert("strict", &strict);
-    fields.insert("logbook", &disabled);
-    fields.insert("traffic-ledger", &disabled);
-    fields.insert("connection-notes", &notes);
+    // Top-level keys are unique and bounded by the allowlist. Sort only
+    // this short list, leaving DNS policy priority and array order intact.
+    fields.sort_unstable_by_key(|(name, _)| *name);
     serde_json::to_writer(
         out,
         &dns_order::Runtime {

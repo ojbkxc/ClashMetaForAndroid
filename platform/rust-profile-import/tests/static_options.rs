@@ -181,3 +181,35 @@ fn ordinary_static_option_policy_never_silently_enables_listener_or_conflicts() 
         assert!(checked_native_tree(format!("{bad}\n{YAML}").as_bytes()).is_err());
     }
 }
+
+#[test]
+fn mixed_runtime_rewrites_keep_canonical_bytes_and_one_strict_field() {
+    let yaml = r#"strict: true
+mode: Rule
+profile: {store-selected: true, store-fake-ip: true}
+proxies:
+  - {name: A, type: anytls, server: a.invalid, port: 443, password: fixture}
+  - {name: B, type: hy2, server: b.invalid, port: 443, password: fixture}
+proxy-groups:
+  - {name: First, type: select, proxies: [A]}
+  - {name: Second, type: Select, proxies: [A, B]}
+rules: ['DOMAIN,a.invalid,First', 'FINAL,Second']
+"#;
+    let source = yaml.as_bytes();
+    let result = normalize(source, Origin::Fetched).unwrap();
+    let mut expected = checked_native_tree(source).unwrap();
+    assert_eq!(result.primary_bytes(), source);
+    assert_eq!(result.checked_tree(), &expected);
+    expected["strict"] = json!(true);
+    expected["connection-notes"] = json!(false);
+    expected["logbook"] = json!({"enable": false});
+    expected["traffic-ledger"] = json!({"enable": false});
+    expected["mode"] = json!("rule");
+    expected["profile"]["store-fake-ip"] = json!(false);
+    expected["proxies"][1]["type"] = json!("hysteria2");
+    expected["proxy-groups"][1]["type"] = json!("select");
+    expected["rules"][1] = json!("MATCH,Second");
+    let bytes = serde_json::to_vec(&expected).unwrap();
+    assert_eq!(result.runtime_bytes(), bytes);
+    assert_eq!(checked_runtime(source).unwrap().as_bytes(), bytes);
+}

@@ -72,13 +72,23 @@ Windows 上游构建会下载并内嵌 Wintun DLL 0.14.1，须固定来源并核
 
 在 Linux x86_64 上使用 Rust 1.100.1，在 `platform/rust-desktop-app` 执行
 `CARGO_INCREMENTAL=0 cargo build --release --locked --no-default-features`。
-两次均采用仓库已有的 Linux 无界面服务配置，按 `lxseek-desktop` 文件字节数比较。
+各次均采用仓库已有的 Linux 无界面服务配置，按 `lxseek-desktop` 文件字节数比较。
 桌面 GUI 的默认开关、协议、锁文件和发布参数保持原样。此处未测量 APK 或桌面便携包。
 
 | 变更 | 可执行文件大小 | 较上一步减少 |
 | --- | ---: | ---: |
 | `b1927358` 基线 | 2,681,704 B | — |
 | 配置、规则和运行态 JSON 复用现有的字节切片解析器 | 2,674,920 B | 6,784 B |
+| 共享订阅库只复制需规范化的条目，合并顶层字段后排序 | 2,674,280 B | 640 B |
+
+对照 `b1927358` 的 `checked_runtime`，普通、混合改写、批量改写及上限样本的输出逐字节相同。
+上限样本含 4,096 个节点、32,767 条域名规则和 1 条兜底规则。另一个含 10 万条域名规则的超限样本仍返回 `Rules`。
+原始订阅、DNS 策略优先级、强制安全字段和运行态大小限制由订阅库回归测试覆盖。
+
+在 `platform/rust-profile-import` 以相同 Rust 版本执行
+`cargo build --lib --locked --release --target aarch64-linux-android`，
+`librust_profile_import.rlib` 从 2,532,682 B 降至 2,511,948 B。该中间库包含编译器元数据，
+最终 ARM64 APK 大小需单独核对 CI 构建记录。
 
 ### 单节点离线二维码回导边界
 
