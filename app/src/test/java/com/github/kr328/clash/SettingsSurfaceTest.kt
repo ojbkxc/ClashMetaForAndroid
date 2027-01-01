@@ -21,8 +21,8 @@ class SettingsSurfaceTest {
                 "http://schemas.android.com/apk/res/android", "onClick",
             ))?.groupValues?.get(1)
         }
-        assertEquals(listOf("StartApp", "StartNetwork",
-            "StartOverride", "StartMetaFeature", "StartRoot", "OpenLogs", "OpenAbout"), actions)
+        assertEquals(listOf("StartApp", "StartNetwork", "OpenLogs", "OpenAbout",
+            "StartOverride", "StartMetaFeature", "StartRoot"), actions)
         val appSettings = repo.resolve("design/src/main/java/com/github/kr328/clash/design/AppSettingsDesign.kt").readText()
         assertFalse(appSettings.contains("Request.CheckUpdate"))
         assertFalse(appSettings.contains("Request.OpenGitHub"))
@@ -72,7 +72,13 @@ class SettingsSurfaceTest {
         assertTrue(net.contains("tunIpv6 == false ->"))
         assertTrue(net.contains("else -> R.string.settings_ipv6_unknown_summary"))
         assertEquals(1, Regex("value = behavior::autoRestart").findAll(app).count())
-        assertTrue(app.indexOf("value = behavior::autoRestart") in 0 until app.indexOf("advanced(R.string.settings_icons_notifications)"))
+        val appAdvanced = app.indexOf("advanced {")
+        assertTrue(app.indexOf("value = behavior::autoRestart") in 0 until appAdvanced)
+        assertTrue(app.indexOf("value = srvStore::dynamicNotification") in 0 until appAdvanced)
+        assertEquals(1, Regex("value = srvStore::dynamicNotification").findAll(app).count())
+        assertTrue(app.indexOf("value = uiStore::hideAppIcon") > appAdvanced)
+        assertTrue(app.indexOf("value = uiStore::hideFromRecents") > appAdvanced)
+        assertTrue(app.substringAfter("value = srvStore::dynamicNotification").substringBefore("advanced {").contains("enabled = !running"))
         assertTrue(settings.contains("@string/settings_application_entry_summary"))
     }
 
@@ -121,6 +127,13 @@ class SettingsSurfaceTest {
         assertTrue(network.indexOf("clickable(title = R.string.app_vpn_scope_title)") in 0 until advanced)
         assertTrue(network.indexOf("value = srvStore::dnsHijacking") > advanced)
         assertTrue(network.indexOf("value = srvStore::tunStackMode") > advanced)
+        assertTrue(network.indexOf("value = srvStore::bypassPrivateNetwork") > advanced)
+        assertTrue(network.indexOf("value = srvStore::allowBypass") > advanced)
+        val goOnly = network.indexOf("if (!rust) {", advanced)
+        assertTrue(goOnly > advanced)
+        for (property in listOf("dnsHijacking", "systemProxy", "tunStackMode"))
+            assertTrue(network.indexOf("value = srvStore::$property") > goOnly)
+        assertTrue(network.indexOf("if (rust && srvStore.needsRustNetworkRepair)") in 0 until advanced)
         assertTrue(network.contains("vpnDependencies.forEach { it.enabled = availability.tunOptionsEditable }"))
     }
 

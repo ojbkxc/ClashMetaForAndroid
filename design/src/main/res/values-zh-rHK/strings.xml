@@ -62,7 +62,7 @@
     <string name="rule_mode">規則模式</string>
     <string name="running">運行中</string>
     <string name="settings">設置</string>
-    <string name="show_traffic">顯示流量</string>
+    <string name="show_traffic">通知欄流量</string>
     <string name="show_traffic_summary">在通知中自動刷新流量</string>
     <string name="allow_clash_auto_restart">允許 Clash 自動重啓</string>
     <string name="auto_restart">自動重啓</string>

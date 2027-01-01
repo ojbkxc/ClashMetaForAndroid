@@ -66,15 +66,21 @@ class GlobalDesignTokensTest {
     }
 
     @Test fun compactActionRowsUseMeasuredWidthsAndStackOnNarrowOrBigText() {
-        // The standalone routing page reserves 144 dp of input plus
-        // its 48 dp clear action even before typing. Add website remains
-        // full width when this and the measured label cannot fit.
+        // The standalone routing page now uses a fixed icon-only 48 dp
+        // target; measured multiline label geometry remains tested independently.
         assertTrue(CompactActionGeometry.fits(393 - 32, listOf(144 + 48, 112), 8))
         assertFalse(CompactActionGeometry.fits(320 - 32, listOf(144 + 48, 112), 8))
         assertFalse(CompactActionGeometry.fits(393 - 32, listOf(216 + 48, 140), 8))
         val sheet = repo.resolve("design/src/main/java/com/github/kr328/clash/design/component/LocalPurposeRouteSheet.kt").readText()
-        assertTrue(sheet.contains("CompactActionGeometry.fits"))
-        assertTrue(sheet.contains("if (horizontal) HORIZONTAL else VERTICAL"))
+        assertTrue(sheet.contains("addView(searchField, LayoutParams(0, -2, 1f))"))
+        assertTrue(sheet.contains("addView(customButton, LayoutParams(dp(48), dp(48))"))
+        val controls = sheet.substringAfter("val controls = LinearLayout(context)").substringBefore("body.addView(")
+        assertTrue(controls.indexOf("controls.addView(compactActions") in 0 until controls.indexOf("controls.addView(filters)"))
+        assertTrue(controls.indexOf("controls.addView(filters)") < controls.indexOf("controls.addView(statusView"))
+        for (width in listOf(320, 360, 393, 412)) {
+            // Arithmetic layout check, not an Android screenshot.
+            assertTrue(width - 32 - 48 - 4 - 48 >= 144)
+        }
         assertTrue(CompactActionGeometry.fits(280, listOf(104, 140), 8))
         assertFalse(CompactActionGeometry.fits(280, listOf(156, 210), 8))
         assertTrue(CompactActionGeometry.fits(360, listOf(104, 140, 100), 8))

@@ -50,35 +50,6 @@
                     android:tint="?attr/colorOnSurface" />
             </LinearLayout>
         </com.github.kr328.clash.design.view.ActivityBarLayout>
-        <LinearLayout
-            android:id="@+id/purpose_tabs"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingHorizontal="@dimen/ui_page_inset"
-            android:paddingBottom="4dp">
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/page_websites"
-                style="@style/Widget.MaterialComponents.Button.TextButton"
-                android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/ui_space_related"
-                android:minHeight="48dp"
-                android:textAllCaps="false"
-                app:cornerRadius="@dimen/ui_action_radius"
-                android:text="@string/local_app_websites" />
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/page_apps"
-                style="@style/Widget.MaterialComponents.Button.TextButton"
-                android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:textAllCaps="false"
-                app:cornerRadius="@dimen/ui_action_radius"
-                android:text="@string/local_app_tab" />
-        </LinearLayout>
         <FrameLayout
             android:id="@+id/purpose_page_content"
             android:layout_width="match_parent"

@@ -1,18 +1,14 @@
 package com.github.kr328.clash.design
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.view.View
 import android.widget.FrameLayout
 import androidx.appcompat.widget.PopupMenu
-import androidx.core.view.ViewCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.github.kr328.clash.design.component.LocalPurposeRouteSheet
 import com.github.kr328.clash.design.component.LocalAppRoutePanel
 import com.github.kr328.clash.design.model.LocalAppRoutes
 import com.github.kr328.clash.design.model.LocalAppItem
-import com.github.kr328.clash.design.util.limitReadableWidth
-import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.databinding.DesignLocalPurposeBinding
 import com.github.kr328.clash.design.model.LocalPurposeRoutes
 import com.github.kr328.clash.design.util.applyFrom
@@ -33,10 +29,6 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
     private val binding = DesignLocalPurposeBinding.inflate(context.layoutInflater, context.root, false)
     override val root: View get() = binding.root
 
-    private val tabSelectedBg = ColorStateList.valueOf(context.resolveThemedColor(R.attr.colorPrimaryButtonBg))
-    private val tabSelectedText = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
-    private val tabIdleBg = ColorStateList.valueOf(context.resolveThemedColor(R.attr.colorSubtlePill))
-    private val tabIdleText = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private var websiteBusy = true
     private var appBusy = false
 
@@ -52,6 +44,7 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
             if (!requests.trySend(Request.Save(snapshot, purpose, group)).isSuccess) showFailure()
         },
         fullPage = true,
+        onSwitchCategory = { selectAppTab(true) },
         onBusyChanged = { busy ->
             websiteBusy = busy
             updateRefreshState()
@@ -63,6 +56,7 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
     private val appPanel = LocalAppRoutePanel(
         context = context,
         scope = this,
+        onSwitchCategory = { selectAppTab(false) },
         save = { snapshot, packageName, group, reset ->
             if (!requests.trySend(Request.AppSave(snapshot, packageName, group, reset)).isSuccess)
                 appPanelFailure()
@@ -79,20 +73,8 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
         isAppTab = app
         websiteContent.visibility = if (app) View.GONE else View.VISIBLE
         appPanel.visibility = if (app) View.VISIBLE else View.GONE
-        renderTab()
         updateRefreshState()
         requests.trySend(if (app) Request.AppTab else Request.Refresh)
-    }
-
-    private fun renderTab() {
-        for ((button, chosen) in listOf(binding.pageApps to isAppTab, binding.pageWebsites to !isAppTab)) {
-            button.isSelected = chosen
-            button.backgroundTintList = if (chosen) tabSelectedBg else tabIdleBg
-            button.setTextColor(if (chosen) tabSelectedText else tabIdleText)
-            ViewCompat.setStateDescription(button, context.getString(
-                if (chosen) R.string.local_purpose_choice_selected else R.string.not_selected
-            ))
-        }
     }
 
     fun updateApps(snapshot: LocalAppRoutes?, catalog:List<LocalAppItem>? = null, failed:Boolean = false, highlight:String? = null) =
@@ -102,12 +84,8 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
     init {
         binding.self = this
         binding.activityBarLayout.applyFrom(context)
-        binding.purposeTabs.limitReadableWidth()
         binding.purposePageContent.addView(websiteContent, FrameLayout.LayoutParams(-1, -1))
         binding.purposePageContent.addView(appPanel.apply { visibility = View.GONE }, FrameLayout.LayoutParams(-1,-1))
-        binding.pageApps.setOnClickListener { selectAppTab(true) }
-        binding.pageWebsites.setOnClickListener { selectAppTab(false) }
-        renderTab()
         updateRefreshState()
         binding.pageRefresh.setOnClickListener {
             if (isAppTab) requests.trySend(Request.AppRefresh) else panel.requestRefresh()
@@ -120,6 +98,10 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
                     if (isAppTab) appPanel.reset() else panel.requestResetAll()
                     true
                 }
+                if (!isAppTab) menu.add(R.string.local_purpose_filter_common).apply {
+                    isEnabled = !websiteBusy
+                    setOnMenuItemClickListener { panel.showCommon(); true }
+                }
                 menu.add(R.string.app_vpn_scope_title).setOnMenuItemClickListener {
                     requests.trySend(Request.AppRouting)
                     true
@@ -127,7 +109,7 @@ class LocalPurposeDesign(context: Context) : Design<LocalPurposeDesign.Request>(
                 menu.add(R.string.local_purpose_help_title).setOnMenuItemClickListener {
                     MaterialAlertDialogBuilder(context)
                         .setTitle(R.string.local_purpose_help_title)
-                        .setMessage(R.string.local_purpose_explanation)
+                        .setMessage(if (isAppTab) R.string.local_app_policy_help else R.string.local_purpose_explanation)
                         .setPositiveButton(android.R.string.ok, null)
                         .show()
                     true

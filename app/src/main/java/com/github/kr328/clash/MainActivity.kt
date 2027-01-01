@@ -1355,14 +1355,14 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onPause() {
-        retireRustFirstConnection()
         cancelHomeIp()
+        retireRustFirstConnection()
         super.onPause()
     }
 
     override fun onStop() {
-        retireRustFirstConnection()
         cancelHomeIp()
+        retireRustFirstConnection()
         retireTrafficHistoryScope()
         if (historyClockRegistered) {
             unregisterReceiver(historyClockChanged)

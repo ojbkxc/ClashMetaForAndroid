@@ -50,6 +50,7 @@ internal class LocalAppRoutePanel(
     private val scope: CoroutineScope,
     private val save: (LocalAppRoutes, String, String, Boolean) -> Unit,
     private val onBusyChanged: (Boolean) -> Unit = {},
+    private val onSwitchCategory: () -> Unit,
 ) : LinearLayout(context) {
     private val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val secondary = context.resolveThemedColor(R.attr.colorTextSecondary)
@@ -60,10 +61,12 @@ internal class LocalAppRoutePanel(
     private val selectedFg = context.resolveThemedColor(R.attr.colorPrimaryButtonText)
     private val idleBg = context.resolveThemedColor(R.attr.colorSubtlePill)
     private var receipt: LocalAppRoutes? = null
+    private var lastConfirmedProfile: String? = null
     private var catalog: List<LocalAppItem> = emptyList()
     private var catalogReady = false
     private var baseSavedMap: Map<String, LocalAppRoute> = emptyMap()
     private var sortedItems: List<LocalAppItem> = emptyList()
+    private var duplicatedLabels = emptySet<String>()
     private var busy = false
     private var readFailed = false
     private var onlySaved = false
@@ -91,6 +94,7 @@ internal class LocalAppRoutePanel(
         visibility = View.GONE
     }
     private val saved = text(14f, primary)
+    private val switchCategory = text(13f, primary)
     private val all = text(14f, primary)
     private val list = RecyclerView(context)
     private val adapter = Rows()
@@ -103,9 +107,6 @@ internal class LocalAppRoutePanel(
         val relatedGap = resources.getDimensionPixelSize(R.dimen.ui_space_related)
         setPaddingRelative(inset, dp(4), inset, 0)
         limitReadableWidth()
-
-        addView(text(12f, secondary).apply { setText(R.string.local_app_policy_help) })
-        addView(hint, LayoutParams(-1, -2).apply { topMargin = dp(6) })
 
         search.apply {
             setSingleLine(true)
@@ -146,27 +147,34 @@ internal class LocalAppRoutePanel(
             addView(search, LayoutParams(0, -2, 1f))
             addView(clearSearchButton, LayoutParams(dp(48), dp(48)))
         }
-        addView(searchField, LayoutParams(-1, -2).apply { topMargin = relatedGap })
+        addView(searchField, LayoutParams(-1, -2))
 
         val filters = LinearLayout(context).apply { orientation = HORIZONTAL }
-        for ((item, label) in listOf(saved to R.string.local_app_saved, all to R.string.local_app_all)) {
+        for ((item, label) in listOf(saved to R.string.local_app_saved,
+            switchCategory to R.string.local_purpose_switch_apps, all to R.string.local_app_all)) {
             item.setText(label)
             item.gravity = Gravity.CENTER
             item.minHeight = dp(48)
             item.setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
             item.isClickable = true
             item.isFocusable = true
-            item.setOnClickListener {
+            if (item === switchCategory) {
+                item.contentDescription = context.getString(R.string.local_purpose_switch_to_websites)
+                item.background = tabBackground(false)
+                item.typeface = Typeface.DEFAULT_BOLD
+                item.setOnClickListener { if (!busy) onSwitchCategory() }
+            } else item.setOnClickListener {
                 if (onlySaved != (item === saved)) {
                     onlySaved = item === saved
                     render()
                 }
             }
             filters.addView(item, LayoutParams(0, -2, 1f).apply {
-                if (item === all) marginStart = relatedGap
+                if (item !== saved) marginStart = dp(4)
             })
         }
         addView(filters, LayoutParams(-1, -2).apply { topMargin = relatedGap; bottomMargin = dp(4) })
+        addView(hint, LayoutParams(-1, -2).apply { topMargin = dp(4) })
 
         list.layoutManager = LinearLayoutManager(context)
         list.adapter = adapter
@@ -183,6 +191,8 @@ internal class LocalAppRoutePanel(
             LocalAppItem(it, it, installed = false, eligible = false)
         }
         baseSavedMap = savedMap
+        duplicatedLabels = merged.groupingBy { it.label.trim().lowercase(java.util.Locale.ROOT) }
+            .eachCount().filterValues { it > 1 }.keys
         sortedItems = merged.sortedWith(
             compareByDescending<LocalAppItem> { it.packageName in savedMap }.thenBy { it.label.lowercase() }
         )
@@ -218,6 +228,14 @@ internal class LocalAppRoutePanel(
     fun update(snapshot: LocalAppRoutes?, apps: List<LocalAppItem>? = null, failed: Boolean = false,
                highlight: String? = null) {
         if (receipt != snapshot) { epoch++; editor?.dismiss() }
+        val newProfile = snapshot?.profileId?.takeIf(String::isNotBlank)
+        if (newProfile != null && lastConfirmedProfile != null && newProfile != lastConfirmedProfile) {
+            onlySaved = false
+            highlightPending = null
+            suppressSearchUpdate = true
+            try { search.text.clear() } finally { suppressSearchUpdate = false }
+        }
+        if (newProfile != null) lastConfirmedProfile = newProfile
         receipt = snapshot
         readFailed = failed
         busy = false
@@ -245,6 +263,7 @@ internal class LocalAppRoutePanel(
 
     private fun render() {
         onBusyChanged(busy)
+        switchCategory.isEnabled = !busy
         val snapshot = receipt
         val savedMap = baseSavedMap
         val needle = search.text?.toString()?.trim().orEmpty()
@@ -283,8 +302,11 @@ internal class LocalAppRoutePanel(
         val enabled = !busy && !readFailed
         val rows = filtered.map { item ->
             val route = savedMap[item.packageName]
+            val showPackage = item.label != item.packageName &&
+                (item.label.trim().lowercase(java.util.Locale.ROOT) in duplicatedLabels ||
+                    needle.isNotEmpty() && !item.label.contains(needle, true) && item.packageName.contains(needle, true))
             AppRow(item, route, enabled && (snapshot?.canEdit == true && item.installed && item.eligible ||
-                snapshot?.canRestore == true && route != null))
+                snapshot?.canRestore == true && route != null), showPackage)
         }
         adapter.submitList(rows) {
             val highlight = highlightPending ?: return@submitList
@@ -351,7 +373,7 @@ internal class LocalAppRoutePanel(
             }.show()
     }
 
-    private data class AppRow(val item: LocalAppItem, val route: LocalAppRoute?, val enabled: Boolean)
+    private data class AppRow(val item: LocalAppItem, val route: LocalAppRoute?, val enabled: Boolean, val showPackage: Boolean)
     private inner class Rows : ListAdapter<AppRow, Holder>(object : DiffUtil.ItemCallback<AppRow>() {
         override fun areItemsTheSame(old: AppRow, new: AppRow) = old.item.packageName == new.item.packageName
         override fun areContentsTheSame(old: AppRow, new: AppRow) = old == new
@@ -362,7 +384,8 @@ internal class LocalAppRoutePanel(
             val item = row.item
             val route = row.route
             holder.name.text = item.label
-            holder.detail.text = item.packageName
+            holder.detail.text = if (row.showPackage) item.packageName else ""
+            holder.detail.visibility = if (row.showPackage) VISIBLE else GONE
             val state = when {
                 !item.installed -> R.string.local_app_uninstalled
                 !item.eligible -> R.string.local_app_unverified
@@ -370,10 +393,11 @@ internal class LocalAppRoutePanel(
                 route?.status == "pending" -> R.string.local_app_pending
                 route?.status == "invalid" -> R.string.local_app_reselect
                 route?.status == "inactive" -> R.string.local_app_inactive
-                else -> R.string.local_app_follow
+                else -> null
             }
-            val lineText = listOfNotNull(route?.group, context.getString(state)).joinToString(" · ")
+            val lineText = listOfNotNull(route?.group?.takeIf(String::isNotBlank), state?.let(context::getString)).joinToString(" · ")
             holder.line.text = lineText
+            holder.line.visibility = if (lineText.isEmpty()) GONE else VISIBLE
             holder.line.setTextColor(when {
                 !item.installed || !item.eligible -> secondary
                 route?.status == "applied" -> successColor
@@ -386,7 +410,8 @@ internal class LocalAppRoutePanel(
             holder.root.isEnabled = row.enabled
             holder.root.isClickable = row.enabled
             holder.arrow.visibility = if (row.enabled) View.VISIBLE else View.INVISIBLE
-            holder.root.contentDescription = listOf(item.label, item.packageName, lineText).joinToString(", ")
+            holder.root.contentDescription = listOfNotNull(item.label, item.packageName.takeIf { row.showPackage },
+                lineText.takeIf(String::isNotBlank)).joinToString(", ")
             holder.root.setOnClickListener(if (row.enabled) View.OnClickListener { choose(item) } else null)
         }
         override fun onViewRecycled(holder: Holder) {

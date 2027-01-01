@@ -8,7 +8,7 @@
     <string name="settings_ipv6_attached_summary">IPv6 is attached to this VPN. Public IPv6 connectivity is unverified.</string>
     <string name="settings_ipv6_disabled_summary">IPv6 is not enabled in this VPN session.</string>
     <string name="settings_ipv6_unknown_summary">Current VPN IPv6 state is unknown. Disconnect before changing this setting.</string>
-    <string name="settings_application_entry">App settings</string>
-    <string name="settings_application_entry_summary">Theme, language and startup</string>
+    <string name="settings_application_entry">Preferences</string>
+    <string name="settings_application_entry_summary">Theme, language, startup and notifications</string>
     <string name="settings_connection_section">Connection</string>
 </resources>

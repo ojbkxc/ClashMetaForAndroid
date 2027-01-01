@@ -12,7 +12,7 @@
     <string name="local_purpose_confirm">将「%1$s」设置为「%2$s」？订阅规则优先。</string>
     <string name="local_purpose_saving">正在保存并验证…</string>
     <string name="local_purpose_status_unavailable">暂无活动配置或核心回执。</string>
-    <string name="local_purpose_status_unsupported">Rust 预览版暂不支持网站分流。已保存的设置会保留，请使用 Go 版管理。</string>
+    <string name="local_purpose_status_unsupported">Rust 暂不支持网站分流，已设置保留。</string>
     <string name="local_purpose_status_pending">已保存，等待核心载入。</string>
     <string name="local_purpose_status_applied">本地补充规则已载入，订阅原规则仍优先。</string>
     <string name="local_purpose_status_inactive">非规则模式下不生效。</string>

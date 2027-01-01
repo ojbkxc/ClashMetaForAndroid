@@ -18,8 +18,8 @@ class AppRoutingEntryTest {
         // distinct from the new per-app node-rule tab.
         assertTrue(Regex("""menu\.add\(R\.string\.app_vpn_scope_title\)\.setOnMenuItemClickListener\s*\{\s*requests\.trySend\(Request\.AppRouting\)""")
             .containsMatchIn(routingDesign))
-        assertTrue(routingDesign.contains("binding.pageApps.setOnClickListener { selectAppTab(true) }"))
-        assertTrue(routingDesign.contains("binding.pageWebsites.setOnClickListener { selectAppTab(false) }"))
+        assertTrue(routingDesign.contains("onSwitchCategory = { selectAppTab(true) }"))
+        assertTrue(routingDesign.contains("onSwitchCategory = { selectAppTab(false) }"))
         assertFalse(routingDesign.contains("binding.pageAppRouting"))
         assertTrue(read(app + "LocalPurposeActivity.kt").contains("startActivity(AccessControlActivity::class.intent)"))
         assertTrue(read(design + "component/ProxyMenu.kt").contains("requests.trySend(ProxyDesign.Request.OpenAppRouting)"))

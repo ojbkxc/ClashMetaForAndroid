@@ -77,7 +77,16 @@ class AppSettingsDesign(
                 summary = R.string.settings_boot_restart_summary,
             )
 
-            advanced(R.string.settings_icons_notifications) {
+            switch(
+                value = srvStore::dynamicNotification,
+                icon = R.drawable.ic_baseline_domain,
+                title = R.string.show_traffic,
+                summary = R.string.show_traffic_summary
+            ) {
+                enabled = !running
+            }
+
+            advanced {
                 section(R.string.interface_)
 
                 switch(
@@ -102,16 +111,6 @@ class AppSettingsDesign(
                     }
                 }
 
-                section(R.string.service)
-
-                switch(
-                    value = srvStore::dynamicNotification,
-                    icon = R.drawable.ic_baseline_domain,
-                    title = R.string.show_traffic,
-                    summary = R.string.show_traffic_summary
-                ) {
-                    enabled = !running
-                }
 
             }
         }

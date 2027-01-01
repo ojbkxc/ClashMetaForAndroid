@@ -40,19 +40,27 @@ class DesignSurfacePolishTest {
 
     @Test fun localAppRoutingPanelMatchesWebsiteTabGeometryAccessibilityAndCaching() {
         val layout = elements("design_local_purpose")
-        fun byId(id: String) = layout.single { it.getAttributeNS(android, "id") == "@+id/$id" }
-        assertEquals("@dimen/ui_page_inset", byId("purpose_tabs").getAttributeNS(android, "paddingHorizontal"))
-        assertEquals("@dimen/ui_space_related", byId("page_websites").getAttributeNS(android, "layout_marginEnd"))
-        assertEquals("@dimen/ui_action_radius", byId("page_websites").getAttributeNS(appNs, "cornerRadius"))
-        assertEquals("@dimen/ui_action_radius", byId("page_apps").getAttributeNS(appNs, "cornerRadius"))
+        val ids = layout.map { it.getAttributeNS(android, "id") }
+        for (old in listOf("purpose_tabs", "page_websites", "page_apps"))
+            assertFalse(ids.contains("@+id/$old"))
+        assertTrue(ids.contains("@+id/purpose_page_content"))
 
         val pageDesign = design.resolve("LocalPurposeDesign.kt").readText()
-        assertTrue(pageDesign.contains("binding.purposeTabs.limitReadableWidth()"))
+        assertTrue(pageDesign.contains("onSwitchCategory = { selectAppTab(true) }"))
+        assertTrue(pageDesign.contains("onSwitchCategory = { selectAppTab(false) }"))
+        assertTrue(pageDesign.contains("if (isAppTab == app || panel.savePending || appPanel.saving) return"))
         assertTrue(pageDesign.contains("onBusyChanged = { busy ->"))
         assertTrue(pageDesign.contains("val busy = if (isAppTab) appBusy else websiteBusy"))
-        assertTrue(pageDesign.contains("ViewCompat.setStateDescription(button"))
-
+        val sheet = design.resolve("component/LocalPurposeRouteSheet.kt").readText()
+        assertTrue(sheet.contains("body.limitReadableWidth()"))
+        assertTrue(sheet.contains("local_purpose_switch_to_apps"))
+        assertTrue(sheet.contains("compactActions.visibility = if (fullPage) View.VISIBLE else View.GONE"))
+        assertTrue(sheet.contains("else if (fullPage && group.isEmpty())"))
         val panel = design.resolve("component/LocalAppRoutePanel.kt").readText()
+        assertTrue(panel.contains("local_purpose_switch_to_websites"))
+        assertTrue(panel.contains("if (row.showPackage) VISIBLE else GONE"))
+        assertTrue(panel.contains("if (lineText.isEmpty()) GONE else VISIBLE"))
+        assertTrue(panel.contains("item.packageName.contains(needle, true)"))
         assertTrue(panel.contains("limitReadableWidth()"))
         assertTrue(panel.contains("RecyclerView.LayoutParams(\n                ViewGroup.LayoutParams.MATCH_PARENT,"))
         assertTrue(panel.contains("RippleDrawable("))

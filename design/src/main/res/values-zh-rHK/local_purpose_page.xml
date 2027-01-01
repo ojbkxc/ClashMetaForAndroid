@@ -8,4 +8,8 @@
     <string name="local_purpose_saved_highlight">已確認儲存</string>
     <string name="local_purpose_website_limit_short">上限 32</string>
     <string name="local_purpose_reset_saved">已恢復預設規則。</string>
+    <string name="local_purpose_switch_websites">網站 ⇄</string>
+    <string name="local_purpose_switch_apps">應用 ⇄</string>
+    <string name="local_purpose_switch_to_apps">切換至應用分流</string>
+    <string name="local_purpose_switch_to_websites">切換至網站分流</string>
 </resources>

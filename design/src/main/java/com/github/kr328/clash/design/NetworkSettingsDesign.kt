@@ -88,7 +88,8 @@ class NetworkSettingsDesign(
                 configure = vpnDependencies::add,
             )
 
-            fun SettingsGroups.vpnOptions() {
+            advanced {
+                section(R.string.vpn_service_options)
                 switch(
                     value = srvStore::bypassPrivateNetwork,
                     icon = R.drawable.ic_settings_network_line,
@@ -104,45 +105,39 @@ class NetworkSettingsDesign(
                     summary = R.string.allow_bypass_summary,
                     configure = vpnDependencies::add,
                 )
-            }
-
-            if (rust) {
-                vpnOptions()
-            } else advanced {
-                section(R.string.vpn_service_options)
-                vpnOptions()
-
-                switch(
-                    value = srvStore::dnsHijacking,
-                    title = R.string.dns_hijacking,
-                    summary = R.string.dns_hijacking_summary,
-                    configure = vpnDependencies::add,
-                )
-
-                if (Build.VERSION.SDK_INT >= 29) {
+                if (!rust) {
                     switch(
-                        value = srvStore::systemProxy,
-                        title = R.string.system_proxy,
-                        summary = R.string.system_proxy_summary,
+                        value = srvStore::dnsHijacking,
+                        title = R.string.dns_hijacking,
+                        summary = R.string.dns_hijacking_summary,
+                        configure = vpnDependencies::add,
+                    )
+
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        switch(
+                            value = srvStore::systemProxy,
+                            title = R.string.system_proxy,
+                            summary = R.string.system_proxy_summary,
+                            configure = vpnDependencies::add,
+                        )
+                    }
+
+                    selectableList(
+                        value = srvStore::tunStackMode,
+                        values = arrayOf(
+                            "system",
+                            "gvisor",
+                            "mixed"
+                        ),
+                        valuesText = arrayOf(
+                            R.string.tun_stack_system,
+                            R.string.tun_stack_gvisor,
+                            R.string.tun_stack_mixed
+                        ),
+                        title = R.string.settings_simple_tun_stack,
                         configure = vpnDependencies::add,
                     )
                 }
-
-                selectableList(
-                    value = srvStore::tunStackMode,
-                    values = arrayOf(
-                        "system",
-                        "gvisor",
-                        "mixed"
-                    ),
-                    valuesText = arrayOf(
-                        R.string.tun_stack_system,
-                        R.string.tun_stack_gvisor,
-                        R.string.tun_stack_mixed
-                    ),
-                    title = R.string.settings_simple_tun_stack,
-                    configure = vpnDependencies::add,
-                )
             }
 
             applyAvailability()

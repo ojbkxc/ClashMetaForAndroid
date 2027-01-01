@@ -31,7 +31,6 @@ import androidx.core.widget.TextViewCompat
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.dialog.AppBottomSheetDialog
 import com.github.kr328.clash.design.model.CustomWebsiteRoute
-import com.github.kr328.clash.design.model.CompactActionGeometry
 import com.github.kr328.clash.design.model.LocalPurposeKind
 import com.github.kr328.clash.design.model.LocalPurposeBrowse
 import com.github.kr328.clash.design.model.LocalPurposeFilter
@@ -44,7 +43,6 @@ import com.github.kr328.clash.design.model.LocalPurposeWebsites
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.util.limitReadableWidth
 import kotlin.math.roundToInt
-import kotlin.math.ceil
 
 /** Configure only actual targets offered by the active profile API. Opening never mutates anything. */
 internal class LocalPurposeRouteSheet(
@@ -54,6 +52,7 @@ internal class LocalPurposeRouteSheet(
     private val restoreOnly: Boolean = false,
     private val fullPage: Boolean = false,
     private val onBusyChanged: (Boolean) -> Unit = {},
+    private val onSwitchCategory: (() -> Unit)? = null,
 ) {
     private val dialog = if (fullPage) null else AppBottomSheetDialog(context)
     private val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
@@ -198,11 +197,25 @@ internal class LocalPurposeRouteSheet(
 
     private fun scopeTabs() = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
         scopeFilters.forEachIndexed { index, kind ->
-            addView(newChip(kind, flexible = true), LinearLayout.LayoutParams(0, -2, 1f).apply {
+            val child = if (kind == LocalPurposeFilter.Common && onSwitchCategory != null) {
+                chip(context.getString(R.string.local_purpose_switch_websites), flexible = true).apply {
+                    background = chipBackground(selected = false, scope = false)
+                    setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
+                    setTextColor(primary)
+                    contentDescription = context.getString(R.string.local_purpose_switch_to_apps)
+                    setOnClickListener { if (!sending) onSwitchCategory.invoke() }
+                }
+            } else newChip(kind, flexible = true)
+            addView(child, LinearLayout.LayoutParams(0, -2, 1f).apply {
                 if (index != scopeFilters.lastIndex) marginEnd = dp(4)
             })
         }
+    }
+
+    fun showCommon() {
+        if (fullPage) selectFilter(LocalPurposeFilter.Common)
     }
 
     private fun filterRow(kinds: List<LocalPurposeFilter>, includeRegions: Boolean = false) = HorizontalScrollView(context).apply {
@@ -247,9 +260,10 @@ internal class LocalPurposeRouteSheet(
             val plus = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, R.drawable.ic_home_add_outline)
             plus?.setBounds(0, 0, dp(18), dp(18))
             setCompoundDrawablesRelative(plus, null, null, null)
-            compoundDrawablePadding = dp(4)
+            text = ""
+            compoundDrawablePadding = 0
             background = chipBackground(selected = false, scope = false)
-            setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
+            setPaddingRelative(dp(15), 0, dp(15), 0)
             TextViewCompat.setCompoundDrawableTintList(this, ColorStateList.valueOf(primary))
             contentDescription = context.getString(R.string.local_purpose_add_website)
         }
@@ -279,40 +293,12 @@ internal class LocalPurposeRouteSheet(
             addView(clearSearchButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
     }
-    private val compactActions = object : LinearLayout(context) {
-        init {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            if (fullPage) {
-                addView(searchField, LayoutParams(0, -2, 1f))
-                addView(customButton, LayoutParams(-2, -2).apply { marginStart = dp(8) })
-            }
-        }
-
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            if (fullPage) {
-                // Keep enough editable width with the clear control reserved,
-                // so typing the first character does not make the header jump.
-                val fontScale = resources.configuration.fontScale.coerceAtLeast(1f)
-                val searchWidth = ceil(dp(144) * fontScale).toInt() + dp(48)
-                val websiteWidth = (ceil(customButton.paint.measureText(customButton.text.toString())).toInt() +
-                    customButton.compoundPaddingLeft + customButton.compoundPaddingRight).coerceAtLeast(dp(48))
-                val actions = if (customButton.visibility == View.VISIBLE) listOf(searchWidth, websiteWidth)
-                    else listOf(searchWidth)
-                val horizontal = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
-                    CompactActionGeometry.fits(MeasureSpec.getSize(widthMeasureSpec), actions, dp(8))
-                orientation = if (horizontal) HORIZONTAL else VERTICAL
-                (searchField.layoutParams as LayoutParams).apply {
-                    width = if (horizontal) 0 else -1
-                    weight = if (horizontal) 1f else 0f
-                }
-                (customButton.layoutParams as LayoutParams).apply {
-                    width = if (horizontal) -2 else -1
-                    marginStart = if (horizontal) dp(8) else 0
-                    topMargin = if (horizontal) 0 else dp(4)
-                }
-            }
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    private val compactActions = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        if (fullPage) {
+            addView(searchField, LayoutParams(0, -2, 1f))
+            addView(customButton, LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) })
         }
     }
     private val resetButton = actionButton(R.string.local_purpose_reset_all, primaryAction = false) { confirmResetAll() }
@@ -408,6 +394,7 @@ internal class LocalPurposeRouteSheet(
             title.typeface = if (row.highlighted) Typeface.DEFAULT_BOLD
                 else Typeface.create("sans-serif-medium", Typeface.NORMAL)
             detail.text = row.detail
+            detail.visibility = if (row.detail.isBlank()) View.GONE else View.VISIBLE
             detail.setTextColor(when {
                 row.saving -> secondary
                 row.state == LocalPurposeRouteState.Loaded ->
@@ -426,7 +413,7 @@ internal class LocalPurposeRouteSheet(
             ViewCompat.setStateDescription(this, if (row.highlighted)
                 context.getString(R.string.local_purpose_saved_highlight) else null)
             chevron.visibility = if (row.enabled) View.VISIBLE else View.INVISIBLE
-            contentDescription = "${row.title}, ${row.spokenDetail}"
+            contentDescription = listOf(row.title, row.spokenDetail).filter(String::isNotBlank).joinToString(", ")
             // Keep read-only receipt text legible; the missing chevron and
             // disabled interaction convey non-editability without dimming text.
             icon.alpha = if (row.enabled) 1f else .7f
@@ -495,6 +482,7 @@ internal class LocalPurposeRouteSheet(
         })
         if (fullPage) {
             controls.addView(compactActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+            controls.addView(filters)
         } else {
             controls.addView(explanationView)
             controls.addView(addButton)
@@ -506,11 +494,7 @@ internal class LocalPurposeRouteSheet(
             ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(6) })
         if (!fullPage) controls.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(4), 0, dp(4)) })
-        controls.addView(filters)
-        if (fullPage) {
-            explanationView.apply { textSize = 12f; setPaddingRelative(dp(6), 0, dp(6), dp(6)) }
-            controls.addView(explanationView)
-        }
+        if (!fullPage) controls.addView(filters)
         controls.addView(emptyView)
         if (fullPage) {
             // On a small screen or with the keyboard, these controls can scroll
@@ -590,7 +574,7 @@ internal class LocalPurposeRouteSheet(
             categoryRow?.scrollTo(0, 0)
         }
         if (fullPage && (previous == null || changedProfile)) {
-            filter = if (hasConfigured(snapshot)) LocalPurposeFilter.Configured else LocalPurposeFilter.Common
+            filter = LocalPurposeFilter.Common
             highlightedPurpose = null
             lastResetReceipt = false
             clearSearch()
@@ -834,7 +818,7 @@ internal class LocalPurposeRouteSheet(
         secondaryActions.visibility = if (customButton.visibility == View.VISIBLE || resetButton.visibility == View.VISIBLE)
             View.VISIBLE else View.GONE
         customButton.isEnabled = !busy && !failed && targets?.canAddWebsite == true
-        customButton.setText(when {
+        if (!fullPage) customButton.setText(when {
             (snapshot?.customRoutes?.size ?: 0) >= CustomWebsiteRoute.MAX_ROUTES ->
                 if (fullPage) R.string.local_purpose_website_limit_short else R.string.local_purpose_website_limit
             fullPage -> R.string.local_purpose_add_website_compact
@@ -851,17 +835,16 @@ internal class LocalPurposeRouteSheet(
         }
         statusView.visibility = if (!restoreOnly && !busy && !failed && normalReceipt &&
             snapshot?.failure == null && !lastResetReceipt) View.GONE else View.VISIBLE
-        search.visibility = if (snapshot != null && (fullPage || catalogOpen || hasConfigured(snapshot))) View.VISIBLE else View.GONE
-        compactActions.visibility = if (fullPage && snapshot?.hasRevision == true &&
-            snapshot.status != LocalPurposeStatus.Unsupported) View.VISIBLE else View.GONE
+        search.visibility = if (fullPage || snapshot != null && (catalogOpen || hasConfigured(snapshot))) View.VISIBLE else View.GONE
+        compactActions.visibility = if (fullPage) View.VISIBLE else View.GONE
         search.setHint(when {
             fullPage -> R.string.local_purpose_search_compact
             catalogOpen -> R.string.local_purpose_search_all
             else -> R.string.local_purpose_search
         })
-        search.isEnabled = !busy
-        clearSearchButton.isEnabled = !busy
-        filters.visibility = if (catalogOpen && !restoreOnly && snapshot != null) View.VISIBLE else View.GONE
+        search.isEnabled = !busy && (!fullPage || snapshot != null)
+        clearSearchButton.isEnabled = search.isEnabled
+        filters.visibility = if (fullPage || catalogOpen && !restoreOnly && snapshot != null) View.VISIBLE else View.GONE
         renderRows()
     }
 
@@ -872,7 +855,7 @@ internal class LocalPurposeRouteSheet(
         // websites. Keep the All scope selected while search is active.
         val selectedChips = if (fullPage && query.isNotEmpty()) setOf(LocalPurposeFilter.All)
             else filter.selectedChips(query)
-        categoryRow?.visibility = if (filter == LocalPurposeFilter.Configured && query.isEmpty()) View.GONE else View.VISIBLE
+        categoryRow?.visibility = if (snapshot == null || filter == LocalPurposeFilter.Configured && query.isEmpty()) View.GONE else View.VISIBLE
         val firstRow = list.firstVisiblePosition
         val anchor = displayRows.getOrNull(firstRow)
         val top = list.getChildAt(0)?.top ?: 0
@@ -915,6 +898,7 @@ internal class LocalPurposeRouteSheet(
                     val state = targets?.state(purpose.wireName) ?: LocalPurposeBrowse.state(snapshot, purpose)
                     val saving = sending && pendingPurpose == purpose.wireName
                     val detail = if (saving) context.getString(R.string.local_purpose_saving)
+                    else if (fullPage && group.isEmpty()) ""
                     else if (failed || snapshot.status in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict,
                         LocalPurposeStatus.Unavailable, LocalPurposeStatus.Unsupported)) {
                         if (group.isEmpty()) context.getString(R.string.local_purpose_unverified_empty)
@@ -989,6 +973,9 @@ internal class LocalPurposeRouteSheet(
         val saving = sending && pendingPurpose == id
         val status = when {
             saving -> context.getString(R.string.local_purpose_saving)
+            fullPage && group.isEmpty() && snapshot.customRoutes.size >= CustomWebsiteRoute.MAX_ROUTES ->
+                context.getString(R.string.local_purpose_website_limit_short)
+            fullPage && group.isEmpty() -> ""
             failed || snapshot.status in setOf(LocalPurposeStatus.Failed, LocalPurposeStatus.Conflict,
                 LocalPurposeStatus.Unavailable, LocalPurposeStatus.Unsupported) -> if (group.isEmpty())
                     context.getString(R.string.local_purpose_unverified_empty)
@@ -998,7 +985,8 @@ internal class LocalPurposeRouteSheet(
             else -> routeDetail(state, group)
         }
         val title = site?.let { siteLabels.getValue(it) } ?: host
-        val detail = if (site == null) status else context.getString(R.string.local_purpose_site_detail, host, status)
+        val detail = if (site == null) status else if (status.isEmpty()) host
+            else context.getString(R.string.local_purpose_site_detail, host, status)
         displayRows.add(DisplayRow.Service(snapshot, id, null, title, detail, detail,
             !busy && !failed && canChoose(snapshot, id), highlightedPurpose == id, state, saving))
     }
