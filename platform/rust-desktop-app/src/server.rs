@@ -35,7 +35,7 @@ const HTML_INDEX: &str = include_str!("../ui/desktop.html");
 const CSS_WEB_UI: &str = include_str!("../../web-ui/styles.css");
 const CSS_DESKTOP: &str = include_str!("../ui/desktop.css");
 const JS_DESKTOP: &str = include_str!("../ui/desktop.js");
-const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
+pub(crate) const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
 const JPG_GLOBE: &[u8] = include_bytes!("../../web-ui/globe-earth-texture.jpg");
 
 #[derive(Clone)]
@@ -108,6 +108,7 @@ impl AppState {
                 settings.allow_lan,
                 &settings.mode,
                 meta.traffic_history_requested,
+                &meta.local_routes,
             )?;
             if let Ok(mut t) = self.traffic.lock() {
                 t.reset();
@@ -724,6 +725,9 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 | "/api/profiles/select"
                 | "/api/profiles/delete"
                 | "/api/profiles/history-preference"
+                | "/api/local-routes/add"
+                | "/api/local-routes/remove"
+                | "/api/local-routes/clear"
                 | "/api/settings"
         ) {
         let guard = match state.transition() {
@@ -968,6 +972,124 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Ok(value) => write_json(stream, "200 OK", &value),
                 Err(message) => write_err(stream, "502 Bad Gateway", message),
             }
+        }
+        ("GET", "/api/local-routes") => {
+            let Some(active_id) = state.profiles.load_settings().active_profile_id else {
+                return write_json(
+                    stream,
+                    "200 OK",
+                    &serde_json::json!({
+                        "ok": true,
+                        "profile_id": Value::Null,
+                        "routes": [],
+                        "targets": ["DIRECT", "REJECT"],
+                    }),
+                );
+            };
+            let routes = match state.profiles.list_local_routes(&active_id) {
+                Ok(r) => r,
+                Err(e) => return write_err(stream, "400 Bad Request", &e),
+            };
+            let mut targets = vec!["DIRECT".to_string(), "REJECT".to_string()];
+            if let Ok(client) = state.core.api_client() {
+                if let Ok(data) = client.proxies() {
+                    if let Some(map) = data.get("proxies").and_then(Value::as_object) {
+                        let mut seen: BTreeSet<String> = targets.iter().cloned().collect();
+                        let mut names: Vec<String> = map
+                            .keys()
+                            .filter(|k| {
+                                rust_profile_import::is_valid_target_name(k)
+                                    && seen.insert((*k).clone())
+                            })
+                            .cloned()
+                            .collect();
+                        names.sort();
+                        targets.extend(names);
+                    }
+                }
+            }
+            if targets.len() == 2 {
+                if let Ok((_, raw_yaml)) = state.profiles.read_active_yaml() {
+                    targets = crate::local_routes::static_targets_from_yaml(&raw_yaml);
+                }
+            }
+            write_json(
+                stream,
+                "200 OK",
+                &serde_json::json!({
+                    "ok": true,
+                    "profile_id": active_id,
+                    "routes": routes,
+                    "targets": targets,
+                }),
+            )
+        }
+        ("POST", "/api/local-routes/add")
+        | ("POST", "/api/local-routes/remove")
+        | ("POST", "/api/local-routes/clear") => {
+            let Some(active_id) = state.profiles.load_settings().active_profile_id else {
+                return write_err(stream, "400 Bad Request", "请先导入并选中订阅配置");
+            };
+            let routes = if req.path.ends_with("/add") {
+                #[derive(Deserialize)]
+                struct Body {
+                    kind: String,
+                    pattern: String,
+                    target: String,
+                }
+                let body: Body = match serde_json::from_slice(&req.body) {
+                    Ok(b) => b,
+                    Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+                };
+                let rule = match crate::local_routes::LocalRouteRule::normalize(
+                    &body.kind,
+                    &body.pattern,
+                    &body.target,
+                ) {
+                    Ok(r) => r,
+                    Err(msg) => return write_err(stream, "400 Bad Request", msg),
+                };
+                state.profiles.upsert_local_route(&active_id, rule)
+            } else if req.path.ends_with("/remove") {
+                #[derive(Deserialize)]
+                struct Body {
+                    kind: String,
+                    pattern: String,
+                }
+                let body: Body = match serde_json::from_slice(&req.body) {
+                    Ok(b) => b,
+                    Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+                };
+                state
+                    .profiles
+                    .remove_local_route(&active_id, &body.kind, &body.pattern)
+            } else {
+                state.profiles.clear_local_routes(&active_id)
+            };
+            let routes = match routes {
+                Ok(r) => r,
+                Err(e) => return write_err(stream, "400 Bad Request", &e),
+            };
+            let mut reloaded = false;
+            let mut reload_error = None;
+            if state.core.snapshot().phase == "control-verified" {
+                match state.start_active_core_locked() {
+                    Ok(_) => reloaded = true,
+                    Err(e) => reload_error = Some(e),
+                }
+            }
+            write_json(
+                stream,
+                "200 OK",
+                &serde_json::json!({
+                    "ok": true,
+                    "profile_id": active_id,
+                    "routes": routes,
+                    "reloaded": reloaded,
+                    "reload_error": reload_error,
+                    "state": state.state_json(),
+                }),
+            )
         }
         ("GET", "/api/proxies") => {
             let Some(scope)=state.core.exit_proxy_scope() else {

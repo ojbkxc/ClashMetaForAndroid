@@ -248,4 +248,64 @@ class RustPurposeReadbackTest {
             }
         }
     }
+
+    @Test fun ordinaryStaticRulesAndExtendedLeafTypesPassWhileOutOfOrderOrProcessFail() {
+        val ordinaryRules = listOf(
+            rule("GeoSite", "cn", "DIRECT"),
+            rule("GeoIP", "US", "Group"),
+            rule("IPCIDR", "192.0.2.0/24", "DIRECT"),
+            rule("DstPort", "443", "Group"),
+            rule("DomainSuffix", "local.example", "Group"),
+            rule("AND", "((Uid,10042) && (ProcessName,com.fixture.app))", "Group"),
+            rule("Match", "", "DIRECT"),
+        )
+        val targets = buildJsonObject {
+            putJsonObject("SSLeaf") { put("fingerprint", leafDigest); put("type", "ss"); putJsonArray("members") {} }
+            putJsonObject("TrojanLeaf") { put("fingerprint", leafDigest); put("type", "trojan"); putJsonArray("members") {} }
+            putJsonObject("VmessLeaf") { put("fingerprint", leafDigest); put("type", "vmess"); putJsonArray("members") {} }
+            putJsonObject("Group") {
+                put("fingerprint", groupDigest); put("type", "select")
+                putJsonArray("members") { add("SSLeaf"); add("TrojanLeaf"); add("VmessLeaf") }
+            }
+        }
+        val wire = change(change(body(), "expected", JsonArray(ordinaryRules)), "targets", targets)
+        val plan = decode(wire).plan
+        val controller = Controller({ path ->
+            when (path) {
+                "/configs" -> buildJsonObject { put("mode", "rule") }
+                "/rules" -> buildJsonObject {
+                    putJsonArray("rules") {
+                        ordinaryRules.forEachIndexed { idx, row ->
+                            addJsonObject {
+                                row.forEach { (k, v) -> put(k, v) }
+                                put("index", idx)
+                                putJsonObject("extra") { put("disabled", false) }
+                            }
+                        }
+                    }
+                }
+                "/proxies" -> buildJsonObject {
+                    putJsonObject("proxies") {
+                        putJsonObject("SSLeaf") { put("name", "SSLeaf"); put("type", "Shadowsocks"); put("provider-name", "") }
+                        putJsonObject("TrojanLeaf") { put("name", "TrojanLeaf"); put("type", "Trojan"); put("provider-name", "") }
+                        putJsonObject("VmessLeaf") { put("name", "VmessLeaf"); put("type", "Vmess"); put("provider-name", "") }
+                        putJsonObject("Group") {
+                            put("name", "Group"); put("type", "Selector"); put("provider-name", "")
+                            putJsonArray("all") { add("SSLeaf"); add("TrojanLeaf"); add("VmessLeaf") }
+                            put("now", "SSLeaf")
+                        }
+                    }
+                }
+                else -> error("unexpected path")
+            }
+        })
+        controller.use {
+            assertEquals("rule", RustPurposeReadback { controller.endpoint }.verify(controller.endpoint, plan, "rule"))
+        }
+        val outOfOrder = listOf(ordinaryRules[5], ordinaryRules[1], ordinaryRules[6])
+        rejects { decode(change(wire, "expected", JsonArray(outOfOrder))) }
+        rejects { decode(change(wire, "expected", JsonArray(listOf(rule("ProcessName", "com.fixture.app", "Group"), ordinaryRules[6])))) }
+        rejects { decode(change(wire, "expected", JsonArray(listOf(rule("OR", "((Uid,10042))", "Group"), ordinaryRules[6])))) }
+    }
 }
+

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_vpn_scope_title">應用程式分流</string>
+    <string name="app_vpn_scope_title">VPN 應用範圍</string>
     <string name="app_vpn_scope_help">選擇使用 VPN 的應用程式，規則與全域模式皆適用。儲存後重新連線生效，返回會放棄修改。</string>
     <string name="app_vpn_scope_apply">儲存並套用</string>
     <string name="app_vpn_scope_restart_requested">已儲存，已要求重新連線。</string>

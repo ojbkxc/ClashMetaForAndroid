@@ -112,11 +112,8 @@ impl PreparedLocalPolicy {
     }
 }
 
-fn is_lower_hex(b: u8) -> bool {
-    b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
-}
 fn hex(s: &str, n: usize) -> bool {
-    s.len() == n && s.bytes().all(is_lower_hex)
+    s.len() == n && s.bytes().all(crate::is_lower_hex)
 }
 fn uuid(s: &str) -> bool {
     s.len() == 36
@@ -124,7 +121,7 @@ fn uuid(s: &str) -> bool {
             if matches!(i, 8 | 13 | 18 | 23) {
                 b == b'-'
             } else {
-                is_lower_hex(b)
+                crate::is_lower_hex(b)
             }
         })
 }
@@ -144,10 +141,9 @@ fn package(s: &str) -> bool {
     }
     count >= 2
 }
-fn website(id: &str) -> Option<&str> {
-    let host = id.strip_prefix("website:")?;
+pub fn is_valid_custom_host(host: &str) -> bool {
     if host.is_empty() || host.len() > 253 {
-        return None;
+        return false;
     }
     let mut count = 0;
     let mut last = "";
@@ -161,51 +157,128 @@ fn website(id: &str) -> Option<&str> {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         {
-            return None;
+            return false;
         }
         last = label;
     }
-    (count >= 2
+    count >= 2
         && !matches!(
             last,
             "local" | "localhost" | "internal" | "lan" | "home" | "test" | "invalid"
         )
-        && last.bytes().any(|b| b.is_ascii_lowercase()))
-    .then_some(host)
+        && last.bytes().any(|b| b.is_ascii_lowercase())
+}
+fn website(id: &str) -> Option<&str> {
+    id.strip_prefix("website:")
+        .filter(|host| is_valid_custom_host(host))
 }
 fn count<K: Ord>(map: &mut BTreeMap<K, usize>, key: K) {
     *map.entry(key).or_default() += 1;
 }
 
 fn authored(raw: &str, terminal: bool) -> Result<ExpectedRule, PolicyError> {
-    let parts: Vec<_> = raw.split(',').map(str::trim).collect();
+    let (raw_kind, rest) = raw.split_once(',').ok_or(PolicyError::Format)?;
+    let kind = crate::gate::canonical_rule_type(raw_kind.trim()).ok_or(PolicyError::Format)?;
     if terminal {
-        if let ["MATCH", target] = parts.as_slice() {
+        if matches!(kind, "MATCH" | "FINAL") && !rest.contains(',') {
+            let target = rest.trim();
+            if target.is_empty() {
+                return Err(PolicyError::Format);
+            }
             return Ok(ExpectedRule {
                 kind: "Match",
                 payload: String::new(),
-                proxy: (*target).into(),
+                proxy: target.into(),
             });
         }
         return Err(PolicyError::Format);
     }
-    if let [kind, pattern, target] = parts.as_slice() {
-        if !pattern.is_ascii() {
-            return Err(PolicyError::Unsupported);
+    if kind == "DOMAIN-REGEX" {
+        let (pattern, target) = rest.rsplit_once(',').ok_or(PolicyError::Format)?;
+        let pattern = pattern.trim();
+        let target = target.trim();
+        if pattern.is_empty() || target.is_empty() {
+            return Err(PolicyError::Format);
         }
-        let kind = match *kind {
-            "DOMAIN" => "Domain",
-            "DOMAIN-SUFFIX" => "DomainSuffix",
-            "DOMAIN-KEYWORD" => "DomainKeyword",
-            _ => return Err(PolicyError::Format),
-        };
         return Ok(ExpectedRule {
-            kind,
-            payload: pattern.to_ascii_lowercase(),
-            proxy: (*target).into(),
+            kind: "DomainRegex",
+            payload: pattern.into(),
+            proxy: target.into(),
         });
     }
-    Err(PolicyError::Format)
+    let mut parts = rest.split(',').map(str::trim);
+    let payload = parts.next().ok_or(PolicyError::Format)?;
+    let target = parts.next().ok_or(PolicyError::Format)?;
+    let flags: Vec<&str> = parts.collect();
+    if payload.is_empty() || target.is_empty() {
+        return Err(PolicyError::Format);
+    }
+    let has_src = flags.iter().any(|f| f.eq_ignore_ascii_case("src"));
+    let all_known_flags = flags
+        .iter()
+        .all(|f| f.eq_ignore_ascii_case("no-resolve") || f.eq_ignore_ascii_case("src"));
+    let rule = |api_kind: &'static str, api_payload: String| {
+        Ok(ExpectedRule {
+            kind: api_kind,
+            payload: api_payload,
+            proxy: target.into(),
+        })
+    };
+    match kind {
+        "DOMAIN" if flags.is_empty() => {
+            if !payload.is_ascii() {
+                return Err(PolicyError::Unsupported);
+            }
+            rule("Domain", payload.to_ascii_lowercase())
+        }
+        "DOMAIN-SUFFIX" if flags.is_empty() => {
+            if !payload.is_ascii() {
+                return Err(PolicyError::Unsupported);
+            }
+            rule("DomainSuffix", payload.to_ascii_lowercase())
+        }
+        "DOMAIN-KEYWORD" if flags.is_empty() => {
+            if !payload.is_ascii() {
+                return Err(PolicyError::Unsupported);
+            }
+            rule("DomainKeyword", payload.to_ascii_lowercase())
+        }
+        "DOMAIN-WILDCARD" if flags.is_empty() => rule("DomainWildcard", payload.into()),
+        "GEOSITE"
+            if flags.is_empty()
+                || (flags.len() == 1 && flags[0].eq_ignore_ascii_case("no-resolve")) =>
+        {
+            rule("GeoSite", payload.to_ascii_lowercase())
+        }
+        "GEOIP" if flags.len() <= 2 && all_known_flags => rule(
+            if has_src { "SrcGeoIP" } else { "GeoIP" },
+            payload.to_ascii_uppercase(),
+        ),
+        "SRC-GEOIP" if flags.len() <= 2 && all_known_flags => {
+            rule("SrcGeoIP", payload.to_ascii_uppercase())
+        }
+        "IP-CIDR" | "IP-CIDR6" if flags.len() <= 2 && all_known_flags => rule(
+            if has_src { "SrcIPCIDR" } else { "IPCIDR" },
+            payload.into(),
+        ),
+        "SRC-IP-CIDR" if flags.len() <= 2 && all_known_flags => rule("SrcIPCIDR", payload.into()),
+        "IP-SUFFIX" if flags.len() <= 2 && all_known_flags => rule(
+            if has_src { "SrcIPSuffix" } else { "IPSuffix" },
+            payload.into(),
+        ),
+        "SRC-IP-SUFFIX" if flags.len() <= 2 && all_known_flags => {
+            rule("SrcIPSuffix", payload.into())
+        }
+        "SRC-PORT" if flags.is_empty() => rule("SrcPort", payload.into()),
+        "DST-PORT" if flags.is_empty() => rule("DstPort", payload.into()),
+        "IN-PORT" if flags.is_empty() => rule("InPort", payload.into()),
+        "IN-NAME" if flags.is_empty() => rule("InName", payload.into()),
+        "IN-TYPE" if flags.is_empty() => rule("InType", payload.into()),
+        "IN-USER" if flags.is_empty() => rule("InUser", payload.into()),
+        "NETWORK" if flags.is_empty() => rule("Network", payload.into()),
+        "DSCP" if flags.is_empty() => rule("DSCP", payload.into()),
+        _ => Err(PolicyError::Format),
+    }
 }
 fn append_rule(
     raw: &mut Vec<Value>,

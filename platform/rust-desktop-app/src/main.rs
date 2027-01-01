@@ -6,6 +6,7 @@
 mod autostart;
 mod core;
 mod exit_probe;
+mod local_routes;
 mod meow_api;
 mod profiles;
 mod portable_region;
@@ -32,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(feature = "desktop-gui")]
-const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
+use crate::server::PNG_LOGO;
 
 #[cfg(feature = "desktop-gui")]
 #[derive(Clone, Debug)]

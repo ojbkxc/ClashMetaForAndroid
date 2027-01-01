@@ -89,7 +89,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
                 currentCoroutineContext().ensureActive()
             }
             // Native TUN must have accepted the socket before a profile can signal ready.
-            val config = install(ConfigurationModule(self, attachRust = { tun.open() }))
+            val config = install(ConfigurationModule(self, attachRust = { tun.open() }, detachRust = { Clash.stopTun() }))
 
             while (isActive) {
                 val quit = select<Boolean> {

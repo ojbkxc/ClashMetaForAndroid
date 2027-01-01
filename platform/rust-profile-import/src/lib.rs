@@ -17,8 +17,9 @@ pub use legacy_uri::{prepare_legacy_uri_update, prepare_legacy_uri_update_primar
 pub use node_feeds::{prepare_remote_uri_list, FeedFailure, FeedProtocol};
 mod local_share;
 pub use local_share::local_node_share;
+pub use local_policy::is_valid_custom_host;
 mod local_targets;
-pub use local_targets::{current_target, LocalTarget, LocalTargetError};
+pub use local_targets::{current_target, is_valid_target_name, LocalTarget, LocalTargetError};
 mod tree;
 pub const MAX_BYTES: usize = 8 << 20;
 pub const MAX_NODES: usize = 4096;
@@ -522,6 +523,10 @@ pub(crate) fn parse_canonical_port(port: &str) -> Option<u16> {
     }
     let n = port.parse::<u16>().ok()?;
     (n != 0 && n.to_string() == port).then_some(n)
+}
+
+pub(crate) fn is_lower_hex(b: u8) -> bool {
+    b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
 }
 
 pub(crate) fn hex_lower(bytes: &[u8]) -> String {

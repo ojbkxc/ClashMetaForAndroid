@@ -588,3 +588,20 @@
 #dns-table-wrap td {
   overflow-wrap: anywhere;
 }
+
+#local-routes-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.local-route-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  overflow-wrap: anywhere;
+}

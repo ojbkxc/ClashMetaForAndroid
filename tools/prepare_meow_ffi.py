@@ -65,7 +65,7 @@ def prepare(repo, dest):
     if digest((dest / "src/outbound.rs").read_bytes()) != "d8ac370acafb7469baee3a692b6ba9e29559fb739b8872f464635d7844fd7638":
         raise ValueError("upstream policy-aligned fixture patch not applied exactly")
     if (digest((dest / "src/owner.rs").read_bytes()) != "a0d0d5c1c3270d42ec3c5d0cc71ad9e77ff4d40f3aa49122e2e15a86a75781df" or
-            digest((dest / "src/purpose_owner.rs").read_bytes()) != "9d9a9b4b156ef4bc469189ab9417c7975acba7a1046a87c7f993590f8cbf3d45"):
+            digest((dest / "src/purpose_owner.rs").read_bytes()) != "6f2ffc94a7128f271b0429c398b898d593dacb33cc9ea8ef8abdbb73f7110c54"):
         raise ValueError("purpose owner candidate patch not applied exactly")
 
 def repository(source, cache, offline=False):

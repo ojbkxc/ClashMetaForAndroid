@@ -8,8 +8,13 @@ import java.util.concurrent.TimeUnit
  * No raw responses, secrets or node names are logged by this verifier. */
 internal class RustPurposeReadback(private val active: () -> RustControllerEndpoint?) {
     private val http = RustControlHttp(active)
-    private val liveTypes = mapOf("http" to "Http", "socks5" to "Socks5", "vless" to "Vless",
-        "anytls" to "AnyTLS", "hysteria2" to "Hysteria2", "select" to "Selector")
+    private val liveTypes = mapOf(
+        "http" to "Http", "socks5" to "Socks5", "vless" to "Vless",
+        "anytls" to "AnyTLS", "hysteria2" to "Hysteria2",
+        "ss" to "Shadowsocks", "vmess" to "Vmess", "trojan" to "Trojan",
+        "tuic" to "Tuic", "snell" to "Snell", "wireguard" to "WireGuard",
+        "select" to "Selector",
+    )
 
     fun verify(
         ep: RustControllerEndpoint, plan: RustPurposePlan, expectedMode: String? = null,

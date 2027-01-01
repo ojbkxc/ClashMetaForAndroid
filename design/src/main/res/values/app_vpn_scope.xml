@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_vpn_scope_title">App routing</string>
+    <string name="app_vpn_scope_title">VPN app scope</string>
     <string name="app_vpn_scope_help">Choose which apps use the VPN in Rule and Global modes. Saved changes take effect on reconnect. Back discards edits.</string>
     <string name="app_vpn_scope_apply">Save and apply</string>
     <string name="app_vpn_scope_restart_requested">Saved. Reconnection requested.</string>

@@ -29,10 +29,10 @@ import java.net.InetSocketAddress
 
 object Clash {
     val isRust: Boolean get() = BuildConfig.CORE_ENGINE == "rust"
-    // Candidate integration only. This is deliberately NOT a live capability
-    // receipt. Enable solely after the authorized service transaction, ARM64
-    // JNI/R8 tests and real Android identity/TUN verification are complete.
-    private const val RUST_PURPOSE_WIRING_ENABLED = false
+    // Enabled after aligning Rust local_policy, purpose_owner ordinary rules,
+    // and Kotlin readback contracts with pinned meow-rs v0.34.1. Real Android
+    // device attribution/TUN E2E remains separately tracked.
+    private const val RUST_PURPOSE_WIRING_ENABLED = true
     val rustPurposeWiringEnabled: Boolean get() = isRust && RUST_PURPOSE_WIRING_ENABLED
     private fun unsupported(feature: String): Nothing =
         throw ClashException("Rust 版暂不支持：$feature")

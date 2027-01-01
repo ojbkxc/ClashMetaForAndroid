@@ -1389,7 +1389,10 @@
       if (panel) panel.hidden = name !== tab;
     });
     if (tab === "proxies") refreshProxies();
-    if (tab === "rules") refreshRules();
+    if (tab === "rules") {
+      refreshRules();
+      refreshLocalRoutes();
+    }
     if (tab === "connections") refreshConnections();
     if (tab === "profiles") refreshProfiles();
     if (tab === "settings") refreshUserService();
@@ -1403,6 +1406,119 @@
 
   $("btn-refresh-rules").onclick = refreshRules;
   $("rule-search").oninput = renderRules;
+
+  const localRouteKind = $("local-route-kind");
+  const localRoutePattern = $("local-route-pattern");
+  const localRouteTarget = $("local-route-target");
+  const localRoutesStatus = $("local-routes-status");
+  const localRoutesList = $("local-routes-list");
+  const btnLocalRouteAdd = $("btn-local-route-add");
+  const btnLocalRoutesClear = $("btn-local-routes-clear");
+  let localRoutesBusy = false;
+
+  function updateLocalRoutePlaceholder() {
+    if (!localRouteKind || !localRoutePattern) return;
+    localRoutePattern.placeholder = localRouteKind.value === "app"
+      ? "例如 chrome.exe 或 firefox"
+      : localRouteKind.value === "domain_suffix"
+        ? "例如 example.com（匹配子域名）"
+        : "例如 api.example.com";
+  }
+
+  function renderLocalRoutes(payload) {
+    if (!localRoutesList || !localRoutesStatus || !localRouteTarget) return;
+    const routes = Array.isArray(payload?.routes) ? payload.routes : [];
+    const targets = Array.isArray(payload?.targets) ? payload.targets : ["DIRECT", "REJECT"];
+    const previousTarget = localRouteTarget.value;
+    localRouteTarget.textContent = "";
+    for (const name of targets) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      localRouteTarget.append(opt);
+    }
+    if (targets.includes(previousTarget)) localRouteTarget.value = previousTarget;
+
+    btnLocalRoutesClear.disabled = localRoutesBusy || routes.length === 0;
+    btnLocalRouteAdd.disabled = localRoutesBusy || !payload?.profile_id;
+    localRoutesList.textContent = "";
+
+    if (!payload?.profile_id) {
+      localRoutesStatus.textContent = "请先导入并选中一个订阅配置。";
+      return;
+    }
+    localRoutesStatus.textContent = routes.length
+      ? `已保存 ${routes.length} 条本地分流规则（网站规则优先于软件规则；订阅原规则最优先）。`
+      : "尚未添加本地软件或网站分流规则。";
+
+    const kindLabel = (k) => k === "app" ? "软件" : k === "domain_suffix" ? "域名后缀" : "精准域名";
+    for (const rule of routes) {
+      const row = document.createElement("div");
+      row.className = "local-route-row";
+      const meta = document.createElement("div");
+      meta.style.minWidth = "0";
+      const title = document.createElement("strong");
+      title.textContent = `${kindLabel(rule.kind)} · ${rule.pattern}`;
+      const sub = document.createElement("p");
+      sub.className = "small";
+      sub.textContent = `目标：${rule.target}`;
+      meta.append(title, sub);
+      const del = document.createElement("button");
+      del.className = "btn compact danger-btn";
+      del.textContent = "删除";
+      del.disabled = localRoutesBusy;
+      del.onclick = () => mutateLocalRoute("/api/local-routes/remove", { kind: rule.kind, pattern: rule.pattern });
+      row.append(meta, del);
+      localRoutesList.append(row);
+    }
+  }
+
+  async function refreshLocalRoutes() {
+    if (!localRoutesStatus) return;
+    try {
+      const data = await api("/api/local-routes");
+      renderLocalRoutes(data);
+    } catch (_) {
+      localRoutesStatus.textContent = "读取本地分流规则失败，请稍后重试。";
+    }
+  }
+
+  async function mutateLocalRoute(url, body) {
+    if (localRoutesBusy) return;
+    localRoutesBusy = true;
+    btnLocalRouteAdd.disabled = true;
+    btnLocalRoutesClear.disabled = true;
+    try {
+      const res = await api(url, { method: "POST", body: JSON.stringify(body) });
+      if (res?.state) renderState(res.state);
+      localRoutePattern.value = "";
+      localRoutesBusy = false;
+      await refreshLocalRoutes();
+      if (ruleScope(currentState)) await refreshRules();
+      if (res?.reload_error) {
+        showToast(`规则已保存，但核心重载失败：${res.reload_error}`, 5000);
+      } else {
+        showToast(res?.reloaded ? "分流规则已保存并重载生效" : "分流规则已保存，下次连接生效");
+      }
+    } catch (err) {
+      localRoutesBusy = false;
+      showToast(err?.message || "保存分流规则失败", 4000);
+      await refreshLocalRoutes();
+    }
+  }
+
+  if (localRouteKind) localRouteKind.onchange = updateLocalRoutePlaceholder;
+  if (btnLocalRouteAdd) {
+    btnLocalRouteAdd.onclick = () => mutateLocalRoute("/api/local-routes/add", {
+      kind: localRouteKind.value,
+      pattern: localRoutePattern.value.trim(),
+      target: localRouteTarget.value,
+    });
+  }
+  if (btnLocalRoutesClear) {
+    btnLocalRoutesClear.onclick = () => mutateLocalRoute("/api/local-routes/clear", {});
+  }
+  updateLocalRoutePlaceholder();
 
   $("btn-preview-inspect").onclick=inspectWebsitePreview;
   $("btn-preview-status").onclick=queryWebsitePreviewStatus;

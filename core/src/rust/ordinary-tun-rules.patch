@@ -1,44 +1,60 @@
 --- a/src/purpose_owner.rs
 +++ b/src/purpose_owner.rs
-@@ -102,6 +102,37 @@
+@@ -98,9 +98,44 @@
+ /// verified bindings; external PROCESS/UID and all other AND rules remain
+ /// unsupported by current preview. This is *not* a full runtime receipt;
+ /// the service still needs the complete live rules/disabled state readback.
++fn is_ordinary_static_rule(rule_type: RuleType) -> bool {
++    matches!(
++        rule_type,
++        RuleType::Domain
++            | RuleType::DomainSuffix
++            | RuleType::DomainKeyword
++            | RuleType::DomainRegex
++            | RuleType::DomainWildcard
++            | RuleType::GeoSite
++            | RuleType::GeoIp
++            | RuleType::SrcGeoIp
++            | RuleType::IpCidr
++            | RuleType::SrcIpCidr
++            | RuleType::IpSuffix
++            | RuleType::SrcIpSuffix
++            | RuleType::SrcPort
++            | RuleType::DstPort
++            | RuleType::InPort
++            | RuleType::InName
++            | RuleType::InType
++            | RuleType::InUser
++            | RuleType::Network
++            | RuleType::Dscp
++    )
++}
++
+ pub(crate) fn matches_rules(guard: Option<&Guard>, rules: &[Box<dyn Rule>]) -> bool {
      if !rules.last().is_some_and(|r| r.rule_type() == RuleType::Match) {
          return false;
-     }
++    }
 +    // Ordinary native profiles have already passed the strict import gate
 +    // and actual Meow loader. Accept exactly that static rule family before
 +    // the final MATCH; app-identity and compound rules still require the
 +    // separately verified purpose guard below. No rules are rewritten.
 +    if guard.is_none() {
-+        return rules[..rules.len() - 1].iter().all(|rule| {
-+            matches!(
-+                rule.rule_type(),
-+                RuleType::Domain
-+                    | RuleType::DomainSuffix
-+                    | RuleType::DomainKeyword
-+                    | RuleType::DomainRegex
-+                    | RuleType::DomainWildcard
-+                    | RuleType::GeoSite
-+                    | RuleType::GeoIp
-+                    | RuleType::SrcGeoIp
-+                    | RuleType::IpCidr
-+                    | RuleType::SrcIpCidr
-+                    | RuleType::IpSuffix
-+                    | RuleType::SrcIpSuffix
-+                    | RuleType::SrcPort
-+                    | RuleType::DstPort
-+                    | RuleType::InPort
-+                    | RuleType::InName
-+                    | RuleType::InType
-+                    | RuleType::InUser
-+                    | RuleType::Network
-+                    | RuleType::Dscp
-+            )
-+        });
-+    }
++        return rules[..rules.len() - 1]
++            .iter()
++            .all(|rule| is_ordinary_static_rule(rule.rule_type()));
+     }
      let mut expected = HashMap::new();
      if let Some(g) = guard {
-         for (&uid, b) in &g.bound {
-@@ -192,6 +223,14 @@
+@@ -117,7 +152,7 @@
+                     return false;
+                 }
+             }
+-            RuleType::Domain | RuleType::DomainSuffix | RuleType::DomainKeyword if !seen_app => {},
++            rule_type if !seen_app && is_ordinary_static_rule(rule_type) => {},
+             RuleType::Match if i + 1 == rules.len() => {},
+             _ => return false,
+         }
+@@ -192,6 +227,24 @@
          )).unwrap();
          assert!(!matches_rules(None, &unsupported.rules));
          assert!(!matches_rules(Some(&guard), &unsupported.rules));
@@ -50,6 +66,16 @@
 +            assert!(!matches_rules(None, &parsed.rules));
 +            assert!(!matches_rules(Some(&guard), &parsed.rules));
 +        }
++        // Ordinary static rules before the verified AND app binding must pass
++        // for both guarded and unguarded paths; out-of-order rules must fail.
++        let ordinary_ok = crate::get_runtime().block_on(meow_config::load_config_from_str(
++            "strict: true\nrules:\n - IP-CIDR,192.0.2.0/24,DIRECT,no-resolve\n - DST-PORT,443,DIRECT\n - DOMAIN,authored.example,DIRECT\n - AND,((UID,10001),(PROCESS-NAME,com.example.app)),REJECT\n - MATCH,DIRECT\n"
++        )).unwrap();
++        assert!(matches_rules(Some(&guard), &ordinary_ok.rules));
++        let ordinary_after_app = crate::get_runtime().block_on(meow_config::load_config_from_str(
++            "strict: true\nrules:\n - AND,((UID,10001),(PROCESS-NAME,com.example.app)),REJECT\n - DST-PORT,443,DIRECT\n - MATCH,DIRECT\n"
++        )).unwrap();
++        assert!(!matches_rules(Some(&guard), &ordinary_after_app.rules));
          // The exact target, one-to-one binding and author-before-app order
          // matter, not merely the presence of any AND rule.
          for invalid in [

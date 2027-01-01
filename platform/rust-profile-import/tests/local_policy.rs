@@ -170,3 +170,69 @@ dns:
     assert_eq!(prepared.source_digest, digest(source));
     assert_eq!(prepared.runtime_digest, digest(prepared.runtime_bytes()));
 }
+
+#[test]
+fn ordinary_static_rules_combine_with_website_and_app_routes_in_order() {
+    use rust_profile_import::local_policy::{VerifiedAppCandidate, WebsiteRoute};
+    let source = br#"mode: rule
+proxies: [{name: Test, type: anytls, server: example.invalid, port: 443, password: synthetic}]
+rules:
+  - 'GEOSITE,cn,DIRECT,no-resolve'
+  - 'GEOIP,US,Test,no-resolve'
+  - 'GEOIP,CN,DIRECT,src'
+  - 'IP-CIDR,192.0.2.0/24,DIRECT,no-resolve'
+  - 'IP-CIDR6,2001:db8::/32,Test,src'
+  - 'IP-SUFFIX,192.0.2.1/24,Test,no-resolve'
+  - 'DOMAIN-REGEX,^foo[0-9]{1,3}\.example$,Test'
+  - 'DST-PORT,443,Test'
+  - 'FINAL,DIRECT'
+"#;
+    let leaf_fp = rust_profile_import::normalize(source, rust_profile_import::Origin::LocalFile)
+        .unwrap()
+        .checked_static_targets()
+        .unwrap()["Test"]
+        .fingerprint
+        .clone();
+    let req = LocalPolicyRequest {
+        profile_id: "11111111-1111-4111-8111-111111111111".into(),
+        revision: "22222222-2222-4222-8222-222222222222".into(),
+        source_digest: digest(source),
+        websites: vec![WebsiteRoute {
+            purpose: "website:site.example.org".into(),
+            group: "Test".into(),
+            fingerprint: leaf_fp.clone(),
+        }],
+        apps: vec![VerifiedAppCandidate {
+            package_name: "com.example.app".into(),
+            uid: 10042,
+            target: "Test".into(),
+            fingerprint: leaf_fp,
+        }],
+    };
+    let prepared = prepare_local_policy(source, &req).unwrap();
+    let pairs: Vec<(&str, &str, &str)> = prepared
+        .expected
+        .iter()
+        .map(|r| (r.kind, r.payload.as_str(), r.proxy.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("GeoSite", "cn", "DIRECT"),
+            ("GeoIP", "US", "Test"),
+            ("SrcGeoIP", "CN", "DIRECT"),
+            ("IPCIDR", "192.0.2.0/24", "DIRECT"),
+            ("SrcIPCIDR", "2001:db8::/32", "Test"),
+            ("IPSuffix", "192.0.2.1/24", "Test"),
+            ("DomainRegex", r"^foo[0-9]{1,3}\.example$", "Test"),
+            ("DstPort", "443", "Test"),
+            ("Domain", "site.example.org", "Test"),
+            ("AND", "((Uid,10042) && (ProcessName,com.example.app))", "Test"),
+            ("Match", "", "DIRECT"),
+        ]
+    );
+    let runtime = std::str::from_utf8(prepared.runtime_bytes()).unwrap();
+    assert!(runtime.contains(r#""MATCH,DIRECT""#));
+    assert!(!runtime.contains(r#""FINAL,DIRECT""#));
+}
+

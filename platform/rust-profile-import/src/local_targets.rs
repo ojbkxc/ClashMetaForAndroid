@@ -46,7 +46,7 @@ pub struct LocalTarget {
     pub fingerprint: String,
 }
 
-fn target_name(name: &str) -> bool {
+pub fn is_valid_target_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 512
         && name.trim() == name
@@ -243,7 +243,7 @@ pub fn checked_static_targets(
         if !all_names.insert(name) || !LEAVES.contains(&kind) {
             return Err(LocalTargetError::InvalidDocument);
         }
-        if target_name(name) {
+        if is_valid_target_name(name) {
             result.insert(
                 name.to_owned(),
                 LocalTarget {
@@ -300,7 +300,7 @@ pub fn checked_static_targets(
             })
             .collect::<Result<_, _>>()?;
         let name = checked_string(row, "name")?;
-        if checked_string(row, "type")? != "select" || !target_name(name) || include_all {
+        if checked_string(row, "type")? != "select" || !is_valid_target_name(name) || include_all {
             continue;
         }
         let mut seen = BTreeSet::new();

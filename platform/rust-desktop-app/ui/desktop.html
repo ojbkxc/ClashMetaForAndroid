@@ -191,8 +191,29 @@
         </header>
         <div class="card">
           <h3>当前能力</h3>
-          <p class="small" id="rules-capability-note">订阅规则可查看；暂不支持单独设置网站、应用、节点或国家路线。节点页可选择订阅代理组的出口。</p>
-          <p class="small">仅规则模式展示。规则清单不是连接命中记录；实际连接请查看连接页。</p>
+          <p class="small" id="rules-capability-note">支持按软件进程名（PROCESS-NAME）与网站域名添加本地分流规则，订阅原规则仍优先；修改后若核心已连接将自动重载生效。</p>
+          <p class="small">仅规则模式展示下方内核规则表。规则清单不是连接命中记录；实际连接请查看连接页。</p>
+        </div>
+        <div class="card" id="local-routes-card">
+          <div class="section-title">
+            <h3>软件分流与网站分流</h3>
+            <button class="btn compact" id="btn-local-routes-clear" disabled>清空全部</button>
+          </div>
+          <p class="small" id="local-routes-status" role="status">选择规则类型、填入进程名或域名后添加。</p>
+          <div class="search-bar">
+            <select id="local-route-kind" aria-label="分流类型">
+              <option value="app">软件分流（进程名）</option>
+              <option value="domain">网站分流（精准域名）</option>
+              <option value="domain_suffix">网站分流（域名后缀）</option>
+            </select>
+            <input id="local-route-pattern" placeholder="例如 chrome.exe 或 firefox" aria-label="进程名或域名" />
+            <select id="local-route-target" aria-label="目标出口">
+              <option value="DIRECT">DIRECT</option>
+              <option value="REJECT">REJECT</option>
+            </select>
+            <button class="btn strong" id="btn-local-route-add">添加 / 更新</button>
+          </div>
+          <div id="local-routes-list"></div>
         </div>
         <div class="card" id="website-preview-panel" hidden>
           <div class="section-title"><h3>网站分流预览</h3><button class="btn compact" id="btn-preview-inspect">查看草稿</button></div>

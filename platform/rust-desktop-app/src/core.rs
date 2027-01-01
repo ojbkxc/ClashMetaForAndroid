@@ -433,12 +433,14 @@ impl CoreSupervisor {
         allow_lan: bool,
         mode: &str,
     ) -> Result<CoreSnapshot, String> {
-        self.start_inner(profile_name, raw_yaml, mixed_port, allow_lan, mode, None, None, None, None)
+        self.start_inner(profile_name, raw_yaml, mixed_port, allow_lan, mode, None, None, None, None, &[])
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn start_profile(
         &self, profile_id: &str, profile_name: &str, raw_yaml: &str,
         mixed_port: u16, allow_lan: bool, mode: &str, history_requested: bool,
+        local_routes: &[crate::local_routes::LocalRouteRule],
     ) -> Result<CoreSnapshot, String> {
         let ledger = if history_requested {
             profile_ledger::LedgerMode::SitesAndLeafOutbounds
@@ -446,7 +448,7 @@ impl CoreSupervisor {
             profile_ledger::LedgerMode::Off
         };
         self.start_inner(profile_name, raw_yaml, mixed_port, allow_lan, mode,
-            None, None, None, Some((profile_id,ledger)))
+            None, None, None, Some((profile_id, ledger)), local_routes)
     }
 
     // Private candidate only: stopped owner, rule mode, no OS proxy side
@@ -457,7 +459,7 @@ impl CoreSupervisor {
         &self, profile_name: &str, mixed_port: u16, candidate: &PreparedWebsiteRuntime,
         authority: &dyn Fn() -> bool,
     ) -> Result<CoreSnapshot, String> {
-        self.start_inner(profile_name, "", mixed_port, false, "rule", Some(candidate), Some(authority), None, None)
+        self.start_inner(profile_name, "", mixed_port, false, "rule", Some(candidate), Some(authority), None, None, &[])
     }
 
     #[cfg(all(test, feature = "website-policy-preview"))]
@@ -465,7 +467,7 @@ impl CoreSupervisor {
         &self, profile_name: &str, mixed_port: u16, candidate: &PreparedWebsiteRuntime,
         authority: &dyn Fn() -> bool, binary: &Path,
     ) -> Result<CoreSnapshot, String> {
-        self.start_inner(profile_name, "", mixed_port, false, "rule", Some(candidate), Some(authority), Some(binary), None)
+        self.start_inner(profile_name, "", mixed_port, false, "rule", Some(candidate), Some(authority), Some(binary), None, &[])
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -474,7 +476,8 @@ impl CoreSupervisor {
         allow_lan: bool, mode: &str, candidate: Option<&PreparedWebsiteRuntime>,
         candidate_authority: Option<&dyn Fn() -> bool>,
         fixture_binary: Option<&Path>,
-        profile_history: Option<(&str,profile_ledger::LedgerMode)>,
+        profile_history: Option<(&str, profile_ledger::LedgerMode)>,
+        local_routes: &[crate::local_routes::LocalRouteRule],
     ) -> Result<CoreSnapshot, String> {
         let _transaction = self.owner.gate.begin_start().map_err(str::to_string)?;
         if candidate.is_some() {
@@ -502,11 +505,11 @@ impl CoreSupervisor {
         let mut patched = if let Some(candidate) = candidate {
             // The independent website draft candidate never enables history.
             splice_desktop_runtime_json(candidate.runtime(), mixed_port, allow_lan,
-                mode, controller_port, &secret, profile_ledger::LedgerMode::Off)
+                mode, controller_port, &secret, profile_ledger::LedgerMode::Off, &[])
                 .ok_or_else(|| "网站草稿运行配置无法生成".to_string())?
         } else if let Some((profile_id, requested)) = profile_history {
-            match prepare_profile_history_runtime(&self.data_dir, profile_id, raw_yaml,
-                mixed_port, allow_lan, mode, controller_port, &secret, requested) {
+            match prepare_profile_history_runtime_with_routes(&self.data_dir, profile_id, raw_yaml,
+                mixed_port, allow_lan, mode, controller_port, &secret, requested, local_routes) {
                 ProfileHistoryRuntimePlan::Normalized { config, home, ledger_mode } => {
                     if let Some(home) = home {
                         work_dir = home.path().to_owned();
@@ -1000,6 +1003,7 @@ pub fn prepare_runtime_yaml(
             controller_port,
             secret,
             profile_ledger::LedgerMode::Off,
+            &[],
         ) {
             return spliced;
         }
@@ -1028,7 +1032,7 @@ pub(crate) enum ProfileHistoryRuntimePlan {
     RawFallback { config: String, ledger_off_verified: bool },
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub(crate) fn prepare_profile_history_runtime(
     data: &Path,
     profile: &str,
@@ -1040,14 +1044,34 @@ pub(crate) fn prepare_profile_history_runtime(
     secret: &str,
     requested: profile_ledger::LedgerMode,
 ) -> ProfileHistoryRuntimePlan {
+    prepare_profile_history_runtime_with_routes(
+        data, profile, raw_yaml, mixed_port, allow_lan, mode,
+        controller_port, secret, requested, &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_profile_history_runtime_with_routes(
+    data: &Path,
+    profile: &str,
+    raw_yaml: &str,
+    mixed_port: u16,
+    allow_lan: bool,
+    mode: &str,
+    controller_port: u16,
+    secret: &str,
+    requested: profile_ledger::LedgerMode,
+    local_routes: &[crate::local_routes::LocalRouteRule],
+) -> ProfileHistoryRuntimePlan {
     use profile_ledger::LedgerMode;
+    let extra_rules = crate::local_routes::render_clash_rules(local_routes);
     if let Ok(rt) = rust_profile_import::checked_runtime(raw_yaml.as_bytes()) {
         if let Some(off) = splice_desktop_runtime_json(&rt, mixed_port, allow_lan,
-            mode, controller_port, secret, LedgerMode::Off) {
+            mode, controller_port, secret, LedgerMode::Off, &extra_rules) {
             let home = profile_ledger::LedgerHome::prepare(data, profile, requested).ok().flatten();
             if home.is_some() && requested == LedgerMode::SitesAndLeafOutbounds {
                 if let Some(config) = splice_desktop_runtime_json(&rt, mixed_port, allow_lan,
-                    mode, controller_port, secret, requested) {
+                    mode, controller_port, secret, requested, &extra_rules) {
                     return ProfileHistoryRuntimePlan::Normalized { config, home, ledger_mode: requested };
                 }
             }
@@ -1056,11 +1080,17 @@ pub(crate) fn prepare_profile_history_runtime(
     }
     // Advanced raw fallback never supplies a per-profile history proof.
     // Only a parser-proven runtime override can attest the default ledger off.
-    let (config, ledger_off_verified) = patch_runtime_config_with_ledger_status(raw_yaml,
+    let (base, ledger_off_verified) = patch_runtime_config_with_ledger_status(raw_yaml,
         mixed_port, allow_lan, mode, controller_port, secret);
+    let config = if extra_rules.is_empty() {
+        base
+    } else {
+        crate::local_routes::inject_into_yaml_rules(&base, &extra_rules)
+    };
     ProfileHistoryRuntimePlan::RawFallback { config, ledger_off_verified }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn splice_desktop_runtime_json(
     rt_json: &str,
     mixed_port: u16,
@@ -1069,6 +1099,7 @@ fn splice_desktop_runtime_json(
     controller_port: u16,
     secret: &str,
     ledger_mode: profile_ledger::LedgerMode,
+    extra_rules: &[String],
 ) -> Option<String> {
     const STRIP_KEYS: &[&str] = &[
         // Android FFI-only keys emitted by rust-profile-import:
@@ -1096,12 +1127,27 @@ fn splice_desktop_runtime_json(
         serde_json::to_string(secret).ok()?,
         ledger_mode.config(),
     ));
+    let mut saw_rules = false;
     for (key, raw_entry) in entries {
         if STRIP_KEYS.contains(&key.as_str()) {
             continue;
         }
         out.push(',');
+        if key == "rules" && !extra_rules.is_empty() {
+            if let Some((_, val)) = raw_entry.split_once(':') {
+                if let Some(injected) = crate::local_routes::inject_into_json_rules(val.trim(), extra_rules) {
+                    out.push_str("\"rules\":");
+                    out.push_str(&injected);
+                    saw_rules = true;
+                    continue;
+                }
+            }
+        }
         out.push_str(raw_entry);
+    }
+    if !saw_rules && !extra_rules.is_empty() {
+        out.push_str(",\"rules\":");
+        out.push_str(&serde_json::to_string(extra_rules).ok()?);
     }
     out.push_str("}\n");
     Some(out)
@@ -1565,7 +1611,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
             fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
             let authority = || kind != "authority-changed";
             let result = supervisor.start_inner("fixture", "", 7890, false, "rule",
-                Some(&candidate), Some(&authority), Some(&executable), None);
+                Some(&candidate), Some(&authority), Some(&executable), None, &[]);
             let work = dir.join("core-work");
             assert!(work.join(format!("validated-{kind}")).exists(), "validation not reached: {kind}");
             if kind == "good" {
@@ -1573,7 +1619,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
                 assert!(snap.running && snap.phase == "control-verified");
                 assert!(work.join("started-good").exists());
                 let again = supervisor.start_inner("fixture", "", 7890, false, "rule",
-                    Some(&candidate), None, Some(&executable), None);
+                    Some(&candidate), None, Some(&executable), None, &[]);
                 assert!(again.is_err());
                 assert_eq!(supervisor.snapshot().pid, snap.pid, "existing owner was replaced");
                 supervisor.stop().unwrap();
@@ -1602,7 +1648,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
         let supervisor = CoreSupervisor::new(dir.clone());
         let mixed_port = allocate_ephemeral_port().unwrap();
         let snap = supervisor.start_inner("fixture", "", mixed_port, false, "rule",
-            Some(&candidate), None, Some(&bin), None).unwrap();
+            Some(&candidate), None, Some(&bin), None, &[]).unwrap();
         assert!(snap.running && snap.phase == "control-verified");
         supervisor.stop().unwrap();
         assert_eq!(supervisor.snapshot().phase, "stopped");
@@ -1679,7 +1725,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
         let supervisor=CoreSupervisor::new(dir.clone());
         let source="proxies:\n  - {name: fixture, type: http, server: 127.0.0.1, port: 9}\nrules: ['MATCH,fixture']\n";
         let snap=supervisor.start_inner("fixture",source,allocate_ephemeral_port().unwrap(),false,"rule",
-            None,None,Some(&exe),Some(("fixture-a",profile_ledger::LedgerMode::SitesAndLeafOutbounds))).unwrap();
+            None,None,Some(&exe),Some(("fixture-a",profile_ledger::LedgerMode::SitesAndLeafOutbounds)),&[]).unwrap();
         assert!(snap.running && snap.phase=="control-verified");
         assert!(supervisor.ledger_owner().is_none());
         let private=dir.join("profile-runtime-v1").join("fixture-a");
@@ -1814,7 +1860,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
                 _=>panic!("fixture failed private normalized plan before spawn")
             };
             assert_eq!(fs::read(legacy.join("traffic.db")).unwrap(),b"old shared synthetic sentinel");
-            let snap=supervisor.start_inner(&meta.name,&yaml,port,false,"rule",None,None,Some(&binary),Some((&meta.id,mode))).unwrap();
+            let snap=supervisor.start_inner(&meta.name,&yaml,port,false,"rule",None,None,Some(&binary),Some((&meta.id,mode)),&[]).unwrap();
             assert!(snap.running && snap.phase=="control-verified");
             assert_eq!(fs::read(legacy.join("traffic.db")).unwrap(),b"old shared synthetic sentinel");
             assert!(supervisor.ledger_owner().is_some(),"native isolated history owner not established");
@@ -1963,7 +2009,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
         assert!(verified && config.contains("traffic-ledger: {enable: false, hosts: false, apps: false}"));
         assert_eq!(fs::read(&sentinel).unwrap(),b"synthetic old shared ledger");
         let supervisor=CoreSupervisor::new(dir.clone());
-        let snap=supervisor.start_inner("fixture",source,port,false,"rule",None,None,Some(&bin),None).unwrap();
+        let snap=supervisor.start_inner("fixture",source,port,false,"rule",None,None,Some(&bin),None,&[]).unwrap();
         assert!(snap.running && snap.phase=="control-verified");
         let payload=supervisor.api_client().unwrap().request("GET","/traffic/ledger",None).unwrap();
         assert_eq!(payload.status,200);
@@ -2056,7 +2102,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
         let supervisor=CoreSupervisor::new(dir.clone());
         let port=allocate_ephemeral_port().unwrap();
         let start=|host| supervisor.start_inner("fixture","",port,false,"rule",
-            Some(&draft(host)),None,Some(&bin),None).unwrap();
+            Some(&draft(host)),None,Some(&bin),None,&[]).unwrap();
         assert!(start("web.example.com").running);
         connect(port,"web.example.com:80",b'S');
         connect(port,"other.example.com:80",b'D');
@@ -2211,7 +2257,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
         let original=dir.join("subscription.yaml");fs::write(&original,&source).unwrap();
         let supervisor=CoreSupervisor::new(dir.clone());
         let port=allocate_ephemeral_port().unwrap();
-        let snap=supervisor.start_inner("country-fixture","",port,false,"rule",Some(&candidate),None,Some(&bin),None).unwrap();
+        let snap=supervisor.start_inner("country-fixture","",port,false,"rule",Some(&candidate),None,Some(&bin),None,&[]).unwrap();
         assert!(snap.running);
         let client=supervisor.api_client().unwrap();
         let proxies=||client.proxies().unwrap();
@@ -2433,5 +2479,95 @@ rules:
         assert!(fallback.contains("mixed-port: 7891\n"));
         assert!(fallback.contains("bind-address: \"0.0.0.0\"\n"));
         assert!(fallback.contains("proxy-providers:"));
+    }
+
+    #[test]
+    fn prepare_profile_history_runtime_with_routes_injects_before_match() {
+        let dir = std::env::temp_dir().join(format!(
+            "lxseek-local-routes-test-{}",
+            crate::profiles::random_hex(6)
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let sample = "\
+mode: rule
+proxies:
+  - {name: Leaf, type: anytls, server: 192.0.2.10, port: 443, password: 'pw'}
+rules:
+  - 'DOMAIN-SUFFIX,authored.invalid,DIRECT'
+  - 'MATCH,Leaf'
+dns:
+  enable: true
+  nameserver: ['192.0.2.53']
+  nameserver-policy:
+    '+.z.invalid': '192.0.2.1'
+    'a.invalid': '192.0.2.2'
+";
+        let routes = vec![
+            crate::local_routes::LocalRouteRule::normalize("app", "chrome.exe", "DIRECT").unwrap(),
+            crate::local_routes::LocalRouteRule::normalize("domain_suffix", "site.example", "Leaf").unwrap(),
+        ];
+        match prepare_profile_history_runtime_with_routes(
+            &dir,
+            "fixture-lr-1",
+            sample,
+            7890,
+            false,
+            "rule",
+            41234,
+            "sec",
+            profile_ledger::LedgerMode::Off,
+            &routes,
+        ) {
+            ProfileHistoryRuntimePlan::Normalized { config, .. } => {
+                let parsed: serde_json::Value = serde_json::from_str(&config).unwrap();
+                assert_eq!(
+                    parsed["rules"],
+                    serde_json::json!([
+                        "DOMAIN-SUFFIX,authored.invalid,DIRECT",
+                        "DOMAIN-SUFFIX,site.example,Leaf",
+                        "PROCESS-NAME,chrome.exe,DIRECT",
+                        "MATCH,Leaf",
+                    ])
+                );
+                assert!(config.find("\"+.z.invalid\"").unwrap() < config.find("\"a.invalid\"").unwrap());
+            }
+            _ => panic!("expected normalized plan"),
+        }
+
+        let fallback_sample = "\
+mode: rule
+proxy-providers:
+  inline-pool:
+    type: inline
+    payload:
+      - {name: Pool-AT, type: anytls, server: 192.0.2.20, port: 443, password: 'pw'}
+proxy-groups:
+  - {name: Pool, type: select, use: [inline-pool]}
+rules:
+  - 'DOMAIN-SUFFIX,authored.invalid,DIRECT'
+  - 'MATCH,Pool'
+";
+        match prepare_profile_history_runtime_with_routes(
+            &dir,
+            "fixture-lr-2",
+            fallback_sample,
+            7890,
+            false,
+            "rule",
+            41234,
+            "sec",
+            profile_ledger::LedgerMode::Off,
+            &routes,
+        ) {
+            ProfileHistoryRuntimePlan::RawFallback { config, .. } => {
+                let a = config.find("DOMAIN-SUFFIX,authored.invalid,DIRECT").unwrap();
+                let s = config.find("DOMAIN-SUFFIX,site.example,Leaf").unwrap();
+                let p = config.find("PROCESS-NAME,chrome.exe,DIRECT").unwrap();
+                let m = config.find("MATCH,Pool").unwrap();
+                assert!(a < s && s < p && p < m);
+            }
+            _ => panic!("expected raw fallback plan"),
+        }
+        let _ = fs::remove_dir_all(dir);
     }
 }

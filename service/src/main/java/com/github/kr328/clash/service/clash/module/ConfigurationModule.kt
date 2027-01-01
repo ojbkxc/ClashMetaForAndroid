@@ -25,7 +25,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.select
 import java.util.*
 
-class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)? = null) : Module<ConfigurationModule.LoadException>(service) {
+class ConfigurationModule(
+    service: Service,
+    private val attachRust: (() -> Unit)? = null,
+    private val detachRust: (() -> Unit)? = null,
+) : Module<ConfigurationModule.LoadException>(service) {
     class LoadException(
         val message: String,
         private val attempted: UUID?,
@@ -98,7 +102,17 @@ class ConfigurationModule(service: Service, private val attachRust: (() -> Unit)
                     service.ensureBundledGeo()
                     if (Clash.isRust) {
                         checkNotNull(attachRust) { "Rust 版需要使用 VPN 模式" }
-                        check(loaded == null) { RustVpnStartIssue.PROFILE_RELOAD }
+                        if (loaded != null) {
+                            val detach = detachRust
+                            if (detach != null) {
+                                LocalPurposeRoutes.invalidate()
+                                loaded = null
+                                StatusProvider.profileInvalidated(service)
+                                detach.invoke()
+                            } else {
+                                check(loaded == null) { RustVpnStartIssue.PROFILE_RELOAD }
+                            }
+                        }
                     }
                     LocalPurposeRoutes.load(service, profile)
 

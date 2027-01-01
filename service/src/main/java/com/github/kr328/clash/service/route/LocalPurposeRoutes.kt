@@ -401,7 +401,7 @@ internal object LocalPurposeRoutes {
         }
         // Assignments are a rule-mode feature; an offline clear remains
         // permitted for recovery. Recheck under the same profile lock.
-        if ((Clash.isRust && rustReceipt(context, current)?.mode != "rule") ||
+        if ((Clash.isRust && group.isNotEmpty() && rustReceipt(context, current)?.mode != "rule") ||
             (!Clash.isRust && group.isNotEmpty() && Clash.queryTunnelState().mode != TunnelState.Mode.Rule)) {
             diagnostic(3, true)
             return snapshot(context, current, "conflict", 3)

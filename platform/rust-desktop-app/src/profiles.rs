@@ -101,6 +101,8 @@ pub struct ProfileMeta {
     /// actually opened or is recording.
     #[serde(default)]
     pub traffic_history_requested: bool,
+    #[serde(default)]
+    pub local_routes: Vec<crate::local_routes::LocalRouteRule>,
 }
 
 /// Explicit public service projection: the stored subscription URL can carry
@@ -115,6 +117,7 @@ pub struct PublicProfileMeta {
     pub subscription_info: Option<SubscriptionInfo>,
     pub selections: BTreeMap<String, String>,
     pub traffic_history_requested: bool,
+    pub local_routes: Vec<crate::local_routes::LocalRouteRule>,
 }
 
 impl ProfileMeta {
@@ -128,6 +131,7 @@ impl ProfileMeta {
             subscription_info: self.subscription_info.clone(),
             selections: self.selections.clone(),
             traffic_history_requested: self.traffic_history_requested,
+            local_routes: self.local_routes.clone(),
         }
     }
 }
@@ -288,6 +292,7 @@ impl ProfileStore {
             subscription_info,
             selections: BTreeMap::new(),
             traffic_history_requested: false,
+            local_routes: Vec::new(),
         };
         let mut list = self.list();
         list.insert(0, meta.clone());
@@ -407,6 +412,81 @@ impl ProfileStore {
         let result = meta.clone();
         self.save_index(&list)?;
         Ok(result)
+    }
+
+    pub fn list_local_routes(&self, id: &str) -> Result<Vec<crate::local_routes::LocalRouteRule>, String> {
+        validate_profile_id(id)?;
+        let meta = self
+            .list()
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "配置不存在".to_string())?;
+        Ok(meta.local_routes)
+    }
+
+    pub fn upsert_local_route(
+        &self,
+        id: &str,
+        rule: crate::local_routes::LocalRouteRule,
+    ) -> Result<Vec<crate::local_routes::LocalRouteRule>, String> {
+        validate_profile_id(id)?;
+        let mut list = self.list();
+        let meta = list
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "配置不存在".to_string())?;
+        if let Some(existing) = meta
+            .local_routes
+            .iter_mut()
+            .find(|r| r.same_key(&rule.kind, &rule.pattern))
+        {
+            existing.target = rule.target;
+            existing.pattern = rule.pattern;
+        } else {
+            if meta.local_routes.len() >= crate::local_routes::MAX_LOCAL_ROUTES {
+                return Err(format!(
+                    "单个配置最多保存 {} 条本地分流规则",
+                    crate::local_routes::MAX_LOCAL_ROUTES
+                ));
+            }
+            meta.local_routes.push(rule);
+        }
+        let result = meta.local_routes.clone();
+        self.save_index(&list)?;
+        Ok(result)
+    }
+
+    pub fn remove_local_route(
+        &self,
+        id: &str,
+        kind: &str,
+        pattern: &str,
+    ) -> Result<Vec<crate::local_routes::LocalRouteRule>, String> {
+        validate_profile_id(id)?;
+        let mut list = self.list();
+        let meta = list
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "配置不存在".to_string())?;
+        meta.local_routes.retain(|r| !r.same_key(kind, pattern));
+        let result = meta.local_routes.clone();
+        self.save_index(&list)?;
+        Ok(result)
+    }
+
+    pub fn clear_local_routes(
+        &self,
+        id: &str,
+    ) -> Result<Vec<crate::local_routes::LocalRouteRule>, String> {
+        validate_profile_id(id)?;
+        let mut list = self.list();
+        let meta = list
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "配置不存在".to_string())?;
+        meta.local_routes.clear();
+        self.save_index(&list)?;
+        Ok(Vec::new())
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {

@@ -75,7 +75,10 @@ class RustPurposePrepared private constructor(
         private val digest = Regex("[0-9a-f]{64}")
         private val packageName = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
         private val rowStates = setOf("prepared", "invalid", "needs_reselect", "identity_unverified")
-        private val leafTypes = setOf("hysteria2", "anytls", "vless", "http", "socks5")
+        private val leafTypes = setOf(
+            "hysteria2", "anytls", "vless", "http", "socks5",
+            "ss", "vmess", "trojan", "tuic", "snell", "wireguard",
+        )
 
         /** The caller supplies the exact profile, revision, source and local
          * rows used in the preparation request. */
@@ -178,7 +181,9 @@ class RustPurposePrepared private constructor(
                                 require(i != values.lastIndex && appRules.remove(payload) == proxy)
                                 seenApp = true
                             }
-                            "Domain", "DomainSuffix", "DomainKeyword" ->
+                            "Domain", "DomainSuffix", "DomainKeyword", "DomainRegex", "DomainWildcard",
+                            "GeoSite", "GeoIP", "SrcGeoIP", "IPCIDR", "SrcIPCIDR", "IPSuffix", "SrcIPSuffix",
+                            "SrcPort", "DstPort", "InPort", "InName", "InType", "InUser", "Network", "DSCP" ->
                                 require(!seenApp && i != values.lastIndex && payload.isNotEmpty())
                             "Match" -> require(i == values.lastIndex && payload.isEmpty())
                             else -> invalid()

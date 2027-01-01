@@ -140,29 +140,12 @@ pub(crate) enum Verification {
     Mismatch,
 }
 
-// Strict custom-host grammar, matching the existing local-policy contract.
 fn host(value: &str) -> bool {
-    let mut count = 0;
-    let mut last = "";
-    if value.is_empty() || value.len() > 253 {
-        return false;
-    }
-    for label in value.split('.') {
-        count += 1;
-        if label.is_empty() || label.len() > 63 || label.starts_with('-') ||
-            label.ends_with('-') || !label.bytes().all(|b| b.is_ascii_lowercase() ||
-                b.is_ascii_digit() || b == b'-') {
-            return false;
-        }
-        last = label;
-    }
-    count >= 2 && last.bytes().any(|b| b.is_ascii_lowercase()) &&
-        !matches!(last, "local" | "localhost" | "internal" | "lan" | "home" | "test" | "invalid")
+    rust_profile_import::is_valid_custom_host(value)
 }
 
 fn proxy(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 512 && value.trim() == value &&
-        !value.chars().any(|c| c.is_control() || matches!(c, ',' | '(' | ')'))
+    matches!(value, "DIRECT" | "REJECT") || rust_profile_import::is_valid_target_name(value)
 }
 
 // Only predicates with complete public /rules receipts in this first
