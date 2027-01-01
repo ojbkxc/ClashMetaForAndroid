@@ -1,0 +1,14 @@
+mode: rule
+proxy-providers:
+  inline-pool:
+    type: inline
+    payload:
+      - {name: Pool-AT, type: anytls, server: 192.0.2.45, port: 443, password: 'fixture-pw', sni: pool.example.invalid, skip-cert-verify: false}
+proxy-groups:
+  - {name: Pool, type: select, use: [inline-pool]}
+rules:
+  - 'MATCH,Pool'
+dns:
+  enable: true
+  nameserver: ['192.0.2.53']
+  proxy-server-nameserver: ['203.0.113.53']

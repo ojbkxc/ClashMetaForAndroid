@@ -201,6 +201,23 @@ const BUILTIN_SS_PLUGINS: &[&str] = &[
     "gost-plugin",
 ];
 
+pub(crate) fn canonical_proxy_type(raw: &str) -> Option<&'static str> {
+    match raw.to_ascii_lowercase().as_str() {
+        "http" => Some("http"),
+        "socks5" => Some("socks5"),
+        "anytls" => Some("anytls"),
+        "hysteria2" | "hy2" => Some("hysteria2"),
+        "vless" => Some("vless"),
+        "ss" => Some("ss"),
+        "vmess" => Some("vmess"),
+        "trojan" => Some("trojan"),
+        "tuic" => Some("tuic"),
+        "snell" => Some("snell"),
+        "wireguard" => Some("wireguard"),
+        _ => None,
+    }
+}
+
 fn proto_opts(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "http" => &[
@@ -227,6 +244,7 @@ fn proto_opts(kind: &str) -> Option<&'static [&'static str]> {
         "anytls" => &[
             "password",
             "sni",
+            "servername",
             "skip-cert-verify",
             "udp",
             "alpn",
@@ -243,6 +261,7 @@ fn proto_opts(kind: &str) -> Option<&'static [&'static str]> {
         "hysteria2" => &[
             "password",
             "sni",
+            "servername",
             "skip-cert-verify",
             "alpn",
             "up",
@@ -331,6 +350,7 @@ fn proto_opts(kind: &str) -> Option<&'static [&'static str]> {
         "trojan" => &[
             "password",
             "sni",
+            "servername",
             "skip-cert-verify",
             "udp",
             "alpn",
@@ -350,6 +370,7 @@ fn proto_opts(kind: &str) -> Option<&'static [&'static str]> {
             "token",
             "ip",
             "sni",
+            "servername",
             "skip-cert-verify",
             "alpn",
             "congestion-controller",
@@ -443,7 +464,9 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
         .ok_or(E::Proxies)?;
     for row in rows {
         let m = row.as_object().ok_or(E::Proxies)?;
-        let kind = string(m.get("type")).ok_or(E::Protocol)?;
+        let kind = string(m.get("type"))
+            .and_then(canonical_proxy_type)
+            .ok_or(E::Protocol)?;
         let opts = proto_opts(kind).ok_or(E::Protocol)?;
         if !m
             .keys()
@@ -508,6 +531,18 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
                 && m.get("tls").and_then(Value::as_bool) == Some(true)
                 && m.get("skip-cert-verify").and_then(Value::as_bool) != Some(true)
                 && !m.contains_key("reality-opts")
+            {
+                continue;
+            }
+            // Match Go proxies.go: explicit obfs none/plain disables obfuscation,
+            // so an empty obfs-password alongside it is inert (legacy empty obfs
+            // remains rejected here to preserve legacy_uri diagnostics).
+            if kind == "hysteria2"
+                && k == "obfs-password"
+                && m.get(k).and_then(Value::as_str) == Some("")
+                && m.get("obfs").and_then(Value::as_str).is_some_and(|v| {
+                    matches!(v.trim().to_ascii_lowercase().as_str(), "none" | "plain")
+                })
             {
                 continue;
             }

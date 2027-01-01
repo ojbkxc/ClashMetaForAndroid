@@ -1,0 +1,14 @@
+mode: rule
+proxies:
+  - {name: Alias-HY2, type: hy2, server: 192.0.2.23, port: 8443, password: 'fixture-pw', servername: hy2.example.invalid, obfs: none, obfs-password: '', skip-cert-verify: false}
+  - {name: Alias-VL, type: VLESS, server: 192.0.2.24, port: 443, uuid: '00000000-0000-4000-8000-000000000003', tls: true, servername: vl.example.invalid, skip-cert-verify: false}
+  - {name: Alias-TR, type: Trojan, server: 192.0.2.25, port: 443, password: 'fixture-pw', servername: tr.example.invalid, skip-cert-verify: false}
+  - {name: Alias-AT, type: AnyTLS, server: 192.0.2.26, port: 443, password: 'fixture-pw', servername: at.example.invalid, skip-cert-verify: false}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [Alias-HY2, Alias-VL, Alias-TR, Alias-AT]}
+rules:
+  - 'MATCH,Routes'
+dns:
+  enable: true
+  nameserver: ['192.0.2.53']
+  proxy-server-nameserver: ['203.0.113.53']

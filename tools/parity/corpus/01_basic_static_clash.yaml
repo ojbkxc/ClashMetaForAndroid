@@ -1,0 +1,28 @@
+mode: rule
+proxies:
+  - {name: Node-HY2, type: hysteria2, server: 192.0.2.11, port: 8443, password: 'fixture-hy2', sni: hy2.example.invalid, skip-cert-verify: false}
+  - {name: Node-VL, type: vless, server: 192.0.2.12, port: 443, uuid: '00000000-0000-4000-8000-000000000001', tls: true, servername: vl.example.invalid, skip-cert-verify: false, network: tcp, client-fingerprint: chrome, reality-opts: {public-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE, short-id: '1234'}}
+  - {name: Node-AT, type: anytls, server: 192.0.2.13, port: 443, password: 'fixture-at', sni: at.example.invalid, skip-cert-verify: false}
+  - {name: Node-TR, type: trojan, server: 192.0.2.14, port: 443, password: 'fixture-tr', sni: tr.example.invalid, skip-cert-verify: false}
+  - {name: Node-VM, type: vmess, server: 192.0.2.15, port: 443, uuid: '00000000-0000-4000-8000-000000000002', alterId: 0, cipher: auto, tls: true, servername: vm.example.invalid, skip-cert-verify: false}
+  - {name: Node-SS, type: ss, server: 192.0.2.16, port: 8388, cipher: aes-128-gcm, password: 'fixture-ss'}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [Auto, Backup, Node-HY2, Node-VL, Node-AT, Node-TR, Node-VM, Node-SS]}
+  - {name: Auto, type: url-test, proxies: [Node-HY2, Node-VL], url: 'https://www.gstatic.com/generate_204', interval: 300}
+  - {name: Backup, type: fallback, proxies: [Node-AT, Node-TR], url: 'https://www.gstatic.com/generate_204', interval: 300}
+rules:
+  - 'DOMAIN,app.example.invalid,Routes'
+  - 'DOMAIN-SUFFIX,service.invalid,Auto'
+  - 'IP-CIDR,198.51.100.0/24,DIRECT,no-resolve'
+  - 'MATCH,Routes'
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 28.0.0.0/8
+  fake-ip-filter: ['*.lan', '+.msftconnecttest.com']
+  default-nameserver: ['192.0.2.53']
+  nameserver: ['https://192.0.2.53/dns-query', 'tls://198.51.100.53:853']
+  proxy-server-nameserver: ['203.0.113.53']
+  nameserver-policy:
+    '+.corp.invalid': ['192.0.2.53']

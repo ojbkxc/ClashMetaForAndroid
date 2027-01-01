@@ -1,0 +1,19 @@
+mode: rule
+proxies:
+  - {name: IDNA-AT, type: anytls, server: 192.0.2.43, port: 443, password: 'fixture-pw', sni: idna.example.invalid, skip-cert-verify: false}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [IDNA-AT]}
+rules:
+  - 'DOMAIN,例子.example.invalid,DIRECT'
+  - 'DOMAIN-SUFFIX,测试.example.invalid,REJECT'
+  - 'MATCH,Routes'
+dns:
+  enable: true
+  nameserver: ['192.0.2.53']
+  proxy-server-nameserver: ['203.0.113.53']
+  nameserver-policy:
+    corp.invalid: '192.0.2.1'
+    '+.corp.invalid': ['192.0.2.2', '192.0.2.3']
+  proxy-server-nameserver-policy:
+    '+.node.invalid': ['198.51.100.2', '198.51.100.3']
+    node.invalid: '198.51.100.1'

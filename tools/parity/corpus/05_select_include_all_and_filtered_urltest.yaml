@@ -1,0 +1,14 @@
+mode: rule
+proxies:
+  - {name: JP-01, type: anytls, server: 192.0.2.27, port: 443, password: 'fixture-pw', sni: jp.example.invalid, skip-cert-verify: false}
+  - {name: SG-01, type: anytls, server: 192.0.2.28, port: 443, password: 'fixture-pw', sni: sg.example.invalid, skip-cert-verify: false}
+  - {name: US-01, type: anytls, server: 192.0.2.29, port: 443, password: 'fixture-pw', sni: us.example.invalid, skip-cert-verify: false}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [AsiaAuto], include-all: true}
+  - {name: AsiaAuto, type: url-test, include-all: true, filter: 'JP|SG', url: 'https://www.gstatic.com/generate_204', interval: 300}
+rules:
+  - 'MATCH,Routes'
+dns:
+  enable: true
+  nameserver: ['192.0.2.53']
+  proxy-server-nameserver: ['203.0.113.53']

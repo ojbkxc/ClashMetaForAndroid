@@ -226,6 +226,82 @@ fn with_runtime_fields<T>(
                     }
                 }
             }
+            "proxies" => {
+                if let Some(rows) = value.as_array() {
+                    let mut changed = false;
+                    let mut next = Vec::with_capacity(rows.len());
+                    for row in rows {
+                        if let Some(obj) = row.as_object() {
+                            if let Some(raw_type) = obj.get("type").and_then(Value::as_str) {
+                                if let Some(canon) = gate::canonical_proxy_type(raw_type) {
+                                    let needs_type = canon != raw_type;
+                                    let needs_sni =
+                                        matches!(canon, "hysteria2" | "anytls" | "trojan" | "tuic")
+                                            && obj.contains_key("servername");
+                                    let hy2_obfs_action = if canon == "hysteria2" {
+                                        obj.get("obfs").and_then(Value::as_str).and_then(|v| {
+                                            let lower = v.trim().to_ascii_lowercase();
+                                            if matches!(lower.as_str(), "none" | "plain") {
+                                                Some(None)
+                                            } else if matches!(
+                                                lower.as_str(),
+                                                "salamander" | "gecko"
+                                            ) && lower != v
+                                            {
+                                                Some(Some(lower))
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                    } else {
+                                        None
+                                    };
+                                    if needs_type || needs_sni || hy2_obfs_action.is_some() {
+                                        let mut copy = obj.clone();
+                                        if needs_type {
+                                            copy.insert(
+                                                "type".into(),
+                                                Value::String(canon.to_owned()),
+                                            );
+                                        }
+                                        if needs_sni {
+                                            if !copy.contains_key("sni") {
+                                                if let Some(sn) = copy.remove("servername") {
+                                                    copy.insert("sni".into(), sn);
+                                                }
+                                            } else {
+                                                copy.remove("servername");
+                                            }
+                                        }
+                                        if let Some(action) = hy2_obfs_action {
+                                            match action {
+                                                None => {
+                                                    copy.remove("obfs");
+                                                    copy.remove("obfs-password");
+                                                }
+                                                Some(canon_obfs) => {
+                                                    copy.insert(
+                                                        "obfs".into(),
+                                                        Value::String(canon_obfs),
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        next.push(Value::Object(copy));
+                                        changed = true;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        next.push(row.clone());
+                    }
+                    if changed {
+                        normalized.insert("proxies", Value::Array(next));
+                        continue;
+                    }
+                }
+            }
             "proxy-groups" => {
                 if let Some(groups) = value.as_array() {
                     let leaves = if groups

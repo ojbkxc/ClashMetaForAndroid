@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Go-vs-Rust Pipeline Parity Contract",
+  "description": "Privacy-safe canonical summary schema for Go reference oracle and Rust differential gate. Never stores credentials, raw URLs, or private user identifiers.",
+  "definitions": {
+    "stage": {
+      "type": "string",
+      "enum": ["S1", "S2", "S3", "S4", "S5", "S6"]
+    },
+    "caseSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accepted",
+        "source_bytes_unchanged",
+        "proxy_count",
+        "proxy_types",
+        "group_count",
+        "materialized_group_members",
+        "rule_count",
+        "dns_effective_enabled",
+        "dns_has_system_entry",
+        "dns_proxy_nameserver_count",
+        "sniffer_enabled",
+        "has_providers"
+      ],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "source_bytes_unchanged": { "type": "boolean" },
+        "proxy_count": { "type": "integer", "minimum": 0 },
+        "proxy_types": {
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        },
+        "group_count": { "type": "integer", "minimum": 0 },
+        "materialized_group_members": { "type": "integer", "minimum": 0 },
+        "rule_count": { "type": "integer", "minimum": 0 },
+        "dns_effective_enabled": { "type": "boolean" },
+        "dns_has_system_entry": { "type": "boolean" },
+        "dns_proxy_nameserver_count": { "type": "integer", "minimum": 0 },
+        "sniffer_enabled": { "type": "boolean" },
+        "has_providers": { "type": "boolean" }
+      }
+    },
+    "gapEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "stage",
+        "severity",
+        "baseline_mandatory",
+        "owner_layer",
+        "corpus_case",
+        "mismatch_fields",
+        "rust_error_code",
+        "go_contract",
+        "rust_current",
+        "target_alignment"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 3 },
+        "stage": { "$ref": "#/definitions/stage" },
+        "severity": { "type": "string", "enum": ["critical", "high", "medium"] },
+        "baseline_mandatory": { "type": "boolean" },
+        "owner_layer": {
+          "type": "string",
+          "enum": ["rust-profile-import", "core-rust-android", "service-kotlin", "meow-upstream"]
+        },
+        "corpus_case": { "type": ["string", "null"] },
+        "mismatch_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "source_bytes_unchanged",
+              "proxy_count",
+              "proxy_types",
+              "group_count",
+              "materialized_group_members",
+              "rule_count",
+              "dns_effective_enabled",
+              "dns_has_system_entry",
+              "dns_proxy_nameserver_count",
+              "sniffer_enabled",
+              "has_providers"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "rust_error_code": { "type": ["string", "null"] },
+        "go_contract": { "type": "string", "minLength": 8 },
+        "rust_current": { "type": "string", "minLength": 8 },
+        "target_alignment": { "type": "string", "minLength": 8 }
+      }
+    }
+  }
+}

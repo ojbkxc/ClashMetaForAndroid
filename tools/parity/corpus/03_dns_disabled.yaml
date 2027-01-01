@@ -1,0 +1,9 @@
+mode: rule
+proxies:
+  - {name: DnsOff-AT, type: anytls, server: 192.0.2.22, port: 443, password: 'fixture-pw', sni: dnsoff.example.invalid, skip-cert-verify: false}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [DnsOff-AT]}
+rules:
+  - 'MATCH,Routes'
+dns:
+  enable: false

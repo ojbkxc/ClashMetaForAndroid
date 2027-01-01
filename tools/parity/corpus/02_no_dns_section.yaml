@@ -1,0 +1,7 @@
+mode: rule
+proxies:
+  - {name: Simple-AT, type: anytls, server: 192.0.2.21, port: 443, password: 'fixture-pw', sni: simple.example.invalid, skip-cert-verify: false}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [Simple-AT]}
+rules:
+  - 'MATCH,Routes'

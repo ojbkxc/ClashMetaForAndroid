@@ -1,0 +1,13 @@
+mode: rule
+proxies:
+  - {name: Sniff-AT, type: anytls, server: 192.0.2.44, port: 443, password: 'fixture-pw', sni: sniff.example.invalid, skip-cert-verify: false}
+proxy-groups:
+  - {name: Routes, type: select, proxies: [Sniff-AT]}
+rules:
+  - 'MATCH,Routes'
+sniffer:
+  enable: true
+dns:
+  enable: true
+  nameserver: ['192.0.2.53']
+  proxy-server-nameserver: []

@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "01_basic_static_clash",
+      "file": "01_basic_static_clash.yaml",
+      "stage": "S2",
+      "expect_go_accept": true,
+      "sha256": "7607056d2f604ad34bb946578175c7bd3a79824e7b24657843dd475f045ebe4e",
+      "bytes": 1948,
+      "description": "Multi-protocol static Clash YAML with explicit DNS, policy, and groups"
+    },
+    {
+      "id": "02_no_dns_section",
+      "file": "02_no_dns_section.yaml",
+      "stage": "S2",
+      "expect_go_accept": true,
+      "sha256": "5e8d797df8b1968763cd9e47f6dd7d468d681664de74282efa9d1ebc5830e13d",
+      "bytes": 260,
+      "description": "Static Clash YAML omitting dns section (Go injects useBuiltinDNS + system:// + default node DNS)"
+    },
+    {
+      "id": "03_dns_disabled",
+      "file": "03_dns_disabled.yaml",
+      "stage": "S2",
+      "expect_go_accept": true,
+      "sha256": "a0641c94d524a1fb49e837c9910f51e420c501df9c7a5f01bee528b42bf8947d",
+      "bytes": 281,
+      "description": "Static Clash YAML with dns.enable: false (Go replaces with useBuiltinDNS; Rust currently rejects dns_enable)"
+    },
+    {
+      "id": "04_proxy_aliases_and_hy2_obfs_none",
+      "file": "04_proxy_aliases_and_hy2_obfs_none.yaml",
+      "stage": "S2",
+      "expect_go_accept": true,
+      "sha256": "21829402063d5082ada8bfcb4bee32dc0d3918cfabf30bb6a642bbb92b95b549",
+      "bytes": 889,
+      "description": "Proxy aliases (hy2, mixed-case types, servername->sni, HY2 obfs: none) aligned to Go proxies.go"
+    },
+    {
+      "id": "05_select_include_all_and_filtered_urltest",
+      "file": "05_select_include_all_and_filtered_urltest.yaml",
+      "stage": "S2",
+      "expect_go_accept": true,
+      "sha256": "642190090b6d42ce5290adf7630505243a4794c061392ee5e5212065a19d2138",
+      "bytes": 770,
+      "description": "Static select include-all plus url-test include-all with regex filter (Go expands both; Rust rejects filtered/url-test include-all)"
+    },
+    {
+      "id": "06_base64_native_envelope",
+      "file": "06_base64_native_envelope.b64",
+      "stage": "S1",
+      "expect_go_accept": true,
+      "sha256": "2abd7630039c05df862589f294bbb8a3a20225a3f80db5f59cba0ce596c34118",
+      "bytes": 673,
+      "description": "Single-layer standard Base64 envelope wrapping native Clash YAML"
+    },
+    {
+      "id": "07_singbox_nodes_json",
+      "file": "07_singbox_nodes_json.json",
+      "stage": "S1",
+      "expect_go_accept": true,
+      "sha256": "314f18a8cc36d701108199682e778a7aa562ea6bd8dc43b37ff5ad607f2b1548",
+      "bytes": 683,
+      "description": "sing-box JSON outbounds feed with Hysteria2 and AnyTLS duration strings"
+    },
+    {
+      "id": "08_idna_and_ordered_dns_policy",
+      "file": "08_idna_and_ordered_dns_policy.yaml",
+      "stage": "S3",
+      "expect_go_accept": true,
+      "sha256": "13aa9396ba570f68aa8a7c346d80ce53b1802143ab6f6b87c6f204e5602bdf77",
+      "bytes": 662,
+      "description": "Internationalized domain rules and overlapping DNS policy priority order"
+    },
+    {
+      "id": "09_dns_empty_proxy_nameserver_and_sniffer",
+      "file": "09_dns_empty_proxy_nameserver_and_sniffer.yaml",
+      "stage": "S2",
+      "expect_go_accept": true,
+      "sha256": "74858b1d0e2c2c66545b79521c3a655afe42123bcb6ff856e7a3ac090c62de12",
+      "bytes": 360,
+      "description": "Explicit empty proxy-server-nameserver list and enabled sniffer block"
+    },
+    {
+      "id": "10_inline_proxy_provider",
+      "file": "10_inline_proxy_provider.yaml",
+      "stage": "S2",
+      "expect_go_accept": true,
+      "sha256": "6852724985bf0a25110a630927d3bf51f450f7b300a6109ca2e3162e2f45bddf",
+      "bytes": 400,
+      "description": "Offline inline proxy-providers with group use reference (Go accepts; Rust rejects provider_options)"
+    },
+    {
+      "id": "11_invalid_missing_credentials",
+      "file": "11_invalid_missing_credentials.yaml",
+      "stage": "S2",
+      "expect_go_accept": false,
+      "sha256": "de1c7e749b15f9c9a95ebed7bb91f9a1857cac77fbd3f768aaaa71b83a1eaad1",
+      "bytes": 219,
+      "description": "Negative security fixture: VLESS missing required UUID (both engines must reject)"
+    },
+    {
+      "id": "12_invalid_empty_proxies",
+      "file": "12_invalid_empty_proxies.yaml",
+      "stage": "S2",
+      "expect_go_accept": false,
+      "sha256": "6781c5ff61bed644a78e7189ee74b5b165dfa341a2ce4307fe3bbaba2975fdb8",
+      "bytes": 115,
+      "description": "Negative fixture: empty proxies list with no providers (both engines must reject)"
+    }
+  ]
+}

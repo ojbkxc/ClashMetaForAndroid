@@ -1,0 +1,6 @@
+mode: rule
+proxies: []
+proxy-groups:
+  - {name: Routes, type: select, proxies: [DIRECT]}
+rules:
+  - 'MATCH,Routes'

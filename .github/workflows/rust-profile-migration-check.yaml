@@ -26,6 +26,9 @@ on:
       - 'tools/fixtures/rust-region-private/deny_network_linux_x86_64.c'
       - 'core/src/main/golang/native/config/rust_static_select_include_all_test.go'
       - 'core/src/main/golang/native/config/rust_native_parameter_parity_test.go'
+      - 'core/src/main/golang/native/config/go_pipeline_reference_test.go'
+      - 'tools/parity/**'
+      - 'docs/GO-PIPELINE-REFERENCE.md'
       - 'tools/prepare_pure_profile.py'
       - 'tools/prepare_meow_ffi.py'
       - 'core/src/rust/*.patch'
@@ -65,11 +68,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Verify catalogue drift and synthetic rejection fixtures only
+      - name: Verify catalogue drift, parity ledger, and synthetic rejection fixtures
         run: |
           set -euo pipefail
           python3 -B tools/generate_rust_purpose_catalog.py --check
           python3 -B -m unittest discover -s tools -p test_pure_rust_apk.py
+          python3 -B tools/parity/check_parity.py
+          python3 -B -m unittest discover -s tools/parity -p test_check_parity.py
   pinned-meow-host:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
