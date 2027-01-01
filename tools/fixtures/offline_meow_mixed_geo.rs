@@ -143,6 +143,9 @@ fn check_mixed_profile(offline: bool) {
         assert_eq!(groups[2].proxies.as_ref().unwrap(), &names);
         assert_eq!(cfg.raw.rules.as_deref().unwrap(), rules);
         assert_eq!(cfg.rules.len(), rules.len());
+        // This is the actual ordinary nativeStartTun2Socks admission
+        // function, not merely successful YAML parsing.
+        assert!(crate::purpose_owner::matches_rules(None, &cfg.rules));
         let geo = &cfg.rules[5];
         assert_eq!(geo.rule_type(), meow_common::RuleType::GeoIp);
         assert_eq!(geo.payload(), "CN");

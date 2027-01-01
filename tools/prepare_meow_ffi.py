@@ -46,7 +46,7 @@ def prepare(repo, dest):
             f'meow-rs.git?tag=v0.34.1#{CORE_REV}"'.encode() not in lock):
         raise ValueError("unexpected Cargo.lock")
     # Do not let git apply discover or modify a parent application checkout.
-    for patch in ("controller.patch", "android-privacy.patch", "tun-fd.patch", "tun-start-receipt.patch", "profile-dns.patch", "app-policy-tests.patch", "purpose-owner.patch", "protect-install.patch", "validate-start-policy.patch"):
+    for patch in ("controller.patch", "android-privacy.patch", "tun-fd.patch", "tun-start-receipt.patch", "profile-dns.patch", "app-policy-tests.patch", "purpose-owner.patch", "protect-install.patch", "validate-start-policy.patch", "ordinary-tun-rules.patch"):
         subprocess.run(["git", "apply", "--whitespace=error", str(PINS / patch)],
                        cwd=dest, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(dest.parent.resolve())),
                        check=True)
@@ -65,7 +65,7 @@ def prepare(repo, dest):
     if digest((dest / "src/outbound.rs").read_bytes()) != "d8ac370acafb7469baee3a692b6ba9e29559fb739b8872f464635d7844fd7638":
         raise ValueError("upstream policy-aligned fixture patch not applied exactly")
     if (digest((dest / "src/owner.rs").read_bytes()) != "a0d0d5c1c3270d42ec3c5d0cc71ad9e77ff4d40f3aa49122e2e15a86a75781df" or
-            digest((dest / "src/purpose_owner.rs").read_bytes()) != "1596921a207a9aa349701b958a258b36b1301c677ff2877918ffdf31512eeaca"):
+            digest((dest / "src/purpose_owner.rs").read_bytes()) != "9d9a9b4b156ef4bc469189ab9417c7975acba7a1046a87c7f993590f8cbf3d45"):
         raise ValueError("purpose owner candidate patch not applied exactly")
 
 def repository(source, cache, offline=False):

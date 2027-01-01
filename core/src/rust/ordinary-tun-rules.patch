@@ -1,0 +1,55 @@
+--- a/src/purpose_owner.rs
++++ b/src/purpose_owner.rs
+@@ -102,6 +102,37 @@
+     if !rules.last().is_some_and(|r| r.rule_type() == RuleType::Match) {
+         return false;
+     }
++    // Ordinary native profiles have already passed the strict import gate
++    // and actual Meow loader. Accept exactly that static rule family before
++    // the final MATCH; app-identity and compound rules still require the
++    // separately verified purpose guard below. No rules are rewritten.
++    if guard.is_none() {
++        return rules[..rules.len() - 1].iter().all(|rule| {
++            matches!(
++                rule.rule_type(),
++                RuleType::Domain
++                    | RuleType::DomainSuffix
++                    | RuleType::DomainKeyword
++                    | RuleType::DomainRegex
++                    | RuleType::DomainWildcard
++                    | RuleType::GeoSite
++                    | RuleType::GeoIp
++                    | RuleType::SrcGeoIp
++                    | RuleType::IpCidr
++                    | RuleType::SrcIpCidr
++                    | RuleType::IpSuffix
++                    | RuleType::SrcIpSuffix
++                    | RuleType::SrcPort
++                    | RuleType::DstPort
++                    | RuleType::InPort
++                    | RuleType::InName
++                    | RuleType::InType
++                    | RuleType::InUser
++                    | RuleType::Network
++                    | RuleType::Dscp
++            )
++        });
++    }
+     let mut expected = HashMap::new();
+     if let Some(g) = guard {
+         for (&uid, b) in &g.bound {
+@@ -192,6 +223,14 @@
+         )).unwrap();
+         assert!(!matches_rules(None, &unsupported.rules));
+         assert!(!matches_rules(Some(&guard), &unsupported.rules));
++        // Authored process and UID rules must never inherit the trusted
++        // app-purpose capability merely because ordinary static rules pass.
++        for rule in ["UID,10001,REJECT", "PROCESS-NAME,com.example.app,REJECT"] {
++            let yaml = format!("strict: true\nrules:\n - {rule}\n - MATCH,DIRECT\n");
++            let parsed = crate::get_runtime().block_on(meow_config::load_config_from_str(&yaml)).unwrap();
++            assert!(!matches_rules(None, &parsed.rules));
++            assert!(!matches_rules(Some(&guard), &parsed.rules));
++        }
+         // The exact target, one-to-one binding and author-before-app order
+         // matter, not merely the presence of any AND rule.
+         for invalid in [

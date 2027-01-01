@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/build-host-jni-validator.yaml'
+      - 'core/src/rust/ordinary-tun-rules.patch'
   workflow_dispatch:
 permissions:
   contents: read

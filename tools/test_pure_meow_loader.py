@@ -21,6 +21,10 @@ LOADER_TESTS = {
     "pure_meow_legacy_primary::accepted_installed_legacy_primaries_validate_without_conversion",
 }
 PROTECT_INSTALL_TESTS = {"protect::tests::acquisition_failure_never_publishes_or_claims_protection"}
+PURPOSE_OWNER_TESTS = {
+    "purpose_owner::tests::per_connection_guard_never_caches_or_falls_back",
+    "purpose_owner::tests::pinned_parser_and_compiled_rules_match_only_verified_owner",
+}
 OFFLINE_CLASH_TESTS = {
     "offline_meow_clash_profile::ordinary_static_clash_profile_reaches_pinned_offline_loader",
     "offline_meow_clash_profile::advanced_profile_is_never_silently_simplified",
@@ -442,6 +446,7 @@ def main(argv=None):
         # the same prepared crate, lockfile and compilation target.
         for pattern, expected in (("pure_meow_", LOADER_TESTS),
                                   ("protect::tests::acquisition_failure_never_publishes_or_claims_protection", PROTECT_INSTALL_TESTS),
+                                  ("purpose_owner::tests::", PURPOSE_OWNER_TESTS),
                                   ("offline_meow_clash_profile::", OFFLINE_CLASH_TESTS)):
             result = subprocess.run(command + [pattern, "--", "--format", "pretty", "--test-threads=1"],
                                     cwd=crate, stdout=subprocess.PIPE, text=True, check=False)
