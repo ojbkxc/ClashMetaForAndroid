@@ -41,6 +41,27 @@ pub(crate) fn restore_confirmed<T>(
     Ok(())
 }
 
+/// A Windows headless service does not own the user's interactive WinINet
+/// settings. Existing durable snapshots remain visible as deferred recovery,
+/// never as successful restore; no OS callback is invoked in headless mode.
+#[cfg(any(windows, test))]
+pub(crate) fn restore_windows_session<T>(
+    headless: bool,
+    slot: &mut Option<OwnedBackup<T>>,
+    load: impl FnOnce() -> Result<Option<T>, String>,
+    apply_and_verify: impl FnOnce(&T) -> Result<(), String>,
+    clear: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    restore_confirmed(slot, load, |value| {
+        if headless {
+            Err("系统代理恢复待处理：请在原用户的桌面会话中打开应用恢复".into())
+        } else {
+            apply_and_verify(value)
+        }
+    }, clear)
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +107,31 @@ mod tests {
         assert!(!desktop_session_available(false, true, false, false));
         assert!(desktop_session_available(false, true, false, true));
         assert!(desktop_session_available(false, false, true, true));
+    }
+
+    #[test]
+    fn windows_headless_never_touches_registry_and_retains_pending_backup() {
+        let mut slot: Option<OwnedBackup<u32>> = None;
+        let disk = RefCell::new(None);
+        assert!(restore_windows_session(true, &mut slot, ||Ok(*disk.borrow()),
+            |_|panic!("headless must not apply"), ||panic!("nothing to clear")).is_ok());
+        assert!(slot.is_none());
+        *disk.borrow_mut() = Some(42);
+        let fail = restore_windows_session(true,&mut slot,||Ok(*disk.borrow()),
+            |_|panic!("headless must not apply"), ||panic!("headless must retain"));
+        assert!(fail.is_err());
+        assert!(slot.as_ref().unwrap().restore_required);
+        assert_eq!(*disk.borrow(),Some(42));
+        assert!(restore_windows_session(true,&mut slot,||panic!("retained owner"),
+            |_|panic!("headless retry must not apply"),||panic!("must retain")).is_err());
+        // An explicitly available desktop session can later restore the exact owner.
+        restore_windows_session(false,&mut slot,||panic!("retained owner"),
+            |value| { assert_eq!(*value,42); Ok(()) },
+            ||{*disk.borrow_mut()=None;Ok(())}).unwrap();
+        assert!(slot.is_none());
+        assert!(disk.borrow().is_none());
+        assert!(restore_windows_session(true,&mut slot,||Err("invalid backup".into()),
+            |_|panic!("unknown backup"),||panic!("preserve")).is_err());
     }
 
     #[test]

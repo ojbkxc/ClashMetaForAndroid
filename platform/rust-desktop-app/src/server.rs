@@ -50,6 +50,11 @@ pub struct AppState {
     pub on_sync_tray: Arc<dyn Fn() + Send + Sync>,
     pub on_quit: Arc<dyn Fn() + Send + Sync>,
     pub shutdown: Arc<AtomicBool>,
+    // The HTTP transition tests do not own the platform-global proxy storage.
+    // Inject their isolated receipt only in test builds; production always
+    // uses the actual sysproxy restore adapter.
+    #[cfg(test)]
+    pub restore_proxy_fixture: Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
 }
 
 impl AppState {
@@ -137,6 +142,10 @@ impl AppState {
             // of OS proxy settings is an independent verified receipt.
             if let Ok(mut t) = self.traffic.lock() {
                 t.reset();
+            }
+            #[cfg(test)]
+            if let Some(restore) = &self.restore_proxy_fixture {
+                return restore();
             }
             sysproxy::restore()
         });
@@ -1335,6 +1344,12 @@ mod tests {
     use std::sync::atomic::AtomicU64;
 
     fn test_state() -> (AppState, std::path::PathBuf) {
+        test_state_with_restore(Arc::new(|| Ok(())))
+    }
+
+    fn test_state_with_restore(
+        restore: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+    ) -> (AppState, std::path::PathBuf) {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
         let dir =
@@ -1356,6 +1371,7 @@ mod tests {
             on_sync_tray: Arc::new(|| {}),
             on_quit: Arc::new(|| {}),
             shutdown: Arc::new(AtomicBool::new(false)),
+            restore_proxy_fixture: Some(restore),
         };
         spawn_server(listener, st.clone());
         (st, dir)
@@ -1537,7 +1553,17 @@ mod tests {
 
     #[test]
     fn transition_busy_and_close_admission_survive_retry() {
-        let (st, dir) = test_state();
+        // No real Windows HKCU proxy or global DATA_DIR is touched in this
+        // HTTP fixture. A failed restore receipt must still prevent ready quit.
+        let restores = Arc::new(AtomicU64::new(0));
+        let assert_restores = restores.clone();
+        let (st, dir) = test_state_with_restore(Arc::new(move || {
+            if restores.fetch_add(1, Ordering::SeqCst) == 0 {
+                Err("synthetic restore receipt unavailable".into())
+            } else {
+                Ok(())
+            }
+        }));
         let post = |path: &str| {
             send_raw(
                 st.service_port,
@@ -1553,10 +1579,16 @@ mod tests {
         assert!(post("/api/settings").starts_with("HTTP/1.1 409"));
         assert!(post("/api/app/quit").starts_with("HTTP/1.1 409"));
         assert!(st.core.is_closing());
+        assert_eq!(assert_restores.load(Ordering::SeqCst), 0);
         drop(guard);
         assert!(post("/api/core/start").starts_with("HTTP/1.1 409"));
         assert!(post("/api/settings").starts_with("HTTP/1.1 409"));
+        assert!(post("/api/app/quit").starts_with("HTTP/1.1 409"));
+        assert_eq!(assert_restores.load(Ordering::SeqCst), 1);
+        assert!(st.core.is_closing());
+        assert!(post("/api/core/start").starts_with("HTTP/1.1 409"));
         assert!(post("/api/app/quit").starts_with("HTTP/1.1 200"));
+        assert_eq!(assert_restores.load(Ordering::SeqCst), 2);
         assert_eq!(st.core.snapshot().phase, "stopped");
         st.shutdown.store(true, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(dir);

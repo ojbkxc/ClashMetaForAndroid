@@ -178,7 +178,7 @@ diff --git a/crates/meow-config/src/proxy_provider.rs b/crates/meow-config/src/p
          Err(link_error) => Err(anyhow::anyhow!(
              "{yaml_error}; and not a share-link list either: {link_error}"
          )),
-@@ -4275,6 +4285,98 @@
+@@ -4275,6 +4285,102 @@
          registry
      }
  
@@ -217,10 +217,14 @@ diff --git a/crates/meow-config/src/proxy_provider.rs b/crates/meow-config/src/p
 +                assert_eq!(provider.updated_at_secs(), updated);
 +            }
 +            // A legitimate no-pin update still commits after rejection.
-+            const UPDATED: &str = "proxies:\n  - {name: newer, type: direct}\n";
++            const UPDATED: &str = "proxies:\n  - {name: newer, type: vless, server: 192.0.2.10, port: 443, uuid: '11111111-2222-4333-8444-555555555555', tls: true, servername: node.invalid}\n";
 +            *origin.body.lock() = Some(UPDATED);
 +            provider.refresh().await.unwrap();
-+            assert_eq!(provider.proxies()[0].name(), "newer");
++            let newer = provider.proxies();
++            assert_eq!(newer.len(), 1);
++            assert_eq!(newer[0].name(), "newer");
++            assert_eq!(newer[0].adapter_type(), meow_common::AdapterType::Vless);
++            assert!(!Arc::ptr_eq(&old[0], &newer[0]));
 +            assert_eq!(std::fs::read(&cache).unwrap(), UPDATED.as_bytes());
 +        }
 +    }

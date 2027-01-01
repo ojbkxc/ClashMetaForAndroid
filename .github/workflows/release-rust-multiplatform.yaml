@@ -163,9 +163,11 @@ jobs:
           CARGO_INCREMENTAL: '0'
         run: |
           set -euo pipefail
-          features=()
-          if [[ "${{ runner.os }}" == "Linux" ]]; then features+=(--no-default-features); fi
-          cargo +"$RUST_VERSION" test --locked "${features[@]}" --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}"
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            cargo +"$RUST_VERSION" test --locked --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}"
+          else
+            cargo +"$RUST_VERSION" test --locked --no-default-features --features desktop-gui --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}"
+          fi
 
       - name: Verify stopped website candidate against pinned native Linux core
         if: runner.os == 'Linux' && matrix.native_smoke
@@ -183,9 +185,11 @@ jobs:
           CARGO_INCREMENTAL: '0'
         run: |
           set -euo pipefail
-          features=()
-          if [[ "${{ runner.os }}" == "Linux" ]]; then features+=(--no-default-features); fi
-          cargo +"$RUST_VERSION" build --release --locked "${features[@]}" --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}" --bin lxseek-desktop
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            cargo +"$RUST_VERSION" build --release --locked --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}" --bin lxseek-desktop
+          else
+            cargo +"$RUST_VERSION" build --release --locked --no-default-features --features desktop-gui --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}" --bin lxseek-desktop
+          fi
 
       - name: Smoke-test native built binaries
         if: matrix.native_smoke
@@ -279,10 +283,22 @@ jobs:
               --native-smoke "${{ matrix.native_smoke }}" \
               --wintun-dir "$RUNNER_TEMP/wintun" \
               --geo-dir "$RUNNER_TEMP/geo"
+          elif [[ "${{ runner.os }}" == "Linux" ]]; then
+            "$PY_CMD" -B tools/package_rust_desktop.py package --headless-only \
+              --version "${{ steps.meta.outputs.version }}" \
+              --target "${{ matrix.target }}" \
+              --meow-bin "$meow_bin" \
+              --cli-bin "$cli_bin" \
+              --desktop-bin "$desktop_bin" \
+              --meow-license "$RUNNER_TEMP/meow-rs/LICENSE" \
+              --repo-root "$PWD" \
+              --outdir "$out" \
+              --source-sha "$GITHUB_SHA" \
+              --meow-commit "$MEOW_COMMIT" \
+              --native-smoke "${{ matrix.native_smoke }}" \
+              --geo-dir "$RUNNER_TEMP/geo"
           else
-            flavor=()
-            if [[ "${{ runner.os }}" == "Linux" ]]; then flavor+=(--headless-only); fi
-            "$PY_CMD" -B tools/package_rust_desktop.py package "${flavor[@]}" \
+            "$PY_CMD" -B tools/package_rust_desktop.py package \
               --version "${{ steps.meta.outputs.version }}" \
               --target "${{ matrix.target }}" \
               --meow-bin "$meow_bin" \

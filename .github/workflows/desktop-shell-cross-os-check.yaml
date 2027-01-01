@@ -1,0 +1,162 @@
+# Fast desktop shell validation only. Deliberately does not build/download Meow,
+# package any release, start a GUI/core, or change system proxy settings.
+name: Desktop shell cross-OS checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'platform/rust-desktop-app/**'
+      - 'platform/rust-profile-import/**'
+      - 'platform/web-ui/**'
+      - 'tools/verify_linux_headless_binary.py'
+      - 'tools/test_desktop_headless_runtime.py'
+      - '.github/workflows/desktop-shell-cross-os-check.yaml'
+  workflow_dispatch:
+    inputs:
+      arm_native:
+        description: Use native Windows/macOS ARM64 hosted runners (disable only for an explicitly compile-only cross check)
+        required: true
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: desktop-shell-cross-os-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  RUST_VERSION: '1.100.1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  shell:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main'
+    name: Desktop shell ${{ matrix.target }} (${{ matrix.native && 'native tests' || 'cross compile only' }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+            arch: X64
+            target: x86_64-unknown-linux-gnu
+            native: true
+          - runner: ubuntu-24.04-arm
+            host: aarch64-unknown-linux-gnu
+            arch: ARM64
+            target: aarch64-unknown-linux-gnu
+            native: true
+          - runner: windows-2025
+            host: x86_64-pc-windows-msvc
+            arch: X64
+            target: x86_64-pc-windows-msvc
+            native: true
+          - runner: ${{ (github.event_name != 'workflow_dispatch' || inputs.arm_native) && 'windows-11-arm' || 'windows-2025' }}
+            host: ${{ (github.event_name != 'workflow_dispatch' || inputs.arm_native) && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
+            arch: ${{ (github.event_name != 'workflow_dispatch' || inputs.arm_native) && 'ARM64' || 'X64' }}
+            target: aarch64-pc-windows-msvc
+            native: ${{ github.event_name != 'workflow_dispatch' || inputs.arm_native }}
+          - runner: macos-15-intel
+            host: x86_64-apple-darwin
+            arch: X64
+            target: x86_64-apple-darwin
+            native: true
+          - runner: ${{ (github.event_name != 'workflow_dispatch' || inputs.arm_native) && 'macos-15' || 'macos-15-intel' }}
+            host: ${{ (github.event_name != 'workflow_dispatch' || inputs.arm_native) && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }}
+            arch: ${{ (github.event_name != 'workflow_dispatch' || inputs.arm_native) && 'ARM64' || 'X64' }}
+            target: aarch64-apple-darwin
+            native: ${{ github.event_name != 'workflow_dispatch' || inputs.arm_native }}
+    env:
+      HOST_TARGET: ${{ matrix.host }}
+      BUILD_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact source and native host toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "${{ runner.arch }}" = "${{ matrix.arch }}"
+          toolchain="$RUST_VERSION-$HOST_TARGET"
+          rustup toolchain install "$toolchain" --profile minimal --no-self-update
+          rustup target add --toolchain "$toolchain" "$BUILD_TARGET"
+          rustup run "$toolchain" rustc -vV | tr -d '\r' | grep -Fx "host: $HOST_TARGET"
+          if [[ "${{ matrix.native }}" == "true" ]]; then test "$HOST_TARGET" = "$BUILD_TARGET"; else test "$HOST_TARGET" != "$BUILD_TARGET"; fi
+          printf 'Exact source: %s\nHost: %s\nTarget: %s\nNative tests: %s\n' "$GITHUB_SHA" "$HOST_TARGET" "$BUILD_TARGET" "${{ matrix.native }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Fetch locked Cargo dependencies only (no Meow core)
+        shell: bash
+        run: cargo +"$RUST_VERSION-$HOST_TARGET" fetch --locked --manifest-path platform/rust-desktop-app/Cargo.toml --target "$BUILD_TARGET"
+      - name: Check desktop shell or headless service
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            cargo +"$RUST_VERSION-$HOST_TARGET" check --locked --offline --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --target "$BUILD_TARGET"
+          else
+            cargo +"$RUST_VERSION-$HOST_TARGET" check --locked --offline --no-default-features --features desktop-gui --manifest-path platform/rust-desktop-app/Cargo.toml --target "$BUILD_TARGET"
+          fi
+      - name: Native desktop unit and synthetic loopback tests (ignored pinned-core tests remain ignored)
+        if: matrix.native
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            cargo +"$RUST_VERSION-$HOST_TARGET" test --locked --offline --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --target "$BUILD_TARGET"
+          else
+            cargo +"$RUST_VERSION-$HOST_TARGET" test --locked --offline --no-default-features --features desktop-gui --manifest-path platform/rust-desktop-app/Cargo.toml --target "$BUILD_TARGET"
+          fi
+      - name: Build actual release-mode desktop shell binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            cargo +"$RUST_VERSION-$HOST_TARGET" build --release --locked --offline --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --target "$BUILD_TARGET" --bin lxseek-desktop
+          else
+            cargo +"$RUST_VERSION-$HOST_TARGET" build --release --locked --offline --no-default-features --features desktop-gui --manifest-path platform/rust-desktop-app/Cargo.toml --target "$BUILD_TARGET" --bin lxseek-desktop
+          fi
+      - name: Verify actual binary header without packaging or publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="platform/rust-desktop-app/target/$BUILD_TARGET/release/lxseek-desktop"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            python -B tools/package_rust_desktop.py verify-binary --path "$binary.exe" --target "$BUILD_TARGET"
+          else
+            python3 -B tools/package_rust_desktop.py verify-binary --path "$binary" --target "$BUILD_TARGET"
+          fi
+      - name: Native version and feature receipt (never opens a GUI)
+        if: matrix.native
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="platform/rust-desktop-app/target/$BUILD_TARGET/release/lxseek-desktop"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then binary="$binary.exe"; fi
+          "$binary" --version
+          expected=desktop-gui
+          if [[ "${{ runner.os }}" == "Linux" ]]; then expected=headless; fi
+          test "$("$binary" --build-flavor)" = "$expected"
+      - name: Verify Linux release service has no GUI libraries and serves authenticated Web UI
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="platform/rust-desktop-app/target/$BUILD_TARGET/release/lxseek-desktop"
+          cargo +"$RUST_VERSION-$HOST_TARGET" tree --locked --offline --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --target "$BUILD_TARGET" -e normal,build > "$RUNNER_TEMP/headless-shell-tree.txt"
+          python3 -B tools/verify_linux_headless_binary.py "$binary" "$RUNNER_TEMP/headless-shell-tree.txt"
+          python3 -B tools/test_desktop_headless_runtime.py "$binary" --default-headless
+      - name: Linux optional GUI compile only (after headless verification)
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev pkg-config
+          cargo +"$RUST_VERSION-$HOST_TARGET" check --locked --offline --no-default-features --features desktop-gui --manifest-path platform/rust-desktop-app/Cargo.toml --target "$BUILD_TARGET"
+      - name: Validation scope
+        if: always()
+        shell: bash
+        run: |
+          printf '\nDesktop-shell check only; no Meow engine, Android/desktop release publication, device VPN, production traffic, or real GUI opening. Cross builds have no native execution receipt.\n' >> "$GITHUB_STEP_SUMMARY"

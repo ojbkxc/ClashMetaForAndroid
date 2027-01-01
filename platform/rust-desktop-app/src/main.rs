@@ -277,7 +277,7 @@ fn main() {
 
     // Bind data_dir for crash-safe system proxy backups and recover any stale
     // OS proxy left behind by a previous unclean exit.
-    if let Err(error) = sysproxy::init(&data_dir, args.service) {
+    if let Err(error) = sysproxy::init(&data_dir, service_mode) {
         // Keep the original snapshot. Explicit stop/quit may retry; never
         // overwrite an unconfirmed saved system proxy backup.
         eprintln!("lxseek-desktop: system proxy recovery unconfirmed: {error}");
@@ -350,6 +350,8 @@ fn run_headless_service(
             shutdown_quit.store(true, Ordering::Relaxed);
         }),
         shutdown: shutdown.clone(),
+        #[cfg(test)]
+        restore_proxy_fixture: None,
     };
     spawn_server(listener, state.clone());
     println!("LXSEEK_SERVICE_URL=http://127.0.0.1:{port}/");
@@ -464,6 +466,8 @@ fn run_desktop_shell(
             let _ = proxy_quit.send_event(AppEvent::Quit);
         }),
         shutdown: shutdown.clone(),
+        #[cfg(test)]
+        restore_proxy_fixture: None,
     };
     let startup_gate = state
         .transitions

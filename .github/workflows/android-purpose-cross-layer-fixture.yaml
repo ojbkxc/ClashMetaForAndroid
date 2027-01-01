@@ -1,0 +1,161 @@
+# Manual isolated host fixture only. No product build, Android TUN or release.
+name: Android Rust app purpose cross-layer (host fixture)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cmfa-purpose-cross-layer-fixture-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MEOW_ANDROID_REV: e182554db37682b81204f56c4960fec6e677ef6e
+  MEOW_CORE_REV: 5ace53975cb654b8d26b7359bbe7390cb2c7ef61
+  MEOW_FFI_TREE: 014500f0e447047732c1468d9363f92853fd8b24
+  MEOW_FFI_LOCK_SHA256: d901f5d71ffd31bbe0b70f7e1e375090156dbabc9a25472b0b253b935bb21465
+  PREPARED_FFI_LOCK_SHA256: 0e0e6fc09228ba21d5b54a44d498c0a977992b157180128eabef3738318feb1f
+  RUST_VERSION: '1.100.1'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  fixture:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main'
+    name: Cross-layer host fixture (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            machine: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Prepare pinned host build tools (before isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.machine }}"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libclang-18-dev clang-18 cmake ninja-build make perl pkg-config iproute2 util-linux curl
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup run "$RUST_VERSION" rustc -vV
+          java -version
+          javac -version
+
+      - name: Verify and fetch exact public build dependencies before isolation
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          src="$RUNNER_TEMP/meow-purpose-cross-layer-source"
+          staged="$RUNNER_TEMP/meow-purpose-cross-layer-prefetch"
+          jvm="$RUNNER_TEMP/meow-purpose-cross-layer-jvm"
+          mkdir "$src"
+          git -C "$src" init -q
+          git -C "$src" fetch --quiet --no-tags --depth=1 https://github.com/meow-rs/meow-android.git "$MEOW_ANDROID_REV"
+          git -C "$src" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$MEOW_ANDROID_REV"
+          crate_path=core/src/main/rust/meow-android-ffi
+          test "$(git -C "$src" rev-parse "HEAD:$crate_path")" = "$MEOW_FFI_TREE"
+          test "$(git -C "$src" show "HEAD:$crate_path/Cargo.lock" | sha256sum | cut -d' ' -f1)" = "$MEOW_FFI_LOCK_SHA256"
+          test -z "$(git -C "$src" status --porcelain)"
+          python3 -B tools/fixtures/android-purpose-cross-layer/pinned_jvm.py --directory "$jvm" --fetch
+          PYTHONPATH="$GITHUB_WORKSPACE/tools" python3 -B - "$src" "$staged" <<'PY'
+          import sys
+          from pathlib import Path
+          from prepare_meow_ffi import prepare
+          from prepare_pure_profile import attach
+          prepare(Path(sys.argv[1]), Path(sys.argv[2]))
+          attach(Path(sys.argv[2]))
+          PY
+          test "$(sha256sum "$staged/Cargo.lock" | cut -d' ' -f1)" = "$PREPARED_FFI_LOCK_SHA256"
+          (
+            cd "$staged"
+            rustup run "$RUST_VERSION" cargo fetch --locked
+          )
+          test "$(sha256sum "$staged/Cargo.lock" | cut -d' ' -f1)" = "$PREPARED_FFI_LOCK_SHA256"
+          test -z "$(git -C "$src" status --porcelain)"
+
+      - name: Run complete host JNI and typed readback plus native matcher in isolated namespace
+        id: native_fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          uid="$(id -u)"
+          gid="$(id -g)"
+          test "$uid" != 0
+          test -x "$JAVA_HOME/bin/java" && test -x "$JAVA_HOME/bin/javac"
+          src="$RUNNER_TEMP/meow-purpose-cross-layer-source"
+          jvm="$RUNNER_TEMP/meow-purpose-cross-layer-jvm"
+          fixture="$GITHUB_WORKSPACE/tools/fixtures/android-purpose-cross-layer/run.py"
+          # Only set up loopback inside the new network namespace on this
+          # disposable GitHub-hosted runner. Drop all privilege and inherited
+          # environment before any fixture build/test. Never fall back to host
+          # networking when namespace setup fails.
+          sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+            /usr/bin/unshare --net --fork --kill-child=KILL /bin/bash -c '
+              set -euo pipefail
+              /usr/sbin/ip link set dev lo up
+              exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups \
+                --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+                /usr/bin/env -i HOME="$3" USER="$4" LOGNAME="$4" JAVA_HOME="$5" \
+                PATH="$5/bin:$3/.cargo/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+                CARGO_HOME="$3/.cargo" RUSTUP_HOME="$3/.rustup" CARGO_NET_OFFLINE=true \
+                LIBCLANG_PATH=/usr/lib/llvm-18/lib CLANG_PATH=/usr/bin/clang-18 \
+                CC=/usr/bin/clang-18 CXX=/usr/bin/clang++-18 \
+                /bin/bash -c '"'"'
+                  set -euo pipefail
+                  test "$(id -u)" != 0
+                  python3 -B "$1" --meow-android-source "$2" --jvm-dependencies "$3"
+                '"'"' isolated-test "$6" "$7" "$8"
+            ' namespace-setup "$uid" "$gid" "$HOME" "$(id -un)" "$JAVA_HOME" "$fixture" "$src" "$jvm" \
+            | tee "$RUNNER_TEMP/meow-purpose-cross-layer-receipts.txt"
+          receipts="$RUNNER_TEMP/meow-purpose-cross-layer-receipts.txt"
+          test "$(grep -Fxc 'ANDROID_PURPOSE_HOST_JNI_AND_TYPED_READBACK_OK: synthetic only; no TUN' "$receipts")" = 1
+          test "$(grep -Fxc 'ANDROID_PURPOSE_NATIVE_MATCHER_OK: 11 synthetic scenarios, TCP and UDP metadata; no packets' "$receipts")" = 1
+          test "$(grep -Fxc 'No Android OS owner attribution, native TUN attach or permission revocation was tested.' "$receipts")" = 1
+          test -z "$(git -C "$src" status --porcelain)"
+
+      - name: Record host-only outcome (not Android release acceptance)
+        if: always()
+        shell: bash
+        env:
+          FIXTURE_OUTCOME: ${{ steps.native_fixture.outcome }}
+        run: |
+          {
+            printf '### Android Rust purpose host fixture (%s)\n\n' "${{ matrix.arch }}"
+            printf 'Project revision: `%s`  \n' "$GITHUB_SHA"
+            printf 'Pinned Android FFI: `%s`  \n' "$MEOW_ANDROID_REV"
+            printf 'Pinned native Meow: `%s`  \n' "$MEOW_CORE_REV"
+            printf 'Prepared lock SHA256: `%s`  \n' "$PREPARED_FFI_LOCK_SHA256"
+            printf 'Kotlin 2.1.0 / serialization 1.3.3, ten pinned Maven artifact digests.  \n'
+            printf 'Fixture step: **%s**  \n' "${FIXTURE_OUTCOME:-not-run}"
+            if [[ "$FIXTURE_OUTCOME" == success ]]; then
+              printf 'Actual host JNI typed controller readback + 11 synthetic TCP/UDP matcher scenarios passed.\n'
+            else
+              printf 'No complete host fixture receipt. Inspect the failed setup/test step; do not treat this as passed.\n'
+            fi
+            printf '\nNo Android OS owner attribution, actual TUN attach, device permission revocation, real traffic or APK/release verification.\n'
+          } >> "$GITHUB_STEP_SUMMARY"

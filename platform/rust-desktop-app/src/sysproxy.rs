@@ -26,7 +26,7 @@ pub struct SysProxyStatus {
 }
 
 static DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 static HEADLESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 fn backup_file_path() -> Option<PathBuf> {
@@ -97,7 +97,7 @@ fn clear_persisted_backup() -> Result<(), String> {
 /// Bind `data_dir` for crash-safe system proxy backup and restore any stale
 /// backup left behind by a previous unclean exit before the core starts.
 pub fn init(data_dir: &Path, _headless: bool) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     HEADLESS.store(_headless, std::sync::atomic::Ordering::Release);
     *DATA_DIR.lock().map_err(|_| "system proxy lock poisoned")? = Some(data_dir.to_path_buf());
     platform::recover_stale_backup()
@@ -113,6 +113,12 @@ mod platform {
         clear_persisted_backup, load_persisted_backup, persist_backup,
         restore_confirmed, OwnedBackup, SysProxyStatus,
     };
+    use super::restore_guard::restore_windows_session;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    // Not read / no backup / deferred owned backup / unreadable backup.
+    static HEADLESS_RECOVERY: AtomicU8 = AtomicU8::new(0);
+    fn headless() -> bool { super::HEADLESS.load(Ordering::Acquire) }
+
     use std::ptr;
     use std::sync::Mutex;
     use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
@@ -310,6 +316,21 @@ mod platform {
     pub fn status(mixed_port: u16) -> SysProxyStatus {
         let http = format!("http://127.0.0.1:{mixed_port}");
         let socks = format!("socks5://127.0.0.1:{mixed_port}");
+        if headless() {
+            let receipt = HEADLESS_RECOVERY.load(Ordering::Acquire);
+            let note = match receipt {
+                1 => "无桌面服务不接管当前用户系统代理；无需恢复。",
+                2 => "存在待恢复的原用户系统代理备份；请在原用户桌面会话中打开应用恢复。",
+                3 => "原系统代理备份状态无法核实，已保留；请在原用户桌面会话中核查。",
+                _ => "无桌面服务不接管用户系统代理；恢复状态尚未核实。",
+            };
+            return SysProxyStatus {
+                supported: false, enabled: false, managed_by_us: is_managed_by_us(), server: None,
+                http_proxy_url: http.clone(), socks_proxy_url: socks.clone(),
+                shell_export: format!("set HTTP_PROXY={http} && set HTTPS_PROXY={http}"),
+                note: note.into(),
+            };
+        }
         let (enabled, server) = match open_key(KEY_READ) {
             Ok(hkey) => {
                 let en = read_dword(hkey, "ProxyEnable").ok().flatten().unwrap_or(0) != 0;
@@ -334,6 +355,11 @@ mod platform {
     }
 
     pub fn set_enabled(enabled: bool, mixed_port: u16) -> Result<SysProxyStatus, String> {
+        if headless() {
+            if enabled { return Err("无桌面服务不接管用户系统代理".into()); }
+            restore()?;
+            return Ok(status(mixed_port));
+        }
         if enabled {
             let mut guard = BACKUP.lock().map_err(|_| "sysproxy lock poisoned")?;
             if guard.as_ref().is_some_and(|b| b.restore_required) {
@@ -375,7 +401,17 @@ mod platform {
 
     pub fn restore() -> Result<(), String> {
         let mut guard = BACKUP.lock().map_err(|_| "sysproxy lock poisoned")?;
-        restore_confirmed(&mut guard, load_persisted_backup, apply_backup, clear_persisted_backup)
+        let headless = headless();
+        let result = restore_windows_session(headless, &mut guard, load_persisted_backup,
+            apply_backup, clear_persisted_backup);
+        if headless {
+            HEADLESS_RECOVERY.store(match &result {
+                Ok(()) => 1,
+                Err(_) if guard.is_some() => 2,
+                Err(_) => 3,
+            }, Ordering::Release);
+        }
+        result
     }
 }
 
