@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -37,6 +38,55 @@ _spec.loader.exec_module(preview)
 
 class Refused(RuntimeError):
     """Fail-closed release guard error."""
+
+
+class PublicReadbackDeadline(Refused):
+    pass
+
+
+@contextlib.contextmanager
+def public_readback_budget(seconds=300):
+    """Dedicated Linux workflow: hard wall-clock bound for all public reads."""
+    def expired(*_):
+        raise PublicReadbackDeadline("public readback deadline exceeded")
+
+    need(signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0), "unexpected existing readback timer")
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+class PublicAssetMismatch(Refused):
+    """A bounded, fully measured public response did not match its receipt."""
+
+    def __init__(self, size, sha256):
+        super().__init__("public asset size or hash differs")
+        self.size = size
+        self.sha256 = sha256
+
+
+def copy_public_asset(src, dst, size, digest):
+    """Measure a complete bounded response; never accept a mismatched prefix."""
+    need(type(size) is int and 0 < size <= MAX_APK and
+         isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest),
+         "invalid public asset size/digest")
+    measured = hashlib.sha256()
+    actual = 0
+    while True:
+        chunk = src.read(min(1024 * 1024, MAX_APK + 1 - actual))
+        if not chunk:
+            break
+        actual += len(chunk)
+        need(actual <= MAX_APK, "public asset exceeds size bound")
+        measured.update(chunk)
+        dst.write(chunk)
+    actual_sha = measured.hexdigest()
+    if actual != size or "sha256:" + actual_sha != digest:
+        raise PublicAssetMismatch(actual, actual_sha)
 
 
 def need(ok, reason):
@@ -420,12 +470,17 @@ class GitHubClient:
                 preview.allowed_public_https(newurl)
                 return super().redirect_request(req, fp, code, msg, headers, newurl)
 
-        req = urllib.request.Request(expected_url, headers={"User-Agent": "cmfa-dual-tag-verify"})
+        req = urllib.request.Request(expected_url, headers={
+            "User-Agent": "cmfa-dual-tag-verify",
+            "Cache-Control": "no-cache, no-store, max-age=0",
+            "Pragma": "no-cache",
+            "Accept-Encoding": "identity",
+        })
         with urllib.request.build_opener(RestrictedRedirect()).open(req, timeout=120) as resp:
             preview.allowed_public_https(resp.geturl())
             need(resp.status == 200, f"public asset download HTTP {resp.status} for {name}")
             with dest.open("xb") as out_f:
-                preview.copy_verified_asset(resp, out_f, asset["size"], asset["digest"])
+                copy_public_asset(resp, out_f, asset["size"], asset["digest"])
 
 
 def checked_unsigned_go_inventory(z):
@@ -685,31 +740,45 @@ def readback_public_assets_with_retry(
     files_meta,
     public_dir,
     *,
-    backoff=(2, 3, 5, 8, 10),
+    backoff=(5, 10, 20, 40, 80),
     sleep_fn=time.sleep,
+    previous_assets=None,
+    verify_identity=None,
 ):
     for name in sorted(allowed_names):
         dest = public_dir / name
         last_exc = None
         for attempt in range(len(backoff) + 1):
             dest.unlink(missing_ok=True)
+            if verify_identity is not None:
+                verify_identity()
             try:
                 api.download_public_asset(tag, live_assets[name], allowed_names, dest)
-                need(file_sha(dest) == files_meta[name]["sha256"], f"public SHA mismatch for {name}")
+                need(dest.stat().st_size == files_meta[name]["size"] and file_sha(dest) == files_meta[name]["sha256"], f"public size/SHA mismatch for {name}")
                 last_exc = None
                 break
+            except PublicReadbackDeadline:
+                dest.unlink(missing_ok=True)
+                raise
             except Exception as exc:
                 last_exc = exc
                 dest.unlink(missing_ok=True)
+                reason = type(exc).__name__
+                if isinstance(exc, PublicAssetMismatch):
+                    old = (previous_assets or {}).get(name)
+                    matches_previous = old == (exc.size, "sha256:" + exc.sha256)
+                    reason += f"; observed_size={exc.size}; observed_sha256={exc.sha256}; matches_previous={matches_previous}"
+                if attempt == len(backoff):
+                    print(f"Final public readback mismatch for {name}: {reason}", file=sys.stderr)
                 if attempt < len(backoff):
                     delay = backoff[attempt]
                     print(
-                        f"Retrying public readback for {name} (attempt {attempt + 1}/{len(backoff) + 1}) after {delay}s: {exc}",
+                        f"Retrying public readback for {name} (attempt {attempt + 1}/{len(backoff) + 1}) after {delay}s: {reason}",
                         file=sys.stderr,
                     )
                     sleep_fn(delay)
         if last_exc is not None:
-            raise last_exc
+            raise Refused(f"public readback failed for {name}: {type(last_exc).__name__}") from None
 
 
 def cmd_publish(args, work):
@@ -775,6 +844,7 @@ def cmd_publish(args, work):
             need(api.tag_sha(names["tag"]) == source, "updated tag SHA mismatch")
             for asset_id, _, _, _, _ in previous["release"]["assets"]:
                 api.api(f"releases/assets/{asset_id}", method="DELETE", empty=True)
+            uploaded_assets = {}
             for name in sorted(names["all_public"]):
                 local = signed_dir / name
                 receipt = api.upload_asset(rel_id, local, names["all_public"])
@@ -785,6 +855,10 @@ def cmd_publish(args, work):
                     and receipt["state"] == "uploaded",
                     f"upload receipt mismatch for {name}",
                 )
+                need(oid(receipt["id"]) and receipt["id"] not in uploaded_assets.values()
+                     and receipt["id"] not in {a[0] for a in previous["release"]["assets"]},
+                     f"invalid or reused uploaded asset id for {name}")
+                uploaded_assets[name] = receipt["id"]
             api.api(
                 f"releases/{rel_id}",
                 method="PATCH",
@@ -815,9 +889,38 @@ def cmd_publish(args, work):
             public_dir.mkdir()
             live_assets = {a["name"]: a for a in live["assets"]}
             need(sorted(live_assets) == sorted(names["all_public"]), "refreshed asset list mismatch")
-            readback_public_assets_with_retry(
-                api, names["tag"], live_assets, names["all_public"], files_meta, public_dir
-            )
+            def verify_live_assets():
+                current = api.api(f"releases/{rel_id}")
+                actual = {a["name"]: (a["id"], a["size"], a["digest"], a["state"])
+                          for a in current["assets"]}
+                expected = {n: (uploaded_assets[n], files_meta[n]["size"],
+                                "sha256:" + files_meta[n]["sha256"], "uploaded")
+                            for n in names["all_public"]}
+                need(current["id"] == rel_id and current["draft"] is False
+                     and current["prerelease"] is False
+                     and current["tag_name"] == names["tag"]
+                     and current["target_commitish"] == source and current["body"] == body
+                     and len(current["assets"]) == len(expected) and actual == expected
+                     and api.tag_sha(names["tag"]) == source,
+                     "refreshed release identity changed during public verification")
+
+            verify_live_assets()
+            # Independently download by exact new asset ID, but require the
+            # unauthenticated canonical URL to pass separately below.
+            id_dir = work / "replacement-id-readback"
+            id_dir.mkdir()
+            for name in sorted(names["all_public"]):
+                need(live_assets[name]["id"] == uploaded_assets[name], "live uploaded asset ID mismatch")
+                api.download_draft_asset(live_assets[name], id_dir / name)
+                need(file_sha(id_dir / name) == files_meta[name]["sha256"],
+                     f"uploaded asset ID SHA mismatch for {name}")
+            with public_readback_budget():
+                readback_public_assets_with_retry(
+                    api, names["tag"], live_assets, names["all_public"], files_meta, public_dir,
+                    previous_assets={n: (size, digest) for _, n, size, digest, _ in previous["release"]["assets"]},
+                    verify_identity=verify_live_assets,
+                )
+            verify_live_assets()
             need(api.preserved_v203_identity() == v203_before, "preserved v2.0.3 changed unexpectedly")
             summary = {
                 "release_id": rel_id,

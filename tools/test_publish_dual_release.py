@@ -1,5 +1,7 @@
 """Offline unit tests for tools/publish_dual_release.py."""
 import hashlib
+import io
+import contextlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -225,8 +227,75 @@ class PublishDualReleaseTest(unittest.TestCase):
                 sleep_fn=sleeps.append,
             )
             self.assertEqual(attempts["count"], 3)
-            self.assertEqual(sleeps, [2, 3])
+            self.assertEqual(sleeps, [5, 10])
             self.assertEqual((public_dir / name).read_bytes(), good)
+
+    def test_complete_public_measurement_reports_stale_size_and_digest(self):
+        old = b"previous apk bytes"
+        new = b"new apk"
+        with self.assertRaises(mod.PublicAssetMismatch) as err:
+            mod.copy_public_asset(io.BytesIO(old), io.BytesIO(), len(new),
+                                  "sha256:" + hashlib.sha256(new).hexdigest())
+        self.assertEqual(err.exception.size, len(old))
+        self.assertEqual(err.exception.sha256, hashlib.sha256(old).hexdigest())
+        out = io.BytesIO()
+        mod.copy_public_asset(io.BytesIO(new), out, len(new),
+                              "sha256:" + hashlib.sha256(new).hexdigest())
+        self.assertEqual(out.getvalue(), new)
+
+    def test_persistent_stale_public_bytes_fail_closed_without_retaining_bad_file(self):
+        name = mod.asset_names("2.0.4")["go"]
+        old, new = b"old signed APK", b"new signed APK bytes"
+        old_sha = hashlib.sha256(old).hexdigest()
+        new_sha = hashlib.sha256(new).hexdigest()
+        tries, checks, sleeps = [], [], []
+
+        class AlwaysStale:
+            def download_public_asset(self, tag, asset, allowed_names, dest):
+                tries.append(tag)
+                with dest.open("xb") as out:
+                    mod.copy_public_asset(io.BytesIO(old), out, asset["size"], asset["digest"])
+
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()) as err:
+            d = Path(tmp)
+            with self.assertRaises(mod.Refused):
+                mod.readback_public_assets_with_retry(
+                    AlwaysStale(), "v2.0.4", {name: {"size": len(new), "digest": "sha256:" + new_sha}},
+                    (name,), {name: {"size": len(new), "sha256": new_sha}}, d,
+                    backoff=(1, 2), sleep_fn=sleeps.append,
+                    previous_assets={name: (len(old), "sha256:" + old_sha)},
+                    verify_identity=lambda: checks.append(True),
+                )
+            self.assertEqual(len(tries), 3)
+            self.assertEqual(len(checks), 3)
+            self.assertEqual(sleeps, [1, 2])
+            self.assertFalse((d / name).exists())
+            self.assertIn("matches_previous=True", err.getvalue())
+            self.assertIn(old_sha, err.getvalue())
+
+    def test_changed_release_identity_aborts_retries_immediately(self):
+        name = mod.asset_names("2.0.4")["go"]
+        tries, checks, sleeps = [], [], []
+
+        class Stale:
+            def download_public_asset(self, tag, asset, allowed_names, dest):
+                tries.append(tag)
+                raise mod.PublicAssetMismatch(3, "1" * 64)
+
+        def changed():
+            checks.append(True)
+            if len(checks) == 2:
+                raise mod.Refused("refreshed release identity changed during public verification")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(mod.Refused, "identity changed"):
+                mod.readback_public_assets_with_retry(
+                    Stale(), "v2.0.4", {name: {}}, (name,), {}, Path(tmp),
+                    backoff=(1, 2, 3), sleep_fn=sleeps.append, verify_identity=changed,
+                )
+        self.assertEqual(len(tries), 1)
+        self.assertEqual(len(checks), 2)
+        self.assertEqual(sleeps, [1])
 
 
 if __name__ == "__main__":
