@@ -17,11 +17,15 @@ import kotlin.concurrent.thread
 class RustControlTest {
     private data class Req(val method: String, val path: String, val auth: String?, val body: String)
     private data class Resp(val status: Int = 200, val body: String = "{}", val extra: String = "", val size: Int? = null)
-    private class Stub(manualBudgetMillis: Long = 180_000L, val respond: (Req) -> Resp) : Closeable {
+    private class Stub(
+        manualBudgetMillis: Long = 180_000L,
+        probeNowNanos: () -> Long = System::nanoTime,
+        val respond: (Req) -> Resp,
+    ) : Closeable {
         val calls = CopyOnWriteArrayList<Req>()
         val server = ServerSocket(0, 32, InetAddress.getByAddress(byteArrayOf(127,0,0,1)))
         @Volatile var ep: RustControllerEndpoint? = RustControllerEndpoint(server.localPort, "test-token")
-        val client = RustControlClient(manualBudgetMillis = manualBudgetMillis) { ep }
+        val client = RustControlClient(manualBudgetMillis = manualBudgetMillis, probeNowNanos = probeNowNanos) { ep }
         init {
             thread(isDaemon = true) {
                 while (!server.isClosed) {
@@ -203,28 +207,56 @@ class RustControlTest {
     @Test fun batchTimeLimitRetainsVerifiedRowsAndLeavesUnsentRowsUnknown() {
         val labels = (0 until 19).map { "n$it" }
         val snapshot = speedFixture(labels)
-        Stub(manualBudgetMillis = 1_500L) { r -> when (r.path) {
-            "/proxies" -> Resp(body = snapshot)
-            "/providers/proxies" -> Resp(body = """{"providers":{}}""")
-            else -> if (r.path.startsWith("/proxies/n0/")) Resp(body = """{"delay":37}""")
-                else { Thread.sleep(2_000L); Resp(body = """{"delay":999}""") }
-        } }.use { s ->
-            error("batch_timeout") { s.client.healthCheck("auto") }
-            val probes = s.calls.filter { "/delay?" in it.path }
-            assertTrue(probes.size in 1 until labels.size)
-            assertEquals(probes.size, probes.map { it.path }.distinct().size)
-            fun assertRetained() {
-                val rows = s.client.queryGroup("auto", ProxySort.Default).proxies
-                assertEquals(37, rows.first().delay)
-                assertTrue(rows.drop(1).all { it.delay == 0xffff && !it.routeTestFailed })
+        // No wall-clock race between a short batch budget and delayed
+        // responses. Exercise both the exact and sub-millisecond boundary
+        // repeatedly while keeping the real HTTP timers unchanged.
+        repeat(6) { attempt ->
+            val clock = java.util.concurrent.atomic.AtomicLong()
+            val started = java.util.concurrent.CountDownLatch(6)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val finished = java.util.concurrent.CountDownLatch(6)
+            val outcome = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+            Stub(probeNowNanos = clock::get) { r -> when (r.path) {
+                "/proxies" -> Resp(body = snapshot)
+                "/providers/proxies" -> Resp(body = """{"providers":{}}""")
+                else -> if (r.path.startsWith("/proxies/n0/")) Resp(body = """{"delay":37}""")
+                    else {
+                        started.countDown()
+                        try {
+                            check(release.await(15, java.util.concurrent.TimeUnit.SECONDS))
+                            Resp(body = """{"delay":999}""")
+                        } finally { finished.countDown() }
+                    }
+            } }.use { s ->
+                val worker = thread(isDaemon = true) {
+                    try { s.client.healthCheck("auto") } catch (e: Exception) { outcome.set(e) }
+                }
+                fun assertRetained() {
+                    val rows = s.client.queryGroup("auto", ProxySort.Default).proxies
+                    assertEquals(37, rows.first().delay)
+                    assertTrue(rows.drop(1).all { it.delay == 0xffff && !it.routeTestFailed })
+                    val probes = s.calls.filter { "/delay?" in it.path }
+                    assertEquals(7, probes.size)
+                    assertEquals(labels.take(7).toSet(), probes.map {
+                        it.path.substringAfter("/proxies/").substringBefore("/delay?")
+                    }.toSet())
+                }
+                try {
+                    // n1..n5 block their slots; the sixth blocked call n6
+                    // proves n0's actual authenticated receipt was published.
+                    assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    assertEquals(7, s.calls.count { "/delay?" in it.path })
+                    val deadline = java.util.concurrent.TimeUnit.MINUTES.toNanos(3)
+                    clock.set(deadline - if (attempt % 2 == 0) 0L else 500_000L)
+                    worker.join(5_000L)
+                    assertFalse(worker.isAlive)
+                    assertEquals("batch_timeout", (outcome.get() as? RustControlException)?.code)
+                    assertRetained()
+                } finally { release.countDown() }
+                assertTrue(finished.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                // These handlers return only after the partial batch retired.
+                assertRetained()
             }
-            assertRetained()
-            // Slow handlers are still winding down when the time limit
-            // interrupts their workers. They must not erase or append to the
-            // retired partial batch, even after their delayed replies arrive.
-            Thread.sleep(750L)
-            assertRetained()
-            assertEquals(probes.size, s.calls.count { "/delay?" in it.path })
         }
     }
 

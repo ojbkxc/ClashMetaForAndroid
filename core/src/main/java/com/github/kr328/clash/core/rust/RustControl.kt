@@ -83,6 +83,7 @@ private fun modeOf(value: String?): TunnelState.Mode = when (value?.lowercase(Lo
 internal class RustControlClient(
     private val nodeShares: RustNodeShares? = null,
     private val manualBudgetMillis: Long = 180_000L,
+    private val probeNowNanos: () -> Long = System::nanoTime,
     private val active: () -> RustControllerEndpoint?,
 ) : RustControlApi {
     init { require(manualBudgetMillis in 1L..180_000L) }
@@ -446,7 +447,7 @@ internal class RustControlClient(
         if (!checkLock.tryLock()) controlError("probe_busy")
         try {
             val epoch = generation
-            checkGroup(endpoint(), name, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(manualBudgetMillis), epoch)
+            checkGroup(endpoint(), name, probeNowNanos() + TimeUnit.MILLISECONDS.toNanos(manualBudgetMillis), epoch)
         } finally { checkLock.unlock() }
     }
     override fun healthCheckAll() {
@@ -473,10 +474,10 @@ internal class RustControlClient(
             firstError?.let { throw it }
         } finally { checkLock.unlock() }
     }
-    private fun deadline() = System.nanoTime() + TimeUnit.MINUTES.toNanos(3)
+    private fun deadline() = probeNowNanos() + TimeUnit.MINUTES.toNanos(3)
     private fun checkGroup(ep: RustControllerEndpoint, name: String, deadline: Long, expectedGeneration: Long, skipWithoutLeaf: Boolean = false): Boolean {
         if (generation != expectedGeneration || active() !== ep) controlError("engine_changed")
-        if (deadline - System.nanoTime() <= 0L) controlError("batch_timeout")
+        if (TimeUnit.NANOSECONDS.toMillis(deadline - probeNowNanos()) <= 0L) controlError("batch_timeout")
         val index = routes(ep)
         val group = index[name]?.obj() ?: controlError("group_missing")
         val target = target(name, group) ?: controlError("no_probe_target")
@@ -509,24 +510,28 @@ internal class RustControlClient(
         fun identityCheckpoint() {
             if (batch.canceled.get() || active() !== ep || generation != expectedGeneration) controlError("engine_changed")
         }
+        // The controller accepts whole milliseconds. A fraction of a
+        // millisecond is not a new admission: rounding it up can mark an
+        // unsent leaf as attempted when the local HTTP timer never starts.
+        fun remainingMillis(): Long = TimeUnit.NANOSECONDS.toMillis(deadline - probeNowNanos())
+            .takeIf { it > 0L } ?: controlError("batch_timeout")
         fun checkpoint() {
             identityCheckpoint()
             // A worker interrupted by time-limit retirement is not evidence
             // that previous receipts or the current endpoint became invalid.
             if (batch.timedOut.get()) controlError("batch_timeout")
             if (Thread.currentThread().isInterrupted) controlError("interrupted")
+            remainingMillis()
         }
         fun canRetainTimeLimit() = fatal.get() == null && batch.timedOut.get() &&
             !batch.canceled.get() && active() === ep && generation == expectedGeneration
-        fun remainingNanos(): Long = (deadline - System.nanoTime()).takeIf { it > 0L }
-            ?: controlError("batch_timeout")
         try {
             val futures = List(workers) { pool.submit {
                 try {
                     while (true) {
-                        checkpoint()
                         val i = cursor.getAndIncrement()
                         if (i >= nodes.size) break
+                        checkpoint()
                         val item = nodes[i]
                         val node = item.str("name") ?: controlError("invalid_member")
                         val type = item.str("type") ?: controlError("invalid_member")
@@ -534,10 +539,10 @@ internal class RustControlClient(
                         val provider = item.str("provider-name").orEmpty()
                         val path = if (provider.isEmpty()) "/proxies/$escaped/delay" else
                             "/providers/proxies/" + controlSegment(provider) + "/$escaped/healthcheck"
-                        if (!probeSlots.tryAcquire(remainingNanos(), TimeUnit.NANOSECONDS)) controlError("batch_timeout")
+                        if (!probeSlots.tryAcquire(remainingMillis(), TimeUnit.MILLISECONDS)) controlError("batch_timeout")
                         val reading = try {
                             checkpoint()
-                            val timeout = minOf(8_000L, TimeUnit.NANOSECONDS.toMillis(remainingNanos()).coerceAtLeast(1L))
+                            val timeout = minOf(8_000L, remainingMillis())
                             val result = http.request(ep, "GET", path + query, timeoutMillis = timeout, checkpoint = ::checkpoint)
                             val delay = (result["delay"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
                                 ?.takeIf { it in 1 until 65535 } ?: controlError("invalid_delay")
@@ -580,7 +585,10 @@ internal class RustControlClient(
                 }
             } }
             futures.forEach { it.get() }
-            checkpoint()
+            // All receipts were admitted before the limit. A delayed caller
+            // resuming after the deadline is not an uncompleted batch.
+            identityCheckpoint()
+            if (Thread.currentThread().isInterrupted) controlError("interrupted")
             if (batch.values.size != nodes.size) controlError("probe_incomplete")
             completed = true
         } catch (e: ExecutionException) {
