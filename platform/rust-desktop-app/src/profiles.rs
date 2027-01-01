@@ -446,9 +446,8 @@ impl ProfileStore {
     }
 
     /// Read only the exact selected profile, bounded above before parsing.
-    /// This is a conservative offline admission for user-service registration,
-    /// not a native startup or credential validation receipt.
-    #[cfg(target_os = "linux")]
+    /// This is a conservative offline admission for login or user-service
+    /// registration, not a native startup or credential validation receipt.
     pub fn autostart_profile_valid(&self) -> bool {
         self.read_active_yaml().is_ok_and(|(meta, yaml)| {
             meta.bytes == yaml.len() && rust_profile_import::checked_runtime(yaml.as_bytes()).is_ok()
@@ -860,6 +859,29 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn autostart_admission_is_cross_platform_and_validates_exact_active_bytes() {
+        let dir = temp_dir("autostart-admission");
+        let store = ProfileStore::new(dir.clone()).unwrap();
+        assert!(!store.autostart_profile_valid());
+
+        // The same offline admission used by Linux user-service and desktop
+        // login startup is exercised on all native CI platforms. No real
+        // service, registry or proxy is started.
+        let raw = "mode: rule\nproxies:\n  - {name: Fixture, type: anytls, server: 192.0.2.10, port: 443, password: 'fictional-fixture'}\nproxy-groups:\n  - {name: Routes, type: select, proxies: [Fixture]}\nrules: ['MATCH,Routes']\n";
+        let profile = store.import_yaml("Fixture", raw, None).unwrap();
+        assert!(store.autostart_profile_valid());
+        let path = store.profile_yaml_path(&profile.id).unwrap();
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, vec![0xff; original.len()]).unwrap();
+        assert!(!store.autostart_profile_valid());
+        fs::write(&path, &original).unwrap();
+        assert!(store.autostart_profile_valid());
+        fs::remove_file(&path).unwrap();
+        assert!(!store.autostart_profile_valid());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -47,6 +47,7 @@ jobs:
           node --test platform/rust-desktop-app/ui/desktop-rules.test.cjs
           node --test platform/rust-desktop-app/ui/desktop-dns.test.cjs
           node --test platform/rust-desktop-app/ui/desktop-telemetry.test.cjs
+          node --test platform/rust-desktop-app/ui/desktop-history.test.cjs
           node platform/rust-desktop-app/ui/test_profile_source_projection.js
       - name: Verify shared address policy with original AIGX destination tests
         run: cargo +"$RUST_VERSION" test --locked --manifest-path platform/rust-aigx-https/Cargo.toml --features destination-policy

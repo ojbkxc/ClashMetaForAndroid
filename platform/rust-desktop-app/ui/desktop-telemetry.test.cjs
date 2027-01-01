@@ -285,3 +285,41 @@ test('mode change on same process retires old node read and delay receipt',async
   assert.deepEqual(names(h),['same','new-mode']);
   assert.equal(cardBadge(cards(h)[0]).textContent,'测速');
 });
+
+test('portable region filter combines search and preserves selected route without writes',async()=>{
+  const h=harness();h.renderState(state());
+  const data=catalogue(['日本1','美国1','US 日本混合','unknown'],'美国1');
+  data.regionModel={version:1,order:['JP','US'],nodes:{
+    '日本1':{broad:['JP'],automatic:'JP'},
+    '美国1':{broad:['US'],automatic:'US'},
+    'US 日本混合':{broad:['JP','US'],automatic:null}
+  }};
+  await loadCatalogue(h,data);
+  assert.equal(h.get('proxy-region').disabled,false);
+  assert.deepEqual(h.get('proxy-region').children.map(x=>x.value),['','JP','US']);
+  h.get('proxy-region').onchange({target:{value:'JP'}});
+  assert.deepEqual(names(h),['日本1','US 日本混合']);
+  assert.deepEqual(selected(h),[]);
+  assert.equal(h.pending(),0);
+  h.get('proxy-search').value='混合';h.get('proxy-search').oninput();
+  assert.deepEqual(names(h),['US 日本混合']);
+  h.get('proxy-search').value='does-not-exist';h.get('proxy-search').oninput();
+  assert.deepEqual(names(h),[]);
+  assert.equal(h.get('proxies-empty-title').textContent,'暂无匹配节点');
+  h.get('proxy-search').value='';h.get('proxy-search').oninput();
+  h.get('proxy-region').onchange({target:{value:''}});
+  assert.deepEqual(selected(h),['美国1']);
+  assert.equal(h.pending(),0);
+});
+test('missing or retired region receipt never hides ordinary new catalogue',async()=>{
+  const h=harness();h.renderState(state());
+  const old=catalogue(['日本1']);old.regionModel={version:1,order:['JP'],nodes:{'日本1':{broad:['JP'],automatic:'JP'}}};
+  await loadCatalogue(h,old);h.get('proxy-region').onchange({target:{value:'JP'}});
+  const late=h.refreshProxies(),r=h.take('/api/proxies');
+  h.renderState(state('b'));
+  await loadCatalogue(h,catalogue(['new1','new2']));
+  r.resolve(old);await late;
+  assert.deepEqual(names(h),['new1','new2']);
+  assert.equal(h.get('proxy-region').disabled,true);
+  assert.equal(h.get('proxy-region').value,'');
+});

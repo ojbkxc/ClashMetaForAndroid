@@ -125,7 +125,14 @@ jobs:
           set -euo pipefail
           rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
           rustup target add --toolchain "$RUST_VERSION" "${{ matrix.target }}"
-          rustup run "$RUST_VERSION" rustc -vV
+          host="$(rustup run "$RUST_VERSION" rustc -vV | sed -n 's/^host: //p')"
+          test -n "$host"
+          printf 'rustc host=%s target=%s native_smoke=%s\n' "$host" "${{ matrix.target }}" "${{ matrix.native_smoke }}"
+          if [[ "${{ matrix.native_smoke }}" == 'true' ]]; then
+            test "$host" = "${{ matrix.target }}"
+          else
+            test "$host" != "${{ matrix.target }}"
+          fi
 
       - name: Checkout exact pinned meow-rs v0.34.1 source
         shell: bash
@@ -169,7 +176,7 @@ jobs:
             cargo +"$RUST_VERSION" test --locked --no-default-features --features desktop-gui --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}"
           fi
 
-      - name: Verify stopped website candidate against pinned native Linux core
+      - name: Verify local website, region and history data against pinned native Linux core
         if: runner.os == 'Linux' && matrix.native_smoke
         shell: bash
         env:
@@ -177,7 +184,9 @@ jobs:
         run: |
           set -euo pipefail
           export LXSEEK_REAL_MEOW_TEST_BIN="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow"
-          cargo +"$RUST_VERSION" test --locked --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}" core::tests::website_candidate_pinned_native_loopback_readback -- --ignored --exact
+          for fixture in website_candidate_pinned_native_loopback_readback website_candidate_pinned_native_http_data_plane country_candidate_pinned_native_loopback_failover profile_ledger_pinned_native_loopback_isolation_and_authorized_clear raw_fallback_pinned_native_ledger_off_preserves_shared_sentinel; do
+            cargo +"$RUST_VERSION" test --locked --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}" "core::tests::$fixture" -- --ignored --exact
+          done
 
       - name: Build lxseek-desktop
         shell: bash

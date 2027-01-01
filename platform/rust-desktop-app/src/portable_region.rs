@@ -69,10 +69,11 @@ impl Model {
         // Supplementary case-changing text has no proven JVM/Android
         // equivalence here. Only regional indicators are admitted in that
         // range; all other supplementary labels remain unclassified.
-        if name.is_empty() || name.len()>512 || name.chars().any(|c|c.is_control() ||
-            (c as u32>0xffff && !(0x1f1e6..=0x1f1ff).contains(&(c as u32)))) {
+        if name.is_empty() || name.len()>512 || name.chars().any(char::is_control) {
             return (vec![],None)
         }
+        let automatic_eligible = !name.chars().any(|c| c as u32>0xffff &&
+            !(0x1f1e6..=0x1f1ff).contains(&(c as u32)));
         let raw:Vec<u16>=name.encode_utf16().collect();
         let folded:Vec<u16>=raw.iter().map(|c|*self.fold.get(c).unwrap_or(c)).collect();
         let mut candidates=BTreeSet::new();
@@ -91,7 +92,7 @@ impl Model {
             } else { matches_term(&raw,&folded,&term.raw,&term.folded,true) };
             if exact {automatic.insert(term.id);}
         }
-        let unique=if broad.len()==1 {
+        let unique=if automatic_eligible && broad.len()==1 {
             let index=*broad.iter().next().unwrap();
             automatic.contains(&index).then(||self.ids[index].clone())
         } else {None};
@@ -130,6 +131,35 @@ pub(crate) fn known_region(id:&str)->bool {
     model().is_some_and(|m|m.ids.iter().any(|x|x==id))
 }
 
+/// Live node-name projection for browsing only. No IP/location assertion or
+/// static routing eligibility. The UI consumes the same canonical IDs and
+/// broad versus automatic classification; groups/builtins are not leaves.
+/// Failure/over-capacity does not hide the ordinary node catalogue.
+pub(crate) fn project_live_catalogue(value: &serde_json::Value) -> Option<serde_json::Value> {
+    use serde_json::{json, Map, Value};
+    const MAX_ENTRIES:usize=8192;
+    let model=model()?;
+    let rows=value.get("proxies")?.as_object()?;
+    if rows.len()>MAX_ENTRIES {return None}
+    let mut nodes=Map::new();
+    let mut available=BTreeSet::new();
+    for (key,row) in rows {
+        if row.get("name").and_then(Value::as_str)!=Some(key.as_str()) ||
+            row.get("all").is_some() || row.get("now").is_some() ||
+            !matches!(row.get("type").and_then(Value::as_str),
+                Some("Shadowsocks"|"Socks5"|"Http"|"Vmess"|"Vless"|"Trojan"|
+                    "Hysteria2"|"TrustTunnel"|"AnyTLS"|"Snell"|"WireGuard"|"Tailscale"|"Masque"|"Tuic")) {
+            continue;
+        }
+        let (broad,automatic)=model.classify(key);
+        if broad.is_empty(){continue}
+        available.extend(broad.iter().cloned());
+        nodes.insert(key.clone(),json!({"broad":broad,"automatic":automatic}));
+    }
+    let order=model.ids.iter().filter(|id|available.contains(*id)).collect::<Vec<_>>();
+    Some(json!({"version":1,"order":order,"nodes":nodes}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +177,28 @@ mod tests {
         assert!(count>=30);
         assert_eq!(automatic_region("🇯🇵 1"),Some("JP".into()));
         assert!(automatic_region("🇯🇵 🚀1").is_none());
+        assert_eq!(m.classify("🇯🇵 🚀1").0, ["JP"]);
         assert!(!known_region("XX"));
     }
+    #[test]
+    fn live_projection_excludes_groups_builtins_and_keeps_ambiguous_browsing() {
+        let v=serde_json::json!({"proxies":{
+            "日本1":{"name":"日本1","type":"AnyTLS"},
+            "🇯🇵 🚀1":{"name":"🇯🇵 🚀1","type":"Vless"},
+            "US 日本1":{"name":"US 日本1","type":"Http"},
+            "香港 Group":{"name":"香港 Group","type":"Selector","all":["日本1"],"now":"日本1"},
+            "美国 DIRECT":{"name":"美国 DIRECT","type":"Direct"},
+            "香港 fake":{"name":"wrong","type":"AnyTLS"}
+        }});
+        let got=project_live_catalogue(&v).unwrap();
+        assert_eq!(got["order"],serde_json::json!(["JP","US"]));
+        assert_eq!(got["nodes"]["日本1"]["automatic"],"JP");
+        assert_eq!(got["nodes"]["US 日本1"]["broad"],serde_json::json!(["JP","US"]));
+        assert!(got["nodes"]["US 日本1"]["automatic"].is_null());
+        assert!(got["nodes"]["🇯🇵 🚀1"]["automatic"].is_null());
+        assert!(got["nodes"].get("香港 Group").is_none());
+        assert!(got["nodes"].get("美国 DIRECT").is_none());
+        assert!(got["nodes"].get("香港 fake").is_none());
+    }
+
 }

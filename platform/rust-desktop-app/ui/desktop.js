@@ -543,6 +543,55 @@
     }
   }
 
+  let selectedProxyRegion = "";
+  function regionName(id) {
+    try { return new Intl.DisplayNames(["zh-CN"], {type:"region"}).of(id) || id; }
+    catch (_) { return id; }
+  }
+
+  function renderProxyRegion(catalogue, group) {
+    const control = $("proxy-region");
+    const receipt = catalogue?.regionModel;
+    const nodes = receipt?.nodes;
+    const order = receipt?.order;
+    const valid = receipt?.version === 1 && Array.isArray(order) &&
+      new Set(order).size === order.length && order.every(id => /^[A-Z]{2}$/.test(id)) &&
+      nodes && typeof nodes === "object" && !Array.isArray(nodes);
+    const counts = new Map();
+    const groupMembers = [...new Set(group?.all || [])];
+    if (valid) {
+      for (const name of groupMembers) {
+        const item = Object.hasOwn(nodes,name) ? nodes[name] : null;
+        if (!Array.isArray(item?.broad)) continue;
+        for (const id of new Set(item.broad)) {
+          if (order.includes(id)) counts.set(id,(counts.get(id)||0)+1);
+        }
+      }
+    }
+    if (group && (!valid || !counts.has(selectedProxyRegion))) selectedProxyRegion = "";
+    control.innerHTML = "";
+    const all = document.createElement("option");
+    all.value = "";
+    all.textContent = group ? `全部地区 (${groupMembers.length})` : "全部地区";
+    control.append(all);
+    if (valid) {
+      for (const id of order) {
+        const count = counts.get(id);
+        if (!count) continue;
+        const opt=document.createElement("option");
+        opt.value=id;
+        opt.textContent=`${regionName(id)} (${count})`;
+        control.append(opt);
+      }
+    }
+    control.value = valid && group ? selectedProxyRegion : "";
+    control.disabled = !valid || counts.size === 0;
+    return valid && group && selectedProxyRegion
+      ? new Set(groupMembers.filter(name => Object.hasOwn(nodes,name) &&
+          Array.isArray(nodes[name]?.broad) && nodes[name].broad.includes(selectedProxyRegion)))
+      : null;
+  }
+
   function renderProxies() {
     const empty = $("proxies-empty");
     const grid = $("proxies-grid");
@@ -560,6 +609,7 @@
     $("btn-test-all-proxies").textContent = proxyBatch ? "测速中…" : "全部测速";
     select.disabled = !groups.length;
     if (!groups.length) {
+      renderProxyRegion(null,null);
       select.innerHTML = "";
       empty.hidden = false;
       $("proxies-empty-title").textContent = current ? "暂无可选节点组"
@@ -585,7 +635,9 @@
     const activeGroup = map[currentGroup];
     const query = ($("proxy-search").value || "").trim().toLowerCase();
     const sortByDelay = $("proxy-sort-delay").checked;
+    const filteredMembers=renderProxyRegion(catalogue,activeGroup);
     let nodes = activeGroup.all.map((name) => map[name] || { name, type: "Node", history: [] });
+    if (filteredMembers) nodes=nodes.filter(n=>filteredMembers.has(n.name));
     if (query) {
       nodes = nodes.filter((n) => `${n.name} ${n.type || ""}`.toLowerCase().includes(query));
     }
@@ -599,6 +651,11 @@
       });
     }
 
+    if (!nodes.length) {
+      empty.hidden=false;
+      $("proxies-empty-title").textContent="暂无匹配节点";
+      $("proxies-empty-detail").textContent="试试清空搜索或地区筛选。";
+    }
     for (const node of nodes) {
       const card = document.createElement("button");
       card.type = "button";
@@ -1201,6 +1258,7 @@
   $("btn-refresh-proxies").onclick = refreshProxies;
   $("group-select").onchange = (ev) => { currentGroup = ev.target.value; renderProxies(); };
   $("proxy-search").oninput = renderProxies;
+  $("proxy-region").onchange = (ev) => { selectedProxyRegion=ev.target.value; renderProxies(); };
   $("proxy-sort-delay").onchange = renderProxies;
 
   $("btn-test-all-proxies").onclick = async () => {

@@ -970,12 +970,24 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             }
         }
         ("GET", "/api/proxies") => {
+            let Some(scope)=state.core.exit_proxy_scope() else {
+                return write_err(stream,"409 Conflict","core control scope unavailable");
+            };
             let client = match state.core.api_client() {
                 Ok(c) => c,
                 Err(e) => return write_err(stream, "409 Conflict", &e),
             };
             match client.proxies() {
-                Ok(data) => write_json(stream, "200 OK", &data),
+                Ok(mut data) => {
+                    let projection=crate::portable_region::project_live_catalogue(&data);
+                    if state.core.exit_proxy_scope().as_ref()!=Some(&scope) {
+                        return write_err(stream,"409 Conflict","core control scope changed");
+                    }
+                    if let Some(map)=data.as_object_mut() {
+                        map.insert("regionModel".to_owned(),projection.unwrap_or(Value::Null));
+                    }
+                    write_json(stream,"200 OK",&data)
+                }
                 Err(e) => write_err(stream, "502 Bad Gateway", &e),
             }
         }
