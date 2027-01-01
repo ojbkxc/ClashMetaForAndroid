@@ -64,6 +64,62 @@ class Plan:
         return hashlib.sha256(data).hexdigest()
 
 
+@dataclass(frozen=True)
+class AndroidPartialPlan(Plan):
+    """Distinct reviewed plan type. Original desktop asset IDs are immutable."""
+    desktop_source: str
+    signed_pair_receipt_sha256: str
+    signing_preflight_sha256: str
+    preserved_backup: tuple[tuple[str, int, str], ...]
+
+
+def verify_plan_backup(plan, backup_dir):
+    need(roles.check_file_inventory(backup_dir, plan.version, "combined") == mapping(plan.backup),
+         "backup no longer matches reviewed plan")
+    if type(plan) is AndroidPartialPlan:
+        need(roles.check_file_inventory(backup_dir.parent / "preserved-v203", "2.0.3", "android")
+             == mapping(plan.preserved_backup), "preserved backup no longer matches plan")
+
+
+def android_partial_notes(version, code, source, desktop_source):
+    need(android.commit_sha(source) and android.commit_sha(desktop_source) and source != desktop_source,
+         "invalid partial generation sources")
+    return android.release_notes(version, code, source) + (
+        "\n## 各平台构建来源\n\n"
+        f"- Android Go 和纯 Rust：本次源码 {source}，内部版本 {code}。\n"
+        f"- Windows、macOS、Linux：保留先前已验证的桌面制品，源码 {desktop_source}。"
+        "本次未重新构建或替换这些平台，桌面校验清单及资产保持原样。\n"
+        "- 发布标签指向 Android 新源码；桌面制品不是本次同源新构建。\n"
+        f"<!-- desktop-source: {desktop_source} -->\n"
+    )
+
+
+def validate_partial_plan(plan):
+    android_names = roles.role_names(plan.version, "android")
+    desktop_names = roles.role_names(plan.version, "desktop")
+    backup, candidate = mapping(plan.backup), mapping(plan.candidate)
+    need(plan.version == "2.0.4" and plan.code == 200050
+         and plan.previous.release.body.count("<!-- android-version-code:") == 1
+         and "<!-- android-version-code: 200049 -->" in plan.previous.release.body
+         and "<!-- android-rust-version-code:" not in plan.previous.release.body
+         and "<!-- android-rust-pure-version-code:" not in plan.previous.release.body
+         and plan.previous.release.tag == "v2.0.4"
+         and plan.previous.tag_sha == plan.previous.release.source
+         and plan.previous.latest_id == plan.previous.release.id
+         and plan.previous.preserved.tag == "v2.0.3"
+         and plan.previous.preserved_tag_sha == plan.previous.preserved.source
+         and plan.source != plan.previous.release.source
+         and set(backup) == set(candidate) == android_names | desktop_names
+         and all(candidate[n] == backup[n] for n in desktop_names)
+         and backup == inventory(plan.previous.release)
+         and mapping(plan.preserved_backup) == inventory(plan.previous.preserved)
+         and android.sha_hex(plan.signed_pair_receipt_sha256)
+         and android.sha_hex(plan.signing_preflight_sha256)
+         and plan.new_title == android.asset_names(plan.version)["title"]
+         and plan.new_body == android_partial_notes(plan.version, plan.code, plan.source, plan.desktop_source),
+         "invalid Android-only review plan")
+
+
 def rows(measured):
     return tuple((name, size, digest) for name, (size, digest) in sorted(measured.items()))
 
@@ -145,6 +201,9 @@ class Lease:
     all automatic rollback. Real APIs cannot provide an atomic multi-asset CAS.
     """
     def __init__(self, plan, approved_digest, initial):
+        need(type(plan) in (Plan, AndroidPartialPlan), "unknown replacement plan type")
+        if type(plan) is AndroidPartialPlan:
+            validate_partial_plan(plan)
         need(approved_digest == plan.digest(), "unapproved replacement plan")
         need(initial == plan.previous, "old lease changed since plan")
         self.plan = plan
@@ -174,27 +233,66 @@ class Lease:
         have = self._files()
         baseline = numbered(p.previous.release)
         target = mapping(p.backup if self.rollback_mode else p.candidate)
-        for name in sorted(target):
+        mutable = (roles.role_names(p.version, "android")
+                   if type(p) is AndroidPartialPlan else set(target))
+        # A preserved desktop row must retain its ID, bytes, state and URL.
+        if type(p) is AndroidPartialPlan:
+            need(all(have.get(n) == baseline[n] for n in set(target) - mutable),
+                 "immutable desktop asset changed")
+        def desired(name):
+            return self.restored.get(name, baseline[name]) if self.rollback_mode else self.new.get(name)
+
+        def delete_owned(name):
+            current = have[name]
+            owned = self.new.get(name) if self.rollback_mode else baseline[name]
+            # Rollback may delete only acknowledged new uploads.
+            need(current == owned, "unowned asset refuses deletion")
+            return Action("delete", name, current.id)
+
+        def one(name):
             current = have.get(name)
-            desired_id = (self.restored.get(name, baseline[name]) if self.rollback_mode else self.new.get(name))
-            if current is not None and current == desired_id:
-                continue
+            if current is not None and current == desired(name):
+                return None
             if current is not None:
-                owned = self.new.get(name) if self.rollback_mode else baseline[name]
-                # Rollback may delete ONLY uploads produced and acknowledged by
-                # this lease. Existing or restored original bytes are never deleted.
-                need(current == owned, "unowned asset refuses deletion")
-                self.pending = Action("delete", name, current.id)
-                return self.pending
+                return delete_owned(name)
             size, digest = target[name]
-            self.pending = Action("upload", name, size=size, digest=digest)
-            return self.pending
+            return Action("upload", name, size=size, digest=digest)
+
+        if type(p) is AndroidPartialPlan:
+            names = android.asset_names(p.version)
+            # The manual Rust pair is handled first on forward. During
+            # rollback hide the Go checksum first if that pair was changed.
+            engines = ("go", "rust") if self.rollback_mode else ("rust", "go")
+            for engine in engines:
+                apk, checksum = names[engine], names[engine + "_sha"]
+                if have.get(apk) != desired(apk) or have.get(apk) is None:
+                    # Never expose a checksum while its canonical APK is being
+                    # replaced. Restore it only after the intended APK exists.
+                    if checksum in have:
+                        self.pending = delete_owned(checksum)
+                    else:
+                        self.pending = one(apk)
+                else:
+                    self.pending = one(checksum)
+                if self.pending is not None:
+                    return self.pending
+        else:
+            # Original all-21 transaction ordering remains unchanged.
+            for name in sorted(mutable):
+                self.pending = one(name)
+                if self.pending is not None:
+                    return self.pending
 
         want_source = p.previous.release.source if self.rollback_mode else p.source
         want_title = p.previous.release.title if self.rollback_mode else p.new_title
         want_body = p.previous.release.body if self.rollback_mode else p.new_body
         current = self.current.release
-        if (current.source, current.title, current.body) != (want_source, want_title, want_body):
+        # Partial publication keeps the old Go updater marker until all four
+        # canonical Android bytes and the tag are replaced. This is still not
+        # atomic: clients may see mismatched assets, which the updater rejects.
+        if type(p) is AndroidPartialPlan and self.current.tag_sha != want_source:
+            self.pending = Action("tag", source=want_source)
+        elif (current.source, current.title, current.body) != (want_source, want_title, want_body):
             self.pending = Action("metadata", source=want_source, title=want_title, body=want_body)
         elif self.current.tag_sha != want_source:
             self.pending = Action("tag", source=want_source)
@@ -252,8 +350,7 @@ class Lease:
     def begin_rollback(self, live, backup_dir):
         self._safe(live)
         need(self.pending is None and not self.rollback_mode, "cannot reconcile pending/second rollback")
-        need(roles.check_file_inventory(backup_dir, self.plan.version, "combined")
-             == mapping(self.plan.backup), "backup changed; refuse rollback")
+        verify_plan_backup(self.plan, backup_dir)
         self.rollback_mode = True
 
     def verify_finished(self, live, api_bytes, public_bytes):

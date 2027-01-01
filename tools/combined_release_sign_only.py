@@ -31,8 +31,9 @@ def old_version_code(body):
     return int(markers[0])
 
 
-def read_lease(api, version, code, release_id, old_source, old_code):
-    need(api.main_sha() == api.source and version != "2.0.3"
+def read_lease(api, version, code, release_id, old_source, old_code, *, controller_sha=None):
+    need(api.main_sha() == (controller_sha if controller_sha is not None else api.source)
+         and (controller_sha is None or android.commit_sha(controller_sha)) and version != "2.0.3"
          and android.oid(release_id) and android.commit_sha(old_source)
          and old_source != api.source and android.MIN_CODE < old_code < code <= android.MAX_CODE,
          "invalid combined signing source or version")

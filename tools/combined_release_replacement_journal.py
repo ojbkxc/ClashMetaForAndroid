@@ -130,8 +130,7 @@ def replay(plan, approved_digest, records, backup_dir):
     need(header["kind"] == "header" and canonical(header["payload"]) == canonical({"schema":1,"plan":approved_digest,
          "offline_only":True}), "journal plan/header mismatch")
     # Original backup must still independently match the reviewed old bytes.
-    need(roles.check_file_inventory(backup_dir, plan.version, "combined") == model.mapping(plan.backup),
-         "journal backup no longer matches reviewed plan")
+    model.verify_plan_backup(plan, backup_dir)
     lease = model.Lease(plan, approved_digest, plan.previous)
     for event in records[1:]:
         kind, payload = event["kind"], event["payload"]
@@ -222,8 +221,7 @@ class Journal:
             fcntl.flock(self.fd, (fcntl.LOCK_EX if writable else fcntl.LOCK_SH) | fcntl.LOCK_NB)
             if create:
                 self.lease = model.Lease(plan, approved_digest, plan.previous)
-                need(roles.check_file_inventory(self.backup_dir, plan.version, "combined") ==
-                     model.mapping(plan.backup), "journal backup changed")
+                model.verify_plan_backup(plan, self.backup_dir)
                 self._append("header", {"schema":1,"plan":approved_digest,"offline_only":True})
                 _sync_dir(self.directory)
             else:
