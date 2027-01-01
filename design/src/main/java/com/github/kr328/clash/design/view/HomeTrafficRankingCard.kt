@@ -22,7 +22,9 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.graphics.drawable.toBitmap
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.github.kr328.clash.core.model.ActiveConnectionPageWire
 import com.github.kr328.clash.core.model.ActiveTrafficRanking
+import com.github.kr328.clash.design.ConnectionsDesign
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.util.resolveThemedColor
 import com.github.kr328.clash.design.model.HomeAllowanceFormat
@@ -50,8 +52,7 @@ import kotlin.math.roundToInt
 class HomeTrafficRankingCard @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
 ) : LinearLayout(context, attrs) {
-    // Nodes tab intentionally replaced by the Connections entry per user product decision.
-    enum class Group { Apps, Websites }
+    enum class Group { Apps, Websites, Connections }
 
     private val primary = context.resolveThemedColor(com.google.android.material.R.attr.colorOnSurface)
     private val muted = context.resolveThemedColor(R.attr.colorTextSecondary)
@@ -86,36 +87,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private var jobs: CoroutineScope? = null
 
     private val tabs: List<TextView>
-    private val connectionsLabel = text(13f, muted, medium = true).apply {
-        setText(R.string.home_rank_connections)
-        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-    }
-    private val connectionsChevron = ImageView(context).apply {
-        setImageResource(R.drawable.ic_home_chevron)
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-    private val connectionsTab = LinearLayout(context).apply {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER
-        minimumWidth = dp(48)
-        minimumHeight = dp(48)
-        setPadding(dp(4), dp(8), dp(4), dp(8))
-        isFocusable = true
-        isClickable = true
-        contentDescription = context.getString(R.string.connection_tools_connections)
-        background = RippleDrawable(
-            ColorStateList.valueOf(primary and 0x14ffffff),
-            null,
-            GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(0xffffffff.toInt())
-            },
-        )
-        addView(connectionsLabel)
-        addView(connectionsChevron, LayoutParams(dp(12), dp(12)).apply { marginStart = dp(2) })
-        visibility = GONE
-    }
+    private var lastRanking = Group.Apps
     private val scope = text(12f, muted).apply {
         visibility = GONE
     }
@@ -139,6 +111,10 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         isClickable = true
         visibility = GONE
         setOnClickListener {
+            if (group == Group.Connections) {
+                refreshConnections()
+                return@setOnClickListener
+            }
             val view = historyView()
             if (view.canClear) showHistoryClearConfirmation()
             else if (view.status == HomeTrafficHistoryPresentation.Status.PREVIOUS ||
@@ -160,7 +136,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private val hint = text(12f, muted).apply {
         setPadding(dp(2), dp(4), dp(2), dp(4))
     }
-    private val list = LinearLayout(context).apply {
+    private fun rankingList() = LinearLayout(context).apply {
         orientation = VERTICAL
         showDividers = SHOW_DIVIDER_MIDDLE
         dividerDrawable = InsetDrawable(
@@ -171,6 +147,9 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             dp(42), 0, 0, 0,
         )
     }
+    private val list = rankingList()
+    private val connectionList = rankingList().apply { visibility = GONE }
+    val connections: ConnectionsDesign = ConnectionsDesign(context, scope, historyAction, connectionList, ::connectionRow)
     private val moreDivider = View(context).apply {
         setBackgroundColor(stroke)
         visibility = GONE
@@ -244,7 +223,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites)
+        tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites, R.string.home_rank_connections)
             .mapIndexed { index, label ->
                 text(13f, muted, medium = true).apply {
                     setText(label)
@@ -259,13 +238,20 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                     selector.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f))
                     setOnClickListener {
                         if (group.ordinal == index) return@setOnClickListener
-                        group = Group.values()[index]
+                        val selected = Group.values()[index]
+                        if (selected == Group.Connections) {
+                            if (!hasVisibleRanking(verifiedProfile)) return@setOnClickListener
+                            lastRanking = group
+                        } else {
+                            leaveConnections()
+                        }
+                        group = selected
                         expanded = false
                         render()
+                        if (group == Group.Connections) refreshConnections()
                     }
                 }
             }
-        selector.addView(connectionsTab, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f))
         // Natural labels remain readable at large fonts; fill the row when they fit.
         addView(HorizontalScrollView(context).apply {
             isFillViewport = true
@@ -275,6 +261,8 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         addView(View(context).apply { setBackgroundColor(stroke) }, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)))
         addView(hint, spaced(8))
         addView(list, spaced(2))
+        addView(connectionList, spaced(2))
+        addView(connections.pager, spaced(2))
         addView(moreDivider, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(2) })
         more.apply {
             gravity = Gravity.CENTER
@@ -292,13 +280,20 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         verifiedProfile != null && liveReadProfile == verifiedProfile &&
             confirmedHistoryScope?.profileId?.toString() == verifiedProfile)
 
-    fun setOnOpenConnectionsListener(onClick: () -> Unit) {
-        connectionsTab.setOnClickListener {
-            if (hasVisibleRanking(verifiedProfile)) onClick()
-        }
+    private fun refreshConnections() {
+        connections.onRequest(ConnectionsDesign.Request.Refresh)
     }
 
-    fun hasVisibleRanking(profileId: String?): Boolean {
+    private fun leaveConnections() {
+        if (group != Group.Connections) return
+        group = lastRanking
+        connections.onRequest(ConnectionsDesign.Request.Close)
+    }
+
+    fun connectionsVisible(profileId: String?): Boolean =
+        group == Group.Connections && hasVisibleRanking(profileId)
+
+    private fun hasVisibleRanking(profileId: String?): Boolean {
         val past = historyView()
         return if (past.visible) isShown && profileId != null &&
             profileId == liveReadProfile && past.canOpenActiveConnections
@@ -318,6 +313,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         confirmedHistoryScope = scope
         history.confirmScope(scope)
         if (changed) {
+            leaveConnections()
             historyReadTicket = null
             historyDialog?.dismiss()
             render()
@@ -325,6 +321,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     }
 
     fun invalidateHistoryScope() {
+        leaveConnections()
         confirmedHistoryScope = null
         historyReadTicket = null
         history.invalidateScopeConfirmation()
@@ -333,6 +330,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     }
 
     fun pauseHistory() {
+        leaveConnections()
         historyReadTicket = null
         history.pause()
         historyDialog?.dismiss()
@@ -389,13 +387,17 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     }
 
     fun confirmProfile(profileId: String?) {
-        if (verifiedProfile != profileId) liveReadProfile = null
+        if (verifiedProfile != profileId) {
+            leaveConnections()
+            liveReadProfile = null
+        }
         verifiedProfile = profileId
         presentation.confirmProfile(profileId)
         renderPresentation()
     }
 
     fun invalidateProfileConfirmation() {
+        leaveConnections()
         verifiedProfile = null
         liveReadProfile = null
         presentation.invalidateProfileConfirmation()
@@ -403,6 +405,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     }
 
     fun pause() {
+        leaveConnections()
         val changedLiveRead = liveReadProfile != null
         liveReadProfile = null
         presentation.pause()
@@ -421,12 +424,17 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private fun renderPresentation() {
         val observed = presentation.snapshot
         val observedLive = presentation.live
-        if (snapshot == observed && live == observedLive) return
+        if (snapshot == observed && live == observedLive) {
+            if (previousTabState?.first != group) render()
+            return
+        }
         val previous = snapshot
         if (observed == null || previous == null || previous.profileId != observed.profileId ||
             previous.generation != observed.generation) {
             expanded = false
-            if (observed != null && ranked(observed, group).isEmpty()) {
+            if (previous != null && observed != null && previous.generation != observed.generation)
+                leaveConnections()
+            if (group != Group.Connections && observed != null && ranked(observed, group).isEmpty()) {
                 // A newly observed scope starts on a category with real data.
                 group = Group.values().firstOrNull { ranked(observed, it).isNotEmpty() } ?: Group.Apps
             }
@@ -440,11 +448,13 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         HomeTrafficRankingDisplay.positiveRows(when (group) {
             Group.Apps -> data.applications
             Group.Websites -> data.websites
+            Group.Connections -> emptyList()
         })
 
-    private data class DisplayRow(val name: String, val upload: Long, val download: Long, val other: Boolean = false) {
-        val bytes: Long get() = if (Long.MAX_VALUE - upload < download) Long.MAX_VALUE else upload + download
-    }
+    private data class DisplayRow(val name: String, val upload: Long, val download: Long, val other: Boolean = false)
+
+    private fun totalBytes(upload: Long, download: Long): String =
+        HomeAllowanceFormat.bytes(if (Long.MAX_VALUE - upload < download) Long.MAX_VALUE else upload + download)
 
     private fun stylePeriodTab(tab: TextView, selected: Boolean, enabled: Boolean) {
         tab.isSelected = selected
@@ -474,6 +484,9 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val past = historyView()
         renderedHistoryStatus = past.status
         val hasSnapshot = past.visible || snapshot != null
+        val canOpen = if (past.visible) past.canOpenActiveConnections else live
+        if (!canOpen) leaveConnections()
+        val showingConnections = group == Group.Connections
         val periodEnabled = past.visible && past.status != HomeTrafficHistoryPresentation.Status.CLEARING &&
             past.status != HomeTrafficHistoryPresentation.Status.CLEAR_CONFIRMATION
         val periodState = past.period to periodEnabled
@@ -481,30 +494,39 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             stylePeriodTab(tab, HomeTrafficHistoryPresentation.periodOrder[index] == past.period, periodEnabled)
         }
         previousPeriodState = periodState
-        periodSelector.visibility = if (past.visible) VISIBLE else GONE
         val tabState = group to hasSnapshot
         if (tabState != previousTabState) tabs.forEachIndexed { i, tab ->
             styleCategoryTab(tab, group.ordinal == i, hasSnapshot)
         }
         previousTabState = tabState
-        val data = snapshot
-        val canOpen = if (past.visible) past.canOpenActiveConnections else live
-        connectionsTab.visibility = if (hasSnapshot) VISIBLE else GONE
-        connectionsTab.isEnabled = canOpen
-        val connColor = if (canOpen) primary else muted
-        connectionsLabel.setTextColor(connColor)
-        connectionsLabel.alpha = if (canOpen) 0.85f else 0.45f
-        connectionsChevron.imageTintList = ColorStateList.valueOf(connColor)
-        connectionsChevron.alpha = if (canOpen) 0.55f else 0.30f
-        historyAction.visibility = if (past.visible) VISIBLE else GONE
-        val canRefresh = past.status == HomeTrafficHistoryPresentation.Status.PREVIOUS ||
+        tabs[Group.Connections.ordinal].apply {
+            isEnabled = canOpen
+            alpha = if (canOpen) 1f else 0.45f
+        }
+        visibility = if (hasSnapshot) VISIBLE else GONE
+        list.visibility = if (showingConnections) GONE else VISIBLE
+        connectionList.visibility = if (showingConnections) VISIBLE else GONE
+        val canRefresh = showingConnections || past.status == HomeTrafficHistoryPresentation.Status.PREVIOUS ||
             past.status == HomeTrafficHistoryPresentation.Status.UNAVAILABLE
-        historyAction.isEnabled = past.canClear || canRefresh && historyReadTicket == null
         if (historyActionRefresh != canRefresh) {
             historyActionRefresh = canRefresh
             historyAction.setImageResource(if (canRefresh) R.drawable.ic_home_sync_outline else R.drawable.ic_home_broom)
             historyAction.contentDescription = context.getString(if (canRefresh) R.string.refresh else R.string.home_history_clear)
         }
+        if (showingConnections) {
+            // Ranking ticks must not replace the current page, expanded rows or loading state.
+            periodSelector.visibility = GONE
+            historyAction.visibility = VISIBLE
+            scope.visibility = VISIBLE
+            hint.visibility = GONE
+            more.visibility = GONE
+            moreDivider.visibility = GONE
+            return
+        }
+        val data = snapshot
+        periodSelector.visibility = if (past.visible) VISIBLE else GONE
+        historyAction.visibility = if (past.visible) VISIBLE else GONE
+        historyAction.isEnabled = past.canClear || canRefresh && historyReadTicket == null
         historyAction.alpha = if (historyAction.isEnabled) 1f else 0.36f
         val scopeRes = when {
             past.visible -> when (past.status) {
@@ -521,6 +543,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val dimension = when (group) {
             Group.Apps -> TrafficHistoryDimension.APPLICATION
             Group.Websites -> TrafficHistoryDimension.WEBSITE
+            Group.Connections -> return
         }
         // Never mix live/cached session rows into a confirmed historical period.
         val valid = if (past.visible) past.data?.rows?.get(dimension).orEmpty().map {
@@ -552,7 +575,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
                 row.bar.progress = 0
             } else {
                 row.bindIdentity(group, HomeTrafficRankingDisplay.safeName(value.name), value.other, past.visible)
-                row.total.setTextIfChanged(HomeAllowanceFormat.bytes(value.bytes))
+                row.total.setTextIfChanged(totalBytes(value.upload, value.download))
                 val upload = HomeAllowanceFormat.bytes(value.upload)
                 val download = HomeAllowanceFormat.bytes(value.download)
                 row.bytes.setTextIfChanged(context.getString(R.string.home_rank_bytes, upload, download))
@@ -566,7 +589,6 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         more.visibility = if (showMore) VISIBLE else GONE
         more.setTextIfChanged(if (expanded) context.getString(R.string.home_rank_less)
             else context.getString(R.string.home_rank_more, valid.size))
-        visibility = if (hasSnapshot) VISIBLE else GONE
     }
 
     override fun onAttachedToWindow() {
@@ -576,6 +598,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        leaveConnections()
         historyDialog?.dismiss()
         jobs?.cancel()
         jobs = null
@@ -587,7 +610,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
     private data class RowIdentity(val group: Group, val name: String, val other: Boolean, val historical: Boolean)
 
     private class Row(
-        val container: LinearLayout, val icon: ImageView, val name: TextView, val total: TextView,
+        val container: LinearLayout, val details: LinearLayout, val icon: ImageView, val name: TextView, val total: TextView,
         val bytes: TextView, val bar: com.google.android.material.progressindicator.LinearProgressIndicator,
     ) {
         var key: RowIdentity? = null
@@ -609,6 +632,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         val (symbol, unknown) = when (category) {
             Group.Apps -> R.drawable.ic_baseline_apps to R.string.home_rank_unknown_app
             Group.Websites -> R.drawable.ic_settings_globe_line to R.string.home_rank_unknown_site
+            Group.Connections -> R.drawable.ic_settings_network_line to R.string.connection_details_unknown
         }
         icon.imageTintList = ColorStateList.valueOf(muted)
         icon.background = GradientDrawable().apply {
@@ -658,6 +682,50 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
         }
     }
 
+    private fun connectionRow(value: ActiveConnectionPageWire.Row, progress: Int): View {
+        val row = row()
+        row.bindIdentity(Group.Connections, connections.state(value.destination, value.destinationState), false, false)
+        val app = text(12f, muted).apply {
+            text = connections.state(value.app, value.appState)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        row.details.addView(app, 1, spaced(2))
+        val upload = value.upload
+        val download = value.download
+        val missing = connections.state(null, value.counterState)
+        val up = upload?.let { HomeAllowanceFormat.bytes(it) } ?: missing
+        val down = download?.let { HomeAllowanceFormat.bytes(it) } ?: missing
+        row.bytes.text = context.getString(R.string.home_rank_bytes, up, down)
+        row.bytes.contentDescription = context.getString(R.string.home_rank_bytes_accessible, up, down)
+        if (upload != null && download != null) {
+            row.total.text = totalBytes(upload, download)
+            row.bar.progress = progress
+        } else {
+            row.total.visibility = GONE
+            row.bar.visibility = GONE
+        }
+        val detail = text(12f, muted).apply { visibility = GONE }
+        row.details.addView(detail, spaced(6))
+        val chevron = ImageView(context).apply {
+            setImageResource(R.drawable.ic_home_chevron)
+            imageTintList = ColorStateList.valueOf(muted)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        row.container.addView(chevron, LayoutParams(dp(16), dp(16)).apply { marginStart = dp(6) })
+        row.container.setBackgroundResource(R.drawable.bg_home_card_press)
+        row.container.isFocusable = true
+        row.container.setOnClickListener {
+            val open = detail.visibility != VISIBLE
+            if (open) detail.text = connections.details(value)
+            detail.visibility = if (open) VISIBLE else GONE
+            row.name.maxLines = if (open) Int.MAX_VALUE else 1
+            app.maxLines = row.name.maxLines
+            chevron.rotation = if (open) 90f else 0f
+        }
+        return row.container
+    }
+
     private fun row(): Row {
         val icon = ImageView(context).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -703,7 +771,7 @@ class HomeTrafficRankingCard @JvmOverloads constructor(
             addView(icon, LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(10) })
             addView(details, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
-        return Row(container, icon, name, total, bytes, bar)
+        return Row(container, details, icon, name, total, bytes, bar)
     }
 
     private fun insetPill(

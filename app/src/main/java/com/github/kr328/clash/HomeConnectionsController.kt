@@ -1,6 +1,6 @@
 package com.github.kr328.clash
 
-import android.os.Bundle
+import android.view.Window
 import android.os.SystemClock
 import android.view.WindowManager
 import com.github.kr328.clash.common.Global
@@ -10,11 +10,16 @@ import com.github.kr328.clash.remote.Remote
 import com.github.kr328.clash.service.remote.IClashManager
 import com.github.kr328.clash.service.remote.IRemoteService
 import kotlinx.coroutines.*
-import kotlinx.coroutines.selects.select
 import java.util.UUID
 
 /** Open/refresh is a user-visible read only; no periodic background collection. */
-class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
+internal class HomeConnectionsController(
+    private val scope: CoroutineScope,
+    private val window: Window,
+    private val page: ConnectionsDesign,
+    private val visibleProfile: () -> String?,
+) {
+    private var ownsSecureFlag = false
     private class Lease(
         val id: String, val profile: String, val remote: IRemoteService, val manager: IClashManager,
         val openedAtMs: Long,
@@ -25,20 +30,18 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
     private var epoch = 0L
     private val navigation = ConnectionPageNavigation()
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        // Connection domains and application identities are sensitive.
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        super.onCreate(savedInstanceState)
-    }
-
-    override fun onStop() {
-        retire(ActiveConnectionPageWire.Status.UNAVAILABLE)
-        super.onStop()
-    }
-
-    override fun onDestroy() {
-        retire(ActiveConnectionPageWire.Status.UNAVAILABLE)
-        super.onDestroy()
+    fun handle(action: ConnectionsDesign.Request) {
+        if (action == ConnectionsDesign.Request.Close) {
+            retire(ActiveConnectionPageWire.Status.UNAVAILABLE)
+            if (ownsSecureFlag) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            ownsSecureFlag = false
+            return
+        }
+        if (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            ownsSecureFlag = true
+        }
+        request(action)
     }
 
     private fun close(old: Lease?) {
@@ -65,25 +68,27 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
         val old = lease
         lease = null
         close(old)
-        design?.clear(status)
+        page.clear(status)
     }
 
-    private fun request(page: ConnectionsDesign, action: ConnectionsDesign.Request) {
-        if (!activityStarted || !clashRunning || isFinishing || isDestroyed) {
+    private fun request(action: ConnectionsDesign.Request) {
+        val expected = visibleProfile()
+        if (expected == null || lease?.let { it.profile != expected } == true) {
             retire(ActiveConnectionPageWire.Status.UNAVAILABLE)
             return
         }
         if (work?.isActive == true) return
-        val ticket = ++epoch
         val existing = lease
         val prior = navigation.current
         val offset = when (action) {
             ConnectionsDesign.Request.Refresh -> 0
             ConnectionsDesign.Request.Next -> navigation.nextOffset() ?: return
             ConnectionsDesign.Request.Previous -> navigation.previousOffset() ?: return
+            ConnectionsDesign.Request.Close -> return
         }
+        val ticket = ++epoch
         page.loading()
-        work = launch {
+        work = scope.launch {
             var provisional: Lease? = null
             try {
                 val result = withTimeoutOrNull(5_000L) {
@@ -94,7 +99,7 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
                             val remote = resource.get()
                             val manager = remote.clash()
                             val profile = remote.profile().queryActive()?.uuid?.toString() ?: return@withContext null
-                            if (!resource.isCurrent(remote)) return@withContext null
+                            if (profile != expected || !resource.isCurrent(remote)) return@withContext null
                             val candidate = Lease(UUID.randomUUID().toString(), profile, remote, manager, SystemClock.elapsedRealtime())
                             // Capture before opening so a cancelled/uncertain RPC can
                             // still issue a close to exactly this prospective lease.
@@ -111,7 +116,11 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
                         if (!resource.isCurrent(selected.remote)) null else selected to wire
                     }
                 }
-                if (!activityStarted || isFinishing || isDestroyed || ticket != epoch) return@launch
+                if (ticket != epoch) return@launch
+                if (visibleProfile() != expected) {
+                    retire(ActiveConnectionPageWire.Status.STALE)
+                    return@launch
+                }
                 if (result == null) {
                     retire(ActiveConnectionPageWire.Status.ERROR)
                     return@launch
@@ -131,43 +140,24 @@ class ConnectionsActivity : BaseActivity<ConnectionsDesign>() {
                 if (existing !== selected) {
                     close(existing)
                     expiry?.cancel()
-                    expiry = this@ConnectionsActivity.launch {
+                    expiry = scope.launch {
                         // Privacy expiry of the local displayed snapshot; no engine read.
                         delay((45_000L - (SystemClock.elapsedRealtime() - selected.openedAtMs)).coerceAtLeast(0L))
                         if (lease === selected) retire(ActiveConnectionPageWire.Status.STALE)
                     }
                 }
                 lease = selected
-                page.show(wire, navigation.hasPrevious)
+                page.show(wire, navigation.hasPrevious, action == ConnectionsDesign.Request.Previous)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (activityStarted && ticket == epoch) retire(ActiveConnectionPageWire.Status.ERROR)
+                if (ticket == epoch) retire(ActiveConnectionPageWire.Status.ERROR)
             } catch (_: LinkageError) {
-                if (activityStarted && ticket == epoch) retire(ActiveConnectionPageWire.Status.UNSUPPORTED)
+                if (ticket == epoch) retire(ActiveConnectionPageWire.Status.UNSUPPORTED)
             } finally {
                 // An open that lost its caller can never become the next screen's lease.
                 provisional?.takeIf { it !== lease }?.let(::close)
                 if (ticket == epoch) work = null
-            }
-        }
-    }
-
-    override suspend fun main() {
-        val page = ConnectionsDesign(this)
-        setContentDesign(page)
-        while (isActive) {
-            select<Unit> {
-                events.onReceive { event ->
-                    when (event) {
-                        Event.ActivityStart -> request(page, ConnectionsDesign.Request.Refresh)
-                        Event.ClashStop, Event.ActivityStop -> retire(ActiveConnectionPageWire.Status.UNAVAILABLE)
-                        Event.ProfileChanged, Event.ProfileLoaded, Event.ServiceRecreated, Event.ClashStart ->
-                            retire(ActiveConnectionPageWire.Status.STALE)
-                        else -> Unit
-                    }
-                }
-                page.requests.onReceive { request(page, it) }
             }
         }
     }

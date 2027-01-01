@@ -1,10 +1,9 @@
 package com.github.kr328.clash
 
+import com.github.kr328.clash.design.model.HomeConnectionSlice
 import java.io.File
-import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
 import org.junit.Test
-import org.w3c.dom.Element
 
 /** Wiring checks for the shared Android surface. Not a device/view-inflation test. */
 class HomeActiveConnectionsEntryTest {
@@ -15,70 +14,64 @@ class HomeActiveConnectionsEntryTest {
     private val card = design.resolve("view/HomeTrafficRankingCard.kt").readText()
     private val main = app.resolve("MainActivity.kt").readText()
 
-    @Test fun onlyHomeCanLaunchExistingNonExportedReadOnlyPageOnExplicitClick() {
-        assertEquals(listOf("MainActivity.kt"), app.walkTopDown().filter { it.extension == "kt" }
-            .filter { it.readText().contains("startActivity(ConnectionsActivity::class.intent)") }
-            .map { it.name }.toList())
-        assertTrue(design.resolve("MainDesign.kt").readText().contains(
-            "binding.homeTrafficRanking.setOnOpenConnectionsListener { request(Request.OpenConnections) }"))
-        val action = main.substringAfter("MainDesign.Request.OpenConnections -> {")
-            .substringBefore("MainDesign.Request.RefreshTrafficHistory ->")
-        assertTrue(action.contains("!connectionsLaunchPending && !isFinishing && !isDestroyed"))
-        assertTrue(action.contains("design.trafficRankingVisibleNow()"))
-        assertTrue(action.contains("design.canOpenActiveConnections(homeReadback.activeProfileId)"))
-        assertTrue(action.contains("connectionsLaunchPending = true"))
-        assertFalse(action.contains("Clash.isRust"))
-        assertTrue(main.substringAfter("Event.ActivityStart -> {").substringBefore("design.markHomeRouteUnconfirmed()")
-            .contains("connectionsLaunchPending = false"))
-        val ns = "http://schemas.android.com/apk/res/android"
-        val nodes = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-            .newDocumentBuilder().parse(repo.resolve("app/src/main/AndroidManifest.xml")).getElementsByTagName("activity")
-        val page = (0 until nodes.length).map { nodes.item(it) as Element }
-            .single { it.getAttributeNS(ns, "name") == ".ConnectionsActivity" }
-        assertEquals("false", page.getAttributeNS(ns, "exported"))
-        val existing = app.resolve("ConnectionsActivity.kt").readText()
-        assertTrue(existing.contains("FLAG_SECURE"))
-        assertTrue(existing.contains("Event.ActivityStart -> request(page, ConnectionsDesign.Request.Refresh)"))
-        assertTrue(existing.contains("Event.ClashStop, Event.ActivityStop -> retire"))
-    }
-
-    @Test fun rankingHeaderUsesRealAccessibleButtonAndKeepsExistingScopeTabsAndExpansion() {
-        val label = card.substringAfter("private val connectionsLabel = text(13f, muted, medium = true).apply {")
-            .substringBefore("private val connectionsChevron")
-        val tab = card.substringAfter("private val connectionsTab = LinearLayout(context).apply {")
-            .substringBefore("private val scope")
-        assertTrue(label.contains("setText(R.string.home_rank_connections)"))
-        assertTrue(tab.contains("minimumWidth = dp(48)"))
-        assertTrue(tab.contains("minimumHeight = dp(48)"))
-        assertTrue(tab.contains("isFocusable = true"))
-        assertTrue(tab.contains("isClickable = true"))
-        assertTrue(tab.contains("contentDescription = context.getString(R.string.connection_tools_connections)"))
-        assertTrue(tab.contains("visibility = GONE"))
-        assertTrue(card.contains("selector.addView(connectionsTab, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f))"))
-        assertTrue(card.contains("addView(HorizontalScrollView(context).apply"))
-        assertTrue(card.contains("isFillViewport = true"))
-        assertFalse(card.contains("openConnections"))
-        assertTrue(card.contains("enum class Group { Apps, Websites }"))
-        assertTrue(card.contains("tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites)"))
-        assertTrue(card.contains("Group.Apps -> data.applications"))
-        assertTrue(card.contains("Group.Websites -> data.websites"))
+    @Test fun thirdTabSharesRankingControlsAndNeverLaunchesAnotherScreen() {
+        assertFalse(main.contains("ConnectionsActivity"))
+        assertFalse(repo.resolve("app/src/main/AndroidManifest.xml").readText().contains(".ConnectionsActivity"))
+        assertFalse(design.resolve("MainDesign.kt").readText().contains("Request.OpenConnections"))
+        assertTrue(card.contains("enum class Group { Apps, Websites, Connections }"))
+        assertTrue(card.contains("tabs = listOf(R.string.home_rank_apps, R.string.home_rank_websites, R.string.home_rank_connections)"))
+        val tabs = card.substringAfter("tabs = listOf(").substringBefore("addView(HorizontalScrollView")
+        for (token in listOf("minimumWidth = dp(48)", "minimumHeight = dp(48)", "isFocusable = true",
+            "isClickable = true", "selector.addView(this", "if (!hasVisibleRanking(verifiedProfile))",
+            "if (group == Group.Connections) refreshConnections()")) assertTrue(token, tabs.contains(token))
+        assertTrue(card.contains("styleCategoryTab(tab, group.ordinal == i, hasSnapshot)"))
+        assertTrue(card.contains("addView(connectionList, spaced(2))"))
+        assertTrue(card.contains("group = lastRanking"))
+        val inline = card.substringAfter("if (showingConnections) {").substringBefore("val data = snapshot")
+        assertTrue(inline.contains("periodSelector.visibility = GONE"))
+        assertTrue(inline.contains("more.visibility = GONE"))
+        assertTrue(inline.contains("return"))
         assertTrue(card.contains("Group.Apps -> TrafficHistoryDimension.APPLICATION"))
         assertTrue(card.contains("Group.Websites -> TrafficHistoryDimension.WEBSITE"))
-        assertFalse(card.contains("Group.Nodes"))
-        val tabs = card.substringAfter("tabs = listOf(").substringBefore("selector.addView(connectionsTab")
-        assertTrue(tabs.contains("minimumWidth = dp(48)"))
-        assertTrue(tabs.contains("minimumHeight = dp(48)"))
-        assertTrue(tabs.contains("selector.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f))"))
-        assertTrue(card.contains("addView(HomeAdaptiveSummaryRow(context).apply"))
-        assertTrue(card.contains("addView(title)"))
-        assertTrue(card.contains("addView(scope)"))
-        assertTrue(card.contains("connectionsTab.visibility = if (hasSnapshot) VISIBLE else GONE"))
-        assertTrue(card.contains("else presentation.canOpenConnections(profileId, isShown)"))
-        assertTrue(card.contains("presentation.observe(snapshot)"))
-        assertTrue(card.contains("connectionsTab.isEnabled = canOpen"))
-        assertTrue(card.contains("!live -> R.string.home_rank_previous_sample"))
-        assertTrue(card.contains("visibility = if (hasSnapshot) VISIBLE else GONE"))
         assertTrue(card.contains("setOnClickListener { expanded = !expanded; render() }"))
-        assertTrue(card.contains("if (hasVisibleRanking(verifiedProfile)) onClick()"))
+    }
+
+    @Test fun userDrivenPageIsBoundToVerifiedForegroundAndRetiredOnExit() {
+        val controller = app.resolve("HomeConnectionsController.kt").readText()
+        assertTrue(main.contains("design.trafficRankingVisibleNow() &&"))
+        assertTrue(main.contains("design.canOpenActiveConnections(it)"))
+        assertTrue(controller.contains("profile != expected || !resource.isCurrent(remote)"))
+        assertTrue(controller.contains("if (ticket != epoch) return@launch"))
+        assertTrue(controller.contains("if (visibleProfile() != expected)"))
+        assertTrue(controller.contains("window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)"))
+        assertTrue(controller.contains("if (ownsSecureFlag) window.clearFlags("))
+        assertTrue(controller.contains("closeActiveConnectionView(old.id)"))
+        assertFalse(controller.contains("while ("))
+        assertTrue(card.contains("connections.onRequest(ConnectionsDesign.Request.Close)"))
+        for (method in listOf("fun pause()", "fun invalidateProfileConfirmation()", "fun invalidateHistoryScope()",
+            "fun onDetachedFromWindow()")) {
+            assertTrue(method, card.substringAfter(method).substringBefore("\n    }").contains("leaveConnections()"))
+        }
+    }
+
+    @Test fun everyBoundedPageIsReachableInBothDirectionsWithoutRepeatingOrSkippingRows() {
+        for (size in 0..32) {
+            val slice = HomeConnectionSlice(size, false)
+            val seen = mutableListOf<Int>()
+            assertFalse(slice.move(false))
+            do {
+                assertTrue(slice.end - slice.start in 0..5)
+                seen += slice.start until slice.end
+            } while (slice.move(true))
+            assertEquals((0 until size).toList(), seen)
+            val back = HomeConnectionSlice(size, true)
+            assertEquals(slice.start, back.start)
+            do {
+                assertEquals(slice.start, back.start)
+                assertEquals(slice.end, back.end)
+                assertEquals(slice.move(false), back.move(false))
+            } while (back.hasPrevious)
+            assertEquals(0, back.start)
+        }
     }
 }

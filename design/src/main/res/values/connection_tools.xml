@@ -7,8 +7,8 @@
     <string name="connection_details_next">Next</string>
     <string name="connection_details_note">Refresh again for speed. The route does not confirm success.</string>
     <string name="connection_details_loading">Reading active connections…</string>
-    <string name="connection_details_partial">%1$d–%2$d of %3$d (partial)</string>
-    <string name="connection_details_count">%1$d–%2$d of %3$d</string>
+    <string name="connection_details_partial">Snapshot · %1$d–%2$d of %3$d (partial)</string>
+    <string name="connection_details_count">Snapshot · %1$d–%2$d of %3$d</string>
     <string name="connection_details_empty">No active connections</string>
     <string name="connection_details_unknown">Unknown</string>
     <string name="connection_details_unsupported">Not supported</string>

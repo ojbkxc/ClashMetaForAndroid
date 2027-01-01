@@ -54,7 +54,7 @@ Compile resources and the arm64 release package; preserve functional tests. Revi
 ## Responsive details
 
 - The home account/settings header stays visible while connection and subscription details scroll. The header and readable body use the same centered maximum page width (600 dp, including side insets), based on the measured window rather than display size; split-screen returns to phone gutters.
-- Settings, nested preference pages, secondary list/detail pages (Profiles, Files and its action sheet, Providers, Properties, New Profile, Access Control search, Crash logs, Connections, Logs) and both tabs of the standalone routing page use the same centered 600 dp readable width. Preserve every advanced control and actual value.
+- Settings, nested preference pages, secondary list/detail pages (Profiles, Files and its action sheet, Providers, Properties, New Profile, Access Control search, Crash logs, Logs) and both tabs of the standalone routing page use the same centered 600 dp readable width. Preserve every advanced control and actual value.
 - Proxy toolbar actions stay fixed; the remaining controls scroll when height is constrained so the node list retains room. This does not change the default two columns, pinch gesture, mode selection or test behavior.
 
 
@@ -83,7 +83,8 @@ Compile resources and the arm64 release package; preserve functional tests. Revi
 
 ## Settings and app routing
 
-- Home keeps active connections and the passive, full observed exit IP next to the node, hiding unknown values. App settings show
+- Home shows the full observed exit IP next to the node when available. Traffic usage has three inline tabs with the same underline and 48 dp targets. Apps and Websites retain their selected period. Connections shows a current snapshot with manual refresh in place of the period and clear controls. Display up to five rows at a time, with destination, app, counters and bars relative to the largest visible total. Tapping a row expands rule, route and speed in the card. Keep the screen secure while viewing connections, discard the snapshot on exit or loss of the verified foreground profile, and expire it after 45 seconds.
+- App settings show
   appearance, language and startup behavior first. The “Icons and notifications”
   row expands to show launcher visibility, recent apps and notification options.
   Its accessible state follows the disclosure arrow.

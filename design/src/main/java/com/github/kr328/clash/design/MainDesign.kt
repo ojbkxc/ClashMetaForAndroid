@@ -46,7 +46,6 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         Connect,
         Disconnect,
         OpenProxy,
-        OpenConnections,
         RefreshTrafficHistory,
         ClearTrafficHistory,
         OpenPurposeRecovery,
@@ -247,8 +246,10 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
 
     fun refreshTrafficHistoryClock() = binding.homeTrafficRanking.refreshHistoryClock()
 
+    val connections get() = binding.homeTrafficRanking.connections
+
     fun canOpenActiveConnections(profileId: String?): Boolean =
-        trafficRankingVisible() && binding.homeTrafficRanking.hasVisibleRanking(profileId)
+        trafficRankingVisible() && binding.homeTrafficRanking.connectionsVisible(profileId)
 
     private var headerAccountLoggedIn = false
     private var headerSignInHero = false
@@ -939,7 +940,6 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         binding.executePendingBindings()
         binding.statusTitle.background = modeTitlePressBackground()
         binding.statusTitle.setOnClickListener { onStatusModeClicked() }
-        binding.homeTrafficRanking.setOnOpenConnectionsListener { request(Request.OpenConnections) }
         binding.homeTrafficRanking.setHistoryActions(
             onClear = { command ->
                 if (pendingHistoryClear != null) false

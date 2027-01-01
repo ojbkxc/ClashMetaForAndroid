@@ -7,8 +7,8 @@
     <string name="connection_details_next">下一页</string>
     <string name="connection_details_note">再次刷新可查看速度。代理链仅表示路由选择。</string>
     <string name="connection_details_loading">正在读取活跃连接…</string>
-    <string name="connection_details_partial">%1$d–%2$d / %3$d 条（部分）</string>
-    <string name="connection_details_count">%1$d–%2$d / %3$d 条</string>
+    <string name="connection_details_partial">当前快照 · %1$d–%2$d / %3$d 条（部分）</string>
+    <string name="connection_details_count">当前快照 · %1$d–%2$d / %3$d 条</string>
     <string name="connection_details_empty">暂无活跃连接</string>
     <string name="connection_details_unknown">未知</string>
     <string name="connection_details_unsupported">暂不支持</string>

@@ -366,7 +366,6 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private var trafficRankingJob: Job? = null
-    private var connectionsLaunchPending = false
     private val trafficRankingPoll = TrafficRankingPollGate()
 
     private fun stopTrafficRanking() {
@@ -424,6 +423,13 @@ class MainActivity : BaseActivity<MainDesign>() {
             design.setAccountInfo(it.loggedIn, it.email, it.balanceFen)
         }
 
+        val connections = HomeConnectionsController(this, window, design.connections) {
+            homeReadback.activeProfileId?.takeIf {
+                !isFinishing && !isDestroyed && design.trafficRankingVisibleNow() &&
+                    design.canOpenActiveConnections(it)
+            }
+        }
+        design.connections.onRequest = connections::handle
         setContentDesign(design)
         // ActivityStart is queued by BaseActivity, including on first launch.
 
@@ -451,7 +457,6 @@ class MainActivity : BaseActivity<MainDesign>() {
                 events.onReceive {
                     when (it) {
                         Event.ActivityStart -> {
-                            connectionsLaunchPending = false
                             design.markHomeRouteUnconfirmed()
                             design.fetch()
                             design.scheduleUpdateCheck(allowAutoConnect = true)
@@ -519,14 +524,6 @@ class MainActivity : BaseActivity<MainDesign>() {
                         }
                         MainDesign.Request.OpenProxy ->
                             startActivity(ProxyActivity::class.intent)
-                        MainDesign.Request.OpenConnections -> {
-                            if (!connectionsLaunchPending && !isFinishing && !isDestroyed &&
-                                design.trafficRankingVisibleNow() &&
-                                design.canOpenActiveConnections(homeReadback.activeProfileId)) {
-                                connectionsLaunchPending = true
-                                startActivity(ConnectionsActivity::class.intent)
-                            }
-                        }
                         MainDesign.Request.RefreshTrafficHistory ->
                             design.scheduleTrafficHistoryRead(force = true)
                         MainDesign.Request.ClearTrafficHistory ->

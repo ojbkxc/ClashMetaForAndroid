@@ -96,16 +96,19 @@ class DesignSurfacePolishTest {
         assertTrue(accessControl.contains("binding.emptyMessage.limitReadableWidth()"))
     }
 
-    @Test fun connectionsCardsCacheThemeTokensAndUseSharedCardRadius() {
-        val source = design.resolve("ConnectionsDesign.kt").readText()
-        assertTrue(source.contains("private val primary = context.resolveThemedColor("))
-        assertTrue(source.contains("private val secondary = context.resolveThemedColor("))
-        assertTrue(source.contains("private val cardBg = context.resolveThemedColor("))
-        assertTrue(source.contains("private val cardRadius = context.resources.getDimension(R.dimen.ui_card_radius)"))
-        val cardMethod = source.substringAfter("private fun card(")
-        assertFalse(cardMethod.contains("resolveThemedColor("))
-        assertTrue(cardMethod.contains("setTextColor(if (main) primary else secondary)"))
-        assertTrue(cardMethod.contains("cornerRadius = cardRadius"))
+    @Test fun connectionsReuseTheHomeCardRowsAndExpandInPlace() {
+        val source = design.resolve("view/HomeTrafficRankingCard.kt").readText()
+        val row = source.substringAfter("private fun connectionRow(").substringBefore("private fun row()")
+        assertTrue(row.contains("val row = row()"))
+        assertTrue(row.contains("row.container.setOnClickListener"))
+        assertTrue(row.contains("detail.visibility = if (open) VISIBLE else GONE"))
+        assertTrue(row.contains("row.bar.visibility = GONE"))
+        assertFalse(row.contains("resolveThemedColor("))
+        val details = design.resolve("ConnectionsDesign.kt").readText()
+        assertTrue(details.contains("page.rows.subList(slice.start, slice.end)"))
+        assertTrue(details.contains("rows.removeAllViews()"))
+        assertTrue(details.contains("R.string.connection_details_chain_unknown"))
+        assertTrue(details.contains("R.string.connection_details_rate_reset"))
     }
 
     @Test fun activeChineseSettingsAndAboutStringsAreTranslatedAndDefaultIsEnglish() {
