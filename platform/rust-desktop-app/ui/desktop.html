@@ -135,6 +135,8 @@
             <button class="btn compact" data-copy-target="proxy-http-url">复制 HTTP</button>
             <code id="proxy-socks-url">socks5://127.0.0.1:7890</code>
             <button class="btn compact" data-copy-target="proxy-socks-url">复制 SOCKS5</button>
+            <code id="proxy-shell-export" hidden></code>
+            <button class="btn compact" data-copy-target="proxy-shell-export">复制终端命令</button>
           </div>
         </div>
       </section>
@@ -211,7 +213,7 @@
         <header class="panel-header">
           <div>
             <h1>订阅与配置</h1>
-            <p class="small">支持远程订阅 URL、本地 YAML 文件导入或拖放</p>
+            <p class="small">支持 HTTPS 订阅链接（Clash YAML/JSON、Base64、节点链接列表、sing-box JSON）及本地文件拖放</p>
           </div>
         </header>
 
@@ -229,16 +231,16 @@
             <h3>粘贴或导入 YAML 配置</h3>
             <label class="btn compact file-picker-btn">
               选择文件
-              <input type="file" id="import-file-input" accept=".yaml,.yml,text/yaml,text/plain" hidden />
+              <input type="file" id="import-file-input" accept=".yaml,.yml,.json,.txt,text/yaml,text/plain" hidden />
             </label>
           </div>
           <div class="dropzone" id="yaml-dropzone">
-            将本地 .yaml / .yml 配置文件拖放到此处，或在下方直接粘贴
+            将本地 .yaml / .yml / .json 配置文件拖放到此处，或在下方直接粘贴
           </div>
           <div class="form-grid">
             <input type="text" id="import-yaml-name" placeholder="配置名称" />
             <textarea id="import-yaml-input" rows="6" placeholder="proxies:&#10;  - name: ..."></textarea>
-            <button class="btn" id="btn-import-yaml">保存 YAML</button>
+            <button class="btn" id="btn-import-yaml">保存配置</button>
           </div>
         </div>
 
@@ -273,9 +275,16 @@
           <label class="settings-row switch-row">
             <div>
               <strong>启动程序时自动启动代理核心</strong>
-              <p class="small">已选择配置时，打开桌面程序后在后台自动拉起本地核心</p>
+              <p class="small">已选择配置时，打开桌面程序或无头服务后在后台自动拉起本地核心</p>
             </div>
             <input type="checkbox" id="set-auto-start-core" />
+          </label>
+          <label class="settings-row switch-row" id="row-auto-sysproxy">
+            <div>
+              <strong>核心启动后自动开启系统代理</strong>
+              <p class="small">核心就绪后自动应用 Windows / Linux（GNOME·KDE）系统代理，停止或退出时自动恢复</p>
+            </div>
+            <input type="checkbox" id="set-auto-sysproxy" />
           </label>
           <label class="settings-row switch-row" id="row-close-quits">
             <div>

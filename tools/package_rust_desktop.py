@@ -245,20 +245,27 @@ def _readme_text(
         if geo_bundled
         else ""
     )
+    linux_extra = (
+        f"  {prefix}lxseek-desktop --print-systemd-unit  # Print systemd --user unit for current binary path\n"
+        if not ext and label.startswith("linux-")
+        else ""
+    )
     return (
         f"LanXing Network (lxseek) Multi-Platform Rust Desktop Preview\n"
         f"Version: desktop-v{version} ({label} / {target})\n"
         f"Pinned upstream engine: meow-rs {PINNED_MEOW_COMMIT}\n\n"
         f"Usage:\n"
         f"  {prefix}lxseek-desktop{ext}              # Start local service, tray (Win/Mac), and desktop UI\n"
-        f"  {prefix}lxseek-desktop{ext} --service    # Start headless local loopback web service\n"
+        f"  {prefix}lxseek-desktop{ext} --service    # Start headless local loopback web service (SIGTERM-safe)\n"
+        f"{linux_extra}"
         f"  {prefix}lxseek{ext} -t -f config.yaml   # Validate a config offline\n"
         f"  {prefix}lxseek{ext} -f config.yaml      # Start proxy core directly\n"
         f"  {prefix}lxseek-cli{ext} --help          # Inspect control CLI commands\n\n"
         f"Notice:\n"
         f"  - Portable desktop preview: no MSI/NSIS/DMG installer, no OS code-signing/notarization.\n"
         f"  - Local service binds strictly to 127.0.0.1 with a random per-session token stored privately in runtime.json.\n"
-        f"  - Windows system proxy is managed via HKCU Internet Settings and restored on exit.\n"
+        f"  - Unified subscription normalization supports Clash YAML/JSON, Base64 envelopes, URI node lists, and sing-box JSON.\n"
+        f"  - Windows (HKCU Internet Settings) and Linux (GNOME gsettings / KDE kioslaverc) system proxy use persisted crash-recovery backup.\n"
         f"  - On Windows, wintun.dll (0.14.1, signed official build) is included for TUN mode.\n"
         f"{geo_note}"
         f"  - {smoke_note}\n"
@@ -349,6 +356,37 @@ def package_target(
         shutil.copyfile(repo_root / "LICENSE", staging / "LICENSE")
         shutil.copyfile(repo_root / "NOTICE", staging / "NOTICE")
         shutil.copyfile(meow_license, staging / "MEOW-LICENSE")
+
+        if spec["os"] == "linux":
+            (staging / "lxseek-desktop.service").write_text(
+                "[Unit]\n"
+                "Description=LanXing Network (lxseek) Local Proxy Service\n"
+                "After=network-online.target\n"
+                "Wants=network-online.target\n\n"
+                "[Service]\n"
+                "Type=simple\n"
+                "# Replace /path/to with your extracted directory, or run ./lxseek-desktop --print-systemd-unit\n"
+                "ExecStart=/path/to/lxseek-desktop --service\n"
+                "Restart=on-failure\n"
+                "RestartSec=3\n"
+                "KillSignal=SIGTERM\n"
+                "TimeoutStopSec=10\n\n"
+                "[Install]\n"
+                "WantedBy=default.target\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (staging / "lxseek-desktop.desktop").write_text(
+                "[Desktop Entry]\n"
+                "Type=Application\n"
+                "Name=蓝星网络\n"
+                "Comment=LanXing Network Rust Desktop Proxy\n"
+                "Exec=lxseek-desktop\n"
+                "Terminal=false\n"
+                "Categories=Network;\n",
+                encoding="utf-8",
+                newline="\n",
+            )
 
         wintun_meta: dict[str, object] | None = None
         if spec["os"] == "windows":

@@ -233,6 +233,28 @@ Terminal=false\n"
     )
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub fn render_linux_systemd_unit(exe_path: &str) -> String {
+    let escaped = exe_path.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "[Unit]\n\
+Description=LanXing Network (lxseek) Local Proxy Service\n\
+After=network-online.target\n\
+Wants=network-online.target\n\
+\n\
+[Service]\n\
+Type=simple\n\
+ExecStart=\"{escaped}\" --service\n\
+Restart=on-failure\n\
+RestartSec=3\n\
+KillSignal=SIGTERM\n\
+TimeoutStopSec=10\n\
+\n\
+[Install]\n\
+WantedBy=default.target\n"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +269,9 @@ mod tests {
         let desktop = render_linux_desktop_entry("/opt/lx \"dir\"/lxseek-desktop");
         assert!(desktop.contains("Exec=\"/opt/lx \\\"dir\\\"/lxseek-desktop\" --minimized"));
         assert!(desktop.contains("X-GNOME-Autostart-enabled=true"));
+
+        let unit = render_linux_systemd_unit("/opt/lx \"dir\"/lxseek-desktop");
+        assert!(unit.contains("ExecStart=\"/opt/lx \\\"dir\\\"/lxseek-desktop\" --service"));
+        assert!(unit.contains("KillSignal=SIGTERM"));
     }
 }

@@ -53,6 +53,8 @@ struct CliArgs {
     version: bool,
     service: bool,
     minimized: bool,
+    #[cfg(target_os = "linux")]
+    print_systemd_unit: bool,
     port: Option<u16>,
     data_dir: Option<PathBuf>,
 }
@@ -62,6 +64,8 @@ fn parse_args() -> CliArgs {
         version: false,
         service: false,
         minimized: false,
+        #[cfg(target_os = "linux")]
+        print_systemd_unit: false,
         port: None,
         data_dir: None,
     };
@@ -71,6 +75,8 @@ fn parse_args() -> CliArgs {
             "-v" | "--version" => out.version = true,
             "--service" | "--headless" => out.service = true,
             "--minimized" | "--tray" => out.minimized = true,
+            #[cfg(target_os = "linux")]
+            "--print-systemd-unit" => out.print_systemd_unit = true,
             "--port" => {
                 if let Some(v) = it.next() {
                     out.port = v.parse::<u16>().ok();
@@ -85,6 +91,41 @@ fn parse_args() -> CliArgs {
         }
     }
     out
+}
+
+#[cfg(unix)]
+static UNIX_SIGNAL_STOP: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn handle_termination_signal(_sig: std::ffi::c_int) {
+    UNIX_SIGNAL_STOP.store(true, Ordering::Relaxed);
+}
+
+#[cfg(unix)]
+fn install_termination_handlers() {
+    extern "C" {
+        fn signal(sig: std::ffi::c_int, handler: extern "C" fn(std::ffi::c_int)) -> usize;
+    }
+    const SIGINT: std::ffi::c_int = 2;
+    const SIGTERM: std::ffi::c_int = 15;
+    // SAFETY: handler only sets a lock-free AtomicBool (async-signal-safe).
+    unsafe {
+        signal(SIGINT, handle_termination_signal);
+        signal(SIGTERM, handle_termination_signal);
+    }
+}
+
+#[cfg(unix)]
+fn signal_shutdown_requested() -> bool {
+    UNIX_SIGNAL_STOP.load(Ordering::Relaxed)
+}
+
+#[cfg(not(unix))]
+fn install_termination_handlers() {}
+
+#[cfg(not(unix))]
+fn signal_shutdown_requested() -> bool {
+    false
 }
 
 fn runtime_file(data_dir: &Path) -> PathBuf {
@@ -196,6 +237,14 @@ fn main() {
         println!("lxseek-desktop {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    #[cfg(target_os = "linux")]
+    if args.print_systemd_unit {
+        let exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "/usr/local/bin/lxseek-desktop".to_string());
+        print!("{}", autostart::render_linux_systemd_unit(&exe));
+        return;
+    }
 
     let data_dir = args.data_dir.unwrap_or_else(default_data_dir);
     let profiles = match ProfileStore::new(data_dir.clone()) {
@@ -209,6 +258,10 @@ fn main() {
     if try_handover_existing_instance(&data_dir, !args.service) {
         return;
     }
+
+    // Bind data_dir for crash-safe system proxy backups and recover any stale
+    // OS proxy left behind by a previous unclean exit.
+    sysproxy::init(&data_dir);
 
     let settings = profiles.load_settings();
     let preferred_port = args.port.unwrap_or(settings.service_port);
@@ -259,10 +312,11 @@ fn run_headless_service(
     shutdown: Arc<AtomicBool>,
     data_dir: PathBuf,
 ) {
+    install_termination_handlers();
     let shutdown_quit = shutdown.clone();
     let state = AppState {
         core: core.clone(),
-        profiles,
+        profiles: profiles.clone(),
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
         transitions: Arc::new(Mutex::new(())),
         token: token.clone(),
@@ -280,9 +334,18 @@ fn run_headless_service(
     println!("LXSEEK_SERVICE_URL=http://127.0.0.1:{port}/");
     println!("LXSEEK_RUNTIME_FILE={:?}", runtime_file(&data_dir));
 
-    while !shutdown.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(200));
+    let startup_settings = profiles.load_settings();
+    if startup_settings.auto_start_core && startup_settings.active_profile_id.is_some() {
+        let state_bg = state.clone();
+        std::thread::spawn(move || {
+            let _ = state_bg.start_active_core();
+        });
     }
+
+    while !shutdown.load(Ordering::Relaxed) && !signal_shutdown_requested() {
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    shutdown.store(true, Ordering::Relaxed);
     if state.close_core_and_restore_proxy().is_ok() {
         remove_runtime_info(&data_dir);
     }
@@ -561,9 +624,14 @@ fn run_desktop_shell(
                 AppEvent::SyncTray => {
                     if let Some(ref tray) = _tray_guard {
                         let s = state_loop.profiles.load_settings();
+                        let sp_suffix = if sysproxy::status(s.mixed_port).enabled {
+                            " · 系统代理开"
+                        } else {
+                            ""
+                        };
                         let tip = match state_loop.core.snapshot().phase {
                             "control-verified" => {
-                                format!("蓝星网络 · 运行中 (端口 {})", s.mixed_port)
+                                format!("蓝星网络 · 运行中 (端口 {}){sp_suffix}", s.mixed_port)
                             }
                             "starting" => "蓝星网络 · 正在启动".to_string(),
                             "stopping" => "蓝星网络 · 正在停止".to_string(),

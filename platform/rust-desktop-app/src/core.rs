@@ -12,6 +12,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
@@ -19,6 +21,61 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const MAX_LOG_LINES: usize = 200;
 const READY_TIMEOUT: Duration = Duration::from_secs(6);
+
+#[cfg(windows)]
+struct ChildJobGuard(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+// SAFETY: Win32 job handles are kernel object handles safe to move between threads.
+unsafe impl Send for ChildJobGuard {}
+
+#[cfg(windows)]
+impl ChildJobGuard {
+    fn attach(child: &std::process::Child) -> Option<Self> {
+        use std::ptr;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        // SAFETY: creating an anonymous job object with KILL_ON_JOB_CLOSE and assigning our owned child.
+        unsafe {
+            let job = CreateJobObjectW(ptr::null(), ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok_info = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok_info == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            let ok_assign = AssignProcessToJobObject(job, child.as_raw_handle());
+            if ok_assign == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            Some(Self(job))
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ChildJobGuard {
+    fn drop(&mut self) {
+        // SAFETY: handle was created by CreateJobObjectW and owned exclusively by this guard.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct CoreSnapshot {
@@ -38,6 +95,8 @@ pub struct CoreSnapshot {
 
 struct RunningCore {
     process: ProcessOwner<std::process::Child>,
+    #[cfg(windows)]
+    _job: Option<ChildJobGuard>,
     pid: u32,
     controller_port: u16,
     mixed_port: u16,
@@ -183,7 +242,6 @@ impl CoreSupervisor {
         logs.push_back(redacted);
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
     pub fn append_log(&self, line: &str) {
         if let Ok(mut guard) = self.owner.inner.lock() {
             let secret = guard.running.as_ref().map(|r| r.secret.clone());
@@ -337,7 +395,7 @@ impl CoreSupervisor {
             getrandom::getrandom(bytes).map_err(|_| ())
         })
         .map_err(str::to_string)?;
-        let patched = patch_runtime_config(
+        let patched = prepare_runtime_yaml(
             raw_yaml,
             mixed_port,
             allow_lan,
@@ -396,16 +454,37 @@ impl CoreSupervisor {
             .stderr(Stdio::piped());
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
+            extern "C" {
+                fn prctl(option: std::ffi::c_int, ...) -> std::ffi::c_int;
+            }
+            const PR_SET_PDEATHSIG: std::ffi::c_int = 1;
+            const SIGTERM: std::ffi::c_int = 15;
+            // SAFETY: prctl(PR_SET_PDEATHSIG, SIGTERM) is async-signal-safe and ensures
+            // Linux terminates orphan lxseek if the desktop parent dies unexpectedly.
+            unsafe {
+                cmd.pre_exec(|| {
+                    prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0);
+                    Ok(())
+                });
+            }
+        }
 
         let mut child = cmd.spawn().map_err(|e| {
             let _ = fs::remove_file(&runtime_yaml);
             format!("启动核心失败: {e}")
         })?;
+        #[cfg(windows)]
+        let job = ChildJobGuard::attach(&child);
         let pid = child.id();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let pending = RunningCore {
             process: ProcessOwner::new(child),
+            #[cfg(windows)]
+            _job: job,
             pid,
             controller_port,
             mixed_port,
@@ -674,6 +753,190 @@ pub fn redact_log_line(line: &str, secret: Option<&str>) -> String {
     }
 }
 
+/// Prepares the exact runtime configuration written to `core-work/runtime.yaml`.
+/// When the profile passes `rust-profile-import`, reuse its canonical S2/S3
+/// runtime projection (`hy2` -> `hysteria2`, `servername` -> `sni`, HY2
+/// `obfs: none/plain` stripping, IDNA rule encoding, `FINAL` -> `MATCH`,
+/// static `select` `include-all` expansion, and exact ordered `dns` policies)
+/// while stripping Android-only keys and injecting managed desktop overrides.
+/// Advanced desktop-only YAML (e.g. `proxy-providers`, `tun`, `sniffer`) falls
+/// back verbatim to `patch_runtime_config` so `lxseek -t` validates it natively.
+pub fn prepare_runtime_yaml(
+    raw_yaml: &str,
+    mixed_port: u16,
+    allow_lan: bool,
+    mode: &str,
+    controller_port: u16,
+    secret: &str,
+) -> String {
+    if let Ok(rt_json) = rust_profile_import::checked_runtime(raw_yaml.as_bytes()) {
+        if let Some(spliced) = splice_desktop_runtime_json(
+            &rt_json,
+            mixed_port,
+            allow_lan,
+            mode,
+            controller_port,
+            secret,
+        ) {
+            return spliced;
+        }
+    }
+    patch_runtime_config(
+        raw_yaml,
+        mixed_port,
+        allow_lan,
+        mode,
+        controller_port,
+        secret,
+    )
+}
+
+fn splice_desktop_runtime_json(
+    rt_json: &str,
+    mixed_port: u16,
+    allow_lan: bool,
+    mode: &str,
+    controller_port: u16,
+    secret: &str,
+) -> Option<String> {
+    const STRIP_KEYS: &[&str] = &[
+        // Android FFI-only keys emitted by rust-profile-import:
+        "strict",
+        "logbook",
+        "traffic-ledger",
+        "connection-notes",
+        // Desktop managed runtime keys replaced below:
+        "mixed-port",
+        "allow-lan",
+        "bind-address",
+        "external-controller",
+        "secret",
+        "mode",
+    ];
+    let entries = split_top_level_json_entries(rt_json)?;
+    let bind = if allow_lan { "0.0.0.0" } else { "127.0.0.1" };
+    let mut out = String::with_capacity(rt_json.len() + 192);
+    out.push('{');
+    out.push_str(&format!(
+        "\"mixed-port\":{mixed_port},\"allow-lan\":{allow_lan},\"bind-address\":{},\"mode\":{},\"external-controller\":{},\"secret\":{}",
+        serde_json::to_string(bind).ok()?,
+        serde_json::to_string(mode).ok()?,
+        serde_json::to_string(&format!("127.0.0.1:{controller_port}")).ok()?,
+        serde_json::to_string(secret).ok()?,
+    ));
+    for (key, raw_entry) in entries {
+        if STRIP_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        out.push(',');
+        out.push_str(raw_entry);
+    }
+    out.push_str("}\n");
+    Some(out)
+}
+
+/// Split a top-level JSON object into `(decoded_key, raw_key_colon_value)` slices
+/// without deserializing nested values, preserving exact ordered DNS maps.
+fn split_top_level_json_entries(json: &str) -> Option<Vec<(String, &str)>> {
+    let bytes = json.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+    let mut entries = Vec::new();
+    loop {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if bytes.get(i) == Some(&b'}') {
+            return Some(entries);
+        }
+        let entry_start = i;
+        if bytes.get(i) != Some(&b'"') {
+            return None;
+        }
+        let key_end = scan_json_string(bytes, i)?;
+        let key: String = serde_json::from_str(&json[i..key_end]).ok()?;
+        i = key_end;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if bytes.get(i) != Some(&b':') {
+            return None;
+        }
+        i += 1;
+        let val_end = scan_json_value(bytes, i)?;
+        entries.push((key, json[entry_start..val_end].trim()));
+        i = val_end;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        match bytes.get(i) {
+            Some(&b',') => i += 1,
+            Some(&b'}') => return Some(entries),
+            _ => return None,
+        }
+    }
+}
+
+fn scan_json_string(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn scan_json_value(bytes: &[u8], mut i: usize) -> Option<usize> {
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    match *bytes.get(i)? {
+        b'"' => scan_json_string(bytes, i),
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'"' => i = scan_json_string(bytes, i)?,
+                    b'{' | b'[' => {
+                        depth += 1;
+                        i += 1;
+                    }
+                    b'}' | b']' => {
+                        depth -= 1;
+                        i += 1;
+                        if depth == 0 {
+                            return Some(i);
+                        }
+                    }
+                    _ => i += 1,
+                }
+            }
+            None
+        }
+        _ => {
+            while i < bytes.len()
+                && !matches!(bytes[i], b',' | b'}' | b']')
+                && !bytes[i].is_ascii_whitespace()
+            {
+                i += 1;
+            }
+            Some(i)
+        }
+    }
+}
+
 /// Replaces top-level runtime keys cleanly while preserving proxies, groups, DNS, and rules verbatim.
 pub fn patch_runtime_config(
     raw_yaml: &str,
@@ -884,5 +1147,72 @@ rules:
         assert_eq!(fs::read(&dst_mmdb).unwrap(), b"mmdb-updated-payload");
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn prepare_runtime_yaml_normalizes_and_strips_android_only_keys() {
+        let sample = "\
+mode: rule
+proxies:
+  - {name: HY2, type: hy2, server: 192.0.2.10, port: 8443, password: 'pw', servername: hy2.example.invalid, obfs: none, obfs-password: '', skip-cert-verify: false}
+proxy-groups:
+  - {name: Routes, type: select, include-all: true}
+rules:
+  - 'DOMAIN,例子.example.invalid,DIRECT'
+  - 'FINAL,Routes'
+dns:
+  enable: true
+  nameserver: ['192.0.2.53']
+  proxy-server-nameserver: ['203.0.113.53']
+  nameserver-policy:
+    '+.z.invalid': '192.0.2.1'
+    'a.invalid': '192.0.2.2'
+";
+        let out = prepare_runtime_yaml(sample, 7890, false, "global", 41234, "sec123");
+        let parsed: serde_json::Value = serde_json::from_str(&out).expect("valid runtime JSON");
+        assert_eq!(parsed["mixed-port"], 7890);
+        assert_eq!(parsed["mode"], "global");
+        assert_eq!(parsed["external-controller"], "127.0.0.1:41234");
+        assert_eq!(parsed["secret"], "sec123");
+        assert!(parsed.get("strict").is_none());
+        assert!(parsed.get("logbook").is_none());
+        assert!(parsed.get("traffic-ledger").is_none());
+        assert!(parsed.get("connection-notes").is_none());
+
+        let hy2 = &parsed["proxies"][0];
+        assert_eq!(hy2["type"], "hysteria2");
+        assert_eq!(hy2["sni"], "hy2.example.invalid");
+        assert!(hy2.get("servername").is_none());
+        assert!(hy2.get("obfs").is_none());
+        assert!(hy2.get("obfs-password").is_none());
+        assert_eq!(parsed["proxy-groups"][0]["proxies"][0], "HY2");
+        assert_eq!(
+            parsed["rules"][0],
+            "DOMAIN,xn--fsqu00a.example.invalid,DIRECT"
+        );
+        assert_eq!(parsed["rules"][1], "MATCH,Routes");
+
+        // Authored DNS nameserver-policy document order is preserved verbatim.
+        let z_pos = out.find("\"+.z.invalid\"").expect("z policy");
+        let a_pos = out.find("\"a.invalid\"").expect("a policy");
+        assert!(z_pos < a_pos, "nameserver-policy order was lost: {out}");
+
+        // Desktop-only inline provider YAML falls back cleanly to patch_runtime_config.
+        let desktop_only = "\
+mode: rule
+proxy-providers:
+  inline-pool:
+    type: inline
+    payload:
+      - {name: Pool-AT, type: anytls, server: 192.0.2.20, port: 443, password: 'pw'}
+proxy-groups:
+  - {name: Pool, type: select, use: [inline-pool]}
+rules:
+  - 'MATCH,Pool'
+";
+        let fallback = prepare_runtime_yaml(desktop_only, 7891, true, "rule", 41235, "sec456");
+        assert!(fallback.contains("mixed-port: 7891\n"));
+        assert!(fallback.contains("bind-address: \"0.0.0.0\"\n"));
+        assert!(fallback.contains("proxy-providers:"));
     }
 }

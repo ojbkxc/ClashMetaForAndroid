@@ -221,12 +221,14 @@
     const sp = st.sysproxy || {};
     $("proxy-http-url").textContent = sp.http_proxy_url || "";
     $("proxy-socks-url").textContent = sp.socks_proxy_url || "";
+    $("proxy-shell-export").textContent = sp.shell_export || "";
     $("sysproxy-note").textContent = sp.note || "";
     const spBtn = $("btn-sysproxy-toggle");
     spBtn.disabled = !sp.supported;
     spBtn.textContent = sp.supported
       ? (sp.enabled ? "关闭系统代理" : "开启系统代理")
       : "仅手动配置";
+    $("row-auto-sysproxy").hidden = !sp.supported;
 
     const auto = st.autostart || {};
     $("row-autostart").hidden = !auto.supported;
@@ -239,6 +241,7 @@
       $("set-allow-lan").checked = Boolean(settings.allow_lan);
       $("set-close-quits").checked = Boolean(settings.close_quits);
       $("set-auto-start-core").checked = Boolean(settings.auto_start_core);
+      $("set-auto-sysproxy").checked = Boolean(settings.auto_sysproxy);
     }
     $("row-close-quits").hidden = !st.has_tray;
 
@@ -247,6 +250,27 @@
     $("info-service-url").textContent = st.service_url || "-";
     const logs = (st.core && st.core.logs) || [];
     $("core-logs").textContent = logs.length ? logs.join("\n") : "暂无日志";
+  }
+
+  function formatSubscriptionSummary(info) {
+    if (!info || typeof info !== "object") return "";
+    const parts = [];
+    const used = (Number(info.upload) || 0) + (Number(info.download) || 0);
+    if (typeof info.total === "number" && info.total > 0) {
+      parts.push(`已用 ${formatBytes(used)} / ${formatBytes(info.total)}`);
+    } else if (used > 0) {
+      parts.push(`已用 ${formatBytes(used)}`);
+    }
+    if (typeof info.expire === "number" && info.expire > 0) {
+      const d = new Date(info.expire * 1000);
+      if (!Number.isNaN(d.getTime())) {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        parts.push(`到期 ${y}-${m}-${day}`);
+      }
+    }
+    return parts.join(" · ");
   }
 
   async function refreshState() {
@@ -297,7 +321,10 @@
         title.textContent = p.name + (active ? "（当前）" : "");
         const meta = document.createElement("div");
         meta.className = "small";
-        meta.textContent = `${(p.bytes / 1024).toFixed(1)} KB` + (p.source_url ? ` · ${p.source_url}` : " · 本地 YAML");
+        const subSummary = formatSubscriptionSummary(p.subscription_info);
+        meta.textContent = `${(p.bytes / 1024).toFixed(1)} KB`
+          + (subSummary ? ` · ${subSummary}` : "")
+          + (p.source_url ? ` · ${p.source_url}` : " · 本地配置");
         info.append(title, meta);
 
         const actions = document.createElement("div");
@@ -830,7 +857,7 @@
     }
   };
 
-  ["set-mixed-port", "set-service-port", "set-allow-lan", "set-close-quits", "set-auto-start-core"].forEach((id) => {
+  ["set-mixed-port", "set-service-port", "set-allow-lan", "set-close-quits", "set-auto-start-core", "set-auto-sysproxy"].forEach((id) => {
     $(id).oninput = () => { settingsDirty = true; };
     $(id).onchange = () => { settingsDirty = true; };
   });
@@ -842,6 +869,7 @@
       allow_lan: $("set-allow-lan").checked,
       close_quits: $("set-close-quits").checked,
       auto_start_core: $("set-auto-start-core").checked,
+      auto_sysproxy: $("set-auto-sysproxy").checked,
     };
     try {
       const st = await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });

@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'platform/rust-desktop-app/**'
+      - 'platform/rust-profile-import/**'
       - 'platform/web-ui/**'
       - 'platform/rust-shared/**'
       - 'platform/rust-aigx-https/**'

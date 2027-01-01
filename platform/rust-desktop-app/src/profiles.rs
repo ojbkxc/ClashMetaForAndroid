@@ -1,11 +1,15 @@
+use rust_profile_import::{ImportError, Origin};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_PROFILE_BYTES: usize = 8 * 1024 * 1024;
-const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_REDIRECTS: usize = 4;
+const MAX_SELECTIONS_PER_PROFILE: usize = 128;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -23,6 +27,8 @@ pub struct AppSettings {
     pub theme: String,
     #[serde(default)]
     pub auto_start_core: bool,
+    #[serde(default)]
+    pub auto_sysproxy: bool,
     #[serde(default)]
     pub active_profile_id: Option<String>,
 }
@@ -57,9 +63,24 @@ impl Default for AppSettings {
             close_quits: default_close_quits(),
             theme: default_theme(),
             auto_start_core: false,
+            auto_sysproxy: false,
             active_profile_id: None,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SubscriptionInfo {
+    #[serde(default)]
+    pub upload: Option<u64>,
+    #[serde(default)]
+    pub download: Option<u64>,
+    #[serde(default)]
+    pub total: Option<u64>,
+    #[serde(default)]
+    pub expire: Option<u64>,
+    #[serde(default)]
+    pub update_interval_hours: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +90,10 @@ pub struct ProfileMeta {
     pub source_url: Option<String>,
     pub bytes: usize,
     pub updated_at_epoch: u64,
+    #[serde(default)]
+    pub subscription_info: Option<SubscriptionInfo>,
+    #[serde(default)]
+    pub selections: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug)]
@@ -148,11 +173,26 @@ impl ProfileStore {
         yaml_content: &str,
         source_url: Option<String>,
     ) -> Result<ProfileMeta, String> {
-        let trimmed = yaml_content.trim();
-        if trimmed.is_empty() {
+        let origin = if source_url.is_some() {
+            Origin::Fetched
+        } else {
+            Origin::LocalFile
+        };
+        let normalized = normalize_subscription_payload(yaml_content, origin)?;
+        self.store_new_profile(name, &normalized, source_url, None)
+    }
+
+    fn store_new_profile(
+        &self,
+        name: &str,
+        content: &str,
+        source_url: Option<String>,
+        subscription_info: Option<SubscriptionInfo>,
+    ) -> Result<ProfileMeta, String> {
+        if content.trim().is_empty() {
             return Err("profile YAML is empty".to_string());
         }
-        if trimmed.len() > MAX_PROFILE_BYTES {
+        if content.len() > MAX_PROFILE_BYTES {
             return Err("profile YAML exceeds 8 MiB limit".to_string());
         }
         let display_name = if name.trim().is_empty() {
@@ -162,14 +202,16 @@ impl ProfileStore {
         };
         let id = generate_id();
         let path = self.profile_yaml_path(&id)?;
-        atomic_write(&path, trimmed.as_bytes())?;
+        atomic_write(&path, content.as_bytes())?;
 
         let meta = ProfileMeta {
             id: id.clone(),
             name: display_name,
             source_url,
-            bytes: trimmed.len(),
+            bytes: content.len(),
             updated_at_epoch: now_epoch(),
+            subscription_info,
+            selections: BTreeMap::new(),
         };
         let mut list = self.list();
         list.insert(0, meta.clone());
@@ -184,13 +226,19 @@ impl ProfileStore {
     }
 
     pub fn import_url(&self, name: &str, raw_url: &str) -> Result<ProfileMeta, String> {
-        let (parsed, yaml) = fetch_yaml_url(raw_url)?;
+        let fetched = fetch_subscription_url(raw_url)?;
+        let normalized = normalize_subscription_payload(&fetched.body, Origin::Fetched)?;
         let inferred_name = if name.trim().is_empty() {
-            parsed.host_str().unwrap_or("Subscription").to_string()
+            fetched.url.host_str().unwrap_or("Subscription").to_string()
         } else {
             name.trim().to_string()
         };
-        self.import_yaml(&inferred_name, &yaml, Some(parsed.to_string()))
+        self.store_new_profile(
+            &inferred_name,
+            &normalized,
+            Some(fetched.url.to_string()),
+            fetched.info,
+        )
     }
 
     pub fn refresh(&self, id: &str) -> Result<ProfileMeta, String> {
@@ -204,15 +252,15 @@ impl ProfileStore {
             .source_url
             .clone()
             .ok_or_else(|| "该配置为本地导入，没有可更新的订阅链接".to_string())?;
-        let (_, yaml) = fetch_yaml_url(&source_url)?;
-        let trimmed = yaml.trim();
-        if trimmed.is_empty() {
-            return Err("subscription returned empty YAML".to_string());
-        }
+        let fetched = fetch_subscription_url(&source_url)?;
+        let normalized = normalize_subscription_payload(&fetched.body, Origin::Fetched)?;
         let path = self.profile_yaml_path(id)?;
-        atomic_write(&path, trimmed.as_bytes())?;
-        list[idx].bytes = trimmed.len();
+        atomic_write(&path, normalized.as_bytes())?;
+        list[idx].bytes = normalized.len();
         list[idx].updated_at_epoch = now_epoch();
+        if fetched.info.is_some() {
+            list[idx].subscription_info = fetched.info;
+        }
         let updated = list[idx].clone();
         self.save_index(&list)?;
         Ok(updated)
@@ -229,6 +277,43 @@ impl ProfileStore {
         settings.active_profile_id = Some(id.to_string());
         self.save_settings(&settings)?;
         Ok(meta)
+    }
+
+    pub fn save_selection(&self, profile_id: &str, group: &str, node: &str) -> Result<(), String> {
+        validate_profile_id(profile_id)?;
+        let group = group.trim();
+        let node = node.trim();
+        if group.is_empty() || node.is_empty() || group.len() > 256 || node.len() > 256 {
+            return Ok(());
+        }
+        let mut list = self.list();
+        let Some(meta) = list.iter_mut().find(|p| p.id == profile_id) else {
+            return Ok(());
+        };
+        if !meta.selections.contains_key(group)
+            && meta.selections.len() >= MAX_SELECTIONS_PER_PROFILE
+        {
+            return Ok(());
+        }
+        meta.selections.insert(group.to_string(), node.to_string());
+        self.save_index(&list)
+    }
+
+    pub fn replace_selections(
+        &self,
+        profile_id: &str,
+        selections: BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        validate_profile_id(profile_id)?;
+        let mut list = self.list();
+        let Some(meta) = list.iter_mut().find(|p| p.id == profile_id) else {
+            return Ok(());
+        };
+        if meta.selections == selections {
+            return Ok(());
+        }
+        meta.selections = selections;
+        self.save_index(&list)
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {
@@ -328,39 +413,324 @@ fn now_epoch() -> u64 {
         .as_secs()
 }
 
-fn fetch_yaml_url(raw_url: &str) -> Result<(url::Url, String), String> {
-    let parsed = url::Url::parse(raw_url.trim()).map_err(|e| format!("订阅链接格式无效: {e}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("订阅链接仅支持 http 或 https 协议".to_string());
+/// Normalize fetched or local subscriptions via `rust-profile-import` first
+/// (supporting native YAML, Base64 envelopes, URI node lists, and sing-box JSON),
+/// while still allowing advanced desktop-only native Clash YAML (such as
+/// `proxy-providers`, `tun`, or `sniffer`) to pass through verbatim to `lxseek -t`.
+pub fn normalize_subscription_payload(raw_text: &str, origin: Origin) -> Result<String, String> {
+    let trimmed = raw_text.trim();
+    if trimmed.is_empty() {
+        return Err("profile YAML is empty".to_string());
     }
+    if raw_text.len() > MAX_PROFILE_BYTES {
+        return Err("profile YAML exceeds 8 MiB limit".to_string());
+    }
+    match rust_profile_import::normalize(raw_text.as_bytes(), origin) {
+        Ok(prepared) => String::from_utf8(prepared.primary_bytes().to_vec())
+            .map_err(|_| "配置内容包含无效 UTF-8 字节".to_string()),
+        Err(err) => {
+            // Security and resource limit failures never fall back.
+            if matches!(
+                err,
+                ImportError::Size | ImportError::Credentials | ImportError::Reality
+            ) {
+                return Err(describe_import_error(err));
+            }
+            if looks_like_desktop_native_clash(trimmed) {
+                return Ok(trimmed.to_string());
+            }
+            if let Some(decoded) = decode_base64_utf8(trimmed) {
+                let dt = decoded.trim();
+                if looks_like_desktop_native_clash(dt) {
+                    return Ok(dt.to_string());
+                }
+            }
+            Err(describe_import_error(err))
+        }
+    }
+}
+
+fn describe_import_error(err: ImportError) -> String {
+    match err {
+        ImportError::Size => "配置内容超过 8 MiB 上限".to_string(),
+        ImportError::Credentials => "订阅包含缺少认证凭据的节点，已拒绝导入".to_string(),
+        ImportError::Reality => "订阅包含无效的 Reality 参数，已拒绝导入".to_string(),
+        ImportError::UnsupportedFormat | ImportError::Format => {
+            "无法识别订阅格式（支持 Clash YAML/JSON、Base64、节点链接列表与 sing-box JSON）"
+                .to_string()
+        }
+        other => format!("订阅校验未通过（{}）", other.diagnostic_code()),
+    }
+}
+
+fn looks_like_desktop_native_clash(text: &str) -> bool {
+    if text.starts_with('{') {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
+            if let Some(obj) = val.as_object() {
+                return obj.contains_key("proxies")
+                    || obj.contains_key("proxy-providers")
+                    || obj.contains_key("proxy-groups")
+                    || obj.contains_key("rules")
+                    || obj.contains_key("mixed-port")
+                    || obj.contains_key("port")
+                    || obj.contains_key("mode");
+            }
+        }
+        return false;
+    }
+    text.lines().any(|line| {
+        if line.starts_with(' ') || line.starts_with('\t') {
+            return false;
+        }
+        let t = line.trim_start();
+        if t.is_empty() || t.starts_with('#') {
+            return false;
+        }
+        let Some((key, _)) = t.split_once(':') else {
+            return false;
+        };
+        matches!(
+            key.trim(),
+            "proxies"
+                | "proxy-providers"
+                | "proxy-groups"
+                | "rules"
+                | "rule-providers"
+                | "mixed-port"
+                | "port"
+                | "socks-port"
+                | "mode"
+                | "dns"
+                | "tun"
+        )
+    })
+}
+
+fn decode_base64_utf8(text: &str) -> Option<String> {
+    let compact: Vec<u8> = text
+        .bytes()
+        .filter(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .collect();
+    if compact.len() < 8
+        || !compact
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'-' | b'_' | b'='))
+    {
+        return None;
+    }
+    let decoded = decode_base64_bytes(&compact)?;
+    if decoded.is_empty() || decoded.len() > MAX_PROFILE_BYTES {
+        return None;
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn decode_base64_bytes(input: &[u8]) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' | b'-' => Some(62),
+            b'/' | b'_' => Some(63),
+            _ => None,
+        }
+    }
+    let trimmed = input
+        .strip_suffix(b"==")
+        .or_else(|| input.strip_suffix(b"="))
+        .unwrap_or(input);
+    if trimmed.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((trimmed.len() * 3) / 4);
+    let mut acc: u32 = 0;
+    let mut bits: u8 = 0;
+    for &b in trimmed {
+        let v = val(b)?;
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+pub fn parse_subscription_headers(
+    userinfo: Option<&str>,
+    interval: Option<&str>,
+) -> Option<SubscriptionInfo> {
+    let mut info = SubscriptionInfo::default();
+    let mut any = false;
+    if let Some(raw) = userinfo {
+        let bounded = raw.trim();
+        if !bounded.is_empty() && bounded.len() <= 512 {
+            for part in bounded.split(';') {
+                let Some((k, v)) = part.trim().split_once('=') else {
+                    continue;
+                };
+                let Ok(num) = v.trim().parse::<u64>() else {
+                    continue;
+                };
+                match k.trim().to_ascii_lowercase().as_str() {
+                    "upload" => {
+                        info.upload = Some(num);
+                        any = true;
+                    }
+                    "download" => {
+                        info.download = Some(num);
+                        any = true;
+                    }
+                    "total" => {
+                        info.total = Some(num);
+                        any = true;
+                    }
+                    "expire" => {
+                        info.expire = Some(num);
+                        any = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(raw) = interval {
+        let bounded = raw.trim();
+        if let Ok(hours) = bounded.parse::<u64>() {
+            if (1..=8760).contains(&hours) {
+                info.update_interval_hours = Some(hours);
+                any = true;
+            }
+        }
+    }
+    any.then_some(info)
+}
+
+struct FetchedSubscription {
+    url: url::Url,
+    body: String,
+    info: Option<SubscriptionInfo>,
+}
+
+fn is_loopback_host(url: &url::Url) -> bool {
+    matches!(
+        url.host_str(),
+        Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
+    )
+}
+
+fn validate_subscription_url(url: &url::Url) -> Result<(), String> {
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("订阅链接不允许包含内嵌用户名或密码".to_string());
+    }
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if is_loopback_host(url) => Ok(()),
+        "http" => Err("远程订阅链接必须使用 https:// 协议".to_string()),
+        _ => Err("订阅链接仅支持 https 协议".to_string()),
+    }
+}
+
+fn same_origin(a: &url::Url, b: &url::Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+fn fetch_subscription_url(raw_url: &str) -> Result<FetchedSubscription, String> {
+    let origin = url::Url::parse(raw_url.trim()).map_err(|e| format!("订阅链接格式无效: {e}"))?;
+    validate_subscription_url(&origin)?;
+
+    // Explicit no-proxy direct client with manual same-origin redirects (< 5 hops)
+    // and one safe transport retry before response body read (aligned with Go S1).
     let agent = ureq::AgentBuilder::new()
+        .try_proxy_from_env(false)
+        .redirects(0)
         .timeout_connect(Duration::from_secs(10))
         .timeout(FETCH_TIMEOUT)
         .build();
-    let resp = agent
-        .get(parsed.as_str())
-        .set(
-            "User-Agent",
-            concat!("lxseek-desktop/", env!("CARGO_PKG_VERSION")),
-        )
-        .call()
-        .map_err(|e| format!("下载订阅失败: {e}"))?;
-    let mut buf = Vec::new();
-    resp.into_reader()
-        .take((MAX_PROFILE_BYTES + 1) as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("读取订阅响应失败: {e}"))?;
-    if buf.len() > MAX_PROFILE_BYTES {
-        return Err("订阅内容超过 8 MiB 上限".to_string());
+
+    let mut current = origin.clone();
+    for hop in 0..=MAX_REDIRECTS {
+        let resp = send_with_single_retry(&agent, current.as_str())?;
+        let status = resp.status();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if hop == MAX_REDIRECTS {
+                return Err("订阅重定向次数过多".to_string());
+            }
+            let location = resp
+                .header("Location")
+                .ok_or_else(|| "订阅重定向缺少目标地址".to_string())?;
+            let next = current
+                .join(location)
+                .map_err(|_| "订阅重定向地址无效".to_string())?;
+            validate_subscription_url(&next)?;
+            if !same_origin(&origin, &next) {
+                return Err("已拒绝跨源订阅重定向".to_string());
+            }
+            current = next;
+            continue;
+        }
+        if !(200..=299).contains(&status) || matches!(status, 204..=206) {
+            return Err(format!("订阅服务器返回异常状态码 HTTP {status}"));
+        }
+        let info = parse_subscription_headers(
+            resp.header("Subscription-Userinfo"),
+            resp.header("Profile-Update-Interval"),
+        );
+        let mut buf = Vec::new();
+        resp.into_reader()
+            .take((MAX_PROFILE_BYTES + 1) as u64)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("读取订阅响应失败: {e}"))?;
+        if buf.len() > MAX_PROFILE_BYTES {
+            return Err("订阅内容超过 8 MiB 上限".to_string());
+        }
+        let body =
+            String::from_utf8(buf).map_err(|_| "订阅响应不是有效的 UTF-8 文本".to_string())?;
+        return Ok(FetchedSubscription {
+            url: origin,
+            body,
+            info,
+        });
     }
-    let text = String::from_utf8(buf).map_err(|_| "订阅响应不是有效的 UTF-8 文本".to_string())?;
-    Ok((parsed, text))
+    Err("订阅重定向次数过多".to_string())
+}
+
+fn send_with_single_retry(agent: &ureq::Agent, target: &str) -> Result<ureq::Response, String> {
+    let mut attempt = 0;
+    loop {
+        match agent
+            .get(target)
+            .set(
+                "User-Agent",
+                concat!("ClashMetaForAndroid/", env!("CARGO_PKG_VERSION")),
+            )
+            .set("Connection", "close")
+            .call()
+        {
+            Ok(resp) => return Ok(resp),
+            Err(ureq::Error::Status(_code, resp)) => return Ok(resp),
+            Err(ureq::Error::Transport(err)) => {
+                if attempt == 0 {
+                    attempt += 1;
+                    continue;
+                }
+                return Err(format!("下载订阅失败: {}", err.kind()));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::thread;
 
     fn temp_dir(name: &str) -> PathBuf {
         static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -392,6 +762,13 @@ mod tests {
         store.select(&p2.id).unwrap();
         assert_eq!(store.read_active_yaml().unwrap().0.name, "Beta");
 
+        store.save_selection(&p2.id, "Routes", "Node-1").unwrap();
+        let (meta_sel, _) = store.read_active_yaml().unwrap();
+        assert_eq!(
+            meta_sel.selections.get("Routes").map(String::as_str),
+            Some("Node-1")
+        );
+
         store.delete(&p2.id).unwrap();
         assert_eq!(store.list().len(), 1);
         assert_eq!(store.read_active_yaml().unwrap().0.id, p1.id);
@@ -406,6 +783,85 @@ mod tests {
         assert!(validate_profile_id("a\\b").is_err());
         assert!(validate_profile_id("").is_err());
         assert!(validate_profile_id("p-123_abc").is_ok());
+    }
+
+    #[test]
+    fn normalizes_base64_and_singbox_while_rejecting_missing_credentials() {
+        // Base64-wrapped Clash YAML
+        let b64 = "bW9kZTogcnVsZQpwcm94aWVzOgogIC0ge25hbWU6IE5vZGUtQSwgdHlwZTogYW55dGxzLCBzZXJ2ZXI6IDE5Mi4wLjIuMTAsIHBvcnQ6IDQ0MywgcGFzc3dvcmQ6ICdwdzEnLCBzbmk6IGEuZXhhbXBsZS5pbnZhbGlkLCBza2lwLWNlcnQtdmVyaWZ5OiBmYWxzZX0KcHJveHktZ3JvdXBzOgogIC0ge25hbWU6IFJvdXRlcywgdHlwZTogc2VsZWN0LCBwcm94aWVzOiBbTm9kZS1BXX0KcnVsZXM6CiAgLSAnTUFUQ0gsUm91dGVzJwo=";
+        let decoded = normalize_subscription_payload(b64, Origin::Fetched).unwrap();
+        assert!(decoded.contains("Node-A"));
+        assert!(decoded.contains("MATCH,Routes"));
+
+        // sing-box JSON node list
+        let sb = r#"{"outbounds":[{"type":"anytls","tag":"SB-1","server":"192.0.2.20","server_port":443,"password":"pw","tls":{"enabled":true,"server_name":"sb.example.invalid"}}]}"#;
+        let converted = normalize_subscription_payload(sb, Origin::Fetched).unwrap();
+        assert!(converted.contains("SB-1"));
+        assert!(converted.contains("MATCH,PROXY"));
+
+        // Missing credentials must fail closed
+        let bad_creds = "mode: rule\nproxies:\n  - {name: Bad, type: vless, server: 192.0.2.9, port: 443, tls: true}\nproxy-groups:\n  - {name: R, type: select, proxies: [Bad]}\nrules:\n  - 'MATCH,R'\n";
+        assert!(normalize_subscription_payload(bad_creds, Origin::Fetched).is_err());
+
+        // Desktop-only inline provider YAML passes through verbatim
+        let desktop_yaml = "mode: rule\nproxy-providers:\n  pool:\n    type: inline\n    payload:\n      - {name: N1, type: anytls, server: 192.0.2.30, port: 443, password: 'pw'}\nproxy-groups:\n  - {name: P, type: select, use: [pool]}\nrules:\n  - 'MATCH,P'\n";
+        let kept = normalize_subscription_payload(desktop_yaml, Origin::LocalFile).unwrap();
+        assert!(kept.contains("proxy-providers:"));
+    }
+
+    #[test]
+    fn enforces_https_for_remote_urls_and_parses_subscription_metadata() {
+        assert!(fetch_subscription_url("http://example.invalid/sub.yaml").is_err());
+        assert!(fetch_subscription_url("https://user:pass@example.invalid/sub.yaml").is_err());
+
+        let parsed = parse_subscription_headers(
+            Some("upload=1024; download=2048; total=1048576; expire=1800000000"),
+            Some("24"),
+        )
+        .unwrap();
+        assert_eq!(parsed.upload, Some(1024));
+        assert_eq!(parsed.download, Some(2048));
+        assert_eq!(parsed.total, Some(1048576));
+        assert_eq!(parsed.expire, Some(1800000000));
+        assert_eq!(parsed.update_interval_hours, Some(24));
+        assert!(parse_subscription_headers(Some("garbage"), Some("0")).is_none());
+    }
+
+    #[test]
+    fn fetch_retries_once_sends_clash_ua_and_captures_userinfo() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            // First connection drops immediately to trigger the single safe retry.
+            let (sock1, _) = listener.accept().unwrap();
+            drop(sock1);
+            // Second connection succeeds with Clash UA verification + Subscription-Userinfo.
+            let (mut sock2, _) = listener.accept().unwrap();
+            let mut req_buf = [0u8; 1024];
+            let n = sock2.read(&mut req_buf).unwrap();
+            let req = String::from_utf8_lossy(&req_buf[..n]);
+            assert!(req.contains("ClashMetaForAndroid/"), "unexpected UA: {req}");
+            let body = "mode: rule\nproxies:\n  - {name: Loop-AT, type: anytls, server: 192.0.2.40, port: 443, password: 'pw', sni: loop.example.invalid, skip-cert-verify: false}\nproxy-groups:\n  - {name: Routes, type: select, proxies: [Loop-AT]}\nrules:\n  - 'MATCH,Routes'\n";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nSubscription-Userinfo: upload=10; download=20; total=100; expire=1900000000\r\nProfile-Update-Interval: 12\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock2.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let dir = temp_dir("fetch_retry");
+        let store = ProfileStore::new(dir.clone()).unwrap();
+        let meta = store
+            .import_url("FixtureSub", &format!("http://127.0.0.1:{port}/sub"))
+            .unwrap();
+        assert_eq!(meta.name, "FixtureSub");
+        let info = meta.subscription_info.unwrap();
+        assert_eq!(info.upload, Some(10));
+        assert_eq!(info.download, Some(20));
+        assert_eq!(info.total, Some(100));
+        assert_eq!(info.update_interval_hours, Some(12));
+        handle.join().unwrap();
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

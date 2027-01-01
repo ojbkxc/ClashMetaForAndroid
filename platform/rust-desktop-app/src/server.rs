@@ -97,6 +97,30 @@ impl AppState {
             if let Ok(mut t) = self.traffic.lock() {
                 t.reset();
             }
+            // Replay saved manual group selections (pruning stale entries cleanly,
+            // aligned with Go S4 SelectionDao behavior).
+            if !meta.selections.is_empty() {
+                if let Ok(client) = self.core.api_client() {
+                    let mut kept = std::collections::BTreeMap::new();
+                    for (group, node) in &meta.selections {
+                        if client.select_proxy(group, node).is_ok() {
+                            kept.insert(group.clone(), node.clone());
+                        }
+                    }
+                    if kept.len() != meta.selections.len() {
+                        let _ = self.profiles.replace_selections(&meta.id, kept);
+                    }
+                }
+            }
+            // Sync system proxy when auto_sysproxy is enabled or when we already
+            // manage the OS proxy (e.g. mixed_port changed while running).
+            if sysproxy::is_managed_by_us()
+                || (settings.auto_sysproxy && sysproxy::status(settings.mixed_port).supported)
+            {
+                if let Err(e) = sysproxy::set_enabled(true, settings.mixed_port) {
+                    self.core.append_log(&format!("自动同步系统代理失败: {e}"));
+                }
+            }
             Ok(snap)
         })();
         (self.on_sync_tray)();
@@ -585,7 +609,7 @@ fn fetch_exit_via_proxy(port: u16) -> Result<serde_json::Value, &'static str> {
         return Err("代理出口未验证");
     }
     let proxy =
-        ureq::Proxy::new(&format!("http://127.0.0.1:{port}")).map_err(|_| "代理出口未验证")?;
+        ureq::Proxy::new(format!("http://127.0.0.1:{port}")).map_err(|_| "代理出口未验证")?;
     let agent = ureq::AgentBuilder::new()
         .proxy(proxy)
         .redirects(0)
@@ -843,7 +867,14 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Err(e) => return write_err(stream, "409 Conflict", &e),
             };
             match client.select_proxy(&body.group, &body.name) {
-                Ok(()) => write_json(stream, "200 OK", &serde_json::json!({ "ok": true })),
+                Ok(()) => {
+                    if let Some(active_id) = state.profiles.load_settings().active_profile_id {
+                        let _ = state
+                            .profiles
+                            .save_selection(&active_id, &body.group, &body.name);
+                    }
+                    write_json(stream, "200 OK", &serde_json::json!({ "ok": true }))
+                }
                 Err(e) => write_err(stream, "502 Bad Gateway", &e),
             }
         }
@@ -1105,6 +1136,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 close_quits: Option<bool>,
                 theme: Option<String>,
                 auto_start_core: Option<bool>,
+                auto_sysproxy: Option<bool>,
             }
             let body: Body = match serde_json::from_slice(&req.body) {
                 Ok(b) => b,
@@ -1135,6 +1167,9 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             }
             if let Some(auto_start) = body.auto_start_core {
                 settings.auto_start_core = auto_start;
+            }
+            if let Some(auto_sp) = body.auto_sysproxy {
+                settings.auto_sysproxy = auto_sp;
             }
             if let Err(e) = state.profiles.save_settings(&settings) {
                 return write_err(stream, "400 Bad Request", &e);

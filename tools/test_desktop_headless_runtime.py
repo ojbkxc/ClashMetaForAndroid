@@ -72,7 +72,40 @@ def main(binary):
                     proc.kill()
                     proc.communicate(timeout=3)
             raise RuntimeError("headless runtime acceptance failed") from None
-    print("headless private runtime and authenticated health/quit: passed")
+
+    # Verify --print-systemd-unit outputs a valid SIGTERM-managed user unit.
+    unit_out = subprocess.check_output(
+        [str(Path(binary).resolve()), "--print-systemd-unit"], text=True
+    )
+    require("[Service]" in unit_out and "--service" in unit_out and "KillSignal=SIGTERM" in unit_out)
+
+    # Verify SIGTERM cleanly stops --service mode and removes runtime.json.
+    with tempfile.TemporaryDirectory(prefix="lxseek-headless-sigterm-") as d:
+        runtime = Path(d) / "runtime.json"
+        proc = subprocess.Popen(
+            [str(Path(binary).resolve()), "--service", "--port", "0", "--data-dir", d],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                require(proc.poll() is None)
+                if runtime.is_file():
+                    break
+                time.sleep(0.05)
+            else:
+                raise RuntimeError("sigterm runtime.json timed out")
+            proc.terminate()
+            proc.communicate(timeout=10)
+            require(proc.returncode == 0 and not runtime.exists())
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=3)
+            raise RuntimeError("headless SIGTERM cleanup acceptance failed") from None
+
+    print("headless private runtime, authenticated health/quit, systemd unit, and SIGTERM cleanup: passed")
 
 
 if __name__ == "__main__":

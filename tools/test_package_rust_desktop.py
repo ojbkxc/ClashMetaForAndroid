@@ -208,6 +208,8 @@ class PackageRustDesktopTest(unittest.TestCase):
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-cli", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-desktop", names)
+                self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-desktop.service", names)
+                self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-desktop.desktop", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/Country.mmdb", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/geosite.dat", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/BUILD-MANIFEST.json", names)
