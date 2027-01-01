@@ -14,8 +14,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+#[path = "dns_cache.rs"]
+mod dns_cache;
 #[path = "traffic.rs"]
 mod traffic;
+#[path = "route_rules.rs"]
+mod route_rules;
 pub use traffic::TrafficTracker;
 use traffic::{parse_connections, row_total, state_traffic};
 
@@ -128,12 +132,14 @@ impl AppState {
     }
 
     fn finish_stop(&self, result: Result<(), String>) -> Result<(), String> {
-        if result.is_ok() {
-            sysproxy::restore();
+        let result = result.and_then(|()| {
+            // The core stop is confirmed, but the application's restoration
+            // of OS proxy settings is an independent verified receipt.
             if let Ok(mut t) = self.traffic.lock() {
                 t.reset();
             }
-        }
+            sysproxy::restore()
+        });
         (self.on_sync_tray)();
         result
     }
@@ -183,7 +189,7 @@ impl AppState {
             .active_profile_id
             .as_deref()
             .and_then(|id| profiles.iter().find(|p| p.id == id))
-            .cloned();
+            .map(|p| p.public_view());
         let (connections_count, traffic_json) =
             if core_snap.running && core_snap.phase == "control-verified" && !core_snap.closing {
                 let payload = self
@@ -224,7 +230,7 @@ impl AppState {
             "connections_count": connections_count,
             "traffic": traffic_json,
             "sysproxy": sysproxy::status(settings.mixed_port),
-            "autostart": autostart::status(),
+            "autostart": autostart::status(self.service_mode),
         })
     }
 }
@@ -667,6 +673,24 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
         None
     };
     match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/dns-cache") => {
+            let query = dns_cache::DnsCacheQuery::new(
+                extract_query_param(&req.query, "search"),
+                extract_query_param(&req.query, "limit"),
+            );
+            let result = query.and_then(|q| dns_cache::read_dns_cache(
+                &q,
+                || state.core.exit_proxy_scope(),
+                || state.core.api_client(),
+            ));
+            match result {
+                Ok(data) => write_json(stream, "200 OK", &serde_json::json!(data)),
+                Err(error) => {
+                    let (status, message) = error.wire();
+                    write_err(stream, status, message);
+                }
+            }
+        }
         ("GET", "/api/health") => {
             write_json(
                 stream,
@@ -842,6 +866,35 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Err(e) => write_err(stream, "502 Bad Gateway", &e),
             }
         }
+        ("GET", "/api/rules") => {
+            // Serialise against local config/owner mutations, and independently
+            // re-read the authenticated controller before publishing any table.
+            let _guard = match state.transition() {
+                Ok(g) => g,
+                Err(e) => return write_err(stream, "409 Conflict", &e),
+            };
+            let Some(scope) = state.core.exit_proxy_scope() else {
+                return write_err(stream, "409 Conflict", "当前核心状态未确认");
+            };
+            if scope.verify_control() != Some("rule") {
+                return write_err(stream, "409 Conflict", "当前规则模式未确认");
+            }
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(_) => return write_err(stream, "409 Conflict", "当前核心状态未确认"),
+            };
+            let receipt = route_rules::read(&client);
+            if state.core.exit_proxy_scope().as_ref() != Some(&scope)
+                || scope.verify_control() != Some("rule")
+                || state.core.exit_proxy_scope().as_ref() != Some(&scope)
+            {
+                return write_err(stream, "409 Conflict", "当前规则状态已变化");
+            }
+            match receipt {
+                Ok(value) => write_json(stream, "200 OK", &value),
+                Err(message) => write_err(stream, "502 Bad Gateway", message),
+            }
+        }
         ("GET", "/api/proxies") => {
             let client = match state.core.api_client() {
                 Ok(c) => c,
@@ -986,6 +1039,9 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             }
         }
         ("POST", "/api/autostart") => {
+            if state.service_mode {
+                return write_err(stream, "409 Conflict", "服务模式不支持修改桌面登录自启项");
+            }
             #[derive(Deserialize)]
             struct Body {
                 enabled: bool,
@@ -1006,7 +1062,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 "200 OK",
                 &serde_json::json!({
                     "active_profile_id": settings.active_profile_id,
-                    "profiles": state.profiles.list(),
+                    "profiles": state.profiles.public_list(),
                 }),
             );
         }
@@ -1037,9 +1093,9 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                         "200 OK",
                         &serde_json::json!({
                             "ok": true,
-                            "profile": meta,
+                            "profile": meta.public_view(),
                             "active_profile_id": settings.active_profile_id,
-                            "profiles": state.profiles.list(),
+                            "profiles": state.profiles.public_list(),
                         }),
                     );
                 }
@@ -1076,9 +1132,9 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 "200 OK",
                 &serde_json::json!({
                     "ok": true,
-                    "profile": meta,
+                    "profile": meta.public_view(),
                     "active_profile_id": settings.active_profile_id,
-                    "profiles": state.profiles.list(),
+                    "profiles": state.profiles.public_list(),
                     "state": state.state_json(),
                 }),
             );
@@ -1304,6 +1360,130 @@ mod tests {
     }
 
     #[test]
+    fn subscription_source_credentials_never_leave_public_profile_responses() {
+        use std::io::{BufRead, BufReader};
+        const FIRST: &str = "mode: rule\nproxies:\n  - {name: Fixture, type: anytls, server: 192.0.2.10, port: 443, password: 'profile-secret-first'}\nproxy-groups:\n  - {name: Routes, type: select, proxies: [Fixture]}\nrules: ['MATCH,Routes']\n";
+        const SECOND: &str = "mode: rule\nproxies:\n  - {name: Fixture, type: anytls, server: 192.0.2.10, port: 443, password: 'profile-secret-second'}\nproxy-groups:\n  - {name: Routes, type: select, proxies: [Fixture]}\nrules: ['MATCH,Routes']\n";
+        const REQUEST_TARGET: &str = "/private-path-token/sub?key=private-query-token";
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        upstream.set_nonblocking(true).unwrap();
+        let source = format!("http://127.0.0.1:{}{REQUEST_TARGET}", upstream.local_addr().unwrap().port());
+        let upstream_worker = thread::spawn(move || {
+            for (status, body) in [("200 OK", FIRST), ("200 OK", SECOND), ("503 Unavailable", "")] {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                let mut stream = loop {
+                    match upstream.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                        {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => panic!("synthetic subscription request missing"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                stream.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
+                {
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    assert!(line.starts_with(&format!("GET {REQUEST_TARGET} ")));
+                    loop {
+                        line.clear();
+                        let n = reader.read_line(&mut line).unwrap();
+                        if n == 0 || line == "\r\n" {
+                            break;
+                        }
+                    }
+                }
+                write!(stream, "HTTP/1.1 {status}\r\nSubscription-Userinfo: upload=1; download=2; total=100\r\nProfile-Update-Interval: 12\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+
+        let (st, dir) = test_state();
+        let port = st.service_port;
+        let get = |path: &str| send_raw(port, &format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\n\r\n"
+        ));
+        let post = |path: &str, body: serde_json::Value| {
+            let body = body.to_string();
+            send_raw(port, &format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ))
+        };
+        let no_source = |response: &str| {
+            for secret in ["source_url", "private-path-token", "private-query-token",
+                "legacy-user-token", "legacy-pass-token", "legacy-path-token",
+                "legacy-query-token", "profile-secret-first", "profile-secret-second"] {
+                assert!(!response.contains(secret), "private subscription material reached public response");
+            }
+        };
+        let success = |response: String| -> serde_json::Value {
+            no_source(&response);
+            assert!(response.starts_with("HTTP/1.1 200"));
+            serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+        };
+
+        let imported = success(post("/api/profiles/import", serde_json::json!({"name":"Remote","url":source})));
+        let remote_id = imported["profile"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(imported["profile"]["source_present"], true);
+        assert_eq!(imported["profiles"][0]["source_present"], true);
+        assert_eq!(imported["profile"]["subscription_info"]["total"], 100);
+        assert_eq!(imported["profile"]["subscription_info"]["update_interval_hours"], 12);
+
+        let local = success(post("/api/profiles/import", serde_json::json!({"name":"Local","yaml":FIRST})));
+        let local_id = local["profile"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(local["profile"]["source_present"], false);
+
+        // Old/private records may contain credential-bearing authority from
+        // earlier storage. Read-only listing must never echo it.
+        let legacy = st.profiles.import_yaml("Legacy", FIRST, Some(
+            "https://legacy-user-token:legacy-pass-token@example.invalid/legacy-path-token?key=legacy-query-token".to_string()
+        )).unwrap();
+        assert!(!format!("{legacy:?}").contains("legacy-user-token"));
+        assert!(!format!("{legacy:?}").contains("legacy-pass-token"));
+
+        let listed = success(get("/api/profiles"));
+        assert_eq!(listed["profiles"].as_array().unwrap().len(), 3);
+        assert_eq!(success(get("/api/state"))["active_profile"]["source_present"], true);
+        let refreshed = success(post("/api/profiles/refresh", serde_json::json!({"id":remote_id})));
+        assert_eq!(refreshed["profile"]["source_present"], true);
+        assert_eq!(refreshed["state"]["active_profile"]["source_present"], true);
+        let (_, before) = st.profiles.read_active_yaml().unwrap();
+        assert_eq!(before, SECOND);
+        let failed = post("/api/profiles/refresh", serde_json::json!({"id":remote_id}));
+        no_source(&failed);
+        assert!(failed.starts_with("HTTP/1.1 400"));
+        assert_eq!(st.profiles.read_active_yaml().unwrap().1, before);
+
+        // Index storage remains private and the exact source is retained for
+        // updating this subscription, including its query and path.
+        let stored: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(dir.join("profiles/index.json")).unwrap()
+        ).unwrap();
+        let saved = stored.as_array().unwrap().iter()
+            .find(|p| p["id"].as_str() == Some(remote_id.as_str())).unwrap();
+        assert_eq!(saved["source_url"].as_str(), Some(source.as_str()));
+        assert_eq!(success(post("/api/profiles/select", serde_json::json!({"id":local_id})))["active_profile"]["source_present"], false);
+        assert_eq!(success(post("/api/profiles/select", serde_json::json!({"id":legacy.id})))["active_profile"]["source_present"], true);
+        let denied_legacy = post("/api/profiles/refresh", serde_json::json!({"id":legacy.id}));
+        no_source(&denied_legacy);
+        assert!(denied_legacy.starts_with("HTTP/1.1 400"));
+        success(post("/api/profiles/delete", serde_json::json!({"id":legacy.id})));
+        success(post("/api/profiles/select", serde_json::json!({"id":remote_id})));
+        success(post("/api/profiles/delete", serde_json::json!({"id":local_id})));
+        success(get("/api/state"));
+        assert!(!JS_DESKTOP.contains("source_url"));
+        assert!(JS_DESKTOP.contains("source_present"));
+        upstream_worker.join().unwrap();
+        st.shutdown.store(true, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn transition_busy_and_close_admission_survive_retry() {
         let (st, dir) = test_state();
         let post = |path: &str| {
@@ -1326,6 +1506,59 @@ mod tests {
         assert!(post("/api/settings").starts_with("HTTP/1.1 409"));
         assert!(post("/api/app/quit").starts_with("HTTP/1.1 200"));
         assert_eq!(st.core.snapshot().phase, "stopped");
+        st.shutdown.store(true, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn headless_never_mutates_desktop_login_startup_registration() {
+        let (st, dir) = test_state();
+        let port = st.service_port;
+        for enabled in [true, false] {
+            let body = format!(r#"{{"enabled":{enabled}}}"#);
+            let response = send_raw(
+                port,
+                &format!(
+                    "POST /api/autostart HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            );
+            assert!(response.starts_with("HTTP/1.1 409"));
+            assert!(!st.profiles.load_settings().auto_start_core);
+        }
+        let response = send_raw(
+            port,
+            &format!(
+                "GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\n\r\n"
+            ),
+        );
+        let json: Value =
+            serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(json["service_mode"], true);
+        assert_eq!(json["autostart"]["supported"], false);
+        assert!(json["autostart"]["enabled"].is_null());
+        st.shutdown.store(true, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dns_cache_requires_auth_valid_bounds_and_a_ready_owner() {
+        let (st, dir) = test_state();
+        let port = st.service_port;
+        for (method, path, auth, expected) in [
+            ("GET", "/api/dns-cache", false, "401"),
+            ("GET", "/api/dns-cache?limit=1025", true, "400"),
+            ("GET", "/api/dns-cache?search=bad%0Aname", true, "400"),
+            ("GET", "/api/dns-cache?limit=256", true, "409"),
+            ("POST", "/api/dns-cache", true, "404"),
+        ] {
+            let token = if auth { "X-Lxseek-Token: secret-tok-abc\r\n" } else { "" };
+            let response = send_raw(port, &format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{token}Content-Length: 0\r\n\r\n"
+            ));
+            assert!(response.starts_with(&format!("HTTP/1.1 {expected}")));
+            assert!(!response.contains("\"entries\""));
+        }
         st.shutdown.store(true, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1355,6 +1588,12 @@ mod tests {
             ),
         );
         assert!(r_conn.starts_with("HTTP/1.1 409"));
+
+        let r_rules = send_raw(
+            port,
+            &format!("GET /api/rules HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\n\r\n"),
+        );
+        assert!(r_rules.starts_with("HTTP/1.1 409"));
 
         let body = r#"{"names":["NodeA"]}"#;
         let r_delay = send_raw(

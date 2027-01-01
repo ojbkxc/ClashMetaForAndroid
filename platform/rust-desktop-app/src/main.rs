@@ -15,7 +15,7 @@ mod sysproxy;
 
 use crate::core::{default_data_dir, CoreSupervisor};
 use crate::profiles::ProfileStore;
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(all(feature = "desktop-gui", any(target_os = "windows", target_os = "macos")))]
 use crate::server::open_in_browser;
 use crate::server::{bind_loopback_listener, spawn_server, AppState, TrafficTracker};
 use serde::{Deserialize, Serialize};
@@ -26,8 +26,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(feature = "desktop-gui")]
 const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
 
+#[cfg(feature = "desktop-gui")]
 #[derive(Clone, Debug)]
 enum AppEvent {
     ShowWindow,
@@ -51,7 +53,9 @@ struct RuntimeInfo {
 
 struct CliArgs {
     version: bool,
+    build_flavor: bool,
     service: bool,
+    #[cfg(feature = "desktop-gui")]
     minimized: bool,
     #[cfg(target_os = "linux")]
     print_systemd_unit: bool,
@@ -62,7 +66,9 @@ struct CliArgs {
 fn parse_args() -> CliArgs {
     let mut out = CliArgs {
         version: false,
+        build_flavor: false,
         service: false,
+        #[cfg(feature = "desktop-gui")]
         minimized: false,
         #[cfg(target_os = "linux")]
         print_systemd_unit: false,
@@ -73,7 +79,9 @@ fn parse_args() -> CliArgs {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-v" | "--version" => out.version = true,
+            "--build-flavor" => out.build_flavor = true,
             "--service" | "--headless" => out.service = true,
+            #[cfg(feature = "desktop-gui")]
             "--minimized" | "--tray" => out.minimized = true,
             #[cfg(target_os = "linux")]
             "--print-systemd-unit" => out.print_systemd_unit = true,
@@ -166,6 +174,7 @@ fn send_loopback_request(port: u16, method: &str, path: &str, token: &str) -> Re
     Ok(String::from_utf8_lossy(&buf[..n]).to_string())
 }
 
+#[cfg(feature = "desktop-gui")]
 fn decode_logo_rgba() -> Option<(Vec<u8>, u32, u32)> {
     let decoder = png::Decoder::new(std::io::Cursor::new(PNG_LOGO));
     let mut reader = decoder.read_info().ok()?;
@@ -233,6 +242,10 @@ fn remove_runtime_info(data_dir: &Path) {
 
 fn main() {
     let args = parse_args();
+    if args.build_flavor {
+        println!("{}", if cfg!(feature = "desktop-gui") { "desktop-gui" } else { "headless" });
+        return;
+    }
     if args.version {
         println!("lxseek-desktop {}", env!("CARGO_PKG_VERSION"));
         return;
@@ -255,13 +268,18 @@ fn main() {
         }
     };
 
-    if try_handover_existing_instance(&data_dir, !args.service) {
+    let service_mode = args.service || !cfg!(feature = "desktop-gui");
+    if try_handover_existing_instance(&data_dir, !service_mode) {
         return;
     }
 
     // Bind data_dir for crash-safe system proxy backups and recover any stale
     // OS proxy left behind by a previous unclean exit.
-    sysproxy::init(&data_dir);
+    if let Err(error) = sysproxy::init(&data_dir, args.service) {
+        // Keep the original snapshot. Explicit stop/quit may retry; never
+        // overwrite an unconfirmed saved system proxy backup.
+        eprintln!("lxseek-desktop: system proxy recovery unconfirmed: {error}");
+    }
 
     let settings = profiles.load_settings();
     let preferred_port = args.port.unwrap_or(settings.service_port);
@@ -287,20 +305,21 @@ fn main() {
         std::process::exit(1);
     }
 
-    if args.service {
+    if service_mode {
         run_headless_service(listener, core, profiles, token, port, shutdown, data_dir);
-    } else {
-        run_desktop_shell(
-            listener,
-            core,
-            profiles,
-            token,
-            port,
-            shutdown,
-            data_dir,
-            args.minimized,
-        );
+        return;
     }
+    #[cfg(feature = "desktop-gui")]
+    run_desktop_shell(
+        listener,
+        core,
+        profiles,
+        token,
+        port,
+        shutdown,
+        data_dir,
+        args.minimized,
+    );
 }
 
 fn run_headless_service(
@@ -351,6 +370,42 @@ fn run_headless_service(
     }
 }
 
+// The privileged desktop shell is not a general-purpose browser. Its management
+// credential is only available to the exact local origin on the assigned port.
+#[cfg(any(feature = "desktop-gui", test))]
+fn management_navigation_allowed(raw: &str, port: u16) -> bool {
+    let Ok(url) = url::Url::parse(raw) else { return false; };
+    url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port_or_known_default() == Some(port)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.path(), "/" | "/index.html")
+        && url.query().is_none()
+}
+
+#[cfg(test)]
+mod management_navigation_tests {
+    use super::management_navigation_allowed as allowed;
+
+    #[test]
+    fn permits_only_the_assigned_loopback_management_document() {
+        for url in ["http://127.0.0.1:45678/", "http://127.0.0.1:45678/index.html",
+                    "http://127.0.0.1:45678/#settings"] {
+            assert!(allowed(url, 45678));
+        }
+        for url in ["https://127.0.0.1:45678/", "http://127.0.0.1:45679/",
+                    "http://localhost:45678/", "http://127.0.0.1.evil.invalid:45678/",
+                    "http://127.0.0.1:45678@evil.invalid/", "http://user@127.0.0.1:45678/",
+                    "http://127.0.0.1:45678/api/state", "http://127.0.0.1:45678/?token=foreign",
+                    "file:///index.html", "data:text/html,x", "javascript:void(0)", "about:blank"] {
+            assert!(!allowed(url, 45678));
+        }
+        assert!(allowed("http://127.0.0.1/", 80));
+    }
+}
+
+#[cfg(feature = "desktop-gui")]
 #[allow(clippy::too_many_arguments)]
 fn run_desktop_shell(
     listener: std::net::TcpListener,
@@ -440,16 +495,24 @@ fn run_desktop_shell(
         }
     };
 
-    let init_script = format!(
-        "window.__LXSEEK_TOKEN__ = {};",
-        serde_json::to_string(&token).unwrap_or_else(|_| "\"\"".to_string())
-    );
     let webview_url = format!("http://127.0.0.1:{port}/");
+    // A navigation callback is the first boundary. The script separately
+    // checks its actual top-level origin even if a platform's callback misses
+    // a load. The session credential is never used in an external window/URL.
+    let management_origin = url::Url::parse(&webview_url)
+        .expect("fixed loopback URL").origin().ascii_serialization();
+    let init_script = format!(
+        "if (window === window.top && window.location.origin === {}) {{ window.__LXSEEK_TOKEN__ = {}; }}",
+        serde_json::to_string(&management_origin).expect("origin JSON string"),
+        serde_json::to_string(&token).expect("token JSON string"),
+    );
 
     let webview_result = {
         let builder = WebViewBuilder::new()
             .with_url(&webview_url)
-            .with_initialization_script(&init_script);
+            .with_navigation_handler(move |url| management_navigation_allowed(&url, port))
+            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+            .with_initialization_script_for_main_only(&init_script, true);
         #[cfg(any(
             target_os = "windows",
             target_os = "macos",

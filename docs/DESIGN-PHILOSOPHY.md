@@ -30,6 +30,8 @@
 2. **平台适配层**：各 OS 的 VPN/系统代理、网络与启动服务、权限、存储、IPC、签名分发能力。平台差异由专用适配实现，不把 Android API 或 Root 假设塞进通用核心。
 3. **UI / CLI 层**：用同一版本化 typed API 和能力模型读数据、提出操作、展示真实回执；Android 保持原生 UI，桌面、Web、CLI 复用可移植模型与组件，不重写核心。Linux 无桌面也独立运行，管理页只是入口而非数据面。
 
+**桌面实现约束：** Windows、macOS、Linux 共享原生 Rust 服务及同一响应式 Web 管理界面；Windows/macOS 的可选系统 WebView 外壳不重复业务逻辑。Linux 正式无桌面产物从编译特性中排除 GTK/WebKit/Wry 等图形运行时，启动服务后使用浏览器管理，关闭管理页不停止代理；需要本地 GUI 时才选装/编译外壳。默认仅环回地址和认证控制接口，不自动对外网开放；远程管理使用用户明确配置的受保护通道。服务启动、桌面会话登录启动与核心自动启动分别记录和回读，不把模板存在当成系统服务已启用。每个目标独立验收实际运行、权限、退出/恢复、包体和资源占用。
+
 现代64位目标：Android 保持 arm64-v8a；Linux（含无桌面）、Windows、macOS 分别验证 amd64/arm64；Magisk/KernelSU、容器/NAS/Android TV、iOS 和 HarmonyOS NEXT 依实际能力、权限、工具链、许可和发行测试渐进支持。不把交叉编译、共享 crate 测试或离线验证库当完整平台代理产品。详见 [Rust 多平台路线](RUST-PLATFORM-BOUNDARY.md)。
 
 ## 4. Native、数据扩展、WASM 的硬边界

@@ -233,6 +233,7 @@ def _readme_text(
     ext: str,
     native_smoke: bool,
     geo_bundled: bool = False,
+    headless_only: bool = False,
 ) -> str:
     prefix = "" if ext else "./"
     smoke_note = (
@@ -250,12 +251,20 @@ def _readme_text(
         if not ext and label.startswith("linux-")
         else ""
     )
+    usage = ("Start the lightweight browser-managed service (no graphical shell)" if headless_only
+             else "Start local service, tray (Win/Mac), and desktop UI")
+    headless_note = (
+        "  - Linux service uses the same authenticated loopback Web UI without Wry/GTK/WebKit.\n"
+        "  - For remote management use an existing authenticated SSH tunnel; never expose the management port publicly.\n"
+        "  - The private runtime.json contains the per-session token. Use it only in the local browser; do not share it.\n"
+        if headless_only else ""
+    )
     return (
         f"LanXing Network (lxseek) Multi-Platform Rust Desktop Preview\n"
         f"Version: desktop-v{version} ({label} / {target})\n"
         f"Pinned upstream engine: meow-rs {PINNED_MEOW_COMMIT}\n\n"
         f"Usage:\n"
-        f"  {prefix}lxseek-desktop{ext}              # Start local service, tray (Win/Mac), and desktop UI\n"
+        f"  {prefix}lxseek-desktop{ext}              # {usage}\n"
         f"  {prefix}lxseek-desktop{ext} --service    # Start headless local loopback web service (SIGTERM-safe)\n"
         f"{linux_extra}"
         f"  {prefix}lxseek{ext} -t -f config.yaml   # Validate a config offline\n"
@@ -267,7 +276,7 @@ def _readme_text(
         f"  - Unified subscription normalization supports Clash YAML/JSON, Base64 envelopes, URI node lists, and sing-box JSON.\n"
         f"  - Windows (HKCU Internet Settings) and Linux (GNOME gsettings / KDE kioslaverc) system proxy use persisted crash-recovery backup.\n"
         f"  - On Windows, wintun.dll (0.14.1, signed official build) is included for TUN mode.\n"
-        f"{geo_note}"
+        f"{geo_note}{headless_note}"
         f"  - {smoke_note}\n"
         f"  - Independent from Android v{version} APK releases.\n"
     )
@@ -313,6 +322,7 @@ def package_target(
     native_smoke: bool,
     wintun_dir: Path | None = None,
     geo_dir: Path | None = None,
+    headless_only: bool = False,
 ) -> dict[str, object]:
     if not VERSION_RE.match(version):
         raise ValueError(f"invalid version: {version!r}")
@@ -324,6 +334,8 @@ def package_target(
     spec = TARGETS[target]
     label = str(spec["label"])
     ext = str(spec["ext"])
+    if headless_only and spec["os"] != "linux":
+        raise ValueError("headless-only portable release is Linux-only")
     stem = f"lxseek-rust-v{version}-{label}"
 
     meow_info = verify_binary(meow_bin, target)
@@ -376,6 +388,7 @@ def package_target(
                 encoding="utf-8",
                 newline="\n",
             )
+        if spec["os"] == "linux" and not headless_only:
             (staging / "lxseek-desktop.desktop").write_text(
                 "[Desktop Entry]\n"
                 "Type=Application\n"
@@ -423,7 +436,8 @@ def package_target(
                 }
 
         (staging / "README.txt").write_text(
-            _readme_text(version, target, label, ext, native_smoke, geo_bundled=geo_meta is not None),
+            _readme_text(version, target, label, ext, native_smoke, geo_bundled=geo_meta is not None,
+                         headless_only=headless_only),
             encoding="utf-8",
             newline="\n",
         )
@@ -438,7 +452,9 @@ def package_target(
             "os": spec["os"],
             "arch": spec["arch"],
             "native_smoke_executed": native_smoke,
-            "desktop_gui": True,
+            "desktop_gui": not headless_only,
+            "headless_only": headless_only,
+            "web_ui_mode": "loopback-browser" if headless_only else "embedded-webview",
             "gui_installer": False,
             "os_code_signed": False,
             "core_binary": {**meow_info, "packaged_name": core_dst.name},
@@ -506,6 +522,93 @@ def package_target(
     return {"target": target, "label": label, "artifacts": artifacts}
 
 
+def verify_packaged_manifest(path: Path, version: str, source_sha: str) -> dict[str, object]:
+    """Bind the archive to the release source and recheck its embedded binaries.
+
+    All reads are from exact bounded members; no archive paths are extracted
+    into the filesystem. A matching outer sidecar alone does not establish
+    that a reused build artifact belongs to this release.
+    """
+    stem = path.name.removesuffix(".tar.gz").removesuffix(".zip")
+    label = stem.removeprefix(f"lxseek-rust-v{version}-")
+    target, spec = next(((t, s) for t, s in TARGETS.items() if s["label"] == label),
+                        (None, None))
+    if target is None or spec is None:
+        raise ValueError(f"unexpected archive label: {path.name}")
+    ext = str(spec["ext"])
+    manifest_name = f"{stem}/BUILD-MANIFEST.json"
+    is_zip = path.name.endswith(".zip")
+    with (zipfile.ZipFile(path, "r") if is_zip else tarfile.open(path, "r:gz")) as archive:
+        members = archive.infolist() if is_zip else archive.getmembers()
+        names = [m.filename if is_zip else m.name for m in members]
+        if len(names) != len(set(names)) or [n for n in names if n.endswith("/BUILD-MANIFEST.json")] != [manifest_name]:
+            raise ValueError(f"missing or ambiguous manifest: {path.name}")
+        index = dict(zip(names, members))
+
+        def member(name: str, limit: int):
+            info = index.get(f"{stem}/{name}")
+            if info is None:
+                raise ValueError(f"missing archive member {name}: {path.name}")
+            size = info.file_size if is_zip else info.size
+            regular = (not info.is_dir() and not stat.S_ISLNK(info.external_attr >> 16)) if is_zip else info.isfile()
+            if not regular or not 0 < size <= limit:
+                raise ValueError(f"invalid archive member {name}: {path.name}")
+            stream = archive.open(info) if is_zip else archive.extractfile(info)
+            if stream is None:
+                raise ValueError(f"unreadable archive member {name}: {path.name}")
+            return stream, size
+
+        stream, size = member("BUILD-MANIFEST.json", 64 * 1024)
+        with stream:
+            raw = stream.read(size + 1)
+        if len(raw) != size:
+            raise ValueError(f"manifest size mismatch: {path.name}")
+        m = json.loads(raw.decode("utf-8"))
+        expected = {
+            "product": "lxseek-rust-desktop-preview", "version": f"desktop-v{version}",
+            "source_sha": source_sha, "meow_commit": PINNED_MEOW_COMMIT,
+            "target": target, "label": label, "os": spec["os"], "arch": spec["arch"],
+        }
+        if (not isinstance(m, dict) or any(m.get(key) != value for key, value in expected.items())
+                or type(m.get("native_smoke_executed")) is not bool
+                or type(m.get("headless_only")) is not bool
+                or m.get("desktop_gui") is not (not m["headless_only"])
+                or m.get("web_ui_mode") != ("loopback-browser" if m["headless_only"] else "embedded-webview")
+                or (m["headless_only"] and spec["os"] != "linux")
+                or m.get("gui_installer") is not False or m.get("os_code_signed") is not False):
+            raise ValueError(f"manifest release identity mismatch: {path.name}")
+
+        with tempfile.TemporaryDirectory(prefix="lxseek-verify-archive-") as d:
+            for field, binary in (("core_binary", f"lxseek{ext}"),
+                                  ("cli_binary", f"lxseek-cli{ext}"),
+                                  ("desktop_binary", f"lxseek-desktop{ext}")):
+                receipt = m.get(field)
+                if not isinstance(receipt, dict) or receipt.get("packaged_name") != binary:
+                    raise ValueError(f"manifest binary identity mismatch: {path.name}")
+                stream, size = member(binary, 128 << 20)
+                local = Path(d) / binary
+                with stream, local.open("xb") as out:
+                    remaining = size
+                    while remaining:
+                        chunk = stream.read(min(remaining, 1024 * 1024))
+                        if not chunk:
+                            raise ValueError(f"truncated archive binary: {path.name}")
+                        out.write(chunk)
+                        remaining -= len(chunk)
+                    if stream.read(1):
+                        raise ValueError(f"oversized archive binary: {path.name}")
+                verified = verify_binary(local, target)
+                # The producer's original input name can differ from packaged_name.
+                if any(receipt.get(key) != value for key, value in verified.items() if key != "name"):
+                    raise ValueError(f"archive binary receipt mismatch: {path.name}")
+                if is_zip and field == "core_binary":
+                    exe = path.with_suffix(".exe")
+                    if (not exe.is_file() or exe.stat().st_size != verified["bytes"]
+                            or sha256_file(exe) != verified["sha256"]):
+                        raise ValueError(f"standalone executable differs from archived core: {path.name}")
+    return m
+
+
 def consolidate_dist(
     *,
     dist: Path,
@@ -542,20 +645,10 @@ def consolidate_dist(
         platform_label = name.removeprefix(f"lxseek-rust-v{version}-")
         for suffix in (".tar.gz", ".zip", ".exe"):
             platform_label = platform_label.removesuffix(suffix)
-        if name.endswith(".zip"):
-            with zipfile.ZipFile(path, "r") as zf:
-                manifest_names = [n for n in zf.namelist() if n.endswith("/BUILD-MANIFEST.json")]
-                if manifest_names:
-                    m = json.loads(zf.read(manifest_names[0]).decode("utf-8"))
-                    smoke = "原生冒烟通过" if m.get("native_smoke_executed") else "交叉编译（未实机运行）"
-        elif name.endswith(".tar.gz"):
-            with tarfile.open(path, "r:gz") as tf:
-                manifest_members = [m for m in tf.getmembers() if m.name.endswith("/BUILD-MANIFEST.json")]
-                if manifest_members:
-                    data = tf.extractfile(manifest_members[0])
-                    if data is not None:
-                        m = json.loads(data.read().decode("utf-8"))
-                        smoke = "原生冒烟通过" if m.get("native_smoke_executed") else "交叉编译（未实机运行）"
+        if name.endswith((".zip", ".tar.gz")):
+            m = verify_packaged_manifest(path, version, source_sha)
+            smoke = "原生冒烟通过" if m["native_smoke_executed"] else "交叉编译（未实机运行）"
+            smoke += "；无桌面浏览器管理" if m["headless_only"] else "；内嵌桌面 Shell（未做真机 GUI 验收）"
         elif name.endswith(".exe"):
             smoke = "对应 zip 同源单文件可执行程序"
 
@@ -573,7 +666,7 @@ def consolidate_dist(
         "- **Windows 说明**：便携 `.zip` 解压后双击 **`lxseek-desktop.exe`** 即可启动本地服务、系统托盘与桌面界面（内含 `lxseek.exe`、`lxseek-cli.exe`、已校验 SHA-256 的官方 `wintun.dll` 0.14.1、离线 `Country.mmdb` + `geosite.dat` 与静态资源）；独立单文件 `lxseek-rust-v{0}-windows-*.exe` 为命令行核心可执行程序。".format(
             version
         ),
-        "- **macOS / Linux 说明**：`.tar.gz` 内含 `lxseek-desktop`（桌面服务与界面，支持 `--service` 无头本地服务模式，凭据写入私有 `runtime.json` 不打印至终端）、`lxseek`、`lxseek-cli`、离线 `Country.mmdb` + `geosite.dat`、静态 `web-ui/` 与许可证。",
+        "- **macOS / Linux 说明**：`.tar.gz` 内含 `lxseek-desktop`（本地服务与统一 Web 界面；各包是否带内嵌桌面 Shell 以清单和验证表为准）、`lxseek`、`lxseek-cli`、离线 `Country.mmdb` + `geosite.dat`、静态 `web-ui/` 与许可证。管理地址仅回环，凭据写入私有 `runtime.json`，不打印至终端。",
         "- **桌面体验更新**：新增「连接」标签页（实时速率、累计流量、单条/全部断开）、并发延迟测速与按延迟排序、订阅链接刷新与本地 YAML 文件导入/拖放、按需出口 IP 检测、开机自启与自动启动核心开关、托盘动态状态提示。",
         "- **重要边界声明**：当前为绿色便携预览包（无 MSI/NSIS/DMG 安装器）；未经过 Windows 代码签名、macOS 公证或桌面真机 GUI/TUN 验收。交叉编译架构已在表格中如实标注。",
         "",
@@ -620,6 +713,7 @@ def main(argv: list[str] | None = None) -> int:
     p_pkg.add_argument("--native-smoke", required=True)
     p_pkg.add_argument("--wintun-dir", type=Path)
     p_pkg.add_argument("--geo-dir", type=Path)
+    p_pkg.add_argument("--headless-only", action="store_true")
 
     p_cons = sub.add_parser("consolidate")
     p_cons.add_argument("--dist", type=Path, required=True)
@@ -648,6 +742,7 @@ def main(argv: list[str] | None = None) -> int:
             native_smoke=parse_bool(args.native_smoke),
             wintun_dir=args.wintun_dir,
             geo_dir=args.geo_dir,
+            headless_only=args.headless_only,
         )
         print(json.dumps(res, indent=2, sort_keys=True))
     elif args.cmd == "consolidate":

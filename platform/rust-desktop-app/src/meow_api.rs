@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -60,13 +60,19 @@ impl MeowApiClient {
     }
 
     pub fn delay(&self, name: &str, test_url: &str, timeout_ms: u32) -> Result<u64, String> {
+        let timeout_ms = timeout_ms.clamp(500, 15_000);
         let path = format!(
             "/proxies/{}/delay?url={}&timeout={}",
             encode_path_segment(name),
             encode_query_value(test_url),
-            timeout_ms.clamp(500, 15_000)
+            timeout_ms
         );
-        let resp = self.request("GET", &path, None)?;
+        // The controller's website-test budget is not the socket read budget.
+        // A valid reply can arrive after the ordinary 5 s control timeout.
+        // Allow up to 2 s for controller overhead, never more than 17 s total
+        // for receiving the response, and retain ordinary control I/O limits.
+        let response_budget = Duration::from_millis(u64::from(timeout_ms) + 2_000);
+        let resp = self.request_inner("GET", &path, None, Some(response_budget))?;
         if resp.status != 200 {
             return Err(format!("delay probe returned HTTP {}", resp.status));
         }
@@ -130,6 +136,16 @@ impl MeowApiClient {
         path_and_query: &str,
         body: Option<&[u8]>,
     ) -> Result<ApiResponse, String> {
+        self.request_inner(method, path_and_query, body, None)
+    }
+
+    fn request_inner(
+        &self,
+        method: &str,
+        path_and_query: &str,
+        body: Option<&[u8]>,
+        response_budget: Option<Duration>,
+    ) -> Result<ApiResponse, String> {
         if !path_and_query.starts_with('/') {
             return Err("invalid controller path".to_string());
         }
@@ -166,13 +182,59 @@ impl MeowApiClient {
         }
         stream.flush().ok();
 
-        let mut raw = Vec::new();
-        let mut limited = stream.take((MAX_RESPONSE_BYTES + 64 * 1024) as u64);
-        limited
-            .read_to_end(&mut raw)
-            .map_err(|e| format!("controller read failed: {e}"))?;
+        let raw = if let Some(budget) = response_budget {
+            read_bounded_response(&mut stream, budget)?
+        } else {
+            let mut raw = Vec::new();
+            let mut limited = stream.take((MAX_RESPONSE_BYTES + 64 * 1024) as u64);
+            limited
+                .read_to_end(&mut raw)
+                .map_err(|e| format!("controller read failed: {e}"))?;
+            raw
+        };
         parse_http_response(&raw)
     }
+}
+
+// An idle timeout alone resets every read and could let a slow response keep
+// a website-test worker occupied indefinitely. Bound the full response read.
+fn read_bounded_response(stream: &mut TcpStream, budget: Duration) -> Result<Vec<u8>, String> {
+    let deadline = Instant::now() + budget;
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 8 * 1024];
+    let cap = MAX_RESPONSE_BYTES + 64 * 1024;
+    while raw.len() < cap {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| "controller response deadline exceeded".to_string())?;
+        stream
+            .set_read_timeout(Some(remaining))
+            .map_err(|e| format!("set read timeout: {e}"))?;
+        let size = chunk.len().min(cap - raw.len());
+        match stream.read(&mut chunk[..size]) {
+            Ok(n) => {
+                if Instant::now() >= deadline {
+                    return Err("controller response deadline exceeded".to_string());
+                }
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                return Err("controller response deadline exceeded".to_string());
+            }
+            Err(e) => return Err(format!("controller read failed: {e}")),
+        }
+    }
+    Ok(raw)
 }
 
 pub fn parse_http_response(raw: &[u8]) -> Result<ApiResponse, String> {
@@ -333,6 +395,74 @@ mod tests {
         client.close_all_connections().unwrap();
         client.close_connection("conn-123").unwrap();
         assert!(client.close_connection("").is_err());
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn delay_accepts_real_reply_after_ordinary_control_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut req = Vec::new();
+            while !req.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                sock.read_exact(&mut byte).unwrap();
+                req.push(byte[0]);
+                assert!(req.len() <= 4096);
+            }
+            let req = String::from_utf8(req).unwrap();
+            assert!(req.starts_with("GET /proxies/fixture%20node/delay?url=https%3A%2F%2Fexample.invalid%2F204&timeout=6000 HTTP/1.1"));
+            assert!(req.contains("Authorization: Bearer delay-secret"));
+            // Longer than the old fixed 5 s read timeout; comfortably within
+            // the requested 6 s website-test + 2 s response budget.
+            thread::sleep(Duration::from_millis(5_300));
+            let body = r#"{"delay":5300}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(response.as_bytes()).unwrap();
+        });
+        let client = MeowApiClient::new(port, "delay-secret".to_string());
+        let result = client.delay("fixture node", "https://example.invalid/204", 6_000);
+        handle.join().unwrap();
+        assert_eq!(result.unwrap(), 5300);
+    }
+
+    #[test]
+    fn bounded_response_deadline_is_not_renewed_by_partial_reads() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut req = Vec::new();
+            while !req.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                sock.read_exact(&mut byte).unwrap();
+                req.push(byte[0]);
+                assert!(req.len() <= 4096);
+            }
+            // Each individual pause is short enough for an idle timeout.
+            // The complete, valid response arrives well past the total budget.
+            let response = b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n{\"delay\":123}";
+            for piece in response.chunks(8) {
+                if sock.write_all(piece).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(90));
+            }
+        });
+        let client = MeowApiClient::new(port, "delay-secret".to_string());
+        let result = client.request_inner(
+            "GET",
+            "/proxies/fixture/delay?url=https%3A%2F%2Fexample.invalid%2F204&timeout=500",
+            None,
+            Some(Duration::from_millis(250)),
+        );
+        assert_eq!(result.unwrap_err(), "controller response deadline exceeded");
         handle.join().unwrap();
     }
 }

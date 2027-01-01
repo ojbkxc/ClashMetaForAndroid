@@ -23,7 +23,7 @@ function harness(){
     fetch(url,opts){return new Promise((resolve,reject)=>requests.push({url,method:opts.method||'GET',resolve(body){resolve({ok:true,status:200,json:async()=>body});},reject}));}});
   const src=fs.readFileSync(path.join(__dirname,'desktop.js'),'utf8');
   const marker='  refreshState();\n  refreshProfiles();\n  setInterval('; const i=src.lastIndexOf(marker);assert.ok(i>0,'bootstrap marker');
-  vm.runInContext(src.slice(0,i)+'  globalThis.__test={renderState,refreshState,refreshConnections,api};\n})();',context);
+  vm.runInContext(src.slice(0,i)+'  globalThis.__test={renderState,refreshState,refreshConnections,refreshProxies,api};\n})();',context);
   const take=(url,method='GET')=>{const i=requests.findIndex(x=>x.url===url&&x.method===method);assert.ok(i>=0,method+' '+url);return requests.splice(i,1)[0];};
   return {get,take,pending:()=>requests.length,...context.__test,rows:()=>get('connections-tbody').children,speed:()=>get('stat-speed').textContent,status:()=>get('hero-title').textContent};
 }
@@ -121,4 +121,139 @@ test('owned uncertainty can only retry stop; transitional/closing states cannot 
   const closingLive=state();closingLive.core.closing=true;
   h.renderState(closingLive);assert.equal(h.get('btn-check-exit-ip').disabled,true);
   assert.equal(h.speed(),'—');
+});
+
+test('headless registration unknown is visible, disabled and never issues a mutation',async()=>{
+  const h=harness();
+  const st=state('a',0,false);
+  st.service_mode=true;
+  st.autostart={supported:false,enabled:null,detail:'未验证服务注册'};
+  h.renderState(st);
+  assert.equal(h.get('row-autostart').hidden,false);
+  assert.equal(h.get('set-autostart').disabled,true);
+  assert.equal(h.get('set-autostart').indeterminate,true);
+  assert.equal(h.get('autostart-title').textContent,'服务自启');
+  const target=h.get('set-autostart');
+  target.checked=true;
+  await target.onchange({target});
+  assert.equal(h.pending(),0);
+  assert.equal(target.indeterminate,true);
+});
+test('desktop login startup remains a distinct explicit action with actual readback',async()=>{
+  const h=harness();
+  const st=state('a',0,false);
+  st.service_mode=false;
+  st.autostart={supported:true,enabled:false};
+  h.renderState(st);
+  const target=h.get('set-autostart');
+  assert.equal(target.disabled,false);
+  assert.equal(target.indeterminate,false);
+  assert.equal(h.get('autostart-title').textContent,'登录后启动');
+  target.checked=true;
+  const pending=target.onchange({target});
+  h.take('/api/autostart','POST').resolve(st);
+  await pending;
+  assert.equal(target.checked,false);
+  assert.equal(h.get('toast').textContent,'登录自启状态未确认');
+});
+
+const catalogue=(members,now=members[0],delay=0)=>({proxies:{
+  Group:{name:'Group',type:'Selector',all:[...members],now},
+  ...Object.fromEntries(members.map(name=>[name,{name,type:'Vless',history:delay?[{delay}]:[]}]))
+}});
+const cards=h=>h.get('proxies-grid').children;
+const cardName=card=>card.children[0].children[0].textContent;
+const cardBadge=card=>card.children[0].children[1];
+const names=h=>cards(h).map(cardName);
+const selected=h=>cards(h).filter(x=>x.className.includes(' selected')).map(cardName);
+const loadCatalogue=async(h,data)=>{const p=h.refreshProxies();h.take('/api/proxies').resolve(data);await p;};
+const nextRequest=async(h,url,method='GET')=>{
+  // The prior async POST may need a few promise turns before readback.
+  for(let i=0;i<10&&!h.pending();i++) await Promise.resolve();
+  return h.take(url,method);
+};
+
+test('stale proxy GET cannot restore old profile, and newest same-scope GET wins',async()=>{
+  const h=harness();h.renderState(state('a'));
+  const a=h.refreshProxies(),ra=h.take('/api/proxies');
+  h.renderState(state('b'));
+  const b=h.refreshProxies(),rb=h.take('/api/proxies');
+  rb.resolve(catalogue(['b-only','same']));await b;
+  ra.resolve(catalogue(['a-only','same']));await a;
+  assert.deepEqual(names(h),['b-only','same']);
+  const old=h.refreshProxies(),ro=h.take('/api/proxies');const latest=h.refreshProxies(),rl=h.take('/api/proxies');
+  rl.resolve(catalogue(['fresh']));await latest;
+  ro.reject(Error('stale'));await old;
+  assert.deepEqual(names(h),['fresh']);
+});
+
+test('proxy cards retire during stop and stale click cannot select or test',async()=>{
+  const h=harness();h.renderState(state());await loadCatalogue(h,catalogue(['one','two']));
+  const old=cards(h)[1],badge=cardBadge(old);
+  const stopping=h.get('btn-core-toggle').onclick(),post=h.take('/api/core/stop','POST');
+  assert.deepEqual(names(h),[]);assert.equal(h.get('btn-test-all-proxies').disabled,true);
+  await old.onclick();await badge.onclick({stopPropagation(){}});assert.equal(h.pending(),0);
+  post.resolve(state('a',0,false));await stopping;
+  assert.deepEqual(names(h),[]);assert.equal(h.get('proxies-empty').hidden,false);
+  await h.refreshProxies();assert.equal(h.pending(),0);
+});
+
+test('manual selection reports success only after exact live selected-member readback',async()=>{
+  const h=harness();h.renderState(state());await loadCatalogue(h,catalogue(['one','two'],'one'));
+  const click=cards(h)[1].onclick(),post=h.take('/api/proxies/select','POST');
+  assert.deepEqual(names(h),[]);
+  post.resolve({ok:true});const read=await nextRequest(h,'/api/proxies');read.resolve(catalogue(['one','two'],'one'));await click;
+  assert.deepEqual(selected(h),['one']);assert.ok(!h.get('toast').textContent.startsWith('已切换'));
+  const again=cards(h)[1].onclick(),post2=h.take('/api/proxies/select','POST');
+  post2.resolve({ok:true});const read2=await nextRequest(h,'/api/proxies');read2.resolve(catalogue(['one','two'],'two'));await again;
+  assert.deepEqual(selected(h),['two']);assert.ok(h.get('toast').textContent.startsWith('已切换'));
+});
+
+test('selection response superseded by profile change cannot update or congratulate new profile',async()=>{
+  const h=harness();h.renderState(state('a'));await loadCatalogue(h,catalogue(['one','two']));
+  const selecting=cards(h)[1].onclick(),oldPost=h.take('/api/proxies/select','POST');
+  const switchProfile=h.api('/api/profiles/select',{method:'POST',body:'{}'}),newPost=h.take('/api/profiles/select','POST');
+  newPost.resolve(state('b'));h.renderState(await switchProfile);
+  // Do not issue a fresh read while either route write is in flight.
+  await h.refreshProxies();assert.equal(h.pending(),0);
+  oldPost.resolve({ok:true});await selecting;
+  assert.equal(h.pending(),0);assert.deepEqual(names(h),[]);
+  await loadCatalogue(h,catalogue(['same','b-only']));
+  assert.deepEqual(names(h),['same','b-only']);assert.equal(h.pending(),0);
+  assert.ok(!h.get('toast').textContent.startsWith('已切换'));
+});
+
+test('old single and batch delay cannot color same-name nodes after core switch',async()=>{
+  const h=harness();h.renderState(state('a'));await loadCatalogue(h,catalogue(['same','a-only']));
+  const single=cardBadge(cards(h)[0]).onclick({stopPropagation(){}}),singlePost=h.take('/api/proxies/delay','POST');
+  const batch=h.get('btn-test-all-proxies').onclick(),batchPost=h.take('/api/proxies/delay-group','POST');
+  h.renderState(state('b'));await loadCatalogue(h,catalogue(['same','b-only']));
+  const freshBatch=h.get('btn-test-all-proxies').onclick(),freshPost=h.take('/api/proxies/delay-group','POST');
+  singlePost.resolve({delay:77});batchPost.resolve({results:{same:88}});await Promise.all([single,batch]);
+  assert.equal(h.get('btn-test-all-proxies').disabled,true); // stale finally cannot unlock new batch
+  assert.equal(cardBadge(cards(h)[0]).textContent,'测速');
+  freshPost.resolve({results:{same:33,unexpected:444}});await freshBatch;
+  assert.equal(cardBadge(cards(h)[0]).textContent,'33 ms');assert.equal(h.get('btn-test-all-proxies').disabled,false);
+  assert.ok(!h.get('toast').textContent.includes('2 个'));
+});
+
+test('same-node delay responses use latest request instead of late older result',async()=>{
+  const h=harness();h.renderState(state());await loadCatalogue(h,catalogue(['same']));
+  const badge=cardBadge(cards(h)[0]);
+  const old=badge.onclick({stopPropagation(){}}),first=h.take('/api/proxies/delay','POST');
+  const latest=badge.onclick({stopPropagation(){}}),second=h.take('/api/proxies/delay','POST');
+  second.resolve({delay:25});await latest;first.resolve({delay:999});await old;
+  assert.equal(cardBadge(cards(h)[0]).textContent,'25 ms');
+});
+
+test('mode change on same process retires old node read and delay receipt',async()=>{
+  const h=harness();h.renderState(state());await loadCatalogue(h,catalogue(['same']));
+  const pending=h.refreshProxies(),oldRead=h.take('/api/proxies');
+  const old=cardBadge(cards(h)[0]).onclick({stopPropagation(){}}),oldDelay=h.take('/api/proxies/delay','POST');
+  const global=state();global.settings.mode='global';h.renderState(global);
+  assert.deepEqual(names(h),[]);
+  await loadCatalogue(h,catalogue(['same','new-mode']));
+  oldRead.resolve(catalogue(['old-mode']));oldDelay.resolve({delay:777});await Promise.all([pending,old]);
+  assert.deepEqual(names(h),['same','new-mode']);
+  assert.equal(cardBadge(cards(h)[0]).textContent,'测速');
 });

@@ -1,5 +1,8 @@
 use crate::meow_api::MeowApiClient;
 use crate::runtime_lifecycle::{settle, LifecycleGate, Phase, ProcessOwner};
+#[cfg(target_os = "linux")]
+#[path = "linux_spawn_owner.rs"]
+mod linux_spawn_owner;
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::fs;
@@ -35,7 +38,8 @@ impl ChildJobGuard {
         use std::ptr;
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+            JobObjectExtendedLimitInformation, QueryInformationJobObject,
             SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         };
@@ -59,6 +63,24 @@ impl ChildJobGuard {
             }
             let ok_assign = AssignProcessToJobObject(job, child.as_raw_handle());
             if ok_assign == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            // Confirm containment of this exact process handle and the job's
+            // actual kill-on-close flag; an assignment call alone is not proof.
+            let mut in_job = 0;
+            let mut actual: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            let member = IsProcessInJob(child.as_raw_handle(), job, &mut in_job);
+            let limits = QueryInformationJobObject(
+                job, JobObjectExtendedLimitInformation, &mut actual as *mut _ as *mut _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                ptr::null_mut(),
+            );
+            if member == 0 || in_job == 0 || limits == 0 ||
+                actual.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE == 0
+            {
+                // May terminate the child after assignment. Its exact Child
+                // remains with the startup owner for confirmed settlement.
                 CloseHandle(job);
                 return None;
             }
@@ -338,9 +360,13 @@ impl CoreSupervisor {
                     logs: guard.logs.iter().cloned().collect(),
                 };
             }
+            #[cfg(target_os = "linux")]
+            let unconfirmed = linux_spawn_owner::has_unconfirmed();
+            #[cfg(not(target_os = "linux"))]
+            let unconfirmed = false;
             CoreSnapshot {
                 running: false,
-                phase: operation.unwrap_or(Phase::Stopped).wire(),
+                phase: operation.unwrap_or(if unconfirmed { Phase::Uncertain } else { Phase::Stopped }).wire(),
                 closing: self.is_closing(),
                 pid: None,
                 core_path,
@@ -349,7 +375,7 @@ impl CoreSupervisor {
                 active_profile_name: None,
                 geo_mmdb_ready,
                 geo_geosite_ready,
-                last_error: guard.last_error.clone(),
+                last_error: if unconfirmed { Some("核心进程启动或清理待核实".into()) } else { guard.last_error.clone() },
                 logs: guard.logs.iter().cloned().collect(),
             }
         } else {
@@ -454,30 +480,20 @@ impl CoreSupervisor {
             .stderr(Stdio::piped());
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
+        // Linux PDEATHSIG tracks the creating *thread*, not the requesting
+        // process. The stable spawn worker stays alive for the desktop lifetime.
         #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::process::CommandExt;
-            extern "C" {
-                fn prctl(option: std::ffi::c_int, ...) -> std::ffi::c_int;
-            }
-            const PR_SET_PDEATHSIG: std::ffi::c_int = 1;
-            const SIGTERM: std::ffi::c_int = 15;
-            // SAFETY: prctl(PR_SET_PDEATHSIG, SIGTERM) is async-signal-safe and ensures
-            // Linux terminates orphan lxseek if the desktop parent dies unexpectedly.
-            unsafe {
-                cmd.pre_exec(|| {
-                    prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0);
-                    Ok(())
-                });
-            }
-        }
-
-        let mut child = cmd.spawn().map_err(|e| {
+        let started = linux_spawn_owner::spawn(cmd);
+        #[cfg(not(target_os = "linux"))]
+        let started = cmd.spawn();
+        let mut child = started.map_err(|e| {
             let _ = fs::remove_file(&runtime_yaml);
             format!("启动核心失败: {e}")
         })?;
         #[cfg(windows)]
         let job = ChildJobGuard::attach(&child);
+        #[cfg(windows)]
+        let job_verified = job.is_some();
         let pid = child.id();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -508,6 +524,12 @@ impl CoreSupervisor {
         if !registered {
             let _ = Self::settle_owned(&self.owner.inner);
             return Err("核心所有权登记失败".into());
+        }
+        #[cfg(windows)]
+        if !job_verified {
+            // Never expose control-verified without known process containment.
+            // Keep the exact child registered if stop cannot be established.
+            return Err(Self::reject_unverified_job(&self.owner.inner));
         }
         let inner_out = self.owner.inner.clone();
         let secret_out = secret.clone();
@@ -608,10 +630,25 @@ impl CoreSupervisor {
             Err(e) => Err(e),
         }
     }
+    #[cfg(windows)]
+    fn reject_unverified_job(inner: &Mutex<CoreInner>) -> String {
+        match Self::settle_owned(inner) {
+            Ok(()) => {
+                let error = "核心进程作业对象归属无法验证，已停止".to_string();
+                if let Ok(mut g) = inner.lock() { g.last_error = Some(error.clone()); }
+                error
+            }
+            Err(error) => error,
+        }
+    }
     fn settle_owned(inner: &Mutex<CoreInner>) -> Result<(), String> {
         let mut child = {
             let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(rc) = g.running.as_mut() else {
+                drop(g);
+                #[cfg(target_os = "linux")]
+                return linux_spawn_owner::reconcile_for_stop().map_err(|_| "核心进程启动或清理待核实".into());
+                #[cfg(not(target_os = "linux"))]
                 return Ok(());
             };
             rc.version = None;
@@ -621,6 +658,10 @@ impl CoreSupervisor {
                     let old = g.running.take().unwrap();
                     let _ = fs::remove_file(old.runtime_yaml);
                     g.last_error = None;
+                    drop(g);
+                    #[cfg(target_os = "linux")]
+                    return linux_spawn_owner::reconcile_for_stop().map_err(|_| "核心进程启动或清理待核实".into());
+                    #[cfg(not(target_os = "linux"))]
                     return Ok(());
                 }
                 None => {
@@ -642,6 +683,10 @@ impl CoreSupervisor {
                 let _ = fs::remove_file(old.runtime_yaml);
                 g.last_error = None;
                 Self::append_log_inner(&mut g.logs, "核心已停止", Some(&old.secret));
+                drop(g);
+                #[cfg(target_os = "linux")]
+                return linux_spawn_owner::reconcile_for_stop().map_err(|_| "核心进程启动或清理待核实".into());
+                #[cfg(not(target_os = "linux"))]
                 Ok(())
             }
             Err(e) => {
@@ -1074,6 +1119,64 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "harmless child launched by job ownership fixture only"]
+    fn job_owned_sleep_fixture() {
+        assert_eq!(std::env::var("LXSEEK_JOB_FIXTURE").ok().as_deref(), Some("1"));
+        thread::sleep(Duration::from_secs(20));
+    }
+
+    #[cfg(windows)]
+    fn job_fixture_child() -> std::process::Child {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "core::tests::job_owned_sleep_fixture", "--ignored"])
+            .env("LXSEEK_JOB_FIXTURE", "1")
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW).spawn().unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn job_handle_drop_terminates_exact_owned_fixture() {
+        struct Fixture(std::process::Child);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = settle(&mut self.0, Duration::from_secs(3));
+            }
+        }
+        let mut fixture = Fixture(job_fixture_child());
+        let job = ChildJobGuard::attach(&fixture.0).expect("Windows job containment unavailable");
+        assert!(fixture.0.try_wait().unwrap().is_none());
+        drop(job);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if fixture.0.try_wait().unwrap().is_some() { break; }
+            assert!(Instant::now() < deadline, "job close did not terminate fixture");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unverified_job_retires_registered_child_before_ready() {
+        let child = job_fixture_child();
+        let pid = child.id();
+        let dir = temp_dir("job-reject");
+        let supervisor = CoreSupervisor::new(dir.clone());
+        supervisor.owner.inner.lock().unwrap().running = Some(RunningCore {
+            process: ProcessOwner::new(child), _job: None, pid, controller_port: 0,
+            mixed_port: 0, secret: "fixture".into(), profile_name: "fixture".into(),
+            version: None, runtime_yaml: dir.join("runtime.yaml"),
+        });
+        assert!(!supervisor.snapshot().running);
+        let error = CoreSupervisor::reject_unverified_job(&supervisor.owner.inner);
+        let snap = supervisor.snapshot();
+        assert!(!snap.running);
+        assert!(snap.pid.is_none(), "{error}");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

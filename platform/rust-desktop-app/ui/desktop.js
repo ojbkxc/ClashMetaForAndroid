@@ -8,6 +8,11 @@
   let settingsDirty = false;
   let toastTimer = null;
   const nodeDelays = new Map();
+  const nodeDelayReads = new Map();
+  let proxyCatalogueScope = "";
+  let proxyReadSerial = 0;
+  let proxyDelaySerial = 0;
+  let proxyBatch = null;
   let exitProbeKey = "";
   let exitProbeGeneration = 0;
   let exitProbeBusy = false;
@@ -17,6 +22,8 @@
   let connectionReadSerial = 0;
   let trafficReadSerial = 0;
   let telemetryMutations = 0;
+  let dnsReadSerial = 0;
+  let dnsBusy = false;
   const EXIT_ROUTE_MUTATIONS = new Set([
     "/api/core/start", "/api/core/stop", "/api/mode", "/api/proxies/select",
     "/api/profiles/import", "/api/profiles/select", "/api/profiles/delete",
@@ -76,6 +83,105 @@
       ? JSON.stringify([c.pid, c.controller_port, st.active_profile?.id || ""]) : "";
   }
 
+  function proxyScope(st) {
+    const key = connectionScope(st);
+    const mode = st?.settings?.mode;
+    return key && ["rule", "global", "direct"].includes(mode) ? JSON.stringify([key, mode]) : "";
+  }
+
+  function proxyCatalogueCurrent(catalogue = proxiesData) {
+    return !!catalogue && catalogue === proxiesData && telemetryMutations === 0 &&
+      !!proxyCatalogueScope && proxyCatalogueScope === proxyScope(currentState);
+  }
+
+  function retireProxyCatalogue() {
+    ++proxyReadSerial;
+    proxiesData = null;
+    proxyCatalogueScope = "";
+    currentGroup = "";
+    nodeDelays.clear();
+    nodeDelayReads.clear();
+    proxyBatch = null;
+    renderProxies();
+  }
+
+  function beginProxyDelay(catalogue, names) {
+    if (!proxyCatalogueCurrent(catalogue)) return null;
+    const serial = ++proxyDelaySerial;
+    for (const name of names) nodeDelayReads.set(name, serial);
+    return { catalogue, epoch: telemetryEpoch, serial, names: new Set(names) };
+  }
+
+  function acceptsProxyDelay(ticket, name) {
+    return ticket.epoch === telemetryEpoch && proxyCatalogueCurrent(ticket.catalogue) &&
+      ticket.names.has(name) && nodeDelayReads.get(name) === ticket.serial;
+  }
+
+  let rulesData = null;
+  let ruleReadSerial = 0;
+  function ruleScope(st) {
+    return st?.settings?.mode === "rule" && st?.core?.phase === "control-verified" ? connectionScope(st) : "";
+  }
+
+  function clearRules() {
+    ++ruleReadSerial;
+    rulesData = null;
+    $("rules-list").textContent = "";
+    $("rules-summary").textContent = "连接并切换规则模式后可查看";
+    $("btn-refresh-rules").disabled = !ruleScope(currentState) || telemetryMutations !== 0;
+  }
+
+  function renderRules() {
+    const list = $("rules-list");
+    list.textContent = "";
+    if (!rulesData) return;
+    const query = $("rule-search").value.trim().toLowerCase();
+    const matches = rulesData.filter(row => !query ||
+      [row.type, row.payload, row.proxy].some(text => text.toLowerCase().includes(query)));
+    $("rules-summary").textContent = `已读取 ${rulesData.length} 条规则 · 匹配 ${matches.length} 条${matches.length > 200 ? " · 显示前 200 条，请用搜索缩小范围" : ""}`;
+    for (const row of matches.slice(0, 200)) {
+      const card = document.createElement("div");
+      card.className = "card";
+      const title = document.createElement("strong");
+      title.textContent = `${row.index + 1}. ${row.type}${row.disabled ? " · 已停用" : ""}`;
+      const payload = document.createElement("p");
+      payload.className = "small";
+      payload.style.overflowWrap = "anywhere";
+      payload.textContent = row.payload || "（无匹配内容）";
+      const target = document.createElement("p");
+      target.className = "small";
+      target.style.overflowWrap = "anywhere";
+      target.textContent = `目标：${row.proxy}`;
+      card.append(title, payload, target);
+      list.append(card);
+    }
+  }
+
+  async function refreshRules() {
+    const scope = ruleScope(currentState);
+    clearRules();
+    if (!scope || telemetryMutations !== 0) return;
+    const serial = ruleReadSerial, epoch = telemetryEpoch;
+    const valid = () => telemetryReadIsCurrent(epoch, serial, ruleReadSerial)
+      && ruleScope(currentState) === scope;
+    $("rules-summary").textContent = "读取当前规则…";
+    try {
+      const receipt = await api("/api/rules");
+      if (!valid()) return;
+      const rows = receipt?.rules;
+      if (receipt?.ok !== true || receipt?.read_only !== true || !Array.isArray(rows) ||
+        receipt.total !== rows.length || rows.length > 16384 || rows.some((row, i) =>
+          row?.index !== i || typeof row.type !== "string" || typeof row.payload !== "string" ||
+          typeof row.proxy !== "string" || typeof row.disabled !== "boolean")) {
+        throw new Error("规则响应无效");
+      }
+      rulesData = rows;
+      renderRules();
+    } catch (_) {
+      if (valid()) $("rules-summary").textContent = "当前规则不可用，请刷新重试";
+    }
+  }
+
   function coreToggleAction(st) {
     const c = st?.core;
     if (!c || typeof c.running !== "boolean" || telemetryMutations !== 0) return "";
@@ -103,6 +209,8 @@
     ++connectionReadSerial;
     ++trafficReadSerial;
     connectionsData = null;
+    retireProxyCatalogue();
+    retireDnsCache();
     $("stat-speed").textContent = "—";
     $("stat-total-traffic").textContent = "—";
     $("stat-connections").textContent = "—";
@@ -115,6 +223,7 @@
       exitRouteMutations++;
       invalidateExitProbe();
       telemetryMutations++;
+      clearRules();
       retireTelemetry();
     }
     try {
@@ -158,8 +267,14 @@
 
   function renderState(st, updateTraffic = true) {
     const scopeChanged = connectionScope(currentState) !== connectionScope(st);
+    const proxiesChanged = proxyScope(currentState) !== proxyScope(st);
+    const ruleScopeChanged = ruleScope(currentState) !== ruleScope(st);
     currentState = st;
+    if (ruleScopeChanged) clearRules();
+    $("btn-refresh-rules").disabled = !ruleScope(st) || telemetryMutations !== 0;
     if (scopeChanged) retireTelemetry();
+    else if (proxiesChanged) retireProxyCatalogue();
+    syncDnsControls();
     updateExitProbeScope(st);
     const core = st.core || {};
     const running = Boolean(core.running && (core.phase == null || core.phase === "control-verified"));
@@ -231,9 +346,13 @@
     $("row-auto-sysproxy").hidden = !sp.supported;
 
     const auto = st.autostart || {};
-    $("row-autostart").hidden = !auto.supported;
-    $("set-autostart").checked = Boolean(auto.enabled);
-    if (auto.detail) $("autostart-detail").textContent = auto.detail;
+    const autoKnown = auto.supported === true && typeof auto.enabled === "boolean";
+    $("row-autostart").hidden = !auto.supported && !st.service_mode;
+    $("autostart-title").textContent = st.service_mode ? "服务自启" : "登录后启动";
+    $("set-autostart").disabled = !autoKnown;
+    $("set-autostart").indeterminate = !autoKnown;
+    $("set-autostart").checked = autoKnown && auto.enabled;
+    $("autostart-detail").textContent = auto.detail || "注册状态暂不可用";
 
     if (!settingsDirty) {
       $("set-mixed-port").value = String(settings.mixed_port ?? 7890);
@@ -250,6 +369,7 @@
     $("info-service-url").textContent = st.service_url || "-";
     const logs = (st.core && st.core.logs) || [];
     $("core-logs").textContent = logs.length ? logs.join("\n") : "暂无日志";
+    if (activeTab === "proxies" && proxiesChanged && proxyScope(st) && telemetryMutations === 0) refreshProxies();
   }
 
   function formatSubscriptionSummary(info) {
@@ -285,6 +405,7 @@
       if (telemetryReadIsCurrent(epoch, serial, stateReadSerial)) {
         invalidateExitProbe();
         currentState = null;
+        clearRules();
         $("sidebar-dot").classList.toggle("running", false);
         $("hero-orb").classList.toggle("running", false);
         $("sidebar-status-text").textContent = "连接状态暂不可用";
@@ -324,12 +445,12 @@
         const subSummary = formatSubscriptionSummary(p.subscription_info);
         meta.textContent = `${(p.bytes / 1024).toFixed(1)} KB`
           + (subSummary ? ` · ${subSummary}` : "")
-          + (p.source_url ? ` · ${p.source_url}` : " · 本地配置");
+          + (p.source_present === true ? " · 订阅链接" : " · 本地配置");
         info.append(title, meta);
 
         const actions = document.createElement("div");
         actions.className = "profile-actions";
-        if (p.source_url) {
+        if (p.source_present === true) {
           const refreshBtn = document.createElement("button");
           refreshBtn.className = "btn compact";
           refreshBtn.textContent = "更新";
@@ -420,18 +541,28 @@
     const select = $("group-select");
     grid.innerHTML = "";
 
-    const map = (proxiesData && proxiesData.proxies) || {};
+    const catalogue = proxiesData;
+    const current = proxyCatalogueCurrent(catalogue);
+    const map = (current && catalogue.proxies) || {};
     const groups = Object.values(map).filter((p) =>
-      p && Array.isArray(p.all) && p.all.length > 0 && p.name !== "GLOBAL"
+      p && typeof p.name === "string" && Array.isArray(p.all) && p.all.length > 0 &&
+      p.name !== "GLOBAL" && map[p.name] === p
     );
+    $("btn-test-all-proxies").disabled = !groups.length || !!proxyBatch;
+    $("btn-test-all-proxies").textContent = proxyBatch ? "测速中…" : "全部测速";
+    select.disabled = !groups.length;
     if (!groups.length) {
       select.innerHTML = "";
       empty.hidden = false;
+      $("proxies-empty-title").textContent = current ? "暂无可选节点组"
+        : proxyScope(currentState) ? "节点数据暂不可用" : "暂无可用节点";
+      $("proxies-empty-detail").textContent = current ? "当前配置没有此页面可选的代理组。"
+        : proxyScope(currentState) ? "等待已确认的节点列表，请刷新。" : "请先导入订阅并启动代理核心。";
       return;
     }
     empty.hidden = true;
 
-    if (!currentGroup || !map[currentGroup]) {
+    if (!groups.some((g) => g.name === currentGroup)) {
       currentGroup = groups[0].name;
     }
     select.innerHTML = "";
@@ -474,14 +605,20 @@
       applyLatencyBadge(testBtn, latencyValue(node));
       testBtn.onclick = async (ev) => {
         ev.stopPropagation();
+        if (currentGroup !== activeGroup.name) return;
+        const ticket = beginProxyDelay(catalogue, [node.name]);
+        if (!ticket) return;
         testBtn.textContent = "…";
         try {
           const res = await api("/api/proxies/delay", { method: "POST", body: JSON.stringify({ name: node.name }) });
-          nodeDelays.set(node.name, res.delay);
-          applyLatencyBadge(testBtn, res.delay);
+          if (!acceptsProxyDelay(ticket, node.name)) return;
+          const value = Number.isFinite(res.delay) && res.delay > 0 ? res.delay : "timeout";
+          nodeDelays.set(node.name, value);
+          if (currentGroup === activeGroup.name) renderProxies();
         } catch {
+          if (!acceptsProxyDelay(ticket, node.name)) return;
           nodeDelays.set(node.name, "timeout");
-          applyLatencyBadge(testBtn, "timeout");
+          if (currentGroup === activeGroup.name) renderProxies();
         }
       };
       head.append(nm, testBtn);
@@ -498,31 +635,71 @@
 
       card.append(head, meta);
       card.onclick = async () => {
+        if (!proxyCatalogueCurrent(catalogue) || currentGroup !== activeGroup.name ||
+            !activeGroup.all.includes(node.name)) return;
+        const key = proxyCatalogueScope;
+        const group = activeGroup.name;
+        // Starting the POST retires the old catalogue synchronously; another
+        // route mutation supersedes this one. Never write an optimistic now.
+        const write = api("/api/proxies/select", { method: "POST", body: JSON.stringify({ group, name: node.name }) });
+        const epoch = telemetryEpoch;
+        const currentWrite = () => epoch === telemetryEpoch && telemetryMutations === 0 &&
+          key === proxyScope(currentState);
         try {
-          await api("/api/proxies/select", { method: "POST", body: JSON.stringify({ group: activeGroup.name, name: node.name }) });
-          activeGroup.now = node.name;
-          renderProxies();
-          showToast(`已切换 ${activeGroup.name} → ${node.name}`);
-        } catch (e) {
-          showToast(e.message, 4000);
+          await write;
+        } catch {
+          if (!currentWrite()) return;
+          await refreshProxies(group);
+          if (currentWrite()) showToast("节点切换结果未能确认，请核对当前选择", 4000);
+          return;
+        }
+        if (!currentWrite()) return;
+        const receipt = await refreshProxies(group);
+        if (!currentWrite()) return;
+        const actual = receipt?.proxies?.[group];
+        if (proxyCatalogueCurrent(receipt) && actual?.name === group &&
+            Array.isArray(actual.all) && actual.all.includes(node.name) && actual.now === node.name) {
+          showToast(`已切换 ${group} → ${node.name}`);
+        } else {
+          showToast("节点切换结果未能确认，请核对当前选择", 4000);
         }
       };
       grid.append(card);
     }
   }
 
-  async function refreshProxies() {
-    if (!currentState || !currentState.core || !currentState.core.running) {
-      proxiesData = null;
-      renderProxies();
-      return;
+  async function refreshProxies(preferredGroup) {
+    const key = proxyScope(currentState);
+    if (!key || telemetryMutations !== 0) {
+      retireProxyCatalogue();
+      return null;
     }
+    const epoch = telemetryEpoch, serial = ++proxyReadSerial;
+    const accepts = () => telemetryReadIsCurrent(epoch, serial, proxyReadSerial) &&
+      key === proxyScope(currentState);
     try {
-      proxiesData = await api("/api/proxies");
+      const data = await api("/api/proxies");
+      if (!accepts()) return null;
+      if (!data?.proxies || typeof data.proxies !== "object" || Array.isArray(data.proxies))
+        throw new Error("节点数据暂不可用");
+      proxiesData = data;
+      proxyCatalogueScope = key;
+      proxyBatch = null;
+      // Keep delay bookkeeping bounded by the current catalogue even when
+      // an external provider changes membership without changing the PID.
+      const members = new Set(Object.keys(data.proxies));
+      for (const entry of Object.values(data.proxies)) {
+        if (Array.isArray(entry?.all)) for (const name of entry.all) members.add(name);
+      }
+      for (const name of nodeDelays.keys()) if (!members.has(name)) nodeDelays.delete(name);
+      for (const name of nodeDelayReads.keys()) if (!members.has(name)) nodeDelayReads.delete(name);
+      if (typeof preferredGroup === "string") currentGroup = preferredGroup;
       renderProxies();
+      return data;
     } catch {
-      proxiesData = null;
-      renderProxies();
+      if (!accepts()) return null;
+      retireProxyCatalogue();
+      return null;
     }
   }
 
@@ -632,23 +809,103 @@
     }
   }
 
+  function dnsReady() {
+    return !!connectionScope(currentState) && telemetryMutations === 0;
+  }
+
+  function syncDnsControls() {
+    $("btn-read-dns").disabled = activeTab !== "dns" || !dnsReady() || dnsBusy;
+    if (dnsReady() && $("dns-status").textContent === "核心就绪后可读取缓存。") {
+      $("dns-status").textContent = "点击读取当前缓存。";
+    }
+  }
+
+  function clearDnsRows() {
+    $("dns-tbody").textContent = "";
+    $("dns-table-wrap").hidden = true;
+  }
+
+  function retireDnsCache() {
+    ++dnsReadSerial;
+    clearDnsRows();
+    $("dns-status").textContent = dnsReady() ? "点击读取当前缓存。" : "核心就绪后可读取缓存。";
+    syncDnsControls();
+  }
+
+  async function refreshDnsCache() {
+    if (activeTab !== "dns" || !dnsReady() || dnsBusy) return;
+    const key = connectionScope(currentState);
+    const epoch = telemetryEpoch, serial = ++dnsReadSerial;
+    const accepts = () => activeTab === "dns" && dnsReady() &&
+      epoch === telemetryEpoch && serial === dnsReadSerial && key === connectionScope(currentState);
+    const search = $("dns-search").value.trim();
+    dnsBusy = true;
+    syncDnsControls();
+    clearDnsRows();
+    $("dns-status").textContent = "读取中…";
+    try {
+      const data = await api("/api/dns-cache?limit=256" + (search ? "&search=" + encodeURIComponent(search) : ""));
+      if (!accepts()) return;
+      const rows = data.entries;
+      if (!Array.isArray(rows) || rows.length > 256 || data.limit !== 256 ||
+          typeof data.may_have_more !== "boolean" || rows.some(r =>
+            !r || typeof r.name !== "string" || !Array.isArray(r.ips) ||
+            r.ips.some(ip => typeof ip !== "string") || !Number.isSafeInteger(r.ttl) || r.ttl < 0)) {
+        throw Error("invalid DNS cache receipt");
+      }
+      const tbody = $("dns-tbody");
+      for (const row of rows) {
+        const tr = document.createElement("tr");
+        const domain = document.createElement("td");
+        const ips = document.createElement("td");
+        const ttl = document.createElement("td");
+        domain.textContent = row.name;
+        ips.textContent = row.ips.length ? row.ips.join(" · ") : "暂无地址";
+        ttl.textContent = String(row.ttl);
+        ttl.className = "num-col";
+        tr.append(domain, ips, ttl);
+        tbody.append(tr);
+      }
+      $("dns-table-wrap").hidden = rows.length === 0;
+      $("dns-status").textContent = rows.length
+        ? `显示 ${rows.length} 项${data.may_have_more ? "（可能还有更多，请缩小搜索范围）" : ""}`
+        : search ? "没有匹配的缓存。" : "当前缓存为空。";
+    } catch {
+      if (!accepts()) return;
+      clearDnsRows();
+      $("dns-status").textContent = "DNS 缓存暂不可用，请稍后重试。";
+    } finally {
+      dnsBusy = false;
+      syncDnsControls();
+    }
+  }
+
+  $("btn-read-dns").onclick = refreshDnsCache;
+  $("dns-search").onkeydown = ev => { if (ev.key === "Enter") refreshDnsCache(); };
+
   function switchTab(tab) {
+    if (activeTab === "dns" && tab !== "dns") retireDnsCache();
     activeTab = tab;
     document.querySelectorAll(".desktop-nav-btn").forEach((b) => {
       if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
     });
-    ["overview", "proxies", "connections", "profiles", "settings"].forEach((name) => {
+    ["overview", "proxies", "rules", "connections", "dns", "profiles", "settings"].forEach((name) => {
       $(`tab-${name}`).hidden = name !== tab;
     });
     if (tab === "proxies") refreshProxies();
+    if (tab === "rules") refreshRules();
     if (tab === "connections") refreshConnections();
     if (tab === "profiles") refreshProfiles();
+    syncDnsControls();
   }
 
   document.querySelectorAll(".desktop-nav-btn").forEach((btn) => {
     btn.onclick = () => switchTab(btn.dataset.tab);
   });
+
+  $("btn-refresh-rules").onclick = refreshRules;
+  $("rule-search").oninput = renderRules;
 
   $("btn-core-toggle").onclick = async () => {
     const action = coreToggleAction(currentState);
@@ -735,30 +992,39 @@
   $("proxy-sort-delay").onchange = renderProxies;
 
   $("btn-test-all-proxies").onclick = async () => {
-    const map = (proxiesData && proxiesData.proxies) || {};
-    const group = map[currentGroup];
+    const catalogue = proxiesData;
+    if (!proxyCatalogueCurrent(catalogue) || proxyBatch) return;
+    const group = catalogue.proxies[currentGroup];
     if (!group || !Array.isArray(group.all) || !group.all.length) {
       return showToast("当前没有可测速节点");
     }
-    const btn = $("btn-test-all-proxies");
-    btn.disabled = true;
-    btn.textContent = "测速中…";
+    const ticket = beginProxyDelay(catalogue, group.all);
+    if (!ticket) return;
+    proxyBatch = ticket;
+    $("btn-test-all-proxies").disabled = true;
+    $("btn-test-all-proxies").textContent = "测速中…";
     try {
       const res = await api("/api/proxies/delay-group", {
         method: "POST",
         body: JSON.stringify({ names: group.all, timeout_ms: 5000 }),
       });
+      if (proxyBatch !== ticket || !proxyCatalogueCurrent(catalogue) || ticket.epoch !== telemetryEpoch) return;
       const results = res.results || {};
+      let accepted = 0;
       for (const [name, ms] of Object.entries(results)) {
-        nodeDelays.set(name, typeof ms === "number" && ms > 0 ? ms : "timeout");
+        if (!acceptsProxyDelay(ticket, name)) continue;
+        nodeDelays.set(name, Number.isFinite(ms) && ms > 0 ? ms : "timeout");
+        accepted++;
       }
-      renderProxies();
-      showToast(`已完成 ${Object.keys(results).length} 个节点测速`);
+      if (accepted) showToast(`已完成 ${accepted} 个节点测速`);
     } catch (e) {
-      showToast(e.message, 4000);
+      if (proxyBatch === ticket && proxyCatalogueCurrent(catalogue) && ticket.epoch === telemetryEpoch)
+        showToast(e.message, 4000);
     } finally {
-      btn.disabled = false;
-      btn.textContent = "全部测速";
+      if (proxyBatch === ticket) {
+        proxyBatch = null;
+        renderProxies();
+      }
     }
   };
 
@@ -846,11 +1112,22 @@
 
   $("set-autostart").onchange = async (ev) => {
     const target = ev.target;
+    const before = currentState?.autostart;
+    if (currentState?.service_mode || before?.supported !== true || typeof before.enabled !== "boolean") {
+      target.checked = false;
+      target.indeterminate = true;
+      target.disabled = true;
+      return;
+    }
     const enabled = target.checked;
     try {
       const st = await api("/api/autostart", { method: "POST", body: JSON.stringify({ enabled }) });
       renderState(st);
-      showToast(enabled ? "已开启开机自启" : "已关闭开机自启");
+      if (st.autostart?.supported !== true || st.autostart.enabled !== enabled) {
+        showToast("登录自启状态未确认", 4000);
+        return;
+      }
+      showToast(enabled ? "已开启登录自启" : "已关闭登录自启");
     } catch (e) {
       target.checked = !enabled;
       showToast(e.message, 4000);

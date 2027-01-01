@@ -94,8 +94,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            libclang-18-dev clang-18 cmake ninja-build perl pkg-config \
-            libwebkit2gtk-4.1-dev libgtk-3-dev
+            libclang-18-dev clang-18 cmake ninja-build perl pkg-config
           echo "LIBCLANG_PATH=/usr/lib/llvm-18/lib" >> "$GITHUB_ENV"
           echo "CLANG_PATH=/usr/bin/clang-18" >> "$GITHUB_ENV"
 
@@ -164,7 +163,9 @@ jobs:
           CARGO_INCREMENTAL: '0'
         run: |
           set -euo pipefail
-          cargo +"$RUST_VERSION" test --locked --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}"
+          features=()
+          if [[ "${{ runner.os }}" == "Linux" ]]; then features+=(--no-default-features); fi
+          cargo +"$RUST_VERSION" test --locked "${features[@]}" --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}"
 
       - name: Build lxseek-desktop
         shell: bash
@@ -172,7 +173,9 @@ jobs:
           CARGO_INCREMENTAL: '0'
         run: |
           set -euo pipefail
-          cargo +"$RUST_VERSION" build --release --locked --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}" --bin lxseek-desktop
+          features=()
+          if [[ "${{ runner.os }}" == "Linux" ]]; then features+=(--no-default-features); fi
+          cargo +"$RUST_VERSION" build --release --locked "${features[@]}" --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}" --bin lxseek-desktop
 
       - name: Smoke-test native built binaries
         if: matrix.native_smoke
@@ -187,9 +190,22 @@ jobs:
           "$bin" -v
           "$cli" --version
           "$desktop" --version
+          expected_flavor="desktop-gui"
+          if [[ "${{ runner.os }}" == "Linux" ]]; then expected_flavor="headless"; fi
+          [[ "$("$desktop" --build-flavor)" == "$expected_flavor" ]]
           tmpdir="$(mktemp -d)"
           trap 'rm -rf "$tmpdir"' EXIT
           "$bin" -t -d "$tmpdir" -f "$RUNNER_TEMP/meow-rs/config.example.yaml"
+
+      - name: Verify actual Linux release service is GUI-free
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          desktop="platform/rust-desktop-app/target/${{ matrix.target }}/release/lxseek-desktop"
+          cargo +"$RUST_VERSION" tree --locked --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}" -e normal,build > "$RUNNER_TEMP/headless-cargo-tree.txt"
+          python3 -B tools/verify_linux_headless_binary.py "$desktop" "$RUNNER_TEMP/headless-cargo-tree.txt"
+          python3 -B tools/test_desktop_headless_runtime.py "$desktop" --default-headless
 
       - name: Fetch verified official Wintun 0.14.1 DLL (Windows)
         if: runner.os == 'Windows'
@@ -254,7 +270,9 @@ jobs:
               --wintun-dir "$RUNNER_TEMP/wintun" \
               --geo-dir "$RUNNER_TEMP/geo"
           else
-            "$PY_CMD" -B tools/package_rust_desktop.py package \
+            flavor=()
+            if [[ "${{ runner.os }}" == "Linux" ]]; then flavor+=(--headless-only); fi
+            "$PY_CMD" -B tools/package_rust_desktop.py package "${flavor[@]}" \
               --version "${{ steps.meta.outputs.version }}" \
               --target "${{ matrix.target }}" \
               --meow-bin "$meow_bin" \

@@ -3,6 +3,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const BACKUP_FILE_NAME: &str = "sysproxy-backup.json";
+#[cfg(any(windows, target_os = "linux", test))]
+const MAX_BACKUP_BYTES: usize = 512 * 1024;
+#[path = "sysproxy_restore.rs"]
+mod restore_guard;
+#[cfg(any(windows, test))]
+#[path = "sysproxy_backup_schema.rs"]
+mod backup_schema;
+#[cfg(any(windows, target_os = "linux"))]
+use restore_guard::{restore_confirmed, OwnedBackup};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SysProxyStatus {
@@ -17,6 +26,8 @@ pub struct SysProxyStatus {
 }
 
 static DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+#[cfg(target_os = "linux")]
+static HEADLESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 fn backup_file_path() -> Option<PathBuf> {
     DATA_DIR
@@ -28,35 +39,68 @@ fn backup_file_path() -> Option<PathBuf> {
 
 #[cfg(any(windows, target_os = "linux", test))]
 fn persist_backup<T: Serialize>(backup: &T) -> Result<(), String> {
-    if let Some(path) = backup_file_path() {
-        let json = serde_json::to_vec_pretty(backup)
-            .map_err(|e| format!("serialize sysproxy backup failed: {e}"))?;
-        crate::profiles::atomic_write(&path, &json)?;
+    let path = backup_file_path().ok_or("system proxy backup path unavailable")?;
+    let json = serde_json::to_vec_pretty(backup)
+        .map_err(|_| "system proxy backup encoding failed")?;
+    if json.len() > MAX_BACKUP_BYTES { return Err("system proxy backup too large".into()); }
+    crate::profiles::atomic_write(&path, &json).map_err(|_| "system proxy backup write failed")?;
+    // A write/readback failure occurs before any OS proxy mutation; preserve
+    // the unresolved file rather than risking takeover without a snapshot.
+    std::fs::OpenOptions::new().write(true).open(&path)
+        .and_then(|file| file.sync_all()).map_err(|_| "system proxy backup sync failed")?;
+    if read_backup_bytes(&path)?.as_deref() != Some(json.as_slice()) {
+        return Err("system proxy backup readback mismatch".into());
     }
+    #[cfg(unix)]
+    std::fs::File::open(path.parent().ok_or("system proxy backup parent unavailable")?)
+        .and_then(|directory| directory.sync_all()).map_err(|_| "system proxy backup directory sync failed")?;
     Ok(())
 }
 
 #[cfg(any(windows, target_os = "linux", test))]
-fn load_persisted_backup<T: for<'de> Deserialize<'de>>() -> Option<T> {
-    let path = backup_file_path()?;
-    let bytes = std::fs::read(path).ok()?;
-    serde_json::from_slice(&bytes).ok()
+fn read_backup_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("system proxy backup read failed; preserve it".into()),
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_BACKUP_BYTES + 1) as u64).read_to_end(&mut bytes)
+        .map_err(|_| "system proxy backup read failed; preserve it")?;
+    if bytes.len() > MAX_BACKUP_BYTES { return Err("system proxy backup too large; preserve it".into()); }
+    Ok(Some(bytes))
 }
 
 #[cfg(any(windows, target_os = "linux", test))]
-fn clear_persisted_backup() {
-    if let Some(path) = backup_file_path() {
-        let _ = std::fs::remove_file(path);
+fn load_persisted_backup<T: for<'de> Deserialize<'de>>() -> Result<Option<T>, String> {
+    let path = backup_file_path().ok_or("system proxy backup path unavailable")?;
+    read_backup_bytes(&path)?.map(|bytes| serde_json::from_slice(&bytes)
+        .map_err(|_| "system proxy backup unreadable; preserve it".into())).transpose()
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+fn clear_persisted_backup() -> Result<(), String> {
+    let path = backup_file_path().ok_or("system proxy backup path unavailable")?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => {
+            #[cfg(unix)]
+            std::fs::File::open(path.parent().ok_or("system proxy backup parent unavailable")?)
+                .and_then(|directory| directory.sync_all()).map_err(|_| "system proxy backup removal sync failed")?;
+            Ok(())
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("system proxy backup removal failed".into()),
     }
 }
 
 /// Bind `data_dir` for crash-safe system proxy backup and restore any stale
 /// backup left behind by a previous unclean exit before the core starts.
-pub fn init(data_dir: &Path) {
-    if let Ok(mut g) = DATA_DIR.lock() {
-        *g = Some(data_dir.to_path_buf());
-    }
-    platform::recover_stale_backup();
+pub fn init(data_dir: &Path, _headless: bool) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    HEADLESS.store(_headless, std::sync::atomic::Ordering::Release);
+    *DATA_DIR.lock().map_err(|_| "system proxy lock poisoned")? = Some(data_dir.to_path_buf());
+    platform::recover_stale_backup()
 }
 
 pub fn is_managed_by_us() -> bool {
@@ -66,11 +110,12 @@ pub fn is_managed_by_us() -> bool {
 #[cfg(windows)]
 mod platform {
     use super::{
-        clear_persisted_backup, load_persisted_backup, persist_backup, Deserialize, Serialize,
-        SysProxyStatus,
+        clear_persisted_backup, load_persisted_backup, persist_backup,
+        restore_confirmed, OwnedBackup, SysProxyStatus,
     };
     use std::ptr;
     use std::sync::Mutex;
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     use windows_sys::Win32::Networking::WinInet::{
         InternetSetOptionW, INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED,
     };
@@ -82,14 +127,9 @@ mod platform {
     const SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
     const PROXY_OVERRIDE: &str = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
 
-    #[derive(Clone, Debug, Serialize, Deserialize)]
-    struct Backup {
-        enable: u32,
-        server: Option<String>,
-        override_list: Option<String>,
-    }
+    use super::backup_schema::WindowsProxyBackup as Backup;
 
-    static BACKUP: Mutex<Option<Backup>> = Mutex::new(None);
+    static BACKUP: Mutex<Option<OwnedBackup<Backup>>> = Mutex::new(None);
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -106,7 +146,7 @@ mod platform {
         Ok(hkey)
     }
 
-    fn read_dword(hkey: HKEY, name: &str) -> Option<u32> {
+    fn read_dword(hkey: HKEY, name: &str) -> Result<Option<u32>, String> {
         let wname = wide(name);
         let mut val: u32 = 0;
         let mut size = std::mem::size_of::<u32>() as u32;
@@ -122,14 +162,16 @@ mod platform {
                 &mut size,
             )
         };
-        if rc == 0 && kind == REG_DWORD {
-            Some(val)
+        if rc == ERROR_FILE_NOT_FOUND {
+            Ok(None)
+        } else if rc == 0 && kind == REG_DWORD && size == 4 {
+            Ok(Some(val))
         } else {
-            None
+            Err("system proxy DWORD read failed".into())
         }
     }
 
-    fn read_sz(hkey: HKEY, name: &str) -> Option<String> {
+    fn read_sz(hkey: HKEY, name: &str) -> Result<Option<String>, String> {
         let wname = wide(name);
         let mut size: u32 = 0;
         let mut kind: u32 = 0;
@@ -144,8 +186,9 @@ mod platform {
                 &mut size,
             )
         };
-        if rc != 0 || size == 0 || kind != REG_SZ {
-            return None;
+        if rc == ERROR_FILE_NOT_FOUND { return Ok(None); }
+        if rc != 0 || size == 0 || size % 2 != 0 || size > 64 * 1024 || kind != REG_SZ {
+            return Err("system proxy string read failed".into());
         }
         let mut buf = vec![0u16; (size as usize).div_ceil(2)];
         let rc = unsafe {
@@ -158,11 +201,13 @@ mod platform {
                 &mut size,
             )
         };
-        if rc != 0 {
-            return None;
+        if rc != 0 || kind != REG_SZ || size == 0 || size % 2 != 0 || size as usize > buf.len() * 2 {
+            return Err("system proxy string reread failed".into());
         }
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Some(String::from_utf16_lossy(&buf[..len]))
+        let chars = &buf[..size as usize / 2];
+        let value = chars.strip_suffix(&[0]).unwrap_or(chars);
+        if value.contains(&0) || value.len() >= 32768 { return Err("system proxy string invalid".into()); }
+        String::from_utf16(value).map(Some).map_err(|_| "system proxy string invalid".into())
     }
 
     fn write_dword(hkey: HKEY, name: &str, val: u32) -> Result<(), String> {
@@ -207,59 +252,59 @@ mod platform {
         }
     }
 
-    fn delete_value(hkey: HKEY, name: &str) {
+    fn delete_value(hkey: HKEY, name: &str) -> Result<(), String> {
         let wname = wide(name);
-        // SAFETY: best-effort restore removing value that did not exist before.
-        unsafe {
-            RegDeleteValueW(hkey, wname.as_ptr());
-        }
+        let rc = unsafe { RegDeleteValueW(hkey, wname.as_ptr()) };
+        if rc == 0 || rc == ERROR_FILE_NOT_FOUND { Ok(()) }
+        else { Err("system proxy value removal failed".into()) }
     }
 
-    fn notify_wininet() {
-        // SAFETY: documented WinInet broadcast to reload HKCU proxy settings.
-        unsafe {
-            InternetSetOptionW(
-                ptr::null_mut(),
-                INTERNET_OPTION_SETTINGS_CHANGED,
-                ptr::null(),
-                0,
-            );
-            InternetSetOptionW(ptr::null_mut(), INTERNET_OPTION_REFRESH, ptr::null(), 0);
-        }
-    }
-
-    fn apply_backup(b: &Backup) -> bool {
-        let Ok(hkey) = open_key(KEY_WRITE) else {
-            return false;
+    fn notify_wininet() -> Result<(), String> {
+        // The two notifications report separate success/failure.
+        let (changed, refreshed) = unsafe {
+            (InternetSetOptionW(ptr::null_mut(), INTERNET_OPTION_SETTINGS_CHANGED, ptr::null(), 0),
+             InternetSetOptionW(ptr::null_mut(), INTERNET_OPTION_REFRESH, ptr::null(), 0))
         };
-        let _ = write_dword(hkey, "ProxyEnable", b.enable);
-        match b.server {
-            Some(ref s) => {
-                let _ = write_sz(hkey, "ProxyServer", s);
-            }
-            None => delete_value(hkey, "ProxyServer"),
-        }
-        match b.override_list {
-            Some(ref s) => {
-                let _ = write_sz(hkey, "ProxyOverride", s);
-            }
-            None => delete_value(hkey, "ProxyOverride"),
-        }
-        unsafe { RegCloseKey(hkey) };
-        notify_wininet();
-        true
+        if changed != 0 && refreshed != 0 { Ok(()) }
+        else { Err("system proxy notification unconfirmed".into()) }
     }
 
-    pub fn recover_stale_backup() {
-        if let Some(stale) = load_persisted_backup::<Backup>() {
-            if apply_backup(&stale) {
-                clear_persisted_backup();
-            }
-        }
+    fn snapshot(hkey: HKEY) -> Result<Backup, String> {
+        Ok(Backup {
+            enable: read_dword(hkey, "ProxyEnable")?,
+            server: read_sz(hkey, "ProxyServer")?,
+            override_list: read_sz(hkey, "ProxyOverride")?,
+        })
     }
+
+    fn apply_backup(b: &Backup) -> Result<(), String> {
+        let hkey = open_key(KEY_READ | KEY_WRITE)?;
+        let res = (|| -> Result<(), String> {
+            // Set endpoint and bypass values before enabling the restored proxy.
+            match b.server.as_deref() {
+                Some(s) => write_sz(hkey, "ProxyServer", s)?,
+                None => delete_value(hkey, "ProxyServer")?,
+            }
+            match b.override_list.as_deref() {
+                Some(s) => write_sz(hkey, "ProxyOverride", s)?,
+                None => delete_value(hkey, "ProxyOverride")?,
+            }
+            match b.enable {
+                Some(n) => write_dword(hkey, "ProxyEnable", n)?,
+                None => delete_value(hkey, "ProxyEnable")?,
+            }
+            if snapshot(hkey)? != *b { return Err("system proxy restore readback mismatch".into()); }
+            Ok(())
+        })();
+        unsafe { RegCloseKey(hkey) };
+        res?;
+        notify_wininet()
+    }
+
+    pub fn recover_stale_backup() -> Result<(), String> { restore() }
 
     pub fn is_managed_by_us() -> bool {
-        BACKUP.lock().ok().and_then(|g| g.clone()).is_some()
+        BACKUP.lock().map(|g| g.is_some()).unwrap_or(false)
     }
 
     pub fn status(mixed_port: u16) -> SysProxyStatus {
@@ -267,8 +312,8 @@ mod platform {
         let socks = format!("socks5://127.0.0.1:{mixed_port}");
         let (enabled, server) = match open_key(KEY_READ) {
             Ok(hkey) => {
-                let en = read_dword(hkey, "ProxyEnable").unwrap_or(0) != 0;
-                let srv = read_sz(hkey, "ProxyServer");
+                let en = read_dword(hkey, "ProxyEnable").ok().flatten().unwrap_or(0) != 0;
+                let srv = read_sz(hkey, "ProxyServer").ok().flatten();
                 unsafe { RegCloseKey(hkey) };
                 (en, srv)
             }
@@ -290,48 +335,47 @@ mod platform {
 
     pub fn set_enabled(enabled: bool, mixed_port: u16) -> Result<SysProxyStatus, String> {
         if enabled {
-            let hkey = open_key(KEY_READ | KEY_WRITE)?;
-            let mut guard = BACKUP
-                .lock()
-                .map_err(|_| "sysproxy lock poisoned".to_string())?;
-            if guard.is_none() {
-                let snapshot = load_persisted_backup::<Backup>().unwrap_or_else(|| Backup {
-                    enable: read_dword(hkey, "ProxyEnable").unwrap_or(0),
-                    server: read_sz(hkey, "ProxyServer"),
-                    override_list: read_sz(hkey, "ProxyOverride"),
-                });
-                if let Err(e) = persist_backup(&snapshot) {
-                    unsafe { RegCloseKey(hkey) };
-                    return Err(e);
-                }
-                *guard = Some(snapshot);
+            let mut guard = BACKUP.lock().map_err(|_| "sysproxy lock poisoned")?;
+            if guard.as_ref().is_some_and(|b| b.restore_required) {
+                return Err("system proxy recovery pending".into());
             }
-            let addr = format!("127.0.0.1:{mixed_port}");
-            let res = write_dword(hkey, "ProxyEnable", 1)
-                .and_then(|_| write_sz(hkey, "ProxyServer", &addr))
-                .and_then(|_| write_sz(hkey, "ProxyOverride", PROXY_OVERRIDE));
+            let hkey = open_key(KEY_READ | KEY_WRITE)?;
+            let res = (|| -> Result<(), String> {
+                if guard.is_none() {
+                    if load_persisted_backup::<Backup>()?.is_some() {
+                        return Err("system proxy recovery pending".into());
+                    }
+                    let old = snapshot(hkey)?;
+                    persist_backup(&old)?;
+                    *guard = Some(OwnedBackup::new(old));
+                }
+                let expected = Backup {
+                    enable: Some(1), server: Some(format!("127.0.0.1:{mixed_port}")),
+                    override_list: Some(PROXY_OVERRIDE.to_string()),
+                };
+                write_sz(hkey, "ProxyServer", expected.server.as_deref().unwrap())?;
+                write_sz(hkey, "ProxyOverride", PROXY_OVERRIDE)?;
+                write_dword(hkey, "ProxyEnable", 1)?;
+                if snapshot(hkey)? != expected { return Err("system proxy enable readback mismatch".into()); }
+                notify_wininet()
+            })();
             unsafe { RegCloseKey(hkey) };
+            if res.is_err() && guard.is_some() {
+                if let Some(b) = guard.as_mut() { b.restore_required = true; }
+                // Best-effort restoration of this transaction. A failed restore
+                // leaves both memory and durable backup available for retry.
+                let _ = restore_confirmed(&mut guard, load_persisted_backup, apply_backup, clear_persisted_backup);
+            }
             res?;
-            notify_wininet();
         } else {
-            restore();
+            restore()?;
         }
         Ok(status(mixed_port))
     }
 
-    pub fn restore() {
-        let backup = BACKUP
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take())
-            .or_else(load_persisted_backup);
-        let Some(b) = backup else {
-            clear_persisted_backup();
-            return;
-        };
-        if apply_backup(&b) {
-            clear_persisted_backup();
-        }
+    pub fn restore() -> Result<(), String> {
+        let mut guard = BACKUP.lock().map_err(|_| "sysproxy lock poisoned")?;
+        restore_confirmed(&mut guard, load_persisted_backup, apply_backup, clear_persisted_backup)
     }
 }
 
@@ -339,7 +383,7 @@ mod platform {
 mod platform {
     use super::{
         clear_persisted_backup, load_persisted_backup, persist_backup, Deserialize, Serialize,
-        SysProxyStatus,
+        restore_confirmed, OwnedBackup, SysProxyStatus,
     };
     use std::process::Command;
     use std::sync::Mutex;
@@ -357,7 +401,7 @@ mod platform {
         },
     }
 
-    #[derive(Clone, Debug, Serialize, Deserialize)]
+    #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(tag = "backend")]
     enum Backup {
         Gnome {
@@ -380,12 +424,16 @@ mod platform {
         },
     }
 
-    static BACKUP: Mutex<Option<Backup>> = Mutex::new(None);
+    static BACKUP: Mutex<Option<OwnedBackup<Backup>>> = Mutex::new(None);
 
     fn has_gui_session() -> bool {
-        ["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"]
-            .iter()
-            .any(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()))
+        // A systemd user bus by itself is not a desktop. A --service
+        // process may inherit desktop variables; it still owns no GUI proxy.
+        let present = |key| std::env::var(key).is_ok_and(|v| !v.trim().is_empty());
+        super::restore_guard::desktop_session_available(
+            super::HEADLESS.load(std::sync::atomic::Ordering::Acquire),
+            present("DISPLAY"), present("WAYLAND_DISPLAY"), present("DBUS_SESSION_BUS_ADDRESS"),
+        )
     }
 
     fn cmd_exists(name: &str) -> bool {
@@ -409,8 +457,7 @@ mod platform {
             .output()
             .map_err(|e| format!("无法执行 {cmd}: {e}"))?;
         if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(format!("{cmd} 返回失败: {err}"));
+            return Err(format!("{cmd} 返回失败"));
         }
         Ok(())
     }
@@ -476,7 +523,7 @@ mod platform {
         })
     }
 
-    fn kde_backup(write_cmd: &str, read_cmd: &str) -> Backup {
+    fn kde_backup(write_cmd: &str, read_cmd: &str) -> Result<Backup, String> {
         let get = |key: &str| {
             run_output(
                 read_cmd,
@@ -489,16 +536,16 @@ mod platform {
                     key,
                 ],
             )
-            .unwrap_or_default()
+            .ok_or_else(|| "system proxy KDE read failed".to_string())
         };
-        Backup::Kde {
+        Ok(Backup::Kde {
             write_cmd: write_cmd.to_string(),
-            proxy_type: get("ProxyType"),
-            http_proxy: get("httpProxy"),
-            https_proxy: get("httpsProxy"),
-            socks_proxy: get("socksProxy"),
-            no_proxy: get("NoProxyFor"),
-        }
+            proxy_type: get("ProxyType")?,
+            http_proxy: get("httpProxy")?,
+            https_proxy: get("httpsProxy")?,
+            socks_proxy: get("socksProxy")?,
+            no_proxy: get("NoProxyFor")?,
+        })
     }
 
     fn notify_kde_kio() {
@@ -514,8 +561,9 @@ mod platform {
         }
     }
 
-    fn apply_backup(b: &Backup) -> bool {
-        match b {
+    fn apply_backup(b: &Backup) -> Result<(), String> {
+        if !has_gui_session() { return Err("system proxy desktop session unavailable".into()); }
+        let exact = match b {
             Backup::Gnome {
                 mode,
                 ignore_hosts,
@@ -527,7 +575,7 @@ mod platform {
                 socks_port,
             } => {
                 if !cmd_exists("gsettings") {
-                    return false;
+                    return Err("system proxy GNOME unavailable".into());
                 }
                 let ok = run_checked(
                     "gsettings",
@@ -580,7 +628,8 @@ mod platform {
                         &["set", "org.gnome.system.proxy.socks", "port", socks_port],
                     )
                 });
-                ok.is_ok()
+                ok?;
+                gnome_backup()?
             }
             Backup::Kde {
                 write_cmd,
@@ -590,17 +639,13 @@ mod platform {
                 socks_proxy,
                 no_proxy,
             } => {
-                if !cmd_exists(write_cmd) {
-                    return false;
-                }
-                let pt = if proxy_type.is_empty() {
-                    "0"
-                } else {
-                    proxy_type.as_str()
-                };
+                let (write_tool, read_tool) = detect_kde_tools()
+                    .filter(|(w, _)| *w == write_cmd.as_str())
+                    .ok_or("system proxy KDE backend unavailable")?;
+                let pt = proxy_type.as_str();
                 let set = |key: &str, val: &str| {
                     run_checked(
-                        write_cmd,
+                        write_tool,
                         &[
                             "--file",
                             "kioslaverc",
@@ -617,29 +662,23 @@ mod platform {
                     .and_then(|_| set("httpsProxy", https_proxy))
                     .and_then(|_| set("socksProxy", socks_proxy))
                     .and_then(|_| set("NoProxyFor", no_proxy));
-                if ok.is_ok() {
-                    notify_kde_kio();
-                    true
-                } else {
-                    false
-                }
+                ok?;
+                notify_kde_kio();
+                kde_backup(write_tool, read_tool)?
             }
-        }
+        };
+        if &exact == b { Ok(()) }
+        else { Err("system proxy restore readback mismatch".into()) }
     }
 
-    pub fn recover_stale_backup() {
-        if !has_gui_session() {
-            return;
-        }
-        if let Some(stale) = load_persisted_backup::<Backup>() {
-            if apply_backup(&stale) {
-                clear_persisted_backup();
-            }
-        }
+    pub fn recover_stale_backup() -> Result<(), String> {
+        // Headless services do not own desktop proxy settings.
+        if !has_gui_session() { return Ok(()); }
+        restore()
     }
 
     pub fn is_managed_by_us() -> bool {
-        BACKUP.lock().ok().and_then(|g| g.clone()).is_some()
+        BACKUP.lock().map(|g| g.is_some()).unwrap_or(false)
     }
 
     pub fn status(mixed_port: u16) -> SysProxyStatus {
@@ -742,7 +781,7 @@ mod platform {
 
     pub fn set_enabled(enabled: bool, mixed_port: u16) -> Result<SysProxyStatus, String> {
         if !enabled {
-            restore();
+            restore()?;
             return Ok(status(mixed_port));
         }
         let backend = detect_backend().ok_or_else(|| {
@@ -753,22 +792,22 @@ mod platform {
         let mut guard = BACKUP
             .lock()
             .map_err(|_| "sysproxy lock poisoned".to_string())?;
+        if guard.as_ref().is_some_and(|b| b.restore_required) {
+            return Err("system proxy recovery pending".into());
+        }
         if guard.is_none() {
-            let snapshot = load_persisted_backup::<Backup>().map_or_else(
-                || match &backend {
-                    LinuxBackend::Gnome => gnome_backup(),
-                    LinuxBackend::Kde {
-                        write_cmd,
-                        read_cmd,
-                    } => Ok(kde_backup(write_cmd, read_cmd)),
-                },
-                Ok,
-            )?;
+            if load_persisted_backup::<Backup>()?.is_some() {
+                return Err("system proxy recovery pending".into());
+            }
+            let snapshot = match &backend {
+                LinuxBackend::Gnome => gnome_backup()?,
+                LinuxBackend::Kde { write_cmd, read_cmd } => kde_backup(write_cmd, read_cmd)?,
+            };
             persist_backup(&snapshot)?;
-            *guard = Some(snapshot);
+            *guard = Some(OwnedBackup::new(snapshot));
         }
         let port_str = mixed_port.to_string();
-        match backend {
+        let res = (|| -> Result<(), String> { match backend {
             LinuxBackend::Gnome => {
                 run_checked(
                     "gsettings",
@@ -833,22 +872,23 @@ mod platform {
                 notify_kde_kio();
             }
         }
+        Ok(()) })();
+        if res.is_err() {
+            if let Some(b) = guard.as_mut() { b.restore_required = true; }
+            let _ = restore_confirmed(&mut guard, load_persisted_backup, apply_backup, clear_persisted_backup);
+        }
+        res?;
+        drop(guard);
         Ok(status(mixed_port))
     }
 
-    pub fn restore() {
-        let backup = BACKUP
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take())
-            .or_else(load_persisted_backup);
-        let Some(b) = backup else {
-            clear_persisted_backup();
-            return;
-        };
-        if apply_backup(&b) {
-            clear_persisted_backup();
+    pub fn restore() -> Result<(), String> {
+        let mut guard = BACKUP.lock().map_err(|_| "sysproxy lock poisoned")?;
+        if !has_gui_session() {
+            // Never apply a stale GUI backup from a fresh headless process.
+            return if guard.is_none() { Ok(()) } else { Err("system proxy desktop session unavailable".into()) };
         }
+        restore_confirmed(&mut guard, load_persisted_backup, apply_backup, clear_persisted_backup)
     }
 }
 
@@ -856,7 +896,7 @@ mod platform {
 mod platform {
     use super::SysProxyStatus;
 
-    pub fn recover_stale_backup() {}
+    pub fn recover_stale_backup() -> Result<(), String> { Ok(()) }
 
     pub fn is_managed_by_us() -> bool {
         false
@@ -884,7 +924,7 @@ mod platform {
         ))
     }
 
-    pub fn restore() {}
+    pub fn restore() -> Result<(), String> { Ok(()) }
 }
 
 pub use platform::{restore, set_enabled, status};
@@ -914,17 +954,27 @@ mod tests {
             port: u16,
         }
         let dir = temp_dir("backup");
-        init(&dir);
+        init(&dir, true).unwrap();
         let snap = FakeBackup {
             mode: "none".to_string(),
             port: 7890,
         };
         persist_backup(&snap).unwrap();
         assert!(dir.join(BACKUP_FILE_NAME).is_file());
-        let loaded: FakeBackup = load_persisted_backup().unwrap();
+        let loaded: FakeBackup = load_persisted_backup().unwrap().unwrap();
         assert_eq!(loaded, snap);
-        clear_persisted_backup();
+        clear_persisted_backup().unwrap();
         assert!(!dir.join(BACKUP_FILE_NAME).exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn oversized_backup_is_not_missing_or_removed() {
+        let dir = temp_dir("oversized");
+        let path = dir.join("backup");
+        std::fs::write(&path, vec![b'x'; MAX_BACKUP_BYTES + 1]).unwrap();
+        assert!(read_backup_bytes(&path).is_err());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), (MAX_BACKUP_BYTES + 1) as u64);
         let _ = std::fs::remove_dir_all(dir);
     }
 

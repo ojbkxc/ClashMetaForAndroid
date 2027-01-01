@@ -583,3 +583,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* DNS names and full IPv6 answers remain readable on narrow management views. */
+#dns-table-wrap td {
+  overflow-wrap: anywhere;
+}

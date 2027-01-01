@@ -83,17 +83,54 @@ pub struct SubscriptionInfo {
     pub update_interval_hours: Option<u64>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+// Private persisted profile metadata. Never serialize it to service responses.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ProfileMeta {
     pub id: String,
     pub name: String,
-    pub source_url: Option<String>,
+    source_url: Option<String>,
     pub bytes: usize,
     pub updated_at_epoch: u64,
     #[serde(default)]
     pub subscription_info: Option<SubscriptionInfo>,
     #[serde(default)]
     pub selections: BTreeMap<String, String>,
+}
+
+/// Explicit public service projection: the stored subscription URL can carry
+/// credentials in any component, so expose only whether an update source exists.
+#[derive(Clone, Debug, Serialize)]
+pub struct PublicProfileMeta {
+    pub id: String,
+    pub name: String,
+    pub source_present: bool,
+    pub bytes: usize,
+    pub updated_at_epoch: u64,
+    pub subscription_info: Option<SubscriptionInfo>,
+    pub selections: BTreeMap<String, String>,
+}
+
+impl ProfileMeta {
+    pub fn public_view(&self) -> PublicProfileMeta {
+        PublicProfileMeta {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            source_present: self.source_url.as_deref().is_some_and(|url| !url.is_empty()),
+            bytes: self.bytes,
+            updated_at_epoch: self.updated_at_epoch,
+            subscription_info: self.subscription_info.clone(),
+            selections: self.selections.clone(),
+        }
+    }
+}
+
+impl std::fmt::Debug for ProfileMeta {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProfileMeta")
+            .field("id", &self.id)
+            .field("source_present", &self.source_url.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -159,6 +196,10 @@ impl ProfileStore {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
             Err(_) => Vec::new(),
         }
+    }
+
+    pub fn public_list(&self) -> Vec<PublicProfileMeta> {
+        self.list().iter().map(ProfileMeta::public_view).collect()
     }
 
     fn save_index(&self, list: &[ProfileMeta]) -> Result<(), String> {

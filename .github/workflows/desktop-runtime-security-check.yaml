@@ -9,6 +9,7 @@ on:
       - 'platform/rust-shared/**'
       - 'platform/rust-aigx-https/**'
       - 'tools/test_desktop_headless_runtime.py'
+      - 'tools/verify_linux_headless_binary.py'
       - 'tools/test_desktop_exit_ip_ui.js'
       - '.github/workflows/desktop-runtime-security-check.yaml'
   workflow_dispatch:
@@ -41,16 +42,33 @@ jobs:
       - name: Test desktop exit UI with synthetic local API
         run: |
           node tools/test_desktop_exit_ip_ui.js
+          node --test platform/rust-desktop-app/ui/desktop-rules.test.cjs
+          node --test platform/rust-desktop-app/ui/desktop-dns.test.cjs
           node --test platform/rust-desktop-app/ui/desktop-telemetry.test.cjs
+          node platform/rust-desktop-app/ui/test_profile_source_projection.js
       - name: Verify shared address policy with original AIGX destination tests
         run: cargo +"$RUST_VERSION" test --locked --manifest-path platform/rust-aigx-https/Cargo.toml --features destination-policy
-      - name: Desktop native build dependencies
+      - name: Build and test the Linux service without GUI dependencies
         run: |
+          set -euo pipefail
+          cargo +"$RUST_VERSION" test --locked --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml
+          cargo +"$RUST_VERSION" build --locked --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --bin lxseek-desktop
+          cargo +"$RUST_VERSION" tree --locked --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml -e normal,build > "$RUNNER_TEMP/headless-cargo-tree.txt"
+          python3 -B tools/verify_linux_headless_binary.py platform/rust-desktop-app/target/debug/lxseek-desktop "$RUNNER_TEMP/headless-cargo-tree.txt"
+      - name: Isolated display-less Web management health and quit
+        run: python3 -B tools/test_desktop_headless_runtime.py platform/rust-desktop-app/target/debug/lxseek-desktop --default-headless
+  linux-optional-gui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Rust and Linux optional GUI build dependencies
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev pkg-config
-      - name: Build and test desktop only
-        run: |
-          cargo +"$RUST_VERSION" test --locked --manifest-path platform/rust-desktop-app/Cargo.toml
-          cargo +"$RUST_VERSION" build --locked --manifest-path platform/rust-desktop-app/Cargo.toml --bin lxseek-desktop
-      - name: Isolated local management health and quit
-        run: python3 -B tools/test_desktop_headless_runtime.py platform/rust-desktop-app/target/debug/lxseek-desktop
+      - name: Compile opt-in desktop shell
+        run: cargo +"$RUST_VERSION" check --locked --no-default-features --features desktop-gui --manifest-path platform/rust-desktop-app/Cargo.toml

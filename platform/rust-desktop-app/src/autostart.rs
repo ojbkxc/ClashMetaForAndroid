@@ -3,7 +3,7 @@ use serde::Serialize;
 #[derive(Clone, Debug, Serialize)]
 pub struct AutostartStatus {
     pub supported: bool,
-    pub enabled: bool,
+    pub enabled: Option<bool>,
     pub detail: String,
 }
 
@@ -57,7 +57,7 @@ mod platform {
             .unwrap_or(false);
         AutostartStatus {
             supported: true,
-            enabled,
+            enabled: Some(enabled),
             detail: "HKCU\\...\\Run\\LanXingNetwork（登录后最小化启动到托盘）".to_string(),
         }
     }
@@ -117,7 +117,7 @@ mod platform {
         let enabled = plist_path().map(|p| p.is_file()).unwrap_or(false);
         AutostartStatus {
             supported: true,
-            enabled,
+            enabled: Some(enabled),
             detail: "~/Library/LaunchAgents/com.lxseek.desktop.plist（登录后最小化启动）"
                 .to_string(),
         }
@@ -162,7 +162,7 @@ mod platform {
         let enabled = desktop_path().map(|p| p.is_file()).unwrap_or(false);
         AutostartStatus {
             supported: true,
-            enabled,
+            enabled: Some(enabled),
             detail: "~/.config/autostart/lxseek-desktop.desktop".to_string(),
         }
     }
@@ -180,7 +180,20 @@ mod platform {
     }
 }
 
-pub use platform::{set_enabled, status};
+pub use platform::set_enabled;
+
+/// Headless service registration has a different ownership/activation domain.
+/// Do not inspect desktop login-launch artifacts as evidence of that state.
+pub fn status(service_mode: bool) -> AutostartStatus {
+    if service_mode {
+        return AutostartStatus {
+            supported: false,
+            enabled: None,
+            detail: "无桌面服务自启由系统服务管理器负责，尚未验证注册状态。".to_string(),
+        };
+    }
+    platform::status()
+}
 
 #[cfg(any(target_os = "macos", test))]
 fn xml_escape(input: &str) -> String {

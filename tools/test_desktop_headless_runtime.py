@@ -1,5 +1,6 @@
 """Synthetic Linux headless health/quit; never starts a core or touches user state."""
 import json
+import os
 from pathlib import Path
 import stat
 import subprocess
@@ -15,11 +16,20 @@ def require(ok):
         raise RuntimeError("headless runtime acceptance failed")
 
 
-def main(binary):
+def main(binary, default_headless=False):
+    command = [str(Path(binary).resolve())]
+    if default_headless:
+        require(subprocess.check_output(command + ["--build-flavor"], text=True).strip() == "headless")
+    else:
+        command += ["--service"]
+    # Test on a genuinely display-less process, never a user's GUI session.
+    env = dict(os.environ)
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"):
+        env.pop(key, None)
     with tempfile.TemporaryDirectory(prefix="lxseek-headless-fixture-") as d:
         runtime = Path(d) / "runtime.json"
-        proc = subprocess.Popen([str(Path(binary).resolve()), "--service", "--port", "0", "--data-dir", d],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(command + ["--port", "0", "--data-dir", d],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             deadline = time.monotonic() + 15
@@ -43,6 +53,17 @@ def main(binary):
                 time.sleep(0.05)
             else:
                 raise RuntimeError("headless health timed out")
+            # The exact same embedded Web UI must be available without a WebView.
+            with opener.open(url + "/", timeout=2) as response:
+                require(response.status == 200 and b"desktop.js" in response.read(1 << 20))
+            with opener.open(url + "/desktop.js", timeout=2) as response:
+                require(response.status == 200 and len(response.read(1 << 20)) > 0)
+            request = urllib.request.Request(url + "/api/state",
+                headers={"X-Lxseek-Token": info["token"]})
+            with opener.open(request, timeout=2) as response:
+                state = json.load(response)
+                require(state["service_mode"] is True and state["has_tray"] is False
+                        and state["profiles_count"] == 0 and state["core"]["running"] is False)
             # Test the same isolated child only, and never start its core.
             for headers in ({}, {"X-Lxseek-Token": "synthetic-invalid"}):
                 req = urllib.request.Request(url + "/api/health", headers=headers)
@@ -83,9 +104,10 @@ def main(binary):
     with tempfile.TemporaryDirectory(prefix="lxseek-headless-sigterm-") as d:
         runtime = Path(d) / "runtime.json"
         proc = subprocess.Popen(
-            [str(Path(binary).resolve()), "--service", "--port", "0", "--data-dir", d],
+            command + ["--port", "0", "--data-dir", d],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            env=env,
         )
         try:
             deadline = time.monotonic() + 15
@@ -109,4 +131,4 @@ def main(binary):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], default_headless="--default-headless" in sys.argv[2:])

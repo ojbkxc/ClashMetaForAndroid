@@ -20,6 +20,7 @@ from package_rust_desktop import (
     package_target,
     validate_release_tag,
     verify_binary,
+    write_sha256_sidecar,
 )
 
 
@@ -167,6 +168,7 @@ class PackageRustDesktopTest(unittest.TestCase):
                     native_smoke=native,
                     wintun_dir=wintun_dir,
                     geo_dir=geo_dir,
+                    headless_only=spec["os"] == "linux",
                 )
 
             self.assertEqual(sorted(p.name for p in dist.iterdir()), expected_asset_names("2.0.4"))
@@ -189,6 +191,8 @@ class PackageRustDesktopTest(unittest.TestCase):
                     zf.read("lxseek-rust-v2.0.4-windows-amd64/BUILD-MANIFEST.json").decode("utf-8")
                 )
                 self.assertTrue(manifest["desktop_gui"])
+                self.assertFalse(manifest["headless_only"])
+                self.assertEqual(manifest["web_ui_mode"], "embedded-webview")
                 self.assertEqual(manifest["desktop_binary"]["packaged_name"], "lxseek-desktop.exe")
                 self.assertEqual(
                     manifest["geo_files"]["Country.mmdb"]["bytes"], len(b"fake-mmdb-data")
@@ -209,7 +213,12 @@ class PackageRustDesktopTest(unittest.TestCase):
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-cli", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-desktop", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-desktop.service", names)
-                self.assertIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-desktop.desktop", names)
+                self.assertNotIn("lxseek-rust-v2.0.4-linux-amd64/lxseek-desktop.desktop", names)
+                manifest_member = tf.extractfile("lxseek-rust-v2.0.4-linux-amd64/BUILD-MANIFEST.json")
+                manifest = json.load(manifest_member)
+                self.assertTrue(manifest["headless_only"])
+                self.assertFalse(manifest["desktop_gui"])
+                self.assertEqual(manifest["web_ui_mode"], "loopback-browser")
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/Country.mmdb", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/geosite.dat", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/BUILD-MANIFEST.json", names)
@@ -227,11 +236,59 @@ class PackageRustDesktopTest(unittest.TestCase):
             self.assertEqual(result["files"], 8)
             notes_text = notes.read_text(encoding="utf-8")
             self.assertIn("原生冒烟通过", notes_text)
+            self.assertIn("无桌面浏览器管理", notes_text)
+            self.assertIn("内嵌桌面 Shell（未做真机 GUI 验收）", notes_text)
             self.assertIn("交叉编译（未实机运行）", notes_text)
             self.assertIn("desktop-v2.0.4", notes_text)
             self.assertIn("lxseek-desktop.exe", notes_text)
             self.assertIn("Country.mmdb", notes_text)
             self.assertIn("geosite.dat", notes_text)
+
+            # A coherent archive+sidecar from another source cannot be relabelled.
+            with self.assertRaisesRegex(ValueError, "manifest release identity mismatch"):
+                consolidate_dist(dist=dist, version="2.0.4", out_sums=sums,
+                                 out_notes=notes, source_sha="b" * 40)
+
+            # Rehashing a different standalone executable is not proof that it
+            # belongs to the core shipped in the paired portable ZIP.
+            original_exe = win_exe.read_bytes()
+            win_exe.write_bytes(original_exe + b"different")
+            write_sha256_sidecar(win_exe)
+            with self.assertRaisesRegex(ValueError, "standalone executable differs"):
+                consolidate_dist(dist=dist, version="2.0.4", out_sums=sums,
+                                 out_notes=notes, source_sha="a" * 40)
+            win_exe.write_bytes(original_exe)
+            write_sha256_sidecar(win_exe)
+
+            # Rebuild the ZIP and its outer sidecar with a corrupt inner member.
+            # The embedded receipt/architecture gate must reject it.
+            original_zip = win_zip.read_bytes()
+            with zipfile.ZipFile(win_zip) as zf:
+                members = {name: zf.read(name) for name in zf.namelist()}
+            core_name = "lxseek-rust-v2.0.4-windows-amd64/lxseek.exe"
+            manifest_name = "lxseek-rust-v2.0.4-windows-amd64/BUILD-MANIFEST.json"
+            for corruption, mismatch in (
+                ("missing_manifest", "missing or ambiguous manifest"),
+                ("other_arch", "PE machine mismatch"),
+                ("wrong_inner_hash", "archive binary receipt mismatch"),
+            ):
+                with self.subTest(corruption=corruption):
+                    modified = dict(members)
+                    if corruption == "missing_manifest":
+                        modified.pop(manifest_name)
+                    elif corruption == "other_arch":
+                        modified[core_name] = make_pe(0xAA64)
+                    else:
+                        modified[core_name] += b"unexpected bytes"
+                    with zipfile.ZipFile(win_zip, "w") as zf:
+                        for filename, data in modified.items():
+                            zf.writestr(filename, data)
+                    write_sha256_sidecar(win_zip)
+                    with self.assertRaisesRegex(ValueError, mismatch):
+                        consolidate_dist(dist=dist, version="2.0.4", out_sums=sums,
+                                         out_notes=notes, source_sha="a" * 40)
+            win_zip.write_bytes(original_zip)
+            write_sha256_sidecar(win_zip)
 
             # Tampering a payload must fail consolidation
             win_exe.write_bytes(make_pe(0x8664) + b"x")
