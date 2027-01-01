@@ -294,11 +294,11 @@ internal class LocalPurposeRouteSheet(
         }
     }
     private val compactActions = LinearLayout(context).apply {
-        orientation = HORIZONTAL
+        orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         if (fullPage) {
-            addView(searchField, LayoutParams(0, -2, 1f))
-            addView(customButton, LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) })
+            addView(searchField, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(customButton, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) })
         }
     }
     private val resetButton = actionButton(R.string.local_purpose_reset_all, primaryAction = false) { confirmResetAll() }
