@@ -648,6 +648,41 @@ def fetch_source_pair(source, args, names, work):
     return paths, receipts
 
 
+def sign_verified_pair(unsigned, names, bt, version, code, work):
+    """Existing exact four-file signer; caller must establish its own release lease."""
+    verify_unsigned(unsigned["go"], bt, version, code, "go")
+    verify_unsigned(unsigned["rust"], bt, version, code, "rust")
+
+    pair = work / "pair"
+    pair.mkdir()
+    signed = pair / "files"
+    signed.mkdir()
+    for engine, out_name in (("go", names["go"]), ("rust", names["rust"])):
+        aligned = work / f"{engine}.aligned.apk"
+        dest = signed / out_name
+        run(str(bt / "zipalign"), "-P", "16", "-f", "4", str(unsigned[engine]), str(aligned))
+        run(
+            str(bt / "apksigner"),
+            "sign",
+            "--ks", str(ROOT / "release.keystore"),
+            "--ks-key-alias", os.environ["SIGNING_KEY_ALIAS"],
+            "--ks-pass", "env:SIGNING_STORE_PASSWORD",
+            "--key-pass", "env:SIGNING_KEY_PASSWORD",
+            "--min-sdk-version", "21",
+            "--v1-signing-enabled", "true",
+            "--v2-signing-enabled", "true",
+            "--v3-signing-enabled", "false",
+            "--v4-signing-enabled", "false",
+            "--out", str(dest),
+            str(aligned),
+        )
+        verify_signed(unsigned[engine], dest, bt, version, code, engine)
+        write_new(signed / f"{out_name}.sha256", f"{file_sha(dest)}  {out_name}\n".encode("ascii"))
+
+    files_meta = measured_files(signed, names["all_public"])
+    return pair, files_meta
+
+
 def cmd_sign(args, work):
     source = require_ci_main()
     version, code = parse_version_and_code((ROOT / "build.gradle.kts").read_text(encoding="utf-8"))
@@ -665,36 +700,7 @@ def cmd_sign(args, work):
     srcdir = work / "sources"
     srcdir.mkdir()
     unsigned, receipts = fetch_source_pair(source, args, names, srcdir)
-    verify_unsigned(unsigned["go"], args.bt, version, code, "go")
-    verify_unsigned(unsigned["rust"], args.bt, version, code, "rust")
-
-    pair = work / "pair"
-    pair.mkdir()
-    signed = pair / "files"
-    signed.mkdir()
-    for engine, out_name in (("go", names["go"]), ("rust", names["rust"])):
-        aligned = work / f"{engine}.aligned.apk"
-        dest = signed / out_name
-        run(str(args.bt / "zipalign"), "-P", "16", "-f", "4", str(unsigned[engine]), str(aligned))
-        run(
-            str(args.bt / "apksigner"),
-            "sign",
-            "--ks", str(ROOT / "release.keystore"),
-            "--ks-key-alias", os.environ["SIGNING_KEY_ALIAS"],
-            "--ks-pass", "env:SIGNING_STORE_PASSWORD",
-            "--key-pass", "env:SIGNING_KEY_PASSWORD",
-            "--min-sdk-version", "21",
-            "--v1-signing-enabled", "true",
-            "--v2-signing-enabled", "true",
-            "--v3-signing-enabled", "false",
-            "--v4-signing-enabled", "false",
-            "--out", str(dest),
-            str(aligned),
-        )
-        verify_signed(unsigned[engine], dest, args.bt, version, code, engine)
-        write_new(signed / f"{out_name}.sha256", f"{file_sha(dest)}  {out_name}\n".encode("ascii"))
-
-    files_meta = measured_files(signed, names["all_public"])
+    pair, files_meta = sign_verified_pair(unsigned, names, args.bt, version, code, work)
     receipt = {
         "schema": 1,
         "tag": names["tag"],
