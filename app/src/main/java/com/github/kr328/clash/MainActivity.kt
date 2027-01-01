@@ -97,6 +97,9 @@ class MainActivity : BaseActivity<MainDesign>() {
     private val quickStart = Channel<Unit>(Channel.CONFLATED)
     private var connectionTimeout: Job? = null
     private val updateConnect = Channel<CompletableDeferred<Boolean>>(Channel.BUFFERED)
+    private data class RustFirstRequest(val epoch: Long, val owner: Job, val reply: CompletableDeferred<Boolean>)
+    private val rustFirstConnect = Channel<RustFirstRequest>(Channel.BUFFERED)
+    private var rustFirstEpoch = 0L
     private var updateCheckJob: Job? = null
     private var checkedWithVpn = false
     private var nextForegroundUpdateAttempt = 0L
@@ -457,6 +460,18 @@ class MainActivity : BaseActivity<MainDesign>() {
                         else design.requestConnection(true, automaticForUpdate = true).also { autoStartedForUpdate = it && !Clash.isRust }
                     reply.complete(accepted)
                 }
+                rustFirstConnect.onReceive { request ->
+                    // Retired foreground jobs may have queued a buffered message.
+                    // Do not open VPN consent in a newer foreground session.
+                    val valid = request.owner === rustFirstConnectionJob && request.owner.isActive &&
+                        request.epoch == rustFirstEpoch && activityStarted && !isFinishing && !isDestroyed &&
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        !userConnectionAction && UpdateChecker.canDispatchStartupConnection()
+                    val accepted = if (!valid) false
+                        else if (clashRunning || connectionTimeout?.isActive == true) true
+                        else design.requestConnection(true, automaticForUpdate = true)
+                    request.reply.complete(accepted)
+                }
                 events.onReceive {
                     when (it) {
                         Event.ActivityStart -> {
@@ -744,24 +759,30 @@ class MainActivity : BaseActivity<MainDesign>() {
             rustFirstCheckAgain = true
             return
         }
+        val epoch = rustFirstEpoch
         rustFirstConnectionJob = launch(Dispatchers.Main) {
+            val owner = checkNotNull(coroutineContext[Job])
             try {
                 val imported = try {
                     withTimeoutOrNull(5000L) { withProfile { hasActiveImportedProfile() } } == true
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) { false }
-                if (imported && activityStarted && !userConnectionAction && !clashRunning &&
-                    connectionTimeout?.isActive != true && UpdateChecker.claimStartupConnection(this@MainActivity)) {
+                if (imported && owner === rustFirstConnectionJob && epoch == rustFirstEpoch &&
+                    activityStarted && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    !userConnectionAction && !clashRunning && connectionTimeout?.isActive != true &&
+                    UpdateChecker.claimStartupConnection(this@MainActivity)) {
                     val reply = CompletableDeferred<Boolean>()
-                    updateConnect.send(reply)
+                    rustFirstConnect.send(RustFirstRequest(epoch, owner, reply))
                     reply.await()
                 }
             } finally {
-                val again = rustFirstCheckAgain
-                rustFirstCheckAgain = false
-                rustFirstConnectionJob = null
-                if (again && isActive) scheduleRustFirstConnection()
+                if (rustFirstConnectionJob === owner) {
+                    val again = rustFirstCheckAgain
+                    rustFirstCheckAgain = false
+                    rustFirstConnectionJob = null
+                    if (again && isActive) scheduleRustFirstConnection()
+                }
             }
         }
     }
@@ -1321,15 +1342,26 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        scheduleRustFirstConnection()
+    }
+
+    private fun retireRustFirstConnection() {
+        rustFirstEpoch++
+        rustFirstCheckAgain = false
+        rustFirstConnectionJob?.cancel()
+        rustFirstConnectionJob = null
+    }
+
     override fun onPause() {
+        retireRustFirstConnection()
         cancelHomeIp()
         super.onPause()
     }
 
     override fun onStop() {
-        rustFirstCheckAgain = false
-        rustFirstConnectionJob?.cancel()
-        rustFirstConnectionJob = null
+        retireRustFirstConnection()
         cancelHomeIp()
         retireTrafficHistoryScope()
         if (historyClockRegistered) {
