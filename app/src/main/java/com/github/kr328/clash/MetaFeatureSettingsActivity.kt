@@ -112,7 +112,7 @@ class MetaFeatureSettingsActivity : BaseActivity<MetaFeatureSettingsDesign>() {
                     MetaFeatureSettingsDesign.Request.ImportGeoSite ->
                         "geosite$ext"
                     MetaFeatureSettingsDesign.Request.ImportCountry ->
-                        "country$ext"
+                        if (Clash.isRust) "RustCountry.mmdb" else "country$ext"
                     MetaFeatureSettingsDesign.Request.ImportASN ->
                         "ASN$ext"
                     else -> ""

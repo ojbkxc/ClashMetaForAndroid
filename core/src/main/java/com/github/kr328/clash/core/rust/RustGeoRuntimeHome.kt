@@ -10,7 +10,7 @@ internal object RustGeoRuntimeHome {
         try {
             check(home.name == "meow")
             check(home.isDirectory || home.mkdirs() || home.isDirectory)
-            val country = listOf("Country.mmdb", "country.mmdb").map(source::resolve)
+            val country = listOf("RustCountry.mmdb", "Country.mmdb", "country.mmdb").map(source::resolve)
                 .firstOrNull { it.isFile && it.length() > 0L } ?: throw RustGeoUnavailable()
             stage(country, home.resolve("Country.mmdb"))
             source.resolve("geosite.dat").takeIf { it.isFile && it.length() > 0L }

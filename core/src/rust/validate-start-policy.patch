@@ -1,0 +1,82 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -842,38 +842,61 @@
+ }
+ 
+ fn validate_config(yaml_str: String) -> Result<(), anyhow::Error> {
+-    // Validate what the engine will actually load: the started engine runs
+-    // the config through strip_and_inject (drops listener ports, sniffer,
+-    // external-controller, pins DNS to fake-IP, …) and falls back to the
+-    // built-in DNS when the profile's cannot be set up, so validating the
+-    // raw YAML rejects configs that would run fine — e.g. mihomo's
+-    // `external-controller: :9090` shorthand, stripped at start but fatal
+-    // to a raw parse.
+-    // Run on a Tokio worker thread (4 MB stack) and box the inner loader
+-    // future so unoptimised debug builds never overflow Android's 1 MB Java
+-    // thread stack. IPv6 defaults off here; that bool does not change
+-    // whether the YAML loads.
++    // Validate with the same policy as nativeStartEngine in this application.
++    // No implicit captive-portal DIRECT rules, system DNS injection, or
++    // replacement DNS for an authored resolver failure.
+     block_on_worker(async move {
+-        crate::engine::load_with_dns_fallback(&yaml_str, false, |stripped| {
+-            Box::pin(async move { meow_config::load_config_from_str(&stripped).await })
+-        })
++        crate::engine::load_with_dns_fallback_with_policy(
++            &yaml_str, false, &crate::engine::CaptivePortalPolicy::disabled(),
++            |stripped| Box::pin(async move { meow_config::load_config_from_str(&stripped).await }),
++        )
+         .await
+         .map(|_| ())
+     })
+ }
+ 
++fn validation_status(error: &anyhow::Error) -> jint {
++    // Stable, bounded categories only. Never send parser text (which may
++    // contain credentials, rule payloads or a private path) to Java.
++    let cause = error.to_string();
++    if cause.starts_with("Failed to load GeoIP database at ")
++        || cause.starts_with("failed to build GeoIP country index:")
++        || cause.starts_with("Failed to load GeoLite2-ASN database at ")
++    {
++        -4
++    } else if cause.starts_with("dns.")
++        || cause.starts_with("default-nameserver:")
++        || cause.starts_with("proxy-server-nameserver:")
++        || cause.starts_with("nameserver-policy:")
++    {
++        -5
++    } else {
++        -1
++    }
++}
++
+ #[no_mangle]
+ pub extern "system" fn Java_io_github_madeye_meow_core_MeowCore_nativeValidateConfig(
+     mut env: JNIEnv,
+     _class: JClass,
+     yaml: JString,
+ ) -> jint {
+-    let yaml_str: String = env.get_string(&yaml).map(|s| s.into()).unwrap_or_default();
++    let yaml_str: String = match env.get_string(&yaml) {
++        Ok(value) => value.into(),
++        Err(_) => return -2,
++    };
++    if yaml_str.is_empty() {
++        return -2;
++    }
+     match validate_config(yaml_str) {
+-        Ok(()) => 0,
++        Ok(()) => {
++            set_error(String::new());
++            0
++        }
+         Err(e) => {
+-            set_error(format!("validate config: {}", e));
+-            -1
++            let status = validation_status(&e);
++            set_error(format!("validate config: category {}", status));
++            status
+         }
+     }
+ }

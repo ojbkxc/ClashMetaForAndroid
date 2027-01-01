@@ -4,10 +4,23 @@ use serde_json::{json, Value};
 
 #[test]
 fn mixed_22_with_real_mmdb_reaches_pinned_loader() {
+    check_mixed_profile(true);
+}
+
+// Must run in a fresh test process, before the irreversible offline flag.
+// Exercise the actual Android validator with the same mixed Geo + DNS shape.
+#[test]
+fn mixed_22_with_real_mmdb_reaches_live_android_validator() {
+    check_mixed_profile(false);
+}
+
+fn check_mixed_profile(offline: bool) {
     let _guard = crate::test_support::SERIAL.lock();
     assert!(crate::ENGINE.lock().is_none());
     assert!(!meow_config::is_offline_validate());
-    meow_config::set_offline_validate(true);
+    if offline {
+        meow_config::set_offline_validate(true);
+    }
 
     // The harness sets HOME and XDG_CONFIG_HOME to a fresh private root.
     let home = std::env::current_dir().unwrap().join("mixed-geo-home");
@@ -81,6 +94,10 @@ fn mixed_22_with_real_mmdb_reaches_pinned_loader() {
     );
     let runtime = checked_runtime(&bytes).expect("mixed startup preparation");
     assert_eq!(prepared.runtime_bytes(), runtime.as_bytes());
+    if !offline {
+        assert!(crate::validate_config(runtime.clone()).is_ok());
+        assert!(!meow_config::is_offline_validate());
+    }
     let stripped = crate::engine::strip_and_inject_with_policy(
         &runtime,
         crate::engine::DnsUpstreams::Profile,

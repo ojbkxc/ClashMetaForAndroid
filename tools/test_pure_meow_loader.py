@@ -30,6 +30,9 @@ OFFLINE_MIXED_GEO_TESTS = {
 }
 GEO_FIXTURE = ROOT / "tools/fixtures/geo-mmdb/GeoIP2-Country-Test.mmdb"
 GEO_SHA256 = "36d2b906033bf2d0337f0600e9ff7bba7120671ec32ac5418c986c39f5490274"
+LIVE_MIXED_GEO_TESTS = {
+    "offline_meow_mixed_geo::mixed_22_with_real_mmdb_reaches_live_android_validator",
+}
 OFFLINE_NATIVE_PARAMS_TESTS = {"offline_meow_native_params::common_native_parameters_reach_pinned_loader"}
 OFFLINE_STATIC_SELECT_TESTS = {"offline_meow_static_select::static_select_include_all_reaches_pinned_loader"}
 OFFLINE_FALLBACK_GEOSITE_TESTS = {"offline_meow_fallback_geosite::pinned_meow_fallback_geosite_gap"}
@@ -450,11 +453,18 @@ def main(argv=None):
         env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
         env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
         env.update(HOME=str(geo_home), XDG_CONFIG_HOME=str(geo_home), CARGO_NET_OFFLINE="true")
-        result = subprocess.run(command + ["offline_meow_mixed_geo::", "--", "--format", "pretty", "--test-threads=1"],
+        result = subprocess.run(command + [next(iter(OFFLINE_MIXED_GEO_TESTS)), "--", "--exact", "--format", "pretty", "--test-threads=1"],
                                 cwd=crate, env=env, stdout=subprocess.PIPE, text=True, check=False)
         print(result.stdout)
         result.check_returncode()
         verify_results(result.stdout, OFFLINE_MIXED_GEO_TESTS)
+        # Independent process, real validator rather than offline shortcut.
+        # Synthetic reserved IP endpoints only; no user's data or credentials.
+        result = subprocess.run(command + [next(iter(LIVE_MIXED_GEO_TESTS)), "--", "--exact", "--format", "pretty", "--test-threads=1"],
+                                cwd=crate, env=env, stdout=subprocess.PIPE, text=True, check=False)
+        print(result.stdout)
+        result.check_returncode()
+        verify_results(result.stdout, LIVE_MIXED_GEO_TESTS)
         env.update(HOME=str(params_home), XDG_CONFIG_HOME=str(params_home))
         result = subprocess.run(command + ["offline_meow_native_params::", "--", "--format", "pretty", "--test-threads=1"],
                                 cwd=crate, env=env, stdout=subprocess.PIPE, text=True, check=False)

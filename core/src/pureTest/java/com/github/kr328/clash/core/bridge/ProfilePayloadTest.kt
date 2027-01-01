@@ -42,6 +42,22 @@ class ProfilePayloadTest {
         assertNull(ProfilePayload.source(false, false, "file"))
     }
 
+    @Test fun optionalMetadataCannotRejectAValidPrimary() {
+        val headers = listOf(listOf("upload=1; download=2; total=3"), listOf("12"))
+        val valid = ProfilePayload.metadata(headers) { encoded ->
+            assertTrue(encoded.startsWith("[["))
+            "[\"upload=1; download=2; total=3\",\"12\"]"
+        }
+        assertEquals(listOf("upload=1; download=2; total=3", "12"), valid)
+        for (receipt in listOf(null, "", "{}", "[]", "[\"one\"]")) {
+            assertEquals(listOf("", ""), ProfilePayload.metadata(headers) { receipt })
+        }
+        assertEquals(listOf("", ""), ProfilePayload.metadata(headers) { throw IllegalArgumentException() })
+        assertThrows(CancellationException::class.java) {
+            ProfilePayload.metadata(headers) { throw CancellationException() }
+        }
+    }
+
     @Test fun completeResponsesOnly() {
         assertTrue(ProfilePayload.complete(200, false))
         assertFalse(ProfilePayload.complete(200, true))

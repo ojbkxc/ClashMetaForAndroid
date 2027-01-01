@@ -236,20 +236,24 @@ object RustEngineRuntime {
 
     /** Validate with the Rust parser, not the Go parser. No raw parser error leaves this process. */
     @Synchronized
-    fun validate(yaml: String): Boolean {
+    fun validate(yaml: String): Boolean = validateCode(yaml) == 0
+
+    @Synchronized
+    internal fun validateCode(yaml: String): Int {
         check(!lifetime.stopUncertain) { "vpn:rust:runtime" }
-        if (yaml.isBlank() || yaml.length > MAX_CONFIG || yaml.toByteArray(Charsets.UTF_8).size > MAX_CONFIG) return false
+        if (yaml.isBlank() || yaml.length > MAX_CONFIG || yaml.toByteArray(Charsets.UTF_8).size > MAX_CONFIG) return -2
         return try {
             if (!lifetime.ownsNative) {
                 val app = Global.application
                 val home = app.noBackupFilesDir.resolve("rust-validation/meow")
                 RustGeoRuntimeHome.prepare(app.filesDir.resolve("clash"), home)
                 MeowCore.nativeSetHomeDir(home.absolutePath)
+                MeowCore.nativeSetSystemDns(dns.toTypedArray())
             } else {
                 val home = activeGeoHome ?: throw RustGeoUnavailable()
                 RustGeoRuntimeHome.verify(home)
             }
-            MeowCore.nativeValidateConfig(yaml) == 0
+            MeowCore.nativeValidateConfig(yaml)
         } catch (_: LinkageError) { throw IllegalStateException("Rust 内核组件未能载入，请检查安装包") }
     }
 

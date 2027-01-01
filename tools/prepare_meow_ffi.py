@@ -15,7 +15,7 @@ CORE_REV = "5ace53975cb654b8d26b7359bbe7390cb2c7ef61"
 CRATE = "core/src/main/rust/meow-android-ffi"
 TREE = "014500f0e447047732c1468d9363f92853fd8b24"
 LOCK = "d901f5d71ffd31bbe0b70f7e1e375090156dbabc9a25472b0b253b935bb21465"
-PATCHED_LIB = "014832ec671a2d208dd489337c88f161d48fce05f154aa516b3905538833b64b"
+PATCHED_LIB = "62721c04ace8eb3210c1361a714e004012c630154001e3d67d9c6d3f2718d77c"
 PATCHED_PROTECT = "11b309395a011d6fa91f63806ba9de97782d20b2e0c5ac11daa75a8ac1036ef7"
 TOOLCHAIN = "1.100.1"
 
@@ -46,7 +46,7 @@ def prepare(repo, dest):
             f'meow-rs.git?tag=v0.34.1#{CORE_REV}"'.encode() not in lock):
         raise ValueError("unexpected Cargo.lock")
     # Do not let git apply discover or modify a parent application checkout.
-    for patch in ("controller.patch", "android-privacy.patch", "tun-fd.patch", "tun-start-receipt.patch", "profile-dns.patch", "app-policy-tests.patch", "purpose-owner.patch", "protect-install.patch"):
+    for patch in ("controller.patch", "android-privacy.patch", "tun-fd.patch", "tun-start-receipt.patch", "profile-dns.patch", "app-policy-tests.patch", "purpose-owner.patch", "protect-install.patch", "validate-start-policy.patch"):
         subprocess.run(["git", "apply", "--whitespace=error", str(PINS / patch)],
                        cwd=dest, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(dest.parent.resolve())),
                        check=True)

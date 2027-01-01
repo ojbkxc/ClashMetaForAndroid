@@ -22,6 +22,16 @@ class RustGeoRuntimeHomeTest {
         RustGeoRuntimeHome.verify(home)
     }
 
+    @Test fun dedicatedRustAliasWinsWithoutModifyingGoAlias() {
+        val seed = folder.newFolder("clash")
+        val go = seed.resolve("Country.mmdb").apply { writeBytes(byteArrayOf(1)) }
+        seed.resolve("RustCountry.mmdb").writeBytes(byteArrayOf(2, 3))
+        val home = folder.root.resolve("rust-validation/meow")
+        RustGeoRuntimeHome.prepare(seed, home)
+        assertArrayEquals(byteArrayOf(2, 3), home.resolve("Country.mmdb").readBytes())
+        assertArrayEquals(byteArrayOf(1), go.readBytes())
+    }
+
     @Test fun changedSeedIsCopiedIntoValidationAndRuntimeHomes() {
         val seed = folder.newFolder("clash")
         val old = seed.resolve("Country.mmdb").apply { writeBytes(byteArrayOf(1)) }

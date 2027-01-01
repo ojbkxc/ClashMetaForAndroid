@@ -160,6 +160,20 @@ class GeoDatabaseFilesTest {
         } finally { pool.shutdownNow() }
     }
 
+    @Test fun rustSeedNeverReusesOrOverwritesAnAliasedGoMetadb() {
+        dir.mkdirs()
+        val authored = ("prefix\u00ab\u00cd\u00efMaxMind.comMdatabase_typeKMeta-geoip0")
+            .toByteArray(Charsets.ISO_8859_1)
+        dir.resolve("Country.mmdb").writeBytes(authored)
+        GeoDatabaseFiles.prepareRust(dir) { name -> name.byteInputStream() }
+        assertArrayEquals(authored, dir.resolve("Country.mmdb").readBytes())
+        assertEquals("country.mmdb", dir.resolve("RustCountry.mmdb").readText())
+        GeoDatabaseFiles.prepareRust(dir) { error("already seeded") }
+        GeoDatabaseFiles.importFile(dir, "RustCountry.mmdb", "custom rust".byteInputStream())
+        assertArrayEquals(authored, dir.resolve("Country.mmdb").readBytes())
+        assertEquals("custom rust", dir.resolve("RustCountry.mmdb").readText())
+    }
+
     @Test fun prepareRustExtractsCountryMmdbEvenIfMetadbExistsAndPreservesCustom() {
         dir.mkdirs()
         dir.resolve("geoip.metadb").writeText("legacy metadb")

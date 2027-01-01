@@ -8,16 +8,18 @@ import com.github.kr328.clash.core.model.FetchStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -91,6 +93,22 @@ internal object ProfilePayload {
             url.host == origin.host && url.port == origin.port && url.fragment == null
 
     fun complete(code: Int, ranged: Boolean) = code == 200 && !ranged
+
+    // Optional quota/interval metadata must not veto a valid primary (Go
+    // behaves the same way). Explicit serializers also survive minification.
+    private val strings = ListSerializer(String.serializer())
+    private val headerLists = ListSerializer(strings)
+    fun metadata(headers: List<List<String>>, normalize: (String) -> String?): List<String> {
+        return try {
+            val result = normalize(Json.encodeToString(headerLists, headers))
+                ?.let { Json.decodeFromString(strings, it) }
+            result?.takeIf { it.size == 2 } ?: listOf("", "")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            listOf("", "")
+        }
+    }
 }
 
 /** Runs under ProfileProcessor's IO dispatcher and processing-directory lock.
@@ -102,6 +120,9 @@ internal object PureTransfer {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
+            // Match the Go subscription transport, not the device HTTP proxy.
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .proxy(Proxy.NO_PROXY)
             .retryOnConnectionFailure(false)
             .followRedirects(false)
             .followSslRedirects(false)
@@ -119,7 +140,8 @@ internal object PureTransfer {
         var next = origin
         repeat(6) {
             if (!ProfilePayload.allowed(next, origin)) throw Failed("subscription:https")
-            val request = Request.Builder().url(next).header("User-Agent", "ClashMetaForAndroid/$version").build()
+            val request = Request.Builder().url(next).header("User-Agent", "ClashMetaForAndroid/$version")
+                .header("Connection", "close").build()
             val call = client.newCall(request)
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) throw Failed("subscription:network")
@@ -136,9 +158,9 @@ internal object PureTransfer {
                         }
                         val body = requireNotNull(response.body)
                         val headers = listOf(response.headers("Subscription-Userinfo"), response.headers("Profile-Update-Interval"))
-                        val values = PureProfiles.text(PureProfiles.HEADERS, ByteArray(0), Json.encodeToString(headers))
-                            ?: throw Failed("subscription:invalid")
-                        val metadata = Json.decodeFromString<List<String>>(values)
+                        val metadata = ProfilePayload.metadata(headers) {
+                            PureProfiles.text(PureProfiles.HEADERS, ByteArray(0), it)
+                        }
                         return Received(ProfilePayload.read(body.byteStream(), body.contentLength()), metadata)
                     }
                 }
@@ -171,7 +193,7 @@ internal object PureTransfer {
     private fun stage(path: String, url: String, force: Boolean, callback: FetchCallback) {
         fun report(action: FetchStatus.Action, args: List<String> = emptyList()) {
             val progress = if (action == FetchStatus.Action.FetchConfiguration) -1 else 65535
-            callback.report(Json.encodeToString(FetchStatus(action, args, progress, progress)))
+            callback.report(Json.encodeToString(FetchStatus.serializer(), FetchStatus(action, args, progress, progress)))
         }
         val owner = (callback as? OwnedFetch)?.owner
         owner?.ensureActive()

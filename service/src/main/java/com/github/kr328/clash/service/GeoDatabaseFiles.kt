@@ -23,7 +23,7 @@ object GeoDatabaseFiles {
      * source-to-pending writer is replaceable by the experimental decoder.
      * It must not return until a definitive integrity receipt is verified. */
     private val rustBundled = mapOf(
-        "country.mmdb" to ("Country.mmdb" to listOf("Country.mmdb", "country.mmdb")),
+        "country.mmdb" to ("Country.mmdb" to listOf("RustCountry.mmdb", "Country.mmdb", "country.mmdb")),
         "geosite.dat" to ("geosite.dat" to listOf("geosite.dat")),
     )
 
@@ -42,11 +42,37 @@ object GeoDatabaseFiles {
         val files = dataFiles(dir)
         for ((asset, spec) in rustBundled) {
             val (defaultName, aliases) = spec
-            val target = files.firstOrNull { file -> aliases.any { file.name.equals(it, true) } }
-                ?: dir.resolve(defaultName)
-            if (target.isFile && target.length() > 0) continue
+            val existing = aliases.firstNotNullOfOrNull { alias ->
+                files.firstOrNull { it.name == alias }
+            } ?: files.firstOrNull { file -> aliases.any { file.name.equals(it, true) } }
+            // Mihomo Meta-geoip0 does not contain Meow's country.iso_code
+            // records, even if a previous import named it Country.mmdb.
+            // Preserve the original byte-for-byte for Go and seed a separate
+            // Rust-only file. Unknown/custom databases are left untouched.
+            val target = if (asset == "country.mmdb" && existing != null && isMihomoMeta(existing)) {
+                dir.resolve("RustCountry.mmdb")
+            } else existing ?: dir.resolve(defaultName)
+            if (target.isFile && target.length() > 0) {
+                if (target.name == "RustCountry.mmdb" && isMihomoMeta(target))
+                    throw IOException("Incompatible Rust country database")
+                continue
+            }
             openAsset(asset).use { input -> replaceLocked(target, input) }
         }
+    }
+
+    private fun isMihomoMeta(file: File): Boolean {
+        if (!file.isFile || file.length() == 0L) return false
+        // MaxMind metadata begins with a fixed marker and contains a typed
+        // UTF-8 database_type. Read only the bounded tail, not the database.
+        val tail = RandomAccessFile(file, "r").use { input ->
+            ByteArray(minOf(input.length(), 128 * 1024L).toInt()).also {
+                input.seek(input.length() - it.size)
+                input.readFully(it)
+            }
+        }.toString(Charsets.ISO_8859_1)
+        val marker = tail.lastIndexOf("\u00ab\u00cd\u00efMaxMind.com")
+        return marker >= 0 && tail.indexOf("Mdatabase_typeKMeta-geoip0", marker) >= 0
     }
 
     /** The caller owns the source. A failed import never truncates the active database. */
@@ -54,6 +80,7 @@ object GeoDatabaseFiles {
         val (defaultName, aliases) = when (name) {
             "geoip.metadb", "geoip.db", "geoip.mmdb", "country.mmdb" ->
                 "geoip.metadb" to bundled.getValue("geoip.metadb")
+            "RustCountry.mmdb" -> name to listOf(name)
             "geosite.dat" -> "geosite.dat" to bundled.getValue("geosite.dat")
             "geoip.dat" -> name to listOf(name)
             "ASN.mmdb" -> name to listOf(name)

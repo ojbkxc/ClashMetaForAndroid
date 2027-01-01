@@ -24,10 +24,18 @@ internal object RustProfile {
             }
         }
         return prepared.substring(3).also {
-            val valid = try { RustEngineRuntime.validate(it) }
+            val status = try { RustEngineRuntime.validateCode(it) }
                 catch (e: RustGeoUnavailable) { throw e }
                 catch (_: Exception) { throw IllegalStateException("subscription:rust:core") }
-            check(valid) { "subscription:rust:loader" }
+            check(status == 0) {
+                when (status) {
+                    -2 -> "subscription:rust:format"
+                    -3 -> "subscription:rust:rules"
+                    -4 -> "subscription:rust:geo"
+                    -5 -> "subscription:rust:dns"
+                    else -> "subscription:rust:loader"
+                }
+            }
         }
     }
 
