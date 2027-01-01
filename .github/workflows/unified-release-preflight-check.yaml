@@ -1,0 +1,25 @@
+name: Unified release offline preflight checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/release_asset_roles.py'
+      - 'tools/test_release_asset_roles.py'
+      - 'tools/verify_unified_release_preflight.py'
+      - 'tools/test_verify_unified_release_preflight.py'
+      - '.github/workflows/unified-release-preflight-check.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-role-and-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run pure local preflight tests (no network, no publishing)
+        run: |
+          python3 -B -m unittest discover -s tools -p test_release_asset_roles.py -v
+          python3 -B -m unittest discover -s tools -p test_verify_unified_release_preflight.py -v

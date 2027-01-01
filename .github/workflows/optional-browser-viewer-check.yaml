@@ -1,0 +1,133 @@
+# Build-only optional standalone browser viewer; never publish or run a GUI.
+name: Optional native browser viewer candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: optional-browser-viewer-${{ github.sha }}-${{ github.run_attempt }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main'
+    name: Native compile ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            os: Linux
+            runner_arch: X64
+            native_os: linux
+            native_arch: x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            os: Linux
+            runner_arch: ARM64
+            native_os: linux
+            native_arch: aarch64
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            os: Windows
+            runner_arch: X64
+            native_os: windows
+            native_arch: x86_64
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            os: Windows
+            runner_arch: ARM64
+            native_os: windows
+            native_arch: aarch64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            os: macOS
+            runner_arch: X64
+            native_os: macos
+            native_arch: x86_64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            os: macOS
+            runner_arch: ARM64
+            native_os: macos
+            native_arch: aarch64
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      EXPECTED_OS: ${{ matrix.os }}
+      EXPECTED_ARCH: ${{ matrix.runner_arch }}
+      NATIVE_OS: ${{ matrix.native_os }}
+      NATIVE_ARCH: ${{ matrix.native_arch }}
+      RUST_VERSION: '1.100.1'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      CRATE: platform/rust-browser-preview
+      LOCK_SHA256: b061c0b36c6a1f7b1e41795e388450f7ebf2c864bd4648b8d105ec45982bf30b
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify exact native runner, pin and pure package checks
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && ! -e signing.properties ]]
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RUNNER_OS" == "$EXPECTED_OS" && "$RUNNER_ARCH" == "$EXPECTED_ARCH" ]]
+          toolchain="$RUST_VERSION-$TARGET"
+          rustup toolchain install "$toolchain" --profile minimal --no-self-update
+          info="$(rustc "+$toolchain" -vV | tr -d '\r')"
+          [[ "$(printf '%s\n' "$info" | sed -n 's/^host: //p')" == "$TARGET" ]]
+          [[ "$(printf '%s\n' "$info" | sed -n 's/^release: //p')" == "$RUST_VERSION" ]]
+          runner_var="CARGO_TARGET_$(printf '%s' "$TARGET" | tr '[:lower:]-' '[:upper:]_')_RUNNER"
+          if printenv "$runner_var" >/dev/null; then exit 1; fi
+          if command -v python3 >/dev/null && python3 -c 'import sys' >/dev/null 2>&1; then py=python3; else py=python; fi
+          "$py" -c 'import sys; assert sys.version_info >= (3,11)'
+          "$py" -B -c 'import hashlib,os,pathlib; p=pathlib.Path(os.environ["CRATE"])/"Cargo.lock"; assert hashlib.sha256(p.read_bytes()).hexdigest()==os.environ["LOCK_SHA256"]'
+          printf 'PY_CMD=%s\nNATIVE_TOOLCHAIN=%s\nCARGO_TARGET_DIR=%s/browser-viewer-target\n' "$py" "$toolchain" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          "$py" -B -m unittest discover -s tools -p test_package_browser_viewer.py -v
+          "$py" -B "$CRATE/tests/test_inert_fixture.py"
+      - name: Install Linux native GUI build dependencies (optional package only)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev pkg-config
+      - name: Fetch exact lock; compile native libraries and viewer binaries offline
+        run: |
+          set -euo pipefail
+          cargo "+$NATIVE_TOOLCHAIN" fetch --locked --manifest-path "$CRATE/Cargo.toml" --target "$TARGET"
+          export CARGO_NET_OFFLINE=true
+          out="$RUNNER_TEMP/browser-viewer-evidence"
+          mkdir "$out"
+          printf 'fn main(){println!("{}|{}|{}", std::env::consts::OS, std::env::consts::ARCH, usize::BITS);}\n' > "$RUNNER_TEMP/browser-native-probe.rs"
+          exe=""; if [[ "$RUNNER_OS" == Windows ]]; then exe=".exe"; fi
+          probe="$RUNNER_TEMP/browser-native-probe$exe"
+          rustc "+$NATIVE_TOOLCHAIN" --target "$TARGET" "$RUNNER_TEMP/browser-native-probe.rs" -o "$probe"
+          [[ "$("$probe" | tr -d '\r')" == "$NATIVE_OS|$NATIVE_ARCH|64" ]]
+          "$probe" > "$out/native-probe.txt"
+          rustc "+$NATIVE_TOOLCHAIN" -vV > "$out/rustc.txt"
+          cargo "+$NATIVE_TOOLCHAIN" test --locked --offline --target "$TARGET" --manifest-path "$CRATE/Cargo.toml" --no-default-features --features origin-policy --lib 2>&1 | tee "$out/origin-policy-test.txt"
+          cargo "+$NATIVE_TOOLCHAIN" tree --locked --offline --target "$TARGET" --manifest-path "$CRATE/Cargo.toml" --no-default-features --features origin-viewer --edges normal,build --prefix none --format '{p}|{f}' > "$out/native-graph.txt"
+          cargo "+$NATIVE_TOOLCHAIN" build --release --locked --offline --target "$TARGET" --manifest-path "$CRATE/Cargo.toml" --no-default-features --features origin-viewer --bin lxseek-browser-preview --bin lxseek-browser-origin
+          "$PY_CMD" -B tools/package_browser_viewer.py --repo-root "$GITHUB_WORKSPACE" --source-commit "$GITHUB_SHA" --target "$TARGET" --bin-dir "$CARGO_TARGET_DIR/$TARGET/release" --evidence-dir "$out" --out-dir "$RUNNER_TEMP/browser-viewer-candidate"
+          git diff --exit-code
+          [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
+      - name: Upload unsigned candidates and verification receipts (not release)
+        uses: actions/upload-artifact@v7
+        with:
+          name: optional-browser-viewer-${{ matrix.target }}-${{ github.sha }}
+          path: ${{ runner.temp }}/browser-viewer-candidate/
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 7

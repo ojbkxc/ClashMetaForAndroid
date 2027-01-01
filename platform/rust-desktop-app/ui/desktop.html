@@ -315,14 +315,24 @@
           <label class="settings-row switch-row" id="row-autostart">
             <div>
               <strong id="autostart-title">登录后启动</strong>
-              <p class="small" id="autostart-detail">登录后自动在后台启动并最小化到托盘</p>
+              <p class="small" id="autostart-detail">启动桌面程序，不等于机器开机服务</p>
             </div>
             <input type="checkbox" id="set-autostart" />
           </label>
+          <div class="settings-row" id="row-user-service" hidden>
+            <div>
+              <strong>Linux 用户服务自启</strong>
+              <p class="small" id="user-service-detail">尚未读取用户服务状态</p>
+            </div>
+            <div>
+              <button class="btn" id="btn-refresh-user-service">刷新</button>
+              <button class="btn" id="btn-toggle-user-service" disabled>启用用户服务</button>
+            </div>
+          </div>
           <label class="settings-row switch-row">
             <div>
               <strong>启动程序时自动启动代理核心</strong>
-              <p class="small">已选择配置时，打开桌面程序或无头服务后在后台自动拉起本地核心</p>
+              <p class="small">默认开启；仅在有效配置存在时启动核心，不等于已注册系统自启</p>
             </div>
             <input type="checkbox" id="set-auto-start-core" />
           </label>

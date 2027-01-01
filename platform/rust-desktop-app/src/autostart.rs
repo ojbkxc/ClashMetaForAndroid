@@ -1,5 +1,9 @@
 use serde::Serialize;
 
+#[cfg(target_os = "linux")]
+#[path = "linux_user_service.rs"]
+pub(crate) mod linux_user_service;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct AutostartStatus {
     pub supported: bool,

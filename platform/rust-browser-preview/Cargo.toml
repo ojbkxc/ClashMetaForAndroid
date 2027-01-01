@@ -1,0 +1,32 @@
+[package]
+name = "lxseek-browser-preview"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+license = "GPL-3.0-only"
+description = "Independent inert native WebView preview, not a production browser or WASM host"
+
+[features]
+default = []
+native-viewer = ["dep:tao", "dep:wry"]
+origin-policy = ["dep:url"]
+origin-viewer = ["native-viewer", "origin-policy", "dep:tempfile"]
+
+[dependencies]
+url = { version = "=2.5.9", optional = true }
+tempfile = { version = "=3.27.0", optional = true }
+
+[target.'cfg(all(any(target_os = "linux", target_os = "windows", target_os = "macos"), any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+tao = { version = "=0.37.3", optional = true }
+wry = { version = "=0.57.4", optional = true }
+
+[[bin]]
+name = "lxseek-browser-preview"
+path = "src/main.rs"
+required-features = ["native-viewer"]
+
+[[bin]]
+name = "lxseek-browser-origin"
+path = "src/origin_main.rs"
+required-features = ["origin-viewer"]

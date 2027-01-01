@@ -22,6 +22,7 @@ png = { version = "0.17", optional = true }
 rust-profile-import = { path = "../rust-profile-import" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tao = { version = "0.37", optional = true }
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 url = "2"

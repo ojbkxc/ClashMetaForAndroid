@@ -1,0 +1,130 @@
+# Manual native safety fixture only; never changes production core or publishes.
+name: Pinned Meow VLESS provider pin refusal (isolated fixture)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meow-provider-pin-refusal-fixture-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MEOW_COMMIT: 5ace53975cb654b8d26b7359bbe7390cb2c7ef61
+  MEOW_LOCK_BLOB: 2166648bc4305c0fa00ef213b46ef27d9fb71083
+  RUST_VERSION: '1.100.1'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  fixture:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main'
+    name: Native pin-refusal fixture (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            machine: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+
+      - name: Prepare native build tools (before isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.machine }}"
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libclang-18-dev clang-18 cmake ninja-build perl pkg-config iproute2 util-linux
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup run "$RUST_VERSION" rustc -vV
+
+      - name: Fetch pinned public Meow source and locked build dependencies
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          src="$RUNNER_TEMP/meow-provider-pin-refusal-src"
+          mkdir "$src"
+          git -C "$src" init -q
+          git -C "$src" fetch --quiet --no-tags --depth=1 https://github.com/meow-rs/meow-rs.git "$MEOW_COMMIT"
+          git -C "$src" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$MEOW_COMMIT"
+          test "$(git -C "$src" hash-object Cargo.lock)" = "$MEOW_LOCK_BLOB"
+          test -z "$(git -C "$src" status --porcelain)"
+          (
+            cd "$src"
+            rustup run "$RUST_VERSION" cargo fetch --locked
+          )
+          test "$(git -C "$src" hash-object Cargo.lock)" = "$MEOW_LOCK_BLOB"
+          test -z "$(git -C "$src" status --porcelain)"
+
+      - name: Run all four pinned tests inside loopback-only isolated namespace
+        id: native_fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          uid="$(id -u)"
+          gid="$(id -g)"
+          test "$uid" != 0
+          src="$RUNNER_TEMP/meow-provider-pin-refusal-src"
+          test_runner="$GITHUB_WORKSPACE/tools/fixtures/meow-vless-provider-pin-refusal/run-native-fixture.py"
+          # This is a disposable GitHub-hosted VM. Configure only the new
+          # network namespace, not any host interface. No fallback to host
+          # networking is permitted if namespace creation or lo setup fails.
+          # Clear inherited environment and privileges before build/test.
+          sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+            /usr/bin/unshare --net --fork --kill-child=KILL /bin/bash -c '
+              set -euo pipefail
+              /usr/sbin/ip link set dev lo up
+              exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups \
+                --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+                /usr/bin/env -i HOME="$3" USER="$4" LOGNAME="$4" \
+                PATH="$3/.cargo/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+                CARGO_HOME="$3/.cargo" RUSTUP_HOME="$3/.rustup" CARGO_NET_OFFLINE=true \
+                LIBCLANG_PATH=/usr/lib/llvm-18/lib CLANG_PATH=/usr/bin/clang-18 \
+                CC=/usr/bin/clang-18 CXX=/usr/bin/clang++-18 \
+                /bin/bash -c '"'"'
+                  set -euo pipefail
+                  test "$(id -u)" != 0
+                  python3 -B "$1" --source "$2"
+                '"'"' isolated-test "$5" "$6"
+            ' namespace-setup "$uid" "$gid" "$HOME" "$(id -un)" "$test_runner" "$src" \
+            | tee "$RUNNER_TEMP/meow-provider-pin-refusal-receipts.txt"
+          grep -Fx "fixture suite: full (4/4)" "$RUNNER_TEMP/meow-provider-pin-refusal-receipts.txt"
+          test "$(git -C "$src" hash-object Cargo.lock)" = "$MEOW_LOCK_BLOB"
+          test -z "$(git -C "$src" status --porcelain)"
+
+      - name: Report fixture outcome (not a release receipt)
+        if: always()
+        shell: bash
+        env:
+          FIXTURE_OUTCOME: ${{ steps.native_fixture.outcome }}
+        run: |
+          {
+            printf '### Native VLESS provider pin refusal (%s)\n\n' "${{ matrix.arch }}"
+            printf 'Pinned source: `%s`  \n' "$MEOW_COMMIT"
+            printf 'Pinned Cargo.lock Git blob: `%s`  \n' "$MEOW_LOCK_BLOB"
+            printf 'Fixture step: **%s**  \n' "${FIXTURE_OUTCOME:-not-run}"
+            if [[ "$FIXTURE_OUTCOME" == success ]]; then
+              printf 'Four synthetic native tests passed in the isolated loopback-only namespace.\n'
+            else
+              printf 'No complete four-test receipt. Inspect the failed setup or test step; do not treat this run as passed.\n'
+            fi
+            printf '\nProduction core, Android/Go, publishing and real subscription tests are outside this workflow.\n'
+          } >> "$GITHUB_STEP_SUMMARY"

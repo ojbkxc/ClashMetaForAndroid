@@ -235,6 +235,27 @@ impl AppState {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn user_service_json(state: &AppState, status: autostart::linux_user_service::Status) -> serde_json::Value {
+    let data = state.profiles.data_dir();
+    let linger = autostart::linux_user_service::linger_enabled(data);
+    let enabled = status.enabled();
+    serde_json::json!({
+        "scope": "user_manager",
+        "registration": status.registration.wire(),
+        "enabled": enabled,
+        "active": status.active,
+        "linger": linger,
+        "machine_boot_configured": match (enabled, linger) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        },
+        "valid_profile": state.profiles.autostart_profile_valid(),
+        "desktop_login_conflict": autostart::linux_user_service::desktop_login_conflict(data),
+    })
+}
+
 pub fn bind_loopback_listener(preferred_port: u16) -> Result<(TcpListener, u16), String> {
     if preferred_port > 0 {
         if let Ok(l) = TcpListener::bind(("127.0.0.1", preferred_port)) {
@@ -655,6 +676,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 | "/api/connections/close-all"
                 | "/api/proxies/select"
                 | "/api/autostart"
+                | "/api/user-service"
                 | "/api/profiles/import"
                 | "/api/profiles/refresh"
                 | "/api/profiles/select"
@@ -1038,6 +1060,32 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Err((status, message)) => write_err(stream, status, message),
             }
         }
+        #[cfg(target_os = "linux")]
+        ("GET", "/api/user-service") => {
+            let status = autostart::linux_user_service::query(state.profiles.data_dir());
+            write_json(stream, "200 OK", &user_service_json(state, status));
+        }
+        #[cfg(target_os = "linux")]
+        ("POST", "/api/user-service") => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Body { enabled: bool, confirmed: bool }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid user service request"),
+            };
+            if !body.confirmed {
+                return write_err(stream, "409 Conflict", "请明确确认用户服务自启操作");
+            }
+            let valid = !body.enabled || state.profiles.autostart_profile_valid();
+            if !valid {
+                return write_err(stream, "409 Conflict", "当前配置尚未确认可用于自启");
+            }
+            match autostart::linux_user_service::set_enabled(state.profiles.data_dir(), body.enabled, true, valid) {
+                Ok(status) => write_json(stream, "200 OK", &user_service_json(state, status)),
+                Err(_) => write_err(stream, "409 Conflict", "用户服务注册未确认，请刷新状态；如已开启桌面登录自启，请先关闭"),
+            }
+        }
         ("POST", "/api/autostart") => {
             if state.service_mode {
                 return write_err(stream, "409 Conflict", "服务模式不支持修改桌面登录自启项");
@@ -1050,6 +1098,10 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Ok(b) => b,
                 Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
             };
+            #[cfg(target_os = "linux")]
+            if body.enabled && !autostart::linux_user_service::allow_desktop_login(state.profiles.data_dir()) {
+                return write_err(stream, "409 Conflict", "用户服务自启已开启或状态未确认，请先处理该服务");
+            }
             match autostart::set_enabled(body.enabled) {
                 Ok(_) => write_json(stream, "200 OK", &state.state_json()),
                 Err(e) => write_err(stream, "400 Bad Request", &e),
@@ -1510,9 +1562,62 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn user_service_api_requires_auth_confirmation_valid_profile_and_exact_receipt() {
+        let (st, dir) = test_state();
+        let fake = autostart::linux_user_service::ApiFixture::new(&dir);
+        let port = st.service_port;
+        let request = |method: &str, token: bool, body: &str| {
+            let auth = if token { "X-Lxseek-Token: secret-tok-abc\r\n" } else { "" };
+            send_raw(port, &format!("{method} /api/user-service HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()))
+        };
+        let enable = r#"{"enabled":true,"confirmed":true}"#;
+        assert!(request("GET",false,"").starts_with("HTTP/1.1 401"));
+        assert!(request("POST",true,r#"{"enabled":true,"confirmed":false}"#).starts_with("HTTP/1.1 409"));
+        assert!(request("POST",true,enable).starts_with("HTTP/1.1 409"));
+        assert!(fake.calls().is_empty());
+        let absent = request("GET",true,"");
+        let absent: Value = serde_json::from_str(absent.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(absent["registration"],"not_installed");
+        assert_eq!(absent["valid_profile"],false);
+        assert_eq!(absent["active"],false);
+        let profile = st.profiles.import_yaml("Fixture",
+            "mode: rule\nproxies:\n  - {name: Fixture, type: anytls, server: 192.0.2.10, port: 443, password: 'fictional-fixture'}\nproxy-groups:\n  - {name: Routes, type: select, proxies: [Fixture]}\nrules: ['MATCH,Routes']\n", None).unwrap();
+        assert!(st.profiles.autostart_profile_valid());
+        let registered = request("POST",true,enable);
+        assert!(registered.starts_with("HTTP/1.1 200"),"{registered}");
+        let registered: Value = serde_json::from_str(registered.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(registered["registration"],"enabled");
+        assert_eq!(registered["active"],false);
+        assert_eq!(registered["linger"],false);
+        assert_eq!(registered["machine_boot_configured"],false);
+        assert!(!registered.to_string().contains("fictional-fixture"));
+        assert_eq!(st.core.snapshot().phase,"stopped");
+        fake.simulate_active();
+        let disabled = request("POST",true,r#"{"enabled":false,"confirmed":true}"#);
+        assert!(disabled.starts_with("HTTP/1.1 200"),"{disabled}");
+        let disabled: Value = serde_json::from_str(disabled.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(disabled["registration"],"disabled");
+        assert_eq!(disabled["active"],true);
+        assert!(fake.calls().iter().all(|args|args[0]=="--user" && !args.iter().any(|a|a=="--now"||a=="start"||a=="stop"||a=="sudo")));
+        let count = fake.calls().len();
+        // An out-of-bound installed file is rejected before any user-service operation.
+        std::fs::write(dir.join("profiles").join(format!("{}.yaml",profile.id)), vec![b'x'; 8*1024*1024+1]).unwrap();
+        assert!(!st.profiles.autostart_profile_valid());
+        assert!(request("POST",true,enable).starts_with("HTTP/1.1 409"));
+        assert_eq!(fake.calls().len(),count);
+        st.shutdown.store(true, Ordering::Relaxed);
+        drop(fake);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn headless_never_mutates_desktop_login_startup_registration() {
         let (st, dir) = test_state();
+        let mut saved = st.profiles.load_settings();
+        saved.auto_start_core = false;
+        st.profiles.save_settings(&saved).unwrap();
         let port = st.service_port;
         for enabled in [true, false] {
             let body = format!(r#"{{"enabled":{enabled}}}"#);
@@ -1579,7 +1684,7 @@ mod tests {
         assert!(r_state.contains("\"connections_count\":null"));
         assert!(r_state.contains("\"autostart\""));
         assert!(r_state.contains("\"geo_mmdb_ready\""));
-        assert!(r_state.contains("\"auto_start_core\":false"));
+        assert!(r_state.contains("\"auto_start_core\":true"));
 
         let r_conn = send_raw(
             port,

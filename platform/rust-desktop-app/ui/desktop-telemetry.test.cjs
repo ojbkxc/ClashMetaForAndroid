@@ -123,21 +123,40 @@ test('owned uncertainty can only retry stop; transitional/closing states cannot 
   assert.equal(h.speed(),'—');
 });
 
-test('headless registration unknown is visible, disabled and never issues a mutation',async()=>{
+test('headless user service registration unknown is visible, disabled and never issues a mutation',async()=>{
   const h=harness();
   const st=state('a',0,false);
   st.service_mode=true;
   st.autostart={supported:false,enabled:null,detail:'未验证服务注册'};
   h.renderState(st);
-  assert.equal(h.get('row-autostart').hidden,false);
+  assert.equal(h.get('row-autostart').hidden,true);
+  assert.equal(h.get('row-user-service').hidden,false);
+  assert.equal(h.get('btn-toggle-user-service').disabled,true);
+  assert.match(h.get('user-service-detail').textContent,/尚未读取状态/);
+  await h.get('btn-toggle-user-service').onclick();assert.equal(h.pending(),0);
+  const refresh=h.get('btn-refresh-user-service').onclick(),read=h.take('/api/user-service');
+  assert.equal(h.get('btn-toggle-user-service').disabled,true);
+  read.resolve({registration:'unknown',enabled:null,active:null,linger:null,valid_profile:true,desktop_login_conflict:false});await refresh;
+  assert.equal(h.get('btn-toggle-user-service').disabled,true);
+  assert.match(h.get('user-service-detail').textContent,/状态未知.*运行状态未知/);
+  await h.get('btn-toggle-user-service').onclick();assert.equal(h.pending(),0);
+  const lost=h.get('btn-refresh-user-service').onclick(),failed=h.take('/api/user-service');
+  failed.reject(Error('synthetic user manager failure'));await lost;
+  assert.equal(h.get('btn-toggle-user-service').disabled,true);
+  await h.get('btn-toggle-user-service').onclick();assert.equal(h.pending(),0);
   assert.equal(h.get('set-autostart').disabled,true);
   assert.equal(h.get('set-autostart').indeterminate,true);
-  assert.equal(h.get('autostart-title').textContent,'服务自启');
+  assert.equal(h.get('autostart-title').textContent,'登录启动（桌面专用）');
   const target=h.get('set-autostart');
   target.checked=true;
   await target.onchange({target});
   assert.equal(h.pending(),0);
   assert.equal(target.indeterminate,true);
+  // Even an erroneously positive headless login status cannot issue a POST.
+  st.autostart={supported:true,enabled:false};h.renderState(st);
+  assert.equal(h.get('row-autostart').hidden,true);
+  target.checked=true;await target.onchange({target});assert.equal(h.pending(),0);
+  assert.equal(target.disabled,true);
 });
 test('desktop login startup remains a distinct explicit action with actual readback',async()=>{
   const h=harness();
@@ -148,13 +167,22 @@ test('desktop login startup remains a distinct explicit action with actual readb
   const target=h.get('set-autostart');
   assert.equal(target.disabled,false);
   assert.equal(target.indeterminate,false);
-  assert.equal(h.get('autostart-title').textContent,'登录后启动');
+  assert.equal(h.get('autostart-title').textContent,'桌面登录后启动');
+  assert.equal(h.get('row-autostart').hidden,false);
+  assert.equal(h.get('row-user-service').hidden,false);
   target.checked=true;
   const pending=target.onchange({target});
   h.take('/api/autostart','POST').resolve(st);
   await pending;
   assert.equal(target.checked,false);
   assert.equal(h.get('toast').textContent,'登录自启状态未确认');
+  // Windows/macOS login startup keeps its existing readback, without Linux registration UI.
+  for (const os of ['windows','macos']) {
+    h.renderState({...st,os});assert.equal(h.get('row-autostart').hidden,false);
+    assert.equal(h.get('row-user-service').hidden,true);
+    await h.get('btn-refresh-user-service').onclick();await h.get('btn-toggle-user-service').onclick();
+    assert.equal(h.pending(),0);
+  }
 });
 
 const catalogue=(members,now=members[0],delay=0)=>({proxies:{

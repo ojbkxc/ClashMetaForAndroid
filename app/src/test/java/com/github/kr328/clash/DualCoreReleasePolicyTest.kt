@@ -43,6 +43,30 @@ class DualCoreReleasePolicyTest {
         assertNull(ReleasePolicy.checksumFor("$hash  ${go.substringAfterLast('/')}", rust.substringAfterLast('/')))
     }
 
+    @Test fun desktopAssetsDoNotChangeCanonicalGoUpdateOrEnableManualRustPreview() {
+        val version = "v2.0.4"
+        val base = "https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/$version/"
+        val goApk = "${base}cmfa-$version-alpha-arm64-v8a.apk"
+        val manualRust = "${base}cmfa-$version-rust-pure-alpha-arm64-v8a-manual-preview.apk"
+        val android = listOf(goApk, "$goApk.sha256", manualRust, "$manualRust.sha256")
+        val desktop = listOf("windows-amd64.zip", "windows-arm64.zip", "windows-amd64.exe",
+            "windows-arm64.exe", "linux-amd64.tar.gz", "linux-arm64.tar.gz",
+            "macos-amd64.tar.gz", "macos-arm64.tar.gz").flatMap { suffix ->
+            val asset = "${base}lxseek-rust-$version-$suffix"
+            listOf(asset, "$asset.sha256")
+        } + "${base}SHA256SUMS.txt"
+        val notes = "<!-- android-version-code: 200049 -->\nDesktop preview"
+        val combined = (android + desktop).reversed()
+        val update = ReleasePolicy.parse(version, notes, combined, Engine.GO)
+        assertEquals(goApk, update?.url)
+        assertEquals(200049, update?.code)
+        assertTrue(update?.isNewerThan("2.0.3", 200048) == true)
+        assertFalse(update?.isNewerThan("2.0.4", 200049) == true)
+        assertNull(ReleasePolicy.parse(version, notes, combined, Engine.RUST, pureRust = true))
+        assertNull(ReleasePolicy.parse(version, notes, combined + goApk, Engine.GO))
+        assertNull(ReleasePolicy.parse(version, notes, combined - "$goApk.sha256", Engine.GO))
+    }
+
     @Test fun archiveLabelAndPayloadMustAgreeEvenWhenPackageAndSignerMatch() {
         for (engine in Engine.values()) {
             val rustPayload = engine == Engine.RUST

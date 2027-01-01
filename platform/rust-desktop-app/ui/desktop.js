@@ -6,6 +6,8 @@
   let currentGroup = "";
   let activeTab = "overview";
   let settingsDirty = false;
+  let userService = null;
+  let userServiceBusy = false;
   let toastTimer = null;
   const nodeDelays = new Map();
   const nodeDelayReads = new Map();
@@ -347,12 +349,13 @@
 
     const auto = st.autostart || {};
     const autoKnown = auto.supported === true && typeof auto.enabled === "boolean";
-    $("row-autostart").hidden = !auto.supported && !st.service_mode;
-    $("autostart-title").textContent = st.service_mode ? "服务自启" : "登录后启动";
+    $("row-autostart").hidden = (!auto.supported && !st.service_mode) || (st.os === "linux" && st.service_mode);
+    $("autostart-title").textContent = st.service_mode ? "登录启动（桌面专用）" : "桌面登录后启动";
     $("set-autostart").disabled = !autoKnown;
     $("set-autostart").indeterminate = !autoKnown;
     $("set-autostart").checked = autoKnown && auto.enabled;
-    $("autostart-detail").textContent = auto.detail || "注册状态暂不可用";
+    $("autostart-detail").textContent = (auto.detail || "注册状态暂不可用") + "；不是机器开机服务。";
+    renderUserService();
 
     if (!settingsDirty) {
       $("set-mixed-port").value = String(settings.mixed_port ?? 7890);
@@ -883,6 +886,64 @@
   $("btn-read-dns").onclick = refreshDnsCache;
   $("dns-search").onkeydown = ev => { if (ev.key === "Enter") refreshDnsCache(); };
 
+  function renderUserService() {
+    const row = $("row-user-service"), detail = $("user-service-detail");
+    const toggle = $("btn-toggle-user-service"), refresh = $("btn-refresh-user-service");
+    if (!row || !detail || !toggle || !refresh) return;
+    row.hidden = currentState?.os !== "linux";
+    if (row.hidden) return;
+    const r = userService?.registration;
+    const label = ({not_installed:"未注册", installed_unloaded:"已安装，待载入", disabled:"已关闭自启",
+      runtime_enabled:"仅本次用户会话启用", enabled:"已开启用户管理器自启", conflict:"单元冲突",
+      unknown:"状态未知"})[r] || "尚未读取状态";
+    const running = userService?.active === true ? "管理进程在运行" : userService?.active === false ? "管理进程未运行" : "运行状态未知";
+    const boot = userService?.machine_boot_configured === true ? "已有开机前启动条件（非启动成功证明）"
+      : userService?.linger === false ? "仅在用户管理器启动后生效" : "开机前启动条件未知";
+    detail.textContent = label + " · " + running + " · " + boot
+      + (userService?.desktop_login_conflict === true ? "；请先关闭桌面登录自启" : "")
+      + (userService && userService.valid_profile !== true ? "；当前配置尚未确认可用于自启" : "");
+    const enabled = r === "enabled";
+    const canEnable = ["not_installed","installed_unloaded","disabled","runtime_enabled"].includes(r)
+      && userService?.valid_profile === true && userService?.desktop_login_conflict === false;
+    toggle.textContent = enabled ? "关闭用户服务自启" : "启用用户服务自启";
+    toggle.disabled = userServiceBusy || (!enabled && !canEnable);
+    refresh.disabled = userServiceBusy;
+  }
+
+  async function refreshUserService() {
+    if (currentState?.os !== "linux" || userServiceBusy) return;
+    userServiceBusy = true;
+    renderUserService();
+    try { userService = await api("/api/user-service"); }
+    catch (_) { userService = { registration:"unknown", active:null, linger:null }; }
+    finally { userServiceBusy = false; renderUserService(); }
+  }
+
+  async function toggleUserService() {
+    if (currentState?.os !== "linux" || userServiceBusy) return;
+    const enabled = userService?.registration !== "enabled";
+    const canEnable = ["not_installed","installed_unloaded","disabled","runtime_enabled"].includes(userService?.registration)
+      && userService?.valid_profile === true && userService?.desktop_login_conflict === false;
+    if (enabled && !canEnable) return;
+    const prompt = enabled
+      ? "确认注册当前用户的 systemd 服务自启？不会立即启动代理、不会提权；只有已配置用户 lingering 才具备机器开机前启动条件。"
+      : "确认关闭用户服务自启？当前正在运行的服务不会被停止。";
+    if (!window.confirm(prompt)) return;
+    userServiceBusy = true;
+    renderUserService();
+    try {
+      userService = await api("/api/user-service", {method:"POST", body:JSON.stringify({enabled,confirmed:true})});
+      if (userService?.enabled !== enabled) showToast("注册状态未确认，请刷新",4000);
+      else showToast(enabled ? "已注册用户服务自启（未立即启动）" : "已关闭用户服务自启");
+    } catch (_) {
+      userService = { registration:"unknown", active:null, linger:null };
+      showToast("用户服务操作未确认，请刷新状态",4000);
+    } finally { userServiceBusy = false; renderUserService(); }
+  }
+
+  if ($("btn-refresh-user-service")) $("btn-refresh-user-service").onclick = refreshUserService;
+  if ($("btn-toggle-user-service")) $("btn-toggle-user-service").onclick = toggleUserService;
+
   function switchTab(tab) {
     if (activeTab === "dns" && tab !== "dns") retireDnsCache();
     activeTab = tab;
@@ -897,6 +958,7 @@
     if (tab === "rules") refreshRules();
     if (tab === "connections") refreshConnections();
     if (tab === "profiles") refreshProfiles();
+    if (tab === "settings") refreshUserService();
     syncDnsControls();
   }
 

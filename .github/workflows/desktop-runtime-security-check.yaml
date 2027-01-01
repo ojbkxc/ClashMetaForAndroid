@@ -11,6 +11,7 @@ on:
       - 'tools/test_desktop_headless_runtime.py'
       - 'tools/verify_linux_headless_binary.py'
       - 'tools/test_desktop_exit_ip_ui.js'
+      - 'tools/test_desktop_user_service_ui.js'
       - '.github/workflows/desktop-runtime-security-check.yaml'
   workflow_dispatch:
 permissions:
@@ -42,6 +43,7 @@ jobs:
       - name: Test desktop exit UI with synthetic local API
         run: |
           node tools/test_desktop_exit_ip_ui.js
+          node tools/test_desktop_user_service_ui.js
           node --test platform/rust-desktop-app/ui/desktop-rules.test.cjs
           node --test platform/rust-desktop-app/ui/desktop-dns.test.cjs
           node --test platform/rust-desktop-app/ui/desktop-telemetry.test.cjs

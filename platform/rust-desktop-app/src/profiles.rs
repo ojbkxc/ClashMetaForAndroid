@@ -25,7 +25,7 @@ pub struct AppSettings {
     pub close_quits: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
-    #[serde(default)]
+    #[serde(default = "default_auto_start_core")]
     pub auto_start_core: bool,
     #[serde(default)]
     pub auto_sysproxy: bool,
@@ -49,6 +49,8 @@ fn default_close_quits() -> bool {
     !cfg!(any(target_os = "windows", target_os = "macos"))
 }
 
+fn default_auto_start_core() -> bool { true }
+
 fn default_theme() -> String {
     "system".to_string()
 }
@@ -62,7 +64,7 @@ impl Default for AppSettings {
             mode: default_mode(),
             close_quits: default_close_quits(),
             theme: default_theme(),
-            auto_start_core: false,
+            auto_start_core: default_auto_start_core(),
             auto_sysproxy: false,
             active_profile_id: None,
         }
@@ -385,9 +387,22 @@ impl ProfileStore {
             .find(|p| p.id == active_id)
             .ok_or_else(|| "当前选中的配置不存在，请重新选择".to_string())?;
         let path = self.profile_yaml_path(&meta.id)?;
-        let yaml =
-            fs::read_to_string(&path).map_err(|e| format!("failed to read active profile: {e}"))?;
+        let file = fs::File::open(&path).map_err(|_| "active profile unreadable")?;
+        let mut bytes = Vec::new();
+        file.take((MAX_PROFILE_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(|_| "active profile unreadable")?;
+        if bytes.is_empty() || bytes.len() > MAX_PROFILE_BYTES { return Err("active profile size invalid".into()); }
+        let yaml = String::from_utf8(bytes).map_err(|_| "active profile encoding invalid")?;
         Ok((meta, yaml))
+    }
+
+    /// Read only the exact selected profile, bounded above before parsing.
+    /// This is a conservative offline admission for user-service registration,
+    /// not a native startup or credential validation receipt.
+    #[cfg(target_os = "linux")]
+    pub fn autostart_profile_valid(&self) -> bool {
+        self.read_active_yaml().is_ok_and(|(meta, yaml)| {
+            meta.bytes == yaml.len() && rust_profile_import::checked_runtime(yaml.as_bytes()).is_ok()
+        })
     }
 }
 
@@ -767,6 +782,18 @@ fn send_with_single_retry(agent: &ureq::Agent, target: &str) -> Result<ureq::Res
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn autostart_preference_defaults_on_without_overwriting_saved_opt_out() {
+        assert!(super::AppSettings::default().auto_start_core);
+        let missing: super::AppSettings = serde_json::from_str("{}").unwrap();
+        let opted_out: super::AppSettings = serde_json::from_str(r#"{"auto_start_core":false}"#).unwrap();
+        assert!(missing.auto_start_core);
+        assert!(!opted_out.auto_start_core);
+        let reread: super::AppSettings = serde_json::from_slice(&serde_json::to_vec(&opted_out).unwrap()).unwrap();
+        assert!(!reread.auto_start_core);
+        assert!(missing.active_profile_id.is_none());
+    }
+
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;

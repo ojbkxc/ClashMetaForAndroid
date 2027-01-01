@@ -1,0 +1,21 @@
+{
+  "schema_version": 0,
+  "kind": "built_in_local_preview",
+  "entry": "bundled_document",
+  "requires_explicit_local_review": true,
+  "granted": [
+    "render_bundled_document"
+  ],
+  "denied": [
+    "remote_navigation",
+    "browser_storage",
+    "device_permissions",
+    "downloads",
+    "native_bridge",
+    "proxy_control",
+    "management_credentials",
+    "guest_execution"
+  ],
+  "autostart": false,
+  "plugin_auto_load": false
+}

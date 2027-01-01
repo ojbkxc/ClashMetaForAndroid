@@ -1,0 +1,279 @@
+diff --git a/crates/meow-config/src/proxy_parser.rs b/crates/meow-config/src/proxy_parser.rs
+--- a/crates/meow-config/src/proxy_parser.rs
++++ b/crates/meow-config/src/proxy_parser.rs
+@@ -2593,6 +2593,18 @@
+         .min(meow_transport::ws::MAX_WS_EARLY_DATA)
+ }
+ 
++/// Authored peer certificate pin keys cannot be silently treated as uTLS
++/// client fingerprints. Shared by static and provider construction.
++pub(crate) fn vless_declares_unsupported_certificate_pin(
++    config: &HashMap<String, serde_json::Value>,
++) -> bool {
++    config.get("type").and_then(|v| v.as_str()) == Some("vless")
++        && (config.contains_key("fingerprint") || config.contains_key("cert-fingerprint"))
++}
++
++pub(crate) const VLESS_UNSUPPORTED_CERT_PIN: &str =
++    "vless: certificate pin is not supported; refusing to construct the node";
++
+ #[cfg(feature = "vless")]
+ fn parse_vless(
+     name: &str,
+@@ -2600,6 +2612,9 @@
+     dialer: &Arc<dyn meow_proxy::dialer::TcpDialer>,
+     global_client_fingerprint: Option<&str>,
+ ) -> std::result::Result<VlessAdapter, StaticProxyError> {
++    if vless_declares_unsupported_certificate_pin(config) {
++        return Err(StaticProxyError::invalid(VLESS_UNSUPPORTED_CERT_PIN.to_string()));
++    }
+     let server = config
+         .get("server")
+         .and_then(|v| v.as_str())
+@@ -4200,6 +4215,36 @@
+ pub(crate) mod tailscale;
+ #[cfg(test)]
+ mod tests;
++
++#[cfg(all(test, feature = "vless"))]
++mod certificate_pin_guard_tests {
++    use super::*;
++
++    #[tokio::test]
++    async fn provider_pin_guard_static_vless_refuses_pin_without_weakening_unpinned() {
++        let base: HashMap<String, serde_json::Value> = serde_json::from_value(serde_json::json!({
++            "type": "vless", "name": "synthetic", "server": "192.0.2.10",
++            "port": 443, "uuid": "11111111-2222-4333-8444-555555555555",
++            "tls": true, "servername": "node.invalid", "client-fingerprint": "chrome"
++        })).unwrap();
++        let dialer: Arc<dyn meow_proxy::dialer::TcpDialer> =
++            Arc::new(meow_proxy::dialer::DirectDialer);
++        for skip in [true, false] {
++            let mut ordinary = base.clone();
++            ordinary.insert("skip-cert-verify".into(), skip.into());
++            assert!(parse_proxy_with_dialer(&ordinary, &dialer, false).is_ok());
++            for key in ["fingerprint", "cert-fingerprint"] {
++                for value in [serde_json::Value::Null, serde_json::json!("test-only-pin")] {
++                    let mut pinned = ordinary.clone();
++                    pinned.insert(key.into(), value);
++                    let error = parse_proxy_with_dialer(&pinned, &dialer, false)
++                        .err().expect("an authored certificate pin must never dial");
++                    assert_eq!(error, VLESS_UNSUPPORTED_CERT_PIN);
++                }
++            }
++        }
++    }
++}
+ #[cfg(feature = "tuic")]
+ mod tuic;
+ #[cfg(feature = "wireguard")]
+diff --git a/crates/meow-config/src/provider_payload.rs b/crates/meow-config/src/provider_payload.rs
+--- a/crates/meow-config/src/provider_payload.rs
++++ b/crates/meow-config/src/provider_payload.rs
+@@ -46,6 +46,30 @@
+     saw_uri
+ }
+ 
++// A VLESS URI pin must not disappear in a converted provider payload. Scan
++// the original query pairs rather than query_map: duplicate or empty earlier
++// aliases must not mask a later nonempty pin. An empty placeholder is not a
++// pin request. The distinct fp= uTLS client-fingerprint stays supported.
++fn vless_uri_declares_certificate_pin(line: &str) -> bool {
++    let Some((scheme, rest)) = line.split_once("://") else {
++        return false;
++    };
++    scheme.eq_ignore_ascii_case("vless") && vless_uri_rest_declares_certificate_pin(rest)
++}
++
++fn vless_uri_rest_declares_certificate_pin(rest: &str) -> bool {
++    let (body, _) = split_fragment(rest);
++    let (_, query) = split_query(body);
++    query.unwrap_or_default().split('&').any(|pair| {
++        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
++        let key = percent_decode(key).to_ascii_lowercase();
++        matches!(key.as_str(),
++            "pinsha256" | "pin-sha256" | "pin_sha256" | "pcs" | "hpkp"
++            | "fingerprint" | "cert-fingerprint")
++            && !percent_decode(value).trim().is_empty()
++    })
++}
++
+ pub(crate) fn parse_share_links(content: &str) -> Result<Vec<HashMap<String, Value>>, String> {
+     let body = decode_body(content);
+     let mut nodes = Vec::new();
+@@ -55,6 +79,11 @@
+         if line.is_empty() || !line.contains("://") {
+             continue;
+         }
++        // Security failure is terminal for this candidate payload, not an
++        // ordinary malformed row: preserve its previous provider slot/cache.
++        if vless_uri_declares_certificate_pin(line) {
++            return Err(crate::proxy_parser::VLESS_UNSUPPORTED_CERT_PIN.to_string());
++        }
+         match parse_link(line) {
+             Ok(node) => nodes.push(node),
+             Err(e) => {
+@@ -521,6 +550,10 @@
+ }
+ 
+ fn parse_vless(rest: &str) -> Result<HashMap<String, Value>, String> {
++    // Also guard callers of the individual decoder, never substitute fp.
++    if vless_uri_rest_declares_certificate_pin(rest) {
++        return Err(crate::proxy_parser::VLESS_UNSUPPORTED_CERT_PIN.to_string());
++    }
+     let (body, fragment) = split_fragment(rest);
+     let (authority, query) = split_query(body);
+     let params = query_map(query);
+@@ -1181,6 +1214,26 @@
+     }
+ 
+     #[test]
++    fn provider_pin_guard_vless_uri_aliases_are_terminal_and_fp_is_preserved() {
++        let ordinary = "vless://11111111-2222-4333-8444-555555555555@192.0.2.10:443?security=tls&fp=chrome#ordinary";
++        assert_eq!(string(&single(ordinary), "client-fingerprint"), "chrome");
++        assert_eq!(string(&single(&ordinary.replace("#ordinary", "&pinSHA256=#ordinary")), "client-fingerprint"), "chrome");
++        for query in [
++            "pinSHA256=aa", "pcs=aa", "hpkp=aa", "fingerprint=aa",
++            "cert-fingerprint=aa", "pin_sha256=aa", "pin-sha256=aa",
++            "pinSHA256=&pcs=aa", "pcs=aa&pcs=", "%70cs=aa",
++        ] {
++            let pinned = ordinary.replace("#ordinary", &format!("&{query}#pinned"));
++            assert_eq!(parse_link(&pinned).unwrap_err(), crate::proxy_parser::VLESS_UNSUPPORTED_CERT_PIN);
++            let mixed = format!("{ordinary}\n{pinned}");
++            let result = parse_share_links(&mixed);
++            assert_eq!(result.unwrap_err(), crate::proxy_parser::VLESS_UNSUPPORTED_CERT_PIN);
++            let encoded = base64::engine::general_purpose::STANDARD.encode(&mixed);
++            assert_eq!(parse_share_links(&encoded).unwrap_err(), crate::proxy_parser::VLESS_UNSUPPORTED_CERT_PIN);
++        }
++    }
++
++    #[test]
+     fn malformed_ss_link_is_skipped_in_a_mixed_feed() {
+         let body = "ss://YWVzLTEyOC1nY206cGFzcw==@a.example.com:8388#A\n\
+                     ss://:@b.example.com:443#Broken\n";
+diff --git a/crates/meow-config/src/proxy_provider.rs b/crates/meow-config/src/proxy_provider.rs
+--- a/crates/meow-config/src/proxy_provider.rs
++++ b/crates/meow-config/src/proxy_provider.rs
+@@ -1237,6 +1237,13 @@
+                 continue;
+             }
+ 
++            // A declared peer certificate pin is a terminal candidate error
++            // even in lenient mode. Unlike an ordinary invalid row, replacing
++            // the previous slot/cache with a pin-ignoring node is unsafe.
++            // Filters and overrides have already been applied here.
++            if proxy_parser::vless_declares_unsupported_certificate_pin(node_map) {
++                return Err(anyhow::anyhow!(proxy_parser::VLESS_UNSUPPORTED_CERT_PIN));
++            }
+             match self.parse_node(node_map, node_name, &mut declared) {
+                 Ok(proxy) => result.push(proxy),
+                 Err(e) if strict => {
+@@ -1813,6 +1820,9 @@
+     }
+     match crate::provider_payload::parse_share_links(content) {
+         Ok(maps) => Ok(maps),
++        Err(link_error) if link_error == proxy_parser::VLESS_UNSUPPORTED_CERT_PIN => {
++            Err(anyhow::anyhow!(proxy_parser::VLESS_UNSUPPORTED_CERT_PIN))
++        }
+         Err(link_error) => Err(anyhow::anyhow!(
+             "{yaml_error}; and not a share-link list either: {link_error}"
+         )),
+@@ -4275,6 +4285,98 @@
+         registry
+     }
+ 
++    #[cfg(feature = "vless")]
++    const PIN_GUARD_GOOD: &str = "proxies:\n  - {name: ordinary, type: vless, server: 192.0.2.10, port: 443, uuid: '11111111-2222-4333-8444-555555555555', tls: true, servername: node.invalid}\n";
++    #[cfg(feature = "vless")]
++    const PIN_GUARD_BAD: &str = "proxies:\n  - {name: changed, type: vless, server: 192.0.2.10, port: 443, uuid: '11111111-2222-4333-8444-555555555555', tls: true, servername: node.invalid, fingerprint: 'test-only-pin', skip-cert-verify: true}\n";
++    #[cfg(feature = "vless")]
++    const PIN_GUARD_BAD_URI: &str = "vless://11111111-2222-4333-8444-555555555555@192.0.2.10:443?security=tls#ordinary\nvless://11111111-2222-4333-8444-555555555555@192.0.2.10:443?security=tls&pcs=test-only-pin#changed";
++
++    #[cfg(feature = "vless")]
++    #[tokio::test]
++    async fn provider_pin_guard_http_refresh_keeps_last_good_slot_and_cache() {
++        for strict in [false, true] {
++            let origin = Origin::spawn(Some(PIN_GUARD_GOOD), true).await;
++            let dir = tempfile::tempdir().unwrap();
++            let provider = ProxyProvider::new("p", &raw_http_provider(&origin.url, None),
++                Some(dir.path()), false, strict, ProxyRegistry::default()).unwrap();
++            provider.acquire_initial().await.unwrap();
++            let old = provider.proxies();
++            assert_eq!(old.len(), 1);
++            assert_eq!(old[0].name(), "ordinary");
++            let cache = dir.path().join("provider_p.yaml");
++            let before = std::fs::read(&cache).unwrap();
++            assert_eq!(before, PIN_GUARD_GOOD.as_bytes());
++            let updated = provider.updated_at_secs();
++            for bad in [PIN_GUARD_BAD, PIN_GUARD_BAD_URI] {
++                *origin.body.lock() = Some(bad);
++                let error = provider.refresh().await.unwrap_err();
++                assert!(error.contains(proxy_parser::VLESS_UNSUPPORTED_CERT_PIN));
++                assert!(!error.contains("test-only-pin"));
++                let next = provider.proxies();
++                assert_eq!(next.len(), 1);
++                assert!(Arc::ptr_eq(&old[0], &next[0]));
++                assert_eq!(std::fs::read(&cache).unwrap(), before);
++                assert_eq!(provider.updated_at_secs(), updated);
++            }
++            // A legitimate no-pin update still commits after rejection.
++            const UPDATED: &str = "proxies:\n  - {name: newer, type: direct}\n";
++            *origin.body.lock() = Some(UPDATED);
++            provider.refresh().await.unwrap();
++            assert_eq!(provider.proxies()[0].name(), "newer");
++            assert_eq!(std::fs::read(&cache).unwrap(), UPDATED.as_bytes());
++        }
++    }
++
++    #[cfg(feature = "vless")]
++    #[tokio::test]
++    async fn provider_pin_guard_local_and_cached_payloads_never_construct_pin() {
++        for strict in [false, true] {
++            let dir = tempfile::tempdir().unwrap();
++            let file = dir.path().join("nodes.yaml");
++            std::fs::write(&file, PIN_GUARD_GOOD).unwrap();
++            let local = ProxyProvider::new("f", &raw_file_provider("nodes.yaml"),
++                Some(dir.path()), false, strict, ProxyRegistry::default()).unwrap();
++            local.acquire_initial().await.unwrap();
++            let old = local.proxies();
++            assert_eq!(old[0].name(), "ordinary");
++            std::fs::write(&file, PIN_GUARD_BAD).unwrap();
++            assert!(local.refresh().await.unwrap_err().contains(proxy_parser::VLESS_UNSUPPORTED_CERT_PIN));
++            assert!(Arc::ptr_eq(&old[0], &local.proxies()[0]));
++            // The app does not rewrite an externally changed source file.
++            assert_eq!(std::fs::read(&file).unwrap(), PIN_GUARD_BAD.as_bytes());
++
++            let mut raw = raw_file_provider("nodes.yaml");
++            raw.provider_type = "inline".into();
++            raw.path = None;
++            raw.payload = Some(parse_payload_maps(PIN_GUARD_GOOD).unwrap());
++            let inline = ProxyProvider::new("i", &raw, Some(dir.path()), false, strict,
++                ProxyRegistry::default()).unwrap();
++            inline.acquire_initial().await.unwrap();
++            assert_eq!(inline.proxies()[0].name(), "ordinary");
++            raw.payload = Some(parse_payload_maps(PIN_GUARD_BAD).unwrap());
++            let pinned_inline = ProxyProvider::new("i2", &raw, Some(dir.path()), false, strict,
++                ProxyRegistry::default()).unwrap();
++            assert!(pinned_inline.acquire_initial().await.is_err());
++            assert!(pinned_inline.proxies().is_empty());
++
++            let origin = Origin::spawn(None, true).await;
++            let cache = dir.path().join("provider_p.yaml");
++            std::fs::write(&cache, PIN_GUARD_GOOD).unwrap();
++            let remote = raw_http_provider(&origin.url, None);
++            let cached = ProxyProvider::new("p", &remote, Some(dir.path()), false, strict,
++                ProxyRegistry::default()).unwrap();
++            cached.acquire_initial().await.unwrap();
++            assert_eq!(cached.proxies()[0].name(), "ordinary");
++            std::fs::write(&cache, PIN_GUARD_BAD).unwrap();
++            let rejected = ProxyProvider::new("p", &remote, Some(dir.path()), false, strict,
++                ProxyRegistry::default()).unwrap();
++            assert!(rejected.acquire_initial().await.is_err());
++            assert!(rejected.proxies().is_empty());
++            assert_eq!(std::fs::read(&cache).unwrap(), PIN_GUARD_BAD.as_bytes());
++        }
++    }
++
+     #[tokio::test]
+     async fn unparseable_node_becomes_a_dead_placeholder_not_a_payload_rejection() {
+         // `bad` omits `username` so every feature set rejects it.

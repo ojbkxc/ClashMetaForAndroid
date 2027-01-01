@@ -1,5 +1,8 @@
 use crate::meow_api::MeowApiClient;
+#[path = "profile_ledger.rs"]
+pub(crate) mod profile_ledger;
 use crate::runtime_lifecycle::{settle, LifecycleGate, Phase, ProcessOwner};
+use crate::website_runtime::{PreparedWebsiteRuntime, Verification};
 #[cfg(target_os = "linux")]
 #[path = "linux_spawn_owner.rs"]
 mod linux_spawn_owner;
@@ -404,11 +407,37 @@ impl CoreSupervisor {
         allow_lan: bool,
         mode: &str,
     ) -> Result<CoreSnapshot, String> {
+        self.start_inner(profile_name, raw_yaml, mixed_port, allow_lan, mode, None, None)
+    }
+
+    // Private candidate only: stopped owner, rule mode, no OS proxy side
+    // effects, no source/draft mutation. Service transition + draft CAS
+    // are mandatory for any future production call.
+    #[allow(dead_code)]
+    pub(crate) fn start_website_candidate(
+        &self, profile_name: &str, mixed_port: u16, candidate: &PreparedWebsiteRuntime,
+    ) -> Result<CoreSnapshot, String> {
+        self.start_inner(profile_name, "", mixed_port, false, "rule", Some(candidate), None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_inner(
+        &self, profile_name: &str, raw_yaml: &str, mixed_port: u16,
+        allow_lan: bool, mode: &str, candidate: Option<&PreparedWebsiteRuntime>,
+        fixture_binary: Option<&Path>,
+    ) -> Result<CoreSnapshot, String> {
         let _transaction = self.owner.gate.begin_start().map_err(str::to_string)?;
-        let bin = Self::find_core_binary().ok_or_else(|| {
-            "未找到核心程序 lxseek(.exe)，请将 lxseek 与桌面程序放在同一目录或设置 LXSEEK_CORE_BIN"
-                .to_string()
-        })?;
+        if candidate.is_some() {
+            let initial = self.snapshot_inner(false);
+            if initial.phase != "stopped" || initial.closing || mode != "rule" || allow_lan {
+                return Err("网站草稿仅支持确认停止后启动".into());
+            }
+        }
+        let bin = fixture_binary.map(Path::to_path_buf).or_else(Self::find_core_binary)
+            .ok_or_else(|| {
+                "未找到核心程序 lxseek(.exe)，请将 lxseek 与桌面程序放在同一目录或设置 LXSEEK_CORE_BIN"
+                    .to_string()
+            })?;
 
         Self::settle_owned(&self.owner.inner)?;
 
@@ -421,14 +450,13 @@ impl CoreSupervisor {
             getrandom::getrandom(bytes).map_err(|_| ())
         })
         .map_err(str::to_string)?;
-        let patched = prepare_runtime_yaml(
-            raw_yaml,
-            mixed_port,
-            allow_lan,
-            mode,
-            controller_port,
-            &secret,
-        );
+        let patched = if let Some(candidate) = candidate {
+            splice_desktop_runtime_json(candidate.runtime(), mixed_port, allow_lan,
+                mode, controller_port, &secret, profile_ledger::LedgerMode::Off)
+                .ok_or_else(|| "网站草稿运行配置无法生成".to_string())?
+        } else {
+            prepare_runtime_yaml(raw_yaml, mixed_port, allow_lan, mode, controller_port, &secret)
+        };
         let runtime_yaml = work_dir.join("runtime.yaml");
         crate::profiles::atomic_write(&runtime_yaml, patched.as_bytes())?;
 
@@ -454,10 +482,11 @@ impl CoreSupervisor {
             let stdout = String::from_utf8_lossy(&check_out.stdout);
             let stderr = String::from_utf8_lossy(&check_out.stderr);
             let detail = format!("{stderr}\n{stdout}").trim().to_string();
-            let msg = format!(
-                "配置校验未通过: {}",
-                redact_log_line(&detail, Some(&secret))
-            );
+            let msg = if candidate.is_some() {
+                "网站草稿核心配置校验未通过".to_string()
+            } else {
+                format!("配置校验未通过: {}", redact_log_line(&detail, Some(&secret)))
+            };
             if let Ok(mut guard) = self.owner.inner.lock() {
                 guard.last_error = Some(msg.clone());
                 Self::append_log_inner(&mut guard.logs, &msg, Some(&secret));
@@ -531,13 +560,14 @@ impl CoreSupervisor {
             // Keep the exact child registered if stop cannot be established.
             return Err(Self::reject_unverified_job(&self.owner.inner));
         }
+        let private_candidate = candidate.is_some();
         let inner_out = self.owner.inner.clone();
         let secret_out = secret.clone();
         if let Some(stdout) = stdout {
             thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     if let Ok(mut g) = inner_out.lock() {
-                        if g.running.as_ref().is_some_and(|r| r.secret == secret_out) {
+                        if !private_candidate && g.running.as_ref().is_some_and(|r| r.secret == secret_out) {
                             Self::append_log_inner(&mut g.logs, &line, Some(&secret_out));
                         }
                     }
@@ -550,7 +580,7 @@ impl CoreSupervisor {
             thread::spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                     if let Ok(mut g) = inner_err.lock() {
-                        if g.running.as_ref().is_some_and(|r| r.secret == secret_err) {
+                        if !private_candidate && g.running.as_ref().is_some_and(|r| r.secret == secret_err) {
                             Self::append_log_inner(&mut g.logs, &line, Some(&secret_err));
                         }
                     }
@@ -586,6 +616,25 @@ impl CoreSupervisor {
                     && readback_mode(&client, mixed_port)
                         .is_some_and(|m| m.eq_ignore_ascii_case(mode))
                 {
+                    if let Some(candidate) = candidate {
+                        match candidate.verify(&client) {
+                            Verification::Ready => {
+                                if readback_mode(&client, mixed_port) != Some("rule") {
+                                    reason = "网站草稿规则模式无法核实".into();
+                                    break;
+                                }
+                            }
+                            Verification::Pending => {
+                                thread::sleep(Duration::from_millis(120).min(
+                                    deadline.saturating_duration_since(Instant::now())));
+                                continue;
+                            }
+                            Verification::Mismatch => {
+                                reason = "网站草稿规则或目标回读不一致".into();
+                                break;
+                            }
+                        }
+                    }
                     let published = if let Ok(mut g) = self.owner.inner.lock() {
                         if self.owner.gate.open()
                             && g.running.as_mut().is_some_and(|r| {
@@ -622,6 +671,9 @@ impl CoreSupervisor {
         }
         match Self::settle_owned(&self.owner.inner) {
             Ok(()) => {
+                if candidate.is_some() && work_dir.join("runtime.yaml").exists() {
+                    reason = "网站草稿运行文件清理待核实".into();
+                }
                 if let Ok(mut g) = self.owner.inner.lock() {
                     g.last_error = Some(reason.clone());
                 }
@@ -822,6 +874,7 @@ pub fn prepare_runtime_yaml(
             mode,
             controller_port,
             secret,
+            profile_ledger::LedgerMode::Off,
         ) {
             return spliced;
         }
@@ -836,6 +889,52 @@ pub fn prepare_runtime_yaml(
     )
 }
 
+/// A startup plan never equates an unverified raw fallback with an explicit
+/// disabled ledger. Only a strict normalized profile may opt into its own
+/// verified home. The actual owner must later pass that exact home to both
+/// offline validation and live spawn before it can attest any history.
+#[allow(dead_code)]
+pub(crate) enum ProfileHistoryRuntimePlan {
+    Normalized {
+        config: String,
+        home: Option<profile_ledger::LedgerHome>,
+        ledger_mode: profile_ledger::LedgerMode,
+    },
+    RawFallback { config: String },
+}
+
+#[allow(dead_code)]
+pub(crate) fn prepare_profile_history_runtime(
+    data: &Path,
+    profile: &str,
+    raw_yaml: &str,
+    mixed_port: u16,
+    allow_lan: bool,
+    mode: &str,
+    controller_port: u16,
+    secret: &str,
+    requested: profile_ledger::LedgerMode,
+) -> ProfileHistoryRuntimePlan {
+    use profile_ledger::LedgerMode;
+    if let Ok(rt) = rust_profile_import::checked_runtime(raw_yaml.as_bytes()) {
+        if let Some(off) = splice_desktop_runtime_json(&rt, mixed_port, allow_lan,
+            mode, controller_port, secret, LedgerMode::Off) {
+            let home = profile_ledger::LedgerHome::prepare(data, profile, requested).ok().flatten();
+            if home.is_some() && requested == LedgerMode::SitesAndLeafOutbounds {
+                if let Some(config) = splice_desktop_runtime_json(&rt, mixed_port, allow_lan,
+                    mode, controller_port, secret, requested) {
+                    return ProfileHistoryRuntimePlan::Normalized { config, home, ledger_mode: requested };
+                }
+            }
+            return ProfileHistoryRuntimePlan::Normalized { config: off, home, ledger_mode: LedgerMode::Off };
+        }
+    }
+    // Preserve the pre-existing advanced YAML fallback exactly; it cannot
+    // supply a history proof, and its persistence behavior is not asserted.
+    ProfileHistoryRuntimePlan::RawFallback { config: patch_runtime_config(raw_yaml,
+        mixed_port, allow_lan, mode, controller_port, secret) }
+}
+
 fn splice_desktop_runtime_json(
     rt_json: &str,
     mixed_port: u16,
@@ -843,6 +942,7 @@ fn splice_desktop_runtime_json(
     mode: &str,
     controller_port: u16,
     secret: &str,
+    ledger_mode: profile_ledger::LedgerMode,
 ) -> Option<String> {
     const STRIP_KEYS: &[&str] = &[
         // Android FFI-only keys emitted by rust-profile-import:
@@ -863,11 +963,12 @@ fn splice_desktop_runtime_json(
     let mut out = String::with_capacity(rt_json.len() + 192);
     out.push('{');
     out.push_str(&format!(
-        "\"mixed-port\":{mixed_port},\"allow-lan\":{allow_lan},\"bind-address\":{},\"mode\":{},\"external-controller\":{},\"secret\":{}",
+        "\"mixed-port\":{mixed_port},\"allow-lan\":{allow_lan},\"bind-address\":{},\"mode\":{},\"external-controller\":{},\"secret\":{},\"traffic-ledger\":{}",
         serde_json::to_string(bind).ok()?,
         serde_json::to_string(mode).ok()?,
         serde_json::to_string(&format!("127.0.0.1:{controller_port}")).ok()?,
         serde_json::to_string(secret).ok()?,
+        ledger_mode.config(),
     ));
     for (key, raw_entry) in entries {
         if STRIP_KEYS.contains(&key.as_str()) {
@@ -882,7 +983,7 @@ fn splice_desktop_runtime_json(
 
 /// Split a top-level JSON object into `(decoded_key, raw_key_colon_value)` slices
 /// without deserializing nested values, preserving exact ordered DNS maps.
-fn split_top_level_json_entries(json: &str) -> Option<Vec<(String, &str)>> {
+pub(crate) fn split_top_level_json_entries(json: &str) -> Option<Vec<(String, &str)>> {
     let bytes = json.as_bytes();
     let mut i = 0;
     while i < bytes.len() && bytes[i].is_ascii_whitespace() {
@@ -1179,6 +1280,191 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    fn website_fixture_source() -> String {
+        "mode: rule\nproxies:\n  - {name: Default, type: anytls, server: 127.0.0.1, port: 24443, password: 'fixture-only', sni: fixture.invalid}\n  - {name: Special, type: anytls, server: 127.0.0.1, port: 24444, password: 'fixture-only-2', sni: fixture.invalid}\nproxy-groups:\n  - {name: Routes, type: select, proxies: [Default, Special]}\nrules:\n  - DOMAIN,priority.example.com,DIRECT\n  - DOMAIN-SUFFIX,example.org,Default\n  - MATCH,Routes\n".into()
+    }
+
+    fn website_fixture_candidate(source: &str) -> PreparedWebsiteRuntime {
+        use sha2::{Digest, Sha256};
+        let prepared = rust_profile_import::normalize(source.as_bytes(), rust_profile_import::Origin::LocalFile).unwrap();
+        let targets = prepared.checked_static_targets().unwrap();
+        PreparedWebsiteRuntime::prepare(source.as_bytes(), &format!("{:x}", Sha256::digest(source.as_bytes())),
+            "web.example.com", "Special", &targets["Special"].fingerprint).unwrap()
+    }
+
+    #[test]
+    fn website_compilation_preserves_authored_order_and_refuses_unsupported_or_stale() {
+        use sha2::{Digest, Sha256};
+        let source = website_fixture_source();
+        let candidate = website_fixture_candidate(&source);
+        let prepared = rust_profile_import::normalize(source.as_bytes(), rust_profile_import::Origin::LocalFile).unwrap();
+        let original: serde_json::Value = serde_json::from_slice(prepared.runtime_bytes()).unwrap();
+        let mut actual: serde_json::Value = serde_json::from_str(candidate.runtime()).unwrap();
+        assert_eq!(actual["rules"], serde_json::json!([
+            "DOMAIN,priority.example.com,DIRECT", "DOMAIN-SUFFIX,example.org,Default",
+            "DOMAIN,web.example.com,Special", "MATCH,Routes"
+        ]));
+        actual["rules"] = original["rules"].clone();
+        assert_eq!(actual, original);
+        let targets = prepared.checked_static_targets().unwrap();
+        let digest = format!("{:x}", Sha256::digest(source.as_bytes()));
+        let shadow = PreparedWebsiteRuntime::prepare(source.as_bytes(), &digest, "priority.example.com",
+            "Special", &targets["Special"].fingerprint).unwrap();
+        let shadow_tree: serde_json::Value = serde_json::from_str(shadow.runtime()).unwrap();
+        assert_eq!(shadow_tree["rules"][0], "DOMAIN,priority.example.com,DIRECT");
+        assert_eq!(shadow_tree["rules"][2], "DOMAIN,priority.example.com,Special");
+        assert!(PreparedWebsiteRuntime::prepare(source.as_bytes(), &digest, "web.example.com",
+            "Special", &"0".repeat(64)).is_err());
+        assert!(PreparedWebsiteRuntime::prepare(source.as_bytes(), &digest, "web.example.com",
+            "Routes", &targets["Routes"].fingerprint).is_err());
+        let cidr = source.replace("DOMAIN-SUFFIX,example.org,Default", "IP-CIDR,192.0.2.0/24,Default,no-resolve");
+        assert!(PreparedWebsiteRuntime::prepare(cidr.as_bytes(), &format!("{:x}", Sha256::digest(cidr.as_bytes())),
+            "web.example.com", "Special", &targets["Special"].fingerprint).is_err());
+        assert!(PreparedWebsiteRuntime::prepare(source.as_bytes(), &"0".repeat(64),
+            "web.example.com", "Special", &targets["Special"].fingerprint).is_err());
+    }
+
+    // Actual CoreSupervisor spawn/stop and TCP controller round-trips, with
+    // a synthetic executable. No proxy connections, OS proxy, or real nodes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn website_candidate_mock_validate_readback_and_rollback_before_ready() {
+        // The production Linux launcher intentionally has process-global
+        // ownership admission. Other tests inject pending SpawnTickets.
+        // Exercise this complete owner lifecycle in a fresh test process,
+        // rather than weakening its real stopped-state check.
+        let dir = temp_dir("website-candidate-isolated");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "core::tests::website_candidate_mock_fixture",
+                "--ignored", "--test-threads=1"])
+            .env("LXSEEK_WEBSITE_FIXTURE_DIR", &dir)
+            .stdin(Stdio::null())
+            .spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(90);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        let receipt = fs::read_to_string(dir.join("fixture-complete")).ok();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(status.is_some_and(|status| status.success()) &&
+            receipt.as_deref() == Some("verified-five-variants"),
+            "isolated website lifecycle fixture failed or did not run");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run by isolated website lifecycle wrapper"]
+    fn website_candidate_mock_fixture() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = PathBuf::from(std::env::var_os("LXSEEK_WEBSITE_FIXTURE_DIR")
+            .expect("isolated fixture directory"));
+        let source_path = dir.join("subscription.yaml");
+        let source = website_fixture_source();
+        fs::write(&source_path, &source).unwrap();
+        let candidate = website_fixture_candidate(&source);
+        let supervisor = CoreSupervisor::new(dir.clone());
+        let script = r#"#!/usr/bin/env python3
+import json, sys, pathlib, http.server
+kind = "__KIND__"
+config = pathlib.Path(sys.argv[sys.argv.index("-f")+1])
+v = json.loads(config.read_text())
+expected = ["DOMAIN,priority.example.com,DIRECT", "DOMAIN-SUFFIX,example.org,Default", "DOMAIN,web.example.com,Special", "MATCH,Routes"]
+assert v["rules"] == expected
+assert v["mode"] == "rule" and not v["allow-lan"]
+assert v["bind-address"] == "127.0.0.1"
+assert v["proxies"][1]["password"] == "fixture-only-2"
+if "-t" in sys.argv:
+    (config.parent / ("validated-" + kind)).write_text("yes")
+    sys.exit(3 if kind == "invalid" else 0)
+(config.parent / ("started-" + kind)).write_text("yes")
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("Authorization") != "Bearer " + v["secret"]:
+            self.send_error(401)
+            return
+        if self.path == "/version": data = {"version":"fixture"}
+        elif self.path == "/configs": data = {"mode":"rule", "mixed-port":v["mixed-port"]}
+        elif self.path == "/rules":
+            data = {"rules":[
+                {"index":0,"type":"Domain","payload":"priority.example.com","proxy":"DIRECT","extra":{"disabled":False}},
+                {"index":1,"type":"DomainSuffix","payload":"example.org","proxy":"Default","extra":{"disabled":False}},
+                {"index":2,"type":"Domain","payload":"web.example.com","proxy":"Default" if kind=="wrong-rule" else "Special","extra":{"disabled":kind=="disabled"}},
+                {"index":3,"type":"Match","payload":"","proxy":"Routes","extra":{"disabled":False}},
+            ]}
+        elif self.path == "/proxies":
+            data = {"proxies":{"Special":{"name":"Special","type":"Vless" if kind=="wrong-target" else "AnyTLS","provider-name":""}}}
+        else:
+            self.send_error(404)
+            return
+        body=json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Length",str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self,*args): pass
+host,port=v["external-controller"].rsplit(":",1)
+assert host=="127.0.0.1"
+http.server.HTTPServer((host,int(port)),Handler).serve_forever()
+"#;
+        for kind in ["good", "wrong-rule", "wrong-target", "disabled", "invalid"] {
+            let executable = dir.join(format!("mock-{kind}"));
+            fs::write(&executable, script.replace("__KIND__", kind)).unwrap();
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+            let result = supervisor.start_inner("fixture", "", 7890, false, "rule",
+                Some(&candidate), Some(&executable));
+            let work = dir.join("core-work");
+            assert!(work.join(format!("validated-{kind}")).exists(), "validation not reached: {kind}");
+            if kind == "good" {
+                let snap = result.unwrap();
+                assert!(snap.running && snap.phase == "control-verified");
+                assert!(work.join("started-good").exists());
+                let again = supervisor.start_inner("fixture", "", 7890, false, "rule",
+                    Some(&candidate), Some(&executable));
+                assert!(again.is_err());
+                assert_eq!(supervisor.snapshot().pid, snap.pid, "existing owner was replaced");
+                supervisor.stop().unwrap();
+            } else {
+                assert!(result.is_err(), "invalid receipt accepted: {kind}");
+                let stopped = supervisor.snapshot();
+                assert!(!stopped.running && stopped.phase == "stopped" && stopped.pid.is_none());
+                assert!(supervisor.api_client().is_err());
+                assert_eq!(work.join(format!("started-{kind}")).exists(), kind != "invalid");
+            }
+            assert!(!work.join("runtime.yaml").exists());
+            assert_eq!(fs::read_to_string(&source_path).unwrap(), source);
+        }
+        fs::write(dir.join("fixture-complete"), "verified-five-variants").unwrap();
+    }
+
+    // Explicit opt-in for CI/operator with the pinned native binary already
+    // present. Uses only loopback targets, no OS proxy, no external probes.
+    #[test]
+    #[ignore = "requires pinned native Meow CLI; no real network traffic"]
+    fn website_candidate_pinned_native_loopback_readback() {
+        let bin = PathBuf::from(std::env::var_os("LXSEEK_REAL_MEOW_TEST_BIN").expect("pinned CLI path"));
+        let dir = temp_dir("website-native");
+        let source = website_fixture_source();
+        let candidate = website_fixture_candidate(&source);
+        let supervisor = CoreSupervisor::new(dir.clone());
+        let mixed_port = allocate_ephemeral_port().unwrap();
+        let snap = supervisor.start_inner("fixture", "", mixed_port, false, "rule",
+            Some(&candidate), Some(&bin)).unwrap();
+        assert!(snap.running && snap.phase == "control-verified");
+        supervisor.stop().unwrap();
+        assert_eq!(supervisor.snapshot().phase, "stopped");
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn patch_runtime_config_replaces_managed_keys_without_dropping_rules() {
         let sample = "\
@@ -1252,6 +1538,53 @@ rules:
         let _ = fs::remove_dir_all(root);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn history_opt_in_requires_private_home_and_never_rewrites_raw_fallback() {
+        use profile_ledger::LedgerMode;
+        use std::os::unix::fs::PermissionsExt;
+        let dir=temp_dir("history-plan");
+        let primary="proxies:\n  - {name: fixture, type: anytls, server: 192.0.2.10, port: 443, password: fixture}\nproxy-groups:\n  - {name: Routes, type: select, proxies: [fixture]}\nrules: ['MATCH,Routes']\n";
+        let plan=prepare_profile_history_runtime(&dir,"fixture-a",primary,7890,false,"rule",
+            41234,"fixture-secret",LedgerMode::SitesAndLeafOutbounds);
+        match plan {
+            ProfileHistoryRuntimePlan::Normalized{config,home:Some(home),ledger_mode} => {
+                assert_eq!(ledger_mode,LedgerMode::SitesAndLeafOutbounds);
+                assert_eq!(home.path(),dir.join("profile-runtime-v1").join("fixture-a"));
+                let json:serde_json::Value=serde_json::from_str(&config).unwrap();
+                assert_eq!(json["traffic-ledger"],serde_json::json!({"enable":true,"hosts":true,"apps":false}));
+                assert_eq!(json["rules"][0],"MATCH,Routes");
+            }
+            _=>panic!("verified private plan expected"),
+        }
+        // Unsafe directory cannot enable history but the same normalized
+        // profile still receives a usable ledger-off runtime.
+        let collection=dir.join("profile-runtime-v1");
+        fs::set_permissions(&collection,fs::Permissions::from_mode(0o755)).unwrap();
+        let plan=prepare_profile_history_runtime(&dir,"fixture-b",primary,7890,false,"rule",
+            41234,"fixture-secret",LedgerMode::SitesAndLeafOutbounds);
+        match plan {
+            ProfileHistoryRuntimePlan::Normalized{config,home:None,ledger_mode} => {
+                assert_eq!(ledger_mode,LedgerMode::Off);
+                let json:serde_json::Value=serde_json::from_str(&config).unwrap();
+                assert_eq!(json["traffic-ledger"]["enable"],false);
+            }
+            _=>panic!("ordinary normalized proxy fallback expected"),
+        }
+        fs::set_permissions(&collection,fs::Permissions::from_mode(0o700)).unwrap();
+        let advanced="proxy-providers:\n  pool:\n    type: inline\n    payload: []\nrules: ['MATCH,DIRECT']\n";
+        let plan=prepare_profile_history_runtime(&dir,"fixture-c",advanced,7890,false,"rule",
+            41234,"fixture-secret",LedgerMode::SitesAndLeafOutbounds);
+        match plan {
+            ProfileHistoryRuntimePlan::RawFallback{config} => {
+                assert_eq!(config,patch_runtime_config(advanced,7890,false,"rule",41234,"fixture-secret"));
+                assert!(!collection.join("fixture-c").exists());
+            }
+            _=>panic!("unverified fallback must not open a history home"),
+        }
+        let _=fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn prepare_runtime_yaml_normalizes_and_strips_android_only_keys() {
         let sample = "\
@@ -1279,7 +1612,9 @@ dns:
         assert_eq!(parsed["secret"], "sec123");
         assert!(parsed.get("strict").is_none());
         assert!(parsed.get("logbook").is_none());
-        assert!(parsed.get("traffic-ledger").is_none());
+        assert_eq!(parsed["traffic-ledger"], serde_json::json!({
+            "enable":false,"hosts":false,"apps":false
+        }));
         assert!(parsed.get("connection-notes").is_none());
 
         let hy2 = &parsed["proxies"][0];

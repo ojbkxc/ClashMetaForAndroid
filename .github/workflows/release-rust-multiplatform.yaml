@@ -167,6 +167,16 @@ jobs:
           if [[ "${{ runner.os }}" == "Linux" ]]; then features+=(--no-default-features); fi
           cargo +"$RUST_VERSION" test --locked "${features[@]}" --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}"
 
+      - name: Verify stopped website candidate against pinned native Linux core
+        if: runner.os == 'Linux' && matrix.native_smoke
+        shell: bash
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          export LXSEEK_REAL_MEOW_TEST_BIN="$RUNNER_TEMP/meow-rs/target/${{ matrix.target }}/release/meow"
+          cargo +"$RUST_VERSION" test --locked --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml --target "${{ matrix.target }}" core::tests::website_candidate_pinned_native_loopback_readback -- --ignored --exact
+
       - name: Build lxseek-desktop
         shell: bash
         env:
