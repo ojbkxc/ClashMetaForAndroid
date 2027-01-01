@@ -1,11 +1,15 @@
 # Desktop native traffic history: scope and rollout contract
 
-Status: candidate, **not a production history endpoint**. The current shared
-desktop Web/GUI live traffic view is unchanged. Normalized desktop runtime
-configuration explicitly disables Meow's persistent ledger until the
-per-profile opt-in/startup/owner integration is verified. Advanced native YAML
-fallback is preserved as before: its original persistence behavior is not
-attested and it must not expose the new history feature.
+Status: native startup and preference candidate, **not a production history
+read/clear UI endpoint**. The current shared desktop Web/GUI live traffic
+view is unchanged. Normalized configuration defaults to ledger off. The
+authenticated history-preference management method persists an explicit
+per-profile request while the core is stopped; a successful response means
+the choice was saved for the next startup, not that any recording has
+started. Advanced native YAML fallback does not expose per-profile history. A
+parser-verified runtime-only override may explicitly turn native persistence
+off; if that override cannot be established, keep the previous fallback
+unchanged and do not attest that its original persistence is off.
 
 ## Native data and privacy
 
@@ -18,7 +22,7 @@ the standalone full core may enable that ledger when a controller is present.
 
 - The legacy desktop `core-work/traffic` may contain mixed subscriptions.
   Do not read, migrate, rename, merge or delete it through the new feature.
-- A future user-selected profile option may enable only site and leaf-outbound
+- An explicitly enabled profile option may enable only site and leaf-outbound
   recording in its own `profile-runtime-v1/<profile-id>` home. Default off.
   Render `traffic-ledger: {enable: true, hosts: true, apps: false}` explicitly
   only when a private home is verified. Opt-out renders all three false.
@@ -48,21 +52,29 @@ compromised same-UID process. Windows history admission remains unavailable
 until native ACL/reparse ownership acceptance is implemented; normal proxy
 behavior is unaffected.
 
-The actual runtime integration must use the selected `ProfileMeta.id` and
-explicit per-profile setting. Use the identical verified home for offline
-`-t -d` and the live child. Stage required Geo files in that home without
-sharing mutable caches or copying the legacy traffic directory. If the
-isolated plan cannot validate, keep the ordinary normalized proxy path with
-ledger explicitly off rather than sacrificing connectivity for statistics.
+The startup candidate uses the selected `ProfileMeta.id` and explicit
+per-profile setting. It uses the identical verified home for offline
+`-t -d` and the live child, writes the runtime config privately, and stages
+required Geo files in that home without copying the legacy traffic directory.
+If optional isolation preparation/validation fails, it falls back once
+before live spawn to ordinary normalized proxy with ledger explicitly off.
+It does not retry after an unconfirmed live process spawn.
 Raw YAML provider paths may depend on the existing shared core workdir;
-its parser-safe persistence override needs separate compatibility validation.
+For a single ordinary block mapping with unique decoded root keys and no
+root merge, a bounded event parser can replace or insert the exact
+traffic-ledger entry. It then reparses the edited text and requires all
+non-ledger events (including ordering and anchors) to match. Ambiguous
+documents are not changed; their persistence remains unverified. The pinned
+native acceptance test must confirm `enabled:false` and an untouched
+synthetic old shared database before claiming off for a supported fallback.
 
-After the existing CoreSupervisor owner is control-verified, capture exact
-PID, port, random secret, history mode and assigned home in its in-memory
-receipt. Revoke it with existing owner retirement and compare before and
-after an explicitly requested authenticated read. No browser/UI value
-can manufacture the receipt. Never expose controller secrets or file
-paths in UI. No API routes for this contract are added by this candidate.
+After the existing CoreSupervisor owner is control-verified, the candidate
+captures exact PID, port, random secret, history mode and assigned home in
+its in-memory receipt, rechecks ownership, and revokes it with existing
+owner retirement. No browser/UI value can manufacture that receipt.
+Never expose controller secrets or file paths in UI. The preference
+endpoint is not a data endpoint; read/clear remain private until the UI
+binds them to the current profile and service transition guard.
 
 Clear only after an explicit user confirmation for the exact selected
 profile/owner/home and while holding the actual service transition guard.
@@ -71,3 +83,20 @@ receipt and unchanged owner. No automatic clear on opt-out, stop, refresh
 or subscription change, and no writes to subscription quota/metadata.
 Offline/stopped-owner removal and native filesystem/SQLite verification
 remain separate acceptance items; do not improvise by unlinking a database.
+
+## Native acceptance fixture
+
+Run the opt-in native test using a verified pinned Linux Meow executable:
+
+```sh
+LXSEEK_REAL_MEOW_TEST_BIN=/path/to/verified/meow cargo test --no-default-features \\
+  --manifest-path platform/rust-desktop-app/Cargo.toml \\
+  core::tests::profile_ledger_pinned_native_loopback_isolation_and_authorized_clear -- --ignored --exact
+```
+
+The fixture binds only loopback HTTP CONNECT and HTTP origin listeners, with
+explicit local hosts and no OS proxy/TUN changes. It exercises the real
+validation/start, true transported bytes attributed to independent synthetic
+profiles, site and leaf-outbound ledger reads, disabled/unowned application
+view, opt-out, restart, explicit clear, and an unchanged legacy sentinel.
+It is separate from the ordinary synthetic preflight-failure fallback test.

@@ -97,6 +97,10 @@ pub struct ProfileMeta {
     pub subscription_info: Option<SubscriptionInfo>,
     #[serde(default)]
     pub selections: BTreeMap<String, String>,
+    /// Explicit per-profile preference, not a claim that the native ledger
+    /// actually opened or is recording.
+    #[serde(default)]
+    pub traffic_history_requested: bool,
 }
 
 /// Explicit public service projection: the stored subscription URL can carry
@@ -110,6 +114,7 @@ pub struct PublicProfileMeta {
     pub updated_at_epoch: u64,
     pub subscription_info: Option<SubscriptionInfo>,
     pub selections: BTreeMap<String, String>,
+    pub traffic_history_requested: bool,
 }
 
 impl ProfileMeta {
@@ -122,6 +127,7 @@ impl ProfileMeta {
             updated_at_epoch: self.updated_at_epoch,
             subscription_info: self.subscription_info.clone(),
             selections: self.selections.clone(),
+            traffic_history_requested: self.traffic_history_requested,
         }
     }
 }
@@ -225,6 +231,32 @@ impl ProfileStore {
         self.store_new_profile(name, &normalized, source_url, None)
     }
 
+    /// Never allocate an ID already owned by an existing profile, source
+    /// file, or orphaned private history home. Deleting a profile is not
+    /// permission to reuse its historical data for another subscription.
+    fn allocate_profile_id(&self, mut next: impl FnMut() -> String) -> Result<String,String> {
+        let profiles = self.list();
+        for _ in 0..16 {
+            let id = next();
+            validate_profile_id(&id)?;
+            if profiles.iter().any(|p| p.id == id) { continue; }
+            let paths = [
+                self.profile_yaml_path(&id)?,
+                self.data_dir.join("profile-runtime-v1").join(&id),
+            ];
+            let mut taken = false;
+            for path in paths {
+                match fs::symlink_metadata(path) {
+                    Ok(_) => { taken = true; break; }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err("无法核实新配置身份".to_string()),
+                }
+            }
+            if !taken { return Ok(id); }
+        }
+        Err("无法分配新的配置身份".to_string())
+    }
+
     fn store_new_profile(
         &self,
         name: &str,
@@ -243,7 +275,7 @@ impl ProfileStore {
         } else {
             name.trim().chars().take(80).collect()
         };
-        let id = generate_id();
+        let id = self.allocate_profile_id(generate_id)?;
         let path = self.profile_yaml_path(&id)?;
         atomic_write(&path, content.as_bytes())?;
 
@@ -255,6 +287,7 @@ impl ProfileStore {
             updated_at_epoch: now_epoch(),
             subscription_info,
             selections: BTreeMap::new(),
+            traffic_history_requested: false,
         };
         let mut list = self.list();
         list.insert(0, meta.clone());
@@ -357,6 +390,23 @@ impl ProfileStore {
         }
         meta.selections = selections;
         self.save_index(&list)
+    }
+
+    /// Only persist the explicit choice. No runtime restart, history read,
+    /// database creation or clearing occurs here. Service callers must hold
+    /// their existing profile-mutation lane.
+    pub fn set_traffic_history_requested(&self, id: &str, enabled: bool) -> Result<ProfileMeta, String> {
+        validate_profile_id(id)?;
+        let mut list = self.list();
+        let meta = list.iter_mut().find(|p| p.id == id)
+            .ok_or_else(|| "配置不存在".to_string())?;
+        if meta.traffic_history_requested == enabled {
+            return Ok(meta.clone());
+        }
+        meta.traffic_history_requested = enabled;
+        let result = meta.clone();
+        self.save_index(&list)?;
+        Ok(result)
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {
@@ -841,6 +891,51 @@ mod tests {
         assert_eq!(store.list().len(), 1);
         assert_eq!(store.read_active_yaml().unwrap().0.id, p1.id);
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn new_profile_id_does_not_reuse_orphan_history_or_source_identity() {
+        let dir = temp_dir("history-id");
+        let store = ProfileStore::new(dir.clone()).unwrap();
+        let existing = store.import_yaml("fixture","port: 7890\nmode: rule\n",None).unwrap();
+        let old_home = dir.join("profile-runtime-v1").join("fixture-retired");
+        fs::create_dir_all(&old_home).unwrap();
+        fs::write(old_home.join("synthetic.db"),b"old profile sentinel").unwrap();
+        let orphan = store.profile_yaml_path("fixture-orphan").unwrap();
+        fs::write(&orphan,b"source sentinel").unwrap();
+        let mut candidates = [existing.id,"fixture-retired".into(),"fixture-orphan".into(),"fixture-new".into()].into_iter();
+        let allocated = store.allocate_profile_id(||candidates.next().unwrap()).unwrap();
+        assert_eq!(allocated,"fixture-new");
+        assert_eq!(fs::read(old_home.join("synthetic.db")).unwrap(),b"old profile sentinel");
+        assert_eq!(fs::read(orphan).unwrap(),b"source sentinel");
+        assert!(store.allocate_profile_id(||"fixture-retired".into()).is_err());
+        let _=fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn traffic_history_choice_is_opt_in_per_profile_and_persists_without_touching_source() {
+        let dir = temp_dir("history-preference");
+        let store = ProfileStore::new(dir.clone()).unwrap();
+        let a = store.import_yaml("Alpha", "port: 7890\nmode: rule\n", None).unwrap();
+        let b = store.import_yaml("Beta", "mixed-port: 7891\nmode: global\n", None).unwrap();
+        assert!(!a.traffic_history_requested && !b.traffic_history_requested);
+        // Older persisted metadata has no history key and defaults off.
+        let mut legacy = serde_json::to_value(&a).unwrap();
+        legacy.as_object_mut().unwrap().remove("traffic_history_requested");
+        let decoded: ProfileMeta = serde_json::from_value(legacy).unwrap();
+        assert!(!decoded.traffic_history_requested);
+        let (_, before) = store.read_active_yaml().unwrap();
+        assert!(store.set_traffic_history_requested(&a.id, true).unwrap().traffic_history_requested);
+        let reopened = ProfileStore::new(dir.clone()).unwrap();
+        assert!(reopened.read_active_yaml().unwrap().0.traffic_history_requested);
+        assert_eq!(reopened.read_active_yaml().unwrap().1, before);
+        reopened.select(&b.id).unwrap();
+        assert!(!reopened.read_active_yaml().unwrap().0.traffic_history_requested);
+        assert!(reopened.set_traffic_history_requested("missing",true).is_err());
+        assert!(!reopened.set_traffic_history_requested(&a.id,false).unwrap().traffic_history_requested);
+        reopened.select(&a.id).unwrap();
+        assert!(!ProfileStore::new(dir.clone()).unwrap().read_active_yaml().unwrap().0.traffic_history_requested);
         let _ = fs::remove_dir_all(dir);
     }
 

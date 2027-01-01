@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [features]
 default = ["desktop-gui"]
+# Explicit local developer preview; never included by default.
+website-policy-preview = []
 # The portable Linux service uses --no-default-features. Keep the graphical
 # shell optional, sharing the same local Web UI and authenticated service.
 desktop-gui = ["dep:png", "dep:tao", "dep:wry", "dep:tray-icon"]

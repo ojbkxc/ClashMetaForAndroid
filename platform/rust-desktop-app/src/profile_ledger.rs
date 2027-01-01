@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 #[path = "traffic_history.rs"]
 mod history;
 pub(crate) use history::{Dimension, Period, Projection};
+pub(crate) use history::{Attribution, HistoryView};
+#[cfg(test)]
+pub(crate) use history::{CalendarBasis, utc_anchor};
 
 const ROOT: &str = "profile-runtime-v1";
 const MARKER: &str = "ledger-owner.json";
@@ -125,7 +128,7 @@ impl LedgerHome {
     }
 
     #[cfg(unix)]
-    fn verify(&self) -> Result<(), LedgerError> {
+    pub(crate) fn verify(&self) -> Result<(), LedgerError> {
         use std::os::unix::fs::MetadataExt;
         let root = fs::symlink_metadata(&self.data).map_err(|_| LedgerError::UnsafeStorage)?;
         if !root.is_dir() || root.file_type().is_symlink() || root.mode() & 0o022 != 0 ||
@@ -156,7 +159,7 @@ impl LedgerHome {
     }
 
     #[cfg(not(unix))]
-    fn verify(&self) -> Result<(), LedgerError> { Err(LedgerError::UnsupportedPlatform) }
+    pub(crate) fn verify(&self) -> Result<(), LedgerError> { Err(LedgerError::UnsupportedPlatform) }
 }
 
 #[cfg(unix)]
@@ -246,6 +249,14 @@ impl LedgerOwner {
         let owner = Self {home,pid,control_port:port,secret,mode};
         owner.check(owner.home.profile())?;
         Ok(owner)
+    }
+    /// Opaque, owner-generation-bound UI receipt; not an authentication secret.
+    pub(crate) fn confirmation_scope(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b"lxseek.desktop.history.clear.scope.v1\0");
+        h.update(self.secret.as_bytes());
+        format!("{:x}", h.finalize())
     }
     fn client(&self) -> MeowApiClient { MeowApiClient::new(self.control_port,self.secret.clone()) }
     fn check(&self, profile: &str) -> Result<(),LedgerError> {

@@ -2,6 +2,13 @@
 //! The actual publisher/manager/worker binaries come from the installer.
 //! No fallback to Cargo's binary path; never shipped in a host archive.
 use super::*;
+use lxseek_rust_plugin_contract::{
+    EntryPoint, LicenseId, PluginAbi, PluginCapability, PluginId, PluginKind, PluginVersion,
+    RankManifestFields, SignerId,
+};
+use lxseek_rust_plugin_release_prep::{
+    prepare_rank_release, REVIEWED_RANK_CEILINGS, REVIEWED_RANK_HOST_API,
+};
 use std::os::unix::fs::MetadataExt;
 
 struct VerifiedFile {
@@ -115,8 +122,39 @@ pub(super) fn publisher_rank_pack(f: &Fixture, wasm: &[u8]) -> Vec<u8> {
         64 * 1024,
         false,
     );
-    let manifest = rank_cli_tests::rank_manifest(wasm, source.digest);
-    let manifest_sha = Digest::of(manifest.as_bytes()).hex();
+    // Actual release preflight of the exact normalized guest/module and
+    // exact explicit source artifact; static Wasmi checks only in this
+    // test executable, never in the metadata/rank-host production manager.
+    let materials = prepare_rank_release(
+        RankManifestFields {
+            id: PluginId::parse(rank_cli_tests::RANK_ID).unwrap(),
+            version: PluginVersion::parse("1.0.0").unwrap(),
+            signer_id: SignerId::parse(SIGNER).unwrap(),
+            license: LicenseId::parse("GPL-3.0-only").unwrap(),
+            kind: PluginKind::CoreWasm,
+            abi: PluginAbi::Core1V1,
+            entrypoint: EntryPoint::RankHint,
+            capability: PluginCapability::RankHint,
+            host_api: REVIEWED_RANK_HOST_API,
+            ceilings: REVIEWED_RANK_CEILINGS,
+        },
+        wasm,
+        &source.bytes,
+    )
+    .expect("actual normalized release material preflight");
+    let manifest = materials.manifest_bytes();
+    // Keep the independent existing exact wire oracle; do not accept an
+    // accidental schema/permission change merely because both new paths agree.
+    assert_eq!(
+        manifest,
+        rank_cli_tests::rank_manifest(wasm, source.digest).as_bytes()
+    );
+    assert_eq!(materials.payload_receipt().bytes, wasm.len());
+    assert_eq!(materials.payload_receipt().sha256, Digest::of(wasm));
+    assert_eq!(materials.source_receipt().bytes, source.bytes.len());
+    assert_eq!(materials.source_receipt().sha256, source.digest);
+    assert_eq!(materials.manifest_receipt().sha256, Digest::of(manifest));
+    let manifest_sha = materials.manifest_receipt().sha256.hex();
     let public_key: String = key()
         .verifying_key()
         .to_bytes()
@@ -124,7 +162,7 @@ pub(super) fn publisher_rank_pack(f: &Fixture, wasm: &[u8]) -> Vec<u8> {
         .map(|b| format!("{b:02x}"))
         .collect();
     let id = rank_cli_tests::RANK_ID;
-    f.write("author-manifest.json", manifest.as_bytes());
+    f.write("author-manifest.json", manifest);
     f.write("author-payload.wasm", wasm);
     f.write("author-source.rs", &source.bytes);
     let executable = publisher();
@@ -171,7 +209,15 @@ pub(super) fn publisher_rank_pack(f: &Fixture, wasm: &[u8]) -> Vec<u8> {
     let message = fs::read(&message_path).unwrap();
     assert_eq!(
         message,
-        manifest_signing_message(manifest.as_bytes()).unwrap()
+        manifest_signing_message(manifest).unwrap()
+    );
+    // Independently check the actual installed publisher output against
+    // the preflight's exact unsigned domain-separated signing message.
+    assert_eq!(message, materials.signing_message_bytes());
+    assert_eq!(materials.signing_message_receipt().bytes, message.len());
+    assert_eq!(
+        materials.signing_message_receipt().sha256,
+        Digest::of(&message)
     );
     assert_eq!(prepared["operation"], "prepared");
     assert_eq!(prepared["output_sha256"], Digest::of(&message).hex());

@@ -341,6 +341,7 @@ def run(a):
         "guest_source_sha256": a.guest_source_sha256,
         "test_executable_sha256": a.test_sha256,
         "local_cli_tests": 9,
+        "installed_release_preflight_exact_manifest_message_verified": True,
         "installed_publisher_prepare_detached_fixture_assemble_verify": True,
         "installed_rank_pty_worker_readback": True,
         "bad_permissions_and_no_overwrite_recovery": True,

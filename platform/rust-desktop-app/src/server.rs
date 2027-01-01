@@ -18,6 +18,8 @@ use std::time::Duration;
 mod dns_cache;
 #[path = "traffic.rs"]
 mod traffic;
+#[path = "history_api.rs"]
+mod history_api;
 #[path = "route_rules.rs"]
 mod route_rules;
 pub use traffic::TrafficTracker;
@@ -42,6 +44,8 @@ pub struct AppState {
     pub profiles: ProfileStore,
     pub traffic: Arc<Mutex<TrafficTracker>>,
     pub transitions: Arc<Mutex<()>>,
+    #[cfg(feature = "website-policy-preview")]
+    pub(crate) website_preview: Arc<Mutex<crate::website_preview::WebsitePreview>>,
     pub token: String,
     pub service_port: u16,
     pub service_mode: bool,
@@ -96,12 +100,14 @@ impl AppState {
         let result = (|| {
             let (meta, yaml) = self.profiles.read_active_yaml()?;
             let settings = self.profiles.load_settings();
-            let snap = self.core.start(
+            let snap = self.core.start_profile(
+                &meta.id,
                 &meta.name,
                 &yaml,
                 settings.mixed_port,
                 settings.allow_lan,
                 &settings.mode,
+                meta.traffic_history_requested,
             )?;
             if let Ok(mut t) = self.traffic.lock() {
                 t.reset();
@@ -674,6 +680,31 @@ fn fetch_exit_via_proxy(port: u16) -> Result<serde_json::Value, &'static str> {
 }
 
 fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    #[cfg(feature = "website-policy-preview")]
+    if req.method == "POST" && req.path.starts_with("/api/website-preview/") {
+        // Authentication was already checked by handle_connection. Every
+        // explicit edit/confirmation/receipt is fenced against the existing
+        // service owner and profile mutations, including tray and boot.
+        let _guard = match state.transition() {
+            Ok(guard) => guard,
+            Err(_) => return write_err(stream, "409 Conflict", "website_transition_busy"),
+        };
+        if state.core.is_closing() {
+            return write_err(stream, "409 Conflict", "website_core_closing");
+        }
+        let result = state.website_preview.lock().map_err(|_| ("409 Conflict", "website_state_unavailable"))
+            .and_then(|mut preview| preview.handle(&req.path, &req.body, &state.profiles, &state.core));
+        if req.path == "/api/website-preview/apply" {
+            if result.is_ok() {
+                if let Ok(mut traffic) = state.traffic.lock() { traffic.reset(); }
+            }
+            (state.on_sync_tray)();
+        }
+        return match result {
+            Ok(receipt) => write_json(stream, "200 OK", &receipt),
+            Err((status, code)) => write_err(stream, status, code),
+        };
+    }
     // Keep configuration/control mutations in the same non-blocking lane as
     // tray/start/stop/close. Start/stop/quit acquire that lane in their wrappers.
     let _mutation = if req.method == "POST"
@@ -690,6 +721,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 | "/api/profiles/refresh"
                 | "/api/profiles/select"
                 | "/api/profiles/delete"
+                | "/api/profiles/history-preference"
                 | "/api/settings"
         ) {
         let guard = match state.transition() {
@@ -704,6 +736,17 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
         None
     };
     match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/api/traffic/history/read") | ("POST", "/api/traffic/history/clear") => {
+            let result = if req.path.ends_with("/read") {
+                history_api::read(state, &req.body)
+            } else {
+                history_api::clear(state, &req.body)
+            };
+            match result {
+                Ok(data) => write_json(stream, "200 OK", &data),
+                Err((status, message)) => write_err(stream, status, message),
+            }
+        }
         ("GET", "/api/dns-cache") => {
             let query = dns_cache::DnsCacheQuery::new(
                 extract_query_param(&req.query, "search"),
@@ -1107,6 +1150,18 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Ok(b) => b,
                 Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
             };
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            if body.enabled {
+                let current = std::fs::canonicalize(state.profiles.data_dir()).ok();
+                let default = std::fs::canonicalize(crate::core::default_data_dir()).ok();
+                if !autostart::login_registration::enable_admitted(
+                    current.is_some() && current == default,
+                    state.core.snapshot().phase == "stopped",
+                    || state.profiles.autostart_profile_valid(),
+                ) {
+                    return write_err(stream, "409 Conflict", "请使用默认数据目录中有效的订阅并先停止核心，再注册登录自启");
+                }
+            }
             #[cfg(target_os = "linux")]
             if body.enabled && !autostart::linux_user_service::allow_desktop_login(state.profiles.data_dir()) {
                 return write_err(stream, "409 Conflict", "用户服务自启已开启或状态未确认，请先处理该服务");
@@ -1199,6 +1254,29 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                     "state": state.state_json(),
                 }),
             );
+        }
+        ("POST", "/api/profiles/history-preference") => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Body {
+                id: String,
+                enabled: bool,
+            }
+            let body: Body = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(_) => return write_err(stream, "400 Bad Request", "invalid JSON"),
+            };
+            // A preference cannot silently restart an owned proxy or imply
+            // that the current process changed its recording mode.
+            if state.core.snapshot().phase != "stopped" {
+                return write_err(stream, "409 Conflict", "请先停止代理再修改历史统计");
+            }
+            match state.profiles.set_traffic_history_requested(&body.id, body.enabled) {
+                Ok(meta) => write_json(stream, "200 OK", &serde_json::json!({
+                    "ok": true, "profile": meta.public_view(), "applies_next_start": true,
+                })),
+                Err(_) => write_err(stream, "400 Bad Request", "历史统计设置未保存"),
+            }
         }
         ("POST", "/api/profiles/select") => {
             #[derive(Deserialize)]
@@ -1350,6 +1428,13 @@ mod tests {
     fn test_state_with_restore(
         restore: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
     ) -> (AppState, std::path::PathBuf) {
+        test_state_with_mode(true, restore)
+    }
+
+    fn test_state_with_mode(
+        service_mode: bool,
+        restore: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+    ) -> (AppState, std::path::PathBuf) {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
         let dir =
@@ -1363,9 +1448,11 @@ mod tests {
             profiles,
             traffic: Arc::new(Mutex::new(TrafficTracker::default())),
             transitions: Arc::new(Mutex::new(())),
+            #[cfg(feature = "website-policy-preview")]
+            website_preview: Arc::new(Mutex::new(crate::website_preview::WebsitePreview::default())),
             token: "secret-tok-abc".to_string(),
             service_port: port,
-            service_mode: true,
+            service_mode,
             has_tray: false,
             on_show_window: Arc::new(|| {}),
             on_sync_tray: Arc::new(|| {}),
@@ -1384,6 +1471,157 @@ mod tests {
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         out
+    }
+
+    #[cfg(all(target_os="linux",feature="website-policy-preview"))]
+    #[test]
+    fn website_preview_api_confirmation_and_native_receipt() {
+        // Independent process-global launcher authority, as with the other
+        // website lifecycle fixture. Child must run assertions and leave marker.
+        let dir=std::env::temp_dir().join(format!("lxseek-preview-api-{}-{}",std::process::id(),
+            crate::runtime_security::secure_hex::<12>(|b|getrandom::getrandom(b).map_err(|_|())).unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        let mut child=std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","server::tests::website_preview_api_fixture","--ignored","--test-threads=1"])
+            .env("LXSEEK_PREVIEW_API_DIR",&dir).spawn().unwrap();
+        let deadline=std::time::Instant::now()+Duration::from_secs(90);
+        let status=loop {
+            match child.try_wait() {
+                Ok(Some(s))=>break Some(s),
+                Ok(None) if std::time::Instant::now()<deadline=>thread::sleep(Duration::from_millis(20)),
+                _=>{let _=child.kill();let _=child.wait();break None}
+            }
+        };
+        let marker=std::fs::read_to_string(dir.join("api-complete")).ok();
+        let _=std::fs::remove_dir_all(&dir);
+        assert!(status.is_some_and(|s|s.success()) && marker.as_deref()==Some("verified-api"),
+            "isolated website preview API fixture failed or did not run");
+    }
+
+    #[cfg(all(target_os="linux",feature="website-policy-preview"))]
+    #[test]
+    #[ignore="run by isolated website preview API wrapper"]
+    fn website_preview_api_fixture() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir=std::path::PathBuf::from(std::env::var_os("LXSEEK_PREVIEW_API_DIR").unwrap());
+        let profiles=ProfileStore::new(dir.clone()).unwrap();
+        let source="mode: rule\nproxies:\n  - {name: Special, type: anytls, server: 127.0.0.1, port: 24444, password: 'fixture-only', sni: fixture.invalid}\nproxy-groups:\n  - {name: Routes, type: select, proxies: [Special]}\nrules:\n  - MATCH,Routes\n";
+        let profile=profiles.import_yaml("A",source,None).unwrap();
+        let other=profiles.import_yaml("B",source,None).unwrap();
+        let executable=dir.join("mock-core");
+        let script=r#"#!/usr/bin/env python3
+import json, sys, pathlib, http.server
+v=json.loads(pathlib.Path(sys.argv[sys.argv.index("-f")+1]).read_text())
+assert v["rules"]==["DOMAIN,web.example.com,Special","MATCH,Routes"]
+assert v["mode"]=="rule" and not v["allow-lan"]
+if "-t" in sys.argv: sys.exit(0)
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("Authorization")!="Bearer "+v["secret"]:
+            self.send_error(401); return
+        if self.path=="/version": data={"version":"fixture"}
+        elif self.path=="/configs": data={"mode":"rule","mixed-port":v["mixed-port"]}
+        elif self.path=="/rules": data={"rules":[
+          {"index":0,"type":"Domain","payload":"web.example.com","proxy":"Special","extra":{"disabled":False}},
+          {"index":1,"type":"Match","payload":"","proxy":"Routes","extra":{"disabled":False}}]}
+        elif self.path=="/proxies": data={"proxies":{"Special":{"name":"Special","type":"AnyTLS","provider-name":""}}}
+        else: self.send_error(404); return
+        body=json.dumps(data).encode()
+        self.send_response(200); self.send_header("Content-Length",str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self,*args): pass
+host,port=v["external-controller"].rsplit(":",1)
+assert host=="127.0.0.1"
+http.server.HTTPServer((host,int(port)),Handler).serve_forever()
+"#;
+        std::fs::write(&executable,script).unwrap();
+        std::fs::set_permissions(&executable,std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut preview=crate::website_preview::WebsitePreview::default();
+        preview.fixture_binary=Some(executable);
+        let (listener,port)=bind_loopback_listener(0).unwrap();
+        let st=AppState {
+            core:CoreSupervisor::new(dir.clone()),profiles:profiles.clone(),
+            traffic:Arc::new(Mutex::new(TrafficTracker::default())),transitions:Arc::new(Mutex::new(())),
+            website_preview:Arc::new(Mutex::new(preview)),
+            restore_proxy_fixture:None,
+            token:"preview-local-fixture".into(),service_port:port,service_mode:true,has_tray:false,
+            on_show_window:Arc::new(||{}),on_sync_tray:Arc::new(||{}),on_quit:Arc::new(||{}),
+            shutdown:Arc::new(AtomicBool::new(false)),
+        };
+        spawn_server(listener,st.clone());
+        let post=|path:&str,body:Value,auth:bool| {
+            let body=body.to_string();
+            let token=if auth {"X-Lxseek-Token: preview-local-fixture\r\n"} else {""};
+            let mut stream=TcpStream::connect(("127.0.0.1",port)).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            write!(stream,"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{token}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            let mut response=String::new();
+            stream.read_to_string(&mut response).unwrap();
+            let (header,body)=response.split_once("\r\n\r\n").unwrap();
+            let result:Value=serde_json::from_str(body).unwrap();
+            (header.split_whitespace().nth(1).unwrap().parse::<u16>().unwrap(),result)
+        };
+        let empty=||serde_json::json!({});
+        assert_eq!(post("/api/website-preview/inspect",empty(),false).0,401);
+        let (status,initial)=post("/api/website-preview/inspect",empty(),true);
+        assert_eq!(status,200);
+        assert_eq!(initial["profileId"],profile.id);
+        assert_eq!(initial["targets"],serde_json::json!(["Special"]));
+        assert!(!initial.to_string().contains("fixture-only"));
+        assert!(!initial.to_string().contains("fingerprint"));
+        let (status,saved)=post("/api/website-preview/save",serde_json::json!({
+            "nonce":initial["editNonce"],"expectedRevision":null,
+            "rows":[{"host":"web.example.com","target":"Special"}]}),true);
+        assert_eq!(status,200);
+        assert_eq!(saved["draftOnly"],true);
+        assert!(!st.core.snapshot().running);
+        let revision=saved["revision"].clone();
+        let prepare=|| {
+            let (status,basis)=post("/api/website-preview/inspect",empty(),true);
+            assert_eq!(status,200); assert_eq!(basis["revision"],revision);
+            let (status,receipt)=post("/api/website-preview/prepare",serde_json::json!({
+                "nonce":basis["editNonce"],"expectedRevision":revision}),true);
+            assert_eq!(status,200);assert_eq!(receipt["confirmationRequired"],true);
+            assert!(!st.core.snapshot().running);receipt["applyNonce"].clone()
+        };
+        let first=prepare();
+        assert_eq!(post("/api/website-preview/apply",serde_json::json!({"nonce":"wrong","confirm":true}),true).0,409);
+        assert_eq!(post("/api/website-preview/apply",serde_json::json!({"nonce":first,"confirm":false}),true).0,409);
+        assert_eq!(post("/api/website-preview/apply",serde_json::json!({"nonce":first,"confirm":true}),true).0,409);
+        let stale=prepare();
+        profiles.select(&other.id).unwrap();
+        assert_eq!(post("/api/website-preview/apply",serde_json::json!({"nonce":stale,"confirm":true}),true).0,409);
+        assert!(!st.core.snapshot().running);
+        profiles.select(&profile.id).unwrap();
+        let nonce=prepare();
+        let (status,applied)=post("/api/website-preview/apply",serde_json::json!({"nonce":nonce,"confirm":true}),true);
+        assert_eq!(status,200,"{applied}");
+        assert_eq!(applied["nativeReadback"],true);
+        assert!(st.core.snapshot().running);
+        let verified=post("/api/website-preview/status",empty(),true);
+        assert_eq!(verified.1["session"],"verified");
+        assert_eq!(post("/api/website-preview/apply",serde_json::json!({"nonce":nonce,"confirm":true}),true).0,409);
+        assert_eq!(post("/api/core/stop",empty(),true).0,200);
+        assert_eq!(post("/api/website-preview/status",empty(),true).1["session"],"none");
+        assert_eq!(profiles.read_active_yaml().unwrap().1,source);
+        let (_,retained)=post("/api/website-preview/inspect",empty(),true);
+        assert_eq!(retained["revision"],revision);
+        assert_eq!(retained["rows"][0]["host"],"web.example.com");
+        st.shutdown.store(true,Ordering::Relaxed);
+        std::fs::write(dir.join("api-complete"),"verified-api").unwrap();
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn login_registration_denied_in_isolated_desktop_without_default_valid_profile() {
+        let (st, dir) = test_state_with_mode(false, Arc::new(|| Ok(())));
+        let body = r#"{"enabled":true}"#;
+        let response = send_raw(st.service_port, &format!(
+            "POST /api/autostart HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Lxseek-Token: secret-tok-abc\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            st.service_port, body.len(), body));
+        assert!(response.starts_with("HTTP/1.1 409"), "invalid profile must be rejected before touching login registration");
+        assert_eq!(st.core.snapshot().phase, "stopped");
+        st.shutdown.store(true, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1676,6 +1914,59 @@ mod tests {
         assert!(json["autostart"]["enabled"].is_null());
         st.shutdown.store(true, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn history_preference_is_authenticated_explicit_and_does_not_start_or_clear() {
+        let (st, dir) = test_state();
+        let port = st.service_port;
+        let profile = st.profiles.import_yaml("fixture", "port: 7890\nmode: rule\n", None).unwrap();
+        let body = serde_json::json!({"id":profile.id,"enabled":true}).to_string();
+        for (auth,expected) in [(false,"401"),(true,"200")] {
+            let token=if auth {"X-Lxseek-Token: secret-tok-abc\r\n"} else {""};
+            let response=send_raw(port,&format!(
+                "POST /api/profiles/history-preference HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{token}Content-Length: {}\r\n\r\n{body}",body.len()
+            ));
+            assert!(response.starts_with(&format!("HTTP/1.1 {expected}")));
+            if auth {
+                assert!(response.contains("\"traffic_history_requested\":true"));
+                assert!(response.contains("\"applies_next_start\":true"));
+            } else {
+                assert!(!st.profiles.read_active_yaml().unwrap().0.traffic_history_requested);
+            }
+        }
+        assert!(st.profiles.read_active_yaml().unwrap().0.traffic_history_requested);
+        assert_eq!(st.core.snapshot().phase,"stopped");
+        assert!(!st.profiles.data_dir().join("profile-runtime-v1").exists());
+        st.shutdown.store(true,Ordering::Relaxed);
+        let _=std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn history_http_rejects_unauthorized_invalid_and_unowned_requests() {
+        let (st, dir)=test_state();
+        let port=st.service_port;
+        let read=r#"{"id":"fixture","period":"today","dimension":"website"}"#;
+        let clear=format!(r#"{{"id":"fixture","scope":"{}","confirmed":true}}"#, "a".repeat(64));
+        for (path, body, auth, expected) in [
+            ("read",read,false,"401"),
+            ("read",r#"{"id":"fixture","period":"today","dimension":"application"}"#,true,"400"),
+            ("read",read,true,"409"),
+            ("clear",&clear,false,"401"),
+            ("clear",r#"{"id":"fixture","scope":"x","confirmed":false}"#,true,"400"),
+            ("clear",&clear,true,"409"),
+        ] {
+            let token=if auth {"X-Lxseek-Token: secret-tok-abc\r\n"} else {""};
+            let response=send_raw(port,&format!(
+                "POST /api/traffic/history/{path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{token}Content-Length: {}\r\n\r\n{body}",body.len()
+            ));
+            assert!(response.starts_with(&format!("HTTP/1.1 {expected}")), "{response}");
+            assert!(!response.contains("\"total\""));
+            assert!(!response.contains("\"rows\""));
+        }
+        assert!(!st.profiles.data_dir().join("profile-runtime-v1").exists());
+        st.shutdown.store(true,Ordering::Relaxed);
+        let _=std::fs::remove_dir_all(dir);
     }
 
     #[test]

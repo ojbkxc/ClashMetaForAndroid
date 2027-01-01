@@ -22,19 +22,66 @@ from pinned_jvm import verified_paths
 SOURCE_SHA = "9563ec925877ae826c5a6bc038a0233ac6509c47a473d0e9a81b144a0a2d9feb"
 RECEIPT = "ANDROID_PURPOSE_HOST_JNI_AND_TYPED_READBACK_OK: synthetic only; no TUN"
 TEST = "purpose_cross_layer_fixture::jni_prepared_rules_match_guarded_owner_without_cache"
+PHASES = ("JVM", "SOURCE_IDENTITY", "LIBRARY", "INIT", "JNI_COMPOSE", "DECODE", "DUPLICATE_UID", "HOME", "VALIDATE", "STAGED", "ENGINE_START", "RULE_READBACK", "WRONG_TARGET_REJECTED", "GLOBAL_READBACK", "RULE_RESTORED", "STOPPED", "IDENTITY_MATRIX", "RECEIPT")
+JAVA_FAILURES = frozenset((
+    "java.lang.IllegalStateException", "java.lang.IllegalArgumentException",
+    "java.lang.AssertionError", "java.lang.UnsatisfiedLinkError", "java.lang.NoClassDefFoundError",
+    "java.lang.ClassNotFoundException", "java.lang.NullPointerException",
+    "java.lang.ExceptionInInitializerError", "java.lang.SecurityException",
+    "java.io.IOException", "java.net.ConnectException", "java.net.SocketTimeoutException",
+    "kotlin.KotlinNullPointerException", "kotlin.UninitializedPropertyAccessException",
+    "kotlinx.serialization.SerializationException", "kotlinx.serialization.json.internal.JsonDecodingException",
+    "com.github.kr328.clash.core.rust.RustControlException",
+))
+JAVA_FILES = ("PurposeCrossLayer.kt", "RustPurposePrepared.kt", "RustPurposeReadback.kt",
+              "RustControlHttp.kt", "AppIdentityVerifier.kt", "RustNodeShares.kt")
+
+
+def phases(stdout):
+    return [name for name in re.findall(r"^ANDROID_PURPOSE_PHASE:([A-Z_]+)$", stdout, re.MULTILINE)
+            if name in PHASES]
+
+
+def safe_failure(stage, stdout, stderr):
+    # Finite phase/classes and allowlisted synthetic fixture source line
+    # coordinates only. Never include exception messages, URLs, native logs,
+    # controller bodies, config receipt or generated controller bearer.
+    if stage == "host-jni":
+        done = phases(stdout)
+        failure = re.search(r'^Exception in thread "main" ([\w.$]+)', stderr, re.MULTILINE)
+        category = failure.group(1) if failure and failure.group(1) in JAVA_FAILURES else "OTHER"
+        locations = []
+        for file, number in re.findall(r"\(([A-Za-z]+\.kt):(\d{1,5})\)", stderr):
+            if file in JAVA_FILES and (file, number) not in locations:
+                locations.append((file, number))
+                if len(locations) == 4:
+                    break
+        details = [f"last_phase={done[-1] if done else 'NONE'}", f"exception={category}"]
+        details.extend(f"at={file}:{number}" for file, number in locations)
+        if category == "java.lang.UnsatisfiedLinkError":
+            from test_pure_meow_loader import jni_load_failure
+            code, family = jni_load_failure(stderr)
+            details.extend((f"jni_load={code}", f"family={family}"))
+        return "host fixture diagnostic: " + " ".join(details)
+    if stage == "native-matcher":
+        location = re.search(r"purpose_cross_layer_fixture\.rs:(\d{1,5})", stdout + stderr)
+        return "native matcher diagnostic: " + (f"fixture_line={location.group(1)}" if location else "no fixture line")
+    return f"{stage} diagnostic: subprocess failed before runtime receipt"
+
 
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run(argv, *, cwd, env):
+def run(argv, *, cwd, env, stage="build"):
     result = subprocess.run([str(p) for p in argv], cwd=cwd, env=env, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
                             timeout=2400)
     if result.returncode:
         # Only fixed synthetic inputs, but never print private receipt/body/token.
-        raise RuntimeError(f"fixture subprocess failed: {Path(argv[0]).name}; exit {result.returncode}")
+        print(safe_failure(stage, result.stdout, result.stderr), flush=True)
+        raise RuntimeError(f"fixture subprocess failed: {stage}; exit {result.returncode}")
     return result.stdout
 
 
@@ -121,8 +168,9 @@ def main():
         stdout = run(["java", "-ea", "-Xcheck:jni", "-Xss1m",
                       "-cp", os.pathsep.join(map(str, [jar, classes, *runtime_jars])),
                       "com.github.kr328.clash.core.rust.PurposeCrossLayerKt",
-                      libs[0], primary, private / "meow", receipt], cwd=private, env=env)
-        if stdout.splitlines().count(RECEIPT) != 1 or not receipt.is_file():
+                      libs[0], primary, private / "meow", receipt], cwd=private, env=env, stage="host-jni")
+        if (stdout.splitlines().count(RECEIPT) != 1 or tuple(phases(stdout)) != PHASES
+                or not receipt.is_file()):
             raise RuntimeError("no complete actual host JNI and typed controller readback receipt")
         envelope = json.loads(receipt.read_bytes())
         runtime = envelope["wire"]["yaml"].encode("utf-8")
@@ -131,7 +179,7 @@ def main():
             raise RuntimeError("synthetic receipt identity mismatch")
         env["CMFA_PURPOSE_SYNTHETIC_RECEIPT"] = str(receipt)
         native = run(["rustup", "run", TOOLCHAIN, "cargo", "test", "--locked", "--offline", "--lib",
-                      TEST, "--", "--exact", "--format", "pretty", "--test-threads=1"], cwd=crate, env=env)
+                      TEST, "--", "--exact", "--format", "pretty", "--test-threads=1"], cwd=crate, env=env, stage="native-matcher")
         if (re.findall(r"^test (\S+) \.\.\. ok$", native, re.MULTILINE) != [TEST] or
                 not re.search(r"^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured;", native, re.MULTILINE)):
             raise RuntimeError("no complete pinned matcher receipt")

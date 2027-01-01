@@ -225,3 +225,30 @@ cargo test --locked --release --features local-cli
 This provides a finite standalone Linux management entry point, not a
 released host service, production trust policy, Android runtime or
 Windows/macOS storage adapter.
+
+
+### Actual installed-author fixture: exact release-preparation handoff
+
+The optional `installed-host-fixture` test feature alone selects the
+existing offline `rust-plugin-release-prep/rank-manifest` library for
+static preflight of the actual normalized compiled guest and exact selected
+source-artifact bytes. It compares the canonical manifest to the independent
+existing rank wire oracle, verifies source/payload/manifest receipts, and
+compares the exact domain-separated unsigned message with the actual
+separately installed offline publisher's output. The existing public
+test-only key signs that exact message in memory, tampered signature is
+refused, publisher assembles/verifies signed bytes, and existing installed
+rank owner PTY/worker/install-disable-reopen/readback tests continue on
+the same pack. This joins preflight and actual signed lifecycle evidence;
+no source-tree/compiler provenance, real production key, publication,
+platform browser/SIM support, or live proxy is claimed.
+
+The test executable may include Wasmi for static inspection; this is not
+a production manager dependency or guest execution by the preflight.
+Before packing, the bundle job checks actual selected production
+`local-cli` and `rank-cli` dependency graphs reject release-prep and
+WASM runtime dependencies. Actual worker remains the independent
+existing optional runtime. Base app/Android, standalone viewer, manager
+default and release channels are unchanged. Regenerate/review the
+independent manager Cargo.lock for its new optional fixture-only dependency
+before locked tests; do not silently change production pins.

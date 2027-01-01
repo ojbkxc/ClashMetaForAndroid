@@ -35,6 +35,10 @@
           <svg class="icon" viewBox="0 0 24 24"><path d="M4 7h11l-3-3M20 17H9l3 3"/></svg>
           <span>连接</span>
         </button>
+        <button class="desktop-nav-btn" data-tab="history">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M4 20V10m5 10V4m6 16V13m5 7V7"/></svg>
+          <span>流量历史</span>
+        </button>
         <button class="desktop-nav-btn" data-tab="dns">
           <svg class="icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 7h1M8 17h1M12 7h5M12 17h5"/></svg>
           <span>DNS</span>
@@ -252,6 +256,29 @@
               <tbody id="dns-tbody"></tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <!-- 独立订阅历史：主动查询，不后台刷新。 -->
+      <section class="panel" id="tab-history" hidden>
+        <header class="panel-header">
+          <div><h1>流量历史</h1><p class="small">仅当前订阅 · 本机统计 · UTC 日期</p></div>
+          <button class="btn" id="btn-read-history" disabled>读取历史</button>
+        </header>
+        <div class="card">
+          <div class="section-title"><h3>历史记录</h3><button class="btn compact" id="btn-history-opt" disabled>下次启动记录</button></div>
+          <p class="small" id="history-preference">默认关闭历史统计。</p>
+          <p class="small">只记录网站域名/IP 与实际出口，不记录应用身份。关闭不会自动清除已有历史；内核在后续写入时清理超期数据。</p>
+        </div>
+        <div class="form-grid">
+          <label>时间 <select id="history-period"><option value="today">今日</option><option value="this_month">本月</option><option value="last_month">上月</option></select></label>
+          <label>排行 <select id="history-dimension"><option value="website">网站</option><option value="leaf_outbound">实际出口</option></select></label>
+          <button class="btn compact" id="btn-clear-history" disabled>清除历史</button>
+        </div>
+        <p class="small" id="history-status" role="status" aria-live="polite">核心就绪后，点击读取对应订阅的历史。</p>
+        <p id="history-total"></p>
+        <div class="conn-table-wrap" id="history-table-wrap" hidden>
+          <table class="conn-table"><thead><tr><th>归属</th><th>上传</th><th>下载</th></tr></thead><tbody id="history-tbody"></tbody></table>
         </div>
       </section>
 

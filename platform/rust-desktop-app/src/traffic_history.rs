@@ -50,7 +50,7 @@ impl Day {
         Ok(Self { year, month, day })
     }
 
-    fn wire(self) -> String {
+    pub(crate) fn wire(self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 }

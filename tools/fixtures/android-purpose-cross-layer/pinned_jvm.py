@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 MAVEN = "https://repo.maven.apache.org/maven2"
 ARTIFACTS = (
@@ -21,6 +22,7 @@ ARTIFACTS = (
 )
 RUNTIME_NAMES = {"kotlin-stdlib", "annotations", "kotlinx-serialization-core-jvm", "kotlinx-serialization-json-jvm"}
 MAX_JAR = 128 * 1024 * 1024
+MAX_FETCH_ATTEMPTS = 3
 
 
 def verified_jar(path, expected):
@@ -34,8 +36,10 @@ def verified_jar(path, expected):
             if length > MAX_JAR:
                 raise RuntimeError("pinned artifact too large")
             digest.update(block)
-    if digest.hexdigest() != expected:
-        raise RuntimeError(f"pinned Maven SHA256 mismatch: {path.name}")
+    actual = digest.hexdigest()
+    if actual != expected:
+        raise RuntimeError(f"pinned Maven SHA256 mismatch: {path.name}; "
+                           f"bytes={length} expected={expected} actual={actual}")
     return path
 
 
@@ -51,6 +55,50 @@ def verified_paths(root):
     return compiler, runtime
 
 
+def verify_download(result, staged, digest):
+    # curl --fail does not reject HTTP 206 by itself; require the complete
+    # representation, and independently verify exact bytes with pinned SHA256.
+    if result.returncode != 0:
+        raise RuntimeError(f"curl exit {result.returncode}")
+    fields = result.stdout.strip().split()
+    if len(fields) != 2 or fields[0] != "200" or not fields[1].isascii() or not fields[1].isdigit():
+        status = fields[0] if fields and len(fields[0]) == 3 and fields[0].isascii() and fields[0].isdigit() else "unknown"
+        raise RuntimeError(f"expected complete HTTP 200 response; status={status}")
+    if not staged.is_file() or int(fields[1]) != staged.stat().st_size:
+        raise RuntimeError("downloaded byte count differs from staged file")
+    return verified_jar(staged, digest)
+
+
+def download_exact(root, url, dest, digest):
+    # A malformed/incomplete CDN response is not a reason to change the
+    # pinned SHA, choose a mirror, or accept a partial file. Retry from a new
+    # temporary location against the identical official HTTPS coordinate.
+    for attempt in range(1, MAX_FETCH_ATTEMPTS + 1):
+        with tempfile.TemporaryDirectory(prefix="maven-pinned-", dir=root) as tmp:
+            staged = Path(tmp) / dest.name
+            headers = ["--header", "Cache-Control: no-cache"] if attempt > 1 else []
+            result = subprocess.run(["curl", "-q", "--fail", "--silent", "--show-error",
+                                     "--proto", "=https", "--tlsv1.2", "--max-redirs", "0",
+                                     "--connect-timeout", "15", "--max-time", "180",
+                                     "--max-filesize", str(MAX_JAR), *headers,
+                                     "--write-out", "%{http_code} %{size_download}",
+                                     "--output", str(staged), url],
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+            try:
+                verify_download(result, staged, digest)
+            except RuntimeError as error:
+                # Only public build-artifact name, length, status and digest.
+                # Never print response content/headers.
+                print(f"pinned Maven fetch {dest.name}: attempt {attempt}/{MAX_FETCH_ATTEMPTS} failed: {error}",
+                      flush=True)
+                if attempt == MAX_FETCH_ATTEMPTS:
+                    raise RuntimeError(f"unable to verify pinned Maven artifact after bounded retries: {dest.name}") from None
+            else:
+                staged.replace(dest)
+                return
+        time.sleep(2 ** (attempt - 1))
+
+
 def fetch(root):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     root = root.resolve(strict=True)
@@ -58,17 +106,12 @@ def fetch(root):
         filename = f"{name}-{version}.jar"
         dest = root / filename
         if dest.exists() or dest.is_symlink():
+            # Existing bytes must already be exact; never overwrite an
+            # unexpected local file as a side effect of retrying downloads.
             verified_jar(dest, digest)
             continue
         url = f"{MAVEN}/{group.replace('.', '/')}/{name}/{version}/{filename}"
-        with tempfile.TemporaryDirectory(prefix="maven-pinned-", dir=root) as tmp:
-            staged = Path(tmp) / filename
-            # HTTPS exact Maven coordinates, no redirect/provider substitute.
-            subprocess.run(["curl", "-q", "--fail", "--silent", "--show-error", "--proto", "=https",
-                            "--tlsv1.2", "--max-redirs", "0", "--max-time", "180",
-                            "--max-filesize", str(MAX_JAR), "--output", str(staged), url], check=True)
-            verified_jar(staged, digest)
-            staged.replace(dest)
+        download_exact(root, url, dest, digest)
     verified_paths(root)
 
 

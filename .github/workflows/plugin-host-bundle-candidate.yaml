@@ -94,6 +94,22 @@ jobs:
           cargo fetch --locked --manifest-path platform/rust-plugin-manager/Cargo.toml
           cargo fetch --locked --manifest-path platform/rust-plugin-execution/Cargo.toml
           cargo fetch --locked --manifest-path platform/rust-plugin-package/Cargo.toml
+          # Static release-preflight dependency may be selected only by the
+          # installed-host-fixture test feature, never the shipped managers.
+          for role in local-cli rank-cli; do
+            cargo tree --locked --offline --manifest-path platform/rust-plugin-manager/Cargo.toml --target "$TARGET" --no-default-features --features "$role" --edges normal,build --prefix none --format '{p}|{f}' > "$RUNNER_TEMP/$role-active-graph.txt"
+            python3 -B - "$RUNNER_TEMP/$role-active-graph.txt" <<'PYTHON'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "tools")
+          from verify_plugin_isolation import tree_rows, runtime_family
+          graph = tree_rows(Path(sys.argv[1]).read_text())
+          names = {name for name, _, _ in graph}
+          assert "lxseek-rust-plugin-manager" in names
+          assert "lxseek-rust-plugin-release-prep" not in names
+          assert not any(runtime_family(name) for name in names)
+          PYTHON
+          done
           cargo build --release --locked --offline --manifest-path platform/rust-plugin-manager/Cargo.toml --target "$TARGET" --no-default-features --features local-cli --bin lxseek-plugin-manager
           cp -- "$CARGO_TARGET_DIR/$TARGET/release/lxseek-plugin-manager" "$binroot/host/"
           cargo build --release --locked --offline --manifest-path platform/rust-plugin-manager/Cargo.toml --target "$TARGET" --no-default-features --features rank-cli --bin lxseek-plugin-manager
@@ -263,6 +279,7 @@ jobs:
               "publisher_sha256":pub_m["files"]["bin/lxseek-plugin-publisher"]["sha256"],
               "guest_sha256":digest(os.environ["GUEST"]),"guest_source_sha256":digest(os.environ["GUEST_SOURCE"]),
               "test_executable_sha256":digest(os.environ["TEST_EXE"]),"local_cli_tests":9,
+              "installed_release_preflight_exact_manifest_message_verified":True,
               "installed_publisher_prepare_detached_fixture_assemble_verify":True,
               "installed_rank_pty_worker_readback":True,"bad_permissions_and_no_overwrite_recovery":True,
               "metadata_variant_coexistence_verified":True,"previous_rank_host_upgrade_verified":previous is not None,

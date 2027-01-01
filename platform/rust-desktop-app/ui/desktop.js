@@ -26,6 +26,7 @@
   let telemetryMutations = 0;
   let dnsReadSerial = 0;
   let dnsBusy = false;
+  let historySerial = 0, historyBusy = false, historyReceipt = null;
   const EXIT_ROUTE_MUTATIONS = new Set([
     "/api/core/start", "/api/core/stop", "/api/mode", "/api/proxies/select",
     "/api/profiles/import", "/api/profiles/select", "/api/profiles/delete",
@@ -213,6 +214,7 @@
     connectionsData = null;
     retireProxyCatalogue();
     retireDnsCache();
+    retireHistory();
     $("stat-speed").textContent = "—";
     $("stat-total-traffic").textContent = "—";
     $("stat-connections").textContent = "—";
@@ -271,12 +273,15 @@
     const scopeChanged = connectionScope(currentState) !== connectionScope(st);
     const proxiesChanged = proxyScope(currentState) !== proxyScope(st);
     const ruleScopeChanged = ruleScope(currentState) !== ruleScope(st);
+    const historyProfileChanged = currentState?.active_profile?.id !== st?.active_profile?.id;
     currentState = st;
     if (ruleScopeChanged) clearRules();
+    if (historyProfileChanged) retireHistory();
     $("btn-refresh-rules").disabled = !ruleScope(st) || telemetryMutations !== 0;
     if (scopeChanged) retireTelemetry();
     else if (proxiesChanged) retireProxyCatalogue();
     syncDnsControls();
+    syncHistoryControls();
     updateExitProbeScope(st);
     const core = st.core || {};
     const running = Boolean(core.running && (core.phase == null || core.phase === "control-verified"));
@@ -944,15 +949,159 @@
   if ($("btn-refresh-user-service")) $("btn-refresh-user-service").onclick = refreshUserService;
   if ($("btn-toggle-user-service")) $("btn-toggle-user-service").onclick = toggleUserService;
 
+  // Explicit local native history snapshots; no polling or browser persistence.
+  function historyProfile() { return currentState?.active_profile; }
+  function historySupported() { return ["linux", "macos"].includes(currentState?.os); }
+  function historyReady() { return activeTab === "history" && historySupported() && !!historyProfile()?.id &&
+    !!connectionScope(currentState) && telemetryMutations === 0; }
+  function historyPrefReady() {
+    const c = currentState?.core;
+    return activeTab === "history" && historySupported() && typeof historyProfile()?.traffic_history_requested === "boolean" &&
+      c?.phase === "stopped" && !c.closing && telemetryMutations === 0;
+  }
+  function syncHistoryControls() {
+    if (!$("btn-read-history")) return;
+    $("btn-read-history").disabled = !historyReady() || historyBusy;
+    $("btn-clear-history").disabled = !historyReady() || historyBusy || !historyReceipt;
+    const pref = historyProfile()?.traffic_history_requested;
+    $("btn-history-opt").textContent = pref === true ? "下次启动不记录" : "下次启动记录";
+    $("btn-history-opt").disabled = !historyPrefReady() || historyBusy;
+    $("history-preference").textContent = !historySupported() ? "此平台暂不支持独立历史统计。"
+      : !historyProfile()?.id ? "请先选择订阅。"
+      : pref === true ? "已选择记录网站与实际出口，设置在下次启动生效。"
+      : pref === false ? "默认不记录网站历史，停止代理后可以选择启用。"
+      : "无法读取历史统计设置。";
+  }
+  function retireHistory() {
+    ++historySerial;
+    historyReceipt = null;
+    if (!$("history-status")) return;
+    $("history-tbody").textContent = "";
+    $("history-table-wrap").hidden = true;
+    $("history-total").textContent = "";
+    $("history-status").textContent = "核心就绪后，点击读取对应订阅的历史。";
+    syncHistoryControls();
+  }
+  function validCounter(x) {
+    return typeof x === "string" && /^(0|[1-9][0-9]{0,19})$/.test(x) && BigInt(x) <= 18446744073709551615n;
+  }
+  function historyBytes(x) {
+    const n = BigInt(x);
+    let units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"], div = 1n, i = 0;
+    while (i + 1 < units.length && n >= div * 1024n) { div *= 1024n; i++; }
+    if (!i) return n + " B";
+    let hundred = n * 100n / div;
+    return (hundred / 100n) + "." + String(hundred % 100n).padStart(2,"0") + " " + units[i];
+  }
+  function validCounts(r) {
+    return r && validCounter(r.upload) && validCounter(r.download) && validCounter(r.requests);
+  }
+  function validHistory(data, id, period, dimension) {
+    if (!data || data.id !== id || typeof data.scope !== "string" || !/^[a-f0-9]{64}$/.test(data.scope)) return false;
+    if (data.status === "disabled") return !("total" in data) && !("rows" in data);
+    return data.status === "available" && data.period === period && data.dimension === dimension &&
+      data.calendar === "utc" && /^\d{4}-\d{2}-\d{2}$/.test(data.from) && /^\d{4}-\d{2}-\d{2}$/.test(data.to) &&
+      validCounts(data.total) && Number.isSafeInteger(data.more_rows) && data.more_rows >= 0 &&
+      Array.isArray(data.rows) && data.rows.length <= 20 && data.rows.every(r => validCounts(r) &&
+        ((r.kind === "named" && typeof r.name === "string" && r.name.length <= 4096) ||
+        (["unknown","other_ip_addresses"].includes(r.kind) && r.name === null)));
+  }
+  async function readHistory() {
+    if (!historyReady() || historyBusy) return;
+    const id = historyProfile().id, key = connectionScope(currentState);
+    const period = $("history-period").value, dimension = $("history-dimension").value;
+    retireHistory();
+    const serial = historySerial;
+    const accepts = () => historyReady() && serial === historySerial && key === connectionScope(currentState) &&
+      id === historyProfile()?.id;
+    historyBusy = true;
+    syncHistoryControls();
+    $("history-status").textContent = "读取中…";
+    try {
+      const result = await api("/api/traffic/history/read",{method:"POST",body:JSON.stringify({id,period,dimension})});
+      if (!accepts()) return;
+      if (!validHistory(result,id,period,dimension)) throw Error("invalid receipt");
+      historyReceipt = {id,scope:result.scope,key};
+      if (result.status === "disabled") {
+        $("history-status").textContent = "本次运行未启用历史统计。若保留过历史，可手动清除。";
+        return;
+      }
+      const {total,rows,from,to,more_rows} = result;
+      const has = BigInt(total.upload) + BigInt(total.download) > 0n;
+      $("history-status").textContent = has ? `${from} 至 ${to}（UTC）${more_rows ? " · 另有 "+more_rows+" 项" : ""}` :
+        `${from} 至 ${to}（UTC）暂无流量。`;
+      if (!has) return;
+      $("history-total").textContent = `↑ ${historyBytes(total.upload)} · ↓ ${historyBytes(total.download)}`;
+      for (const r of rows) {
+        const tr=document.createElement("tr");
+        for (const label of [r.kind==="named" ? r.name : r.kind==="unknown" ? "未知归属" : "其他 IP 地址",
+                             historyBytes(r.upload), historyBytes(r.download)]) {
+          const td=document.createElement("td");td.textContent=label;tr.append(td);
+        }
+        $("history-tbody").append(tr);
+      }
+      $("history-table-wrap").hidden = !rows.length;
+    } catch {
+      if (!accepts()) return;
+      retireHistory();$("history-status").textContent = "当前订阅历史统计暂不可用，请稍后重试。";
+    } finally { historyBusy = false;syncHistoryControls(); }
+  }
+  async function clearHistory() {
+    const receipt=historyReceipt;
+    if (!receipt || historyBusy || !historyReady()) return;
+    const {id,scope,key}=receipt;
+    if (!window.confirm("确认清除此订阅保留的全部历史排行？不限当前日期范围，不会改变订阅流量余额。正在使用时可能产生新记录。")) return;
+    if (!historyReady() || historyReceipt!==receipt || key!==connectionScope(currentState)) return;
+    retireHistory();
+    const serial=historySerial;
+    const accepts=()=>historyReady() && serial===historySerial && key===connectionScope(currentState);
+    historyBusy=true;syncHistoryControls();$("history-status").textContent="清除中…";
+    try {
+      const result=await api("/api/traffic/history/clear",{method:"POST",body:JSON.stringify({id,scope,confirmed:true})});
+      if (!accepts()) return;
+      if (result.status!=="cleared" || result.id!==id || result.scope!==scope) throw Error("invalid receipt");
+      $("history-status").textContent="已清除。后续流量可能产生新记录。";
+    } catch {
+      if (accepts()) $("history-status").textContent="未能验证清除结果，请重新读取后确认。";
+    } finally {historyBusy=false;syncHistoryControls();}
+  }
+  async function toggleHistoryPreference() {
+    if (!historyPrefReady() || historyBusy) return;
+    const {id,traffic_history_requested:old}=historyProfile();
+    if (!old && !window.confirm("启用后，本地将保存此订阅的网站域名/IP 和实际出口流量历史，按 UTC 日统计；内核保留约 62 天，未采集应用名称。是否启用？")) return;
+    if (!historyPrefReady() || historyProfile()?.id!==id) return;
+    retireHistory();historyBusy=true;syncHistoryControls();
+    try {
+      const result=await api("/api/profiles/history-preference",{method:"POST",body:JSON.stringify({id,enabled:!old})});
+      if (result.applies_next_start!==true || result.profile?.id!==id ||
+          result.profile.traffic_history_requested!==!old) throw Error("invalid receipt");
+      await refreshState();
+      if (activeTab==="history" && historyProfile()?.id===id)
+        $("history-status").textContent="已保存，下次启动生效；未清除旧历史。";
+    } catch {
+      if (activeTab==="history" && historyProfile()?.id===id)
+        $("history-status").textContent="未能验证保存结果，请刷新确认。";
+    } finally {historyBusy=false;syncHistoryControls();}
+  }
+  if ($("btn-read-history")) {
+    $("btn-read-history").onclick=readHistory;
+    $("btn-clear-history").onclick=clearHistory;
+    $("btn-history-opt").onclick=toggleHistoryPreference;
+    $("history-period").onchange=retireHistory;
+    $("history-dimension").onchange=retireHistory;
+  }
+
   function switchTab(tab) {
     if (activeTab === "dns" && tab !== "dns") retireDnsCache();
+    if (activeTab === "history" && tab !== "history") retireHistory();
     activeTab = tab;
     document.querySelectorAll(".desktop-nav-btn").forEach((b) => {
       if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
     });
-    ["overview", "proxies", "rules", "connections", "dns", "profiles", "settings"].forEach((name) => {
-      $(`tab-${name}`).hidden = name !== tab;
+    ["overview", "proxies", "rules", "connections", "dns", "history", "profiles", "settings"].forEach((name) => {
+      const panel = $(`tab-${name}`);
+      if (panel) panel.hidden = name !== tab;
     });
     if (tab === "proxies") refreshProxies();
     if (tab === "rules") refreshRules();
@@ -960,6 +1109,7 @@
     if (tab === "profiles") refreshProfiles();
     if (tab === "settings") refreshUserService();
     syncDnsControls();
+    syncHistoryControls();
   }
 
   document.querySelectorAll(".desktop-nav-btn").forEach((btn) => {

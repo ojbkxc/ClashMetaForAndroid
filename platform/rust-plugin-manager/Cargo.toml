@@ -12,6 +12,8 @@ lxseek-rust-plugin-package = { path = "../rust-plugin-package" }
 lxseek-rust-plugin-contract = { path = "../rust-plugin-contract" }
 lxseek-rust-control = { path = "../rust-control", optional = true }
 lxseek-rust-plugin-execution = { path = "../rust-plugin-execution", optional = true, default-features = false, features = ["supervisor"] }
+# Static release preflight is test-harness-only; never linked into the shipped manager feature graph.
+lxseek-rust-plugin-release-prep = { path = "../rust-plugin-release-prep", optional = true, default-features = false, features = ["rank-manifest"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 getrandom = "=0.2.17"
@@ -27,7 +29,7 @@ rank-execution = ["dep:lxseek-rust-control", "dep:lxseek-rust-plugin-execution"]
 rank-execution-fixture = ["rank-execution"]
 rank-cli = ["local-cli", "rank-execution"]
 rank-cli-fixture = ["rank-cli"]
-installed-host-fixture = ["rank-cli-fixture"]
+installed-host-fixture = ["rank-cli-fixture", "dep:lxseek-rust-plugin-release-prep"]
 
 [[bin]]
 name = "lxseek-plugin-manager"

@@ -2,6 +2,8 @@
 //! Pure bounded import candidate, no I/O/network/runtime startup.
 use base64::{engine::general_purpose, Engine as _};
 use serde_json::{json, Value};
+mod desktop_yaml;
+pub use desktop_yaml::explicit_desktop_raw_ledger_off;
 mod dns_gate;
 mod dns_order;
 mod foreign_singbox;

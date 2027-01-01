@@ -81,6 +81,7 @@ jobs:
           test "$(git -C "$src" rev-parse "HEAD:$crate_path")" = "$MEOW_FFI_TREE"
           test "$(git -C "$src" show "HEAD:$crate_path/Cargo.lock" | sha256sum | cut -d' ' -f1)" = "$MEOW_FFI_LOCK_SHA256"
           test -z "$(git -C "$src" status --porcelain)"
+          python3 -B -m unittest discover -s tools/fixtures/android-purpose-cross-layer -p 'test_fixture_helpers.py' -v
           python3 -B tools/fixtures/android-purpose-cross-layer/pinned_jvm.py --directory "$jvm" --fetch
           PYTHONPATH="$GITHUB_WORKSPACE/tools" python3 -B - "$src" "$staged" <<'PY'
           import sys

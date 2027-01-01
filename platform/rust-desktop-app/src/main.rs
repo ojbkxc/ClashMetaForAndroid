@@ -8,8 +8,11 @@ mod core;
 mod exit_probe;
 mod meow_api;
 mod profiles;
+mod portable_region;
 mod website_drafts;
 mod website_runtime;
+#[cfg(feature = "website-policy-preview")]
+mod website_preview;
 mod runtime_lifecycle;
 mod runtime_security;
 mod server;
@@ -340,6 +343,8 @@ fn run_headless_service(
         profiles: profiles.clone(),
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
         transitions: Arc::new(Mutex::new(())),
+        #[cfg(feature = "website-policy-preview")]
+        website_preview: Arc::new(Mutex::new(crate::website_preview::WebsitePreview::default())),
         token: token.clone(),
         service_port: port,
         service_mode: true,
@@ -454,6 +459,8 @@ fn run_desktop_shell(
         profiles: profiles.clone(),
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
         transitions: Arc::new(Mutex::new(())),
+        #[cfg(feature = "website-policy-preview")]
+        website_preview: Arc::new(Mutex::new(crate::website_preview::WebsitePreview::default())),
         token: token.clone(),
         service_port: port,
         service_mode: false,

@@ -129,6 +129,7 @@ struct RunningCore {
     profile_name: String,
     version: Option<String>,
     runtime_yaml: PathBuf,
+    history_home: Option<(profile_ledger::LedgerHome, profile_ledger::LedgerMode)>,
 }
 
 // The secret is an in-memory part of exact owner identity; never log or serialize it.
@@ -295,6 +296,31 @@ impl CoreSupervisor {
             _ => alive,
         }
     }
+    /// History authority comes only from the exact already verified child
+    /// and the private home passed to BOTH -t and live spawn.
+    pub(crate) fn ledger_owner(&self) -> Option<profile_ledger::LedgerOwner> {
+        if !self.accepts_control_read() { return None; }
+        let (home, mode, pid, port, secret) = {
+            let mut g = self.owner.inner.lock().ok()?;
+            Self::reap_if_exited(&mut g);
+            let rc = g.running.as_ref()?;
+            if rc.process.phase() != Phase::ControlVerified || rc.version.is_none() ||
+                !self.accepts_control_read() { return None; }
+            let (home, mode) = rc.history_home.as_ref()?;
+            (home.clone(), *mode, rc.pid, rc.controller_port, rc.secret.clone())
+        };
+        let owner = profile_ledger::LedgerOwner::verified(home.clone(), pid, port, secret.clone(), mode).ok()?;
+        let mut g = self.owner.inner.lock().ok()?;
+        Self::reap_if_exited(&mut g);
+        let rc = g.running.as_ref()?;
+        if !self.accepts_control_read() || rc.process.phase() != Phase::ControlVerified ||
+            rc.version.is_none() || rc.pid != pid || rc.controller_port != port || rc.secret != secret ||
+            rc.history_home.as_ref().is_none_or(|(h,m)| h != &home || *m != mode) {
+            return None;
+        }
+        Some(owner)
+    }
+
     pub fn api_client(&self) -> Result<MeowApiClient, String> {
         if !self.accepts_control_read() {
             return Err("核心状态暂不可用".into());
@@ -407,7 +433,20 @@ impl CoreSupervisor {
         allow_lan: bool,
         mode: &str,
     ) -> Result<CoreSnapshot, String> {
-        self.start_inner(profile_name, raw_yaml, mixed_port, allow_lan, mode, None, None)
+        self.start_inner(profile_name, raw_yaml, mixed_port, allow_lan, mode, None, None, None, None)
+    }
+
+    pub fn start_profile(
+        &self, profile_id: &str, profile_name: &str, raw_yaml: &str,
+        mixed_port: u16, allow_lan: bool, mode: &str, history_requested: bool,
+    ) -> Result<CoreSnapshot, String> {
+        let ledger = if history_requested {
+            profile_ledger::LedgerMode::SitesAndLeafOutbounds
+        } else {
+            profile_ledger::LedgerMode::Off
+        };
+        self.start_inner(profile_name, raw_yaml, mixed_port, allow_lan, mode,
+            None, None, None, Some((profile_id,ledger)))
     }
 
     // Private candidate only: stopped owner, rule mode, no OS proxy side
@@ -416,15 +455,26 @@ impl CoreSupervisor {
     #[allow(dead_code)]
     pub(crate) fn start_website_candidate(
         &self, profile_name: &str, mixed_port: u16, candidate: &PreparedWebsiteRuntime,
+        authority: &dyn Fn() -> bool,
     ) -> Result<CoreSnapshot, String> {
-        self.start_inner(profile_name, "", mixed_port, false, "rule", Some(candidate), None)
+        self.start_inner(profile_name, "", mixed_port, false, "rule", Some(candidate), Some(authority), None, None)
+    }
+
+    #[cfg(all(test, feature = "website-policy-preview"))]
+    pub(crate) fn start_website_fixture(
+        &self, profile_name: &str, mixed_port: u16, candidate: &PreparedWebsiteRuntime,
+        authority: &dyn Fn() -> bool, binary: &Path,
+    ) -> Result<CoreSnapshot, String> {
+        self.start_inner(profile_name, "", mixed_port, false, "rule", Some(candidate), Some(authority), Some(binary), None)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn start_inner(
         &self, profile_name: &str, raw_yaml: &str, mixed_port: u16,
         allow_lan: bool, mode: &str, candidate: Option<&PreparedWebsiteRuntime>,
+        candidate_authority: Option<&dyn Fn() -> bool>,
         fixture_binary: Option<&Path>,
+        profile_history: Option<(&str,profile_ledger::LedgerMode)>,
     ) -> Result<CoreSnapshot, String> {
         let _transaction = self.owner.gate.begin_start().map_err(str::to_string)?;
         if candidate.is_some() {
@@ -441,59 +491,129 @@ impl CoreSupervisor {
 
         Self::settle_owned(&self.owner.inner)?;
 
-        let work_dir = self.data_dir.join("core-work");
-        fs::create_dir_all(&work_dir).map_err(|e| format!("无法创建核心工作目录: {e}"))?;
-        let _ = stage_geo_files(&self.data_dir, &work_dir);
-
+        let shared_work = self.data_dir.join("core-work");
         let controller_port = allocate_ephemeral_port()?;
         let secret = crate::runtime_security::secure_hex::<16>(|bytes| {
             getrandom::getrandom(bytes).map_err(|_| ())
         })
         .map_err(str::to_string)?;
-        let patched = if let Some(candidate) = candidate {
+        let mut history_home = None;
+        let mut work_dir = shared_work.clone();
+        let mut patched = if let Some(candidate) = candidate {
+            // The independent website draft candidate never enables history.
             splice_desktop_runtime_json(candidate.runtime(), mixed_port, allow_lan,
                 mode, controller_port, &secret, profile_ledger::LedgerMode::Off)
                 .ok_or_else(|| "网站草稿运行配置无法生成".to_string())?
+        } else if let Some((profile_id, requested)) = profile_history {
+            match prepare_profile_history_runtime(&self.data_dir, profile_id, raw_yaml,
+                mixed_port, allow_lan, mode, controller_port, &secret, requested) {
+                ProfileHistoryRuntimePlan::Normalized { config, home, ledger_mode } => {
+                    if let Some(home) = home {
+                        work_dir = home.path().to_owned();
+                        history_home = Some((home, ledger_mode));
+                    }
+                    if requested != ledger_mode {
+                        self.append_log("历史统计暂不可用，将保持普通代理连接");
+                    }
+                    config
+                }
+                ProfileHistoryRuntimePlan::RawFallback { config, ledger_off_verified } => {
+                    if !ledger_off_verified {
+                        self.append_log("当前高级配置的原生历史记录关闭状态无法核实");
+                    }
+                    if requested != profile_ledger::LedgerMode::Off {
+                        self.append_log("当前高级配置的历史统计尚不可验证，将保持普通代理连接");
+                    }
+                    config
+                }
+            }
         } else {
             prepare_runtime_yaml(raw_yaml, mixed_port, allow_lan, mode, controller_port, &secret)
         };
-        let runtime_yaml = work_dir.join("runtime.yaml");
-        crate::profiles::atomic_write(&runtime_yaml, patched.as_bytes())?;
 
-        // Offline validation before starting live proxy.
-        let mut check_cmd = Command::new(&bin);
-        check_cmd
-            .arg("-t")
-            .arg("-d")
-            .arg(&work_dir)
-            .arg("-f")
-            .arg(&runtime_yaml)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        check_cmd.creation_flags(CREATE_NO_WINDOW);
-
-        let check_out = check_cmd.output().map_err(|e| {
-            let _ = fs::remove_file(&runtime_yaml);
-            format!("无法执行核心配置校验: {e}")
-        })?;
-        if !check_out.status.success() {
-            let stdout = String::from_utf8_lossy(&check_out.stdout);
-            let stderr = String::from_utf8_lossy(&check_out.stderr);
-            let detail = format!("{stderr}\n{stdout}").trim().to_string();
-            let msg = if candidate.is_some() {
-                "网站草稿核心配置校验未通过".to_string()
+        // Isolated runtime preparation and offline validation must use the
+        // exact intended home. A failure in optional history preflight falls
+        // back once to ordinary normalized ledger-off, before any live spawn.
+        let validate = |work: &Path, config: &str,
+                        home: Option<&(profile_ledger::LedgerHome,profile_ledger::LedgerMode)>|
+            -> Result<PathBuf,String> {
+            if let Some((private_home,_)) = home {
+                if private_home.path() != work || private_home.verify().is_err() {
+                    return Err("历史统计私有目录无法核实".into());
+                }
+                stage_geo_files(&self.data_dir, work)
+                    .map_err(|_| "历史统计私有目录资源准备失败".to_string())?;
             } else {
-                format!("配置校验未通过: {}", redact_log_line(&detail, Some(&secret)))
-            };
-            if let Ok(mut guard) = self.owner.inner.lock() {
-                guard.last_error = Some(msg.clone());
-                Self::append_log_inner(&mut guard.logs, &msg, Some(&secret));
+                fs::create_dir_all(work).map_err(|e| format!("无法创建核心工作目录: {e}"))?;
+                let _ = stage_geo_files(&self.data_dir, work);
             }
-            let _ = fs::remove_file(&runtime_yaml);
-            return Err(msg);
+            let runtime = work.join("runtime.yaml");
+            if home.is_some() {
+                #[cfg(unix)]
+                {
+                    let suffix = crate::runtime_security::secure_hex::<12>(|b|
+                        getrandom::getrandom(b).map_err(|_| ())).map_err(str::to_string)?;
+                    crate::runtime_security::write_private_runtime(&runtime, config.as_bytes(), &suffix)
+                        .map_err(str::to_string)?;
+                }
+                #[cfg(not(unix))]
+                return Err("历史统计私有目录尚不支持".into());
+            } else {
+                crate::profiles::atomic_write(&runtime, config.as_bytes())?;
+            }
+
+            let mut check_cmd = Command::new(&bin);
+            check_cmd.arg("-t").arg("-d").arg(work).arg("-f").arg(&runtime)
+                .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            #[cfg(windows)]
+            check_cmd.creation_flags(CREATE_NO_WINDOW);
+            let check_out = check_cmd.output().map_err(|e| {
+                let _ = fs::remove_file(&runtime);
+                format!("无法执行核心配置校验: {e}")
+            })?;
+            if !check_out.status.success() {
+                let _ = fs::remove_file(&runtime);
+                let msg = if candidate.is_some() {
+                    "网站草稿核心配置校验未通过".to_string()
+                } else if home.is_some() {
+                    "历史统计隔离配置校验未通过".to_string()
+                } else {
+                    let stdout = String::from_utf8_lossy(&check_out.stdout);
+                    let stderr = String::from_utf8_lossy(&check_out.stderr);
+                    let detail = format!("{stderr}\n{stdout}").trim().to_string();
+                    format!("配置校验未通过: {}", redact_log_line(&detail, Some(&secret)))
+                };
+                return Err(msg);
+            }
+            if let Some((private_home,_)) = home {
+                if private_home.verify().is_err() {
+                    let _ = fs::remove_file(&runtime);
+                    return Err("历史统计私有目录校验后发生变化".into());
+                }
+            }
+            Ok(runtime)
+        };
+        let mut validated = validate(&work_dir,&patched,history_home.as_ref());
+        if validated.is_err() && history_home.is_some() && self.owner.gate.open() {
+            self.append_log("历史统计隔离校验未通过，将保持普通代理连接");
+            history_home = None;
+            work_dir = shared_work;
+            // The first plan proved this profile normalized. Its ordinary
+            // runtime explicitly disables the native ledger, never enables
+            // the legacy shared database by default.
+            patched = prepare_runtime_yaml(raw_yaml,mixed_port,allow_lan,mode,controller_port,&secret);
+            validated = validate(&work_dir,&patched,None);
         }
+        let runtime_yaml = match validated {
+            Ok(path) => path,
+            Err(msg) => {
+                if let Ok(mut guard) = self.owner.inner.lock() {
+                    guard.last_error = Some(msg.clone());
+                    Self::append_log_inner(&mut guard.logs, &msg, Some(&secret));
+                }
+                return Err(msg);
+            }
+        };
 
         if !self.owner.gate.open() {
             let _ = fs::remove_file(&runtime_yaml);
@@ -537,6 +657,7 @@ impl CoreSupervisor {
             profile_name: profile_name.to_string(),
             version: None,
             runtime_yaml,
+            history_home,
         };
         let registered = match self.owner.inner.lock() {
             Ok(mut g) => {
@@ -621,6 +742,10 @@ impl CoreSupervisor {
                             Verification::Ready => {
                                 if readback_mode(&client, mixed_port) != Some("rule") {
                                     reason = "网站草稿规则模式无法核实".into();
+                                    break;
+                                }
+                                if candidate_authority.is_some_and(|check| !check()) {
+                                    reason = "网站草稿权限或版本已变化".into();
                                     break;
                                 }
                             }
@@ -900,7 +1025,7 @@ pub(crate) enum ProfileHistoryRuntimePlan {
         home: Option<profile_ledger::LedgerHome>,
         ledger_mode: profile_ledger::LedgerMode,
     },
-    RawFallback { config: String },
+    RawFallback { config: String, ledger_off_verified: bool },
 }
 
 #[allow(dead_code)]
@@ -929,10 +1054,11 @@ pub(crate) fn prepare_profile_history_runtime(
             return ProfileHistoryRuntimePlan::Normalized { config: off, home, ledger_mode: LedgerMode::Off };
         }
     }
-    // Preserve the pre-existing advanced YAML fallback exactly; it cannot
-    // supply a history proof, and its persistence behavior is not asserted.
-    ProfileHistoryRuntimePlan::RawFallback { config: patch_runtime_config(raw_yaml,
-        mixed_port, allow_lan, mode, controller_port, secret) }
+    // Advanced raw fallback never supplies a per-profile history proof.
+    // Only a parser-proven runtime override can attest the default ledger off.
+    let (config, ledger_off_verified) = patch_runtime_config_with_ledger_status(raw_yaml,
+        mixed_port, allow_lan, mode, controller_port, secret);
+    ProfileHistoryRuntimePlan::RawFallback { config, ledger_off_verified }
 }
 
 fn splice_desktop_runtime_json(
@@ -1092,6 +1218,17 @@ pub fn patch_runtime_config(
     controller_port: u16,
     secret: &str,
 ) -> String {
+    patch_runtime_config_with_ledger_status(raw_yaml,mixed_port,allow_lan,mode,controller_port,secret).0
+}
+
+fn patch_runtime_config_with_ledger_status(
+    raw_yaml: &str,
+    mixed_port: u16,
+    allow_lan: bool,
+    mode: &str,
+    controller_port: u16,
+    secret: &str,
+) -> (String,bool) {
     const MANAGED_KEYS: &[&str] = &[
         "mixed-port",
         "allow-lan",
@@ -1130,10 +1267,16 @@ pub fn patch_runtime_config(
     );
     let body = kept_lines.join("\n");
     let body_trimmed = body.trim_start_matches('\n');
-    if body_trimmed.is_empty() {
+    let previous = if body_trimmed.is_empty() {
         header
     } else {
         format!("{header}\n{body_trimmed}\n")
+    };
+    match rust_profile_import::explicit_desktop_raw_ledger_off(&previous) {
+        Some(config) => (config,true),
+        // Refuse ambiguous structural edits: preserve the existing fallback.
+        // Such a runtime is not entitled to claim historical recording off.
+        None => (previous,false),
     }
 }
 
@@ -1270,7 +1413,7 @@ mod tests {
         supervisor.owner.inner.lock().unwrap().running = Some(RunningCore {
             process: ProcessOwner::new(child), _job: None, pid, controller_port: 0,
             mixed_port: 0, secret: "fixture".into(), profile_name: "fixture".into(),
-            version: None, runtime_yaml: dir.join("runtime.yaml"),
+            version: None, runtime_yaml: dir.join("runtime.yaml"), history_home: None,
         });
         assert!(!supervisor.snapshot().running);
         let error = CoreSupervisor::reject_unverified_job(&supervisor.owner.inner);
@@ -1357,7 +1500,7 @@ mod tests {
         let receipt = fs::read_to_string(dir.join("fixture-complete")).ok();
         let _ = fs::remove_dir_all(&dir);
         assert!(status.is_some_and(|status| status.success()) &&
-            receipt.as_deref() == Some("verified-five-variants"),
+            receipt.as_deref() == Some("verified-six-variants"),
             "isolated website lifecycle fixture failed or did not run");
     }
 
@@ -1416,12 +1559,13 @@ host,port=v["external-controller"].rsplit(":",1)
 assert host=="127.0.0.1"
 http.server.HTTPServer((host,int(port)),Handler).serve_forever()
 "#;
-        for kind in ["good", "wrong-rule", "wrong-target", "disabled", "invalid"] {
+        for kind in ["good", "wrong-rule", "wrong-target", "disabled", "invalid", "authority-changed"] {
             let executable = dir.join(format!("mock-{kind}"));
             fs::write(&executable, script.replace("__KIND__", kind)).unwrap();
             fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+            let authority = || kind != "authority-changed";
             let result = supervisor.start_inner("fixture", "", 7890, false, "rule",
-                Some(&candidate), Some(&executable));
+                Some(&candidate), Some(&authority), Some(&executable), None);
             let work = dir.join("core-work");
             assert!(work.join(format!("validated-{kind}")).exists(), "validation not reached: {kind}");
             if kind == "good" {
@@ -1429,7 +1573,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
                 assert!(snap.running && snap.phase == "control-verified");
                 assert!(work.join("started-good").exists());
                 let again = supervisor.start_inner("fixture", "", 7890, false, "rule",
-                    Some(&candidate), Some(&executable));
+                    Some(&candidate), None, Some(&executable), None);
                 assert!(again.is_err());
                 assert_eq!(supervisor.snapshot().pid, snap.pid, "existing owner was replaced");
                 supervisor.stop().unwrap();
@@ -1443,7 +1587,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
             assert!(!work.join("runtime.yaml").exists());
             assert_eq!(fs::read_to_string(&source_path).unwrap(), source);
         }
-        fs::write(dir.join("fixture-complete"), "verified-five-variants").unwrap();
+        fs::write(dir.join("fixture-complete"), "verified-six-variants").unwrap();
     }
 
     // Explicit opt-in for CI/operator with the pinned native binary already
@@ -1458,11 +1602,647 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
         let supervisor = CoreSupervisor::new(dir.clone());
         let mixed_port = allocate_ephemeral_port().unwrap();
         let snap = supervisor.start_inner("fixture", "", mixed_port, false, "rule",
-            Some(&candidate), Some(&bin)).unwrap();
+            Some(&candidate), None, Some(&bin), None).unwrap();
         assert!(snap.running && snap.phase == "control-verified");
         supervisor.stop().unwrap();
         assert_eq!(supervisor.snapshot().phase, "stopped");
         let _ = fs::remove_dir_all(dir);
+    }
+
+
+    // Synthetic process validates the exact private -d first, rejects it,
+    // then verifies ordinary shared runtime is explicitly ledger-off.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn optional_history_preflight_falls_back_before_any_live_spawn() {
+        // Isolate the production process-global Linux launch owner from
+        // separate tests that hold synthetic pending tickets.
+        let dir = temp_dir("history-preflight-fallback-isolated");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "core::tests::optional_history_preflight_fixture",
+                "--ignored", "--test-threads=1"])
+            .env("LXSEEK_HISTORY_FIXTURE_DIR", &dir)
+            .stdin(Stdio::null()).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(90);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+                _ => { let _ = child.kill(); let _ = child.wait(); break None; }
+            }
+        };
+        let receipt = fs::read_to_string(dir.join("fixture-complete")).ok();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(status.is_some_and(|s| s.success()) && receipt.as_deref() == Some("verified"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run by isolated history preflight lifecycle wrapper"]
+    fn optional_history_preflight_fixture() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = PathBuf::from(std::env::var_os("LXSEEK_HISTORY_FIXTURE_DIR").expect("isolated fixture directory"));
+        let exe = dir.join("fixture-core");
+        fs::write(&exe,r#"#!/usr/bin/env python3
+import sys,json,pathlib,http.server
+home=pathlib.Path(sys.argv[sys.argv.index("-d")+1])
+runtime=pathlib.Path(sys.argv[sys.argv.index("-f")+1])
+assert runtime.parent==home
+v=json.loads(runtime.read_text())
+private=home.parent.name=="profile-runtime-v1"
+if private:
+    assert v["traffic-ledger"]=={"enable":True,"hosts":True,"apps":False}
+    assert "-t" in sys.argv
+    (home/"validated-private").write_text("yes")
+    sys.exit(3)
+assert v["traffic-ledger"]=={"enable":False,"hosts":False,"apps":False}
+if "-t" in sys.argv:
+    (home/"validated-shared").write_text("yes")
+    sys.exit(0)
+(home/"started-shared").write_text("yes")
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("Authorization")!="Bearer "+v["secret"]: self.send_error(401); return
+        if self.path=="/version": data={"version":"fixture"}
+        elif self.path=="/configs": data={"mode":"rule","mixed-port":v["mixed-port"]}
+        else: self.send_error(404); return
+        b=json.dumps(data).encode()
+        self.send_response(200); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self,*args): pass
+host,port=v["external-controller"].rsplit(":",1)
+http.server.HTTPServer((host,int(port)),Handler).serve_forever()
+"#).unwrap();
+        fs::set_permissions(&exe,fs::Permissions::from_mode(0o700)).unwrap();
+        let legacy=dir.join("core-work").join("traffic");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("traffic.db"),b"synthetic old ledger").unwrap();
+        let supervisor=CoreSupervisor::new(dir.clone());
+        let source="proxies:\n  - {name: fixture, type: http, server: 127.0.0.1, port: 9}\nrules: ['MATCH,fixture']\n";
+        let snap=supervisor.start_inner("fixture",source,allocate_ephemeral_port().unwrap(),false,"rule",
+            None,None,Some(&exe),Some(("fixture-a",profile_ledger::LedgerMode::SitesAndLeafOutbounds))).unwrap();
+        assert!(snap.running && snap.phase=="control-verified");
+        assert!(supervisor.ledger_owner().is_none());
+        let private=dir.join("profile-runtime-v1").join("fixture-a");
+        assert!(private.join("validated-private").exists() && !private.join("runtime.yaml").exists());
+        assert!(dir.join("core-work").join("validated-shared").exists());
+        assert!(dir.join("core-work").join("started-shared").exists());
+        supervisor.stop().unwrap();
+        assert_eq!(fs::read(legacy.join("traffic.db")).unwrap(),b"synthetic old ledger");
+        assert!(!dir.join("core-work").join("runtime.yaml").exists());
+        fs::write(dir.join("fixture-complete"), "verified").unwrap();
+    }
+
+    // Actual pinned native data plane, NOT the mock controller. Local HTTP
+    // origin and loopback HTTP CONNECT upstream only; no external DNS,
+    // subscription, OS proxy, TUN, or real user data.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires pinned native Meow CLI; loopback only"]
+    fn profile_ledger_pinned_native_loopback_isolation_and_authorized_clear() {
+        use crate::profiles::ProfileStore;
+        use profile_ledger::{Attribution,CalendarBasis,Dimension,HistoryView,LedgerMode,Period,Projection};
+        use std::io::{Read,Write};
+        use std::net::{Shutdown,TcpStream};
+        fn accept(listener:&TcpListener)->TcpStream {
+            listener.set_nonblocking(true).unwrap();
+            let deadline=Instant::now()+Duration::from_secs(20);
+            loop {
+                match listener.accept() {
+                    Ok((sock,_))=>{
+                        sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                        sock.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                        return sock;
+                    },
+                    Err(e) if e.kind()==std::io::ErrorKind::WouldBlock && Instant::now()<deadline =>
+                        thread::sleep(Duration::from_millis(10)),
+                    Err(e)=>panic!("fixture accept failed: {e}"),
+                }
+            }
+        }
+        fn header(sock:&mut TcpStream)->Vec<u8>{
+            let mut bytes=Vec::new();
+            while !bytes.ends_with(b"\r\n\r\n"){
+                let mut byte=[0];sock.read_exact(&mut byte).unwrap();
+                bytes.push(byte[0]);assert!(bytes.len()<16*1024);
+            }
+            bytes
+        }
+        let origin=TcpListener::bind(("127.0.0.1",0)).unwrap();
+        let origin_port=origin.local_addr().unwrap().port();
+        let upstream=TcpListener::bind(("127.0.0.1",0)).unwrap();
+        let upstream_port=upstream.local_addr().unwrap().port();
+        let origin_thread=thread::spawn(move||{
+            for site in ["site-a.test","site-b.test","site-a.test"] {
+                let mut sock=accept(&origin);
+                let request=String::from_utf8(header(&mut sock)).unwrap();
+                assert!(request.starts_with("GET /fixture HTTP/1.1"));
+                assert!(request.contains(&format!("Host: {site}")));
+                let body=if site=="site-a.test" {vec![b'a';512]} else {vec![b'b';768]};
+                sock.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()).as_bytes()).unwrap();
+                sock.write_all(&body).unwrap();
+            }
+        });
+        let proxy_thread=thread::spawn(move||{
+            for site in ["site-a.test","site-b.test","site-a.test"] {
+                let mut tunnel=accept(&upstream);
+                let request=String::from_utf8(header(&mut tunnel)).unwrap();
+                // Only the fixed local origin is admitted; never resolve an
+                // arbitrary destination. Native metadata may use its hosts map.
+                assert!(request.starts_with(&format!("CONNECT {site}:{origin_port} HTTP/1.1")) ||
+                    request.starts_with(&format!("CONNECT 127.0.0.1:{origin_port} HTTP/1.1")));
+                let mut origin=TcpStream::connect(("127.0.0.1",origin_port)).unwrap();
+                origin.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                origin.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                tunnel.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").unwrap();
+                origin.write_all(&header(&mut tunnel)).unwrap();
+                let mut response=Vec::new();
+                origin.take(64*1024).read_to_end(&mut response).unwrap();
+                tunnel.write_all(&response).unwrap();
+                let _=tunnel.shutdown(Shutdown::Write);
+            }
+        });
+        let binary=PathBuf::from(std::env::var_os("LXSEEK_REAL_MEOW_TEST_BIN").expect("pinned CLI path"));
+        let dir=temp_dir("ledger-native");
+        let legacy=dir.join("core-work").join("traffic");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("traffic.db"),b"old shared synthetic sentinel").unwrap();
+        let store=ProfileStore::new(dir.clone()).unwrap();
+        let source=|node:&str| format!(
+            "mode: rule\ngeo-auto-update: false\nfind-process-mode: 'off'\nhosts: {{site-a.test: 127.0.0.1, site-b.test: 127.0.0.1}}\nproxies:\n  - {{name: {node}, type: http, server: 127.0.0.1, port: {upstream_port}}}\nrules: ['MATCH,{node}']\n");
+        let a=store.import_yaml("Fixture A",&source("Fixture-A"),None).unwrap();
+        let b=store.import_yaml("Fixture B",&source("Fixture-B"),None).unwrap();
+        assert!(!a.traffic_history_requested && !b.traffic_history_requested);
+        store.set_traffic_history_requested(&a.id,true).unwrap();
+        store.set_traffic_history_requested(&b.id,true).unwrap();
+        let supervisor=CoreSupervisor::new(dir.clone());
+        let (listener,http_port)=crate::server::bind_loopback_listener(0).unwrap();
+        let state=crate::server::AppState {
+            core:supervisor.clone(),profiles:store.clone(),
+            traffic:Arc::new(Mutex::new(crate::server::TrafficTracker::default())),
+            transitions:Arc::new(Mutex::new(())),
+            #[cfg(feature="website-policy-preview")]
+            website_preview:Arc::new(Mutex::new(crate::website_preview::WebsitePreview::default())),
+            restore_proxy_fixture:None,
+            token:"fixture-history-api-token".into(),service_port:http_port,service_mode:true,has_tray:false,
+            on_show_window:Arc::new(||{}),on_sync_tray:Arc::new(||{}),on_quit:Arc::new(||{}),
+            shutdown:Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        crate::server::spawn_server(listener,state.clone());
+        let http=|action:&str,body:serde_json::Value,status:&str| {
+            let bytes=body.to_string();
+            let mut stream=TcpStream::connect(("127.0.0.1",http_port)).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream.write_all(format!("POST /api/traffic/history/{action} HTTP/1.1\r\nHost: 127.0.0.1:{http_port}\r\nX-Lxseek-Token: fixture-history-api-token\r\nContent-Length: {}\r\n\r\n{bytes}",bytes.len()).as_bytes()).unwrap();
+            let mut response=String::new();stream.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with(&format!("HTTP/1.1 {status}")));
+            serde_json::from_str::<serde_json::Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+        };
+        let get=|id:&str| serde_json::json!({"id":id,"period":"today","dimension":"website"});
+        let start=|id:&str|{
+            store.select(id).unwrap();
+            let(meta,yaml)=store.read_active_yaml().unwrap();
+            let mode=if meta.traffic_history_requested {LedgerMode::SitesAndLeafOutbounds} else {LedgerMode::Off};
+            let port=allocate_ephemeral_port().unwrap();
+            rust_profile_import::checked_runtime(yaml.as_bytes()).expect("strict history fixture primary");
+            match prepare_profile_history_runtime(&dir,&meta.id,&yaml,port,false,"rule",41234,"fixture-preflight-secret",mode) {
+                ProfileHistoryRuntimePlan::Normalized{config,home:Some(h),ledger_mode} => {
+                    assert_eq!(ledger_mode,mode);
+                    assert_eq!(h.path(),dir.join("profile-runtime-v1").join(&meta.id));
+                    let v:serde_json::Value=serde_json::from_str(&config).unwrap();
+                    assert_eq!(v["traffic-ledger"]["enable"],mode==LedgerMode::SitesAndLeafOutbounds);
+                },
+                _=>panic!("fixture failed private normalized plan before spawn")
+            };
+            assert_eq!(fs::read(legacy.join("traffic.db")).unwrap(),b"old shared synthetic sentinel");
+            let snap=supervisor.start_inner(&meta.name,&yaml,port,false,"rule",None,None,Some(&binary),Some((&meta.id,mode))).unwrap();
+            assert!(snap.running && snap.phase=="control-verified");
+            assert_eq!(fs::read(legacy.join("traffic.db")).unwrap(),b"old shared synthetic sentinel");
+            assert!(supervisor.ledger_owner().is_some(),"native isolated history owner not established");
+            port
+        };
+        let send=|port:u16,site:&str,size:usize|{
+            let mut sock=TcpStream::connect(("127.0.0.1",port)).unwrap();
+            sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            sock.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            sock.write_all(format!("CONNECT {site}:{origin_port} HTTP/1.1\r\nHost: {site}:{origin_port}\r\n\r\n").as_bytes()).unwrap();
+            let reply=String::from_utf8(header(&mut sock)).unwrap();
+            assert!(reply.starts_with("HTTP/1.1 200") || reply.starts_with("HTTP/1.0 200"));
+            sock.write_all(format!("GET /fixture HTTP/1.1\r\nHost: {site}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+            let response=String::from_utf8_lossy(&header(&mut sock)).into_owned();
+            assert!(response.starts_with("HTTP/1.1 200"));
+            let mut body=vec![0;size];sock.read_exact(&mut body).unwrap();
+            assert!(body.iter().all(|v|*v==if site=="site-a.test"{b'a'}else{b'b'}));
+            let _=sock.shutdown(Shutdown::Both);
+        };
+        let read=|id:&str,dimension:Dimension|->HistoryView{
+            match profile_ledger::read_scoped(id,Period::Today,dimension,||supervisor.ledger_owner()).unwrap(){
+                Projection::Available(v)=>v,
+                _=>panic!("pinned native ledger unavailable"),
+            }
+        };
+        let wait_read=|id:&str,dimension:Dimension|{
+            let deadline=Instant::now()+Duration::from_secs(2);
+            loop {
+                let view=read(id,dimension);
+                if view.total.bytes()>0{return view;}
+                assert!(Instant::now()<deadline,"native ledger did not settle fixture flow");
+                thread::sleep(Duration::from_millis(25));
+            }
+        };
+        let has=|view:&HistoryView,label:&str|view.rows.iter().any(|row|
+            row.attribution==Attribution::Named(label.into()) && row.counts.bytes()>0);
+        let utc=profile_ledger::utc_anchor(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()).unwrap();
+        let port=start(&a.id);
+        assert_eq!(read(&a.id,Dimension::Website).total.bytes(),0);
+        send(port,"site-a.test",512);
+        let site=wait_read(&a.id,Dimension::Website);
+        let leaf=wait_read(&a.id,Dimension::LeafOutbound);
+        assert_eq!(site.basis,CalendarBasis::CoreUtc);
+        assert_eq!(site.from,utc.today.wire());
+        assert_eq!(site.from,site.to);
+        assert!(has(&site,"site-a.test"));
+        assert!(has(&leaf,"Fixture-A"));
+        assert!(site.total.bytes()>=512);
+        let api_a=http("read",get(&a.id),"200");
+        assert_eq!(api_a["status"],"available");
+        assert!(api_a["rows"].as_array().unwrap().iter().any(|r|r["name"]=="site-a.test"));
+        let scope_a=api_a["scope"].as_str().unwrap().to_owned();
+        assert!(profile_ledger::read_scoped(&a.id,Period::Today,Dimension::Application,||supervisor.ledger_owner()).is_err());
+        // Native app records, if any, must be explicitly unowned with apps off.
+        let native=supervisor.api_client().unwrap().request("GET","/traffic/ledger?by=app",None).unwrap();
+        assert_eq!(native.status,200);
+        let app:serde_json::Value=serde_json::from_slice(&native.body).unwrap();
+        assert!(app["rows"].as_array().unwrap().iter().all(|r|r["name"]==""));
+        supervisor.stop().unwrap();
+        assert!(supervisor.ledger_owner().is_none());
+
+        let port=start(&b.id);
+        assert!(profile_ledger::read_scoped(&a.id,Period::Today,Dimension::Website,||supervisor.ledger_owner()).is_err());
+        assert_eq!(read(&b.id,Dimension::Website).total.bytes(),0);
+        send(port,"site-b.test",768);
+        let bsite=wait_read(&b.id,Dimension::Website);
+        let bleaf=wait_read(&b.id,Dimension::LeafOutbound);
+        assert!(has(&bsite,"site-b.test") && !has(&bsite,"site-a.test"));
+        assert!(has(&bleaf,"Fixture-B") && !has(&bleaf,"Fixture-A"));
+        assert!(profile_ledger::authorize_clear(&b.id,false,||supervisor.ledger_owner()).is_err());
+        http("read",get(&a.id),"409");
+        let api_b=http("read",get(&b.id),"200");
+        let scope_b=api_b["scope"].as_str().unwrap();
+        assert_ne!(scope_b,scope_a);
+        http("clear",serde_json::json!({"id":b.id,"scope":scope_a,"confirmed":true}),"409");
+        http("clear",serde_json::json!({"id":b.id,"scope":scope_b,"confirmed":false}),"400");
+        assert_eq!(http("clear",serde_json::json!({"id":b.id,"scope":scope_b,"confirmed":true}),"200")["status"],"cleared");
+        assert_eq!(read(&b.id,Dimension::Website).total.bytes(),0);
+        supervisor.stop().unwrap();
+
+        let _=start(&a.id);
+        http("clear",serde_json::json!({"id":a.id,"scope":scope_a,"confirmed":true}),"409");
+        let persisted=read(&a.id,Dimension::Website);
+        assert!(has(&persisted,"site-a.test") && !has(&persisted,"site-b.test"));
+        assert!(persisted.total.bytes()>=site.total.bytes());
+        supervisor.stop().unwrap();
+        store.set_traffic_history_requested(&a.id,false).unwrap();
+        let port=start(&a.id);
+        assert!(matches!(profile_ledger::read_scoped(&a.id,Period::Today,Dimension::Website,
+            ||supervisor.ledger_owner()).unwrap(),Projection::Disabled));
+        let disabled=http("read",get(&a.id),"200");
+        assert_eq!(disabled["status"],"disabled");
+        assert!(disabled.get("total").is_none());
+        let off=supervisor.api_client().unwrap().request("GET","/traffic/ledger?by=host",None).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&off.body).unwrap()["enabled"],false);
+        send(port,"site-a.test",512);
+        supervisor.stop().unwrap();
+        store.set_traffic_history_requested(&a.id,true).unwrap();
+        let _=start(&a.id);
+        let retained=read(&a.id,Dimension::Website);
+        assert_eq!(retained.total,persisted.total,"opt-out traffic or other profile leaked into A");
+        assert!(has(&retained,"site-a.test") && !has(&retained,"site-b.test"));
+        supervisor.stop().unwrap();
+        assert_eq!(fs::read(legacy.join("traffic.db")).unwrap(),b"old shared synthetic sentinel");
+        origin_thread.join().unwrap();
+        proxy_thread.join().unwrap();
+        assert_eq!(supervisor.snapshot().phase,"stopped");
+        state.shutdown.store(true,std::sync::atomic::Ordering::Relaxed);
+        let _=fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn advanced_fallback_ledger_override_preserves_unrelated_runtime_and_refuses_ambiguity() {
+        let raw="find-process-mode: off\nproxy-providers:\n  pool:\n    type: inline\n    payload: []\n\"traffic-ledger\": {enable: true, hosts: true, apps: true}\nrules: ['MATCH,DIRECT']\n";
+        assert!(rust_profile_import::checked_runtime(raw.as_bytes()).is_err());
+        let (runtime,verified)=patch_runtime_config_with_ledger_status(raw,7890,false,"rule",41234,"fixture-secret");
+        assert!(verified);
+        assert!(runtime.contains("traffic-ledger: {enable: false, hosts: false, apps: false}"));
+        assert!(runtime.contains("find-process-mode: off\nproxy-providers:\n  pool:\n    type: inline\n    payload: []"));
+        assert!(runtime.contains("rules: ['MATCH,DIRECT']"));
+        let ambiguous="<<: {traffic-ledger: {enable: true}}\nrules: ['MATCH,DIRECT']\n";
+        let (runtime,verified)=patch_runtime_config_with_ledger_status(ambiguous,7890,false,"rule",41234,"fixture-secret");
+        assert!(!verified);
+        assert!(runtime.contains(ambiguous.trim_end_matches('\n')));
+        assert!(!runtime.contains("traffic-ledger: {enable: false"));
+    }
+
+    // Actual pinned native standalone controller, no external connections,
+    // only synthetic raw configuration and an old shared-ledger sentinel.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires pinned native Meow CLI; loopback controller only"]
+    fn raw_fallback_pinned_native_ledger_off_preserves_shared_sentinel() {
+        let bin=PathBuf::from(std::env::var_os("LXSEEK_REAL_MEOW_TEST_BIN").expect("pinned CLI path"));
+        let dir=temp_dir("raw-ledger-native");
+        let legacy=dir.join("core-work").join("traffic");
+        fs::create_dir_all(&legacy).unwrap();
+        let sentinel=legacy.join("traffic.db");
+        fs::write(&sentinel,b"synthetic old shared ledger").unwrap();
+        // Plain 'off' requires native fallback; the quoted ledger key is
+        // explicitly authored true to exercise parser-proven replacement.
+        let source="mode: rule\nfind-process-mode: off\ngeo-auto-update: false\n\"traffic-ledger\": {enable: true, hosts: true, apps: true}\nproxies:\n  - {name: Fixture-Local, type: http, server: 127.0.0.1, port: 9}\nrules: ['MATCH,DIRECT']\n";
+        assert!(rust_profile_import::checked_runtime(source.as_bytes()).is_err());
+        let port=allocate_ephemeral_port().unwrap();
+        let (config,verified)=patch_runtime_config_with_ledger_status(source,port,false,"rule",41234,"fixture-secret");
+        assert!(verified && config.contains("traffic-ledger: {enable: false, hosts: false, apps: false}"));
+        assert_eq!(fs::read(&sentinel).unwrap(),b"synthetic old shared ledger");
+        let supervisor=CoreSupervisor::new(dir.clone());
+        let snap=supervisor.start_inner("fixture",source,port,false,"rule",None,None,Some(&bin),None).unwrap();
+        assert!(snap.running && snap.phase=="control-verified");
+        let payload=supervisor.api_client().unwrap().request("GET","/traffic/ledger",None).unwrap();
+        assert_eq!(payload.status,200);
+        let receipt:serde_json::Value=serde_json::from_slice(&payload.body).unwrap();
+        assert_eq!(receipt["enabled"],false);
+        assert_eq!(receipt["rows"],serde_json::json!([]));
+        assert_eq!(fs::read(&sentinel).unwrap(),b"synthetic old shared ledger");
+        supervisor.stop().unwrap();
+        assert_eq!(fs::read(&sentinel).unwrap(),b"synthetic old shared ledger");
+        assert_eq!(fs::read_dir(&legacy).unwrap().count(),1);
+        let _=fs::remove_dir_all(dir);
+    }
+
+    // Real native mixed inbound -> real rule matcher -> two local HTTP
+    // proxies. The stubs terminate CONNECT locally; no external resolution
+    // or network destination is ever contacted.
+    #[test]
+    #[ignore = "requires pinned native CLI; loopback data plane only"]
+    fn website_candidate_pinned_native_http_data_plane() {
+        use sha2::{Digest, Sha256};
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+
+        fn read_header(stream: &mut TcpStream) -> String {
+            let mut header = Vec::new();
+            let mut byte = [0];
+            while !header.ends_with(b"\r\n\r\n") {
+                assert!(header.len() < 8192);
+                stream.read_exact(&mut byte).unwrap();
+                header.push(byte[0]);
+            }
+            String::from_utf8(header).unwrap()
+        }
+
+        fn relay(listener: TcpListener, authorities: Vec<&'static str>, marker: u8) -> thread::JoinHandle<()> {
+            listener.set_nonblocking(true).unwrap();
+            thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(30);
+                for authority in authorities {
+                    let mut stream = loop {
+                        match listener.accept() {
+                            Ok((stream,_)) => break stream,
+                            Err(e) if e.kind()==std::io::ErrorKind::WouldBlock && Instant::now()<deadline => {
+                                thread::sleep(Duration::from_millis(10));
+                            }
+                            _ => panic!("local HTTP target did not receive expected connection"),
+                        }
+                    };
+                    stream.set_nonblocking(false).unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let header = read_header(&mut stream);
+                    assert_eq!(header.lines().next(),Some(format!("CONNECT {authority} HTTP/1.1").as_str()));
+                    stream.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").unwrap();
+                    let mut request=[0];
+                    stream.read_exact(&mut request).unwrap();
+                    assert_eq!(request,[b'X']);
+                    stream.write_all(&[marker]).unwrap();
+                }
+            })
+        }
+
+        fn connect(port:u16, authority:&str, expected:u8) {
+            let mut stream=TcpStream::connect(("127.0.0.1",port)).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(stream,"CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n").unwrap();
+            assert!(read_header(&mut stream).lines().next().is_some_and(|s|s.contains(" 200 ")));
+            stream.write_all(b"X").unwrap();
+            let mut marker=[0];
+            stream.read_exact(&mut marker).unwrap();
+            assert_eq!(marker,[expected]);
+        }
+
+        let bin=PathBuf::from(std::env::var_os("LXSEEK_REAL_MEOW_TEST_BIN").expect("pinned CLI path"));
+        let default=TcpListener::bind(("127.0.0.1",0)).unwrap();
+        let special=TcpListener::bind(("127.0.0.1",0)).unwrap();
+        let (default_port,special_port)=(default.local_addr().unwrap().port(),special.local_addr().unwrap().port());
+        let source=format!("mode: rule\nproxies:\n  - {{name: Default, type: http, server: 127.0.0.1, port: {default_port}}}\n  - {{name: Special, type: http, server: 127.0.0.1, port: {special_port}}}\nproxy-groups:\n  - {{name: Routes, type: select, proxies: [Default, Special]}}\nrules:\n  - DOMAIN,priority.example.com,Default\n  - MATCH,Default\n");
+        let prepared=rust_profile_import::normalize(source.as_bytes(),rust_profile_import::Origin::LocalFile).unwrap();
+        let targets=prepared.checked_static_targets().unwrap();
+        let source_digest=format!("{:x}",Sha256::digest(source.as_bytes()));
+        let draft=|host| PreparedWebsiteRuntime::prepare(source.as_bytes(),&source_digest,host,
+            "Special",&targets["Special"].fingerprint).unwrap();
+        let default_thread=relay(default,vec!["other.example.com:80","priority.example.com:80"],b'D');
+        let special_thread=relay(special,vec!["web.example.com:80"],b'S');
+        let dir=temp_dir("website-http-native");
+        let source_path=dir.join("subscription.yaml");
+        fs::write(&source_path,&source).unwrap();
+        let supervisor=CoreSupervisor::new(dir.clone());
+        let port=allocate_ephemeral_port().unwrap();
+        let start=|host| supervisor.start_inner("fixture","",port,false,"rule",
+            Some(&draft(host)),None,Some(&bin),None).unwrap();
+        assert!(start("web.example.com").running);
+        connect(port,"web.example.com:80",b'S');
+        connect(port,"other.example.com:80",b'D');
+        supervisor.stop().unwrap();
+        assert!(start("priority.example.com").running);
+        // The subscription's earlier exact rule wins over the newly inserted
+        // identical local website rule. No priority change or fallback leak.
+        connect(port,"priority.example.com:80",b'D');
+        supervisor.stop().unwrap();
+        default_thread.join().unwrap();
+        special_thread.join().unwrap();
+        assert_eq!(fs::read_to_string(source_path).unwrap(),source);
+        let _=fs::remove_dir_all(dir);
+    }
+
+    fn country_source(first:u16,second:u16,outside:u16)->String {
+        format!("mode: rule\nproxies:\n  - {{name: '日本2', type: http, server: 127.0.0.1, port: {first}}}\n  - {{name: '日本1', type: http, server: 127.0.0.1, port: {second}}}\n  - {{name: '美国1', type: http, server: 127.0.0.1, port: {outside}}}\n  - {{name: 'US 日本混合', type: http, server: 127.0.0.1, port: {outside}}}\nproxy-groups:\n  - {{name: Authored, type: select, proxies: ['美国1']}}\nrules:\n  - DOMAIN,priority.example.com,Authored\n  - MATCH,Authored\n")
+    }
+
+    #[test]
+    fn country_candidate_source_membership_order_and_rule_priority() {
+        use sha2::{Digest,Sha256};
+        let source=country_source(24441,24442,24443);
+        let digest=format!("{:x}",Sha256::digest(source.as_bytes()));
+        let members=PreparedWebsiteRuntime::country_evidence(source.as_bytes(),&digest,"JP").unwrap();
+        assert_eq!(members.iter().map(|m|m.name.as_str()).collect::<Vec<_>>(),["日本2","日本1"]);
+        assert!(PreparedWebsiteRuntime::country_evidence(source.as_bytes(),&digest,"US").is_err());
+        let candidate=PreparedWebsiteRuntime::prepare_country(source.as_bytes(),&digest,
+            "country.example.com","JP",&members,24444).unwrap();
+        let actual:serde_json::Value=serde_json::from_str(candidate.runtime()).unwrap();
+        assert_eq!(actual["rules"],serde_json::json!(["DOMAIN,priority.example.com,Authored",
+            format!("DOMAIN,country.example.com,{}",candidate.target_name()),"MATCH,Authored"]));
+        let group=&actual["proxy-groups"][1];
+        assert_eq!(group["type"],"fallback");
+        assert_eq!(group["proxies"],serde_json::json!(["日本2","日本1"]));
+        assert_eq!(group["url"],"http://127.0.0.1:24444/health");
+        assert_eq!(actual["proxy-groups"][0]["name"],"Authored");
+        let mut reversed=members.clone();reversed.reverse();
+        assert!(PreparedWebsiteRuntime::prepare_country(source.as_bytes(),&digest,
+            "country.example.com","JP",&reversed,24444).is_err());
+        assert!(PreparedWebsiteRuntime::prepare_country(source.as_bytes(),&digest,
+            "country.example.com","US",&members,24444).is_err());
+        assert!(PreparedWebsiteRuntime::prepare_country(source.as_bytes(),&digest,
+            "country.example.com","JP",&members,0).is_err());
+        let prepared=rust_profile_import::normalize(source.as_bytes(),rust_profile_import::Origin::LocalFile).unwrap();
+        let original:serde_json::Value=serde_json::from_slice(prepared.runtime_bytes()).unwrap();
+        let mut restored=actual.clone();
+        restored["rules"]=original["rules"].clone();
+        restored["proxy-groups"].as_array_mut().unwrap().pop();
+        assert_eq!(restored,original);
+    }
+
+    // Actual pinned native group health scheduler + subsequent TCP route
+    // failover. The two relays terminate all health and user connections
+    // locally; the outside-country leaf is a passive trap, never a fallback.
+    #[test]
+    #[ignore="requires pinned native CLI; loopback same-country failover only"]
+    fn country_candidate_pinned_native_loopback_failover() {
+        use sha2::{Digest,Sha256};
+        use std::io::{self,Read,Write};
+        use std::net::TcpStream;
+        use std::sync::atomic::{AtomicBool,AtomicUsize,Ordering};
+
+        fn header(s:&mut TcpStream)->io::Result<String> {
+            let mut data=Vec::new();let mut b=[0];
+            while !data.ends_with(b"\r\n\r\n") {
+                if data.len()>=8192{return Err(io::Error::other("oversize header"))}
+                s.read_exact(&mut b)?;data.push(b[0]);
+            }
+            String::from_utf8(data).map_err(io::Error::other)
+        }
+        struct Relay {
+            port:u16,stop:Arc<AtomicBool>,health:Arc<AtomicUsize>,data:Arc<AtomicUsize>,
+            unexpected:Arc<AtomicUsize>,join:Option<thread::JoinHandle<()>>,
+        }
+        impl Relay {
+            fn start(mark:u8,probe_port:u16)->Self {
+                let listener=TcpListener::bind(("127.0.0.1",0)).unwrap();
+                let port=listener.local_addr().unwrap().port();listener.set_nonblocking(true).unwrap();
+                let stop=Arc::new(AtomicBool::new(false));let health=Arc::new(AtomicUsize::new(0));
+                let data=Arc::new(AtomicUsize::new(0));let unexpected=Arc::new(AtomicUsize::new(0));
+                let (l_stop,l_health,l_data,l_unexpected)=(stop.clone(),health.clone(),data.clone(),unexpected.clone());
+                let join=thread::spawn(move||{
+                    let health_start=format!("CONNECT 127.0.0.1:{probe_port} HTTP/1.1");
+                    while !l_stop.load(Ordering::Acquire) {
+                        let mut stream=match listener.accept(){
+                            Ok((stream,_))=>stream,
+                            Err(e) if e.kind()==io::ErrorKind::WouldBlock=>{thread::sleep(Duration::from_millis(10));continue},
+                            Err(_)=>break,
+                        };
+                        let _=stream.set_nonblocking(false);
+                        let _=stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let _=stream.set_write_timeout(Some(Duration::from_secs(2)));
+                        let Ok(first)=header(&mut stream) else{continue};
+                        let request=first.lines().next().unwrap_or("");
+                        if request==health_start {
+                            if stream.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").is_err(){continue}
+                            let Ok(inner)=header(&mut stream) else{continue};
+                            if !inner.lines().next().is_some_and(|line|line=="GET /health HTTP/1.1" || line=="HEAD /health HTTP/1.1"){
+                                l_unexpected.fetch_add(1,Ordering::AcqRel);continue
+                            }
+                            if stream.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").is_ok(){
+                                l_health.fetch_add(1,Ordering::AcqRel);
+                            }
+                        }else if request=="CONNECT country.example.com:80 HTTP/1.1" {
+                            if stream.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").is_err(){continue}
+                            let mut b=[0];
+                            if stream.read_exact(&mut b).is_ok() && b==[b'X'] && stream.write_all(&[mark]).is_ok(){
+                                l_data.fetch_add(1,Ordering::AcqRel);
+                            }
+                        }else{l_unexpected.fetch_add(1,Ordering::AcqRel);}
+                    }
+                });
+                Self{port,stop,health,data,unexpected,join:Some(join)}
+            }
+            fn halt(&mut self){
+                self.stop.store(true,Ordering::Release);
+                if let Some(join)=self.join.take(){join.join().unwrap();}
+            }
+        }
+        impl Drop for Relay{fn drop(&mut self){self.halt()}}
+        fn request(port:u16)->io::Result<u8>{
+            let mut stream=TcpStream::connect(("127.0.0.1",port))?;
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+            stream.write_all(b"CONNECT country.example.com:80 HTTP/1.1\r\nHost: country.example.com:80\r\n\r\n")?;
+            if !header(&mut stream)?.lines().next().is_some_and(|s|s.contains(" 200 ")){
+                return Err(io::Error::other("connect refused"))
+            }
+            stream.write_all(b"X")?;
+            let mut b=[0];stream.read_exact(&mut b)?;Ok(b[0])
+        }
+        fn wait_for(mut predicate:impl FnMut()->bool){
+            let deadline=Instant::now()+Duration::from_secs(25);
+            while !predicate(){
+                assert!(Instant::now()<deadline,"native failover condition not proven");
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+        let bin=PathBuf::from(std::env::var_os("LXSEEK_REAL_MEOW_TEST_BIN").expect("pinned CLI path"));
+        let probe_port=allocate_ephemeral_port().unwrap();
+        let mut first=Relay::start(b'A',probe_port);
+        let mut second=Relay::start(b'B',probe_port);
+        let outside=TcpListener::bind(("127.0.0.1",0)).unwrap();
+        outside.set_nonblocking(true).unwrap();
+        let source=country_source(first.port,second.port,outside.local_addr().unwrap().port());
+        let digest=format!("{:x}",Sha256::digest(source.as_bytes()));
+        let members=PreparedWebsiteRuntime::country_evidence(source.as_bytes(),&digest,"JP").unwrap();
+        let candidate=PreparedWebsiteRuntime::prepare_country(source.as_bytes(),&digest,
+            "country.example.com","JP",&members,probe_port).unwrap();
+        let dir=temp_dir("country-failover-native");
+        let original=dir.join("subscription.yaml");fs::write(&original,&source).unwrap();
+        let supervisor=CoreSupervisor::new(dir.clone());
+        let port=allocate_ephemeral_port().unwrap();
+        let snap=supervisor.start_inner("country-fixture","",port,false,"rule",Some(&candidate),None,Some(&bin),None).unwrap();
+        assert!(snap.running);
+        let client=supervisor.api_client().unwrap();
+        let proxies=||client.proxies().unwrap();
+        let group=candidate.target_name();
+        wait_for(||first.health.load(Ordering::Acquire)>0 && second.health.load(Ordering::Acquire)>0 &&
+            proxies()["proxies"][group]["now"]=="日本2");
+        assert_eq!(request(port).unwrap(),b'A');
+        wait_for(||first.data.load(Ordering::Acquire)==1);
+        first.halt();
+        wait_for(||{
+            let p=proxies();
+            p["proxies"][group]["now"]=="日本1" &&
+                p["proxies"]["日本2"]["alive"]==false
+        });
+        assert!(candidate.verify(&client)==Verification::Ready);
+        assert_eq!(request(port).unwrap(),b'B');
+        wait_for(||second.data.load(Ordering::Acquire)==1);
+        second.halt();
+        wait_for(||{
+            let p=proxies();
+            p["proxies"]["日本2"]["alive"]==false &&
+                p["proxies"]["日本1"]["alive"]==false
+        });
+        assert!(request(port).is_err(),"all-dead country request must not escape its group");
+        assert!(matches!(outside.accept(),Err(e) if e.kind()==io::ErrorKind::WouldBlock),
+            "outside-country leaf unexpectedly dialed");
+        assert_eq!(first.unexpected.load(Ordering::Acquire),0);
+        assert_eq!(second.unexpected.load(Ordering::Acquire),0);
+        supervisor.stop().unwrap();
+        assert_eq!(fs::read_to_string(original).unwrap(),source);
+        let _=fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1576,7 +2356,8 @@ rules:
         let plan=prepare_profile_history_runtime(&dir,"fixture-c",advanced,7890,false,"rule",
             41234,"fixture-secret",LedgerMode::SitesAndLeafOutbounds);
         match plan {
-            ProfileHistoryRuntimePlan::RawFallback{config} => {
+            ProfileHistoryRuntimePlan::RawFallback{config,ledger_off_verified} => {
+                assert!(ledger_off_verified);
                 assert_eq!(config,patch_runtime_config(advanced,7890,false,"rule",41234,"fixture-secret"));
                 assert!(!collection.join("fixture-c").exists());
             }

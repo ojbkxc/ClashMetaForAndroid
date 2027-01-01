@@ -32,8 +32,11 @@ private class SyntheticPackages : AppIdentitySource {
     override fun packagesForUid(uid: Int) = packages[uid]
 }
 
+private fun phase(stage: String) = println("ANDROID_PURPOSE_PHASE:$stage")
+
 fun main(args: Array<String>) {
     require(args.size == 4)
+    phase("JVM")
     // The runner stages a fixed synthetic Go-oracle source, not installed app data.
     val lib = Path.of(args[0]).toAbsolutePath()
     val primaryFile = Path.of(args[1])
@@ -50,6 +53,7 @@ fun main(args: Array<String>) {
     fence.bind(owner)
     val stage = fence.beginInstall()
     check(fence.publish(stage, PROFILE, REVISION, listOf(alpha, beta)) == setOf(ALPHA, BETA))
+    phase("SOURCE_IDENTITY")
 
     val apps = listOf(
         RustPurposeAppBinding(alpha.packageName, alpha.uid, "Test", TEST),
@@ -72,9 +76,12 @@ fun main(args: Array<String>) {
         }
     }
     System.load(lib.toString())
+    phase("LIBRARY")
     val native = MeowCore()
     native.nativeInit()
+    phase("INIT")
     val bytes = checkNotNull(native.nativeProfile(7, primary, request.toString().toByteArray()))
+    phase("JNI_COMPOSE")
     val wire = bytes.toString(Charsets.UTF_8)
     val prepared = RustPurposePrepared.decode(wire, PROFILE, REVISION, SOURCE_SHA, apps, websites)
     val plan = prepared.plan
@@ -82,6 +89,7 @@ fun main(args: Array<String>) {
         plan.websiteStatus == listOf("prepared"))
     check(plan.rules.map { it.type } == listOf("DomainSuffix", "Domain", "AND", "AND", "Match"))
     check(plan.rules.map { it.proxy } == listOf("Routes", "Routes", "Test", "Routes", "REJECT"))
+    phase("DECODE")
 
     // Compiler also rejects an erroneously passed duplicate/shared UID without
     // manufacturing any rule. The host identity gate remains the first line.
@@ -95,13 +103,17 @@ fun main(args: Array<String>) {
         listOf("identity_unverified", "identity_unverified"))
     check(duplicate["appliedApps"]!!.jsonArray.isEmpty())
     check(duplicate["expected"]!!.jsonArray.none { it.jsonObject["type"] == JsonPrimitive("AND") })
+    phase("DUPLICATE_UID")
 
     Files.createDirectory(home)
     native.nativeSetHomeDir(home.toString())
     native.nativeSetSystemDns(emptyArray())
+    phase("HOME")
     check(native.nativeValidateConfig(prepared.yaml) == 0)
+    phase("VALIDATE")
     val staged = home.resolve("config.yaml")
     Files.writeString(staged, prepared.yaml, CREATE_NEW)
+    phase("STAGED")
     val port = ServerSocket(0, 1, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use { it.localPort }
     val token = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it.toInt() and 255) }
     val endpoint = RustControllerEndpoint(port, token)
@@ -111,9 +123,11 @@ fun main(args: Array<String>) {
     try {
         check(native.nativeStartEngine("127.0.0.1:$port", token, "rule", false, false, false, emptyArray()) == 0)
         check(native.nativeIsRunning() && native.nativeApiSecret() == token)
+        phase("ENGINE_START")
         active = endpoint
         mode = readback.verify(endpoint, plan, "rule")
         check(mode == "rule")
+        phase("RULE_READBACK")
         // Actual controller response must reject a wrong expected target, not a
         // constructed API response. Nothing is applied to the real device.
         val wrong = RustPurposePlan(plan.profileId, plan.revision, plan.sourceDigest,
@@ -122,11 +136,14 @@ fun main(args: Array<String>) {
             }, plan.targets, plan.websiteStatus, plan.appStatus, plan.apps)
         check(runCatching { readback.verify(endpoint, wrong, "rule") }.exceptionOrNull()
             is RustControlException)
+        phase("WRONG_TARGET_REJECTED")
         val http = RustControlHttp { active }
         http.request(endpoint, "PATCH", "/configs", buildJsonObject { put("mode", "global") })
         check(readback.verify(endpoint, plan, "global") == "global")
+        phase("GLOBAL_READBACK")
         http.request(endpoint, "PATCH", "/configs", buildJsonObject { put("mode", "rule") })
         check(readback.verify(endpoint, plan, "rule") == "rule")
+        phase("RULE_RESTORED")
     } finally {
         active = null
         native.nativeStopEngine()
@@ -135,6 +152,7 @@ fun main(args: Array<String>) {
         Files.deleteIfExists(staged)
         native.nativeSetHomeDir("")
     }
+    phase("STOPPED")
 
     // Actual host identity verifier + fence. The labels below simulate the
     // documented Android callback's return, NOT a real connectionOwnerUid.
@@ -174,6 +192,7 @@ fun main(args: Array<String>) {
         check(fence.publish(stage, PROFILE, REVISION, listOf(alpha, beta)).isEmpty())
         row("revoked_owner", alpha.uid, null, "other.example.org", "REJECT", ALPHA)
     }
+    phase("IDENTITY_MATRIX")
     val receipt = buildJsonObject {
         put("wire", Json.parseToJsonElement(wire)); put("guard", plan.guardFrame())
         put("modeReadback", mode); put("scenarios", scenarios)
@@ -181,5 +200,6 @@ fun main(args: Array<String>) {
     check(Files.readAllBytes(primaryFile).contentEquals(primary))
     Files.writeString(output, receipt.toString(), CREATE_NEW)
     bytes.fill(0)
+    phase("RECEIPT")
     println("ANDROID_PURPOSE_HOST_JNI_AND_TYPED_READBACK_OK: synthetic only; no TUN")
 }
