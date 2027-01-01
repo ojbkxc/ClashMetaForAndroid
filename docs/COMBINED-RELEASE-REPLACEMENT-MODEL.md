@@ -7,7 +7,7 @@ it into a four-file release.
 
 The pure model in tools/combined_release_replacement_model.py verifies:
 - exact 21 original asset names, IDs, digest, size, canonical URLs, source/tag,
-  stable release ID/metadata, Latest ID and unchanged v2.0.3 identity;
+  stable release ID/metadata, Latest ID and unchanged v2.0.3 identity; exact single Go updater marker and strictly increasing Android versionCode even if versionName/tag stay v2.0.4;
 - independently downloaded old bytes and their exact checksum sidecars/index;
 - exact new four signed-pair files and seventeen desktop files, their byte
   hashes and sidecars, and a review digest binding old and new generation;
@@ -29,7 +29,7 @@ any write. Existing verified helpers may be reused but must not be weakened.
 No CLI, workflow, live API adapter, publication action or old-release deletion
 is implemented here. The hypothetical write-side operation names in the model
 are testing state transitions, not instructions to directly invoke APIs.
-GitHub does not offer atomic multi-asset CAS. An eventual separately reviewed
+GitHub does not offer atomic multi-asset CAS. A sequential edit of publicly visible canonical filenames necessarily creates a transient mixed or incomplete generation; neither successful rollback nor final readback makes that interval atomic. The model does not guarantee users never observe it. A future publication design must explicitly account for this limitation. An eventual separately reviewed
 workflow needs the existing android-stable-release lock, independently
 retained backup and fsynced intent/receipt journal, immediate before/after API
 leases, bounded canonical readback, and fail-closed reconciliation for lost

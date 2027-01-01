@@ -110,7 +110,7 @@ class CombinedReplacementTest(unittest.TestCase):
         self.fake = Simulator(self.previous)
 
     def make_plan(self):
-        return model.plan_replacement(self.previous, VERSION, CODE, NEW, self.backup,
+        return model.plan_replacement(self.previous, VERSION, CODE + 1, NEW, self.backup,
                                       self.signed, self.desktop)
 
     def test_from_exact_21_to_new_21_and_two_download_inventories_required(self):
@@ -194,6 +194,21 @@ class CombinedReplacementTest(unittest.TestCase):
             self.lease.begin_rollback(self.fake.live, self.backup)
         with self.assertRaises(roles.Refused):
             self.make_plan()
+
+    def test_non_increment_or_invalid_updater_marker_refused(self):
+        for code in (CODE - 1, CODE):
+            with self.subTest(code=code), self.assertRaises(roles.Refused):
+                model.plan_replacement(self.previous, VERSION, code, NEW, self.backup,
+                                       self.signed, self.desktop)
+        valid = self.previous
+        for body in ("missing marker", "<!-- android-version-code: 0 -->",
+                     f"<!-- android-version-code: {CODE + 1} -->",
+                     valid.release.body + f"\n<!-- android-version-code: {CODE} -->",
+                     valid.release.body + "\n<!-- android-rust-version-code: 200050 -->",
+                     valid.release.body + "\n<!-- android-rust-pure-version-code: 200050 -->"):
+            self.previous = replace(valid, release=replace(valid.release, body=body))
+            with self.subTest(body=body), self.assertRaises(roles.Refused):
+                self.make_plan()
 
     def test_existing_four_or_twentieth_asset_refuse(self):
         old = self.previous

@@ -98,7 +98,7 @@ def plan_replacement(previous, version, code, source, backup_dir, signed_pair_di
     markers = re.findall(r"<!-- android-version-code: ([0-9]+) -->", old.body)
     need(type(code) is int and len(markers) == 1
          and old.body.count("<!-- android-version-code:") == 1
-         and android.MIN_CODE < int(markers[0]) <= code
+         and android.MIN_CODE < int(markers[0]) < code
          and "<!-- android-rust-version-code:" not in old.body
          and "<!-- android-rust-pure-version-code:" not in old.body,
          "existing updater marker differs")
