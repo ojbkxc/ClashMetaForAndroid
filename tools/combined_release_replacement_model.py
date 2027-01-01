@@ -1,0 +1,247 @@
+"""Offline 21-asset replacement/recovery model; intentionally no network adapter.
+
+This model verifies bytes, leases, transitions and rollback ownership only.
+It does NOT authenticate signing, Actions provenance, or permission to publish.
+Those remain separate prerequisites of any future reviewed live integration.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, replace
+import hashlib
+import json
+from pathlib import Path
+
+import publish_dual_release as android
+import release_asset_roles as roles
+
+need = roles.need
+
+
+@dataclass(frozen=True)
+class Observed:
+    release: roles.Release
+    tag_sha: str
+    latest_id: int
+    preserved: roles.Release
+    preserved_tag_sha: str
+
+
+def observed(raw, *, version, tag_sha, latest_id, preserved_raw, preserved_tag_sha):
+    # GitHub ref and target_commitish are independent during a transition.
+    # Parse assets/metadata strictly without pretending these two fields agree.
+    current = roles.release_snapshot(raw, version, "combined",
+        tag_sha=raw["target_commitish"], complete=False)
+    preserved = roles.release_snapshot(preserved_raw, "2.0.3", "android",
+        tag_sha=preserved_tag_sha)
+    need(roles.COMMIT.fullmatch(tag_sha) and android.oid(latest_id),
+         "invalid observed tag/latest")
+    return Observed(current, tag_sha, latest_id, preserved, preserved_tag_sha)
+
+
+def inventory(release):
+    return {a.name: (a.size, a.digest) for a in release.assets}
+
+
+def numbered(release):
+    return {a.name: a for a in release.assets}
+
+
+@dataclass(frozen=True)
+class Plan:
+    version: str
+    code: int
+    source: str
+    previous: Observed
+    new_title: str
+    new_body: str
+    backup: tuple[tuple[str, int, str], ...]
+    candidate: tuple[tuple[str, int, str], ...]
+
+    def digest(self):
+        data = json.dumps(asdict(self), sort_keys=True, ensure_ascii=False,
+                          separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(data).hexdigest()
+
+
+def rows(measured):
+    return tuple((name, size, digest) for name, (size, digest) in sorted(measured.items()))
+
+
+def mapping(value):
+    return {name: (size, digest) for name, size, digest in value}
+
+
+def plan_replacement(previous, version, code, source, backup_dir, signed_pair_dir, desktop_dir):
+    """Pure offline checks; callers must separately authenticate source artifacts.
+
+    Each directory is independently exact and every sidecar/index is verified.
+    The returned digest binds all hashes and the full observed old generation,
+    not just tag/version strings. No passed-in 'verified' booleans authorize IO.
+    """
+    old = previous.release
+    need(version != "2.0.3" and android.MIN_CODE < code <= android.MAX_CODE
+         and type(code) is int and roles.COMMIT.fullmatch(source)
+         and source != old.source and old.tag == "v" + version and not old.draft
+         and not old.prerelease and previous.tag_sha == old.source
+         and previous.latest_id == old.id and previous.preserved.id != old.id
+         and previous.preserved.tag == "v2.0.3"
+         and previous.preserved_tag_sha == previous.preserved.source,
+         "old release/source lease not eligible")
+    need(set(numbered(old)) == roles.role_names(version, "combined")
+         and len(old.assets) == 21 and len({a.id for a in old.assets}) == 21,
+         "old release inventory must be exact 21")
+    backup = roles.check_file_inventory(backup_dir, version, "combined")
+    need(backup == inventory(old), "backup bytes differ from old release")
+    candidate = {**roles.check_file_inventory(signed_pair_dir, version, "android"),
+                 **roles.check_file_inventory(desktop_dir, version, "desktop")}
+    need(set(candidate) == roles.role_names(version, "combined"), "new inventory must be exact 21")
+    # Require all four APK role files and all desktop role files even if a
+    # digest happens to stay the same; that does not prove a new source.
+    return Plan(version, code, source, previous, android.asset_names(version)["title"],
+                android.release_notes(version, code, source), rows(backup), rows(candidate))
+
+
+@dataclass(frozen=True)
+class Action:
+    operation: str  # delete, upload, metadata, tag
+    name: str | None = None
+    asset_id: int | None = None
+    size: int | None = None
+    digest: str | None = None
+    source: str | None = None
+    title: str | None = None
+    body: str | None = None
+
+
+class Lease:
+    """Pure one-write-at-a-time model; no method performs remote or disk writes.
+
+    Each action is computed from the exact preceding state. A caller may only
+    confirm it with another complete observed snapshot and (for uploads) its
+    exact immutable receipt. Any unknown state poisons the lease and suppresses
+    all automatic rollback. Real APIs cannot provide an atomic multi-asset CAS.
+    """
+    def __init__(self, plan, approved_digest, initial):
+        need(approved_digest == plan.digest(), "unapproved replacement plan")
+        need(initial == plan.previous, "old lease changed since plan")
+        self.plan = plan
+        self.current = initial
+        self.pending = None
+        self.rollback_mode = False
+        self.poisoned = False
+        self.new = {}
+        self.restored = {}
+        self.seen_ids = {a.id for a in initial.release.assets} | {a.id for a in initial.preserved.assets}
+        self.records = []
+        self.complete = False
+
+    def _safe(self, live):
+        need(not self.poisoned and not self.complete, "lease closed")
+        if live != self.current:
+            self.poisoned = True
+            raise roles.Refused("release identity changed; preserve backup, refuse automatic writes")
+
+    def _files(self):
+        return numbered(self.current.release)
+
+    def next(self, live):
+        self._safe(live)
+        need(self.pending is None, "pending write must be reconciled")
+        p = self.plan
+        have = self._files()
+        baseline = numbered(p.previous.release)
+        target = mapping(p.backup if self.rollback_mode else p.candidate)
+        for name in sorted(target):
+            current = have.get(name)
+            desired_id = (self.restored.get(name, baseline[name]) if self.rollback_mode else self.new.get(name))
+            if current is not None and current == desired_id:
+                continue
+            if current is not None:
+                owned = self.new.get(name) if self.rollback_mode else baseline[name]
+                # Rollback may delete ONLY uploads produced and acknowledged by
+                # this lease. Existing or restored original bytes are never deleted.
+                need(current == owned, "unowned asset refuses deletion")
+                self.pending = Action("delete", name, current.id)
+                return self.pending
+            size, digest = target[name]
+            self.pending = Action("upload", name, size=size, digest=digest)
+            return self.pending
+
+        want_source = p.previous.release.source if self.rollback_mode else p.source
+        want_title = p.previous.release.title if self.rollback_mode else p.new_title
+        want_body = p.previous.release.body if self.rollback_mode else p.new_body
+        current = self.current.release
+        if (current.source, current.title, current.body) != (want_source, want_title, want_body):
+            self.pending = Action("metadata", source=want_source, title=want_title, body=want_body)
+        elif self.current.tag_sha != want_source:
+            self.pending = Action("tag", source=want_source)
+        return self.pending
+
+    def confirm(self, action, after, receipt=None):
+        need(not self.poisoned and self.pending is not None and action == self.pending,
+             "unexpected write receipt")
+        have = self._files()
+        expected = self.current
+        upload = None
+        if action.operation == "delete":
+            need(receipt is None and have[action.name].id == action.asset_id, "bad delete receipt")
+            del have[action.name]
+        elif action.operation == "upload":
+            # Do not accept a lost receipt by guessing the current asset ID.
+            if not (isinstance(receipt, roles.Asset) and receipt.name == action.name
+                    and android.oid(receipt.id) and receipt.id not in self.seen_ids
+                    and receipt.state == "uploaded" and receipt.size == action.size
+                    and receipt.digest == action.digest
+                    and receipt.url == f"https://github.com/{roles.REPO}/releases/download/{self.current.release.tag}/{action.name}"
+                    and action.name not in have):
+                self.poisoned = True
+                raise roles.Refused("unknown upload receipt; preserve backup")
+            have[action.name] = receipt
+            upload = receipt
+        elif action.operation == "metadata":
+            need(receipt is None, "unexpected metadata receipt")
+            expected = replace(expected, release=replace(expected.release, source=action.source,
+                                                          title=action.title, body=action.body))
+        elif action.operation == "tag":
+            need(receipt is None, "unexpected tag receipt")
+            expected = replace(expected, tag_sha=action.source)
+        else:
+            raise roles.Refused("invalid action")
+
+        expected = replace(expected, release=replace(expected.release,
+                           assets=tuple(sorted(have.values(), key=lambda a: a.name))))
+        if after != expected:
+            self.poisoned = True
+            raise roles.Refused("unexpected post-write identity; preserve backup")
+        if upload is not None:
+            (self.restored if self.rollback_mode else self.new)[upload.name] = upload
+            self.seen_ids.add(upload.id)
+        self.records.append((action, receipt))
+        self.current = after
+        self.pending = None
+
+    def failed_before_change(self, live):
+        """A failed command is recoverable only if every observed field is unchanged."""
+        self._safe(live)
+        need(self.pending is not None, "no pending failed write")
+        self.pending = None
+
+    def begin_rollback(self, live, backup_dir):
+        self._safe(live)
+        need(self.pending is None and not self.rollback_mode, "cannot reconcile pending/second rollback")
+        need(roles.check_file_inventory(backup_dir, self.plan.version, "combined")
+             == mapping(self.plan.backup), "backup changed; refuse rollback")
+        self.rollback_mode = True
+
+    def verify_finished(self, live, api_bytes, public_bytes):
+        """Both independent measured inventories required; no partial success."""
+        need(self.next(live) is None, "writes remain before readback")
+        p = self.plan
+        target = mapping(p.backup if self.rollback_mode else p.candidate)
+        # Do not infer a good public read by comparing only API metadata.
+        need(inventory(live.release) == target and api_bytes == target and public_bytes == target,
+             "complete API/public readback differs")
+        self.complete = True
+        return {"source": live.tag_sha, "release_id": live.release.id,
+                "asset_count": len(target), "rolled_back": self.rollback_mode,
+                "offline_model_only": True, "actual_public_release": False}
