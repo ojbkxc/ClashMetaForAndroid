@@ -2,6 +2,7 @@
 
 ## 范围与来源
 
+- 工程落地总清单、实测体积账本与 AI 接手步骤见 [跨平台演进与接手蓝图](CROSS-PLATFORM-ARCHITECTURE-PLAN.md)。
 - 老 Go/Mihomo 只维护 Android ARM64 APK，不延伸桌面或服务端，不改变现有配置及升级兼容性。
 - 新 Rust/Meow 目标：Android、Windows、macOS、Linux 桌面、Linux 无桌面服务与 Web 管理。当前 Android Rust 已有签名手动预览（`v2.0.4`，已切换内置 `Country.mmdb` + `geosite.dat` 并补齐 `GEOIP`/`FINAL`/常规规则与分组兼容）；已通过隔离预发布渠道 [`desktop-v2.0.4`](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/desktop-v2.0.4)（源 `18d6449`）提供 Linux/Windows/macOS 六目标（AMD64/ARM64）便携桌面预览包，内含 `lxseek-desktop(.exe)`（本地回环 HTTP 服务 + Win/macOS 系统托盘 + 原生 WebView 界面 + `--service` 无头模式，复用 `rust-profile-import` S1/S2 归一、支持 Windows HKCU 与 Linux GNOME/KDE 崩溃可恢复系统代理、Windows Job Object / Linux `PR_SET_PDEATHSIG` 孤儿清理、`--print-systemd-unit` 与每订阅节点选择持久化）、`lxseek(.exe)`、`lxseek-cli(.exe)`、离线 `Country.mmdb` + `geosite.dat`、Linux `lxseek-desktop.service`/`lxseek-desktop.desktop` 与 Windows 官方 `wintun.dll` 0.14.1（另附独立 `.exe` 核心），但仍无 MSI/DMG 安装器、无系统代码签名/公证、未完成桌面真机 GUI/DE/TUN/系统服务验收，不得称已正式发布或已完成真机验收。
 - 无头管理安全边界（main 开发中）：启动只输出本机 URL 与运行时文件路径，不输出控制凭据或带凭据 URL。控制凭据由系统 CSPRNG 生成，失败停止启动；Unix 新写入的 `runtime.json` 从创建即采用 0600，原有运行实例交接不改写其文件。命令行管理从本机受保护文件读取凭据并以请求头提交，避免日志或命令参数记录。Windows ACL、浏览器历史中的旧查询参数鉴权和完整跨平台权限仍待验证；本次不扩大监听范围，不改变原有浏览器鉴权方式。

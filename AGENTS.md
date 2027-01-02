@@ -1,6 +1,6 @@
 # 蓝星网络 — 仓库协作与接手规范
 
-产品决策以 [设计哲学与工程边界](docs/DESIGN-PHILOSOPHY.md) 为准。开始任务前先读该文件及 [README](README.md)，按范围查阅 [多平台边界](docs/RUST-PLATFORM-BOUNDARY.md)、[UI 设计系统](docs/UI-DESIGN-SYSTEM.md)、[纯 Rust 验收](docs/PURE-RUST-PARITY.md)。区分实际事实、开发目标和候选实验。
+产品决策以 [设计哲学与工程边界](docs/DESIGN-PHILOSOPHY.md) 为准。开始任务前先读该文件及 [README](README.md)，按范围查阅 [跨平台演进与接手蓝图](docs/CROSS-PLATFORM-ARCHITECTURE-PLAN.md)、[多平台边界](docs/RUST-PLATFORM-BOUNDARY.md)、[UI 设计系统](docs/UI-DESIGN-SYSTEM.md)、[纯 Rust 验收](docs/PURE-RUST-PARITY.md)。区分实际事实、开发目标和候选实验。
 
 ## 不可偏离的决策
 
