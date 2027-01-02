@@ -16,7 +16,7 @@ import verify_unified_release_preflight as offline
 
 need = roles.need
 VERSION, CODE, OLD_CODE = "2.0.4", 200053, 200052
-PRODUCT = "1e21958431e3bd626c2f1bf52b9de35fbbb585e7"
+PRODUCT = "6afa37d05fa9f0225e422eff81f192abfd9a946c"
 OLD_SOURCE = model.SOLE_BASELINE_SOURCE
 WORKFLOW = "sole-combined-release-sign-only.yaml"
 
