@@ -437,12 +437,13 @@ fn profile_ledger_pinned_native_loopback_isolation_and_authorized_clear() {
     let state=crate::server::AppState {
         core:supervisor.clone(),profiles:store.clone(),v2board:crate::v2board::V2BoardStore::new(dir.clone()),
         traffic:Arc::new(Mutex::new(crate::server::TrafficTracker::default())),
+        active_route:Arc::new(Mutex::new(crate::server::ActiveRouteCache::default())),
         transitions:Arc::new(Mutex::new(())),
         #[cfg(feature="website-policy-preview")]
         website_preview:Arc::new(Mutex::new(crate::website_preview::WebsitePreview::default())),
         restore_proxy_fixture:None,
         token:"fixture-history-api-token".into(),service_port:http_port,service_mode:true,has_tray:false,
-        on_show_window:Arc::new(||false),on_sync_tray:Arc::new(||{}),on_quit:Arc::new(||{}),
+        on_show_window:Arc::new(||false),on_sync_tray:Arc::new(||{}),on_set_theme:Arc::new(|_|{}),on_quit:Arc::new(||{}),
         shutdown:Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     crate::server::spawn_server(listener,state.clone());

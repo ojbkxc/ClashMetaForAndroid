@@ -130,10 +130,29 @@
           </div>
         </div>
 
+        <div class="card active-node-card" id="home-active-node-card">
+          <div class="active-node-row">
+            <div class="active-node-main">
+              <span class="small" id="home-active-group">当前出口节点</span>
+              <strong class="metric metric-sm truncate" id="home-active-node">未连接</strong>
+              <span class="small" id="home-active-meta">启动代理核心后显示当前路由节点</span>
+            </div>
+            <div class="active-node-badges">
+              <span class="badge" id="home-active-region" hidden></span>
+              <span class="lat-badge" id="home-active-delay" hidden>—</span>
+              <button class="btn compact" id="btn-goto-proxies" type="button">切换节点</button>
+            </div>
+          </div>
+        </div>
+
         <div class="stat-grid">
           <div class="stat-box">
             <span class="small">实时速率</span>
             <strong class="metric metric-sm" id="stat-speed">—</strong>
+            <svg class="sparkline" id="traffic-sparkline" viewBox="0 0 120 28" preserveAspectRatio="none" aria-hidden="true">
+              <polyline id="spark-down" class="spark-down" points="" />
+              <polyline id="spark-up" class="spark-up" points="" />
+            </svg>
             <span class="small" id="stat-total-traffic">—</span>
           </div>
           <div class="stat-box">
@@ -385,6 +404,10 @@
           <div class="form-grid">
             <input type="text" id="import-url-name" placeholder="配置名称（可选）" />
             <input type="url" id="import-url-input" placeholder="https://example.com/subscribe?..." />
+            <label class="inline-check">
+              <input type="checkbox" id="import-url-use-proxy" />
+              <span>通过当前本地代理下载</span>
+            </label>
             <button class="btn strong" id="btn-import-url">下载并导入</button>
           </div>
         </div>
@@ -529,7 +552,10 @@
         <div class="card">
           <div class="section-title">
             <h3>核心日志（已脱敏）</h3>
-            <span class="small">最近 200 行</span>
+            <div class="header-actions">
+              <input type="search" id="log-search" class="log-search-input" placeholder="筛选日志…" aria-label="筛选日志" />
+              <button class="btn compact" id="btn-copy-diag" type="button">复制诊断信息</button>
+            </div>
           </div>
           <pre class="log-box" id="core-logs">暂无日志</pre>
         </div>

@@ -30,6 +30,9 @@
   let globeInstance = null;
   let globeStateVersion = 1;
   let v2boardBusy = false;
+  const trafficSamples = [];
+  const MAX_TRAFFIC_SAMPLES = 24;
+  let importUseProxyTouched = false;
   const EXIT_ROUTE_MUTATIONS = new Set([
     "/api/core/start", "/api/core/stop", "/api/mode", "/api/proxies/select",
     "/api/profiles/import", "/api/profiles/select", "/api/profiles/delete",
@@ -436,6 +439,40 @@
     return epoch === telemetryEpoch && serial === latest && telemetryMutations === 0;
   }
 
+  function clearTrafficSparkline() {
+    trafficSamples.length = 0;
+    const downEl = $("spark-down");
+    const upEl = $("spark-up");
+    if (downEl && typeof downEl.setAttribute === "function") downEl.setAttribute("points", "");
+    if (upEl && typeof upEl.setAttribute === "function") upEl.setAttribute("points", "");
+  }
+
+  function renderTrafficSparkline() {
+    const downEl = $("spark-down");
+    const upEl = $("spark-up");
+    if (!downEl || !upEl || typeof downEl.setAttribute !== "function") return;
+    if (!trafficSamples.length) {
+      downEl.setAttribute("points", "");
+      upEl.setAttribute("points", "");
+      return;
+    }
+    const maxVal = Math.max(
+      1,
+      ...trafficSamples.map((s) => Math.max(s.up, s.down)),
+    );
+    const width = 120;
+    const height = 24;
+    const padY = 2;
+    const count = trafficSamples.length;
+    const toPoints = (key) => trafficSamples.map((sample, idx) => {
+      const x = count === 1 ? width : (idx / (count - 1)) * width;
+      const y = padY + (1 - Math.min(1, sample[key] / maxVal)) * height;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+    downEl.setAttribute("points", toPoints("down"));
+    upEl.setAttribute("points", toPoints("up"));
+  }
+
   function retireTelemetry(keepDelays = false) {
     ++telemetryEpoch;
     ++stateReadSerial;
@@ -445,6 +482,7 @@
     retireProxyCatalogue(keepDelays);
     retireDnsCache();
     retireHistory();
+    clearTrafficSparkline();
     $("stat-speed").textContent = "—";
     $("stat-total-traffic").textContent = "—";
     $("stat-connections").textContent = "—";
@@ -488,18 +526,44 @@
     const receipt = cat?.regionModel;
     const validRegion = receipt?.version === 1 && Array.isArray(receipt.order) &&
       receipt.nodes && typeof receipt.nodes === "object" && !Array.isArray(receipt.nodes);
-    const regions = validRegion ? receipt.order.map((id) => ({ id })) : [];
+    let regions = [];
     const rows = [];
     let selectedId = "";
     if (cat?.proxies && validRegion) {
+      regions = receipt.order.map((id) => ({ id }));
       const map = cat.proxies;
-      const activeGroup = (currentGroup && map[currentGroup]) ||
+      const activeGroup = (settings.mode === "global" && map.GLOBAL) ||
+        (currentGroup && map[currentGroup]) ||
         Object.values(map).find((p) => p && Array.isArray(p.all) && p.all.length > 0 && p.name !== "GLOBAL");
       const nowName = activeGroup?.now || "";
       if (nowName && Object.hasOwn(receipt.nodes, nowName)) selectedId = nowName;
       for (const [name, info] of Object.entries(receipt.nodes)) {
-        if (!Array.isArray(info?.broad) || !info.broad.length) continue;
-        rows.push({ id: name, kind: "leaf", regionIds: info.broad.slice() });
+        const single = typeof info?.automatic === "string" && /^[A-Z]{2}$/.test(info.automatic)
+          ? [info.automatic]
+          : (Array.isArray(info?.broad) && info.broad.length ? info.broad.slice() : null);
+        if (!single) continue;
+        rows.push({ id: name, kind: "leaf", regionIds: single });
+      }
+    } else if (running && st?.active_route && typeof st.active_route === "object") {
+      const ar = st.active_route;
+      const arRegions = Array.isArray(ar.regions)
+        ? ar.regions.filter((id) => typeof id === "string" && /^[A-Z]{2}$/.test(id))
+        : [];
+      const activeRegion = typeof ar.region === "string" && /^[A-Z]{2}$/.test(ar.region)
+        ? ar.region
+        : "";
+      const regionSet = new Set(arRegions);
+      if (activeRegion) regionSet.add(activeRegion);
+      regions = [...regionSet].map((id) => ({ id }));
+      const seenRegions = new Set();
+      if (activeRegion) {
+        selectedId = ar.leaf_node || ar.node || activeRegion;
+        rows.push({ id: selectedId, kind: "leaf", regionIds: [activeRegion] });
+        seenRegions.add(activeRegion);
+      }
+      for (const id of arRegions) {
+        if (seenRegions.has(id)) continue;
+        rows.push({ id: `region:${id}`, kind: "leaf", regionIds: [id] });
       }
     }
     const traffic = st?.traffic &&
@@ -697,6 +761,136 @@
     const totalDown = value(traffic?.download_total, formatBytes);
     $("stat-speed").textContent = up === "—" && down === "—" ? "—" : `↑ ${up} · ↓ ${down}`;
     $("stat-total-traffic").textContent = totalUp === "—" && totalDown === "—" ? "—" : `累计 ↑ ${totalUp} · ↓ ${totalDown}`;
+    if (traffic && Number.isFinite(traffic.up_bps) && traffic.up_bps >= 0 &&
+      Number.isFinite(traffic.down_bps) && traffic.down_bps >= 0) {
+      trafficSamples.push({ up: traffic.up_bps, down: traffic.down_bps });
+      if (trafficSamples.length > MAX_TRAFFIC_SAMPLES) {
+        trafficSamples.splice(0, trafficSamples.length - MAX_TRAFFIC_SAMPLES);
+      }
+      renderTrafficSparkline();
+    } else {
+      clearTrafficSparkline();
+    }
+  }
+
+  function renderActiveNode(st) {
+    const groupEl = $("home-active-group");
+    const nodeEl = $("home-active-node");
+    const metaEl = $("home-active-meta");
+    const regionEl = $("home-active-region");
+    const delayEl = $("home-active-delay");
+    if (!nodeEl || !metaEl) return;
+
+    const core = st?.core || {};
+    const running = Boolean(core.running && !core.closing && (core.phase == null || core.phase === "control-verified"));
+    const mode = st?.settings?.mode || "rule";
+    if (!running) {
+      if (groupEl) groupEl.textContent = "当前出口节点";
+      nodeEl.textContent = "未连接";
+      metaEl.textContent = "启动代理核心后显示当前路由节点";
+      if (regionEl) regionEl.hidden = true;
+      if (delayEl) delayEl.hidden = true;
+      return;
+    }
+    if (mode === "direct") {
+      if (groupEl) groupEl.textContent = "当前出站模式";
+      nodeEl.textContent = "直连模式（不经代理节点）";
+      metaEl.textContent = "所有流量直接访问目标地址";
+      if (regionEl) regionEl.hidden = true;
+      if (delayEl) delayEl.hidden = true;
+      return;
+    }
+
+    let summary = null;
+    const cat = proxyCatalogueCurrent(proxiesData) ? proxiesData : null;
+    if (cat?.proxies) {
+      const map = cat.proxies;
+      const g = (mode === "global" && map.GLOBAL) ||
+        (currentGroup && map[currentGroup]) ||
+        Object.values(map).find((p) => p && Array.isArray(p.all) && p.all.length > 0 && p.name !== "GLOBAL");
+      if (g) {
+        const selected = g.now || "";
+        let leafName = selected;
+        const visited = new Set([g.name]);
+        for (let i = 0; i < 8 && leafName && !visited.has(leafName); i++) {
+          visited.add(leafName);
+          const next = map[leafName]?.now;
+          if (typeof next === "string" && next) leafName = next;
+          else break;
+        }
+        const leaf = map[leafName] || map[selected] || null;
+        const d = leaf ? latencyValue(leaf) : null;
+        const rInfo = cat.regionModel?.nodes && Object.hasOwn(cat.regionModel.nodes, leafName)
+          ? cat.regionModel.nodes[leafName]
+          : null;
+        const rCode = (typeof rInfo?.automatic === "string" && /^[A-Z]{2}$/.test(rInfo.automatic))
+          ? rInfo.automatic
+          : (Array.isArray(rInfo?.broad) && rInfo.broad.length === 1 ? rInfo.broad[0] : "");
+        summary = {
+          group: g.name,
+          node: selected,
+          leaf_node: leafName,
+          node_type: leaf?.type || "",
+          delay: typeof d === "number" && d > 0 ? d : null,
+          region: rCode || null,
+          nodes_count: st?.active_route?.nodes_count ?? null,
+        };
+      }
+    }
+    if (!summary && st?.active_route && typeof st.active_route === "object") {
+      summary = st.active_route;
+    }
+    if (!summary || (!summary.leaf_node && !summary.node)) {
+      if (groupEl) groupEl.textContent = mode === "global" ? "GLOBAL" : "当前出口节点";
+      nodeEl.textContent = "等待节点信息";
+      metaEl.textContent = "打开「节点」页查看完整代理组与测速";
+      if (regionEl) regionEl.hidden = true;
+      if (delayEl) delayEl.hidden = true;
+      return;
+    }
+    if (groupEl) groupEl.textContent = summary.group || "当前出口节点";
+    const displayNode = summary.leaf_node || summary.node;
+    nodeEl.textContent = displayNode;
+    const metaParts = [];
+    if (summary.node && summary.leaf_node && summary.node !== summary.leaf_node) {
+      metaParts.push(`经 ${summary.node}`);
+    }
+    if (summary.node_type) metaParts.push(summary.node_type);
+    if (Number.isSafeInteger(summary.nodes_count) && summary.nodes_count > 0) {
+      metaParts.push(`共 ${summary.nodes_count} 个节点`);
+    }
+    metaEl.textContent = metaParts.length ? metaParts.join(" · ") : "已选中";
+    if (regionEl) {
+      if (summary.region && /^[A-Z]{2}$/.test(summary.region)) {
+        regionEl.textContent = regionName(summary.region);
+        regionEl.hidden = false;
+      } else {
+        regionEl.hidden = true;
+      }
+    }
+    if (delayEl) {
+      if (typeof summary.delay === "number" && summary.delay > 0) {
+        applyLatencyBadge(delayEl, summary.delay);
+        delayEl.hidden = false;
+      } else {
+        delayEl.hidden = true;
+      }
+    }
+  }
+
+  function renderCoreLogs() {
+    const el = $("core-logs");
+    if (!el) return;
+    const logs = (currentState?.core && currentState.core.logs) || [];
+    const query = ($("log-search")?.value || "").trim().toLowerCase();
+    const filtered = query ? logs.filter((line) => String(line).toLowerCase().includes(query)) : logs;
+    if (!logs.length) {
+      el.textContent = "暂无日志";
+    } else if (!filtered.length) {
+      el.textContent = "无匹配日志";
+    } else {
+      el.textContent = filtered.join("\n");
+    }
   }
 
   function renderState(st, updateTraffic = true) {
@@ -800,6 +994,7 @@
     $("autostart-detail").textContent = (auto.detail || "注册状态暂不可用") + "；不是机器开机服务。";
     renderUserService();
     renderV2Board(st);
+    renderActiveNode(st);
     updateGlobe();
 
     if (!settingsDirty) {
@@ -812,14 +1007,16 @@
       if ($("set-tun-enabled")) $("set-tun-enabled").checked = Boolean(settings.tun_enabled);
       if ($("set-use-proxy-for-sub")) $("set-use-proxy-for-sub").checked = Boolean(settings.use_proxy_for_sub);
       if ($("set-sysproxy-bypass")) $("set-sysproxy-bypass").value = String(settings.sysproxy_bypass || "");
+      if ($("import-url-use-proxy") && !importUseProxyTouched) {
+        $("import-url-use-proxy").checked = Boolean(settings.use_proxy_for_sub);
+      }
     }
     $("row-close-quits").hidden = !st.has_tray;
 
     $("info-core-path").textContent = st.core.core_path || "未找到（请将 lxseek 与桌面程序同目录放置）";
     $("info-data-dir").textContent = st.data_dir || "-";
     $("info-service-url").textContent = st.service_url || "-";
-    const logs = (st.core && st.core.logs) || [];
-    $("core-logs").textContent = logs.length ? logs.join("\n") : "暂无日志";
+    renderCoreLogs();
     if (activeTab === "proxies" && proxiesChanged && proxyScope(st) && telemetryMutations === 0) refreshProxies();
   }
 
@@ -877,6 +1074,14 @@
     }
   }
 
+  function formatUpdatedAt(epochSec) {
+    if (typeof epochSec !== "number" || epochSec <= 0) return "";
+    const d = new Date(epochSec * 1000);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
   async function refreshProfiles() {
     try {
       const data = await api("/api/profiles");
@@ -902,8 +1107,10 @@
         const meta = document.createElement("div");
         meta.className = "small";
         const subSummary = formatSubscriptionSummary(p.subscription_info);
+        const updatedAt = formatUpdatedAt(p.updated_at_epoch);
         meta.textContent = `${(p.bytes / 1024).toFixed(1)} KB`
           + (subSummary ? ` · ${subSummary}` : "")
+          + (updatedAt ? ` · 更新于 ${updatedAt}` : "")
           + (p.source_present === true ? " · 订阅链接" : " · 本地配置");
         info.append(title, meta);
 
@@ -2304,6 +2511,78 @@
       await refreshState();
     }
   };
+
+  if ($("btn-goto-proxies")) {
+    $("btn-goto-proxies").onclick = () => switchTab("proxies");
+  }
+  if ($("log-search")) {
+    $("log-search").oninput = renderCoreLogs;
+  }
+  if ($("btn-copy-diag")) {
+    $("btn-copy-diag").onclick = async () => {
+      const st = currentState || {};
+      const core = st.core || {};
+      const settings = st.settings || {};
+      const sp = st.sysproxy || {};
+      const recentLogs = Array.isArray(core.logs) ? core.logs.slice(-30) : [];
+      const lines = [
+        `app_version: ${st.app_version || "-"}`,
+        `platform: ${st.os || "-"} / ${st.arch || "-"}`,
+        `service_mode: ${Boolean(st.service_mode)}`,
+        `core_phase: ${core.phase || "-"}`,
+        `core_version: ${core.core_version || "-"}`,
+        `mode: ${settings.mode || "-"}`,
+        `mixed_port: ${settings.mixed_port ?? "-"}`,
+        `tun_enabled: ${Boolean(settings.tun_enabled)}`,
+        `sysproxy_enabled: ${Boolean(sp.enabled)}`,
+        `geo_mmdb_ready: ${Boolean(core.geo_mmdb_ready)}`,
+        `geo_geosite_ready: ${Boolean(core.geo_geosite_ready)}`,
+        "--- recent redacted logs ---",
+        ...(recentLogs.length ? recentLogs : ["(empty)"]),
+      ];
+      const text = lines.join("\n");
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("已复制脱敏诊断信息");
+      } catch {
+        showToast("无法访问剪贴板，请手动复制日志", 3500);
+      }
+    };
+  }
+  if ($("v2board-modal")) {
+    $("v2board-modal").onclick = (ev) => {
+      if (ev.target === $("v2board-modal")) closeV2BoardModal();
+    };
+  }
+  if ($("v2board-password")) {
+    $("v2board-password").onkeydown = (ev) => {
+      if (ev.key === "Enter" && typeof $("btn-v2board-login")?.onclick === "function") {
+        ev.preventDefault?.();
+        $("btn-v2board-login").onclick();
+      }
+    };
+  }
+  if ($("import-url-input")) {
+    $("import-url-input").onkeydown = (ev) => {
+      if (ev.key === "Enter" && typeof $("btn-import-url")?.onclick === "function") {
+        ev.preventDefault?.();
+        $("btn-import-url").onclick();
+      }
+    };
+  }
+  if ($("local-route-pattern")) {
+    $("local-route-pattern").onkeydown = (ev) => {
+      if (ev.key === "Enter" && typeof $("btn-local-route-add")?.onclick === "function") {
+        ev.preventDefault?.();
+        $("btn-local-route-add").onclick();
+      }
+    };
+  }
+  document.addEventListener?.("keydown", (ev) => {
+    if (ev.key === "Escape" && $("v2board-modal") && !$("v2board-modal").hidden) {
+      closeV2BoardModal();
+    }
+  });
 
   // Periodic telemetry is best-effort and single-flight. A slow controller
   // must not create an unbounded chain of queued reads, and a hidden page

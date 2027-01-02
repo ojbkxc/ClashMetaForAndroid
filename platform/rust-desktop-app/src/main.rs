@@ -46,10 +46,13 @@ use crate::server::PNG_LOGO;
 #[derive(Clone, Debug)]
 enum AppEvent {
     ShowWindow,
+    SetTheme(String),
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     ToggleCore,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     SwitchMode(String),
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    ToggleTun,
     #[cfg(windows)]
     ToggleSysProxy,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -575,6 +578,7 @@ fn run_headless_service(
         profiles: profiles.clone(),
         v2board: crate::v2board::V2BoardStore::new(data_dir.clone()),
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
+        active_route: Arc::new(Mutex::new(crate::server::ActiveRouteCache::default())),
         transitions: Arc::new(Mutex::new(())),
         #[cfg(feature = "website-policy-preview")]
         website_preview: Arc::new(Mutex::new(crate::website_preview::WebsitePreview::default())),
@@ -584,6 +588,7 @@ fn run_headless_service(
         has_tray: false,
         on_show_window: Arc::new(|| false),
         on_sync_tray: Arc::new(|| {}),
+        on_set_theme: Arc::new(|_| {}),
         on_quit: Arc::new(move || {
             shutdown_quit.store(true, Ordering::Relaxed);
         }),
@@ -678,6 +683,7 @@ fn run_desktop_shell(
     let proxy = event_loop.create_proxy();
 
     let proxy_show = proxy.clone();
+    let proxy_theme = proxy.clone();
     let proxy_quit = proxy.clone();
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     let proxy_sync = proxy.clone();
@@ -701,6 +707,7 @@ fn run_desktop_shell(
         profiles: profiles.clone(),
         v2board: crate::v2board::V2BoardStore::new(data_dir.clone()),
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
+        active_route: Arc::new(Mutex::new(crate::server::ActiveRouteCache::default())),
         transitions: Arc::new(Mutex::new(())),
         #[cfg(feature = "website-policy-preview")]
         website_preview: Arc::new(Mutex::new(crate::website_preview::WebsitePreview::default())),
@@ -712,6 +719,9 @@ fn run_desktop_shell(
             proxy_show.send_event(AppEvent::ShowWindow).is_ok()
         }),
         on_sync_tray,
+        on_set_theme: Arc::new(move |theme: &str| {
+            let _ = proxy_theme.send_event(AppEvent::SetTheme(theme.to_owned()));
+        }),
         on_quit: Arc::new(move || {
             let _ = proxy_quit.send_event(AppEvent::Quit);
         }),
@@ -836,29 +846,44 @@ fn run_desktop_shell(
     };
 
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    let _tray_guard = {
+    struct TrayHandles {
+        tray: tray_icon::TrayIcon,
+        item_toggle_core: tray_icon::menu::MenuItem,
+        mode_menu: tray_icon::menu::Submenu,
+        item_mode_rule: tray_icon::menu::MenuItem,
+        item_mode_global: tray_icon::menu::MenuItem,
+        item_mode_direct: tray_icon::menu::MenuItem,
+        item_toggle_tun: tray_icon::menu::MenuItem,
+        #[cfg(windows)]
+        item_toggle_sys: tray_icon::menu::MenuItem,
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let _tray_guard: Option<TrayHandles> = {
         use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
         use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
         let menu = Menu::new();
         let item_show = MenuItem::with_id("show", "显示主窗口", true, None);
-        let item_toggle_core = MenuItem::with_id("toggle_core", "启动 / 停止代理核心", true, None);
-        let mode_menu = Submenu::new("出站模式", true);
-        let item_mode_rule = MenuItem::with_id("mode_rule", "规则模式", true, None);
-        let item_mode_global = MenuItem::with_id("mode_global", "全局模式", true, None);
-        let item_mode_direct = MenuItem::with_id("mode_direct", "直连模式", true, None);
+        let item_toggle_core = MenuItem::with_id("toggle_core", "启动代理核心", true, None);
+        let mode_menu = Submenu::new("出站模式（规则）", true);
+        let item_mode_rule = MenuItem::with_id("mode_rule", "✓ 规则模式", true, None);
+        let item_mode_global = MenuItem::with_id("mode_global", "  全局模式", true, None);
+        let item_mode_direct = MenuItem::with_id("mode_direct", "  直连模式", true, None);
         let _ = mode_menu.append(&item_mode_rule);
         let _ = mode_menu.append(&item_mode_global);
         let _ = mode_menu.append(&item_mode_direct);
+        let item_toggle_tun = MenuItem::with_id("toggle_tun", "  TUN 虚拟网卡", true, None);
         #[cfg(windows)]
         let item_toggle_sys =
-            MenuItem::with_id("toggle_sysproxy", "切换 Windows 系统代理", true, None);
+            MenuItem::with_id("toggle_sysproxy", "  Windows 系统代理", true, None);
         let item_browser = MenuItem::with_id("browser", "在浏览器中打开", true, None);
         let item_quit = MenuItem::with_id("quit", "退出蓝星网络", true, None);
         let _ = menu.append(&item_show);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&item_toggle_core);
         let _ = menu.append(&mode_menu);
+        let _ = menu.append(&item_toggle_tun);
         #[cfg(windows)]
         let _ = menu.append(&item_toggle_sys);
         let _ = menu.append(&item_browser);
@@ -892,6 +917,9 @@ fn run_desktop_shell(
             "mode_direct" => {
                 let _ = p_menu.send_event(AppEvent::SwitchMode("direct".to_string()));
             }
+            "toggle_tun" => {
+                let _ = p_menu.send_event(AppEvent::ToggleTun);
+            }
             #[cfg(windows)]
             "toggle_sysproxy" => {
                 let _ = p_menu.send_event(AppEvent::ToggleSysProxy);
@@ -917,7 +945,17 @@ fn run_desktop_shell(
             }
         }));
 
-        tray
+        tray.map(|tray| TrayHandles {
+            tray,
+            item_toggle_core,
+            mode_menu,
+            item_mode_rule,
+            item_mode_global,
+            item_mode_direct,
+            item_toggle_tun,
+            #[cfg(windows)]
+            item_toggle_sys,
+        })
     };
 
     #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -926,6 +964,7 @@ fn run_desktop_shell(
         window.set_visible(true);
     }
     drop(startup_gate);
+    (state.on_sync_tray)();
     let startup_settings = profiles.load_settings();
     if startup_settings.auto_start_core && startup_settings.active_profile_id.is_some() {
         let state_bg = state.clone();
@@ -986,6 +1025,14 @@ fn run_desktop_shell(
                     #[cfg(not(windows))]
                     window.set_focus();
                 }
+                AppEvent::SetTheme(theme) => {
+                    let target = match theme.as_str() {
+                        "dark" => Some(WindowTheme::Dark),
+                        "light" => Some(WindowTheme::Light),
+                        _ => None,
+                    };
+                    window.set_theme(target);
+                }
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 AppEvent::ToggleCore => {
                     let st = state_loop.clone();
@@ -1015,6 +1062,15 @@ fn run_desktop_shell(
                         }
                     });
                 }
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                AppEvent::ToggleTun => {
+                    let st = state_loop.clone();
+                    std::thread::spawn(move || {
+                        if let Err(e) = st.toggle_tray_tun() {
+                            st.core.append_log(&format!("切换 TUN 失败: {e}"));
+                        }
+                    });
+                }
                 #[cfg(windows)]
                 AppEvent::ToggleSysProxy => {
                     let st = state_loop.clone();
@@ -1030,28 +1086,71 @@ fn run_desktop_shell(
                 }
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 AppEvent::SyncTray => {
-                    if let Some(ref tray) = _tray_guard {
+                    if let Some(ref handles) = _tray_guard {
                         let s = state_loop.profiles.load_settings();
-                        let sp_suffix = if sysproxy::status(s.mixed_port).enabled {
+                        let sp_enabled = sysproxy::status(s.mixed_port).enabled;
+                        let sp_suffix = if sp_enabled {
                             " · 系统代理开"
                         } else {
                             ""
                         };
+                        let tun_suffix = if s.tun_enabled { " · TUN 开" } else { "" };
                         let mode_zh = match s.mode.as_str() {
                             "global" => "全局",
                             "direct" => "直连",
                             _ => "规则",
                         };
-                        let tip = match state_loop.core.snapshot().phase {
+                        let phase = state_loop.core.snapshot().phase;
+                        let tip = match phase {
                             "control-verified" => {
-                                format!("蓝星网络 · 运行中 ({mode_zh} / 端口 {}){sp_suffix}", s.mixed_port)
+                                format!(
+                                    "蓝星网络 · 运行中 ({mode_zh} / 端口 {}){tun_suffix}{sp_suffix}",
+                                    s.mixed_port
+                                )
                             }
                             "starting" => "蓝星网络 · 正在启动".to_string(),
                             "stopping" => "蓝星网络 · 正在停止".to_string(),
-                            "stopped" => "蓝星网络 · 已停止".to_string(),
+                            "stopped" => format!("蓝星网络 · 已停止{tun_suffix}{sp_suffix}"),
                             _ => "蓝星网络 · 状态待核实".to_string(),
                         };
-                        let _ = tray.set_tooltip(Some(tip));
+                        let _ = handles.tray.set_tooltip(Some(tip));
+                        let core_label = match phase {
+                            "control-verified" => "停止代理核心",
+                            "uncertain" => "重试停止核心",
+                            "starting" => "正在启动…",
+                            "stopping" => "正在停止…",
+                            _ => "启动代理核心",
+                        };
+                        handles.item_toggle_core.set_text(core_label);
+                        handles
+                            .mode_menu
+                            .set_text(format!("出站模式（{mode_zh}）"));
+                        handles.item_mode_rule.set_text(if s.mode == "rule" {
+                            "✓ 规则模式"
+                        } else {
+                            "  规则模式"
+                        });
+                        handles.item_mode_global.set_text(if s.mode == "global" {
+                            "✓ 全局模式"
+                        } else {
+                            "  全局模式"
+                        });
+                        handles.item_mode_direct.set_text(if s.mode == "direct" {
+                            "✓ 直连模式"
+                        } else {
+                            "  直连模式"
+                        });
+                        handles.item_toggle_tun.set_text(if s.tun_enabled {
+                            "✓ TUN 虚拟网卡"
+                        } else {
+                            "  TUN 虚拟网卡"
+                        });
+                        #[cfg(windows)]
+                        handles.item_toggle_sys.set_text(if sp_enabled {
+                            "✓ Windows 系统代理"
+                        } else {
+                            "  Windows 系统代理"
+                        });
                     }
                 }
                 AppEvent::Quit => {

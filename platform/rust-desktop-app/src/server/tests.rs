@@ -29,6 +29,7 @@ fn test_state_with_mode(
         profiles,
         v2board: crate::v2board::V2BoardStore::new(dir.clone()),
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
+        active_route: Arc::new(Mutex::new(ActiveRouteCache::default())),
         transitions: Arc::new(Mutex::new(())),
         #[cfg(feature = "website-policy-preview")]
         website_preview: Arc::new(Mutex::new(crate::website_preview::WebsitePreview::default())),
@@ -38,6 +39,7 @@ fn test_state_with_mode(
         has_tray: false,
         on_show_window: Arc::new(move || !service_mode),
         on_sync_tray: Arc::new(|| {}),
+        on_set_theme: Arc::new(|_| {}),
         on_quit: Arc::new(|| {}),
         shutdown: Arc::new(AtomicBool::new(false)),
         restore_proxy_fixture: Some(restore),
@@ -146,11 +148,13 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
     let st=AppState {
         core:CoreSupervisor::new(dir.clone()),profiles:profiles.clone(),
         v2board:crate::v2board::V2BoardStore::new(dir.clone()),
-        traffic:Arc::new(Mutex::new(TrafficTracker::default())),transitions:Arc::new(Mutex::new(())),
+        traffic:Arc::new(Mutex::new(TrafficTracker::default())),
+        active_route:Arc::new(Mutex::new(ActiveRouteCache::default())),
+        transitions:Arc::new(Mutex::new(())),
         website_preview:Arc::new(Mutex::new(preview)),
         restore_proxy_fixture:None,
         token:"preview-local-fixture".into(),service_port:port,service_mode:true,has_tray:false,
-        on_show_window:Arc::new(||false),on_sync_tray:Arc::new(||{}),on_quit:Arc::new(||{}),
+        on_show_window:Arc::new(||false),on_sync_tray:Arc::new(||{}),on_set_theme:Arc::new(|_|{}),on_quit:Arc::new(||{}),
         shutdown:Arc::new(AtomicBool::new(false)),
     };
     spawn_server(listener,st.clone());
@@ -834,6 +838,102 @@ fn auth_session_v2board_status_and_new_settings_fields() {
     assert!(r_set.contains("\"use_proxy_for_sub\":true"));
     assert!(r_set.contains("\"sysproxy_bypass\":\"example.com;*.local\""));
 
+    let r_state = send_raw(
+        port,
+        &format!("GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(r_state.starts_with("HTTP/1.1 200"));
+    assert!(r_state.contains("\"active_route\":null"));
+
     st.shutdown.store(true, Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn resolve_active_route_summary_handles_rule_global_nesting_and_cycles() {
+    let payload = serde_json::json!({
+        "proxies": {
+            "GLOBAL": {
+                "name": "GLOBAL",
+                "type": "Selector",
+                "all": ["美国直连", "自动选择"],
+                "now": "美国直连"
+            },
+            "节点选择": {
+                "name": "节点选择",
+                "type": "Selector",
+                "all": ["自动选择", "日本节点1", "美国直连"],
+                "now": "自动选择"
+            },
+            "自动选择": {
+                "name": "自动选择",
+                "type": "URLTest",
+                "all": ["日本节点1"],
+                "now": "日本节点1"
+            },
+            "日本节点1": {
+                "name": "日本节点1",
+                "type": "Vless",
+                "history": [{ "delay": 48 }]
+            },
+            "美国直连": {
+                "name": "美国直连",
+                "type": "Shadowsocks",
+                "history": [{ "delay": 162 }]
+            },
+            "LoopA": {
+                "name": "LoopA",
+                "type": "Selector",
+                "all": ["LoopB"],
+                "now": "LoopB"
+            },
+            "LoopB": {
+                "name": "LoopB",
+                "type": "Selector",
+                "all": ["LoopA"],
+                "now": "LoopA"
+            },
+            "DIRECT": {
+                "name": "DIRECT",
+                "type": "Direct"
+            }
+        }
+    });
+
+    let rule_summary = resolve_active_route_summary(&payload, "rule").unwrap();
+    assert_eq!(rule_summary["group"], "节点选择");
+    assert_eq!(rule_summary["node"], "自动选择");
+    assert_eq!(rule_summary["leaf_node"], "日本节点1");
+    assert_eq!(rule_summary["node_type"], "Vless");
+    assert_eq!(rule_summary["delay"], 48);
+    assert_eq!(rule_summary["region"], "JP");
+    assert_eq!(rule_summary["regions"], serde_json::json!(["JP", "US"]));
+    assert_eq!(rule_summary["nodes_count"], 2);
+
+    let global_summary = resolve_active_route_summary(&payload, "global").unwrap();
+    assert_eq!(global_summary["group"], "GLOBAL");
+    assert_eq!(global_summary["leaf_node"], "美国直连");
+    assert_eq!(global_summary["node_type"], "Shadowsocks");
+    assert_eq!(global_summary["delay"], 162);
+    assert_eq!(global_summary["region"], "US");
+
+    let cycle_payload = serde_json::json!({
+        "proxies": {
+            "LoopA": {
+                "name": "LoopA",
+                "type": "Selector",
+                "all": ["LoopB"],
+                "now": "LoopB"
+            },
+            "LoopB": {
+                "name": "LoopB",
+                "type": "Selector",
+                "all": ["LoopA"],
+                "now": "LoopA"
+            }
+        }
+    });
+    let cycle_summary = resolve_active_route_summary(&cycle_payload, "rule").unwrap();
+    assert!(cycle_summary["group"].is_string());
+    assert!(cycle_summary["leaf_node"].is_string());
 }

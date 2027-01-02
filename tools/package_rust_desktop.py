@@ -310,6 +310,7 @@ def _readme_text(
         else ""
     )
     linux_extra = (
+        f"  {prefix}lxseek-desktop --open-browser         # Start headless Web UI and open authenticated local browser\n"
         f"  {prefix}lxseek-desktop --print-systemd-unit  # Reference template only; not an installed service\n"
         if not ext and label.startswith("linux-")
         else ""

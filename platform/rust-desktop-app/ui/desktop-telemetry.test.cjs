@@ -479,3 +479,98 @@ test('rules capability note stays truthful when website preview is disabled',()=
   assert.match(note,/PROCESS-NAME/);
   assert.match(note,/本地分流规则/);
 });
+
+test('active node card renders active_route from state and clears when stopped or direct',()=>{
+  const h=harness();
+  const running=state('a',0,true);
+  running.active_route={
+    group:'节点选择',
+    node:'自动选择',
+    leaf_node:'日本节点1',
+    node_type:'Vless',
+    delay:55,
+    region:'JP',
+    regions:['JP','US'],
+    nodes_count:12,
+  };
+  h.renderState(running);
+  assert.equal(h.get('home-active-group').textContent,'节点选择');
+  assert.equal(h.get('home-active-node').textContent,'日本节点1');
+  assert.match(h.get('home-active-meta').textContent,/经 自动选择/);
+  assert.match(h.get('home-active-meta').textContent,/Vless/);
+  assert.match(h.get('home-active-meta').textContent,/12 个节点/);
+  assert.equal(h.get('home-active-region').hidden,false);
+  assert.equal(h.get('home-active-delay').textContent,'55 ms');
+  assert.equal(h.get('home-active-delay').hidden,false);
+
+  const direct=state('a',0,true);
+  direct.settings.mode='direct';
+  h.renderState(direct);
+  assert.match(h.get('home-active-node').textContent,/直连模式/);
+  assert.equal(h.get('home-active-region').hidden,true);
+  assert.equal(h.get('home-active-delay').hidden,true);
+
+  h.renderState(state('a',0,false));
+  assert.equal(h.get('home-active-node').textContent,'未连接');
+  assert.equal(h.get('home-active-region').hidden,true);
+  assert.equal(h.get('home-active-delay').hidden,true);
+});
+
+test('traffic sparkline updates polyline points and clears on stop',()=>{
+  const h=harness();
+  const attrs=new Map();
+  const track=id=>{
+    const el=h.get(id);
+    el.setAttribute=(k,v)=>attrs.set(id+':'+k,v);
+  };
+  track('spark-down');track('spark-up');
+  h.renderState(state('a',100,true));
+  h.renderState(state('a',250,true));
+  assert.match(attrs.get('spark-down:points')||'',/^0\.0,\d+\.\d+ 120\.0,\d+\.\d+$/);
+  assert.match(attrs.get('spark-up:points')||'',/^0\.0,\d+\.\d+ 120\.0,\d+\.\d+$/);
+  h.renderState(state('a',0,false));
+  assert.equal(attrs.get('spark-down:points'),'');
+  assert.equal(attrs.get('spark-up:points'),'');
+});
+
+test('core log keyword filter narrows displayed lines without hiding raw state',()=>{
+  const h=harness();
+  const st=state('a',0,false);
+  st.core.logs=['[INFO] started','[WARN] timeout connecting','[ERROR] tun permission denied'];
+  h.renderState(st);
+  assert.equal(h.get('core-logs').textContent.split('\n').length,3);
+  h.get('log-search').value='TUN';
+  h.get('log-search').oninput();
+  assert.equal(h.get('core-logs').textContent,'[ERROR] tun permission denied');
+  h.get('log-search').value='nomatch-xyz';
+  h.get('log-search').oninput();
+  assert.equal(h.get('core-logs').textContent,'无匹配日志');
+});
+
+test('globe model populates from state.active_route without extra /api/proxies fetch',()=>{
+  const elements=new Map(); const requests=[];
+  const get=id=>{if(!elements.has(id))elements.set(id,new El());return elements.get(id);};
+  const context=vm.createContext({
+    window:{__LXSEEK_TOKEN__:'fixture-only'},
+    document:{getElementById:get,createElement:()=>new El(),querySelectorAll:()=>[],documentElement:new El()},
+    console, setTimeout:()=>0, clearTimeout(){}, setInterval(){throw Error('unexpected timer');},
+    fetch(url,opts){return new Promise((resolve,reject)=>requests.push({url,method:opts.method||'GET',resolve,reject}));},
+  });
+  const src=fs.readFileSync(path.join(__dirname,'desktop.js'),'utf8');
+  const marker='  pollTelemetry();\n  refreshProfiles();\n  setInterval(';
+  const i=src.lastIndexOf(marker);
+  vm.runInContext(src.slice(0,i)+'  globalThis.__test={renderState};\n})();',context);
+  let captured=null;
+  context.window.__LXSEEK_ATTACH_GLOBE__(model=>({
+    element:{dataset:{texture:'ready'}},
+    update(m){captured=m;},
+  }));
+  const st=state('a',10,true);
+  st.active_route={group:'Proxy',node:'JP-1',leaf_node:'JP-1',node_type:'Vless',delay:30,region:'JP',regions:['JP','SG','US'],nodes_count:3};
+  context.__test.renderState(st);
+  assert.equal(requests.length,0);
+  assert.equal(captured.connected,true);
+  assert.deepEqual(Array.from(captured.proxies.regions.map(r=>r.id)),['JP','SG','US']);
+  assert.equal(captured.proxies.selected,'JP-1');
+  assert.equal(captured.proxies.rows.length,3);
+});

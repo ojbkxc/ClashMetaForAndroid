@@ -39,12 +39,20 @@ const DELAY_GROUP_WORKERS: usize = 6;
 pub(crate) const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
 const JPG_GLOBE: &[u8] = include_bytes!("../../web-ui/globe-earth-texture.jpg");
 
+#[derive(Default)]
+pub struct ActiveRouteCache {
+    scope: Option<(u32, u16, String, u64)>,
+    generation: u64,
+    value: Value,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub core: CoreSupervisor,
     pub profiles: ProfileStore,
     pub v2board: crate::v2board::V2BoardStore,
     pub traffic: Arc<Mutex<TrafficTracker>>,
+    pub active_route: Arc<Mutex<ActiveRouteCache>>,
     pub transitions: Arc<Mutex<()>>,
     #[cfg(feature = "website-policy-preview")]
     pub(crate) website_preview: Arc<Mutex<crate::website_preview::WebsitePreview>>,
@@ -54,6 +62,7 @@ pub struct AppState {
     pub has_tray: bool,
     pub on_show_window: Arc<dyn Fn() -> bool + Send + Sync>,
     pub on_sync_tray: Arc<dyn Fn() + Send + Sync>,
+    pub on_set_theme: Arc<dyn Fn(&str) + Send + Sync>,
     pub on_quit: Arc<dyn Fn() + Send + Sync>,
     pub shutdown: Arc<AtomicBool>,
     // The HTTP transition tests do not own the platform-global proxy storage.
@@ -101,6 +110,14 @@ impl AppState {
         Ok(())
     }
 
+    pub(crate) fn invalidate_active_route(&self) {
+        if let Ok(mut cache) = self.active_route.lock() {
+            cache.generation = cache.generation.wrapping_add(1);
+            cache.scope = None;
+            cache.value = Value::Null;
+        }
+    }
+
     pub fn start_active_core(&self) -> Result<crate::core::CoreSnapshot, String> {
         let _guard = self.transition()?;
         self.start_active_core_locked()
@@ -127,6 +144,7 @@ impl AppState {
             if let Ok(mut t) = self.traffic.lock() {
                 t.reset();
             }
+            self.invalidate_active_route();
             // Replay saved manual group selections (pruning stale entries cleanly,
             // aligned with Go S4 SelectionDao behavior).
             if !meta.selections.is_empty() {
@@ -141,6 +159,7 @@ impl AppState {
                         let _ = self.profiles.replace_selections(&meta.id, kept);
                     }
                 }
+                self.invalidate_active_route();
             }
             // Sync system proxy when auto_sysproxy is enabled or when we already
             // manage the OS proxy (e.g. mixed_port changed while running).
@@ -164,6 +183,7 @@ impl AppState {
             if let Ok(mut t) = self.traffic.lock() {
                 t.reset();
             }
+            self.invalidate_active_route();
             #[cfg(test)]
             if let Some(restore) = &self.restore_proxy_fixture {
                 return restore();
@@ -215,6 +235,21 @@ impl AppState {
                 client.set_mode(mode)?;
             }
         }
+        self.invalidate_active_route();
+        (self.on_sync_tray)();
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    pub fn toggle_tray_tun(&self) -> Result<(), String> {
+        let _guard = self.transition()?;
+        self.mutation_allowed()?;
+        let mut settings = self.profiles.load_settings();
+        settings.tun_enabled = !settings.tun_enabled;
+        self.profiles.save_settings(&settings)?;
+        if self.core.is_running() {
+            self.start_active_core_locked()?;
+        }
         (self.on_sync_tray)();
         Ok(())
     }
@@ -231,6 +266,46 @@ impl AppState {
         result
     }
 
+    fn cached_active_route(&self, pid: u32, port: u16, mode: &str) -> Value {
+        let (gen, hit) = match self.active_route.lock() {
+            Ok(cache) => {
+                let key = (pid, port, mode.to_owned(), cache.generation);
+                if cache.scope.as_ref() == Some(&key) {
+                    (cache.generation, Some(cache.value.clone()))
+                } else {
+                    (cache.generation, None)
+                }
+            }
+            Err(_) => return Value::Null,
+        };
+        if let Some(val) = hit {
+            return val;
+        }
+        let fetched = self
+            .core
+            .api_client()
+            .ok()
+            .and_then(|c| c.proxies().ok())
+            .and_then(|data| resolve_active_route_summary(&data, mode))
+            .unwrap_or(Value::Null);
+        let latest = self.core.snapshot();
+        if !latest.running
+            || latest.phase != "control-verified"
+            || latest.closing
+            || latest.pid != Some(pid)
+            || latest.controller_port != Some(port)
+        {
+            return Value::Null;
+        }
+        if let Ok(mut cache) = self.active_route.lock() {
+            if cache.generation == gen {
+                cache.scope = Some((pid, port, mode.to_owned(), gen));
+                cache.value = fetched.clone();
+            }
+        }
+        fetched
+    }
+
     pub fn state_json(&self) -> serde_json::Value {
         let settings = self.profiles.load_settings();
         let mut core_snap = self.core.snapshot();
@@ -240,7 +315,7 @@ impl AppState {
             .as_deref()
             .and_then(|id| profiles.iter().find(|p| p.id == id))
             .map(|p| p.public_view());
-        let (connections_count, traffic_json) =
+        let (connections_count, traffic_json, active_route_json) =
             if core_snap.running && core_snap.phase == "control-verified" && !core_snap.closing {
                 let payload = self
                     .core
@@ -254,15 +329,22 @@ impl AppState {
                     && latest.pid == core_snap.pid
                     && latest.controller_port == core_snap.controller_port;
                 if same {
-                    state_traffic(payload.as_ref(), self.traffic.as_ref())
+                    let (cc, tj) = state_traffic(payload.as_ref(), self.traffic.as_ref());
+                    let ar = match (latest.pid, latest.controller_port) {
+                        (Some(pid), Some(port)) => {
+                            self.cached_active_route(pid, port, &settings.mode)
+                        }
+                        _ => Value::Null,
+                    };
+                    (cc, tj, ar)
                 } else {
                     core_snap = latest;
-                    (None, Value::Null)
+                    (None, Value::Null, Value::Null)
                 }
             } else {
                 // A read is not a stop receipt. In particular uncertainty must
                 // not clear observations or restore any system setting.
-                (None, Value::Null)
+                (None, Value::Null, Value::Null)
             };
         json_obj(&mut [
             ("app_version", Value::String(env!("CARGO_PKG_VERSION").to_owned())),
@@ -277,6 +359,7 @@ impl AppState {
             ("core", core_snap.to_json()),
             ("settings", settings.to_json()),
             ("active_profile", active_profile.as_ref().map_or(Value::Null, crate::profiles::PublicProfileMeta::to_json)),
+            ("active_route", active_route_json),
             ("profiles_count", Value::from(profiles.len())),
             ("connections_count", connections_count.map_or(Value::Null, Value::from)),
             ("traffic", traffic_json),
@@ -286,6 +369,189 @@ impl AppState {
             ("v2board", self.v2board.status()),
         ])
     }
+}
+
+fn is_leaf_proxy_type(kind: &str) -> bool {
+    matches!(
+        kind,
+        "Shadowsocks"
+            | "Socks5"
+            | "Http"
+            | "Vmess"
+            | "Vless"
+            | "Trojan"
+            | "Hysteria2"
+            | "TrustTunnel"
+            | "AnyTLS"
+            | "Snell"
+            | "WireGuard"
+            | "Tailscale"
+            | "Masque"
+            | "Tuic"
+    )
+}
+
+fn latest_positive_delay(entry: Option<&Value>) -> Option<u64> {
+    let hist = entry?.get("history")?.as_array()?;
+    let last = hist.last()?;
+    let delay = last.get("delay")?.as_u64()?;
+    (delay > 0).then_some(delay)
+}
+
+pub(crate) fn resolve_active_route_summary(data: &Value, mode: &str) -> Option<Value> {
+    let proxies = data.get("proxies")?.as_object()?;
+    let projection = crate::portable_region::project_live_catalogue(data);
+    let regions: Vec<Value> = projection
+        .as_ref()
+        .and_then(|p| p.get("order"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_uppercase()))
+                .take(249)
+                .map(|s| Value::String(s.to_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let nodes_count = proxies
+        .iter()
+        .filter(|(_, row)| {
+            row.get("all").is_none()
+                && row.get("now").is_none()
+                && row
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_leaf_proxy_type)
+        })
+        .count();
+
+    let has_non_empty_all = |row: &Value| {
+        row.get("all")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+    };
+    let is_selector = |row: &Value| {
+        row.get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.eq_ignore_ascii_case("selector"))
+    };
+    let preferred_name = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        name.contains("节点")
+            || name.contains("代理")
+            || lower.contains("proxy")
+            || lower.contains("select")
+    };
+
+    let primary_group = if mode == "global" {
+        proxies
+            .get("GLOBAL")
+            .filter(|r| has_non_empty_all(r))
+            .map(|r| ("GLOBAL", r))
+    } else {
+        None
+    }
+    .or_else(|| {
+        let mut preferred_selector: Option<(&str, &Value)> = None;
+        let mut first_selector: Option<(&str, &Value)> = None;
+        let mut first_any: Option<(&str, &Value)> = None;
+        for (name, row) in proxies {
+            if name == "GLOBAL" || !has_non_empty_all(row) {
+                continue;
+            }
+            if is_selector(row) {
+                if preferred_selector.is_none() && preferred_name(name) {
+                    preferred_selector = Some((name.as_str(), row));
+                }
+                if first_selector.is_none() {
+                    first_selector = Some((name.as_str(), row));
+                }
+            }
+            if first_any.is_none() {
+                first_any = Some((name.as_str(), row));
+            }
+        }
+        preferred_selector.or(first_selector).or(first_any)
+    });
+
+    let (group_name, group_val) = match primary_group {
+        Some(pair) => pair,
+        None => {
+            return Some(json_obj(&mut [
+                ("group", Value::Null),
+                ("node", Value::Null),
+                ("leaf_node", Value::Null),
+                ("node_type", Value::Null),
+                ("delay", Value::Null),
+                ("region", Value::Null),
+                ("regions", Value::Array(regions)),
+                ("nodes_count", Value::from(nodes_count)),
+            ]));
+        }
+    };
+
+    let selected = group_val
+        .get("now")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let mut leaf_name = selected;
+    let mut visited = BTreeSet::new();
+    visited.insert(group_name);
+    if let Some(mut cur) = selected {
+        for _ in 0..8 {
+            if !visited.insert(cur) {
+                break;
+            }
+            let Some(entry) = proxies.get(cur) else {
+                break;
+            };
+            if let Some(next) = entry
+                .get("now")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                cur = next;
+                leaf_name = Some(next);
+            } else {
+                break;
+            }
+        }
+    }
+    let leaf_entry = leaf_name.and_then(|n| proxies.get(n));
+    let selected_entry = selected.and_then(|n| proxies.get(n));
+    let node_type = leaf_entry
+        .or(selected_entry)
+        .and_then(|r| r.get("type"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let delay = latest_positive_delay(leaf_entry).or_else(|| latest_positive_delay(selected_entry));
+    let region = leaf_name.and_then(|name| {
+        crate::portable_region::automatic_region(name).or_else(|| {
+            let broad = projection
+                .as_ref()?
+                .get("nodes")?
+                .get(name)?
+                .get("broad")?
+                .as_array()?;
+            if broad.len() == 1 {
+                broad[0].as_str().map(str::to_owned)
+            } else {
+                None
+            }
+        })
+    });
+
+    Some(json_obj(&mut [
+        ("group", Value::String(group_name.to_owned())),
+        ("node", selected.map_or(Value::Null, |s| Value::String(s.to_owned()))),
+        ("leaf_node", leaf_name.map_or(Value::Null, |s| Value::String(s.to_owned()))),
+        ("node_type", node_type.map_or(Value::Null, Value::String)),
+        ("delay", delay.map_or(Value::Null, Value::from)),
+        ("region", region.map_or(Value::Null, Value::String)),
+        ("regions", Value::Array(regions)),
+        ("nodes_count", Value::from(nodes_count)),
+    ]))
 }
 
 #[cfg(target_os = "linux")]
@@ -545,6 +811,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
         if req.path == "/api/website-preview/apply" {
             if result.is_ok() {
                 if let Ok(mut traffic) = state.traffic.lock() { traffic.reset(); }
+                state.invalidate_active_route();
             }
             (state.on_sync_tray)();
         }
@@ -691,6 +958,8 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                     }
                 }
             }
+            state.invalidate_active_route();
+            (state.on_sync_tray)();
             write_200(stream, &state.state_json());
         }
         ("POST", "/api/sysproxy") => {

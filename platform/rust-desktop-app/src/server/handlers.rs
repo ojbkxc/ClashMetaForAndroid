@@ -246,6 +246,7 @@ pub(super) fn handle_delay_group_api(stream: &mut TcpStream, req: &ParsedRequest
             });
         }
     });
+    state.invalidate_active_route();
     let map = results.into_inner().unwrap_or_default();
     write_200(
         stream,
@@ -635,8 +636,10 @@ pub(super) fn handle_settings_api(stream: &mut TcpStream, req: &ParsedRequest, s
     if let Some(cq) = close_quits {
         settings.close_quits = cq;
     }
+    let mut theme_changed = false;
     if let Some(theme) = theme {
         settings.theme = theme;
+        theme_changed = true;
     }
     if let Some(auto_start) = auto_start_core {
         settings.auto_start_core = auto_start;
@@ -662,6 +665,9 @@ pub(super) fn handle_settings_api(stream: &mut TcpStream, req: &ParsedRequest, s
     if let Err(e) = state.profiles.save_settings(&settings) {
         return write_400(stream, &e);
     }
+    if theme_changed {
+        (state.on_set_theme)(&settings.theme);
+    }
     if bypass_changed {
         #[cfg(any(windows, target_os = "linux"))]
         {
@@ -675,9 +681,11 @@ pub(super) fn handle_settings_api(stream: &mut TcpStream, req: &ParsedRequest, s
     }
     if restart_core && state.core.is_running() {
         if let Err(e) = state.start_active_core_locked() {
+            (state.on_sync_tray)();
             return write_409(stream, &format!("设置已保存，但核心重新连接失败: {e}"));
         }
     }
+    (state.on_sync_tray)();
     write_200(stream, &state.state_json());
 }
 
@@ -848,6 +856,7 @@ pub(super) fn handle_proxies_api(stream: &mut TcpStream, req: &ParsedRequest, st
                     if let Some(active_id) = state.profiles.load_settings().active_profile_id {
                         let _ = state.profiles.save_selection(&active_id, group, name);
                     }
+                    state.invalidate_active_route();
                     write_ok(stream)
                 }
                 Err(e) => write_502(stream, &e),
@@ -871,6 +880,7 @@ pub(super) fn handle_proxies_api(stream: &mut TcpStream, req: &ParsedRequest, st
             };
             match client.delay(name, url, timeout_ms) {
                 Ok(delay) => {
+                    state.invalidate_active_route();
                     let body = format!(r#"{{"ok":true,"delay":{delay}}}"#);
                     write_response(
                         stream,
