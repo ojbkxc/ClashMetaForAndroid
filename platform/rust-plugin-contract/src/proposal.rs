@@ -1,7 +1,6 @@
 use crate::*;
 use lxseek_rust_control::{Capability, Change, Counter, EngineState, PlanRequest, ReadStatus};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use std::fmt;
 
 pub const MAX_RANK_ROWS: usize = 128;
@@ -56,8 +55,9 @@ impl RankHintInput {
         if w.rows.is_empty() || w.rows.len() > MAX_RANK_ROWS {
             return Err(ContractError::Limit);
         }
-        let ids: BTreeSet<_> = w.rows.iter().map(|r| r.row).collect();
-        if ids.contains(&0) || ids.len() != w.rows.len() {
+        let mut ids: Vec<u16> = w.rows.iter().map(|r| r.row).collect();
+        ids.sort_unstable();
+        if ids.first() == Some(&0) || ids.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(ContractError::Malformed);
         }
         Ok(Self(w))
@@ -105,9 +105,14 @@ impl RankHintOutput {
         if wire.version != ABI_VERSION {
             return Err(ContractError::VersionUnsupported);
         }
-        let expected: BTreeSet<_> = input.rows().iter().map(|r| r.row).collect();
-        let observed: BTreeSet<_> = wire.order.iter().copied().collect();
-        if wire.order.len() != expected.len() || observed != expected {
+        if wire.order.len() != input.rows().len() {
+            return Err(ContractError::Malformed);
+        }
+        let mut expected: Vec<u16> = input.rows().iter().map(|r| r.row).collect();
+        let mut observed = wire.order.clone();
+        expected.sort_unstable();
+        observed.sort_unstable();
+        if observed != expected {
             return Err(ContractError::Malformed);
         }
         Ok(Self(wire.order))

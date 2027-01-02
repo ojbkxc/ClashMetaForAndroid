@@ -79,18 +79,7 @@ text_type!(Sha256Hex, canonical_hex);
 text_type!(LicenseId, canonical_license);
 impl Sha256Hex {
     pub fn bytes(&self) -> [u8; 32] {
-        let mut result = [0_u8; 32];
-        for (out, pair) in result.iter_mut().zip(self.0.as_bytes().as_chunks::<2>().0) {
-            let nibble = |c: u8| {
-                if c.is_ascii_digit() {
-                    c - b'0'
-                } else {
-                    c - b'a' + 10
-                }
-            };
-            *out = (nibble(pair[0]) << 4) | nibble(pair[1]);
-        }
-        result
+        hex_util::decode_hex_32(&self.0).expect("validated Sha256Hex")
     }
 }
 
@@ -233,9 +222,62 @@ impl Ceilings {
     }
 }
 
-/// Private serde declaration order defines the exact canonical v1 bytes.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+impl PluginKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::CoreWasm => "core_wasm",
+            Self::DataPack => "data_pack",
+        }
+    }
+}
+impl PluginAbi {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Core1V1 => "core1_v1",
+            Self::DataV1 => "data_v1",
+        }
+    }
+}
+impl PluginCapability {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::ProposeSelectTarget => "propose_select_target",
+            Self::ProposeSetMode => "propose_set_mode",
+            Self::RankHint => "rank_hint",
+            Self::ReadReviewedStatus => "read_reviewed_status",
+            Self::RequestConfiguredAigx => "request_configured_aigx",
+        }
+    }
+    const fn bit(self) -> u8 {
+        match self {
+            Self::ProposeSelectTarget => 1 << 0,
+            Self::ProposeSetMode => 1 << 1,
+            Self::RankHint => 1 << 2,
+            Self::ReadReviewedStatus => 1 << 3,
+            Self::RequestConfiguredAigx => 1 << 4,
+        }
+    }
+}
+impl EntryPoint {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::AigxConnector => "aigx_connector",
+            Self::DraftMode => "draft_mode",
+            Self::DraftSelection => "draft_selection",
+            Self::RankHint => "rank_hint",
+        }
+    }
+    const fn bit(self) -> u8 {
+        match self {
+            Self::AigxConnector => 1 << 0,
+            Self::DraftMode => 1 << 1,
+            Self::DraftSelection => 1 << 2,
+            Self::RankHint => 1 << 3,
+        }
+    }
+}
+
+/// Private declaration order defines the exact canonical v1 bytes.
 struct ManifestWire {
     schema_version: u16,
     id: PluginId,
@@ -252,6 +294,147 @@ struct ManifestWire {
     ceilings: Ceilings,
     license: LicenseId,
     source_sha256: Sha256Hex,
+}
+
+#[inline(never)]
+fn push_str_list<T: Copy>(out: &mut String, items: &[T], as_str: fn(T) -> &'static str) {
+    out.push('[');
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        out.push_str(as_str(*item));
+        out.push('"');
+    }
+    out.push(']');
+}
+
+#[inline(never)]
+fn encode_manifest_canonical(w: &ManifestWire) -> Vec<u8> {
+    use fmt::Write as _;
+    let mut out = String::with_capacity(384);
+    let _ = write!(
+        out,
+        "{{\"schema_version\":{},\"id\":\"{}\",\"version\":\"{}\",\"kind\":\"{}\",\"abi\":\"{}\",\
+\"host_api\":{{\"major\":{},\"min_minor\":{},\"max_minor\":{}}},\"payload_bytes\":{},\
+\"payload_sha256\":\"{}\",\"signer_id\":\"{}\",\"entrypoints\":",
+        w.schema_version,
+        w.id.as_str(),
+        w.version.as_str(),
+        w.kind.as_str(),
+        w.abi.as_str(),
+        w.host_api.major,
+        w.host_api.min_minor,
+        w.host_api.max_minor,
+        w.payload_bytes,
+        w.payload_sha256.as_str(),
+        w.signer_id.as_str(),
+    );
+    push_str_list(&mut out, &w.entrypoints, EntryPoint::as_str);
+    out.push_str(",\"required_capabilities\":");
+    push_str_list(&mut out, &w.required_capabilities, PluginCapability::as_str);
+    out.push_str(",\"optional_capabilities\":");
+    push_str_list(&mut out, &w.optional_capabilities, PluginCapability::as_str);
+    let _ = write!(
+        out,
+        ",\"ceilings\":{{\"input_bytes\":{},\"output_bytes\":{},\"memory_pages\":{},\"fuel\":{},\"wall_ms\":{}}},\
+\"license\":\"{}\",\"source_sha256\":\"{}\"}}",
+        w.ceilings.input_bytes,
+        w.ceilings.output_bytes,
+        w.ceilings.memory_pages,
+        w.ceilings.fuel,
+        w.ceilings.wall_ms,
+        w.license.as_str(),
+        w.source_sha256.as_str(),
+    );
+    out.into_bytes()
+}
+
+fn set_once<'de, T, E: serde::de::Error>(slot: &mut Option<T>, value: T) -> Result<(), E> {
+    if slot.is_some() {
+        return Err(E::custom("duplicate field"));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+impl<'de> Deserialize<'de> for ManifestWire {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+        struct WireVisitor;
+        impl<'de> Visitor<'de> for WireVisitor {
+            type Value = ManifestWire;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("manifest object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ManifestWire, A::Error> {
+                let mut schema_version = None;
+                let mut id = None;
+                let mut version = None;
+                let mut kind = None;
+                let mut abi = None;
+                let mut host_api = None;
+                let mut payload_bytes = None;
+                let mut payload_sha256 = None;
+                let mut signer_id = None;
+                let mut entrypoints = None;
+                let mut required_capabilities = None;
+                let mut optional_capabilities = None;
+                let mut ceilings = None;
+                let mut license = None;
+                let mut source_sha256 = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "schema_version" => set_once(&mut schema_version, map.next_value()?)?,
+                        "id" => set_once(&mut id, map.next_value()?)?,
+                        "version" => set_once(&mut version, map.next_value()?)?,
+                        "kind" => set_once(&mut kind, map.next_value()?)?,
+                        "abi" => set_once(&mut abi, map.next_value()?)?,
+                        "host_api" => set_once(&mut host_api, map.next_value()?)?,
+                        "payload_bytes" => set_once(&mut payload_bytes, map.next_value()?)?,
+                        "payload_sha256" => set_once(&mut payload_sha256, map.next_value()?)?,
+                        "signer_id" => set_once(&mut signer_id, map.next_value()?)?,
+                        "entrypoints" => set_once(&mut entrypoints, map.next_value()?)?,
+                        "required_capabilities" => {
+                            set_once(&mut required_capabilities, map.next_value()?)?
+                        }
+                        "optional_capabilities" => {
+                            set_once(&mut optional_capabilities, map.next_value()?)?
+                        }
+                        "ceilings" => set_once(&mut ceilings, map.next_value()?)?,
+                        "license" => set_once(&mut license, map.next_value()?)?,
+                        "source_sha256" => set_once(&mut source_sha256, map.next_value()?)?,
+                        _ => return Err(A::Error::custom("unknown field")),
+                    }
+                }
+                let req = |v: Option<_>| v.ok_or_else(|| A::Error::custom("missing field"));
+                Ok(ManifestWire {
+                    schema_version: req(schema_version)?,
+                    id: id.ok_or_else(|| A::Error::custom("missing field"))?,
+                    version: version.ok_or_else(|| A::Error::custom("missing field"))?,
+                    kind: kind.ok_or_else(|| A::Error::custom("missing field"))?,
+                    abi: abi.ok_or_else(|| A::Error::custom("missing field"))?,
+                    host_api: host_api.ok_or_else(|| A::Error::custom("missing field"))?,
+                    payload_bytes: payload_bytes
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    payload_sha256: payload_sha256
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    signer_id: signer_id.ok_or_else(|| A::Error::custom("missing field"))?,
+                    entrypoints: entrypoints.ok_or_else(|| A::Error::custom("missing field"))?,
+                    required_capabilities: required_capabilities
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    optional_capabilities: optional_capabilities
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    ceilings: ceilings.ok_or_else(|| A::Error::custom("missing field"))?,
+                    license: license.ok_or_else(|| A::Error::custom("missing field"))?,
+                    source_sha256: source_sha256
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                })
+            }
+        }
+        deserializer.deserialize_map(WireVisitor)
+    }
 }
 
 /// Explicit, already syntactically validated rank-only release metadata.
@@ -303,7 +486,7 @@ pub fn encode_rank_manifest(
         license: fields.license,
         source_sha256,
     };
-    let canonical = serde_json::to_vec(&wire).map_err(|_| ContractError::Malformed)?;
+    let canonical = encode_manifest_canonical(&wire);
     PluginManifestV1::decode_canonical(&canonical)?;
     Ok(canonical)
 }
@@ -329,7 +512,7 @@ impl PluginManifestV1 {
         if wire.schema_version != ABI_VERSION {
             return Err(ContractError::VersionUnsupported);
         }
-        let canonical = serde_json::to_vec(&wire).map_err(|_| ContractError::Malformed)?;
+        let canonical = encode_manifest_canonical(&wire);
         if canonical != input {
             return Err(ContractError::NonCanonical);
         }
@@ -351,25 +534,26 @@ impl PluginManifestV1 {
             || !strictly_sorted(&w.entrypoints)
             || !strictly_sorted(&w.required_capabilities)
             || !strictly_sorted(&w.optional_capabilities)
-            || w.required_capabilities
-                .iter()
-                .any(|c| w.optional_capabilities.contains(c))
         {
             return Err(ContractError::InvalidManifest);
         }
-        let declared: BTreeSet<_> = w
+        let req_mask = w
             .required_capabilities
             .iter()
-            .chain(&w.optional_capabilities)
-            .copied()
-            .collect();
-        let reachable: BTreeSet<_> = w
+            .fold(0u8, |acc, c| acc | c.bit());
+        let opt_mask = w
+            .optional_capabilities
+            .iter()
+            .fold(0u8, |acc, c| acc | c.bit());
+        if req_mask & opt_mask != 0 {
+            return Err(ContractError::InvalidManifest);
+        }
+        let reachable_mask = w
             .entrypoints
             .iter()
             .flat_map(|e| e.required())
-            .copied()
-            .collect();
-        if declared != reachable {
+            .fold(0u8, |acc, c| acc | c.bit());
+        if (req_mask | opt_mask) != reachable_mask {
             return Err(ContractError::InvalidManifest);
         }
         match (w.kind, w.abi) {
@@ -454,7 +638,7 @@ pub struct NegotiatedOffer {
     // shape. A payload digest alone would omit signed permissions/limits.
     manifest: Arc<[u8]>,
     capabilities: BTreeSet<PluginCapability>,
-    entrypoints: BTreeSet<EntryPoint>,
+    entrypoints_mask: u8,
     ceilings: Ceilings,
 }
 impl fmt::Debug for NegotiatedOffer {
@@ -469,7 +653,7 @@ impl NegotiatedOffer {
         self.manifest.as_ref() == manifest.1.as_ref()
     }
     pub fn allows(&self, manifest: &PluginManifestV1, entrypoint: EntryPoint) -> bool {
-        self.matches_manifest(manifest) && self.entrypoints.contains(&entrypoint)
+        self.matches_manifest(manifest) && (self.entrypoints_mask & entrypoint.bit() != 0)
     }
     pub fn capabilities(&self) -> &BTreeSet<PluginCapability> {
         &self.capabilities
@@ -507,27 +691,25 @@ pub fn negotiate(
     {
         return Err(ContractError::NotAuthorized);
     }
-    let caps: BTreeSet<_> = manifest
+    let caps_mask = manifest
         .required_capabilities()
         .iter()
         .chain(manifest.optional_capabilities())
         .filter(|c| host.capabilities.contains(c) && user.contains(c))
-        .copied()
-        .collect();
-    let entrypoints: BTreeSet<_> = manifest
-        .entrypoints()
-        .iter()
-        .filter(|e| host.entrypoints.contains(e) && e.required().iter().all(|c| caps.contains(c)))
-        .copied()
-        .collect();
-    let effective: BTreeSet<_> = entrypoints
-        .iter()
-        .flat_map(|e| e.required())
-        .copied()
-        .collect();
+        .fold(0u8, |acc, c| acc | c.bit());
+    let mut entrypoints_mask = 0u8;
+    let mut effective: BTreeSet<PluginCapability> = BTreeSet::new();
+    for &entry in manifest.entrypoints() {
+        if host.entrypoints.contains(&entry)
+            && entry.required().iter().all(|c| caps_mask & c.bit() != 0)
+        {
+            entrypoints_mask |= entry.bit();
+            effective.extend(entry.required().iter().copied());
+        }
+    }
     // Do not advertise a permission that cannot be used by an actually
     // offered entrypoint. Required grants without an eligible entrypoint fail.
-    if entrypoints.is_empty()
+    if entrypoints_mask == 0
         || manifest
             .required_capabilities()
             .iter()
@@ -542,7 +724,45 @@ pub fn negotiate(
     Ok(NegotiatedOffer {
         manifest: Arc::clone(&manifest.1),
         capabilities: effective,
-        entrypoints,
+        entrypoints_mask,
         ceilings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_encoder_matches_expected_bytes_for_multi_entry_and_data_pack() {
+        let core = concat!(
+            "{\"schema_version\":1,\"id\":\"blueplanet.combo\",\"version\":\"2.3.4\",",
+            "\"kind\":\"core_wasm\",\"abi\":\"core1_v1\",",
+            "\"host_api\":{\"major\":1,\"min_minor\":0,\"max_minor\":3},\"payload_bytes\":1024,",
+            "\"payload_sha256\":\"1111111111111111111111111111111111111111111111111111111111111111\",",
+            "\"signer_id\":\"release_test\",",
+            "\"entrypoints\":[\"draft_mode\",\"draft_selection\",\"rank_hint\"],",
+            "\"required_capabilities\":[\"propose_set_mode\",\"rank_hint\",\"read_reviewed_status\"],",
+            "\"optional_capabilities\":[\"propose_select_target\"],",
+            "\"ceilings\":{\"input_bytes\":64000,\"output_bytes\":32000,\"memory_pages\":128,\"fuel\":5000000,\"wall_ms\":1200},",
+            "\"license\":\"MIT+Apache-2.0\",",
+            "\"source_sha256\":\"2222222222222222222222222222222222222222222222222222222222222222\"}"
+        );
+        let parsed = PluginManifestV1::decode_canonical(core.as_bytes()).unwrap();
+        assert_eq!(encode_manifest_canonical(&parsed.0), core.as_bytes());
+
+        let data = concat!(
+            "{\"schema_version\":1,\"id\":\"blueplanet.labels\",\"version\":\"1.0.0\",",
+            "\"kind\":\"data_pack\",\"abi\":\"data_v1\",",
+            "\"host_api\":{\"major\":1,\"min_minor\":0,\"max_minor\":1},\"payload_bytes\":128,",
+            "\"payload_sha256\":\"3333333333333333333333333333333333333333333333333333333333333333\",",
+            "\"signer_id\":\"release_test\",",
+            "\"entrypoints\":[],\"required_capabilities\":[],\"optional_capabilities\":[],",
+            "\"ceilings\":{\"input_bytes\":0,\"output_bytes\":0,\"memory_pages\":0,\"fuel\":0,\"wall_ms\":0},",
+            "\"license\":\"MIT\",",
+            "\"source_sha256\":\"4444444444444444444444444444444444444444444444444444444444444444\"}"
+        );
+        let parsed_data = PluginManifestV1::decode_canonical(data.as_bytes()).unwrap();
+        assert_eq!(encode_manifest_canonical(&parsed_data.0), data.as_bytes());
+    }
 }

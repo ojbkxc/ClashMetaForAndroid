@@ -7,7 +7,7 @@ use crate::hex_util::constant_time_eq;
 use crate::profiles::ProfileStore;
 use crate::sysproxy;
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -230,26 +230,26 @@ impl AppState {
                 // not clear observations or restore any system setting.
                 (None, Value::Null)
             };
-        serde_json::json!({
-            "app_version": env!("CARGO_PKG_VERSION"),
-            "os": std::env::consts::OS,
-            "arch": std::env::consts::ARCH,
-            "service_url": self.service_url(),
-            "service_port": self.service_port,
-            "service_mode": self.service_mode,
-            "has_tray": self.has_tray,
-            "website_preview_available": cfg!(feature = "website-policy-preview"),
-            "data_dir": self.profiles.data_dir().display().to_string(),
-            "core": core_snap,
-            "settings": settings,
-            "active_profile": active_profile,
-            "profiles_count": profiles.len(),
-            "connections_count": connections_count,
-            "traffic": traffic_json,
-            "sysproxy": sysproxy::status(settings.mixed_port),
-            "autostart": autostart::status(self.service_mode),
-            "machine_service": autostart::machine_service_status(),
-        })
+        json_obj(&mut [
+            ("app_version", Value::String(env!("CARGO_PKG_VERSION").to_owned())),
+            ("os", Value::String(std::env::consts::OS.to_owned())),
+            ("arch", Value::String(std::env::consts::ARCH.to_owned())),
+            ("service_url", Value::String(self.service_url())),
+            ("service_port", Value::from(self.service_port)),
+            ("service_mode", Value::Bool(self.service_mode)),
+            ("has_tray", Value::Bool(self.has_tray)),
+            ("website_preview_available", Value::Bool(cfg!(feature = "website-policy-preview"))),
+            ("data_dir", Value::String(self.profiles.data_dir().display().to_string())),
+            ("core", core_snap.to_json()),
+            ("settings", settings.to_json()),
+            ("active_profile", active_profile.as_ref().map_or(Value::Null, crate::profiles::PublicProfileMeta::to_json)),
+            ("profiles_count", Value::from(profiles.len())),
+            ("connections_count", connections_count.map_or(Value::Null, Value::from)),
+            ("traffic", traffic_json),
+            ("sysproxy", sysproxy::status(settings.mixed_port).to_json()),
+            ("autostart", autostart::status(self.service_mode).to_json()),
+            ("machine_service", autostart::machine_service_status()),
+        ])
     }
 }
 
@@ -258,20 +258,21 @@ fn user_service_json(state: &AppState, status: autostart::linux_user_service::St
     let data = state.profiles.data_dir();
     let linger = autostart::linux_user_service::linger_enabled(data);
     let enabled = status.enabled();
-    serde_json::json!({
-        "scope": "user_manager",
-        "registration": status.registration.wire(),
-        "enabled": enabled,
-        "active": status.active,
-        "linger": linger,
-        "machine_boot_configured": match (enabled, linger) {
-            (Some(false), _) | (_, Some(false)) => Some(false),
-            (Some(true), Some(true)) => Some(true),
-            _ => None,
-        },
-        "valid_profile": state.profiles.autostart_profile_valid(),
-        "desktop_login_conflict": autostart::linux_user_service::desktop_login_conflict(data),
-    })
+    let boot = match (enabled, linger) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    };
+    json_obj(&mut [
+        ("scope", Value::String("user_manager".to_owned())),
+        ("registration", Value::String(status.registration.wire().to_owned())),
+        ("enabled", enabled.map_or(Value::Null, Value::Bool)),
+        ("active", status.active.map_or(Value::Null, Value::Bool)),
+        ("linger", linger.map_or(Value::Null, Value::Bool)),
+        ("machine_boot_configured", boot.map_or(Value::Null, Value::Bool)),
+        ("valid_profile", Value::Bool(state.profiles.autostart_profile_valid())),
+        ("desktop_login_conflict", autostart::linux_user_service::desktop_login_conflict(data).map_or(Value::Null, Value::Bool)),
+    ])
 }
 
 pub fn bind_loopback_listener(preferred_port: u16) -> Result<(TcpListener, u16), String> {
@@ -512,14 +513,47 @@ fn write_ok(stream: &mut TcpStream) {
 }
 
 fn write_err(stream: &mut TcpStream, status: &str, msg: &str) {
-    write_json(
-        stream,
-        status,
-        &serde_json::json!({ "ok": false, "error": msg }),
-    );
+    let mut m = JsonObj::with_capacity(2);
+    m.insert("ok".into(), Value::Bool(false));
+    m.insert("error".into(), Value::String(msg.to_owned()));
+    write_json(stream, status, &Value::Object(m));
 }
 
-type JsonObj = serde_json::Map<String, Value>;
+#[inline(never)]
+fn bad_json(stream: &mut TcpStream) {
+    write_err(stream, "400 Bad Request", "invalid JSON");
+}
+
+#[inline(never)]
+fn write_200(stream: &mut TcpStream, val: &Value) {
+    write_json(stream, "200 OK", val);
+}
+
+#[inline(never)]
+fn write_400(stream: &mut TcpStream, msg: &str) {
+    write_err(stream, "400 Bad Request", msg);
+}
+
+#[inline(never)]
+fn write_409(stream: &mut TcpStream, msg: &str) {
+    write_err(stream, "409 Conflict", msg);
+}
+
+#[inline(never)]
+fn write_502(stream: &mut TcpStream, msg: &str) {
+    write_err(stream, "502 Bad Gateway", msg);
+}
+
+pub(crate) type JsonObj = serde_json::Map<String, Value>;
+
+#[inline(never)]
+pub(crate) fn json_obj(entries: &mut [(&str, Value)]) -> Value {
+    let mut m = JsonObj::with_capacity(entries.len());
+    for (k, v) in entries {
+        m.insert((*k).to_owned(), v.take());
+    }
+    Value::Object(m)
+}
 
 fn parse_json_obj(body: &[u8]) -> Option<JsonObj> {
     match serde_json::from_slice::<Value>(body).ok()? {
@@ -528,7 +562,7 @@ fn parse_json_obj(body: &[u8]) -> Option<JsonObj> {
     }
 }
 
-fn parse_strict_json_obj(body: &[u8], allowed: &'static [&'static str]) -> Option<JsonObj> {
+pub(crate) fn parse_strict_json_obj(body: &[u8], allowed: &'static [&'static str]) -> Option<JsonObj> {
     use serde::de::DeserializeSeed as _;
     struct Seed(&'static [&'static str]);
     impl<'de> serde::de::DeserializeSeed<'de> for Seed {
@@ -562,11 +596,11 @@ fn parse_strict_json_obj(body: &[u8], allowed: &'static [&'static str]) -> Optio
     Some(obj)
 }
 
-fn req_str<'a>(m: &'a JsonObj, key: &str) -> Option<&'a str> {
+pub(super) fn req_str<'a>(m: &'a JsonObj, key: &str) -> Option<&'a str> {
     m.get(key)?.as_str()
 }
 
-fn req_bool(m: &JsonObj, key: &str) -> Option<bool> {
+pub(super) fn req_bool(m: &JsonObj, key: &str) -> Option<bool> {
     m.get(key)?.as_bool()
 }
 
@@ -738,13 +772,14 @@ fn parse_exit_response(status: u16, bytes: &[u8]) -> Result<serde_json::Value, &
                 == address_policy::AddressCategory::PublicCandidate
         })
         .ok_or("出口 IP 服务未返回有效公网地址")?;
-    Ok(serde_json::json!({
-        "ok": true, "ip": ip.to_string(),
-        "country_code": value.get("country_code").and_then(|v|v.as_str()).unwrap_or(""),
-        "country": value.get("country").and_then(|v|v.as_str()).unwrap_or(""),
-        "isp": value.get("isp").and_then(|v|v.as_str()).unwrap_or(""),
-        "via_proxy": true,
-    }))
+    Ok(json_obj(&mut [
+        ("ok", Value::Bool(true)),
+        ("ip", Value::String(ip.to_string())),
+        ("country_code", Value::String(value.get("country_code").and_then(|v| v.as_str()).unwrap_or("").to_owned())),
+        ("country", Value::String(value.get("country").and_then(|v| v.as_str()).unwrap_or("").to_owned())),
+        ("isp", Value::String(value.get("isp").and_then(|v| v.as_str()).unwrap_or("").to_owned())),
+        ("via_proxy", Value::Bool(true)),
+    ]))
 }
 
 fn fetch_exit_via_proxy(port: u16) -> Result<serde_json::Value, &'static str> {
@@ -847,7 +882,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 history_api::clear(state, &req.body)
             };
             match result {
-                Ok(data) => write_json(stream, "200 OK", &data),
+                Ok(data) => write_200(stream, &data),
                 Err((status, message)) => write_err(stream, status, message),
             }
         }
@@ -862,7 +897,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 || state.core.api_client(),
             ));
             match result {
-                Ok(data) => write_json(stream, "200 OK", &serde_json::json!(data)),
+                Ok(data) => write_200(stream, &data.to_json()),
                 Err(error) => {
                     let (status, message) = error.wire();
                     write_err(stream, status, message);
@@ -870,16 +905,18 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             }
         }
         ("GET", "/api/health") => {
-            write_json(
+            let body = format!(
+                r#"{{"ok":true,"app":"lxseek-desktop","version":"{}","pid":{},"port":{}}}"#,
+                env!("CARGO_PKG_VERSION"),
+                std::process::id(),
+                state.service_port
+            );
+            write_response(
                 stream,
                 "200 OK",
-                &serde_json::json!({
-                    "ok": true,
-                    "app": "lxseek-desktop",
-                    "version": env!("CARGO_PKG_VERSION"),
-                    "pid": std::process::id(),
-                    "port": state.service_port,
-                }),
+                "application/json; charset=utf-8",
+                &[],
+                body.as_bytes(),
             );
         }
         ("POST", "/api/window/show") => {
@@ -898,75 +935,69 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 write_ok(stream);
                 (state.on_quit)();
             }
-            Err(e) => write_err(stream, "409 Conflict", &e),
+            Err(e) => write_409(stream, &e),
         },
-        ("GET", "/api/state") => {
-            write_json(stream, "200 OK", &state.state_json());
-        }
+        ("GET", "/api/state") => write_200(stream, &state.state_json()),
         ("POST", "/api/core/start") => {
             let _guard = match state.transition() {
                 Ok(g) => g,
-                Err(e) => return write_err(stream, "409 Conflict", &e),
+                Err(e) => return write_409(stream, &e),
             };
             if let Err(e) = state.mutation_allowed() {
-                return write_err(stream, "409 Conflict", &e);
+                return write_409(stream, &e);
             }
             match state.start_active_core_locked() {
-                Ok(_) => write_json(stream, "200 OK", &state.state_json()),
-                Err(e) => write_err(stream, "400 Bad Request", &e),
+                Ok(_) => write_200(stream, &state.state_json()),
+                Err(e) => write_400(stream, &e),
             }
         }
         ("POST", "/api/core/stop") => match state.stop_core_and_restore_proxy() {
-            Ok(()) => write_json(stream, "200 OK", &state.state_json()),
-            Err(e) => write_err(stream, "409 Conflict", &e),
+            Ok(()) => write_200(stream, &state.state_json()),
+            Err(e) => write_409(stream, &e),
         },
         ("POST", "/api/mode") => {
             let Some(obj) = parse_json_obj(&req.body) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let Some(mode) = req_str(&obj, "mode") else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             if !matches!(mode, "rule" | "global" | "direct") {
-                return write_err(
-                    stream,
-                    "400 Bad Request",
-                    "mode must be rule, global, or direct",
-                );
+                return write_400(stream, "mode must be rule, global, or direct");
             }
             let mut settings = state.profiles.load_settings();
             settings.mode = mode.to_owned();
             if let Err(e) = state.profiles.save_settings(&settings) {
-                return write_err(stream, "400 Bad Request", &e);
+                return write_400(stream, &e);
             }
             if state.core.is_running() {
                 if let Ok(client) = state.core.api_client() {
                     if let Err(e) = client.set_mode(mode) {
-                        return write_err(stream, "502 Bad Gateway", &e);
+                        return write_502(stream, &e);
                     }
                 }
             }
-            write_json(stream, "200 OK", &state.state_json());
+            write_200(stream, &state.state_json());
         }
         ("POST", "/api/sysproxy") => {
             let Some(enabled) = parse_json_obj(&req.body).and_then(|o| req_bool(&o, "enabled"))
             else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let settings = state.profiles.load_settings();
             match sysproxy::set_enabled(enabled, settings.mixed_port) {
                 Ok(_) => {
                     (state.on_sync_tray)();
-                    write_json(stream, "200 OK", &state.state_json());
+                    write_200(stream, &state.state_json());
                 }
-                Err(e) => write_err(stream, "400 Bad Request", &e),
+                Err(e) => write_400(stream, &e),
             }
         }
         ("GET", "/api/connections") => {
             let before = state.core.snapshot();
             let client = match state.core.api_client() {
                 Ok(c) => c,
-                Err(e) => return write_err(stream, "409 Conflict", &e),
+                Err(e) => return write_409(stream, &e),
             };
             match client.connections() {
                 Ok(val) => {
@@ -977,14 +1008,10 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                         || latest.pid != before.pid
                         || latest.controller_port != before.controller_port
                     {
-                        return write_err(stream, "409 Conflict", "core control scope changed");
+                        return write_409(stream, "core control scope changed");
                     }
                     let Some((up_total, down_total, rows)) = parse_connections(&val) else {
-                        return write_err(
-                            stream,
-                            "502 Bad Gateway",
-                            "invalid connection telemetry",
-                        );
+                        return write_502(stream, "invalid connection telemetry");
                     };
                     let traffic = state
                         .traffic
@@ -993,44 +1020,43 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                         .unwrap_or(Value::Null);
                     let total = rows.len();
                     let items = top_connections(rows, MAX_CONNECTIONS_RETURNED);
-                    write_json(
-                        stream,
-                        "200 OK",
-                        &serde_json::json!({
-                            "ok": true,
-                            "total": total,
-                            "connections": items,
-                            "traffic": traffic,
-                        }),
+                    let mut out = JsonObj::with_capacity(4);
+                    out.insert("ok".into(), Value::Bool(true));
+                    out.insert("total".into(), Value::from(total));
+                    out.insert(
+                        "connections".into(),
+                        Value::Array(items.into_iter().cloned().collect()),
                     );
+                    out.insert("traffic".into(), traffic);
+                    write_200(stream, &Value::Object(out));
                 }
-                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+                Err(e) => write_502(stream, &e),
             }
         }
         ("POST", "/api/connections/close") => {
             let Some(obj) = parse_json_obj(&req.body) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let Some(id) = req_str(&obj, "id") else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let client = match state.core.api_client() {
                 Ok(c) => c,
-                Err(e) => return write_err(stream, "409 Conflict", &e),
+                Err(e) => return write_409(stream, &e),
             };
             match client.close_connection(id) {
                 Ok(()) => write_ok(stream),
-                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+                Err(e) => write_502(stream, &e),
             }
         }
         ("POST", "/api/connections/close-all") => {
             let client = match state.core.api_client() {
                 Ok(c) => c,
-                Err(e) => return write_err(stream, "409 Conflict", &e),
+                Err(e) => return write_409(stream, &e),
             };
             match client.close_all_connections() {
                 Ok(()) => write_ok(stream),
-                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+                Err(e) => write_502(stream, &e),
             }
         }
         ("GET", "/api/rules") => {
@@ -1038,154 +1064,47 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             // re-read the authenticated controller before publishing any table.
             let _guard = match state.transition() {
                 Ok(g) => g,
-                Err(e) => return write_err(stream, "409 Conflict", &e),
+                Err(e) => return write_409(stream, &e),
             };
             let Some(scope) = state.core.exit_proxy_scope() else {
-                return write_err(stream, "409 Conflict", "当前核心状态未确认");
+                return write_409(stream, "当前核心状态未确认");
             };
             if scope.verify_control() != Some("rule") {
-                return write_err(stream, "409 Conflict", "当前规则模式未确认");
+                return write_409(stream, "当前规则模式未确认");
             }
             let client = match state.core.api_client() {
                 Ok(c) => c,
-                Err(_) => return write_err(stream, "409 Conflict", "当前核心状态未确认"),
+                Err(_) => return write_409(stream, "当前核心状态未确认"),
             };
             let receipt = route_rules::read(&client);
             if state.core.exit_proxy_scope().as_ref() != Some(&scope)
                 || scope.verify_control() != Some("rule")
                 || state.core.exit_proxy_scope().as_ref() != Some(&scope)
             {
-                return write_err(stream, "409 Conflict", "当前规则状态已变化");
+                return write_409(stream, "当前规则状态已变化");
             }
             match receipt {
-                Ok(value) => write_json(stream, "200 OK", &value),
-                Err(message) => write_err(stream, "502 Bad Gateway", message),
+                Ok(value) => write_200(stream, &value),
+                Err(message) => write_502(stream, message),
             }
         }
-        ("GET", "/api/local-routes") => {
-            let Some(active_id) = state.profiles.load_settings().active_profile_id else {
-                return write_json(
-                    stream,
-                    "200 OK",
-                    &serde_json::json!({
-                        "ok": true,
-                        "profile_id": Value::Null,
-                        "routes": [],
-                        "targets": ["DIRECT", "REJECT"],
-                    }),
-                );
-            };
-            let routes = match state.profiles.list_local_routes(&active_id) {
-                Ok(r) => r,
-                Err(e) => return write_err(stream, "400 Bad Request", &e),
-            };
-            let mut targets = vec!["DIRECT".to_string(), "REJECT".to_string()];
-            if let Ok(client) = state.core.api_client() {
-                if let Ok(data) = client.proxies() {
-                    if let Some(map) = data.get("proxies").and_then(Value::as_object) {
-                        let mut seen: BTreeSet<String> = targets.iter().cloned().collect();
-                        let mut names: Vec<String> = map
-                            .keys()
-                            .filter(|k| {
-                                rust_profile_import::is_valid_target_name(k)
-                                    && seen.insert((*k).clone())
-                            })
-                            .cloned()
-                            .collect();
-                        names.sort();
-                        targets.extend(names);
-                    }
-                }
-            }
-            if targets.len() == 2 {
-                if let Ok((_, raw_yaml)) = state.profiles.read_active_yaml() {
-                    targets = crate::local_routes::static_targets_from_yaml(&raw_yaml);
-                }
-            }
-            write_json(
-                stream,
-                "200 OK",
-                &serde_json::json!({
-                    "ok": true,
-                    "profile_id": active_id,
-                    "routes": routes,
-                    "targets": targets,
-                }),
-            )
-        }
-        ("POST", "/api/local-routes/add")
+        ("GET", "/api/local-routes")
+        | ("POST", "/api/local-routes/add")
         | ("POST", "/api/local-routes/remove")
-        | ("POST", "/api/local-routes/clear") => {
-            let Some(active_id) = state.profiles.load_settings().active_profile_id else {
-                return write_err(stream, "400 Bad Request", "请先导入并选中订阅配置");
-            };
-            let routes = if req.path.ends_with("/add") {
-                let Some(obj) = parse_json_obj(&req.body) else {
-                    return write_err(stream, "400 Bad Request", "invalid JSON");
-                };
-                let (Some(kind), Some(pattern), Some(target)) = (
-                    req_str(&obj, "kind"),
-                    req_str(&obj, "pattern"),
-                    req_str(&obj, "target"),
-                ) else {
-                    return write_err(stream, "400 Bad Request", "invalid JSON");
-                };
-                let rule = match crate::local_routes::LocalRouteRule::normalize(kind, pattern, target)
-                {
-                    Ok(r) => r,
-                    Err(msg) => return write_err(stream, "400 Bad Request", msg),
-                };
-                state.profiles.upsert_local_route(&active_id, rule)
-            } else if req.path.ends_with("/remove") {
-                let Some(obj) = parse_json_obj(&req.body) else {
-                    return write_err(stream, "400 Bad Request", "invalid JSON");
-                };
-                let (Some(kind), Some(pattern)) = (req_str(&obj, "kind"), req_str(&obj, "pattern"))
-                else {
-                    return write_err(stream, "400 Bad Request", "invalid JSON");
-                };
-                state.profiles.remove_local_route(&active_id, kind, pattern)
-            } else {
-                state.profiles.clear_local_routes(&active_id)
-            };
-            let routes = match routes {
-                Ok(r) => r,
-                Err(e) => return write_err(stream, "400 Bad Request", &e),
-            };
-            let mut reloaded = false;
-            let mut reload_error = None;
-            if state.core.snapshot().phase == "control-verified" {
-                match state.start_active_core_locked() {
-                    Ok(_) => reloaded = true,
-                    Err(e) => reload_error = Some(e),
-                }
-            }
-            write_json(
-                stream,
-                "200 OK",
-                &serde_json::json!({
-                    "ok": true,
-                    "profile_id": active_id,
-                    "routes": routes,
-                    "reloaded": reloaded,
-                    "reload_error": reload_error,
-                    "state": state.state_json(),
-                }),
-            )
-        }
+        | ("POST", "/api/local-routes/clear") => handle_local_routes_api(stream, req, state),
         ("GET", "/api/proxies") => {
             let Some(scope) = state.core.exit_proxy_scope() else {
-                return write_err(stream, "409 Conflict", "core control scope unavailable");
+                return write_409(stream, "core control scope unavailable");
             };
             let client = match state.core.api_client() {
                 Ok(c) => c,
-                Err(e) => return write_err(stream, "409 Conflict", &e),
+                Err(e) => return write_409(stream, &e),
             };
             match client.proxies() {
                 Ok(mut data) => {
                     let projection = crate::portable_region::project_live_catalogue(&data);
                     if state.core.exit_proxy_scope().as_ref() != Some(&scope) {
-                        return write_err(stream, "409 Conflict", "core control scope changed");
+                        return write_409(stream, "core control scope changed");
                     }
                     if let Some(map) = data.as_object_mut() {
                         map.insert("regionModel".to_owned(), projection.unwrap_or(Value::Null));
@@ -1193,7 +1112,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                         {
                             let preview = match state.website_preview.try_lock() {
                                 Ok(preview) => preview,
-                                Err(_) => return write_err(stream, "409 Conflict", "website_preview_busy"),
+                                Err(_) => return write_409(stream, "website_preview_busy"),
                             };
                             if let Some(group) = preview.protected_group(&state.core) {
                                 map.insert("previewProtectedGroup".into(), Value::String(group));
@@ -1201,33 +1120,33 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                         }
                     }
                     if state.core.exit_proxy_scope().as_ref() != Some(&scope) {
-                        return write_err(stream, "409 Conflict", "core control scope changed");
+                        return write_409(stream, "core control scope changed");
                     }
-                    write_json(stream, "200 OK", &data)
+                    write_200(stream, &data)
                 }
-                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+                Err(e) => write_502(stream, &e),
             }
         }
         ("POST", "/api/proxies/select") => {
             let Some(obj) = parse_json_obj(&req.body) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let (Some(group), Some(name)) = (req_str(&obj, "group"), req_str(&obj, "name")) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             #[cfg(feature = "website-policy-preview")]
             {
                 let preview = match state.website_preview.try_lock() {
                     Ok(preview) => preview,
-                    Err(_) => return write_err(stream, "409 Conflict", "website_preview_busy"),
+                    Err(_) => return write_409(stream, "website_preview_busy"),
                 };
                 if preview.protected_group(&state.core).as_deref() == Some(group) {
-                    return write_err(stream, "409 Conflict", "website_country_group_automatic_only");
+                    return write_409(stream, "website_country_group_automatic_only");
                 }
             }
             let client = match state.core.api_client() {
                 Ok(c) => c,
-                Err(e) => return write_err(stream, "409 Conflict", &e),
+                Err(e) => return write_409(stream, &e),
             };
             match client.select_proxy(group, name) {
                 Ok(()) => {
@@ -1236,122 +1155,74 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                     }
                     write_ok(stream)
                 }
-                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+                Err(e) => write_502(stream, &e),
             }
         }
         ("POST", "/api/proxies/delay") => {
             const DEFAULT_DELAY_URL: &str = "https://www.gstatic.com/generate_204";
             let Some(obj) = parse_json_obj(&req.body) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let (Some(name), Some(url), Some(timeout_ms)) = (
                 req_str(&obj, "name"),
                 opt_default_str(&obj, "url", DEFAULT_DELAY_URL),
                 opt_default_u32(&obj, "timeout_ms", 5000),
             ) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let client = match state.core.api_client() {
                 Ok(c) => c,
-                Err(e) => return write_err(stream, "409 Conflict", &e),
+                Err(e) => return write_409(stream, &e),
             };
             match client.delay(name, url, timeout_ms) {
-                Ok(delay) => write_json(
-                    stream,
-                    "200 OK",
-                    &serde_json::json!({ "ok": true, "delay": delay }),
-                ),
-                Err(e) => write_err(stream, "502 Bad Gateway", &e),
+                Ok(delay) => {
+                    let body = format!(r#"{{"ok":true,"delay":{delay}}}"#);
+                    write_response(
+                        stream,
+                        "200 OK",
+                        "application/json; charset=utf-8",
+                        &[],
+                        body.as_bytes(),
+                    );
+                }
+                Err(e) => write_502(stream, &e),
             }
         }
-        ("POST", "/api/proxies/delay-group") => {
-            const DEFAULT_DELAY_URL: &str = "https://www.gstatic.com/generate_204";
-            let Some(obj) = parse_json_obj(&req.body) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
-            };
-            let (Some(raw_names), Some(test_url), Some(raw_timeout)) = (
-                req_str_vec(&obj, "names"),
-                opt_default_str(&obj, "url", DEFAULT_DELAY_URL),
-                opt_default_u32(&obj, "timeout_ms", 5000),
-            ) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
-            };
-            let client = match state.core.api_client() {
-                Ok(c) => c,
-                Err(e) => return write_err(stream, "409 Conflict", &e),
-            };
-            let mut unique = BTreeSet::new();
-            for name in raw_names {
-                let trimmed = name.trim();
-                if !trimmed.is_empty() && unique.len() < MAX_DELAY_GROUP_NODES {
-                    unique.insert(trimmed.to_string());
-                }
-            }
-            if unique.is_empty() {
-                return write_err(stream, "400 Bad Request", "nodes list is empty");
-            }
-            let names: Vec<String> = unique.into_iter().collect();
-            let timeout_ms = raw_timeout.clamp(500, 15_000);
-            let worker_count = DELAY_GROUP_WORKERS.min(names.len());
-            let next_idx = std::sync::atomic::AtomicUsize::new(0);
-            let results: Mutex<HashMap<String, Option<u64>>> =
-                Mutex::new(HashMap::with_capacity(names.len()));
-            thread::scope(|s| {
-                for _ in 0..worker_count {
-                    s.spawn(|| loop {
-                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                        if idx >= names.len() {
-                            break;
-                        }
-                        let name = &names[idx];
-                        let measured = client.delay(name, test_url, timeout_ms).ok();
-                        if let Ok(mut map) = results.lock() {
-                            map.insert(name.clone(), measured);
-                        }
-                    });
-                }
-            });
-            let map = results.into_inner().unwrap_or_default();
-            write_json(
-                stream,
-                "200 OK",
-                &serde_json::json!({ "ok": true, "results": map }),
-            );
-        }
+        ("POST", "/api/proxies/delay-group") => handle_delay_group_api(stream, req, state),
         ("POST", "/api/exit-ip") => {
             if state.core.is_closing() || state.core.snapshot().phase != "control-verified" {
-                return write_err(stream, "409 Conflict", "core control is not confirmed");
+                return write_409(stream, "core control is not confirmed");
             }
             match confirmed_exit_probe(
                 || state.core.exit_proxy_scope(),
                 |scope| scope.verify_control(),
                 |scope| fetch_exit_via_proxy(scope.mixed_port),
             ) {
-                Ok(value) => write_json(stream, "200 OK", &value),
+                Ok(value) => write_200(stream, &value),
                 Err((status, message)) => write_err(stream, status, message),
             }
         }
         #[cfg(target_os = "linux")]
         ("GET", "/api/user-service") => {
             let status = autostart::linux_user_service::query(state.profiles.data_dir());
-            write_json(stream, "200 OK", &user_service_json(state, status));
+            write_200(stream, &user_service_json(state, status));
         }
         #[cfg(target_os = "linux")]
         ("POST", "/api/user-service") => {
             let Some(obj) = parse_strict_json_obj(&req.body, &["enabled", "confirmed"]) else {
-                return write_err(stream, "400 Bad Request", "invalid user service request");
+                return write_400(stream, "invalid user service request");
             };
             let (Some(enabled), Some(confirmed)) =
                 (req_bool(&obj, "enabled"), req_bool(&obj, "confirmed"))
             else {
-                return write_err(stream, "400 Bad Request", "invalid user service request");
+                return write_400(stream, "invalid user service request");
             };
             if !confirmed {
-                return write_err(stream, "409 Conflict", "请明确确认用户服务自启操作");
+                return write_409(stream, "请明确确认用户服务自启操作");
             }
             let valid = !enabled || state.profiles.autostart_profile_valid();
             if !valid {
-                return write_err(stream, "409 Conflict", "当前配置尚未确认可用于自启");
+                return write_409(stream, "当前配置尚未确认可用于自启");
             }
             match autostart::linux_user_service::set_enabled(
                 state.profiles.data_dir(),
@@ -1359,21 +1230,20 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 true,
                 valid,
             ) {
-                Ok(status) => write_json(stream, "200 OK", &user_service_json(state, status)),
-                Err(_) => write_err(
+                Ok(status) => write_200(stream, &user_service_json(state, status)),
+                Err(_) => write_409(
                     stream,
-                    "409 Conflict",
                     "用户服务注册未确认，请刷新状态；如已开启桌面登录自启，请先关闭",
                 ),
             }
         }
         ("POST", "/api/autostart") => {
             if state.service_mode {
-                return write_err(stream, "409 Conflict", "服务模式不支持修改桌面登录自启项");
+                return write_409(stream, "服务模式不支持修改桌面登录自启项");
             }
             let Some(enabled) = parse_json_obj(&req.body).and_then(|o| req_bool(&o, "enabled"))
             else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             if enabled {
@@ -1384,9 +1254,8 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                     state.core.snapshot().phase == "stopped",
                     || state.profiles.autostart_profile_valid(),
                 ) {
-                    return write_err(
+                    return write_409(
                         stream,
-                        "409 Conflict",
                         "请使用默认数据目录中有效的订阅并先停止核心，再注册登录自启",
                     );
                 }
@@ -1394,34 +1263,232 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             #[cfg(target_os = "linux")]
             if enabled && !autostart::linux_user_service::allow_desktop_login(state.profiles.data_dir())
             {
-                return write_err(stream, "409 Conflict", "用户服务自启已开启或状态未确认，请先处理该服务");
+                return write_409(stream, "用户服务自启已开启或状态未确认，请先处理该服务");
             }
             match autostart::set_enabled(enabled) {
-                Ok(_) => write_json(stream, "200 OK", &state.state_json()),
-                Err(e) => write_err(stream, "400 Bad Request", &e),
+                Ok(_) => write_200(stream, &state.state_json()),
+                Err(e) => write_400(stream, &e),
             }
         }
-        ("GET", "/api/profiles") => {
-            let settings = state.profiles.load_settings();
-            write_json(
+        ("GET", "/api/profiles")
+        | ("POST", "/api/profiles/import")
+        | ("POST", "/api/profiles/refresh")
+        | ("POST", "/api/profiles/history-preference")
+        | ("POST", "/api/profiles/select")
+        | ("POST", "/api/profiles/delete") => handle_profiles_api(stream, req, state),
+        ("POST", "/api/settings") => handle_settings_api(stream, req, state),
+        _ => write_err(stream, "404 Not Found", "API route not found"),
+    }
+}
+
+fn routes_json(routes: &[crate::local_routes::LocalRouteRule]) -> Value {
+    Value::Array(
+        routes
+            .iter()
+            .map(crate::local_routes::LocalRouteRule::to_json)
+            .collect(),
+    )
+}
+
+fn str_vec_json(items: Vec<String>) -> Value {
+    Value::Array(items.into_iter().map(Value::String).collect())
+}
+
+fn public_profiles_json(state: &AppState) -> Value {
+    Value::Array(
+        state
+            .profiles
+            .public_list()
+            .iter()
+            .map(crate::profiles::PublicProfileMeta::to_json)
+            .collect(),
+    )
+}
+
+#[inline(never)]
+fn handle_local_routes_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    if req.method == "GET" {
+        let Some(active_id) = state.profiles.load_settings().active_profile_id else {
+            return write_response(
                 stream,
                 "200 OK",
-                &serde_json::json!({
-                    "active_profile_id": settings.active_profile_id,
-                    "profiles": state.profiles.public_list(),
-                }),
+                "application/json; charset=utf-8",
+                &[],
+                br#"{"ok":true,"profile_id":null,"routes":[],"targets":["DIRECT","REJECT"]}"#,
+            );
+        };
+        let routes = match state.profiles.list_local_routes(&active_id) {
+            Ok(r) => r,
+            Err(e) => return write_400(stream, &e),
+        };
+        let mut targets = vec!["DIRECT".to_string(), "REJECT".to_string()];
+        if let Ok(client) = state.core.api_client() {
+            if let Ok(data) = client.proxies() {
+                if let Some(map) = data.get("proxies").and_then(Value::as_object) {
+                    let mut seen: BTreeSet<String> = targets.iter().cloned().collect();
+                    let mut names: Vec<String> = map
+                        .keys()
+                        .filter(|k| {
+                            rust_profile_import::is_valid_target_name(k)
+                                && seen.insert((*k).clone())
+                        })
+                        .cloned()
+                        .collect();
+                    names.sort();
+                    targets.extend(names);
+                }
+            }
+        }
+        if targets.len() == 2 {
+            if let Ok((_, raw_yaml)) = state.profiles.read_active_yaml() {
+                targets = crate::local_routes::static_targets_from_yaml(&raw_yaml);
+            }
+        }
+        return write_200(
+            stream,
+            &json_obj(&mut [
+                ("ok", Value::Bool(true)),
+                ("profile_id", Value::String(active_id)),
+                ("routes", routes_json(&routes)),
+                ("targets", str_vec_json(targets)),
+            ]),
+        );
+    }
+    let Some(active_id) = state.profiles.load_settings().active_profile_id else {
+        return write_400(stream, "请先导入并选中订阅配置");
+    };
+    let routes = if req.path.ends_with("/add") {
+        let Some(obj) = parse_json_obj(&req.body) else {
+            return bad_json(stream);
+        };
+        let (Some(kind), Some(pattern), Some(target)) = (
+            req_str(&obj, "kind"),
+            req_str(&obj, "pattern"),
+            req_str(&obj, "target"),
+        ) else {
+            return bad_json(stream);
+        };
+        let rule = match crate::local_routes::LocalRouteRule::normalize(kind, pattern, target) {
+            Ok(r) => r,
+            Err(msg) => return write_400(stream, msg),
+        };
+        state.profiles.upsert_local_route(&active_id, rule)
+    } else if req.path.ends_with("/remove") {
+        let Some(obj) = parse_json_obj(&req.body) else {
+            return bad_json(stream);
+        };
+        let (Some(kind), Some(pattern)) = (req_str(&obj, "kind"), req_str(&obj, "pattern")) else {
+            return bad_json(stream);
+        };
+        state.profiles.remove_local_route(&active_id, kind, pattern)
+    } else {
+        state.profiles.clear_local_routes(&active_id)
+    };
+    let routes = match routes {
+        Ok(r) => r,
+        Err(e) => return write_400(stream, &e),
+    };
+    let mut reloaded = false;
+    let mut reload_error = None;
+    if state.core.snapshot().phase == "control-verified" {
+        match state.start_active_core_locked() {
+            Ok(_) => reloaded = true,
+            Err(e) => reload_error = Some(e),
+        }
+    }
+    write_200(
+        stream,
+        &json_obj(&mut [
+            ("ok", Value::Bool(true)),
+            ("profile_id", Value::String(active_id)),
+            ("routes", routes_json(&routes)),
+            ("reloaded", Value::Bool(reloaded)),
+            ("reload_error", reload_error.map_or(Value::Null, Value::String)),
+            ("state", state.state_json()),
+        ]),
+    );
+}
+
+#[inline(never)]
+fn handle_delay_group_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    const DEFAULT_DELAY_URL: &str = "https://www.gstatic.com/generate_204";
+    let Some(obj) = parse_json_obj(&req.body) else {
+        return bad_json(stream);
+    };
+    let (Some(raw_names), Some(test_url), Some(raw_timeout)) = (
+        req_str_vec(&obj, "names"),
+        opt_default_str(&obj, "url", DEFAULT_DELAY_URL),
+        opt_default_u32(&obj, "timeout_ms", 5000),
+    ) else {
+        return bad_json(stream);
+    };
+    let client = match state.core.api_client() {
+        Ok(c) => c,
+        Err(e) => return write_409(stream, &e),
+    };
+    let mut unique = BTreeSet::new();
+    for name in raw_names {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() && unique.len() < MAX_DELAY_GROUP_NODES {
+            unique.insert(trimmed.to_string());
+        }
+    }
+    if unique.is_empty() {
+        return write_400(stream, "nodes list is empty");
+    }
+    let names: Vec<String> = unique.into_iter().collect();
+    let timeout_ms = raw_timeout.clamp(500, 15_000);
+    let worker_count = DELAY_GROUP_WORKERS.min(names.len());
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let results: Mutex<JsonObj> = Mutex::new(JsonObj::with_capacity(names.len()));
+    thread::scope(|s| {
+        for _ in 0..worker_count {
+            s.spawn(|| loop {
+                let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                if idx >= names.len() {
+                    break;
+                }
+                let name = &names[idx];
+                let measured = client.delay(name, test_url, timeout_ms).ok();
+                if let Ok(mut map) = results.lock() {
+                    map.insert(name.clone(), measured.map_or(Value::Null, Value::from));
+                }
+            });
+        }
+    });
+    let map = results.into_inner().unwrap_or_default();
+    write_200(
+        stream,
+        &json_obj(&mut [
+            ("ok", Value::Bool(true)),
+            ("results", Value::Object(map)),
+        ]),
+    );
+}
+
+#[inline(never)]
+fn handle_profiles_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/profiles") => {
+            let settings = state.profiles.load_settings();
+            write_200(
+                stream,
+                &json_obj(&mut [
+                    ("active_profile_id", settings.active_profile_id.map_or(Value::Null, Value::String)),
+                    ("profiles", public_profiles_json(state)),
+                ]),
             );
         }
         ("POST", "/api/profiles/import") => {
             let Some(obj) = parse_json_obj(&req.body) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let (Some(name), Some(url), Some(yaml)) = (
                 opt_default_str(&obj, "name", ""),
                 opt_default_str(&obj, "url", ""),
                 opt_default_str(&obj, "yaml", ""),
             ) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let res = if !url.trim().is_empty() {
                 state.profiles.import_url(name, url)
@@ -1431,187 +1498,175 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             match res {
                 Ok(meta) => {
                     let settings = state.profiles.load_settings();
-                    write_json(
+                    write_200(
                         stream,
-                        "200 OK",
-                        &serde_json::json!({
-                            "ok": true,
-                            "profile": meta.public_view(),
-                            "active_profile_id": settings.active_profile_id,
-                            "profiles": state.profiles.public_list(),
-                        }),
+                        &json_obj(&mut [
+                            ("ok", Value::Bool(true)),
+                            ("profile", meta.public_view().to_json()),
+                            ("active_profile_id", settings.active_profile_id.map_or(Value::Null, Value::String)),
+                            ("profiles", public_profiles_json(state)),
+                        ]),
                     );
                 }
-                Err(e) => write_err(stream, "400 Bad Request", &e),
+                Err(e) => write_400(stream, &e),
             }
         }
         ("POST", "/api/profiles/refresh") => {
             let Some(obj) = parse_json_obj(&req.body) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let Some(id) = req_str(&obj, "id") else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let meta = match state.profiles.refresh(id) {
                 Ok(m) => m,
-                Err(e) => return write_err(stream, "400 Bad Request", &e),
+                Err(e) => return write_400(stream, &e),
             };
             let is_active =
                 state.profiles.load_settings().active_profile_id.as_deref() == Some(&meta.id);
             if is_active && state.core.is_running() {
                 if let Err(e) = state.start_active_core_locked() {
-                    return write_err(
-                        stream,
-                        "400 Bad Request",
-                        &format!("配置已保存，但核心重新连接失败: {e}"),
-                    );
+                    return write_400(stream, &format!("配置已保存，但核心重新连接失败: {e}"));
                 }
             }
             let settings = state.profiles.load_settings();
-            write_json(
+            write_200(
                 stream,
-                "200 OK",
-                &serde_json::json!({
-                    "ok": true,
-                    "profile": meta.public_view(),
-                    "active_profile_id": settings.active_profile_id,
-                    "profiles": state.profiles.public_list(),
-                    "state": state.state_json(),
-                }),
+                &json_obj(&mut [
+                    ("ok", Value::Bool(true)),
+                    ("profile", meta.public_view().to_json()),
+                    ("active_profile_id", settings.active_profile_id.map_or(Value::Null, Value::String)),
+                    ("profiles", public_profiles_json(state)),
+                    ("state", state.state_json()),
+                ]),
             );
         }
         ("POST", "/api/profiles/history-preference") => {
             let Some(obj) = parse_strict_json_obj(&req.body, &["id", "enabled"]) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let (Some(id), Some(enabled)) = (req_str(&obj, "id"), req_bool(&obj, "enabled")) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             // A preference cannot silently restart an owned proxy or imply
             // that the current process changed its recording mode.
             if state.core.snapshot().phase != "stopped" {
-                return write_err(stream, "409 Conflict", "请先停止代理再修改历史统计");
+                return write_409(stream, "请先停止代理再修改历史统计");
             }
             match state.profiles.set_traffic_history_requested(id, enabled) {
-                Ok(meta) => write_json(
+                Ok(meta) => write_200(
                     stream,
-                    "200 OK",
-                    &serde_json::json!({
-                        "ok": true, "profile": meta.public_view(), "applies_next_start": true,
-                    }),
+                    &json_obj(&mut [
+                        ("ok", Value::Bool(true)),
+                        ("profile", meta.public_view().to_json()),
+                        ("applies_next_start", Value::Bool(true)),
+                    ]),
                 ),
-                Err(_) => write_err(stream, "400 Bad Request", "历史统计设置未保存"),
+                Err(_) => write_400(stream, "历史统计设置未保存"),
             }
         }
         ("POST", "/api/profiles/select") => {
             let Some(obj) = parse_json_obj(&req.body) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let Some(id) = req_str(&obj, "id") else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             if let Err(e) = state.profiles.select(id) {
-                return write_err(stream, "400 Bad Request", &e);
+                return write_400(stream, &e);
             }
             if state.core.is_running() {
                 if let Err(e) = state.start_active_core_locked() {
-                    return write_err(
-                        stream,
-                        "400 Bad Request",
-                        &format!("配置已保存，但核心重新连接失败: {e}"),
-                    );
+                    return write_400(stream, &format!("配置已保存，但核心重新连接失败: {e}"));
                 }
             }
-            write_json(stream, "200 OK", &state.state_json());
+            write_200(stream, &state.state_json());
         }
-        ("POST", "/api/profiles/delete") => {
+        _ => {
             let Some(obj) = parse_json_obj(&req.body) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let Some(id) = req_str(&obj, "id") else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
+                return bad_json(stream);
             };
             let was_active =
                 state.profiles.load_settings().active_profile_id.as_deref() == Some(id);
             if was_active && state.core.is_running() {
                 if let Err(e) = state.stop_core_and_restore_proxy_locked() {
-                    return write_err(stream, "409 Conflict", &e);
+                    return write_409(stream, &e);
                 }
             }
             if let Err(e) = state.profiles.delete(id) {
-                return write_err(stream, "400 Bad Request", &e);
+                return write_400(stream, &e);
             }
-            write_json(stream, "200 OK", &state.state_json());
+            write_200(stream, &state.state_json());
         }
-        ("POST", "/api/settings") => {
-            let Some(obj) = parse_json_obj(&req.body) else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
-            };
-            let (
-                Some(mixed_port),
-                Some(allow_lan),
-                Some(service_port),
-                Some(close_quits),
-                Some(theme),
-                Some(auto_start_core),
-                Some(auto_sysproxy),
-            ) = (
-                opt_u16(&obj, "mixed_port"),
-                opt_bool(&obj, "allow_lan"),
-                opt_u16(&obj, "service_port"),
-                opt_bool(&obj, "close_quits"),
-                opt_str(&obj, "theme"),
-                opt_bool(&obj, "auto_start_core"),
-                opt_bool(&obj, "auto_sysproxy"),
-            )
-            else {
-                return write_err(stream, "400 Bad Request", "invalid JSON");
-            };
-            let mut settings = state.profiles.load_settings();
-            let mut restart_core = false;
-            if let Some(p) = mixed_port {
-                if p != settings.mixed_port {
-                    settings.mixed_port = p;
-                    restart_core = true;
-                }
-            }
-            if let Some(lan) = allow_lan {
-                if lan != settings.allow_lan {
-                    settings.allow_lan = lan;
-                    restart_core = true;
-                }
-            }
-            if let Some(sp) = service_port {
-                settings.service_port = sp;
-            }
-            if let Some(cq) = close_quits {
-                settings.close_quits = cq;
-            }
-            if let Some(theme) = theme {
-                settings.theme = theme;
-            }
-            if let Some(auto_start) = auto_start_core {
-                settings.auto_start_core = auto_start;
-            }
-            if let Some(auto_sp) = auto_sysproxy {
-                settings.auto_sysproxy = auto_sp;
-            }
-            if let Err(e) = state.profiles.save_settings(&settings) {
-                return write_err(stream, "400 Bad Request", &e);
-            }
-            if restart_core && state.core.is_running() {
-                if let Err(e) = state.start_active_core_locked() {
-                    return write_err(
-                        stream,
-                        "409 Conflict",
-                        &format!("设置已保存，但核心重新连接失败: {e}"),
-                    );
-                }
-            }
-            write_json(stream, "200 OK", &state.state_json());
-        }
-        _ => write_err(stream, "404 Not Found", "API route not found"),
     }
+}
+
+#[inline(never)]
+fn handle_settings_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    let Some(obj) = parse_json_obj(&req.body) else {
+        return bad_json(stream);
+    };
+    let (
+        Some(mixed_port),
+        Some(allow_lan),
+        Some(service_port),
+        Some(close_quits),
+        Some(theme),
+        Some(auto_start_core),
+        Some(auto_sysproxy),
+    ) = (
+        opt_u16(&obj, "mixed_port"),
+        opt_bool(&obj, "allow_lan"),
+        opt_u16(&obj, "service_port"),
+        opt_bool(&obj, "close_quits"),
+        opt_str(&obj, "theme"),
+        opt_bool(&obj, "auto_start_core"),
+        opt_bool(&obj, "auto_sysproxy"),
+    )
+    else {
+        return bad_json(stream);
+    };
+    let mut settings = state.profiles.load_settings();
+    let mut restart_core = false;
+    if let Some(p) = mixed_port {
+        if p != settings.mixed_port {
+            settings.mixed_port = p;
+            restart_core = true;
+        }
+    }
+    if let Some(lan) = allow_lan {
+        if lan != settings.allow_lan {
+            settings.allow_lan = lan;
+            restart_core = true;
+        }
+    }
+    if let Some(sp) = service_port {
+        settings.service_port = sp;
+    }
+    if let Some(cq) = close_quits {
+        settings.close_quits = cq;
+    }
+    if let Some(theme) = theme {
+        settings.theme = theme;
+    }
+    if let Some(auto_start) = auto_start_core {
+        settings.auto_start_core = auto_start;
+    }
+    if let Some(auto_sp) = auto_sysproxy {
+        settings.auto_sysproxy = auto_sp;
+    }
+    if let Err(e) = state.profiles.save_settings(&settings) {
+        return write_400(stream, &e);
+    }
+    if restart_core && state.core.is_running() {
+        if let Err(e) = state.start_active_core_locked() {
+            return write_409(stream, &format!("设置已保存，但核心重新连接失败: {e}"));
+        }
+    }
+    write_200(stream, &state.state_json());
 }
 
 pub fn open_in_browser(url: &str) -> Result<(), String> {

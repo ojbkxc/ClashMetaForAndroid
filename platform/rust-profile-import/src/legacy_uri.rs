@@ -91,7 +91,7 @@ fn comparison_tree(bytes: &[u8], mut tree: Value) -> Option<Value> {
     // HTML escapes. A YAML lookalike or a reserialized document is ineligible.
     tree.sort_all_objects();
     let mut remaining = GoBytes(bytes);
-    serde_json::to_writer(&mut remaining, &tree).ok()?;
+    serde_json::to_writer(&mut remaining as &mut dyn std::io::Write, &tree).ok()?;
     if !remaining.0.is_empty() {
         return None;
     }

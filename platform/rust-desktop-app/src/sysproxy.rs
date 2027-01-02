@@ -1,3 +1,4 @@
+#[cfg(any(windows, test))]
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -15,7 +16,7 @@ use restore_guard::{restore_confirmed, OwnedBackup};
 #[cfg(target_os = "windows")]
 pub(crate) use platform::wide;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct SysProxyStatus {
     pub supported: bool,
     pub enabled: bool,
@@ -25,6 +26,22 @@ pub struct SysProxyStatus {
     pub socks_proxy_url: String,
     pub shell_export: String,
     pub note: String,
+}
+
+impl SysProxyStatus {
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::Value;
+        crate::server::json_obj(&mut [
+            ("supported", Value::Bool(self.supported)),
+            ("enabled", Value::Bool(self.enabled)),
+            ("managed_by_us", Value::Bool(self.managed_by_us)),
+            ("server", self.server.clone().map_or(Value::Null, Value::String)),
+            ("http_proxy_url", Value::String(self.http_proxy_url.clone())),
+            ("socks_proxy_url", Value::String(self.socks_proxy_url.clone())),
+            ("shell_export", Value::String(self.shell_export.clone())),
+            ("note", Value::String(self.note.clone())),
+        ])
+    }
 }
 
 static DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -40,23 +57,28 @@ fn backup_file_path() -> Option<PathBuf> {
 }
 
 #[cfg(any(windows, target_os = "linux", test))]
-fn persist_backup<T: Serialize>(backup: &T) -> Result<(), String> {
+fn persist_backup_bytes(json: &[u8]) -> Result<(), String> {
     let path = backup_file_path().ok_or("system proxy backup path unavailable")?;
-    let json = serde_json::to_vec_pretty(backup)
-        .map_err(|_| "system proxy backup encoding failed")?;
     if json.len() > MAX_BACKUP_BYTES { return Err("system proxy backup too large".into()); }
-    crate::profiles::atomic_write(&path, &json).map_err(|_| "system proxy backup write failed")?;
+    crate::profiles::atomic_write(&path, json).map_err(|_| "system proxy backup write failed")?;
     // A write/readback failure occurs before any OS proxy mutation; preserve
     // the unresolved file rather than risking takeover without a snapshot.
     std::fs::OpenOptions::new().write(true).open(&path)
         .and_then(|file| file.sync_all()).map_err(|_| "system proxy backup sync failed")?;
-    if read_backup_bytes(&path)?.as_deref() != Some(json.as_slice()) {
+    if read_backup_bytes(&path)?.as_deref() != Some(json) {
         return Err("system proxy backup readback mismatch".into());
     }
     #[cfg(unix)]
     std::fs::File::open(path.parent().ok_or("system proxy backup parent unavailable")?)
         .and_then(|directory| directory.sync_all()).map_err(|_| "system proxy backup directory sync failed")?;
     Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn persist_backup<T: Serialize>(backup: &T) -> Result<(), String> {
+    let json = serde_json::to_vec(backup)
+        .map_err(|_| "system proxy backup encoding failed")?;
+    persist_backup_bytes(&json)
 }
 
 #[cfg(any(windows, target_os = "linux", test))]
@@ -74,7 +96,7 @@ fn read_backup_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(bytes))
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, test))]
 fn load_persisted_backup<T: for<'de> Deserialize<'de>>() -> Result<Option<T>, String> {
     let path = backup_file_path().ok_or("system proxy backup path unavailable")?;
     read_backup_bytes(&path)?.map(|bytes| serde_json::from_slice(&bytes)
@@ -420,9 +442,10 @@ mod platform {
 #[cfg(target_os = "linux")]
 mod platform {
     use super::{
-        clear_persisted_backup, load_persisted_backup, persist_backup, Deserialize, Serialize,
+        backup_file_path, clear_persisted_backup, persist_backup_bytes, read_backup_bytes,
         restore_confirmed, OwnedBackup, SysProxyStatus,
     };
+    use serde_json::Value;
     use std::process::Command;
     use std::sync::Mutex;
 
@@ -439,9 +462,8 @@ mod platform {
         },
     }
 
-    #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(tag = "backend")]
-    enum Backup {
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    pub(super) enum Backup {
         Gnome {
             mode: String,
             ignore_hosts: String,
@@ -460,6 +482,98 @@ mod platform {
             socks_proxy: String,
             no_proxy: String,
         },
+    }
+
+    impl Backup {
+        pub(super) fn to_json(&self) -> Value {
+            let pairs: &[(&str, &str)] = match self {
+                Self::Gnome {
+                    mode,
+                    ignore_hosts,
+                    http_host,
+                    http_port,
+                    https_host,
+                    https_port,
+                    socks_host,
+                    socks_port,
+                } => &[
+                    ("backend", "Gnome"),
+                    ("mode", mode),
+                    ("ignore_hosts", ignore_hosts),
+                    ("http_host", http_host),
+                    ("http_port", http_port),
+                    ("https_host", https_host),
+                    ("https_port", https_port),
+                    ("socks_host", socks_host),
+                    ("socks_port", socks_port),
+                ],
+                Self::Kde {
+                    write_cmd,
+                    proxy_type,
+                    http_proxy,
+                    https_proxy,
+                    socks_proxy,
+                    no_proxy,
+                } => &[
+                    ("backend", "Kde"),
+                    ("write_cmd", write_cmd),
+                    ("proxy_type", proxy_type),
+                    ("http_proxy", http_proxy),
+                    ("https_proxy", https_proxy),
+                    ("socks_proxy", socks_proxy),
+                    ("no_proxy", no_proxy),
+                ],
+            };
+            let mut m = serde_json::Map::with_capacity(pairs.len());
+            for &(k, v) in pairs {
+                m.insert(k.to_owned(), Value::String(v.to_owned()));
+            }
+            Value::Object(m)
+        }
+
+        pub(super) fn from_json(v: &Value) -> Option<Self> {
+            let m = v.as_object()?;
+            let req = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_owned);
+            match req("backend")?.as_str() {
+                "Gnome" => Some(Self::Gnome {
+                    mode: req("mode")?,
+                    ignore_hosts: req("ignore_hosts")?,
+                    http_host: req("http_host")?,
+                    http_port: req("http_port")?,
+                    https_host: req("https_host")?,
+                    https_port: req("https_port")?,
+                    socks_host: req("socks_host")?,
+                    socks_port: req("socks_port")?,
+                }),
+                "Kde" => Some(Self::Kde {
+                    write_cmd: req("write_cmd")?,
+                    proxy_type: req("proxy_type")?,
+                    http_proxy: req("http_proxy")?,
+                    https_proxy: req("https_proxy")?,
+                    socks_proxy: req("socks_proxy")?,
+                    no_proxy: req("no_proxy")?,
+                }),
+                _ => None,
+            }
+        }
+    }
+
+    fn persist_linux_backup(backup: &Backup) -> Result<(), String> {
+        let json = serde_json::to_vec(&backup.to_json())
+            .map_err(|_| "system proxy backup encoding failed")?;
+        persist_backup_bytes(&json)
+    }
+
+    fn load_linux_backup() -> Result<Option<Backup>, String> {
+        let path = backup_file_path().ok_or("system proxy backup path unavailable")?;
+        read_backup_bytes(&path)?
+            .map(|bytes| {
+                serde_json::from_slice::<Value>(&bytes)
+                    .ok()
+                    .and_then(|v| Backup::from_json(&v))
+                    .ok_or_else(|| "system proxy backup unreadable; preserve it".into())
+            })
+            .transpose()
     }
 
     static BACKUP: Mutex<Option<OwnedBackup<Backup>>> = Mutex::new(None);
@@ -615,58 +729,18 @@ mod platform {
                 if !cmd_exists("gsettings") {
                     return Err("system proxy GNOME unavailable".into());
                 }
-                let ok = run_checked(
-                    "gsettings",
-                    &["set", "org.gnome.system.proxy", "mode", mode],
-                )
-                .and_then(|_| {
-                    run_checked(
-                        "gsettings",
-                        &[
-                            "set",
-                            "org.gnome.system.proxy",
-                            "ignore-hosts",
-                            ignore_hosts,
-                        ],
-                    )
-                })
-                .and_then(|_| {
-                    run_checked(
-                        "gsettings",
-                        &["set", "org.gnome.system.proxy.http", "host", http_host],
-                    )
-                })
-                .and_then(|_| {
-                    run_checked(
-                        "gsettings",
-                        &["set", "org.gnome.system.proxy.http", "port", http_port],
-                    )
-                })
-                .and_then(|_| {
-                    run_checked(
-                        "gsettings",
-                        &["set", "org.gnome.system.proxy.https", "host", https_host],
-                    )
-                })
-                .and_then(|_| {
-                    run_checked(
-                        "gsettings",
-                        &["set", "org.gnome.system.proxy.https", "port", https_port],
-                    )
-                })
-                .and_then(|_| {
-                    run_checked(
-                        "gsettings",
-                        &["set", "org.gnome.system.proxy.socks", "host", socks_host],
-                    )
-                })
-                .and_then(|_| {
-                    run_checked(
-                        "gsettings",
-                        &["set", "org.gnome.system.proxy.socks", "port", socks_port],
-                    )
-                });
-                ok?;
+                for (schema, key, val) in [
+                    ("org.gnome.system.proxy", "mode", mode.as_str()),
+                    ("org.gnome.system.proxy", "ignore-hosts", ignore_hosts.as_str()),
+                    ("org.gnome.system.proxy.http", "host", http_host.as_str()),
+                    ("org.gnome.system.proxy.http", "port", http_port.as_str()),
+                    ("org.gnome.system.proxy.https", "host", https_host.as_str()),
+                    ("org.gnome.system.proxy.https", "port", https_port.as_str()),
+                    ("org.gnome.system.proxy.socks", "host", socks_host.as_str()),
+                    ("org.gnome.system.proxy.socks", "port", socks_port.as_str()),
+                ] {
+                    run_checked("gsettings", &["set", schema, key, val])?;
+                }
                 gnome_backup()?
             }
             Backup::Kde {
@@ -680,8 +754,13 @@ mod platform {
                 let (write_tool, read_tool) = detect_kde_tools()
                     .filter(|(w, _)| *w == write_cmd.as_str())
                     .ok_or("system proxy KDE backend unavailable")?;
-                let pt = proxy_type.as_str();
-                let set = |key: &str, val: &str| {
+                for (key, val) in [
+                    ("ProxyType", proxy_type.as_str()),
+                    ("httpProxy", http_proxy.as_str()),
+                    ("httpsProxy", https_proxy.as_str()),
+                    ("socksProxy", socks_proxy.as_str()),
+                    ("NoProxyFor", no_proxy.as_str()),
+                ] {
                     run_checked(
                         write_tool,
                         &[
@@ -693,14 +772,8 @@ mod platform {
                             key,
                             val,
                         ],
-                    )
-                };
-                let ok = set("ProxyType", pt)
-                    .and_then(|_| set("httpProxy", http_proxy))
-                    .and_then(|_| set("httpsProxy", https_proxy))
-                    .and_then(|_| set("socksProxy", socks_proxy))
-                    .and_then(|_| set("NoProxyFor", no_proxy));
-                ok?;
+                    )?;
+                }
                 notify_kde_kio();
                 kde_backup(write_tool, read_tool)?
             }
@@ -834,61 +907,42 @@ mod platform {
             return Err("system proxy recovery pending".into());
         }
         if guard.is_none() {
-            if load_persisted_backup::<Backup>()?.is_some() {
+            if load_linux_backup()?.is_some() {
                 return Err("system proxy recovery pending".into());
             }
             let snapshot = match &backend {
                 LinuxBackend::Gnome => gnome_backup()?,
                 LinuxBackend::Kde { write_cmd, read_cmd } => kde_backup(write_cmd, read_cmd)?,
             };
-            persist_backup(&snapshot)?;
+            persist_linux_backup(&snapshot)?;
             *guard = Some(OwnedBackup::new(snapshot));
         }
         let port_str = mixed_port.to_string();
         let res = (|| -> Result<(), String> { match backend {
             LinuxBackend::Gnome => {
-                run_checked(
-                    "gsettings",
-                    &["set", "org.gnome.system.proxy.http", "host", "'127.0.0.1'"],
-                )?;
-                run_checked(
-                    "gsettings",
-                    &["set", "org.gnome.system.proxy.http", "port", &port_str],
-                )?;
-                run_checked(
-                    "gsettings",
-                    &["set", "org.gnome.system.proxy.https", "host", "'127.0.0.1'"],
-                )?;
-                run_checked(
-                    "gsettings",
-                    &["set", "org.gnome.system.proxy.https", "port", &port_str],
-                )?;
-                run_checked(
-                    "gsettings",
-                    &["set", "org.gnome.system.proxy.socks", "host", "'127.0.0.1'"],
-                )?;
-                run_checked(
-                    "gsettings",
-                    &["set", "org.gnome.system.proxy.socks", "port", &port_str],
-                )?;
-                run_checked(
-                    "gsettings",
-                    &[
-                        "set",
-                        "org.gnome.system.proxy",
-                        "ignore-hosts",
-                        GNOME_IGNORE_HOSTS,
-                    ],
-                )?;
-                run_checked(
-                    "gsettings",
-                    &["set", "org.gnome.system.proxy", "mode", "'manual'"],
-                )?;
+                for (schema, key, val) in [
+                    ("org.gnome.system.proxy.http", "host", "'127.0.0.1'"),
+                    ("org.gnome.system.proxy.http", "port", port_str.as_str()),
+                    ("org.gnome.system.proxy.https", "host", "'127.0.0.1'"),
+                    ("org.gnome.system.proxy.https", "port", port_str.as_str()),
+                    ("org.gnome.system.proxy.socks", "host", "'127.0.0.1'"),
+                    ("org.gnome.system.proxy.socks", "port", port_str.as_str()),
+                    ("org.gnome.system.proxy", "ignore-hosts", GNOME_IGNORE_HOSTS),
+                    ("org.gnome.system.proxy", "mode", "'manual'"),
+                ] {
+                    run_checked("gsettings", &["set", schema, key, val])?;
+                }
             }
             LinuxBackend::Kde { write_cmd, .. } => {
                 let http_val = format!("http://127.0.0.1:{mixed_port}");
                 let socks_val = format!("socks://127.0.0.1:{mixed_port}");
-                let set = |key: &str, val: &str| {
+                for (key, val) in [
+                    ("ProxyType", "1"),
+                    ("httpProxy", http_val.as_str()),
+                    ("httpsProxy", http_val.as_str()),
+                    ("socksProxy", socks_val.as_str()),
+                    ("NoProxyFor", KDE_NO_PROXY),
+                ] {
                     run_checked(
                         write_cmd,
                         &[
@@ -900,20 +954,15 @@ mod platform {
                             key,
                             val,
                         ],
-                    )
-                };
-                set("ProxyType", "1")?;
-                set("httpProxy", &http_val)?;
-                set("httpsProxy", &http_val)?;
-                set("socksProxy", &socks_val)?;
-                set("NoProxyFor", KDE_NO_PROXY)?;
+                    )?;
+                }
                 notify_kde_kio();
             }
         }
         Ok(()) })();
         if res.is_err() {
             if let Some(b) = guard.as_mut() { b.restore_required = true; }
-            let _ = restore_confirmed(&mut guard, load_persisted_backup, apply_backup, clear_persisted_backup);
+            let _ = restore_confirmed(&mut guard, load_linux_backup, apply_backup, clear_persisted_backup);
         }
         res?;
         drop(guard);
@@ -926,7 +975,7 @@ mod platform {
             // Never apply a stale GUI backup from a fresh headless process.
             return if guard.is_none() { Ok(()) } else { Err("system proxy desktop session unavailable".into()) };
         }
-        restore_confirmed(&mut guard, load_persisted_backup, apply_backup, clear_persisted_backup)
+        restore_confirmed(&mut guard, load_linux_backup, apply_backup, clear_persisted_backup)
     }
 }
 
@@ -1022,5 +1071,20 @@ mod tests {
         assert_eq!(st.http_proxy_url, "http://127.0.0.1:7890");
         assert_eq!(st.socks_proxy_url, "socks5://127.0.0.1:7890");
         assert!(st.shell_export.contains("127.0.0.1:7890"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_backup_json_round_trip() {
+        let raw = br#"{"backend":"Gnome","mode":"'none'","ignore_hosts":"[]","http_host":"''","http_port":"0","https_host":"''","https_port":"0","socks_host":"''","socks_port":"0"}"#;
+        let parsed = platform::Backup::from_json(&serde_json::from_slice(raw).unwrap()).unwrap();
+        let val = parsed.to_json();
+        assert_eq!(val["backend"], "Gnome");
+        assert_eq!(platform::Backup::from_json(&val).unwrap(), parsed);
+        let kde_raw = br#"{"backend":"Kde","write_cmd":"kwriteconfig6","proxy_type":"0","http_proxy":"","https_proxy":"","socks_proxy":"","no_proxy":""}"#;
+        let kde = platform::Backup::from_json(&serde_json::from_slice(kde_raw).unwrap()).unwrap();
+        let kde_val = kde.to_json();
+        assert_eq!(platform::Backup::from_json(&kde_val).unwrap(), kde);
+        assert!(platform::Backup::from_json(&serde_json::from_slice(br#"{"backend":"Other"}"#).unwrap()).is_none());
     }
 }

@@ -28,7 +28,6 @@ use crate::profiles::ProfileStore;
 #[cfg(all(feature = "desktop-gui", any(target_os = "windows", target_os = "macos")))]
 use crate::server::open_in_browser;
 use crate::server::{bind_loopback_listener, spawn_server, AppState, TrafficTracker};
-use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -52,13 +51,6 @@ enum AppEvent {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     SyncTray,
     Quit,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct RuntimeInfo {
-    port: u16,
-    token: String,
-    pid: u32,
 }
 
 struct CliArgs {
@@ -155,17 +147,23 @@ fn try_handover_existing_instance(data_dir: &Path, show_window: bool) -> bool {
     let Ok(bytes) = std::fs::read(&path) else {
         return false;
     };
-    let Ok(info) = serde_json::from_slice::<RuntimeInfo>(&bytes) else {
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
         return false;
     };
-    let ok = send_loopback_request(info.port, "GET", "/api/health", &info.token)
+    let Some(port) = val.get("port").and_then(|v| v.as_u64()).and_then(|p| u16::try_from(p).ok()) else {
+        return false;
+    };
+    let Some(token) = val.get("token").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let ok = send_loopback_request(port, "GET", "/api/health", token)
         .map(|r| r.starts_with("HTTP/1.1 200"))
         .unwrap_or(false);
     if !ok {
         return false;
     }
     if show_window {
-        let _ = send_loopback_request(info.port, "POST", "/api/window/show", &info.token);
+        let _ = send_loopback_request(port, "POST", "/api/window/show", token);
     }
     true
 }
@@ -225,13 +223,13 @@ fn secure_random<const N: usize>() -> Result<String, String> {
 }
 
 fn write_runtime_info(data_dir: &Path, port: u16, token: &str) -> Result<(), String> {
-    let info = RuntimeInfo {
-        port,
-        token: token.to_string(),
-        pid: std::process::id(),
-    };
-    let json = serde_json::to_vec_pretty(&info)
-        .map_err(|_| "runtime metadata encoding failed".to_string())?;
+    let token_json =
+        serde_json::to_string(token).map_err(|_| "runtime metadata encoding failed".to_string())?;
+    let json = format!(
+        "{{\n  \"port\": {port},\n  \"token\": {token_json},\n  \"pid\": {}\n}}",
+        std::process::id()
+    )
+    .into_bytes();
     #[cfg(unix)]
     {
         let suffix = secure_random::<12>()?;

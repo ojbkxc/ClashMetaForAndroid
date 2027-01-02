@@ -31,14 +31,24 @@ mod linux {
       verify ABS_LXWP ABS_SOURCE_ARTIFACT\n\
     Offline only. Explicit reviewed public key and manifest digest required; signature is 64 raw bytes.\n\
     Exit codes: 0 verified/prepared, 2 invalid input, 3 verification failed, 4 unavailable, 5 existing output, 6 uncertain output/receipt.\n";
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-    #[serde(rename_all = "snake_case")]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Failure {
         Invalid,
         Unverified,
         Unavailable,
         Exists,
         Uncertain,
+    }
+    impl Failure {
+        const fn as_str(self) -> &'static str {
+            match self {
+                Self::Invalid => "invalid",
+                Self::Unverified => "unverified",
+                Self::Unavailable => "unavailable",
+                Self::Exists => "exists",
+                Self::Uncertain => "uncertain",
+            }
+        }
     }
     fn code(f: Failure) -> u8 {
         match f {
@@ -518,9 +528,10 @@ mod linux {
         } else {
             Failure::Unavailable
         };
+        let encoded = serde_json::to_vec(&r).map_err(|_| failure)?;
         let mut out = std::io::stdout().lock();
-        serde_json::to_writer(&mut out, &r).map_err(|_| failure)?;
-        writeln!(&mut out)
+        out.write_all(&encoded)
+            .and_then(|_| out.write_all(b"\n"))
             .and_then(|_| out.flush())
             .map_err(|_| failure)
     }
@@ -598,11 +609,7 @@ mod linux {
         {
             Ok(()) => 0,
             Err(e) => {
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "plugin_publisher: {}",
-                    serde_json::to_string(&e).unwrap_or_else(|_| "\"unavailable\"".into())
-                );
+                let _ = writeln!(std::io::stderr(), "plugin_publisher: \"{}\"", e.as_str());
                 code(e)
             }
         }

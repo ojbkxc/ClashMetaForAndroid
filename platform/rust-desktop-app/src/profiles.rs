@@ -1,5 +1,5 @@
 use rust_profile_import::{ImportError, Origin};
-use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -11,25 +11,16 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_REDIRECTS: usize = 4;
 const MAX_SELECTIONS_PER_PROFILE: usize = 128;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct AppSettings {
-    #[serde(default = "default_mixed_port")]
     pub mixed_port: u16,
-    #[serde(default)]
     pub allow_lan: bool,
-    #[serde(default = "default_service_port")]
     pub service_port: u16,
-    #[serde(default = "default_mode")]
     pub mode: String,
-    #[serde(default = "default_close_quits")]
     pub close_quits: bool,
-    #[serde(default = "default_theme")]
     pub theme: String,
-    #[serde(default = "default_auto_start_core")]
     pub auto_start_core: bool,
-    #[serde(default)]
     pub auto_sysproxy: bool,
-    #[serde(default)]
     pub active_profile_id: Option<String>,
 }
 
@@ -71,43 +62,124 @@ impl Default for AppSettings {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+fn opt_field_u16(obj: &crate::server::JsonObj, key: &str, default: u16) -> Option<u16> {
+    match obj.get(key) {
+        None => Some(default),
+        Some(v) => v.as_u64().and_then(|n| u16::try_from(n).ok()),
+    }
+}
+
+fn opt_field_bool(obj: &crate::server::JsonObj, key: &str, default: bool) -> Option<bool> {
+    match obj.get(key) {
+        None => Some(default),
+        Some(v) => v.as_bool(),
+    }
+}
+
+fn opt_field_str(obj: &crate::server::JsonObj, key: &str, default: fn() -> String) -> Option<String> {
+    match obj.get(key) {
+        None => Some(default()),
+        Some(v) => v.as_str().map(str::to_owned),
+    }
+}
+
+fn opt_field_opt_u64(obj: &crate::server::JsonObj, key: &str) -> Option<Option<u64>> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(v) => v.as_u64().map(Some),
+    }
+}
+
+fn opt_field_opt_str(obj: &crate::server::JsonObj, key: &str) -> Option<Option<String>> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(v) => v.as_str().map(|s| Some(s.to_owned())),
+    }
+}
+
+impl AppSettings {
+    pub fn to_json(&self) -> Value {
+        crate::server::json_obj(&mut [
+            ("mixed_port", Value::from(self.mixed_port)),
+            ("allow_lan", Value::Bool(self.allow_lan)),
+            ("service_port", Value::from(self.service_port)),
+            ("mode", Value::String(self.mode.clone())),
+            ("close_quits", Value::Bool(self.close_quits)),
+            ("theme", Value::String(self.theme.clone())),
+            ("auto_start_core", Value::Bool(self.auto_start_core)),
+            ("auto_sysproxy", Value::Bool(self.auto_sysproxy)),
+            ("active_profile_id", self.active_profile_id.clone().map_or(Value::Null, Value::String)),
+        ])
+    }
+
+    pub fn from_json_slice(bytes: &[u8]) -> Option<Self> {
+        let val: Value = serde_json::from_slice(bytes).ok()?;
+        let obj = val.as_object()?;
+        Some(Self {
+            mixed_port: opt_field_u16(obj, "mixed_port", default_mixed_port())?,
+            allow_lan: opt_field_bool(obj, "allow_lan", false)?,
+            service_port: opt_field_u16(obj, "service_port", default_service_port())?,
+            mode: opt_field_str(obj, "mode", default_mode)?,
+            close_quits: opt_field_bool(obj, "close_quits", default_close_quits())?,
+            theme: opt_field_str(obj, "theme", default_theme)?,
+            auto_start_core: opt_field_bool(obj, "auto_start_core", default_auto_start_core())?,
+            auto_sysproxy: opt_field_bool(obj, "auto_sysproxy", false)?,
+            active_profile_id: opt_field_opt_str(obj, "active_profile_id")?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SubscriptionInfo {
-    #[serde(default)]
     pub upload: Option<u64>,
-    #[serde(default)]
     pub download: Option<u64>,
-    #[serde(default)]
     pub total: Option<u64>,
-    #[serde(default)]
     pub expire: Option<u64>,
-    #[serde(default)]
     pub update_interval_hours: Option<u64>,
 }
 
+impl SubscriptionInfo {
+    pub fn to_json(&self) -> Value {
+        crate::server::json_obj(&mut [
+            ("upload", self.upload.map_or(Value::Null, Value::from)),
+            ("download", self.download.map_or(Value::Null, Value::from)),
+            ("total", self.total.map_or(Value::Null, Value::from)),
+            ("expire", self.expire.map_or(Value::Null, Value::from)),
+            ("update_interval_hours", self.update_interval_hours.map_or(Value::Null, Value::from)),
+        ])
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let obj = v.as_object()?;
+        Some(Self {
+            upload: opt_field_opt_u64(obj, "upload")?,
+            download: opt_field_opt_u64(obj, "download")?,
+            total: opt_field_opt_u64(obj, "total")?,
+            expire: opt_field_opt_u64(obj, "expire")?,
+            update_interval_hours: opt_field_opt_u64(obj, "update_interval_hours")?,
+        })
+    }
+}
+
 // Private persisted profile metadata. Never serialize it to service responses.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub struct ProfileMeta {
     pub id: String,
     pub name: String,
     source_url: Option<String>,
     pub bytes: usize,
     pub updated_at_epoch: u64,
-    #[serde(default)]
     pub subscription_info: Option<SubscriptionInfo>,
-    #[serde(default)]
     pub selections: BTreeMap<String, String>,
     /// Explicit per-profile preference, not a claim that the native ledger
     /// actually opened or is recording.
-    #[serde(default)]
     pub traffic_history_requested: bool,
-    #[serde(default)]
     pub local_routes: Vec<crate::local_routes::LocalRouteRule>,
 }
 
 /// Explicit public service projection: the stored subscription URL can carry
 /// credentials in any component, so expose only whether an update source exists.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct PublicProfileMeta {
     pub id: String,
     pub name: String,
@@ -120,7 +192,80 @@ pub struct PublicProfileMeta {
     pub local_routes: Vec<crate::local_routes::LocalRouteRule>,
 }
 
+fn selections_to_json(selections: &BTreeMap<String, String>) -> Value {
+    let mut map = crate::server::JsonObj::with_capacity(selections.len());
+    for (k, v) in selections {
+        map.insert(k.clone(), Value::String(v.clone()));
+    }
+    Value::Object(map)
+}
+
+fn routes_to_json(routes: &[crate::local_routes::LocalRouteRule]) -> Value {
+    Value::Array(routes.iter().map(crate::local_routes::LocalRouteRule::to_json).collect())
+}
+
+impl PublicProfileMeta {
+    pub fn to_json(&self) -> Value {
+        crate::server::json_obj(&mut [
+            ("id", Value::String(self.id.clone())),
+            ("name", Value::String(self.name.clone())),
+            ("source_present", Value::Bool(self.source_present)),
+            ("bytes", Value::from(self.bytes)),
+            ("updated_at_epoch", Value::from(self.updated_at_epoch)),
+            ("subscription_info", self.subscription_info.as_ref().map_or(Value::Null, SubscriptionInfo::to_json)),
+            ("selections", selections_to_json(&self.selections)),
+            ("traffic_history_requested", Value::Bool(self.traffic_history_requested)),
+            ("local_routes", routes_to_json(&self.local_routes)),
+        ])
+    }
+}
+
 impl ProfileMeta {
+    fn to_persisted_json(&self) -> Value {
+        crate::server::json_obj(&mut [
+            ("id", Value::String(self.id.clone())),
+            ("name", Value::String(self.name.clone())),
+            ("source_url", self.source_url.clone().map_or(Value::Null, Value::String)),
+            ("bytes", Value::from(self.bytes)),
+            ("updated_at_epoch", Value::from(self.updated_at_epoch)),
+            ("subscription_info", self.subscription_info.as_ref().map_or(Value::Null, SubscriptionInfo::to_json)),
+            ("selections", selections_to_json(&self.selections)),
+            ("traffic_history_requested", Value::Bool(self.traffic_history_requested)),
+            ("local_routes", routes_to_json(&self.local_routes)),
+        ])
+    }
+
+    fn from_persisted_json(v: &Value) -> Option<Self> {
+        let obj = v.as_object()?;
+        let subscription_info = match obj.get("subscription_info") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(SubscriptionInfo::from_json(v)?),
+        };
+        let mut selections = BTreeMap::new();
+        if let Some(val) = obj.get("selections") {
+            for (k, v) in val.as_object()? {
+                selections.insert(k.clone(), v.as_str()?.to_owned());
+            }
+        }
+        let mut local_routes = Vec::new();
+        if let Some(val) = obj.get("local_routes") {
+            for item in val.as_array()? {
+                local_routes.push(crate::local_routes::LocalRouteRule::from_json(item)?);
+            }
+        }
+        Some(Self {
+            id: obj.get("id")?.as_str()?.to_owned(),
+            name: obj.get("name")?.as_str()?.to_owned(),
+            source_url: opt_field_opt_str(obj, "source_url")?,
+            bytes: usize::try_from(obj.get("bytes")?.as_u64()?).ok()?,
+            updated_at_epoch: obj.get("updated_at_epoch")?.as_u64()?,
+            subscription_info,
+            selections,
+            traffic_history_requested: opt_field_bool(obj, "traffic_history_requested", false)?,
+            local_routes,
+        })
+    }
+
     pub fn public_view(&self) -> PublicProfileMeta {
         PublicProfileMeta {
             id: self.id.clone(),
@@ -180,7 +325,7 @@ impl ProfileStore {
 
     pub fn load_settings(&self) -> AppSettings {
         match fs::read(self.settings_path()) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Ok(bytes) => AppSettings::from_json_slice(&bytes).unwrap_or_default(),
             Err(_) => AppSettings::default(),
         }
     }
@@ -198,14 +343,22 @@ impl ProfileStore {
         if let Some(ref id) = settings.active_profile_id {
             validate_profile_id(id)?;
         }
-        let json = serde_json::to_vec_pretty(settings)
+        let json = serde_json::to_vec(&settings.to_json())
             .map_err(|e| format!("serialize settings failed: {e}"))?;
         atomic_write(&self.settings_path(), &json)
     }
 
     pub fn list(&self) -> Vec<ProfileMeta> {
         match fs::read(self.index_path()) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|v| {
+                    v.as_array()?
+                        .iter()
+                        .map(ProfileMeta::from_persisted_json)
+                        .collect()
+                })
+                .unwrap_or_default(),
             Err(_) => Vec::new(),
         }
     }
@@ -215,8 +368,9 @@ impl ProfileStore {
     }
 
     fn save_index(&self, list: &[ProfileMeta]) -> Result<(), String> {
-        let json = serde_json::to_vec_pretty(list)
-            .map_err(|e| format!("serialize profile index failed: {e}"))?;
+        let arr = Value::Array(list.iter().map(ProfileMeta::to_persisted_json).collect());
+        let json =
+            serde_json::to_vec(&arr).map_err(|e| format!("serialize profile index failed: {e}"))?;
         atomic_write(&self.index_path(), &json)
     }
 
@@ -908,11 +1062,11 @@ mod tests {
     #[test]
     fn autostart_preference_defaults_on_without_overwriting_saved_opt_out() {
         assert!(super::AppSettings::default().auto_start_core);
-        let missing: super::AppSettings = serde_json::from_str("{}").unwrap();
-        let opted_out: super::AppSettings = serde_json::from_str(r#"{"auto_start_core":false}"#).unwrap();
+        let missing = super::AppSettings::from_json_slice(b"{}").unwrap();
+        let opted_out = super::AppSettings::from_json_slice(br#"{"auto_start_core":false}"#).unwrap();
         assert!(missing.auto_start_core);
         assert!(!opted_out.auto_start_core);
-        let reread: super::AppSettings = serde_json::from_slice(&serde_json::to_vec(&opted_out).unwrap()).unwrap();
+        let reread = super::AppSettings::from_json_slice(&serde_json::to_vec(&opted_out.to_json()).unwrap()).unwrap();
         assert!(!reread.auto_start_core);
         assert!(missing.active_profile_id.is_none());
     }
@@ -1017,9 +1171,9 @@ mod tests {
         let b = store.import_yaml("Beta", "mixed-port: 7891\nmode: global\n", None).unwrap();
         assert!(!a.traffic_history_requested && !b.traffic_history_requested);
         // Older persisted metadata has no history key and defaults off.
-        let mut legacy = serde_json::to_value(&a).unwrap();
+        let mut legacy = a.to_persisted_json();
         legacy.as_object_mut().unwrap().remove("traffic_history_requested");
-        let decoded: ProfileMeta = serde_json::from_value(legacy).unwrap();
+        let decoded = ProfileMeta::from_persisted_json(&legacy).unwrap();
         assert!(!decoded.traffic_history_requested);
         let (_, before) = store.read_active_yaml().unwrap();
         assert!(store.set_traffic_history_requested(&a.id, true).unwrap().traffic_history_requested);

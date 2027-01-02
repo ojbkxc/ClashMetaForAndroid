@@ -34,7 +34,7 @@ fn present_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Str
 mod tests {
     use super::*;
     fn decode(json: &str) -> Result<WindowsProxyBackup, serde_json::Error> {
-        serde_json::from_str(json)
+        serde_json::from_slice(json.as_bytes())
     }
 
     #[test]

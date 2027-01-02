@@ -2,14 +2,12 @@
 #![allow(dead_code)] // UI/explicit consent binding is a separate integration.
 use crate::meow_api::MeowApiClient;
 use crate::runtime_security::secure_hex;
-use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 #[path = "traffic_history.rs"]
 mod history;
-pub(crate) use history::{Dimension, Period, Projection};
-pub(crate) use history::Attribution;
+pub(crate) use history::{Attribution, Counts, Dimension, Period, Projection};
 #[cfg(test)]
 pub(crate) use history::{CalendarBasis, HistoryView, utc_anchor};
 
@@ -45,12 +43,21 @@ pub(crate) enum LedgerError {
     InvalidReceipt,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, PartialEq, Eq)]
 struct Marker {
     schema: u8,
     profile: String,
     identity: String,
+}
+
+impl Marker {
+    fn to_json_bytes(&self) -> Vec<u8> {
+        format!(
+            r#"{{"schema":{},"profile":"{}","identity":"{}"}}"#,
+            self.schema, self.profile, self.identity
+        )
+        .into_bytes()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -211,14 +218,31 @@ fn read_marker(path: &Path, uid: u32) -> Result<Marker, LedgerError> {
     let mut bytes = Vec::new();
     file.take(MAX_MARKER + 1).read_to_end(&mut bytes).map_err(|_| LedgerError::UnsafeStorage)?;
     if bytes.len() as u64 > MAX_MARKER { return Err(LedgerError::UnsafeStorage); }
-    serde_json::from_slice(&bytes).map_err(|_| LedgerError::UnsafeStorage)
+    let m = crate::server::parse_strict_json_obj(&bytes, &["schema", "profile", "identity"])
+        .ok_or(LedgerError::UnsafeStorage)?;
+    let schema = m
+        .get("schema")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u8::try_from(v).ok())
+        .ok_or(LedgerError::UnsafeStorage)?;
+    let profile = m
+        .get("profile")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(LedgerError::UnsafeStorage)?
+        .to_owned();
+    let identity = m
+        .get("identity")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(LedgerError::UnsafeStorage)?
+        .to_owned();
+    Ok(Marker { schema, profile, identity })
 }
 
 #[cfg(unix)]
 fn write_marker(path: &Path, marker: &Marker, uid: u32) -> Result<(), LedgerError> {
     use std::io::Write;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let bytes = serde_json::to_vec(marker).map_err(|_| LedgerError::UnsafeStorage)?;
+    let bytes = marker.to_json_bytes();
     let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
         .open(path).map_err(|_| LedgerError::UnsafeStorage)?;
     let meta = file.metadata().map_err(|_| LedgerError::UnsafeStorage)?;
@@ -256,7 +280,7 @@ impl LedgerOwner {
         let mut h = Sha256::new();
         h.update(b"lxseek.desktop.history.clear.scope.v1\0");
         h.update(self.secret.as_bytes());
-        format!("{:x}", h.finalize())
+        crate::hex_util::hex_lower(&h.finalize())
     }
     fn client(&self) -> MeowApiClient { MeowApiClient::new(self.control_port,self.secret.clone()) }
     fn check(&self, profile: &str) -> Result<(),LedgerError> {
@@ -404,7 +428,7 @@ mod tests {
         assert!(LedgerHome::prepare(&root.0,"a",LedgerMode::Off).unwrap().unwrap()==a);
         assert!(LedgerHome::prepare(&root.0,"a",LedgerMode::SitesAndLeafOutbounds).unwrap().unwrap()==a);
         assert_eq!(fs::read(legacy.join("traffic.db")).unwrap(),b"synthetic legacy sentinel");
-        fs::write(a.path().join(MARKER),serde_json::to_vec(&b.marker).unwrap()).unwrap();
+        fs::write(a.path().join(MARKER), b.marker.to_json_bytes()).unwrap();
         assert!(a.verify().is_err());
         assert!(LedgerHome::prepare(&root.0,"a",LedgerMode::SitesAndLeafOutbounds).is_err());
     }

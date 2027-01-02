@@ -166,7 +166,8 @@ fn tree(h: &mut Sha256, value: &Value) -> Result<(), LocalTargetError> {
             h.update(b"{");
             // Sort explicitly: serde_json preserve_order elsewhere must not
             // change an existing persisted legacy target fingerprint.
-            let entries: BTreeMap<_, _> = m.iter().collect();
+            let mut entries: Vec<_> = m.iter().collect();
+            entries.sort_unstable_by_key(|(k, _)| k.as_str());
             for (i, (k, v)) in entries.into_iter().enumerate() {
                 if i > 0 {
                     h.update(b",");

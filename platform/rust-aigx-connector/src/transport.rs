@@ -293,7 +293,8 @@ pub(crate) fn decode_reply(
     {
         return Err(reject);
     }
-    let advice: AdviceWire = serde_json::from_str(&choice.message.content).map_err(|_| reject)?;
+    let advice: AdviceWire =
+        serde_json::from_slice(choice.message.content.as_bytes()).map_err(|_| reject)?;
     if advice.version != CONTRACT_VERSION {
         return Err(reject);
     }

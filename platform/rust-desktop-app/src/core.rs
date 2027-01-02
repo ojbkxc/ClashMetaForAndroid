@@ -7,7 +7,6 @@ use crate::website_runtime::{PreparedWebsiteRuntime, Verification};
 #[cfg(target_os = "linux")]
 #[path = "linux_spawn_owner.rs"]
 mod linux_spawn_owner;
-use serde::Serialize;
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -103,7 +102,7 @@ impl Drop for ChildJobGuard {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct CoreSnapshot {
     pub running: bool,
     pub phase: &'static str,
@@ -117,6 +116,26 @@ pub struct CoreSnapshot {
     pub geo_geosite_ready: bool,
     pub last_error: Option<String>,
     pub logs: Vec<String>,
+}
+
+impl CoreSnapshot {
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::Value;
+        crate::server::json_obj(&mut [
+            ("running", Value::Bool(self.running)),
+            ("phase", Value::String(self.phase.to_owned())),
+            ("closing", Value::Bool(self.closing)),
+            ("pid", self.pid.map_or(Value::Null, Value::from)),
+            ("core_path", self.core_path.clone().map_or(Value::Null, Value::String)),
+            ("core_version", self.core_version.clone().map_or(Value::Null, Value::String)),
+            ("controller_port", self.controller_port.map_or(Value::Null, Value::from)),
+            ("active_profile_name", self.active_profile_name.clone().map_or(Value::Null, Value::String)),
+            ("geo_mmdb_ready", Value::Bool(self.geo_mmdb_ready)),
+            ("geo_geosite_ready", Value::Bool(self.geo_geosite_ready)),
+            ("last_error", self.last_error.clone().map_or(Value::Null, Value::String)),
+            ("logs", Value::Array(self.logs.iter().cloned().map(Value::String).collect())),
+        ])
+    }
 }
 
 struct RunningCore {

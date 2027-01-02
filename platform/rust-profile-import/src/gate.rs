@@ -10,11 +10,24 @@ fn label(v: Option<&Value>) -> Option<&str> {
 fn seq(v: Option<&Value>) -> Option<&Vec<Value>> {
     v?.as_array()
 }
-fn opt_bool(m: &Map<String, Value>, k: &str) -> bool {
-    m.get(k).is_none_or(Value::is_boolean)
+#[inline(never)]
+fn all_opt(m: &Map<String, Value>, keys: &[&str], ok: fn(&Value) -> bool) -> bool {
+    keys.iter().all(|k| m.get(*k).is_none_or(ok))
 }
-fn opt_uint(m: &Map<String, Value>, k: &str) -> bool {
-    m.get(k).is_none_or(|v| v.as_u64().is_some())
+fn is_u64(v: &Value) -> bool {
+    v.as_u64().is_some()
+}
+fn is_bool_or_null(v: &Value) -> bool {
+    v.is_null() || v.is_boolean()
+}
+fn is_uint_or_null(v: &Value) -> bool {
+    v.is_null() || v.as_u64().is_some()
+}
+fn is_str_or_null(v: &Value) -> bool {
+    v.is_null() || v.is_string()
+}
+fn is_str_or_u64(v: &Value) -> bool {
+    string(Some(v)).is_some() || v.as_u64().is_some()
 }
 // Pinned Meow's HY2 duration ceiling; reject ambiguous or reversed ranges.
 const MAX_HY2_HOP_SECONDS: u64 = 10 * 365 * 24 * 60 * 60;
@@ -40,15 +53,6 @@ fn hy2_hop_interval(value: &Value) -> bool {
     }
 }
 
-fn opt_bool_or_null(m: &Map<String, Value>, k: &str) -> bool {
-    m.get(k).is_none_or(|v| v.is_null() || v.is_boolean())
-}
-fn opt_uint_or_null(m: &Map<String, Value>, k: &str) -> bool {
-    m.get(k).is_none_or(|v| v.is_null() || v.as_u64().is_some())
-}
-fn opt_str_or_null(m: &Map<String, Value>, k: &str) -> bool {
-    m.get(k).is_none_or(|v| v.is_null() || v.is_string())
-}
 fn opt_status_or_null(m: &Map<String, Value>, k: &str) -> bool {
     m.get(k)
         .is_none_or(|v| v.is_null() || v.is_string() || v.as_u64().is_some())
@@ -127,33 +131,58 @@ pub(crate) fn static_select_prefix<'a>(
     Some(prefix)
 }
 
+#[inline(never)]
+fn eq_any_ascii_ci(s: &str, allowed: &[&str]) -> bool {
+    allowed.iter().any(|a| s.eq_ignore_ascii_case(a))
+}
+
+const RULE_TYPES: &[(&str, &str)] = &[
+    ("DOMAIN", "DOMAIN"),
+    ("DOMAINSUFFIX", "DOMAIN-SUFFIX"),
+    ("DOMAIN-SUFFIX", "DOMAIN-SUFFIX"),
+    ("DOMAINKEYWORD", "DOMAIN-KEYWORD"),
+    ("DOMAIN-KEYWORD", "DOMAIN-KEYWORD"),
+    ("DOMAINREGEX", "DOMAIN-REGEX"),
+    ("DOMAIN-REGEX", "DOMAIN-REGEX"),
+    ("DOMAINWILDCARD", "DOMAIN-WILDCARD"),
+    ("DOMAIN-WILDCARD", "DOMAIN-WILDCARD"),
+    ("GEOSITE", "GEOSITE"),
+    ("GEOIP", "GEOIP"),
+    ("SRCGEOIP", "SRC-GEOIP"),
+    ("SRC-GEOIP", "SRC-GEOIP"),
+    ("IPCIDR", "IP-CIDR"),
+    ("IP-CIDR", "IP-CIDR"),
+    ("IP-CIDR6", "IP-CIDR6"),
+    ("SRCIPCIDR", "SRC-IP-CIDR"),
+    ("SRC-IP-CIDR", "SRC-IP-CIDR"),
+    ("IPSUFFIX", "IP-SUFFIX"),
+    ("IP-SUFFIX", "IP-SUFFIX"),
+    ("SRCIPSUFFIX", "SRC-IP-SUFFIX"),
+    ("SRC-IP-SUFFIX", "SRC-IP-SUFFIX"),
+    ("SRCPORT", "SRC-PORT"),
+    ("SRC-PORT", "SRC-PORT"),
+    ("DSTPORT", "DST-PORT"),
+    ("DST-PORT", "DST-PORT"),
+    ("INPORT", "IN-PORT"),
+    ("IN-PORT", "IN-PORT"),
+    ("INNAME", "IN-NAME"),
+    ("IN-NAME", "IN-NAME"),
+    ("INTYPE", "IN-TYPE"),
+    ("IN-TYPE", "IN-TYPE"),
+    ("INUSER", "IN-USER"),
+    ("IN-USER", "IN-USER"),
+    ("NETWORK", "NETWORK"),
+    ("DSCP", "DSCP"),
+    ("MATCH", "MATCH"),
+    ("FINAL", "FINAL"),
+];
+
+#[inline(never)]
 pub(crate) fn canonical_rule_type(raw: &str) -> Option<&'static str> {
-    match raw.to_ascii_uppercase().as_str() {
-        "DOMAIN" => Some("DOMAIN"),
-        "DOMAINSUFFIX" | "DOMAIN-SUFFIX" => Some("DOMAIN-SUFFIX"),
-        "DOMAINKEYWORD" | "DOMAIN-KEYWORD" => Some("DOMAIN-KEYWORD"),
-        "DOMAINREGEX" | "DOMAIN-REGEX" => Some("DOMAIN-REGEX"),
-        "DOMAINWILDCARD" | "DOMAIN-WILDCARD" => Some("DOMAIN-WILDCARD"),
-        "GEOSITE" => Some("GEOSITE"),
-        "GEOIP" => Some("GEOIP"),
-        "SRCGEOIP" | "SRC-GEOIP" => Some("SRC-GEOIP"),
-        "IPCIDR" | "IP-CIDR" => Some("IP-CIDR"),
-        "IP-CIDR6" => Some("IP-CIDR6"),
-        "SRCIPCIDR" | "SRC-IP-CIDR" => Some("SRC-IP-CIDR"),
-        "IPSUFFIX" | "IP-SUFFIX" => Some("IP-SUFFIX"),
-        "SRCIPSUFFIX" | "SRC-IP-SUFFIX" => Some("SRC-IP-SUFFIX"),
-        "SRCPORT" | "SRC-PORT" => Some("SRC-PORT"),
-        "DSTPORT" | "DST-PORT" => Some("DST-PORT"),
-        "INPORT" | "IN-PORT" => Some("IN-PORT"),
-        "INNAME" | "IN-NAME" => Some("IN-NAME"),
-        "INTYPE" | "IN-TYPE" => Some("IN-TYPE"),
-        "INUSER" | "IN-USER" => Some("IN-USER"),
-        "NETWORK" => Some("NETWORK"),
-        "DSCP" => Some("DSCP"),
-        "MATCH" => Some("MATCH"),
-        "FINAL" => Some("FINAL"),
-        _ => None,
-    }
+    RULE_TYPES
+        .iter()
+        .find(|(alias, _)| raw.eq_ignore_ascii_case(alias))
+        .map(|(_, canon)| *canon)
 }
 // Pinned Meow accepts a nonzero unsigned integer or canonical decimal
 // string. Preserve the source scalar instead of coercing it: local target
@@ -177,21 +206,27 @@ const BUILTIN_SS_PLUGINS: &[&str] = &[
     "gost-plugin",
 ];
 
+const PROXY_TYPES: &[(&str, &str)] = &[
+    ("http", "http"),
+    ("socks5", "socks5"),
+    ("anytls", "anytls"),
+    ("hysteria2", "hysteria2"),
+    ("hy2", "hysteria2"),
+    ("vless", "vless"),
+    ("ss", "ss"),
+    ("vmess", "vmess"),
+    ("trojan", "trojan"),
+    ("tuic", "tuic"),
+    ("snell", "snell"),
+    ("wireguard", "wireguard"),
+];
+
+#[inline(never)]
 pub(crate) fn canonical_proxy_type(raw: &str) -> Option<&'static str> {
-    match raw.to_ascii_lowercase().as_str() {
-        "http" => Some("http"),
-        "socks5" => Some("socks5"),
-        "anytls" => Some("anytls"),
-        "hysteria2" | "hy2" => Some("hysteria2"),
-        "vless" => Some("vless"),
-        "ss" => Some("ss"),
-        "vmess" => Some("vmess"),
-        "trojan" => Some("trojan"),
-        "tuic" => Some("tuic"),
-        "snell" => Some("snell"),
-        "wireguard" => Some("wireguard"),
-        _ => None,
-    }
+    PROXY_TYPES
+        .iter()
+        .find(|(alias, _)| raw.eq_ignore_ascii_case(alias))
+        .map(|(_, canon)| *canon)
 }
 
 fn proto_opts(kind: &str) -> Option<&'static [&'static str]> {
@@ -418,23 +453,25 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
     }
     if top.get("mode").is_some_and(|v| {
         !v.as_str()
-            .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "rule" | "global"))
+            .is_some_and(|s| eq_any_ascii_ci(s, &["rule", "global"]))
     }) {
         return Err(E::Mode);
     }
     if top.get("log-level").is_some_and(|v| {
-        !v.as_str().is_some_and(|s| {
-            matches!(
-                s.to_ascii_lowercase().as_str(),
-                "silent" | "error" | "warning" | "info" | "debug"
-            )
-        })
+        !v.as_str()
+            .is_some_and(|s| eq_any_ascii_ci(s, &["silent", "error", "warning", "info", "debug"]))
     }) {
         return Err(E::ProfileOptions);
     }
     let mut names: BTreeSet<&str> = ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "GLOBAL"]
         .into_iter()
         .collect();
+    check_proxies(top, &mut names)?;
+    check_groups(top, &mut names)?;
+    check_rules(top, &names)
+}
+
+fn check_proxies<'a>(top: &'a Map<String, Value>, names: &mut BTreeSet<&'a str>) -> Result<(), E> {
     let rows = seq(top.get("proxies"))
         .filter(|p| !p.is_empty() && p.len() <= MAX_NODES)
         .ok_or(E::Proxies)?;
@@ -462,25 +499,27 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
         {
             return Err(E::Proxies);
         }
-        for k in [
-            "tls",
-            "udp",
-            "skip-cert-verify",
-            "tfo",
-            "mptcp",
-            "xudp",
-            "udp-over-tcp",
-            "global-padding",
-            "authenticated-length",
-            "reduce-rtt",
-            "disable-sni",
-            "fast-open",
-            "disable-reuse",
-            "remote-dns-resolve",
-        ] {
-            if !opt_bool(m, k) {
-                return Err(E::NodeOptions);
-            }
+        if !all_opt(
+            m,
+            &[
+                "tls",
+                "udp",
+                "skip-cert-verify",
+                "tfo",
+                "mptcp",
+                "xudp",
+                "udp-over-tcp",
+                "global-padding",
+                "authenticated-length",
+                "reduce-rtt",
+                "disable-sni",
+                "fast-open",
+                "disable-reuse",
+                "remote-dns-resolve",
+            ],
+            Value::is_boolean,
+        ) {
+            return Err(E::NodeOptions);
         }
         for k in [
             "fingerprint",
@@ -516,9 +555,9 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             if kind == "hysteria2"
                 && k == "obfs-password"
                 && m.get(k).and_then(Value::as_str) == Some("")
-                && m.get("obfs").and_then(Value::as_str).is_some_and(|v| {
-                    matches!(v.trim().to_ascii_lowercase().as_str(), "none" | "plain")
-                })
+                && m.get("obfs")
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| eq_any_ascii_ci(v.trim(), &["none", "plain"]))
             {
                 continue;
             }
@@ -566,73 +605,84 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
         {
             return Err(E::Credentials);
         }
-        if kind == "ss" {
-            if string(m.get("cipher")).is_none() {
-                return Err(E::Credentials);
+        match kind {
+            "ss" => {
+                if string(m.get("cipher")).is_none() {
+                    return Err(E::Credentials);
+                }
+                if let Some(plugin) = m.get("plugin") {
+                    let p = string(Some(plugin)).ok_or(E::NodeOptions)?;
+                    if !BUILTIN_SS_PLUGINS.contains(&p) {
+                        return Err(E::NodeOptions);
+                    }
+                }
             }
-            if let Some(plugin) = m.get("plugin") {
-                let p = string(Some(plugin)).ok_or(E::NodeOptions)?;
-                if !BUILTIN_SS_PLUGINS.contains(&p) {
+            "snell" => {
+                if string(m.get("psk")).is_none() {
+                    return Err(E::Credentials);
+                }
+            }
+            "tuic" => {
+                if string(m.get("token")).is_none()
+                    && (string(m.get("uuid")).is_none() || string(m.get("password")).is_none())
+                {
+                    return Err(E::Credentials);
+                }
+            }
+            "wireguard" => {
+                if string(m.get("private-key")).is_none()
+                    || (!wireguard_peers && string(m.get("public-key")).is_none())
+                {
+                    return Err(E::Credentials);
+                }
+            }
+            "vmess" => {
+                if string(m.get("uuid")).is_none() {
+                    return Err(E::Credentials);
+                }
+                if m.get("network").is_some_and(|v| {
+                    !matches!(
+                        v.as_str(),
+                        Some("tcp" | "ws" | "grpc" | "h2" | "http" | "httpupgrade")
+                    )
+                }) {
                     return Err(E::NodeOptions);
                 }
             }
-        }
-        if kind == "snell" && string(m.get("psk")).is_none() {
-            return Err(E::Credentials);
-        }
-        if kind == "tuic"
-            && string(m.get("token")).is_none()
-            && (string(m.get("uuid")).is_none() || string(m.get("password")).is_none())
-        {
-            return Err(E::Credentials);
-        }
-        if kind == "wireguard"
-            && (string(m.get("private-key")).is_none()
-                || (!wireguard_peers && string(m.get("public-key")).is_none()))
-        {
-            return Err(E::Credentials);
-        }
-        if kind == "vmess" {
-            if string(m.get("uuid")).is_none() {
-                return Err(E::Credentials);
-            }
-            if m.get("network").is_some_and(|v| {
-                !matches!(
-                    v.as_str(),
-                    Some("tcp" | "ws" | "grpc" | "h2" | "http" | "httpupgrade")
-                )
-            }) {
-                return Err(E::NodeOptions);
-            }
-        }
-        if kind == "trojan"
-            && m.get("network")
-                .is_some_and(|v| !matches!(v.as_str(), Some("tcp" | "ws" | "grpc")))
-        {
-            return Err(E::NodeOptions);
-        }
-        if kind == "vless" {
-            if string(m.get("uuid")).is_none() {
-                return Err(E::Credentials);
-            }
-            if m.get("network").is_some_and(|v| {
-                !matches!(
-                    v.as_str(),
-                    Some("tcp" | "ws" | "grpc" | "h2" | "httpupgrade" | "xhttp")
-                )
-            }) {
-                return Err(E::NodeOptions);
-            }
-            if let Some(r) = m.get("reality-opts") {
-                let r = crate::only_keys(r, &["public-key", "short-id"]).ok_or(E::Reality)?;
-                if string(r.get("public-key")).is_none()
-                    || (string(m.get("servername")).is_none() && string(m.get("sni")).is_none())
-                    || m.get("tls").and_then(Value::as_bool) != Some(true)
-                    || r.get("short-id").is_some_and(|v| v.as_str().is_none())
+            "trojan" => {
+                if m.get("network")
+                    .is_some_and(|v| !matches!(v.as_str(), Some("tcp" | "ws" | "grpc")))
                 {
-                    return Err(E::Reality);
+                    return Err(E::NodeOptions);
                 }
             }
+            "vless" => {
+                if string(m.get("uuid")).is_none() {
+                    return Err(E::Credentials);
+                }
+                if m.get("network").is_some_and(|v| {
+                    !matches!(
+                        v.as_str(),
+                        Some("tcp" | "ws" | "grpc" | "h2" | "httpupgrade" | "xhttp")
+                    )
+                }) {
+                    return Err(E::NodeOptions);
+                }
+                if let Some(r) = m.get("reality-opts") {
+                    let r = crate::only_keys(r, &["public-key", "short-id"]).ok_or(E::Reality)?;
+                    if string(r.get("public-key")).is_none()
+                        || (string(m.get("servername")).is_none() && string(m.get("sni")).is_none())
+                        || m.get("tls").and_then(Value::as_bool) != Some(true)
+                        || r.get("short-id").is_some_and(|v| v.as_str().is_none())
+                    {
+                        return Err(E::Reality);
+                    }
+                }
+            }
+            "hysteria2" if m.get("hop-interval").is_some_and(|v| !hy2_hop_interval(v)) => {
+                return Err(E::NodeOptions);
+            }
+            _ => {}
         }
         if let Some(a) = m.get("alpn") {
             if a.as_array()
@@ -641,172 +691,193 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
                 return Err(E::NodeOptions);
             }
         }
-        for k in ["up", "down"] {
-            if m.get(k)
-                .is_some_and(|v| string(Some(v)).is_none() && v.as_u64().is_none())
-            {
-                return Err(E::NodeOptions);
-            }
-        }
-        if kind == "hysteria2" && m.get("hop-interval").is_some_and(|v| !hy2_hop_interval(v)) {
+        if !all_opt(m, &["up", "down"], is_str_or_u64)
+            || !all_opt(
+                m,
+                &[
+                    "idle-session-check-interval",
+                    "idle-session-timeout",
+                    "min-idle-session",
+                    "alterId",
+                    "version",
+                    "cwnd",
+                    "heartbeat-interval",
+                    "request-timeout",
+                    "max-open-streams",
+                    "mtu",
+                    "udp-over-tcp-version",
+                ],
+                is_u64,
+            )
+            || !all_opt(
+                m,
+                &[
+                    "ws-opts",
+                    "grpc-opts",
+                    "h2-opts",
+                    "http-opts",
+                    "httpupgrade-opts",
+                    "xhttp-opts",
+                    "plugin-opts",
+                    "obfs-opts",
+                    "smux",
+                    "headers",
+                ],
+                Value::is_object,
+            )
+        {
             return Err(E::NodeOptions);
         }
-        for k in [
-            "idle-session-check-interval",
-            "idle-session-timeout",
-            "min-idle-session",
-            "alterId",
-            "version",
-            "cwnd",
-            "heartbeat-interval",
-            "request-timeout",
-            "max-open-streams",
-            "mtu",
-            "udp-over-tcp-version",
-        ] {
-            if !opt_uint(m, k) {
-                return Err(E::NodeOptions);
-            }
-        }
-        for k in [
-            "ws-opts",
-            "grpc-opts",
-            "h2-opts",
-            "http-opts",
-            "httpupgrade-opts",
-            "xhttp-opts",
-            "plugin-opts",
-            "obfs-opts",
-            "smux",
-            "headers",
-        ] {
-            if m.get(k).is_some_and(|v| !v.is_object()) {
-                return Err(E::NodeOptions);
-            }
-        }
     }
-    if let Some(gs) = top.get("proxy-groups") {
-        let groups = gs
-            .as_array()
-            .filter(|v| v.len() <= MAX_NODES)
-            .ok_or(E::Groups)?;
-        let leaves = if groups
-            .iter()
-            .filter_map(Value::as_object)
-            .any(has_static_include_all)
-        {
-            static_leaf_names(top).ok_or(E::Proxies)?
-        } else {
-            BTreeSet::new()
-        };
-        // A lower bound on JSON bytes of the materialized names alone,
-        // excluding separators and original payload. Reject impossible-size
-        // expansions before cloning thousands of long names.
-        let leaf_bytes: usize = leaves.iter().map(|n| n.len() + 2).sum();
-        let mut added_name_bytes = 0usize;
-        let mut effective_members = 0usize;
-        let mut members = Vec::new();
-        for g in groups {
-            let m = crate::only_keys(
-                g,
+    Ok(())
+}
+
+fn check_groups<'a>(top: &'a Map<String, Value>, names: &mut BTreeSet<&'a str>) -> Result<(), E> {
+    let Some(gs) = top.get("proxy-groups") else {
+        return Ok(());
+    };
+    let groups = gs
+        .as_array()
+        .filter(|v| v.len() <= MAX_NODES)
+        .ok_or(E::Groups)?;
+    let leaves = if groups
+        .iter()
+        .filter_map(Value::as_object)
+        .any(has_static_include_all)
+    {
+        static_leaf_names(top).ok_or(E::Proxies)?
+    } else {
+        BTreeSet::new()
+    };
+    // A lower bound on JSON bytes of the materialized names alone,
+    // excluding separators and original payload. Reject impossible-size
+    // expansions before cloning thousands of long names.
+    let leaf_bytes: usize = leaves.iter().map(|n| n.len() + 2).sum();
+    let mut added_name_bytes = 0usize;
+    let mut effective_members = 0usize;
+    let mut members = Vec::new();
+    for g in groups {
+        let m = crate::only_keys(
+            g,
+            &[
+                "name",
+                "type",
+                "proxies",
+                "url",
+                "chain-url",
+                "interval",
+                "tolerance",
+                "lazy",
+                "strategy",
+                "hidden",
+                "icon",
+                "expected-status",
+                "max-failed-times",
+                "timeout",
+                "disable-udp",
+                "include-all",
+                "include-all-proxies",
+                "include-all-providers",
+                "filter",
+                "exclude-filter",
+                "exclude-type",
+                "interface-name",
+                "routing-mark",
+                "dialer-proxy",
+            ],
+        )
+        .ok_or(E::Groups)?;
+        let name = label(m.get("name")).ok_or(E::Groups)?;
+        let group_type_ok = string(m.get("type")).is_some_and(|t| {
+            eq_any_ascii_ci(
+                t,
+                &["select", "url-test", "fallback", "load-balance", "relay"],
+            )
+        });
+        if !names.insert(name)
+            || !group_type_ok
+            || !all_opt(
+                m,
                 &[
-                    "name",
-                    "type",
-                    "proxies",
-                    "url",
-                    "chain-url",
-                    "interval",
-                    "tolerance",
                     "lazy",
-                    "strategy",
                     "hidden",
-                    "icon",
-                    "expected-status",
-                    "max-failed-times",
-                    "timeout",
                     "disable-udp",
                     "include-all",
                     "include-all-proxies",
                     "include-all-providers",
+                ],
+                is_bool_or_null,
+            )
+            || !all_opt(
+                m,
+                &[
+                    "interval",
+                    "tolerance",
+                    "max-failed-times",
+                    "timeout",
+                    "routing-mark",
+                ],
+                is_uint_or_null,
+            )
+            || !all_opt(
+                m,
+                &[
+                    "url",
+                    "chain-url",
+                    "strategy",
+                    "icon",
                     "filter",
                     "exclude-filter",
-                    "exclude-type",
                     "interface-name",
-                    "routing-mark",
                     "dialer-proxy",
                 ],
+                is_str_or_null,
             )
-            .ok_or(E::Groups)?;
-            let name = label(m.get("name")).ok_or(E::Groups)?;
-            let group_type_ok = string(m.get("type")).is_some_and(|t| {
-                matches!(
-                    t.to_ascii_lowercase().as_str(),
-                    "select" | "url-test" | "fallback" | "load-balance" | "relay"
-                )
-            });
-            if !names.insert(name)
-                || !group_type_ok
-                || !opt_bool_or_null(m, "lazy")
-                || !opt_bool_or_null(m, "hidden")
-                || !opt_bool_or_null(m, "disable-udp")
-                || !opt_bool_or_null(m, "include-all")
-                || !opt_bool_or_null(m, "include-all-proxies")
-                || !opt_bool_or_null(m, "include-all-providers")
-                || !opt_uint_or_null(m, "interval")
-                || !opt_uint_or_null(m, "tolerance")
-                || !opt_uint_or_null(m, "max-failed-times")
-                || !opt_uint_or_null(m, "timeout")
-                || !opt_uint_or_null(m, "routing-mark")
-                || !opt_str_or_null(m, "url")
-                || !opt_str_or_null(m, "chain-url")
-                || !opt_str_or_null(m, "strategy")
-                || !opt_str_or_null(m, "icon")
-                || !opt_str_or_null(m, "filter")
-                || !opt_str_or_null(m, "exclude-filter")
-                || !opt_str_or_null(m, "interface-name")
-                || !opt_str_or_null(m, "dialer-proxy")
-                || !opt_str_or_seq_or_null(m, "exclude-type")
-                || !opt_status_or_null(m, "expected-status")
-            {
-                return Err(E::Groups);
-            }
-            let include_all = m.get("include-all").and_then(Value::as_bool) == Some(true)
-                || m.get("include-all-proxies").and_then(Value::as_bool) == Some(true);
-            if let Some(a) = seq(m.get("proxies")) {
-                if (!include_all && a.is_empty()) || a.len() > MAX_NODES {
-                    return Err(E::Groups);
-                }
-            } else if !include_all {
-                return Err(E::Groups);
-            }
-            let authored = seq(m.get("proxies")).map_or(0, Vec::len);
-            let additional = if static_select_prefix(m, &leaves).is_some() {
-                added_name_bytes = added_name_bytes
-                    .checked_add(leaf_bytes)
-                    .filter(|n| *n <= crate::MAX_BYTES)
-                    .ok_or(E::Size)?;
-                leaves.len()
-            } else {
-                0
-            };
-            let effective = authored.checked_add(additional).ok_or(E::Groups)?;
-            if effective > MAX_NODES {
-                return Err(E::Groups);
-            }
-            effective_members = effective_members
-                .checked_add(effective)
-                .filter(|n| *n <= 32_768)
-                .ok_or(E::Groups)?;
-            if let Some(a) = seq(m.get("proxies")) {
-                for item in a {
-                    members.push(label(Some(item)).ok_or(E::Groups)?)
-                }
-            }
-        }
-        if members.into_iter().any(|m| !names.contains(m)) {
+            || !opt_str_or_seq_or_null(m, "exclude-type")
+            || !opt_status_or_null(m, "expected-status")
+        {
             return Err(E::Groups);
         }
+        let include_all = m.get("include-all").and_then(Value::as_bool) == Some(true)
+            || m.get("include-all-proxies").and_then(Value::as_bool) == Some(true);
+        if let Some(a) = seq(m.get("proxies")) {
+            if (!include_all && a.is_empty()) || a.len() > MAX_NODES {
+                return Err(E::Groups);
+            }
+        } else if !include_all {
+            return Err(E::Groups);
+        }
+        let authored = seq(m.get("proxies")).map_or(0, Vec::len);
+        let additional = if static_select_prefix(m, &leaves).is_some() {
+            added_name_bytes = added_name_bytes
+                .checked_add(leaf_bytes)
+                .filter(|n| *n <= crate::MAX_BYTES)
+                .ok_or(E::Size)?;
+            leaves.len()
+        } else {
+            0
+        };
+        let effective = authored.checked_add(additional).ok_or(E::Groups)?;
+        if effective > MAX_NODES {
+            return Err(E::Groups);
+        }
+        effective_members = effective_members
+            .checked_add(effective)
+            .filter(|n| *n <= 32_768)
+            .ok_or(E::Groups)?;
+        if let Some(a) = seq(m.get("proxies")) {
+            for item in a {
+                members.push(label(Some(item)).ok_or(E::Groups)?)
+            }
+        }
     }
+    if members.into_iter().any(|m| !names.contains(m)) {
+        return Err(E::Groups);
+    }
+    Ok(())
+}
+
+fn check_rules(top: &Map<String, Value>, names: &BTreeSet<&str>) -> Result<(), E> {
     let rules = seq(top.get("rules"))
         .filter(|r| !r.is_empty() && r.len() <= 32_768)
         .ok_or(E::Rules)?;
@@ -836,7 +907,6 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
             return Err(E::Rules);
         }
         let target = parts.next().ok_or(E::Rules)?;
-        let flags: Vec<&str> = parts.collect();
         if payload.is_empty() || !names.contains(target) {
             return Err(E::Rules);
         }
@@ -847,19 +917,18 @@ pub(super) fn check(tree: &Value) -> Result<(), E> {
         {
             return Err(E::Rules);
         }
-        let is_flag =
-            |f: &&str| f.eq_ignore_ascii_case("no-resolve") || f.eq_ignore_ascii_case("src");
+        let f1 = parts.next();
+        let f2 = parts.next();
+        let f3 = parts.next();
+        let is_flag = |f: &str| eq_any_ascii_ci(f, &["no-resolve", "src"]);
         let allowed = match kind {
             "DOMAIN" | "DOMAIN-SUFFIX" | "DOMAIN-KEYWORD" | "DOMAIN-WILDCARD" | "DST-PORT"
             | "SRC-PORT" | "IN-PORT" | "IN-NAME" | "IN-TYPE" | "IN-USER" | "NETWORK" | "DSCP" => {
-                flags.is_empty()
+                f1.is_none()
             }
-            "GEOSITE" => {
-                flags.is_empty()
-                    || (flags.len() == 1 && flags[0].eq_ignore_ascii_case("no-resolve"))
-            }
+            "GEOSITE" => f2.is_none() && f1.is_none_or(|f| f.eq_ignore_ascii_case("no-resolve")),
             "GEOIP" | "SRC-GEOIP" | "IP-CIDR" | "IP-CIDR6" | "SRC-IP-CIDR" | "IP-SUFFIX"
-            | "SRC-IP-SUFFIX" => flags.len() <= 2 && flags.iter().all(is_flag),
+            | "SRC-IP-SUFFIX" => f3.is_none() && f1.is_none_or(is_flag) && f2.is_none_or(is_flag),
             _ => false,
         };
         if !allowed {

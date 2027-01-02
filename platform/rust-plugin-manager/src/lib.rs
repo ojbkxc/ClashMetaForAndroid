@@ -41,6 +41,22 @@ pub enum Failure {
     Capacity,
     RecoveryRequired,
 }
+impl Failure {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unauthorized => "unauthorized",
+            Self::Invalid => "invalid",
+            Self::Conflict => "conflict",
+            Self::Expired => "expired",
+            Self::Denied => "denied",
+            Self::Busy => "busy",
+            Self::Unavailable => "unavailable",
+            Self::Unverified => "unverified",
+            Self::Capacity => "capacity",
+            Self::RecoveryRequired => "recovery_required",
+        }
+    }
+}
 fn classify(e: StoreError) -> Failure {
     match e {
         StoreError::Conflict
@@ -105,8 +121,11 @@ impl LocalOwner {
         if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
             return Err(Failure::Unauthorized);
         }
+        let encoded = serde_json::to_vec(review).map_err(|_| Failure::Unavailable)?;
         let mut stderr = std::io::stderr().lock();
-        serde_json::to_writer(&mut stderr, review).map_err(|_| Failure::Unavailable)?;
+        stderr
+            .write_all(&encoded)
+            .map_err(|_| Failure::Unavailable)?;
         writeln!(
             &mut stderr,
             "\nType approve {} or cancel {} then Enter:",

@@ -62,9 +62,14 @@ impl MeowApiClient {
         self.get_json("/proxies")
     }
 
+    fn json_kv_str(key: &str, value: &str) -> String {
+        let encoded = serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned());
+        format!("{{\"{key}\":{encoded}}}")
+    }
+
     pub fn select_proxy(&self, group: &str, name: &str) -> Result<(), String> {
         let path = format!("/proxies/{}", encode_path_segment(group));
-        let payload = serde_json::json!({ "name": name }).to_string();
+        let payload = Self::json_kv_str("name", name);
         self.request_ok("PUT", &path, Some(payload.as_bytes()), "select proxy")
     }
 
@@ -93,7 +98,7 @@ impl MeowApiClient {
     }
 
     pub fn set_mode(&self, mode: &str) -> Result<(), String> {
-        let payload = serde_json::json!({ "mode": mode }).to_string();
+        let payload = Self::json_kv_str("mode", mode);
         self.request_ok("PATCH", "/configs", Some(payload.as_bytes()), "set mode")
     }
 

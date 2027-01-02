@@ -4,7 +4,6 @@
 //! lives under its home and does not carry a profile ID; legacy shared-home
 //! rows cannot be attributed to whichever profile is currently selected.
 //! Wire and storage scope must first be independently verified by the host.
-use serde::Deserialize;
 use std::collections::BTreeSet;
 
 const MAX_RECEIPT_BYTES: usize = 4 * 1024 * 1024;
@@ -128,13 +127,24 @@ impl Period {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WireGroup {
     Host,
     App,
     Policy,
     Interface,
+}
+
+impl WireGroup {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "host" => Some(Self::Host),
+            "app" => Some(Self::App),
+            "policy" => Some(Self::Policy),
+            "interface" => Some(Self::Interface),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,21 +253,33 @@ impl Counts {
     }
 }
 
-#[derive(Debug, Deserialize)]
 struct WireRow {
     name: String,
     upload: u64,
     download: u64,
     requests: u64,
-    #[serde(default)]
     via_upload: u64,
-    #[serde(default)]
     via_download: u64,
-    #[serde(default)]
     via_requests: u64,
 }
 
 impl WireRow {
+    fn parse(v: &serde_json::Value) -> Option<Self> {
+        let m = v.as_object()?;
+        let opt_u64 = |k: &str| match m.get(k) {
+            None => Some(0),
+            Some(x) => x.as_u64(),
+        };
+        Some(Self {
+            name: m.get("name")?.as_str()?.to_owned(),
+            upload: m.get("upload")?.as_u64()?,
+            download: m.get("download")?.as_u64()?,
+            requests: m.get("requests")?.as_u64()?,
+            via_upload: opt_u64("via_upload")?,
+            via_download: opt_u64("via_download")?,
+            via_requests: opt_u64("via_requests")?,
+        })
+    }
     fn counts(&self) -> Counts {
         Counts { upload: self.upload, download: self.download, requests: self.requests }
     }
@@ -266,7 +288,6 @@ impl WireRow {
     }
 }
 
-#[derive(Debug, Deserialize)]
 struct WireReport {
     enabled: bool,
     from: String,
@@ -276,6 +297,29 @@ struct WireReport {
     download: u64,
     requests: u64,
     rows: Vec<WireRow>,
+}
+
+impl WireReport {
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+        let m = v.as_object()?;
+        let rows = m
+            .get("rows")?
+            .as_array()?
+            .iter()
+            .map(WireRow::parse)
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            enabled: m.get("enabled")?.as_bool()?,
+            from: m.get("from")?.as_str()?.to_owned(),
+            to: m.get("to")?.as_str()?.to_owned(),
+            by: WireGroup::parse(m.get("by")?.as_str()?)?,
+            upload: m.get("upload")?.as_u64()?,
+            download: m.get("download")?.as_u64()?,
+            requests: m.get("requests")?.as_u64()?,
+            rows,
+        })
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -326,7 +370,7 @@ pub(crate) fn project(
     if status != 200 || bytes.len() > MAX_RECEIPT_BYTES {
         return Err(HistoryError::InvalidReceipt);
     }
-    let report: WireReport = serde_json::from_slice(bytes).map_err(|_| HistoryError::InvalidReceipt)?;
+    let report = WireReport::parse(bytes).ok_or(HistoryError::InvalidReceipt)?;
     if report.from != request.window.from.wire() || report.to != request.window.to.wire() ||
         report.by != request.dimension.wire().1 {
         return Err(HistoryError::InvalidReceipt);

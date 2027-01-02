@@ -225,9 +225,11 @@ fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write
         match name {
             "mode" | "log-level" | "find-process-mode" => {
                 if let Some(s) = value.as_str() {
-                    let lower = s.to_ascii_lowercase();
-                    if lower != s {
-                        fields.push((name, Field::Value(Cow::Owned(Value::String(lower)))));
+                    if s.bytes().any(|b| b.is_ascii_uppercase()) {
+                        fields.push((
+                            name,
+                            Field::Value(Cow::Owned(Value::String(s.to_ascii_lowercase()))),
+                        ));
                         continue;
                     }
                 }
@@ -243,173 +245,19 @@ fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write
                 }
             }
             "proxies" => {
-                if let Some(rows) = value.as_array() {
-                    let mut next = Vec::with_capacity(rows.len());
-                    for row in rows {
-                        if let Some(obj) = row.as_object() {
-                            if let Some(raw_type) = obj.get("type").and_then(Value::as_str) {
-                                if let Some(canon) = gate::canonical_proxy_type(raw_type) {
-                                    let needs_type = canon != raw_type;
-                                    let needs_sni =
-                                        matches!(canon, "hysteria2" | "anytls" | "trojan" | "tuic")
-                                            && obj.contains_key("servername");
-                                    let hy2_obfs_action = if canon == "hysteria2" {
-                                        obj.get("obfs").and_then(Value::as_str).and_then(|v| {
-                                            let lower = v.trim().to_ascii_lowercase();
-                                            if matches!(lower.as_str(), "none" | "plain") {
-                                                Some(None)
-                                            } else if matches!(
-                                                lower.as_str(),
-                                                "salamander" | "gecko"
-                                            ) && lower != v
-                                            {
-                                                Some(Some(lower))
-                                            } else {
-                                                None
-                                            }
-                                        })
-                                    } else {
-                                        None
-                                    };
-                                    if needs_type || needs_sni || hy2_obfs_action.is_some() {
-                                        let mut copy = obj.clone();
-                                        if needs_type {
-                                            copy.insert(
-                                                "type".into(),
-                                                Value::String(canon.to_owned()),
-                                            );
-                                        }
-                                        if needs_sni {
-                                            if !copy.contains_key("sni") {
-                                                if let Some(sn) = copy.remove("servername") {
-                                                    copy.insert("sni".into(), sn);
-                                                }
-                                            } else {
-                                                copy.remove("servername");
-                                            }
-                                        }
-                                        if let Some(action) = hy2_obfs_action {
-                                            match action {
-                                                None => {
-                                                    copy.remove("obfs");
-                                                    copy.remove("obfs-password");
-                                                }
-                                                Some(canon_obfs) => {
-                                                    copy.insert(
-                                                        "obfs".into(),
-                                                        Value::String(canon_obfs),
-                                                    );
-                                                }
-                                            }
-                                        }
-                                        next.push(Cow::Owned(Value::Object(copy)));
-                                        continue;
-                                    }
-                                }
-                            }
-                        }
-                        next.push(Cow::Borrowed(row));
-                    }
+                if let Some(next) = normalize_proxies(value) {
                     fields.push((name, Field::Rows(next)));
                     continue;
                 }
             }
             "proxy-groups" => {
-                if let Some(groups) = value.as_array() {
-                    let hints = subscription_hints::HintMembers::new(
-                        tree.get("proxies")
-                            .and_then(Value::as_array)
-                            .map(Vec::as_slice)
-                            .unwrap_or_default(),
-                    );
-                    let leaves = if groups
-                        .iter()
-                        .filter_map(Value::as_object)
-                        .any(gate::has_static_include_all)
-                    {
-                        gate::static_leaf_names(top)?
-                    } else {
-                        std::collections::BTreeSet::new()
-                    };
-                    let mut next = Vec::with_capacity(groups.len());
-                    for g in groups {
-                        if let Some(obj) = g.as_object() {
-                            if let Some(t) = obj.get("type").and_then(Value::as_str) {
-                                let lower = t.to_ascii_lowercase();
-                                let expansion = gate::static_select_prefix(obj, &leaves);
-                                let filtered = hints.filter(obj);
-                                if lower != t || expansion.is_some() || filtered.is_some() {
-                                    let mut copy = obj.clone();
-                                    if lower != t {
-                                        copy.insert("type".into(), Value::String(lower));
-                                    }
-                                    if let Some(names) = filtered {
-                                        copy.insert("proxies".into(), Value::Array(names));
-                                    }
-                                    if let Some(prefix) = expansion {
-                                        // Bounded by gate::check, including total materialized members.
-                                        let mut names =
-                                            Vec::with_capacity(prefix.len() + leaves.len());
-                                        names.extend(prefix.iter().cloned());
-                                        names.extend(
-                                            leaves.iter().map(|n| Value::String((*n).to_owned())),
-                                        );
-                                        copy.insert("proxies".into(), Value::Array(names));
-                                        copy.remove("include-all");
-                                        copy.remove("include-all-proxies");
-                                    }
-                                    next.push(Cow::Owned(Value::Object(copy)));
-                                    continue;
-                                }
-                            }
-                        }
-                        next.push(Cow::Borrowed(g));
-                    }
+                if let Some(next) = normalize_groups(top, value)? {
                     fields.push((name, Field::Rows(next)));
                     continue;
                 }
             }
             "rules" => {
-                if let Some(rules) = value.as_array() {
-                    let mut next = Vec::with_capacity(rules.len());
-                    for r in rules {
-                        if let Some(raw) = r.as_str() {
-                            if let Some((raw_kind, rest)) = raw.split_once(',') {
-                                if let Some(canon) = gate::canonical_rule_type(raw_kind.trim()) {
-                                    let target_kind =
-                                        if canon == "FINAL" { "MATCH" } else { canon };
-                                    // Meow matches normalized ASCII host names. Preserve the
-                                    // authored IDN in the primary bytes, but encode valid complete
-                                    // host/domain-suffix payloads in the runtime rule. Never
-                                    // reinterpret substring/regex/wildcard or invalid payloads.
-                                    if matches!(target_kind, "DOMAIN" | "DOMAIN-SUFFIX") {
-                                        if let Some((payload, target)) = rest.split_once(',') {
-                                            let domain = payload.trim();
-                                            if !domain.is_ascii() {
-                                                let ascii =
-                                                    idna::domain_to_ascii_strict(domain).ok()?;
-                                                if ascii.is_empty() || !ascii.is_ascii() {
-                                                    return None;
-                                                }
-                                                let leading = &payload
-                                                    [..payload.len() - payload.trim_start().len()];
-                                                let trailing = &payload[payload.trim_end().len()..];
-                                                next.push(Cow::Owned(Value::String(format!("{target_kind},{leading}{ascii}{trailing},{target}"))));
-                                                continue;
-                                            }
-                                        }
-                                    }
-                                    if raw_kind != target_kind {
-                                        next.push(Cow::Owned(Value::String(format!(
-                                            "{target_kind},{rest}"
-                                        ))));
-                                        continue;
-                                    }
-                                }
-                            }
-                        }
-                        next.push(Cow::Borrowed(r));
-                    }
+                if let Some(next) = normalize_rules(value)? {
                     fields.push((name, Field::Rows(next)));
                     continue;
                 }
@@ -432,6 +280,174 @@ fn write_runtime_json(tree: &Value, primary: &[u8], out: &mut dyn std::io::Write
         },
     )
     .ok()
+}
+
+fn normalize_proxies(value: &Value) -> Option<Vec<std::borrow::Cow<'_, Value>>> {
+    use std::borrow::Cow;
+    let rows = value.as_array()?;
+    let mut next = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(obj) = row.as_object() {
+            if let Some(raw_type) = obj.get("type").and_then(Value::as_str) {
+                if let Some(canon) = gate::canonical_proxy_type(raw_type) {
+                    let needs_type = canon != raw_type;
+                    let needs_sni = matches!(canon, "hysteria2" | "anytls" | "trojan" | "tuic")
+                        && obj.contains_key("servername");
+                    let hy2_obfs_action = if canon == "hysteria2" {
+                        obj.get("obfs").and_then(Value::as_str).and_then(|v| {
+                            let trimmed = v.trim();
+                            if trimmed.eq_ignore_ascii_case("none")
+                                || trimmed.eq_ignore_ascii_case("plain")
+                            {
+                                Some(None)
+                            } else if (trimmed.eq_ignore_ascii_case("salamander")
+                                || trimmed.eq_ignore_ascii_case("gecko"))
+                                && (trimmed != v || trimmed.bytes().any(|b| b.is_ascii_uppercase()))
+                            {
+                                Some(Some(trimmed.to_ascii_lowercase()))
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    if needs_type || needs_sni || hy2_obfs_action.is_some() {
+                        let mut copy = obj.clone();
+                        if needs_type {
+                            copy.insert("type".into(), Value::String(canon.to_owned()));
+                        }
+                        if needs_sni {
+                            if !copy.contains_key("sni") {
+                                if let Some(sn) = copy.remove("servername") {
+                                    copy.insert("sni".into(), sn);
+                                }
+                            } else {
+                                copy.remove("servername");
+                            }
+                        }
+                        if let Some(action) = hy2_obfs_action {
+                            match action {
+                                None => {
+                                    copy.remove("obfs");
+                                    copy.remove("obfs-password");
+                                }
+                                Some(canon_obfs) => {
+                                    copy.insert("obfs".into(), Value::String(canon_obfs));
+                                }
+                            }
+                        }
+                        next.push(Cow::Owned(Value::Object(copy)));
+                        continue;
+                    }
+                }
+            }
+        }
+        next.push(Cow::Borrowed(row));
+    }
+    Some(next)
+}
+
+fn normalize_groups<'a>(
+    top: &'a Map<String, Value>,
+    value: &'a Value,
+) -> Option<Option<Vec<std::borrow::Cow<'a, Value>>>> {
+    use std::borrow::Cow;
+    let Some(groups) = value.as_array() else {
+        return Some(None);
+    };
+    let hints = subscription_hints::HintMembers::new(
+        top.get("proxies")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+    );
+    let leaves = if groups
+        .iter()
+        .filter_map(Value::as_object)
+        .any(gate::has_static_include_all)
+    {
+        gate::static_leaf_names(top)?
+    } else {
+        std::collections::BTreeSet::new()
+    };
+    let mut next = Vec::with_capacity(groups.len());
+    for g in groups {
+        if let Some(obj) = g.as_object() {
+            if let Some(t) = obj.get("type").and_then(Value::as_str) {
+                let needs_lower = t.bytes().any(|b| b.is_ascii_uppercase());
+                let expansion = gate::static_select_prefix(obj, &leaves);
+                let filtered = hints.filter(obj);
+                if needs_lower || expansion.is_some() || filtered.is_some() {
+                    let mut copy = obj.clone();
+                    if needs_lower {
+                        copy.insert("type".into(), Value::String(t.to_ascii_lowercase()));
+                    }
+                    if let Some(names) = filtered {
+                        copy.insert("proxies".into(), Value::Array(names));
+                    }
+                    if let Some(prefix) = expansion {
+                        // Bounded by gate::check, including total materialized members.
+                        let mut names = Vec::with_capacity(prefix.len() + leaves.len());
+                        names.extend(prefix.iter().cloned());
+                        names.extend(leaves.iter().map(|n| Value::String((*n).to_owned())));
+                        copy.insert("proxies".into(), Value::Array(names));
+                        copy.remove("include-all");
+                        copy.remove("include-all-proxies");
+                    }
+                    next.push(Cow::Owned(Value::Object(copy)));
+                    continue;
+                }
+            }
+        }
+        next.push(Cow::Borrowed(g));
+    }
+    Some(Some(next))
+}
+
+fn normalize_rules(value: &Value) -> Option<Option<Vec<std::borrow::Cow<'_, Value>>>> {
+    use std::borrow::Cow;
+    let Some(rules) = value.as_array() else {
+        return Some(None);
+    };
+    let mut next = Vec::with_capacity(rules.len());
+    for r in rules {
+        if let Some(raw) = r.as_str() {
+            if let Some((raw_kind, rest)) = raw.split_once(',') {
+                if let Some(canon) = gate::canonical_rule_type(raw_kind.trim()) {
+                    let target_kind = if canon == "FINAL" { "MATCH" } else { canon };
+                    // Meow matches normalized ASCII host names. Preserve the
+                    // authored IDN in the primary bytes, but encode valid complete
+                    // host/domain-suffix payloads in the runtime rule. Never
+                    // reinterpret substring/regex/wildcard or invalid payloads.
+                    if matches!(target_kind, "DOMAIN" | "DOMAIN-SUFFIX") {
+                        if let Some((payload, target)) = rest.split_once(',') {
+                            let domain = payload.trim();
+                            if !domain.is_ascii() {
+                                let ascii = idna::domain_to_ascii_strict(domain).ok()?;
+                                if ascii.is_empty() || !ascii.is_ascii() {
+                                    return None;
+                                }
+                                let leading =
+                                    &payload[..payload.len() - payload.trim_start().len()];
+                                let trailing = &payload[payload.trim_end().len()..];
+                                next.push(Cow::Owned(Value::String(format!(
+                                    "{target_kind},{leading}{ascii}{trailing},{target}"
+                                ))));
+                                continue;
+                            }
+                        }
+                    }
+                    if raw_kind != target_kind {
+                        next.push(Cow::Owned(Value::String(format!("{target_kind},{rest}"))));
+                        continue;
+                    }
+                }
+            }
+        }
+        next.push(Cow::Borrowed(r));
+    }
+    Some(Some(next))
 }
 
 fn runtime_json(tree: &Value, primary: &[u8]) -> Option<String> {
@@ -493,6 +509,7 @@ pub(crate) fn strip_bom_str(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
+#[inline(never)]
 pub(crate) fn only_map_keys(m: &serde_json::Map<String, Value>, allow: &[&str]) -> bool {
     m.keys().all(|k| allow.contains(&k.as_str()))
 }
@@ -576,7 +593,7 @@ pub(crate) fn hash_go_json_escaped(value: &Value) -> Option<String> {
         }
     }
     let mut writer = HashWriter(Sha256::new());
-    serde_json::to_writer(&mut writer, value).ok()?;
+    serde_json::to_writer(&mut writer as &mut dyn std::io::Write, value).ok()?;
     Some(hex_lower(&writer.0.finalize()))
 }
 

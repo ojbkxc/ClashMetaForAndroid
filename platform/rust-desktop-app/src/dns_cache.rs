@@ -1,7 +1,6 @@
 //! One on-demand, authenticated Meow DNS cache view. No resolver query, no
 //! history/persistence, and no source server URL (it may carry credentials).
 use crate::meow_api::{encode_query_value, MeowApiClient};
-use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
 pub(super) const DEFAULT_LIMIT: usize = 256;
@@ -60,19 +59,42 @@ impl DnsCacheQuery {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
 struct DnsCacheEntry {
     name: String,
     ips: Vec<IpAddr>,
     ttl: u64,
 }
 
-#[derive(Debug, Serialize)]
 pub(super) struct DnsCacheSnapshot {
     entries: Vec<DnsCacheEntry>,
     limit: usize,
     // Upstream has no total count. A full result may have more matches.
     may_have_more: bool,
+}
+
+impl DnsCacheSnapshot {
+    pub(super) fn to_json(&self) -> serde_json::Value {
+        use serde_json::{Map, Value};
+        let entries = self
+            .entries
+            .iter()
+            .map(|e| {
+                let mut m = Map::with_capacity(3);
+                m.insert("name".into(), Value::String(e.name.clone()));
+                m.insert(
+                    "ips".into(),
+                    Value::Array(e.ips.iter().map(|ip| Value::String(ip.to_string())).collect()),
+                );
+                m.insert("ttl".into(), Value::from(e.ttl));
+                Value::Object(m)
+            })
+            .collect();
+        let mut out = Map::with_capacity(3);
+        out.insert("entries".into(), Value::Array(entries));
+        out.insert("limit".into(), Value::from(self.limit));
+        out.insert("may_have_more".into(), Value::Bool(self.may_have_more));
+        Value::Object(out)
+    }
 }
 
 fn parse_response(status: u16, bytes: &[u8], limit: usize) -> Result<DnsCacheSnapshot, DnsCacheError> {
@@ -81,13 +103,43 @@ fn parse_response(status: u16, bytes: &[u8], limit: usize) -> Result<DnsCacheSna
     }
     // The controller client already bounds the wire response. Ignore unknown
     // fields, notably from_server, rather than returning source URLs.
-    let entries: Vec<DnsCacheEntry> =
+    let val: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| DnsCacheError::InvalidResponse)?;
-    if entries.len() > limit || entries.iter().any(|row| {
-        row.name.is_empty() || row.name.len() > MAX_NAME_BYTES ||
-            row.name.chars().any(char::is_control)
-    }) {
+    let arr = val.as_array().ok_or(DnsCacheError::InvalidResponse)?;
+    if arr.len() > limit {
         return Err(DnsCacheError::InvalidResponse);
+    }
+    let mut entries = Vec::with_capacity(arr.len());
+    for item in arr {
+        let m = item.as_object().ok_or(DnsCacheError::InvalidResponse)?;
+        let name = m
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(DnsCacheError::InvalidResponse)?;
+        if name.is_empty() || name.len() > MAX_NAME_BYTES || name.chars().any(char::is_control) {
+            return Err(DnsCacheError::InvalidResponse);
+        }
+        let raw_ips = m
+            .get("ips")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(DnsCacheError::InvalidResponse)?;
+        let mut ips = Vec::with_capacity(raw_ips.len());
+        for ip in raw_ips {
+            let parsed = ip
+                .as_str()
+                .and_then(|s| s.parse::<IpAddr>().ok())
+                .ok_or(DnsCacheError::InvalidResponse)?;
+            ips.push(parsed);
+        }
+        let ttl = m
+            .get("ttl")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or(DnsCacheError::InvalidResponse)?;
+        entries.push(DnsCacheEntry {
+            name: name.to_owned(),
+            ips,
+            ttl,
+        });
     }
     Ok(DnsCacheSnapshot { may_have_more: entries.len() == limit, entries, limit })
 }
@@ -141,7 +193,7 @@ mod tests {
         assert!(empty.entries.is_empty());
         assert!(!empty.may_have_more);
         let valid = br#"[{"name":"mixed.invalid","ips":["192.0.2.1","2001:db8::1"],"ttl":7,"from_server":"https://example.invalid/?token=SYNTHETIC_SECRET"},{"name":"negative.invalid","ips":[],"ttl":0}]"#;
-        let value = serde_json::to_value(parse_response(200, valid, 2).unwrap()).unwrap();
+        let value = parse_response(200, valid, 2).unwrap().to_json();
         assert_eq!(value["entries"][0]["ips"][1], "2001:db8::1");
         assert_eq!(value["entries"][1]["ips"], serde_json::json!([]));
         assert_eq!(value["entries"][1]["ttl"], 0);

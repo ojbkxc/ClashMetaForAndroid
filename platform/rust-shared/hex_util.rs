@@ -28,3 +28,22 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     }
     diff == 0
 }
+
+pub(crate) fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
+    if !is_lower_hex(s, 64) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    let bytes = s.as_bytes();
+    for (i, slot) in out.iter_mut().enumerate() {
+        let nibble = |c: u8| {
+            if c.is_ascii_digit() {
+                c - b'0'
+            } else {
+                c - b'a' + 10
+            }
+        };
+        *slot = (nibble(bytes[i * 2]) << 4) | nibble(bytes[i * 2 + 1]);
+    }
+    Some(out)
+}

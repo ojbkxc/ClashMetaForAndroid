@@ -56,12 +56,12 @@ impl TrafficTracker {
     }
 
     pub fn snapshot_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "upload_total": self.upload_total,
-            "download_total": self.download_total,
-            "up_bps": self.up_bps,
-            "down_bps": self.down_bps,
-        })
+        super::json_obj(&mut [
+            ("upload_total", Value::from(self.upload_total)),
+            ("download_total", Value::from(self.download_total)),
+            ("up_bps", self.up_bps.map_or(Value::Null, Value::from)),
+            ("down_bps", self.down_bps.map_or(Value::Null, Value::from)),
+        ])
     }
 }
 

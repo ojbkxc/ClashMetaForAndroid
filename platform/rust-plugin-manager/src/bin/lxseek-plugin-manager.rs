@@ -252,12 +252,18 @@ mod linux {
         }
         Ok(hex_util::hex_lower(&bytes))
     }
-    fn emit(v: &impl Serialize) -> Result<(), Failure> {
+    #[inline(never)]
+    fn write_stdout_line(bytes: &[u8]) -> Result<(), Failure> {
         let mut out = std::io::stdout().lock();
-        serde_json::to_writer(&mut out, v).map_err(|_| Failure::Unavailable)?;
-        writeln!(&mut out).map_err(|_| Failure::Unavailable)?;
+        out.write_all(bytes).map_err(|_| Failure::Unavailable)?;
+        out.write_all(b"\n").map_err(|_| Failure::Unavailable)?;
         out.flush().map_err(|_| Failure::Unavailable)
     }
+    fn emit(v: &impl Serialize) -> Result<(), Failure> {
+        let bytes = serde_json::to_vec(v).map_err(|_| Failure::Unavailable)?;
+        write_stdout_line(&bytes)
+    }
+    #[inline(never)]
     fn run(args: Args) -> Result<u8, Failure> {
         let uid = ordinary_uid()?;
         // The CLI uses the actual store API and never touches catalogue state
@@ -419,8 +425,8 @@ mod linux {
                 // trust material on an error surface.
                 let _ = writeln!(
                     std::io::stderr(),
-                    "plugin_manager: {}",
-                    serde_json::to_string(&failure).unwrap_or_else(|_| "\"unavailable\"".into())
+                    "plugin_manager: \"{}\"",
+                    failure.as_str()
                 );
                 failure_code(failure)
             }

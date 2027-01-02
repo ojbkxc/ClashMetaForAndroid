@@ -2,12 +2,11 @@
 //! Stored privately inside ProfileMeta; injected strictly before terminal MATCH/FINAL
 //! into the ephemeral runtime config copy without modifying the original subscription.
 use rust_profile_import::{is_valid_custom_host, is_valid_target_name};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const MAX_LOCAL_ROUTES: usize = 128;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalRouteRule {
     pub kind: String,
     pub pattern: String,
@@ -15,6 +14,22 @@ pub struct LocalRouteRule {
 }
 
 impl LocalRouteRule {
+    pub fn to_json(&self) -> Value {
+        crate::server::json_obj(&mut [
+            ("kind", Value::String(self.kind.clone())),
+            ("pattern", Value::String(self.pattern.clone())),
+            ("target", Value::String(self.target.clone())),
+        ])
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let obj = v.as_object()?;
+        Some(Self {
+            kind: obj.get("kind")?.as_str()?.to_owned(),
+            pattern: obj.get("pattern")?.as_str()?.to_owned(),
+            target: obj.get("target")?.as_str()?.to_owned(),
+        })
+    }
     pub fn normalize(kind: &str, pattern: &str, target: &str) -> Result<Self, &'static str> {
         let kind = kind.trim().to_ascii_lowercase();
         let target = target.trim();
@@ -93,6 +108,15 @@ pub fn render_clash_rules(routes: &[LocalRouteRule]) -> Vec<String> {
     out
 }
 
+fn is_terminal_rule(rule: &str) -> bool {
+    let s = rule.trim_start();
+    let starts_ci = |prefix: &str| {
+        s.len() >= prefix.len()
+            && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+    };
+    starts_ci("MATCH,") || starts_ci("FINAL,")
+}
+
 /// Inject Clash rule lines immediately before a terminal `MATCH`/`FINAL` entry inside
 /// a JSON `rules` array value slice (preserving every authored rule ahead of them).
 pub fn inject_into_json_rules(raw_rules_json: &str, extra_lines: &[String]) -> Option<String> {
@@ -103,10 +127,7 @@ pub fn inject_into_json_rules(raw_rules_json: &str, extra_lines: &[String]) -> O
     let insert_at = rules
         .last()
         .and_then(Value::as_str)
-        .filter(|s| {
-            let upper = s.trim_start().to_ascii_uppercase();
-            upper.starts_with("MATCH,") || upper.starts_with("FINAL,")
-        })
+        .filter(|s| is_terminal_rule(s))
         .map(|_| rules.len().saturating_sub(1))
         .unwrap_or(rules.len());
     for (offset, line) in extra_lines.iter().enumerate() {
@@ -151,8 +172,7 @@ pub fn inject_into_yaml_rules(yaml: &str, extra_lines: &[String]) -> String {
         if let Some(pos) = line.find('-') {
             item_indent = &line[..pos];
             let after_dash = line[pos + 1..].trim().trim_matches(|c| c == '\'' || c == '"');
-            let upper = after_dash.to_ascii_uppercase();
-            if upper.starts_with("MATCH,") || upper.starts_with("FINAL,") {
+            if is_terminal_rule(after_dash) {
                 match_idx = Some(idx);
             }
         }

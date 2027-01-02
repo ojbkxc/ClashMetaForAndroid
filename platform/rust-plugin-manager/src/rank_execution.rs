@@ -351,8 +351,11 @@ impl<'a> RankSession<'a> {
             return Err(Failure::Unauthorized);
         }
         {
+            let encoded =
+                serde_json::to_vec(&self.pending.review).map_err(|_| Failure::Unavailable)?;
             let mut stderr = std::io::stderr().lock();
-            serde_json::to_writer(&mut stderr, &self.pending.review)
+            stderr
+                .write_all(&encoded)
                 .map_err(|_| Failure::Unavailable)?;
             writeln!(
                 &mut stderr,

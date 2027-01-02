@@ -113,10 +113,10 @@ impl<'a> HintMembers<'a> {
             };
             if is_hint(name) {
                 out.hints.insert(name);
-            } else if !matches!(
-                kind.to_ascii_lowercase().as_str(),
-                "direct" | "reject" | "reject-drop" | "pass" | "compatibility"
-            ) {
+            } else if !["direct", "reject", "reject-drop", "pass", "compatibility"]
+                .iter()
+                .any(|k| kind.eq_ignore_ascii_case(k))
+            {
                 out.ordinary.insert(name);
             }
         }

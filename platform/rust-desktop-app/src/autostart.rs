@@ -1,5 +1,3 @@
-use serde::Serialize;
-
 #[cfg(any(windows, target_os = "macos", test))]
 #[path = "machine_service.rs"]
 mod machine_service;
@@ -14,15 +12,15 @@ pub(crate) fn machine_service_status() -> serde_json::Value {
         #[cfg(target_os = "macos")]
         let platform = machine_service::Platform::MacLaunchDaemon;
         let receipt = machine_service::current_unavailable(platform);
-        serde_json::json!({
-            "manager": receipt.manager,
-            "registration": receipt.registration.wire(),
-            "auto_start": receipt.auto_start,
-            "manager_active": receipt.manager_active,
-            "core_ready": receipt.core_ready,
-            "registration_supported": false,
-            "detail": "尚未具备独立受保护的机器服务授权及安装器；与当前用户登录注册无关。"
-        })
+        crate::server::json_obj(&mut [
+            ("manager", serde_json::Value::String(receipt.manager.to_owned())),
+            ("registration", serde_json::Value::String(receipt.registration.wire().to_owned())),
+            ("auto_start", receipt.auto_start.map_or(serde_json::Value::Null, serde_json::Value::Bool)),
+            ("manager_active", receipt.manager_active.map_or(serde_json::Value::Null, serde_json::Value::Bool)),
+            ("core_ready", receipt.core_ready.map_or(serde_json::Value::Null, serde_json::Value::Bool)),
+            ("registration_supported", serde_json::Value::Bool(false)),
+            ("detail", serde_json::Value::String("尚未具备独立受保护的机器服务授权及安装器；与当前用户登录注册无关。".to_owned())),
+        ])
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     { serde_json::Value::Null }
@@ -32,11 +30,21 @@ pub(crate) fn machine_service_status() -> serde_json::Value {
 #[path = "linux_user_service.rs"]
 pub(crate) mod linux_user_service;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct AutostartStatus {
     pub supported: bool,
     pub enabled: Option<bool>,
     pub detail: String,
+}
+
+impl AutostartStatus {
+    pub fn to_json(&self) -> serde_json::Value {
+        crate::server::json_obj(&mut [
+            ("supported", serde_json::Value::Bool(self.supported)),
+            ("enabled", self.enabled.map_or(serde_json::Value::Null, serde_json::Value::Bool)),
+            ("detail", serde_json::Value::String(self.detail.clone())),
+        ])
+    }
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
