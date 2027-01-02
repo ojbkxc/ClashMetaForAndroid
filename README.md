@@ -4,6 +4,8 @@
 
 **统一构建 v2.0.4（200052）** · [统一发布页（Android + 六个桌面目标）](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/v2.0.4) · [Go 正式 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-alpha-arm64-v8a.apk) · [纯 Rust 手动试用 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-rust-pure-alpha-arm64-v8a-manual-preview.apk)。安装前请核对发布页的内部版本号。旧版同名包为 200049，v2.0.5 为 200051。
 
+**Windows 桌面启动**　普通 Intel / AMD 电脑请下载 [AMD64 ZIP](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/lxseek-rust-v2.0.4-windows-amd64.zip)，Windows on ARM 请下载 [ARM64 ZIP](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/lxseek-rust-v2.0.4-windows-arm64.zip)。完整解压后双击 `lxseek-desktop.exe`。原发布页单独的 `lxseek-rust-*-windows-*.exe` 是命令行核心。新版 `LanXing-Desktop-*.exe` 包含桌面端、核心和离线数据，双击即可启动，需要 Microsoft Edge WebView2 Runtime。
+
 **首页出口 IP：** 默认在 Android 30+ 的首页前台、已确认本应用 VPN 路径时，对新的连接/节点/网络范围有限次请求 `https://api.ip.sb/geoip`，直接显示本次实际观测地址。该服务可以看到请求实际出口 IP；不发送订阅、账号、节点凭据，不写盘、不后台轮询、无直连回退。进程内统一限速，旋转屏幕不重置；失效的预检不触发外部请求。规则模式下该地址是检测请求命中的实际出口，并非所有网站都必然通过同一节点；失败或未验证时留空。
 
 ## 设计哲学与接手规范

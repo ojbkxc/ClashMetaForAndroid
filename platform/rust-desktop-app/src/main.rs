@@ -165,7 +165,10 @@ fn try_handover_existing_instance(data_dir: &Path, show_window: bool) -> bool {
         return false;
     }
     if show_window {
-        let _ = send_loopback_request(port, "POST", "/api/window/show", token);
+        let shown = send_loopback_request(port, "POST", "/api/window/show", token);
+        if !matches!(shown, Ok(ref response) if response.starts_with("HTTP/1.1 200 ")) {
+            startup_notice(true, "已有后台实例，但未能显示窗口。请从系统托盘打开蓝星网络。若正在运行无界面服务，请先正常停止该服务再启动桌面版。");
+        }
     }
     true
 }
@@ -250,6 +253,24 @@ fn remove_runtime_info(data_dir: &Path) {
     let _ = std::fs::remove_file(runtime_file(data_dir));
 }
 
+// Release GUI binaries have no console. Keep diagnostics fixed and free of
+// paths, profile data, local control addresses and session tokens.
+fn startup_notice(interactive: bool, message: &str) {
+    if !interactive {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        let title: Vec<u16> = "蓝星网络".encode_utf16().chain(Some(0)).collect();
+        let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: both UTF-16 buffers remain live until the modal call returns.
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR); }
+    }
+    #[cfg(not(windows))]
+    eprintln!("{message}");
+}
+
 fn main() {
     let args = parse_args();
     if args.build_flavor {
@@ -269,16 +290,17 @@ fn main() {
         return;
     }
 
+    let service_mode = args.service || !cfg!(feature = "desktop-gui");
     let data_dir = args.data_dir.unwrap_or_else(default_data_dir);
     let profiles = match ProfileStore::new(data_dir.clone()) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("lxseek-desktop error: {e}");
+            startup_notice(!service_mode, "无法打开用户数据目录，请检查当前账户的写入权限和磁盘空间。");
             std::process::exit(1);
         }
     };
 
-    let service_mode = args.service || !cfg!(feature = "desktop-gui");
     if try_handover_existing_instance(&data_dir, !service_mode) {
         return;
     }
@@ -297,6 +319,7 @@ fn main() {
         Ok(res) => res,
         Err(e) => {
             eprintln!("lxseek-desktop error: {e}");
+            startup_notice(!service_mode, "本地服务启动失败。请检查本机回环网络和端口是否可用。");
             std::process::exit(1);
         }
     };
@@ -305,6 +328,7 @@ fn main() {
         Ok(token) => token,
         Err(error) => {
             eprintln!("lxseek-desktop error: {error}");
+            startup_notice(!service_mode, "安全会话初始化失败，请重启系统后再试。");
             std::process::exit(1);
         }
     };
@@ -312,6 +336,7 @@ fn main() {
     let shutdown = Arc::new(AtomicBool::new(false));
     if let Err(error) = write_runtime_info(&data_dir, port, &token) {
         eprintln!("lxseek-desktop error: {error}");
+        startup_notice(!service_mode, "无法保存启动信息，请检查用户数据目录的写入权限和磁盘空间。");
         std::process::exit(1);
     }
 
@@ -354,7 +379,7 @@ fn run_headless_service(
         service_port: port,
         service_mode: true,
         has_tray: false,
-        on_show_window: Arc::new(|| {}),
+        on_show_window: Arc::new(|| false),
         on_sync_tray: Arc::new(|| {}),
         on_quit: Arc::new(move || {
             shutdown_quit.store(true, Ordering::Relaxed);
@@ -471,7 +496,7 @@ fn run_desktop_shell(
         service_mode: false,
         has_tray,
         on_show_window: Arc::new(move || {
-            let _ = proxy_show.send_event(AppEvent::ShowWindow);
+            proxy_show.send_event(AppEvent::ShowWindow).is_ok()
         }),
         on_sync_tray,
         on_quit: Arc::new(move || {
@@ -509,6 +534,7 @@ fn run_desktop_shell(
             if state.close_core_and_restore_proxy().is_ok() {
                 remove_runtime_info(&data_dir);
             }
+            startup_notice(true, "无法创建主窗口，请在交互式桌面中重新启动。");
             std::process::exit(1);
         }
     };
@@ -525,8 +551,16 @@ fn run_desktop_shell(
         serde_json::to_string(&token).expect("token JSON string"),
     );
 
+    // WebView2 otherwise tries to write next to the executable, which may
+    // live in a read-only installation directory.
+    #[cfg(windows)]
+    let mut context = wry::WebContext::new(Some(data_dir.join("WebView2")));
     let webview_result = {
-        let builder = WebViewBuilder::new()
+        #[cfg(windows)]
+        let builder = WebViewBuilder::new_with_web_context(&mut context);
+        #[cfg(not(windows))]
+        let builder = WebViewBuilder::new();
+        let builder = builder
             .with_url(&webview_url)
             .with_navigation_handler(move |url| management_navigation_allowed(&url, port))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
@@ -563,6 +597,7 @@ fn run_desktop_shell(
             if state.close_core_and_restore_proxy().is_ok() {
                 remove_runtime_info(&data_dir);
             }
+            startup_notice(true, "无法初始化内嵌浏览器。请安装或修复 Microsoft Edge WebView2 Runtime，并检查用户数据目录的写入权限。");
             std::process::exit(1);
         }
     };
@@ -635,6 +670,11 @@ fn run_desktop_shell(
         tray
     };
 
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let has_tray = _tray_guard.is_some();
+    if start_minimized && !has_tray {
+        window.set_visible(true);
+    }
     drop(startup_gate);
     let startup_settings = profiles.load_settings();
     if startup_settings.auto_start_core && startup_settings.active_profile_id.is_some() {

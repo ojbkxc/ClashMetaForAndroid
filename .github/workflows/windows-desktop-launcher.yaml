@@ -1,0 +1,91 @@
+name: Windows desktop launcher
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
+      RUSTUP_TOOLCHAIN: 1.100.1-${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and test desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+          if ($LASTEXITCODE) { throw "Rust toolchain" }
+          cargo test --locked --manifest-path platform/rust-desktop-app/Cargo.toml --target $env:TARGET window_handover
+          if ($LASTEXITCODE) { throw "Desktop tests" }
+          cargo build --locked --release --manifest-path platform/rust-desktop-app/Cargo.toml --target $env:TARGET --bin lxseek-desktop
+          if ($LASTEXITCODE) { throw "Desktop build" }
+      - name: Verify portable inputs and build one-click executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stem = "lxseek-rust-v2.0.4-windows-$env:ARCH"
+          foreach ($ext in "zip","exe") {
+            curl.exe -fsSL --retry 3 "https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/$stem.$ext" -o "$stem.$ext"
+            if ($LASTEXITCODE) { throw "Download failed" }
+          }
+          $env:LXSEEK_BUNDLE_DIR = Join-Path $env:RUNNER_TEMP bundle
+          python -B tools/prepare_windows_launcher.py "$stem.zip" $env:ARCH "platform/rust-desktop-app/target/$env:TARGET/release/lxseek-desktop.exe" $env:GITHUB_SHA $env:LXSEEK_BUNDLE_DIR
+          if ($LASTEXITCODE) { throw "Input verification" }
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          cargo test --release --locked --manifest-path platform/windows-launcher/Cargo.toml --target $env:TARGET
+          if ($LASTEXITCODE) { throw "Bundle tests" }
+          cargo build --release --locked --manifest-path platform/windows-launcher/Cargo.toml --target $env:TARGET
+          if ($LASTEXITCODE) { throw "Launcher build" }
+          New-Item -Type Directory dist | Out-Null
+          $name = "LanXing-Desktop-v2.0.4-windows-$env:ARCH.exe"
+          Copy-Item "platform/windows-launcher/target/$env:TARGET/release/lxseek-windows-launcher.exe" "dist/$name"
+          $hash = (Get-FileHash "dist/$name").Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content "dist/$name.sha256" -Encoding ascii
+      - name: Open actual desktop and check second launch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:LXSEEK_DATA_DIR = Join-Path $env:RUNNER_TEMP desktop-test
+          $exe = (Get-ChildItem dist/*.exe).FullName
+          $runtime = Join-Path $env:LXSEEK_DATA_DIR runtime.json
+          Start-Process -FilePath $exe
+          for ($i=0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            if (Test-Path $runtime) {
+              $info = Get-Content -Raw $runtime | ConvertFrom-Json
+              $app = Get-Process -Id $info.pid -ErrorAction SilentlyContinue
+              if ($app -and $app.MainWindowTitle -eq "蓝星网络" -and $app.Responding) { break }
+            }
+          }
+          if (!$app -or $i -eq 90) { throw "No responsive desktop window" }
+          $url = "http://127.0.0.1:$($info.port)"
+          $headers = @{"X-Lxseek-Token"=$info.token}
+          $health = Invoke-RestMethod "$url/api/health" -Headers $headers
+          if (!$health.ok -or $health.pid -ne $app.Id) { throw "Desktop health failed" }
+          Start-Process -FilePath $exe -Wait
+          $again = Get-Content -Raw $runtime | ConvertFrom-Json
+          if ($again.pid -ne $app.Id) { throw "Unexpected duplicate process" }
+          Invoke-RestMethod "$url/api/app/quit" -Method Post -Headers $headers | Out-Null
+          if (!$app.WaitForExit(15000)) { throw "Desktop exit failed" }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-desktop-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error

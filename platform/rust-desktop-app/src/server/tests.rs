@@ -35,7 +35,7 @@ fn test_state_with_mode(
         service_port: port,
         service_mode,
         has_tray: false,
-        on_show_window: Arc::new(|| {}),
+        on_show_window: Arc::new(move || !service_mode),
         on_sync_tray: Arc::new(|| {}),
         on_quit: Arc::new(|| {}),
         shutdown: Arc::new(AtomicBool::new(false)),
@@ -148,7 +148,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
         website_preview:Arc::new(Mutex::new(preview)),
         restore_proxy_fixture:None,
         token:"preview-local-fixture".into(),service_port:port,service_mode:true,has_tray:false,
-        on_show_window:Arc::new(||{}),on_sync_tray:Arc::new(||{}),on_quit:Arc::new(||{}),
+        on_show_window:Arc::new(||false),on_sync_tray:Arc::new(||{}),on_quit:Arc::new(||{}),
         shutdown:Arc::new(AtomicBool::new(false)),
     };
     spawn_server(listener,st.clone());
@@ -755,4 +755,18 @@ fn exposes_new_state_fields_and_guards_stopped_core_endpoints() {
 
     st.shutdown.store(true, Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn window_handover_requires_a_desktop_instance() {
+    for (service, expected) in [(true, "409 Conflict"), (false, "200 OK")] {
+        let (state, dir) = test_state_with_mode(service, Arc::new(|| Ok(())));
+        let port = state.service_port;
+        let response = send_raw(port, &format!(
+            "POST /api/window/show HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ));
+        state.shutdown.store(true, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(response.starts_with(&format!("HTTP/1.1 {expected}")));
+    }
 }

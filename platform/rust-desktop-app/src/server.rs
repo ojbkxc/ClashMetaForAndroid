@@ -51,7 +51,7 @@ pub struct AppState {
     pub service_port: u16,
     pub service_mode: bool,
     pub has_tray: bool,
-    pub on_show_window: Arc<dyn Fn() + Send + Sync>,
+    pub on_show_window: Arc<dyn Fn() -> bool + Send + Sync>,
     pub on_sync_tray: Arc<dyn Fn() + Send + Sync>,
     pub on_quit: Arc<dyn Fn() + Send + Sync>,
     pub shutdown: Arc<AtomicBool>,
@@ -526,8 +526,11 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
             );
         }
         ("POST", "/api/window/show") => {
-            (state.on_show_window)();
-            write_ok(stream);
+            if state.service_mode || !(state.on_show_window)() {
+                write_err(stream, "409 Conflict", "desktop window unavailable");
+            } else {
+                write_ok(stream);
+            }
         }
         ("POST", "/api/app/open-browser") => {
             let url = state.browser_url();
