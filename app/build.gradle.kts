@@ -37,6 +37,11 @@ tasks.getByName("clean", type = Delete::class) {
     delete(file("release"))
 }
 
+// Pixel-identical overrides stay out of the Go APK.
+if (providers.gradleProperty("cmfaRustNoGo").orNull == "true") {
+    android.sourceSets.getByName("alpha").res.srcDir("src/pureRust/res")
+}
+
 // Build-generated data belongs in build/, keeping clean away from source assets.
 val geoAssets = layout.buildDirectory.dir("generated/geoAssets")
 val geoSeedExperiment = providers.gradleProperty("cmfaGeoSeedExperiment").orElse("false").get().toBooleanStrict()

@@ -146,4 +146,19 @@ class BrandAssets(unittest.TestCase):
                 # Real compiled alpha samples; not a launcher mask/render claim.
                 print(p.name,":",len(expected),"actual raster alpha samples preserved")
 
-if __name__=="__main__":unittest.main()
+
+
+class PureRustOverlayTest(unittest.TestCase):
+    def test_lossless_overrides(self):
+        for override in (ROOT / "app/src/pureRust/res").glob("*/*"):
+            relative = override.relative_to(ROOT / "app/src/pureRust/res")
+            module = "design" if override.suffix == ".webp" else "app"
+            source = ROOT / module / "src/main/res" / relative
+            with Image.open(source) as original, Image.open(override) as smaller:
+                self.assertEqual(original.size, smaller.size, relative)
+                self.assertEqual(original.convert("RGBA").tobytes(), smaller.convert("RGBA").tobytes(), relative)
+            self.assertLess(override.stat().st_size, source.stat().st_size, relative)
+
+
+if __name__ == "__main__":
+    unittest.main()
