@@ -21,6 +21,13 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
             .takeIf { it.isNotBlank() }
             ?: service.getText(R.string.clash_meta_for_android)
 
+    private val disconnectIntent = PendingIntent.getBroadcast(
+        service,
+        R.id.nf_clash_stop,
+        Intent(Intents.ACTION_CLASH_REQUEST_STOP).setPackage(service.packageName),
+        pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
+    )
+
     private val builder = NotificationCompat.Builder(service, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_logo_service)
         .setOngoing(true)
@@ -37,16 +44,7 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
                 pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
             )
         )
-        .addAction(
-            0,
-            service.getText(R.string.disconnect),
-            PendingIntent.getBroadcast(
-                service,
-                R.id.nf_clash_stop,
-                Intent(Intents.ACTION_CLASH_REQUEST_STOP).setPackage(service.packageName),
-                pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
-            )
-        )
+        .addAction(0, service.getText(R.string.disconnect), disconnectIntent)
 
     override suspend fun run() {
         val loaded = receiveBroadcast(capacity = Channel.CONFLATED) {
@@ -60,10 +58,9 @@ class StaticNotificationModule(service: Service) : Module<Unit>(service) {
             if (profile != null) {
                 val title = profile.takeIf { it.isNotBlank() } ?: defaultTitle
                 if (title != lastTitle) {
-                    val notification = builder
-                        .setContentTitle(title)
-                        .setContentText(service.getText(R.string.running))
-                        .build()
+                    val notification = ServiceNotificationContent.apply(
+                        service, builder, title, service.getText(R.string.running), null, disconnectIntent
+                    ).build()
 
                     service.startForegroundCompat(R.id.nf_clash_status, notification)
                     lastTitle = title

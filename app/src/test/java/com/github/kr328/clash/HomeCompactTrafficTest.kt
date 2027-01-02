@@ -21,15 +21,20 @@ class HomeCompactTrafficTest {
     }
 
     @Test fun homeTrafficAmountsClusterAroundCenterAndPreserveBalance() {
-        assertEquals("@{showFirstSetup ? View.GONE : View.VISIBLE}", view("design_main", "status_traffic_row").getAttributeNS(android, "visibility"))
+        val row = view("design_main", "status_traffic_row")
+        assertEquals("@{showFirstSetup ? View.GONE : View.VISIBLE}", row.getAttributeNS(android, "visibility"))
+        assertEquals("24sp", row.getAttributeNS(android, "layout_height"))
         val upload = view("design_main", "traffic_upload")
         val download = view("design_main", "traffic_download")
-        assertEquals("end", upload.getAttributeNS(android, "gravity"))
-        assertEquals("start", download.getAttributeNS(android, "gravity"))
+        assertEquals("end|center_vertical", upload.getAttributeNS(android, "gravity"))
+        assertEquals("start|center_vertical", download.getAttributeNS(android, "gravity"))
+        assertEquals("@string/home_live_upload_unknown", upload.getAttributeNS(android, "text"))
+        assertEquals("@string/home_live_download_unknown", download.getAttributeNS(android, "text"))
         for (item in listOf(upload, download)) {
             assertEquals("12sp", item.getAttributeNS(android, "textSize"))
             assertEquals("1", item.getAttributeNS(android, "layout_weight"))
             assertEquals("0dp", item.getAttributeNS(android, "layout_width"))
+            assertEquals("match_parent", item.getAttributeNS(android, "layout_height"))
             assertEquals("1", item.getAttributeNS(android, "minLines"))
             assertEquals("1", item.getAttributeNS(android, "maxLines"))
             assertEquals("end", item.getAttributeNS(android, "ellipsize"))

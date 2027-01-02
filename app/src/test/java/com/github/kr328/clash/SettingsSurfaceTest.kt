@@ -21,8 +21,20 @@ class SettingsSurfaceTest {
                 "http://schemas.android.com/apk/res/android", "onClick",
             ))?.groupValues?.get(1)
         }
-        assertEquals(listOf("StartApp", "StartNetwork", "OpenPlugins", "OpenLogs", "OpenAbout",
+        assertEquals(listOf("OpenPlugins", "StartApp", "StartNetwork", "OpenLogs", "OpenAbout",
             "StartOverride", "StartMetaFeature", "StartRoot"), actions)
+        assertEquals("gone", (rows.item(0) as Element).getAttributeNS(
+            "http://schemas.android.com/apk/res/android", "visibility",
+        ))
+        // A GONE first row shares the existing card, so Go gets no separate empty group.
+        assertSame(rows.item(0).parentNode, rows.item(1).parentNode)
+        assertSame(rows.item(1).parentNode, rows.item(2).parentNode)
+        assertEquals("wrap_content", (rows.item(0).parentNode as Element).getAttributeNS(
+            "http://schemas.android.com/apk/res/android", "layout_height",
+        ))
+        val settings = repo.resolve("design/src/main/java/com/github/kr328/clash/design/SettingsDesign.kt").readText()
+        assertTrue(settings.contains("binding.pluginsEntry.visibility = if (rust) View.VISIBLE else View.GONE"))
+        assertTrue(settings.contains("if (request == Request.OpenPlugins && !rust) return"))
         val appSettings = repo.resolve("design/src/main/java/com/github/kr328/clash/design/AppSettingsDesign.kt").readText()
         assertFalse(appSettings.contains("Request.CheckUpdate"))
         assertFalse(appSettings.contains("Request.OpenGitHub"))

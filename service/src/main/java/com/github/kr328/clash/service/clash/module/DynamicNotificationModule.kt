@@ -27,6 +27,13 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
             .takeIf { it.isNotBlank() }
             ?: service.getText(R.string.clash_meta_for_android)
 
+    private val disconnectIntent = PendingIntent.getBroadcast(
+        service,
+        R.id.nf_clash_stop,
+        Intent(Intents.ACTION_CLASH_REQUEST_STOP).setPackage(service.packageName),
+        pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
+    )
+
     private val builder = NotificationCompat.Builder(service, StaticNotificationModule.CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_logo_service)
         .setOngoing(true)
@@ -44,16 +51,7 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
                 pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
             )
         )
-        .addAction(
-            0,
-            service.getText(R.string.disconnect),
-            PendingIntent.getBroadcast(
-                service,
-                R.id.nf_clash_stop,
-                Intent(Intents.ACTION_CLASH_REQUEST_STOP).setPackage(service.packageName),
-                pendingIntentFlags(PendingIntent.FLAG_UPDATE_CURRENT)
-            )
-        )
+        .addAction(0, service.getText(R.string.disconnect), disconnectIntent)
 
     private val notificationManager = NotificationManagerCompat.from(service)
 
@@ -104,7 +102,7 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
             if (lastText == text) return
             notificationManager.notify(
                 R.id.nf_clash_status,
-                builder.setContentTitle(text.title).setContentText(text.content).setSubText(text.subtext).build()
+                ServiceNotificationContent.apply(service, builder, text.title, text.content, text.subtext, disconnectIntent).build()
             )
             lastText = text
         }

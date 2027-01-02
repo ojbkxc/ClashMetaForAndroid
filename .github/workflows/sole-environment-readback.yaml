@@ -1,0 +1,39 @@
+# Read only: observe exact environment settings, not a deployment/approval.
+name: Sole reviewed release environment readback
+on:
+  workflow_dispatch:
+    inputs:
+      controller:
+        description: Exact independently reviewed controller-only commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  environment-readback:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && github.sha == inputs.controller
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Offline environment policy tests
+        run: python3 -B -m unittest discover -s tools -p test_sole_environment_readback.py
+      - name: Observe exact policy using two authenticated GET pairs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/environment-readback"
+          python3 -B tools/sole_environment_readback.py > "$RUNNER_TEMP/environment-readback/readback.json"
+      - name: Retain immutable non-authorizing environment observation
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: CMFA-environment-readback-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/environment-readback/readback.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
