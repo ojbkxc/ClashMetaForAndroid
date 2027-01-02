@@ -1,0 +1,112 @@
+# Guarded unified v2.0.x release refresh workflow (2 Android APKs + 6 desktop targets).
+# Always backs up the complete existing release, verifies all 21 candidate assets
+# (including historical Android signing and Windows PE32+ GUI launcher headers),
+# independently downloads all 21 public URLs after refresh, and rolls back on error.
+name: Unified release refresh
+on:
+  workflow_dispatch:
+    inputs:
+      source-sha:
+        description: Exact main HEAD commit SHA built by all three upstream workflows
+        required: true
+        type: string
+      go-run-id:
+        description: Successful Build Debug run ID for source-sha
+        required: true
+        type: string
+      rust-run-id:
+        description: Successful Verify pure Rust Android run ID for source-sha
+        required: true
+        type: string
+      desktop-run-id:
+        description: Successful Multi-platform Rust core/CLI release run ID for source-sha
+        required: true
+        type: string
+      confirm-publish:
+        description: Back up and refresh the live v2.0.4 release in place (false = verify & sign dry-run)
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: android-stable-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  refresh:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.sha == inputs.source-sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: write
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      SOURCE_SHA: ${{ inputs.source-sha }}
+      GO_RUN_ID: ${{ inputs.go-run-id }}
+      RUST_RUN_ID: ${{ inputs.rust-run-id }}
+      DESKTOP_RUN_ID: ${{ inputs.desktop-run-id }}
+      CONFIRM_PUBLISH: ${{ inputs.confirm-publish }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Setup Android verification and signing tools
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Run offline release controller unit tests
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tools -p 'test_publish_unified_release.py' -v
+          python3 -B -m unittest discover -s tools -p 'test_release_asset_roles.py' -v
+          python3 -B -m unittest discover -s tools -p 'test_package_rust_desktop.py' -v
+          python3 -B -m unittest discover -s tools -p 'test_publish_dual_release.py' -v
+      - name: Verify, sign, back up, and optionally refresh unified release
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_STORE_PASSWORD:?}" "${SIGNING_KEY_ALIAS:?}" "${SIGNING_KEY_PASSWORD:?}"
+          args=(
+            --source-sha "$SOURCE_SHA"
+            --go-run "$GO_RUN_ID"
+            --rust-run "$RUST_RUN_ID"
+            --desktop-run "$DESKTOP_RUN_ID"
+            --bt "$ANDROID_HOME/build-tools/35.0.0"
+            --work "$RUNNER_TEMP/unified-release"
+          )
+          if [[ "$CONFIRM_PUBLISH" == "true" ]]; then
+            args+=(--confirm-publish)
+          fi
+          python3 -B tools/publish_unified_release.py "${args[@]}"
+      - name: Upload pre-refresh backup artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-v2.0.4-pre-refresh-backup-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unified-release/backup/
+          if-no-files-found: ignore
+          overwrite: false
+          retention-days: 30
+      - name: Upload unified release receipt
+        uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-v2.0.4-unified-receipt-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unified-release/receipt.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
