@@ -67,23 +67,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ci-pure-opt-size
-          # Exact prior public signed 200048 (not a new release/signing action).
-          # If that mutable asset is ever replaced, this experiment must fail
-          # closed and be deliberately re-pinned; no latest-data fallback.
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --max-time 120 --max-filesize 25860573 \
-            --output "$RUNNER_TEMP/geo-seed.apk" \
-            https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.3/cmfa-v2.0.3-rust-pure-alpha-arm64-v8a-manual-preview.apk
           PYTHONPATH=tools python3 -B - <<'PY'
           import os
           from pathlib import Path
-          from prepare_geo_seed_experiment import read_sources, install_generated
+          from prepare_geo_seed_experiment import download_pinned, install_generated
           from prepare_meow_ffi import prepare
           from prepare_pure_profile import attach
-          seed = Path(os.environ["RUNNER_TEMP"]) / "geo-seed.apk"
-          with seed.open("rb") as source:
-              raw = read_sources(source.read(25_860_574), expected_size=25_860_573,
-                  expected_sha="d58fee87f240a71cb381cee4f4244ffef1cb2ae016ec079681b2ec5209dfb8a6")
+          raw = download_pinned()
           # Stage exactly the ordinary raw asset names, not the Geo codec
           # experiment and not production source changes.
           install_generated(Path("build-rust-pure/app/generated/geoAssets"), raw)
@@ -106,7 +96,7 @@ jobs:
           sha256sum \
             "$crate/Cargo.toml" "$crate/Cargo.lock" \
             ci-pure-opt-size/{prepared-Cargo.toml,prepared-Cargo.lock,cargo-arm64-resolved.txt,cargo-arm64-features.txt} \
-            build-rust-pure/app/generated/geoAssets/{geoip.metadb,geosite.dat} \
+            build-rust-pure/app/generated/geoAssets/{country.mmdb,geosite.dat} \
             "$ANDROID_HOME/ndk/29.0.14206865/source.properties" \
             gradle/wrapper/gradle-wrapper.properties > ci-pure-opt-size/input-hashes.txt
           {

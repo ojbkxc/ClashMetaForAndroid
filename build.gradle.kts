@@ -32,7 +32,9 @@ require(!geoSeedExperiment || pureRust) { "cmfaGeoSeedExperiment requires pure R
 // release.keystore alone does not configure signing; signing.properties does.
 // Reject configured credentials (including AGP injected signing inputs) only
 // for the experiment; ordinary signing is unchanged.
-require(!geoSeedExperiment || (
+val sizeExperiment = pureRust && providers.gradleProperty("cmfaRustReleaseProfile").orNull in
+    setOf("thin-lto-strip-s", "thin-lto-strip-z")
+require(!(geoSeedExperiment || sizeExperiment) || (
     !file("signing.properties").exists() &&
     listOf(
         "android.injected.signing.store.file", "android.injected.signing.store.password",
@@ -41,7 +43,7 @@ require(!geoSeedExperiment || (
     listOf("SIGNING_STORE_PASSWORD", "SIGNING_KEY_ALIAS", "SIGNING_KEY_PASSWORD")
         .none { providers.environmentVariable(it).isPresent }
 )) {
-    "Geo seed experiment requires an unsigned build"
+    "Rust size experiment requires an unsigned build"
 }
 val rustRoot = if (pureRust) "build-rust-pure" else "build-rust"
 if (cmfaEngine == "rust") layout.buildDirectory.set(layout.projectDirectory.dir(rustRoot))

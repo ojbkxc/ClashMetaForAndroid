@@ -6,7 +6,7 @@ import json
 import re
 from zipfile import ZIP_STORED
 
-RAW = ("geoip.metadb", "geosite.dat")
+RAW = ("country.mmdb", "geosite.dat")
 PREFIX = "assets/geo-seed-experiment/"
 MANIFEST = PREFIX + "manifest.json"
 LIMIT = 32 << 20

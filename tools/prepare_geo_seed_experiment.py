@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build experiment-only Geo assets from one verified prior unsigned APK."""
+"""Build experiment-only Geo assets from one verified public v2.0.5 APK."""
 import argparse
 import hashlib
 import io
@@ -7,18 +7,32 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import urllib.request
 from zipfile import ZipFile
 
-SOURCE_APK_BYTES = 25_776_956
-SOURCE_APK_SHA256 = "ae3b61d1e6ffe04623164a784dd0a34ba7ef96c67f1129a3a4344545337298ba"
+SOURCE_APK_BYTES = 25_610_830
+SOURCE_APK_SHA256 = "6883a1703813ce1fcfe7fa20eef215c6309166d3b912bc862107b67b82e73b3a"
 SOURCE_FILES = {
-    "geoip.metadb": (8_595_934, "6e9acfd264b5549e3fd39063150143b22d52f9209002c08c4cb9634ddd211b4c"),
-    "geosite.dat": (4_403_753, "bec00d6af03846c07318a7c362887d69d08530c4ea14979049138381d24c8ece"),
+    "country.mmdb": (7_671_268, "939abb7b487be8b3e84cc54fadddb2e794b76b73bc548817cb66e35292cfc2f5"),
+    "geosite.dat": (4_410_574, "7089e70d6c21999e7b307a088e2a53c44bdffedda82f2fd6b82c8746246c40ff"),
 }
 SUBDIR = "geo-seed-experiment"
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+def download_pinned():
+    # Same bytes as the reference APK, independent of release retention.
+    base = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/c79532091ad4c0b0b6926a9b511fe1119e1fd804/"
+    result = {}
+    for name, (size, digest) in SOURCE_FILES.items():
+        with urllib.request.urlopen(base + name, timeout=90) as stream:
+            data = stream.read(size + 1)
+        if len(data) != size or sha(data) != digest:
+            raise ValueError("Geo seed content mismatch: " + name)
+        result[name] = data
+    return result
+
 
 def read_sources(apk_bytes, expected_size=SOURCE_APK_BYTES, expected_sha=SOURCE_APK_SHA256,
                  expected_files=SOURCE_FILES):

@@ -12,7 +12,7 @@ from zipfile import ZipFile, ZIP_STORED, ZIP_DEFLATED
 from geo_seed_experiment import RAW, PREFIX, MANIFEST, verify_geo, compare_geo, receipt, bounded_single_zstd
 from test_pure_rust_apk import g, FIXTURE
 
-PAYLOADS = {"geoip.metadb": b"synthetic /21 ranges " * 97,
+PAYLOADS = {"country.mmdb": b"synthetic /21 ranges " * 97,
             "geosite.dat": b"synthetic domain .invalid " * 47}
 def compress(raw):
     return subprocess.run(["zstd", "-q", "-c", "--stream-size="+str(len(raw))], input=raw,
@@ -114,7 +114,7 @@ class GeoExperimentTests(unittest.TestCase):
 
     def test_gradle_refuses_signing_configuration_only_in_experiment(self):
         source = (Path(__file__).resolve().parents[1] / "build.gradle.kts").read_text()
-        guard = source[source.index('require(!geoSeedExperiment || ('):
+        guard = source[source.index('require(!(geoSeedExperiment || sizeExperiment) || ('):
                        source.index('val rustRoot')]
         self.assertIn('!file("signing.properties").exists()', guard)
         self.assertNotIn('file("release.keystore")', guard)
