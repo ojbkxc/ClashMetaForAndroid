@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  PRODUCT_SOURCE: 1e21958431e3bd626c2f1bf52b9de35fbbb585e7
+  PRODUCT_SOURCE: 6afa37d05fa9f0225e422eff81f192abfd9a946c
   CONTROLLER_SHA: ${{ inputs.controller-sha }}
   CONTROLLER_DELTA_SHA: ${{ inputs.controller-delta-sha }}
 jobs:

@@ -35,7 +35,7 @@ concurrency:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  PRODUCT_SOURCE: 1e21958431e3bd626c2f1bf52b9de35fbbb585e7
+  PRODUCT_SOURCE: 6afa37d05fa9f0225e422eff81f192abfd9a946c
   REQUEST_BASE64: ${{ inputs.request-base64 }}
   REQUEST_SHA: ${{ inputs.request-sha }}
   CONTROLLER_SHA: ${{ inputs.controller-sha }}

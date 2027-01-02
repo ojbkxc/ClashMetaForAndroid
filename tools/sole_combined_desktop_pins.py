@@ -10,9 +10,9 @@ import publish_dual_release as android
 import release_asset_roles as roles
 import verify_desktop_artifact_provenance as provenance
 import verify_unified_release_preflight as offline
-PRODUCT="1e21958431e3bd626c2f1bf52b9de35fbbb585e7"
+PRODUCT="6afa37d05fa9f0225e422eff81f192abfd9a946c"
 VERSION="2.0.4"
-RUN=53307556399
+RUN=53322941271
 ATTEMPT=1
 need=roles.need
 
