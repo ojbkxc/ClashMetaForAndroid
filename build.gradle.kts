@@ -64,6 +64,12 @@ subprojects {
     extensions.configure<BaseExtension> {
         buildFeatures.buildConfig = true
         defaultConfig {
+            if (isApp && pureRust) {
+                // English is also the default. Keep base Chinese and its regional variants.
+                resourceConfigurations.addAll(listOf(
+                    "en", "zh", "zh-rCN", "zh-rHK", "zh-rTW", "ja-rJP", "ko-rKR", "ru", "vi"
+                ))
+            }
             if (isApp) {
                 applicationId = "com.lxseek.alpha"
                 manifestPlaceholders["cmfaCoreEngine"] = cmfaEngine
