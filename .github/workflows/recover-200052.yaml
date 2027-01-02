@@ -1,0 +1,32 @@
+name: Complete verified 200052 private draft
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Add missing approved assets to draft 507503980 without publishing
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: android-stable-release
+  cancel-in-progress: false
+jobs:
+  complete:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.confirm
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check reviewed controller and recover only the owned unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code 5a868e2fa2f27a402e4cc01f6d0160350f3d0b0d HEAD -- . ':!.github/workflows/recover-200052.yaml' ':!tools/recover_200052.py'
+          python3 -B tools/recover_200052.py
