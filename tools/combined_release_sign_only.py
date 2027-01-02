@@ -40,26 +40,13 @@ def read_lease(api, version, code, release_id, old_source, old_code, *, controll
     raw = api.api(f"releases/{release_id}")
     tag = f"v{version}"
     current = roles.release_snapshot(raw, version, "combined", tag_sha=api.tag_sha(tag))
-    latest = api.api("releases/latest")
-    if latest["id"] != release_id:
-        # One authorized reissue. Bind both historical snapshots (including
-        # asset IDs and digests) so the newer stable release can stay public
-        # throughout signing. This grant expires when either snapshot changes.
-        need((version, code, release_id, latest["id"]) == ("2.0.4", 200052, 504961618, 507381493),
-             "unexpected latest release")
-        newer = roles.release_snapshot(latest, "2.0.5", "android", tag_sha=api.tag_sha("v2.0.5"))
-        need(old_version_code(newer.body) < code and
-             hashlib.sha256(android.canonical(asdict(newer))).hexdigest() ==
-             "de0f6728c1ae7a3222e95d38385fe7707139f0844a17395b975684a9fd66f8cd" and
-             hashlib.sha256(android.canonical(asdict(current))).hexdigest() ==
-             "2571ac64d1ff25e4bda1c44b26aa894ea48527fddcae550d78cc47075e985145",
-             "reissue snapshots differ")
     need(current.id == release_id and current.source == old_source
-         and old_version_code(current.body) == old_code, "combined current lease differs")
+         and old_version_code(current.body) == old_code
+         and api.api("releases/latest")["id"] == release_id, "combined current lease differs")
     prior = roles.release_snapshot(api.api("releases/tags/v2.0.3"), "2.0.3", "android",
                                    tag_sha=api.tag_sha("v2.0.3"))
     need(prior.id != release_id, "preserved release identity collision")
-    return model.Observed(current, current.source, latest["id"], prior, prior.source)
+    return model.Observed(current, current.source, release_id, prior, prior.source)
 
 
 def asset_raw(a):

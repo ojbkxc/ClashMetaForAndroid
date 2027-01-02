@@ -1,0 +1,88 @@
+# One-time signing for the verified build after all public releases were removed.
+# No release or tag write permission. Only the two pinned APKs can be signed.
+name: Sign verified Android build 200052
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Sign pinned v2.0.4 pair from 6ede88b0
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: android-stable-release
+  cancel-in-progress: false
+jobs:
+  sign:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.confirm
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Check source tree and historical signing gates
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 6ede88b049e518669a9aa5be3ecde3e4c7c0a69e HEAD
+          git diff --exit-code 6ede88b049e518669a9aa5be3ecde3e4c7c0a69e HEAD -- . ':!.github/workflows/sign-200052.yaml' ':!tools/combined_release_sign_only.py'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          for suite in publish_dual_release signed_rust_preview pure_rust_apk engine_apk combined_release_sign_only; do
+            python3 -B -m unittest discover -s tools -p "test_$suite.py"
+          done
+      - name: Verify pinned CI inputs and sign with existing dual APK signer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_STORE_PASSWORD:?}" "${SIGNING_KEY_ALIAS:?}" "${SIGNING_KEY_PASSWORD:?}"
+          PYTHONPATH=tools python3 -B - <<'PY'
+          import os
+          from pathlib import Path
+          from types import SimpleNamespace
+          import publish_dual_release as a
+
+          source = "6ede88b049e518669a9aa5be3ecde3e4c7c0a69e"
+          controller = a.require_ci_main()
+          api = a.GitHubClient(controller)
+          def check():
+              a.need(api.main_sha() == controller and not api.list_releases(), "release state changed")
+              api.ensure_target_absent("v2.0.4")
+              a.need(not Path("signing.properties").exists(), "unexpected local signing config")
+          check()
+          version, code = a.parse_version_and_code(Path("build.gradle.kts").read_text())
+          a.need((version, code) == ("2.0.4", 200052), "unexpected product version")
+          names = a.asset_names(version)
+          work = Path(os.environ["RUNNER_TEMP"]) / "verified"
+          work.mkdir()
+          bt = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
+          pins = SimpleNamespace(
+              go_run=53282991069, go_artifact=18459423167,
+              go_sha="4fc62aeba16460600247101b6fe2defa09aa438f5f08fe3cd225b9ebbdf21f55",
+              rust_run=53282991033, rust_artifact=18460431646,
+              rust_sha="1a36b20e29ed242b087e0aa79d0fc7ed26d3b826f8b6a74b913f536854b25475")
+          unsigned, inputs = a.fetch_source_pair(source, pins, names, work)
+          check()
+          pair, files = a.sign_verified_pair(unsigned, names, bt, version, code, work)
+          check()
+          a.write_new(pair / "receipt.json", a.canonical(dict(
+              source=source, controller=controller, version=version, code=code,
+              signer=a.preview.SIGNER, files=files, source_artifacts=inputs,
+              public_release=False, device_verified=False)))
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-android-200052
+          path: ${{ runner.temp }}/verified/pair/
+          if-no-files-found: error
