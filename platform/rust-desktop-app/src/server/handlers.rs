@@ -87,13 +87,23 @@ pub(super) fn public_profiles_json(state: &AppState) -> Value {
 #[inline(never)]
 pub(super) fn handle_local_routes_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
     if req.method == "GET" {
+        let caps = crate::platform_adapter::HostPlatform::capabilities().to_json();
         let Some(active_id) = state.profiles.load_settings().active_profile_id else {
-            return write_response(
+            return write_200(
                 stream,
-                "200 OK",
-                "application/json; charset=utf-8",
-                &[],
-                br#"{"ok":true,"profile_id":null,"routes":[],"targets":["DIRECT","REJECT"]}"#,
+                &json_obj(&mut [
+                    ("ok", Value::Bool(true)),
+                    ("profile_id", Value::Null),
+                    ("routes", Value::Array(Vec::new())),
+                    (
+                        "targets",
+                        Value::Array(vec![
+                            Value::String("DIRECT".to_owned()),
+                            Value::String("REJECT".to_owned()),
+                        ]),
+                    ),
+                    ("platform_capabilities", caps),
+                ]),
             );
         };
         let routes = match state.profiles.list_local_routes(&active_id) {
@@ -130,6 +140,7 @@ pub(super) fn handle_local_routes_api(stream: &mut TcpStream, req: &ParsedReques
                 ("profile_id", Value::String(active_id)),
                 ("routes", routes_json(&routes)),
                 ("targets", str_vec_json(targets)),
+                ("platform_capabilities", caps),
             ]),
         );
     }

@@ -1420,9 +1420,11 @@
     if (!localRouteKind || !localRoutePattern) return;
     localRoutePattern.placeholder = localRouteKind.value === "app"
       ? "例如 chrome.exe 或 firefox"
-      : localRouteKind.value === "domain_suffix"
-        ? "例如 example.com（匹配子域名）"
-        : "例如 api.example.com";
+      : localRouteKind.value === "app_path"
+        ? "例如 /usr/bin/curl 或 C:\\App\\app.exe"
+        : localRouteKind.value === "domain_suffix"
+          ? "例如 example.com（匹配子域名）"
+          : "例如 api.example.com";
   }
 
   function renderLocalRoutes(payload) {
@@ -1451,7 +1453,7 @@
       ? `已保存 ${routes.length} 条本地分流规则（网站规则优先于软件规则；订阅原规则最优先）。`
       : "尚未添加本地软件或网站分流规则。";
 
-    const kindLabel = (k) => k === "app" ? "软件" : k === "domain_suffix" ? "域名后缀" : "精准域名";
+    const kindLabel = (k) => k === "app" ? "软件" : k === "app_path" ? "软件路径" : k === "domain_suffix" ? "域名后缀" : "精准域名";
     for (const rule of routes) {
       const row = document.createElement("div");
       row.className = "local-route-row";

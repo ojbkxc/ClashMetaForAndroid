@@ -103,16 +103,26 @@ struct Window {
 impl Period {
     fn window(self, anchor: CalendarAnchor) -> Result<Window, HistoryError> {
         let today = anchor.today;
-        match self {
-            Self::Today => Ok(Window { from: today, to: today }),
-            Self::ThisMonth => Ok(Window { from: Day { day: 1, ..today }, to: today }),
-            Self::LastMonth => {
-                let (year, month) =
-                    calendar_util::prev_month(today.year, today.month).ok_or(HistoryError::InvalidDate)?;
-                let day = calendar_util::month_days(year, month).ok_or(HistoryError::InvalidDate)?;
-                Ok(Window { from: Day { year, month, day: 1 }, to: Day { year, month, day } })
-            }
-        }
+        let kind = match self {
+            Self::Today => calendar_util::CalendarPeriod::Today,
+            Self::ThisMonth => calendar_util::CalendarPeriod::ThisMonth,
+            Self::LastMonth => calendar_util::CalendarPeriod::LastMonth,
+        };
+        let ((sy, sm, sd), (ey, em, ed)) =
+            calendar_util::period_bounds(today.year, today.month, today.day, kind)
+                .ok_or(HistoryError::InvalidDate)?;
+        Ok(Window {
+            from: Day {
+                year: sy,
+                month: sm,
+                day: sd,
+            },
+            to: Day {
+                year: ey,
+                month: em,
+                day: ed,
+            },
+        })
     }
 }
 

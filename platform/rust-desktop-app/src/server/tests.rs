@@ -480,8 +480,9 @@ fn subscription_source_credentials_never_leave_public_profile_responses() {
     success(post("/api/profiles/select", serde_json::json!({"id":remote_id})));
     success(post("/api/profiles/delete", serde_json::json!({"id":local_id})));
     success(get("/api/state"));
-    assert!(!JS_DESKTOP.contains("source_url"));
-    assert!(JS_DESKTOP.contains("source_present"));
+    let js = std::str::from_utf8(crate::embedded_assets::js_desktop()).unwrap();
+    assert!(!js.contains("source_url"));
+    assert!(js.contains("source_present"));
     upstream_worker.join().unwrap();
     st.shutdown.store(true, Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(dir);

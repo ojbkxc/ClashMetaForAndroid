@@ -29,3 +29,39 @@ pub(crate) const fn prev_month(year: u16, month: u8) -> Option<(u16, u8)> {
         None
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CalendarPeriod {
+    Today,
+    ThisMonth,
+    LastMonth,
+}
+
+pub(crate) type DateTuple = (u16, u8, u8);
+
+pub(crate) const fn period_bounds(
+    year: u16,
+    month: u8,
+    day: u8,
+    period: CalendarPeriod,
+) -> Option<(DateTuple, DateTuple)> {
+    let Some(max_day) = month_days(year, month) else {
+        return None;
+    };
+    if day == 0 || day > max_day {
+        return None;
+    }
+    match period {
+        CalendarPeriod::Today => Some(((year, month, day), (year, month, day))),
+        CalendarPeriod::ThisMonth => Some(((year, month, 1), (year, month, day))),
+        CalendarPeriod::LastMonth => {
+            let Some((prev_y, prev_m)) = prev_month(year, month) else {
+                return None;
+            };
+            let Some(last_day) = month_days(prev_y, prev_m) else {
+                return None;
+            };
+            Some(((prev_y, prev_m, 1), (prev_y, prev_m, last_day)))
+        }
+    }
+}

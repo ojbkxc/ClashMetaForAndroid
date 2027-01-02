@@ -5,8 +5,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-const MODEL: &str = include_str!("../../rust-shared/region-model-v1.tsv");
-
 struct Term {
     id: usize,
     raw: Vec<u16>,
@@ -26,12 +24,13 @@ fn upper(c:u16)->u16 { if (b'a' as u16..=b'z' as u16).contains(&c) {c-32} else {
 
 impl Model {
     fn parse() -> Option<Self> {
-        if !MODEL.starts_with("# region-model-v1\t") {return None}
+        let model = crate::embedded_assets::region_model_tsv();
+        if !model.starts_with("# region-model-v1\t") {return None}
         let mut ids=Vec::new();
         let mut id_index=BTreeMap::new();
         let mut fold=BTreeMap::new();
         let mut raw_terms=Vec::new();
-        for line in MODEL.lines().skip(1) {
+        for line in model.lines().skip(1) {
             let parts:Vec<_>=line.split('\t').collect();
             match parts.as_slice() {
                 [kind @ ("C"|"P"),id,term] => {
@@ -171,7 +170,8 @@ mod tests {
     fn portable_region_matches_versioned_oracle_fixtures() {
         let m=model().unwrap();
         let mut count=0;
-        for line in MODEL.lines().filter(|l|l.starts_with("O\t")) {
+        let tsv=crate::embedded_assets::region_model_tsv();
+        for line in tsv.lines().filter(|l|l.starts_with("O\t")) {
             let parts:Vec<_>=line.split('\t').collect();
             let (broad,auto)=m.classify(parts[1]);
             assert_eq!(broad.join(","),parts[2],"broad {}",parts[1]);

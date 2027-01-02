@@ -49,6 +49,20 @@ impl LocalRouteRule {
                 }
                 name.to_string()
             }
+            "app_path" => {
+                if pattern.chars().any(char::is_control) {
+                    return Err("软件程序路径无效（如 /usr/bin/curl 或 C:\\App\\app.exe）");
+                }
+                let path = pattern.trim();
+                if path.is_empty()
+                    || path.len() > 260
+                    || !path.contains(['/', '\\'])
+                    || path.chars().any(|c| matches!(c, ',' | '"' | '\''))
+                {
+                    return Err("软件程序路径无效（如 /usr/bin/curl 或 C:\\App\\app.exe）");
+                }
+                path.to_string()
+            }
             "domain" | "domain_suffix" => {
                 let mut host = pattern.trim().to_ascii_lowercase();
                 if kind == "domain_suffix" {
@@ -77,6 +91,7 @@ impl LocalRouteRule {
             "domain" => "DOMAIN",
             "domain_suffix" => "DOMAIN-SUFFIX",
             "app" => "PROCESS-NAME",
+            "app_path" => "PROCESS-PATH",
             _ => return None,
         };
         Some(format!("{prefix},{},{}", self.pattern, self.target))
@@ -87,19 +102,19 @@ impl LocalRouteRule {
     }
 }
 
-/// Emit website rules (`DOMAIN` / `DOMAIN-SUFFIX`) before software rules (`PROCESS-NAME`),
-/// preserving relative insertion order within each class.
+/// Emit website rules (`DOMAIN` / `DOMAIN-SUFFIX`) before software rules
+/// (`PROCESS-NAME` / `PROCESS-PATH`), preserving relative insertion order within each class.
 pub fn render_clash_rules(routes: &[LocalRouteRule]) -> Vec<String> {
     let mut out = Vec::with_capacity(routes.len());
     for r in routes {
-        if r.kind != "app" {
+        if !matches!(r.kind.as_str(), "app" | "app_path") {
             if let Some(line) = r.to_clash_rule() {
                 out.push(line);
             }
         }
     }
     for r in routes {
-        if r.kind == "app" {
+        if matches!(r.kind.as_str(), "app" | "app_path") {
             if let Some(line) = r.to_clash_rule() {
                 out.push(line);
             }
@@ -230,22 +245,32 @@ mod tests {
     #[test]
     fn normalizes_and_orders_website_before_software_rules() {
         let app = LocalRouteRule::normalize("app", " chrome.exe ", "DIRECT").unwrap();
+        let app_win =
+            LocalRouteRule::normalize("app_path", r" C:\Program Files\App\app.exe ", "DIRECT")
+                .unwrap();
+        let app_unix = LocalRouteRule::normalize("app_path", "/usr/bin/curl", "REJECT").unwrap();
         let site = LocalRouteRule::normalize("domain", " Example.COM ", "REJECT").unwrap();
         let suffix =
             LocalRouteRule::normalize("domain_suffix", "*.Sub.Example.org", "NodeGroup").unwrap();
         assert_eq!(site.pattern, "example.com");
         assert_eq!(suffix.pattern, "sub.example.org");
-        let lines = render_clash_rules(&[app, site, suffix]);
+        let lines = render_clash_rules(&[app, app_win, app_unix, site, suffix]);
         assert_eq!(
             lines,
             vec![
                 "DOMAIN,example.com,REJECT",
                 "DOMAIN-SUFFIX,sub.example.org,NodeGroup",
                 "PROCESS-NAME,chrome.exe,DIRECT",
+                r"PROCESS-PATH,C:\Program Files\App\app.exe,DIRECT",
+                "PROCESS-PATH,/usr/bin/curl,REJECT",
             ]
         );
         assert!(LocalRouteRule::normalize("app", "C:\\bad.exe", "DIRECT").is_err());
         assert!(LocalRouteRule::normalize("app", "a,b", "DIRECT").is_err());
+        assert!(LocalRouteRule::normalize("app_path", "bare.exe", "DIRECT").is_err());
+        assert!(LocalRouteRule::normalize("app_path", "/usr/bin/a,b", "DIRECT").is_err());
+        assert!(LocalRouteRule::normalize("app_path", "/usr/bin/\"bad\"", "DIRECT").is_err());
+        assert!(LocalRouteRule::normalize("app_path", "/usr/bin/bad\n", "DIRECT").is_err());
         assert!(LocalRouteRule::normalize("domain", "not-a-domain", "DIRECT").is_err());
         assert!(LocalRouteRule::normalize("domain", "site.example", "bad,target").is_err());
     }

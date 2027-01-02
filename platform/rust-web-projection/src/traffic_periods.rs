@@ -116,20 +116,17 @@ pub struct DayRange {
 }
 impl DayRange {
     pub fn for_period(today: Day, period: Period) -> Result<Self> {
-        let (start, end_inclusive) = match period {
-            Period::Today => (today, today),
-            Period::ThisMonth => (Day::new(today.year, today.month, 1)?, today),
-            Period::LastMonth => {
-                let (year, month) = calendar_util::prev_month(today.year, today.month)
-                    .ok_or(ProjectionError::InvalidData)?;
-                let last_day =
-                    calendar_util::month_days(year, month).ok_or(ProjectionError::InvalidData)?;
-                (Day::new(year, month, 1)?, Day::new(year, month, last_day)?)
-            }
+        let kind = match period {
+            Period::Today => calendar_util::CalendarPeriod::Today,
+            Period::ThisMonth => calendar_util::CalendarPeriod::ThisMonth,
+            Period::LastMonth => calendar_util::CalendarPeriod::LastMonth,
         };
+        let ((sy, sm, sd), (ey, em, ed)) =
+            calendar_util::period_bounds(today.year, today.month, today.day, kind)
+                .ok_or(ProjectionError::InvalidData)?;
         Ok(Self {
-            start,
-            end_inclusive,
+            start: Day::new(sy, sm, sd)?,
+            end_inclusive: Day::new(ey, em, ed)?,
         })
     }
     fn contains(self, day: Day) -> bool {

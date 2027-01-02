@@ -5,11 +5,13 @@
 
 mod autostart;
 mod core;
+mod embedded_assets;
 mod exit_probe;
 #[path = "../../rust-shared/hex_util.rs"]
 mod hex_util;
 mod local_routes;
 mod meow_api;
+mod platform_adapter;
 mod portable_region;
 mod profiles;
 mod runtime_lifecycle;

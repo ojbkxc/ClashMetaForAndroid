@@ -36,10 +36,6 @@ const MAX_CONNECTIONS_RETURNED: usize = 200;
 const MAX_DELAY_GROUP_NODES: usize = 256;
 const DELAY_GROUP_WORKERS: usize = 6;
 
-const HTML_INDEX: &str = include_str!("../ui/desktop.html");
-const CSS_WEB_UI: &str = include_str!("../../web-ui/styles.css");
-const CSS_DESKTOP: &str = include_str!("../ui/desktop.css");
-const JS_DESKTOP: &str = include_str!("../ui/desktop.js");
 pub(crate) const PNG_LOGO: &[u8] = include_bytes!("../../web-ui/brand-logo.png");
 const JPG_GLOBE: &[u8] = include_bytes!("../../web-ui/globe-earth-texture.jpg");
 
@@ -362,7 +358,7 @@ fn handle_connection(mut stream: TcpStream, state: AppState) {
                     "200 OK",
                     "text/html; charset=utf-8",
                     &extra,
-                    HTML_INDEX.as_bytes(),
+                    crate::embedded_assets::html_index(),
                 );
                 return;
             }
@@ -372,7 +368,7 @@ fn handle_connection(mut stream: TcpStream, state: AppState) {
                     "200 OK",
                     "text/css; charset=utf-8",
                     &[],
-                    CSS_WEB_UI.as_bytes(),
+                    crate::embedded_assets::css_web_ui(),
                 );
                 return;
             }
@@ -382,7 +378,7 @@ fn handle_connection(mut stream: TcpStream, state: AppState) {
                     "200 OK",
                     "text/css; charset=utf-8",
                     &[],
-                    CSS_DESKTOP.as_bytes(),
+                    crate::embedded_assets::css_desktop(),
                 );
                 return;
             }
@@ -392,7 +388,7 @@ fn handle_connection(mut stream: TcpStream, state: AppState) {
                     "200 OK",
                     "application/javascript; charset=utf-8",
                     &[],
-                    JS_DESKTOP.as_bytes(),
+                    crate::embedded_assets::js_desktop(),
                 );
                 return;
             }
@@ -663,37 +659,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
     }
 }
 
-pub fn open_in_browser(url: &str) -> Result<(), String> {
-    if !url.starts_with("http://127.0.0.1:") {
-        return Err("refusing to open non-loopback URL".to_string());
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", url])
-            .creation_flags(0x0800_0000)
-            .spawn()
-            .map_err(|e| format!("无法打开默认浏览器: {e}"))?;
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("无法打开默认浏览器: {e}"))?;
-        Ok(())
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("无法打开默认浏览器: {e}"))?;
-        Ok(())
-    }
-}
+pub use crate::platform_adapter::open_in_browser;
 
 #[cfg(test)]
 mod tests;

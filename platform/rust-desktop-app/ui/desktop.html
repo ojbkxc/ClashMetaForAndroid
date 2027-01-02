@@ -191,7 +191,7 @@
         </header>
         <div class="card">
           <h3>当前能力</h3>
-          <p class="small" id="rules-capability-note">支持按软件进程名（PROCESS-NAME）与网站域名添加本地分流规则，订阅原规则仍优先；修改后若核心已连接将自动重载生效。</p>
+          <p class="small" id="rules-capability-note">支持按软件进程名（PROCESS-NAME）、程序路径（PROCESS-PATH）与网站域名添加本地分流规则，订阅原规则仍优先；软件进程规则需在 TUN 或本机进程可见模式下生效，修改后若核心已连接将自动重载。</p>
           <p class="small">仅规则模式展示下方内核规则表。规则清单不是连接命中记录；实际连接请查看连接页。</p>
         </div>
         <div class="card" id="local-routes-card">
@@ -203,6 +203,7 @@
           <div class="search-bar">
             <select id="local-route-kind" aria-label="分流类型">
               <option value="app">软件分流（进程名）</option>
+              <option value="app_path">软件分流（程序路径）</option>
               <option value="domain">网站分流（精准域名）</option>
               <option value="domain_suffix">网站分流（域名后缀）</option>
             </select>
