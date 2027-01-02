@@ -43,6 +43,7 @@ const JPG_GLOBE: &[u8] = include_bytes!("../../web-ui/globe-earth-texture.jpg");
 pub struct AppState {
     pub core: CoreSupervisor,
     pub profiles: ProfileStore,
+    pub v2board: crate::v2board::V2BoardStore,
     pub traffic: Arc<Mutex<TrafficTracker>>,
     pub transitions: Arc<Mutex<()>>,
     #[cfg(feature = "website-policy-preview")]
@@ -74,6 +75,15 @@ impl AppState {
         )
     }
 
+    pub(crate) fn active_sub_proxy_port(&self) -> Option<u16> {
+        let settings = self.profiles.load_settings();
+        if settings.use_proxy_for_sub && self.core.is_running() && settings.mixed_port != 0 {
+            Some(settings.mixed_port)
+        } else {
+            None
+        }
+    }
+
     fn transition(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
         self.transitions
             .try_lock()
@@ -101,6 +111,8 @@ impl AppState {
         let result = (|| {
             let (meta, yaml) = self.profiles.read_active_yaml()?;
             let settings = self.profiles.load_settings();
+            #[cfg(any(windows, target_os = "linux"))]
+            sysproxy::set_custom_bypass(&settings.sysproxy_bypass);
             let snap = self.core.start_profile(
                 &meta.id,
                 &meta.name,
@@ -110,6 +122,7 @@ impl AppState {
                 &settings.mode,
                 meta.traffic_history_requested,
                 &meta.local_routes,
+                settings.tun_enabled,
             )?;
             if let Ok(mut t) = self.traffic.lock() {
                 t.reset();
@@ -187,11 +200,31 @@ impl AppState {
         }
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
+    pub fn switch_tray_mode(&self, mode: &str) -> Result<(), String> {
+        if !matches!(mode, "rule" | "global" | "direct") {
+            return Err("mode must be rule, global, or direct".to_string());
+        }
+        let _guard = self.transition()?;
+        self.mutation_allowed()?;
+        let mut settings = self.profiles.load_settings();
+        settings.mode = mode.to_owned();
+        self.profiles.save_settings(&settings)?;
+        if self.core.is_running() {
+            if let Ok(client) = self.core.api_client() {
+                client.set_mode(mode)?;
+            }
+        }
+        (self.on_sync_tray)();
+        Ok(())
+    }
+
     #[cfg(windows)]
     pub fn toggle_tray_sysproxy(&self) -> Result<(), String> {
         let _guard = self.transition()?;
         self.mutation_allowed()?;
         let settings = self.profiles.load_settings();
+        sysproxy::set_custom_bypass(&settings.sysproxy_bypass);
         let enabled = sysproxy::status(settings.mixed_port).enabled;
         let result = sysproxy::set_enabled(!enabled, settings.mixed_port).map(|_| ());
         (self.on_sync_tray)();
@@ -250,6 +283,7 @@ impl AppState {
             ("sysproxy", sysproxy::status(settings.mixed_port).to_json()),
             ("autostart", autostart::status(self.service_mode).to_json()),
             ("machine_service", autostart::machine_service_status()),
+            ("v2board", self.v2board.status()),
         ])
     }
 }
@@ -400,12 +434,84 @@ fn handle_connection(mut stream: TcpStream, state: AppState) {
                 write_response(&mut stream, "200 OK", "image/jpeg", &[], JPG_GLOBE);
                 return;
             }
+            "/globe-atlas.mjs" => {
+                write_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/javascript; charset=utf-8",
+                    &[],
+                    crate::embedded_assets::globe_atlas_mjs(),
+                );
+                return;
+            }
+            "/globe-texture.mjs" => {
+                write_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/javascript; charset=utf-8",
+                    &[],
+                    crate::embedded_assets::globe_texture_mjs(),
+                );
+                return;
+            }
+            "/globe-model.mjs" => {
+                write_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/javascript; charset=utf-8",
+                    &[],
+                    crate::embedded_assets::globe_model_mjs(),
+                );
+                return;
+            }
+            "/globe-view.mjs" => {
+                write_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/javascript; charset=utf-8",
+                    &[],
+                    crate::embedded_assets::globe_view_mjs(),
+                );
+                return;
+            }
             _ => {}
         }
     }
 
     if !req.path.starts_with("/api/") {
         write_err(&mut stream, "404 Not Found", "not found");
+        return;
+    }
+
+    // Token unlock endpoint for headless Linux / Web mode (loopback Host already verified).
+    if req.method == "POST" && req.path == "/api/auth/session" {
+        if req.body.len() > 256 {
+            write_err(&mut stream, "400 Bad Request", "request too large");
+            return;
+        }
+        let Some(obj) = parse_strict_json_obj(&req.body, &["token"]) else {
+            write_err(&mut stream, "400 Bad Request", "invalid session request");
+            return;
+        };
+        let Some(candidate) = req_str(&obj, "token") else {
+            write_err(&mut stream, "400 Bad Request", "missing token");
+            return;
+        };
+        if !constant_time_eq(candidate.trim().as_bytes(), state.token.as_bytes()) {
+            write_err(&mut stream, "401 Unauthorized", "invalid session token");
+            return;
+        }
+        let cookie_val = format!(
+            "lxseek_token={}; HttpOnly; SameSite=Strict; Path=/",
+            state.token
+        );
+        write_response(
+            &mut stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            &[("Set-Cookie", &cookie_val)],
+            br#"{"ok":true}"#,
+        );
         return;
     }
 
@@ -448,7 +554,8 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
         };
     }
     // Keep configuration/control mutations in the same non-blocking lane as
-    // tray/start/stop/close. Start/stop/quit acquire that lane in their wrappers.
+    // tray/start/stop/close. Network-bound profile import/refresh and v2board
+    // login/sync acquire this lane only when committing changes.
     let _mutation = if req.method == "POST"
         && matches!(
             req.path.as_str(),
@@ -459,8 +566,6 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 | "/api/proxies/select"
                 | "/api/autostart"
                 | "/api/user-service"
-                | "/api/profiles/import"
-                | "/api/profiles/refresh"
                 | "/api/profiles/select"
                 | "/api/profiles/delete"
                 | "/api/profiles/history-preference"
@@ -594,6 +699,8 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 return bad_json(stream);
             };
             let settings = state.profiles.load_settings();
+            #[cfg(any(windows, target_os = "linux"))]
+            sysproxy::set_custom_bypass(&settings.sysproxy_bypass);
             match sysproxy::set_enabled(enabled, settings.mixed_port) {
                 Ok(_) => {
                     (state.on_sync_tray)();
@@ -657,9 +764,67 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
         | ("POST", "/api/profiles/history-preference")
         | ("POST", "/api/profiles/select")
         | ("POST", "/api/profiles/delete") => handle_profiles_api(stream, req, state),
+        ("GET", "/api/v2board/status")
+        | ("POST", "/api/v2board/login")
+        | ("POST", "/api/v2board/sync")
+        | ("POST", "/api/v2board/logout") => handle_v2board_api(stream, req, state),
         ("POST", "/api/settings") => handle_settings_api(stream, req, state),
         _ => write_err(stream, "404 Not Found", "API route not found"),
     }
+}
+
+pub fn spawn_profile_auto_updater(state: AppState) {
+    thread::spawn(move || {
+        loop {
+            for _ in 0..60 {
+                if state.shutdown.load(Ordering::Relaxed) || state.core.is_closing() {
+                    return;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let fallback = Some(state.v2board.sync_interval_hours());
+            let due = state.profiles.remote_profiles_due_for_sync(now, fallback);
+            if due.is_empty() {
+                continue;
+            }
+            let proxy_port = state.active_sub_proxy_port();
+            for (id, url) in due {
+                if state.shutdown.load(Ordering::Relaxed) || state.core.is_closing() {
+                    return;
+                }
+                let Ok(prepared) =
+                    crate::profiles::ProfileStore::prepare_url_with_proxy("", &url, proxy_port)
+                else {
+                    continue;
+                };
+                let Ok(_guard) = state.transition() else {
+                    continue;
+                };
+                if state.mutation_allowed().is_err() {
+                    continue;
+                }
+                if state
+                    .profiles
+                    .commit_refreshed_profile(&id, prepared, None)
+                    .is_ok()
+                {
+                    let is_active = state
+                        .profiles
+                        .load_settings()
+                        .active_profile_id
+                        .as_deref()
+                        == Some(id.as_str());
+                    if is_active && state.core.is_running() {
+                        let _ = state.start_active_core_locked();
+                    }
+                }
+            }
+        }
+    });
 }
 
 pub use crate::platform_adapter::open_in_browser;

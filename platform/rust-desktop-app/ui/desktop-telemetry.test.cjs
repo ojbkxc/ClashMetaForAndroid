@@ -418,3 +418,64 @@ test('stale draft cannot silently rebind retained route; explicit reselection re
   await saving;
   assert.match(h.get('preview-status').textContent,/尚未应用/);
 });
+
+test('global mode displays GLOBAL first and rule mode hides it',async()=>{
+  const h=harness();
+  const data={proxies:{
+    Group:{name:'Group',type:'Selector',all:['one'],now:'one'},
+    GLOBAL:{name:'GLOBAL',type:'Selector',all:['one','DIRECT'],now:'one'},
+    one:{name:'one',type:'Vless',history:[]},
+    DIRECT:{name:'DIRECT',type:'Direct',history:[]},
+  }};
+  h.renderState(state('a',0,true));
+  await loadCatalogue(h,data);
+  assert.deepEqual(h.get('group-select').children.map(x=>x.value),['Group']);
+  const global=state('a',0,true);global.settings.mode='global';
+  h.renderState(global);
+  await loadCatalogue(h,data);
+  assert.deepEqual(h.get('group-select').children.map(x=>x.value),['GLOBAL','Group']);
+});
+
+test('automatic group cards are read-only and never POST /api/proxies/select',async()=>{
+  const h=harness();h.renderState(state('a',0,true));
+  const data={proxies:{
+    Auto:{name:'Auto',type:'URLTest',all:['n1','n2'],now:'n1'},
+    n1:{name:'n1',type:'Vless',history:[]},
+    n2:{name:'n2',type:'Vless',history:[]},
+  }};
+  await loadCatalogue(h,data);
+  assert.match(h.get('group-type-badge').textContent,/只读/);
+  assert.ok(cards(h)[1].className.includes('readonly'));
+  await cards(h)[1].onclick();
+  assert.equal(h.pending(),0);
+  assert.match(h.get('toast').textContent,/自动选择/);
+});
+
+test('same-scope select preserves measured nodeDelays while mode/profile switch clears them',async()=>{
+  const h=harness();h.renderState(state('a',0,true));
+  await loadCatalogue(h,catalogue(['one','two'],'one'));
+  const delayReq=cardBadge(cards(h)[0]).onclick({stopPropagation(){}});
+  h.take('/api/proxies/delay','POST').resolve({delay:42});
+  await delayReq;
+  assert.equal(cardBadge(cards(h)[0]).textContent,'42 ms');
+
+  const sel=cards(h)[1].onclick(),post=h.take('/api/proxies/select','POST');
+  assert.deepEqual(names(h),[]);
+  post.resolve({ok:true});
+  const read=await nextRequest(h,'/api/proxies');
+  read.resolve(catalogue(['one','two'],'two'));
+  await sel;
+  assert.equal(cardBadge(cards(h)[0]).textContent,'42 ms');
+
+  h.renderState(state('b',0,true));
+  await loadCatalogue(h,catalogue(['one','two'],'one'));
+  assert.equal(cardBadge(cards(h)[0]).textContent,'测速');
+});
+
+test('rules capability note stays truthful when website preview is disabled',()=>{
+  const h=harness();
+  h.renderState(state('a',0,false));
+  const note=h.get('rules-capability-note').textContent;
+  assert.match(note,/PROCESS-NAME/);
+  assert.match(note,/本地分流规则/);
+});

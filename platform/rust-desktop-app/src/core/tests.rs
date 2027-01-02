@@ -223,7 +223,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let authority = || kind != "authority-changed";
         let result = supervisor.start_inner("fixture", "", 7890, false, "rule",
-            Some(&candidate), Some(&authority), Some(&executable), None, &[]);
+            Some(&candidate), Some(&authority), Some(&executable), None, &[], false);
         let work = dir.join("core-work");
         assert!(work.join(format!("validated-{kind}")).exists(), "validation not reached: {kind}");
         if kind == "good" {
@@ -231,7 +231,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
             assert!(snap.running && snap.phase == "control-verified");
             assert!(work.join("started-good").exists());
             let again = supervisor.start_inner("fixture", "", 7890, false, "rule",
-                Some(&candidate), None, Some(&executable), None, &[]);
+                Some(&candidate), None, Some(&executable), None, &[], false);
             assert!(again.is_err());
             assert_eq!(supervisor.snapshot().pid, snap.pid, "existing owner was replaced");
             supervisor.stop().unwrap();
@@ -260,7 +260,7 @@ fn website_candidate_pinned_native_loopback_readback() {
     let supervisor = CoreSupervisor::new(dir.clone());
     let mixed_port = allocate_ephemeral_port().unwrap();
     let snap = supervisor.start_inner("fixture", "", mixed_port, false, "rule",
-        Some(&candidate), None, Some(&bin), None, &[]).unwrap();
+        Some(&candidate), None, Some(&bin), None, &[], false).unwrap();
     assert!(snap.running && snap.phase == "control-verified");
     supervisor.stop().unwrap();
     assert_eq!(supervisor.snapshot().phase, "stopped");
@@ -337,7 +337,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
     let supervisor=CoreSupervisor::new(dir.clone());
     let source="proxies:\n  - {name: fixture, type: http, server: 127.0.0.1, port: 9}\nrules: ['MATCH,fixture']\n";
     let snap=supervisor.start_inner("fixture",source,allocate_ephemeral_port().unwrap(),false,"rule",
-        None,None,Some(&exe),Some(("fixture-a",profile_ledger::LedgerMode::SitesAndLeafOutbounds)),&[]).unwrap();
+        None,None,Some(&exe),Some(("fixture-a",profile_ledger::LedgerMode::SitesAndLeafOutbounds)),&[],false).unwrap();
     assert!(snap.running && snap.phase=="control-verified");
     assert!(supervisor.ledger_owner().is_none());
     let private=dir.join("profile-runtime-v1").join("fixture-a");
@@ -435,7 +435,7 @@ fn profile_ledger_pinned_native_loopback_isolation_and_authorized_clear() {
     let supervisor=CoreSupervisor::new(dir.clone());
     let (listener,http_port)=crate::server::bind_loopback_listener(0).unwrap();
     let state=crate::server::AppState {
-        core:supervisor.clone(),profiles:store.clone(),
+        core:supervisor.clone(),profiles:store.clone(),v2board:crate::v2board::V2BoardStore::new(dir.clone()),
         traffic:Arc::new(Mutex::new(crate::server::TrafficTracker::default())),
         transitions:Arc::new(Mutex::new(())),
         #[cfg(feature="website-policy-preview")]
@@ -472,7 +472,7 @@ fn profile_ledger_pinned_native_loopback_isolation_and_authorized_clear() {
             _=>panic!("fixture failed private normalized plan before spawn")
         };
         assert_eq!(fs::read(legacy.join("traffic.db")).unwrap(),b"old shared synthetic sentinel");
-        let snap=supervisor.start_inner(&meta.name,&yaml,port,false,"rule",None,None,Some(&binary),Some((&meta.id,mode)),&[]).unwrap();
+        let snap=supervisor.start_inner(&meta.name,&yaml,port,false,"rule",None,None,Some(&binary),Some((&meta.id,mode)),&[],false).unwrap();
         assert!(snap.running && snap.phase=="control-verified");
         assert_eq!(fs::read(legacy.join("traffic.db")).unwrap(),b"old shared synthetic sentinel");
         assert!(supervisor.ledger_owner().is_some(),"native isolated history owner not established");
@@ -621,7 +621,7 @@ fn raw_fallback_pinned_native_ledger_off_preserves_shared_sentinel() {
     assert!(verified && config.contains("traffic-ledger: {enable: false, hosts: false, apps: false}"));
     assert_eq!(fs::read(&sentinel).unwrap(),b"synthetic old shared ledger");
     let supervisor=CoreSupervisor::new(dir.clone());
-    let snap=supervisor.start_inner("fixture",source,port,false,"rule",None,None,Some(&bin),None,&[]).unwrap();
+    let snap=supervisor.start_inner("fixture",source,port,false,"rule",None,None,Some(&bin),None,&[],false).unwrap();
     assert!(snap.running && snap.phase=="control-verified");
     let payload=supervisor.api_client().unwrap().request("GET","/traffic/ledger",None).unwrap();
     assert_eq!(payload.status,200);
@@ -714,7 +714,7 @@ fn website_candidate_pinned_native_http_data_plane() {
     let supervisor=CoreSupervisor::new(dir.clone());
     let port=allocate_ephemeral_port().unwrap();
     let start=|host| supervisor.start_inner("fixture","",port,false,"rule",
-        Some(&draft(host)),None,Some(&bin),None,&[]).unwrap();
+        Some(&draft(host)),None,Some(&bin),None,&[],false).unwrap();
     assert!(start("web.example.com").running);
     connect(port,"web.example.com:80",b'S');
     connect(port,"other.example.com:80",b'D');
@@ -869,7 +869,7 @@ fn country_candidate_pinned_native_loopback_failover() {
     let original=dir.join("subscription.yaml");fs::write(&original,&source).unwrap();
     let supervisor=CoreSupervisor::new(dir.clone());
     let port=allocate_ephemeral_port().unwrap();
-    let snap=supervisor.start_inner("country-fixture","",port,false,"rule",Some(&candidate),None,Some(&bin),None,&[]).unwrap();
+    let snap=supervisor.start_inner("country-fixture","",port,false,"rule",Some(&candidate),None,Some(&bin),None,&[],false).unwrap();
     assert!(snap.running);
     let client=supervisor.api_client().unwrap();
     let proxies=||client.proxies().unwrap();
@@ -1181,4 +1181,25 @@ rules:
         _ => panic!("expected raw fallback plan"),
     }
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn patch_runtime_strips_raw_ports_and_handles_tun_and_dns() {
+    let raw = "port: 7891\nsocks-port: 7892\nmixed-port: 7893\nmode: rule\nproxies:\n  - {name: N, type: direct}\n";
+    let (plain, _) = patch_runtime_config_with_tun(raw, 7890, false, "rule", 41234, "sec", false);
+    assert!(plain.contains("mixed-port: 7890"));
+    assert!(!plain.contains("\nport: 7891"));
+    assert!(!plain.contains("\nsocks-port: 7892"));
+    assert!(!plain.contains("\ntun:"));
+
+    let (tun_added_dns, _) = patch_runtime_config_with_tun(raw, 7890, false, "rule", 41234, "sec", true);
+    assert!(tun_added_dns.contains("\ntun:\n  enable: true"));
+    assert!(tun_added_dns.contains("\ndns:\n  enable: true"));
+
+    let with_dns = "mode: rule\ndns:\n  enable: true\n  nameserver:\n    - 1.1.1.1\ntun:\n  enable: false\n";
+    let (tun_kept_dns, _) = patch_runtime_config_with_tun(with_dns, 7890, false, "rule", 41234, "sec", true);
+    assert!(tun_kept_dns.contains("1.1.1.1"));
+    assert_eq!(tun_kept_dns.matches("\ndns:").count(), 1);
+    assert_eq!(tun_kept_dns.matches("\ntun:").count(), 1);
+    assert!(tun_kept_dns.contains("tun:\n  enable: true"));
 }

@@ -5,7 +5,12 @@ const HTML_INDEX_LZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/desktop.h
 const CSS_WEB_UI_LZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/web_ui.css.lz"));
 const CSS_DESKTOP_LZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/desktop.css.lz"));
 const JS_DESKTOP_LZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/desktop.js.lz"));
+const GLOBE_ATLAS_LZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/globe_atlas.mjs.lz"));
+const GLOBE_TEXTURE_LZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/globe_texture.mjs.lz"));
+const GLOBE_MODEL_LZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/globe_model.mjs.lz"));
+const GLOBE_VIEW_LZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/globe_view.mjs.lz"));
 const REGION_MODEL_LZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/region_model.tsv.lz"));
+const V2BOARD_PROPS_LZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/v2board.properties.lz"));
 
 const MIN_MATCH: usize = 4;
 
@@ -67,10 +72,35 @@ pub(crate) fn js_desktop() -> &'static [u8] {
     CELL.get_or_init(|| decompress(JS_DESKTOP_LZ))
 }
 
+pub(crate) fn globe_atlas_mjs() -> &'static [u8] {
+    static CELL: OnceLock<Vec<u8>> = OnceLock::new();
+    CELL.get_or_init(|| decompress(GLOBE_ATLAS_LZ))
+}
+
+pub(crate) fn globe_texture_mjs() -> &'static [u8] {
+    static CELL: OnceLock<Vec<u8>> = OnceLock::new();
+    CELL.get_or_init(|| decompress(GLOBE_TEXTURE_LZ))
+}
+
+pub(crate) fn globe_model_mjs() -> &'static [u8] {
+    static CELL: OnceLock<Vec<u8>> = OnceLock::new();
+    CELL.get_or_init(|| decompress(GLOBE_MODEL_LZ))
+}
+
+pub(crate) fn globe_view_mjs() -> &'static [u8] {
+    static CELL: OnceLock<Vec<u8>> = OnceLock::new();
+    CELL.get_or_init(|| decompress(GLOBE_VIEW_LZ))
+}
+
 /// One-shot decode for `portable_region::Model::parse()` so raw TSV bytes are
 /// released immediately after the parsed model is cached.
 pub(crate) fn region_model_tsv() -> String {
     String::from_utf8(decompress(REGION_MODEL_LZ)).expect("embedded region model UTF-8")
+}
+
+/// One-shot decode for embedded `v2board.properties`.
+pub(crate) fn v2board_properties() -> String {
+    String::from_utf8(decompress(V2BOARD_PROPS_LZ)).expect("embedded v2board properties UTF-8")
 }
 
 #[cfg(test)]

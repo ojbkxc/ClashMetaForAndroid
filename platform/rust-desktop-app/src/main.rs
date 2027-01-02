@@ -18,6 +18,7 @@ mod runtime_lifecycle;
 mod runtime_security;
 mod server;
 mod sysproxy;
+mod v2board;
 #[cfg(any(test, feature = "website-policy-preview"))]
 mod website_drafts;
 #[cfg(feature = "website-policy-preview")]
@@ -27,9 +28,10 @@ mod website_runtime;
 
 use crate::core::{default_data_dir, CoreSupervisor};
 use crate::profiles::ProfileStore;
-#[cfg(all(feature = "desktop-gui", any(target_os = "windows", target_os = "macos")))]
 use crate::server::open_in_browser;
-use crate::server::{bind_loopback_listener, spawn_server, AppState, TrafficTracker};
+use crate::server::{
+    bind_loopback_listener, spawn_profile_auto_updater, spawn_server, AppState, TrafficTracker,
+};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -46,6 +48,8 @@ enum AppEvent {
     ShowWindow,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     ToggleCore,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    SwitchMode(String),
     #[cfg(windows)]
     ToggleSysProxy,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -53,12 +57,15 @@ enum AppEvent {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     SyncTray,
     Quit,
+    ExitConfirmed,
+    ExitFailed(String),
 }
 
 struct CliArgs {
     version: bool,
     build_flavor: bool,
     service: bool,
+    open_browser: bool,
     #[cfg(feature = "desktop-gui")]
     minimized: bool,
     #[cfg(target_os = "linux")]
@@ -72,6 +79,7 @@ fn parse_args() -> CliArgs {
         version: false,
         build_flavor: false,
         service: false,
+        open_browser: false,
         #[cfg(feature = "desktop-gui")]
         minimized: false,
         #[cfg(target_os = "linux")]
@@ -85,6 +93,7 @@ fn parse_args() -> CliArgs {
             "-v" | "--version" => out.version = true,
             "--build-flavor" => out.build_flavor = true,
             "--service" | "--headless" => out.service = true,
+            "--open-browser" => out.open_browser = true,
             #[cfg(feature = "desktop-gui")]
             "--minimized" | "--tray" => out.minimized = true,
             #[cfg(target_os = "linux")]
@@ -520,7 +529,16 @@ fn main() {
     }
 
     if service_mode {
-        run_headless_service(listener, core, profiles, token, port, shutdown, data_dir);
+        run_headless_service(
+            listener,
+            core,
+            profiles,
+            token,
+            port,
+            shutdown,
+            data_dir,
+            args.open_browser,
+        );
         return;
     }
     #[cfg(feature = "desktop-gui")]
@@ -536,6 +554,7 @@ fn main() {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_headless_service(
     listener: std::net::TcpListener,
     core: CoreSupervisor,
@@ -544,12 +563,17 @@ fn run_headless_service(
     port: u16,
     shutdown: Arc<AtomicBool>,
     data_dir: PathBuf,
+    open_browser: bool,
 ) {
     install_termination_handlers();
+    let startup_settings = profiles.load_settings();
+    #[cfg(any(windows, target_os = "linux"))]
+    sysproxy::set_custom_bypass(&startup_settings.sysproxy_bypass);
     let shutdown_quit = shutdown.clone();
     let state = AppState {
         core: core.clone(),
         profiles: profiles.clone(),
+        v2board: crate::v2board::V2BoardStore::new(data_dir.clone()),
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
         transitions: Arc::new(Mutex::new(())),
         #[cfg(feature = "website-policy-preview")]
@@ -568,10 +592,15 @@ fn run_headless_service(
         restore_proxy_fixture: None,
     };
     spawn_server(listener, state.clone());
+    spawn_profile_auto_updater(state.clone());
     println!("LXSEEK_SERVICE_URL=http://127.0.0.1:{port}/");
     println!("LXSEEK_RUNTIME_FILE={:?}", runtime_file(&data_dir));
+    if open_browser {
+        if let Err(e) = open_in_browser(&state.browser_url()) {
+            eprintln!("lxseek-desktop: failed to open browser: {e}");
+        }
+    }
 
-    let startup_settings = profiles.load_settings();
     if startup_settings.auto_start_core && startup_settings.active_profile_id.is_some() {
         let state_bg = state.clone();
         std::thread::spawn(move || {
@@ -638,8 +667,12 @@ fn run_desktop_shell(
     use tao::dpi::LogicalSize;
     use tao::event::{Event, WindowEvent};
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
-    use tao::window::{Icon as WindowIcon, WindowBuilder};
+    use tao::window::{Icon as WindowIcon, Theme as WindowTheme, WindowBuilder};
     use wry::WebViewBuilder;
+
+    let initial_settings = profiles.load_settings();
+    #[cfg(any(windows, target_os = "linux"))]
+    sysproxy::set_custom_bypass(&initial_settings.sysproxy_bypass);
 
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -666,6 +699,7 @@ fn run_desktop_shell(
     let state = AppState {
         core: core.clone(),
         profiles: profiles.clone(),
+        v2board: crate::v2board::V2BoardStore::new(data_dir.clone()),
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
         transitions: Arc::new(Mutex::new(())),
         #[cfg(feature = "website-policy-preview")]
@@ -690,12 +724,19 @@ fn run_desktop_shell(
         .lock()
         .expect("initial application transition");
     spawn_server(listener, state.clone());
+    spawn_profile_auto_updater(state.clone());
 
     let logo_rgba = decode_logo_rgba();
+    let win_theme = match initial_settings.theme.as_str() {
+        "dark" => Some(WindowTheme::Dark),
+        "light" => Some(WindowTheme::Light),
+        _ => None,
+    };
     let mut win_builder = WindowBuilder::new()
         .with_title("蓝星网络")
         .with_inner_size(LogicalSize::new(1080.0, 740.0))
         .with_min_inner_size(LogicalSize::new(760.0, 540.0))
+        .with_theme(win_theme)
         .with_visible(!(start_minimized && has_tray));
 
     if let Some((ref rgba, w, h)) = logo_rgba {
@@ -715,6 +756,18 @@ fn run_desktop_shell(
             }
             startup_notice(true, "无法创建主窗口，请在交互式桌面中重新启动。");
             std::process::exit(1);
+        }
+    };
+
+    let pre_bg = match initial_settings.theme.as_str() {
+        "dark" => (24u8, 24u8, 24u8, 255u8),
+        "light" => (255u8, 255u8, 255u8, 255u8),
+        _ => {
+            if matches!(window.theme(), WindowTheme::Dark) {
+                (24u8, 24u8, 24u8, 255u8)
+            } else {
+                (255u8, 255u8, 255u8, 255u8)
+            }
         }
     };
 
@@ -740,6 +793,7 @@ fn run_desktop_shell(
         #[cfg(not(windows))]
         let builder = WebViewBuilder::new();
         let builder = builder
+            .with_background_color(pre_bg)
             .with_url(&webview_url)
             .with_navigation_handler(move |url| management_navigation_allowed(&url, port))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
@@ -783,12 +837,19 @@ fn run_desktop_shell(
 
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     let _tray_guard = {
-        use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+        use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
         use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
         let menu = Menu::new();
         let item_show = MenuItem::with_id("show", "显示主窗口", true, None);
         let item_toggle_core = MenuItem::with_id("toggle_core", "启动 / 停止代理核心", true, None);
+        let mode_menu = Submenu::new("出站模式", true);
+        let item_mode_rule = MenuItem::with_id("mode_rule", "规则模式", true, None);
+        let item_mode_global = MenuItem::with_id("mode_global", "全局模式", true, None);
+        let item_mode_direct = MenuItem::with_id("mode_direct", "直连模式", true, None);
+        let _ = mode_menu.append(&item_mode_rule);
+        let _ = mode_menu.append(&item_mode_global);
+        let _ = mode_menu.append(&item_mode_direct);
         #[cfg(windows)]
         let item_toggle_sys =
             MenuItem::with_id("toggle_sysproxy", "切换 Windows 系统代理", true, None);
@@ -797,6 +858,7 @@ fn run_desktop_shell(
         let _ = menu.append(&item_show);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&item_toggle_core);
+        let _ = menu.append(&mode_menu);
         #[cfg(windows)]
         let _ = menu.append(&item_toggle_sys);
         let _ = menu.append(&item_browser);
@@ -820,6 +882,15 @@ fn run_desktop_shell(
             }
             "toggle_core" => {
                 let _ = p_menu.send_event(AppEvent::ToggleCore);
+            }
+            "mode_rule" => {
+                let _ = p_menu.send_event(AppEvent::SwitchMode("rule".to_string()));
+            }
+            "mode_global" => {
+                let _ = p_menu.send_event(AppEvent::SwitchMode("global".to_string()));
+            }
+            "mode_direct" => {
+                let _ = p_menu.send_event(AppEvent::SwitchMode("direct".to_string()));
             }
             #[cfg(windows)]
             "toggle_sysproxy" => {
@@ -864,6 +935,29 @@ fn run_desktop_shell(
         });
     }
 
+    let quit_in_flight = Arc::new(AtomicBool::new(false));
+    let spawn_quit = {
+        let proxy_done = proxy.clone();
+        let quit_flag = quit_in_flight.clone();
+        move |st: AppState| {
+            if quit_flag
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            let p = proxy_done.clone();
+            std::thread::spawn(move || match st.close_core_and_restore_proxy() {
+                Ok(()) => {
+                    let _ = p.send_event(AppEvent::ExitConfirmed);
+                }
+                Err(err) => {
+                    let _ = p.send_event(AppEvent::ExitFailed(err));
+                }
+            });
+        }
+    };
+
     let state_loop = state.clone();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -876,45 +970,59 @@ fn run_desktop_shell(
                 if has_tray && !close_quits {
                     window.set_visible(false);
                 } else {
-                    if state_loop.close_core_and_restore_proxy().is_ok() {
-                        state_loop.shutdown.store(true, Ordering::Relaxed);
-                        remove_runtime_info(&data_dir);
-                        *control_flow = ControlFlow::Exit;
-                    } else {
-                        eprintln!("lxseek-desktop: core shutdown not confirmed; retry quit");
-                    }
+                    spawn_quit(state_loop.clone());
                 }
             }
             Event::UserEvent(ev) => match ev {
                 AppEvent::ShowWindow => {
                     window.set_minimized(false);
                     window.set_visible(true);
+                    #[cfg(windows)]
+                    {
+                        window.set_always_on_top(true);
+                        window.set_focus();
+                        window.set_always_on_top(false);
+                    }
+                    #[cfg(not(windows))]
                     window.set_focus();
                 }
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 AppEvent::ToggleCore => {
-                    match state_loop.core.snapshot().phase {
-                        "control-verified" | "uncertain" => {
-                            if let Err(e) = state_loop.stop_core_and_restore_proxy() {
-                                state_loop.core.append_log(&format!("托盘停止失败: {e}"));
+                    let st = state_loop.clone();
+                    std::thread::spawn(move || {
+                        match st.core.snapshot().phase {
+                            "control-verified" | "uncertain" => {
+                                if let Err(e) = st.stop_core_and_restore_proxy() {
+                                    st.core.append_log(&format!("托盘停止失败: {e}"));
+                                }
                             }
-                        }
-                        "stopped" => {
-                            if let Err(e) = state_loop.start_active_core() {
-                                state_loop.core.append_log(&format!("托盘启动失败: {e}"));
+                            "stopped" => {
+                                if let Err(e) = st.start_active_core() {
+                                    st.core.append_log(&format!("托盘启动失败: {e}"));
+                                }
                             }
+                            _ => {}
                         }
-                        _ => {}
-                    }
-                    (state_loop.on_sync_tray)();
+                        (st.on_sync_tray)();
+                    });
+                }
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                AppEvent::SwitchMode(mode) => {
+                    let st = state_loop.clone();
+                    std::thread::spawn(move || {
+                        if let Err(e) = st.switch_tray_mode(&mode) {
+                            st.core.append_log(&format!("切换模式失败: {e}"));
+                        }
+                    });
                 }
                 #[cfg(windows)]
                 AppEvent::ToggleSysProxy => {
-                    if let Err(e) = state_loop.toggle_tray_sysproxy() {
-                        state_loop
-                            .core
-                            .append_log(&format!("系统代理切换失败: {e}"));
-                    }
+                    let st = state_loop.clone();
+                    std::thread::spawn(move || {
+                        if let Err(e) = st.toggle_tray_sysproxy() {
+                            st.core.append_log(&format!("系统代理切换失败: {e}"));
+                        }
+                    });
                 }
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 AppEvent::OpenBrowser => {
@@ -929,9 +1037,14 @@ fn run_desktop_shell(
                         } else {
                             ""
                         };
+                        let mode_zh = match s.mode.as_str() {
+                            "global" => "全局",
+                            "direct" => "直连",
+                            _ => "规则",
+                        };
                         let tip = match state_loop.core.snapshot().phase {
                             "control-verified" => {
-                                format!("蓝星网络 · 运行中 (端口 {}){sp_suffix}", s.mixed_port)
+                                format!("蓝星网络 · 运行中 ({mode_zh} / 端口 {}){sp_suffix}", s.mixed_port)
                             }
                             "starting" => "蓝星网络 · 正在启动".to_string(),
                             "stopping" => "蓝星网络 · 正在停止".to_string(),
@@ -942,13 +1055,20 @@ fn run_desktop_shell(
                     }
                 }
                 AppEvent::Quit => {
-                    if state_loop.close_core_and_restore_proxy().is_ok() {
-                        state_loop.shutdown.store(true, Ordering::Relaxed);
-                        remove_runtime_info(&data_dir);
-                        *control_flow = ControlFlow::Exit;
-                    } else {
-                        eprintln!("lxseek-desktop: core shutdown not confirmed; retry quit");
-                    }
+                    spawn_quit(state_loop.clone());
+                }
+                AppEvent::ExitConfirmed => {
+                    state_loop.shutdown.store(true, Ordering::Relaxed);
+                    remove_runtime_info(&data_dir);
+                    *control_flow = ControlFlow::Exit;
+                }
+                AppEvent::ExitFailed(err) => {
+                    quit_in_flight.store(false, Ordering::SeqCst);
+                    eprintln!("lxseek-desktop: core shutdown not confirmed: {err}");
+                    startup_notice(
+                        true,
+                        "未能确认代理核心已停止或系统代理已恢复，请稍后重试退出。",
+                    );
                 }
             },
             Event::LoopDestroyed => {

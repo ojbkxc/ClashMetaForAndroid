@@ -273,16 +273,44 @@ pub(super) fn handle_profiles_api(stream: &mut TcpStream, req: &ParsedRequest, s
             let Some(obj) = parse_json_obj(&req.body) else {
                 return bad_json(stream);
             };
-            let (Some(name), Some(url), Some(yaml)) = (
+            let (Some(name), Some(url), Some(yaml), Some(use_proxy_opt)) = (
                 opt_default_str(&obj, "name", ""),
                 opt_default_str(&obj, "url", ""),
                 opt_default_str(&obj, "yaml", ""),
+                opt_bool(&obj, "use_proxy"),
             ) else {
                 return bad_json(stream);
             };
             let res = if !url.trim().is_empty() {
-                state.profiles.import_url(name, url)
+                let proxy_port = match use_proxy_opt {
+                    Some(false) => None,
+                    Some(true) => {
+                        let s = state.profiles.load_settings();
+                        (state.core.is_running() && s.mixed_port != 0).then_some(s.mixed_port)
+                    }
+                    None => state.active_sub_proxy_port(),
+                };
+                match crate::profiles::ProfileStore::prepare_url_with_proxy(name, url, proxy_port) {
+                    Ok(prepared) => {
+                        let _guard = match state.transition() {
+                            Ok(g) => g,
+                            Err(e) => return write_409(stream, &e),
+                        };
+                        if let Err(e) = state.mutation_allowed() {
+                            return write_409(stream, &e);
+                        }
+                        state.profiles.commit_prepared_url(prepared)
+                    }
+                    Err(e) => Err(e),
+                }
             } else {
+                let _guard = match state.transition() {
+                    Ok(g) => g,
+                    Err(e) => return write_409(stream, &e),
+                };
+                if let Err(e) = state.mutation_allowed() {
+                    return write_409(stream, &e);
+                }
                 state.profiles.import_yaml(name, yaml, None)
             };
             match res {
@@ -308,7 +336,27 @@ pub(super) fn handle_profiles_api(stream: &mut TcpStream, req: &ParsedRequest, s
             let Some(id) = req_str(&obj, "id") else {
                 return bad_json(stream);
             };
-            let meta = match state.profiles.refresh(id) {
+            let source_url = match state.profiles.source_url_for(id) {
+                Ok(u) => u,
+                Err(e) => return write_400(stream, &e),
+            };
+            let proxy_port = state.active_sub_proxy_port();
+            let prepared = match crate::profiles::ProfileStore::prepare_url_with_proxy(
+                "",
+                &source_url,
+                proxy_port,
+            ) {
+                Ok(p) => p,
+                Err(e) => return write_400(stream, &e),
+            };
+            let _guard = match state.transition() {
+                Ok(g) => g,
+                Err(e) => return write_409(stream, &e),
+            };
+            if let Err(e) = state.mutation_allowed() {
+                return write_409(stream, &e);
+            }
+            let meta = match state.profiles.commit_refreshed_profile(id, prepared, None) {
                 Ok(m) => m,
                 Err(e) => return write_400(stream, &e),
             };
@@ -395,6 +443,147 @@ pub(super) fn handle_profiles_api(stream: &mut TcpStream, req: &ParsedRequest, s
 }
 
 #[inline(never)]
+pub(super) fn handle_v2board_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/v2board/status") => {
+            write_200(stream, &state.v2board.status());
+        }
+        ("POST", "/api/v2board/logout") => {
+            match state.v2board.logout() {
+                Ok(()) => write_200(stream, &state.state_json()),
+                Err(e) => write_400(stream, &e),
+            }
+        }
+        ("POST", "/api/v2board/login") => {
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return bad_json(stream);
+            };
+            let (Some(email), Some(password), Some(origin_opt), Some(use_proxy_opt)) = (
+                req_str(&obj, "email"),
+                req_str(&obj, "password"),
+                opt_str(&obj, "origin"),
+                opt_bool(&obj, "use_proxy"),
+            ) else {
+                return bad_json(stream);
+            };
+            let proxy_port = match use_proxy_opt {
+                Some(false) => None,
+                Some(true) => {
+                    let s = state.profiles.load_settings();
+                    (state.core.is_running() && s.mixed_port != 0).then_some(s.mixed_port)
+                }
+                None => state.active_sub_proxy_port(),
+            };
+            let (_public, sub_url) = match state.v2board.login(origin_opt.as_deref(), email, password, proxy_port) {
+                Ok(res) => res,
+                Err(e) => return write_400(stream, &e),
+            };
+            let mut sync_error: Option<String> = None;
+            let mut reloaded = false;
+            if let Some(ref url) = sub_url {
+                let prepared_res = crate::profiles::ProfileStore::prepare_url_with_proxy(
+                    "蓝星订阅",
+                    url,
+                    proxy_port,
+                );
+                match prepared_res {
+                    Ok(prepared) => {
+                        let _guard = match state.transition() {
+                            Ok(g) => g,
+                            Err(e) => return write_409(stream, &e),
+                        };
+                        if let Err(e) = state.mutation_allowed() {
+                            return write_409(stream, &e);
+                        }
+                        let existing_id = state.v2board.bound_profile_id();
+                        match state.profiles.commit_bound_profile(existing_id.as_deref(), prepared) {
+                            Ok(meta) => {
+                                let _ = state.v2board.set_bound_profile_id(&meta.id);
+                                if state.core.is_running() {
+                                    match state.start_active_core_locked() {
+                                        Ok(_) => reloaded = true,
+                                        Err(e) => sync_error = Some(format!("订阅已更新，但核心重连失败: {e}")),
+                                    }
+                                }
+                            }
+                            Err(e) => sync_error = Some(e),
+                        }
+                    }
+                    Err(e) => sync_error = Some(e),
+                }
+            }
+            write_200(
+                stream,
+                &json_obj(&mut [
+                    ("ok", Value::Bool(true)),
+                    ("v2board", state.v2board.status()),
+                    ("reloaded", Value::Bool(reloaded)),
+                    ("sync_error", sync_error.map_or(Value::Null, Value::String)),
+                    ("state", state.state_json()),
+                ]),
+            );
+        }
+        ("POST", "/api/v2board/sync") => {
+            let proxy_port = state.active_sub_proxy_port();
+            let (_public, sub_url) = match state.v2board.sync(proxy_port) {
+                Ok(res) => res,
+                Err(e) => return write_400(stream, &e),
+            };
+            let mut sync_error: Option<String> = None;
+            let mut reloaded = false;
+            if let Some(ref url) = sub_url {
+                match crate::profiles::ProfileStore::prepare_url_with_proxy(
+                    "蓝星订阅",
+                    url,
+                    proxy_port,
+                ) {
+                    Ok(prepared) => {
+                        let _guard = match state.transition() {
+                            Ok(g) => g,
+                            Err(e) => return write_409(stream, &e),
+                        };
+                        if let Err(e) = state.mutation_allowed() {
+                            return write_409(stream, &e);
+                        }
+                        let existing_id = state.v2board.bound_profile_id();
+                        match state.profiles.commit_bound_profile(existing_id.as_deref(), prepared) {
+                            Ok(meta) => {
+                                let _ = state.v2board.set_bound_profile_id(&meta.id);
+                                let is_active = state
+                                    .profiles
+                                    .load_settings()
+                                    .active_profile_id
+                                    .as_deref()
+                                    == Some(meta.id.as_str());
+                                if is_active && state.core.is_running() {
+                                    match state.start_active_core_locked() {
+                                        Ok(_) => reloaded = true,
+                                        Err(e) => sync_error = Some(format!("订阅已更新，但核心重连失败: {e}")),
+                                    }
+                                }
+                            }
+                            Err(e) => sync_error = Some(e),
+                        }
+                    }
+                    Err(e) => sync_error = Some(e),
+                }
+            }
+            write_200(
+                stream,
+                &json_obj(&mut [
+                    ("ok", Value::Bool(true)),
+                    ("v2board", state.v2board.status()),
+                    ("reloaded", Value::Bool(reloaded)),
+                    ("sync_error", sync_error.map_or(Value::Null, Value::String)),
+                    ("state", state.state_json()),
+                ]),
+            );
+        }
+        _ => write_err(stream, "404 Not Found", "API route not found"),
+    }
+}
+
+#[inline(never)]
 pub(super) fn handle_settings_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
     let Some(obj) = parse_json_obj(&req.body) else {
         return bad_json(stream);
@@ -407,6 +596,9 @@ pub(super) fn handle_settings_api(stream: &mut TcpStream, req: &ParsedRequest, s
         Some(theme),
         Some(auto_start_core),
         Some(auto_sysproxy),
+        Some(tun_enabled),
+        Some(use_proxy_for_sub),
+        Some(sysproxy_bypass),
     ) = (
         opt_u16(&obj, "mixed_port"),
         opt_bool(&obj, "allow_lan"),
@@ -415,12 +607,16 @@ pub(super) fn handle_settings_api(stream: &mut TcpStream, req: &ParsedRequest, s
         opt_str(&obj, "theme"),
         opt_bool(&obj, "auto_start_core"),
         opt_bool(&obj, "auto_sysproxy"),
+        opt_bool(&obj, "tun_enabled"),
+        opt_bool(&obj, "use_proxy_for_sub"),
+        opt_str(&obj, "sysproxy_bypass"),
     )
     else {
         return bad_json(stream);
     };
     let mut settings = state.profiles.load_settings();
     let mut restart_core = false;
+    let mut bypass_changed = false;
     if let Some(p) = mixed_port {
         if p != settings.mixed_port {
             settings.mixed_port = p;
@@ -448,8 +644,34 @@ pub(super) fn handle_settings_api(stream: &mut TcpStream, req: &ParsedRequest, s
     if let Some(auto_sp) = auto_sysproxy {
         settings.auto_sysproxy = auto_sp;
     }
+    if let Some(tun) = tun_enabled {
+        if tun != settings.tun_enabled {
+            settings.tun_enabled = tun;
+            restart_core = true;
+        }
+    }
+    if let Some(use_proxy) = use_proxy_for_sub {
+        settings.use_proxy_for_sub = use_proxy;
+    }
+    if let Some(bypass) = sysproxy_bypass {
+        if bypass != settings.sysproxy_bypass {
+            settings.sysproxy_bypass = bypass;
+            bypass_changed = true;
+        }
+    }
     if let Err(e) = state.profiles.save_settings(&settings) {
         return write_400(stream, &e);
+    }
+    if bypass_changed {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            sysproxy::set_custom_bypass(&settings.sysproxy_bypass);
+            if sysproxy::is_managed_by_us() {
+                if let Err(e) = sysproxy::set_enabled(true, settings.mixed_port) {
+                    state.core.append_log(&format!("更新系统代理绕过规则失败: {e}"));
+                }
+            }
+        }
     }
     if restart_core && state.core.is_running() {
         if let Err(e) = state.start_active_core_locked() {

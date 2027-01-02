@@ -21,6 +21,9 @@ pub struct AppSettings {
     pub theme: String,
     pub auto_start_core: bool,
     pub auto_sysproxy: bool,
+    pub tun_enabled: bool,
+    pub use_proxy_for_sub: bool,
+    pub sysproxy_bypass: String,
     pub active_profile_id: Option<String>,
 }
 
@@ -46,6 +49,10 @@ fn default_theme() -> String {
     "system".to_string()
 }
 
+fn default_empty_string() -> String {
+    String::new()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -57,6 +64,9 @@ impl Default for AppSettings {
             theme: default_theme(),
             auto_start_core: default_auto_start_core(),
             auto_sysproxy: false,
+            tun_enabled: false,
+            use_proxy_for_sub: false,
+            sysproxy_bypass: String::new(),
             active_profile_id: None,
         }
     }
@@ -108,6 +118,9 @@ impl AppSettings {
             ("theme", Value::String(self.theme.clone())),
             ("auto_start_core", Value::Bool(self.auto_start_core)),
             ("auto_sysproxy", Value::Bool(self.auto_sysproxy)),
+            ("tun_enabled", Value::Bool(self.tun_enabled)),
+            ("use_proxy_for_sub", Value::Bool(self.use_proxy_for_sub)),
+            ("sysproxy_bypass", Value::String(self.sysproxy_bypass.clone())),
             ("active_profile_id", self.active_profile_id.clone().map_or(Value::Null, Value::String)),
         ])
     }
@@ -124,6 +137,9 @@ impl AppSettings {
             theme: opt_field_str(obj, "theme", default_theme)?,
             auto_start_core: opt_field_bool(obj, "auto_start_core", default_auto_start_core())?,
             auto_sysproxy: opt_field_bool(obj, "auto_sysproxy", false)?,
+            tun_enabled: opt_field_bool(obj, "tun_enabled", false)?,
+            use_proxy_for_sub: opt_field_bool(obj, "use_proxy_for_sub", false)?,
+            sysproxy_bypass: opt_field_str(obj, "sysproxy_bypass", default_empty_string)?,
             active_profile_id: opt_field_opt_str(obj, "active_profile_id")?,
         })
     }
@@ -346,6 +362,11 @@ impl ProfileStore {
         if !matches!(settings.theme.as_str(), "system" | "light" | "dark") {
             return Err("theme must be system, light, or dark".to_string());
         }
+        if settings.sysproxy_bypass.len() > 2048
+            || settings.sysproxy_bypass.chars().any(char::is_control)
+        {
+            return Err("系统代理绕过列表无效或超过长度上限".to_string());
+        }
         if let Some(ref id) = settings.active_profile_id {
             validate_profile_id(id)?;
         }
@@ -466,45 +487,127 @@ impl ProfileStore {
         Ok(meta)
     }
 
+    #[cfg(test)]
     pub fn import_url(&self, name: &str, raw_url: &str) -> Result<ProfileMeta, String> {
-        let fetched = fetch_subscription_url(raw_url)?;
+        let prepared = Self::prepare_url_with_proxy(name, raw_url, None)?;
+        self.commit_prepared_url(prepared)
+    }
+
+    pub fn prepare_url_with_proxy(
+        name: &str,
+        raw_url: &str,
+        proxy_port: Option<u16>,
+    ) -> Result<PreparedRemoteProfile, String> {
+        let fetched = fetch_subscription_url_with_proxy(raw_url, proxy_port)?;
         let normalized = normalize_subscription_payload(&fetched.body, Origin::Fetched)?;
         let inferred_name = if name.trim().is_empty() {
             fetched.url.host_str().unwrap_or("Subscription").to_string()
         } else {
             name.trim().to_string()
         };
+        Ok(PreparedRemoteProfile {
+            name: inferred_name,
+            normalized,
+            source_url: fetched.url.to_string(),
+            subscription_info: fetched.info,
+        })
+    }
+
+    pub fn commit_prepared_url(
+        &self,
+        prepared: PreparedRemoteProfile,
+    ) -> Result<ProfileMeta, String> {
         self.store_new_profile(
-            &inferred_name,
-            &normalized,
-            Some(fetched.url.to_string()),
-            fetched.info,
+            &prepared.name,
+            &prepared.normalized,
+            Some(prepared.source_url),
+            prepared.subscription_info,
         )
     }
 
-    pub fn refresh(&self, id: &str) -> Result<ProfileMeta, String> {
+    pub fn source_url_for(&self, id: &str) -> Result<String, String> {
+        validate_profile_id(id)?;
+        let list = self.list();
+        let meta = list
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "profile not found".to_string())?;
+        meta.source_url
+            .ok_or_else(|| "该配置为本地导入，没有可更新的订阅链接".to_string())
+    }
+
+    pub fn commit_refreshed_profile(
+        &self,
+        id: &str,
+        prepared: PreparedRemoteProfile,
+        override_source_url: Option<String>,
+    ) -> Result<ProfileMeta, String> {
         validate_profile_id(id)?;
         let mut list = self.list();
         let idx = list
             .iter()
             .position(|p| p.id == id)
             .ok_or_else(|| "profile not found".to_string())?;
-        let source_url = list[idx]
-            .source_url
-            .clone()
-            .ok_or_else(|| "该配置为本地导入，没有可更新的订阅链接".to_string())?;
-        let fetched = fetch_subscription_url(&source_url)?;
-        let normalized = normalize_subscription_payload(&fetched.body, Origin::Fetched)?;
         let path = self.profile_yaml_path(id)?;
-        atomic_write(&path, normalized.as_bytes())?;
-        list[idx].bytes = normalized.len();
+        atomic_write(&path, prepared.normalized.as_bytes())?;
+        list[idx].bytes = prepared.normalized.len();
         list[idx].updated_at_epoch = now_epoch();
-        if fetched.info.is_some() {
-            list[idx].subscription_info = fetched.info;
+        if let Some(url) = override_source_url {
+            list[idx].source_url = Some(url);
+        }
+        if prepared.subscription_info.is_some() {
+            list[idx].subscription_info = prepared.subscription_info;
         }
         let updated = list[idx].clone();
         self.save_index(&list)?;
         Ok(updated)
+    }
+
+    pub fn commit_bound_profile(
+        &self,
+        existing_id: Option<&str>,
+        prepared: PreparedRemoteProfile,
+    ) -> Result<ProfileMeta, String> {
+        if let Some(id) = existing_id {
+            if self.list().iter().any(|p| p.id == id) {
+                let source = prepared.source_url.clone();
+                let updated = self.commit_refreshed_profile(id, prepared, Some(source))?;
+                let mut settings = self.load_settings();
+                if settings.active_profile_id.is_none() {
+                    settings.active_profile_id = Some(updated.id.clone());
+                    let _ = self.save_settings(&settings);
+                }
+                return Ok(updated);
+            }
+        }
+        let created = self.commit_prepared_url(prepared)?;
+        let mut settings = self.load_settings();
+        settings.active_profile_id = Some(created.id.clone());
+        let _ = self.save_settings(&settings);
+        Ok(created)
+    }
+
+    #[cfg(test)]
+    pub fn refresh(&self, id: &str) -> Result<ProfileMeta, String> {
+        let source_url = self.source_url_for(id)?;
+        let prepared = Self::prepare_url_with_proxy("", &source_url, None)?;
+        self.commit_refreshed_profile(id, prepared, None)
+    }
+
+    pub fn remote_profiles_due_for_sync(&self, now: u64, fallback_interval_hours: Option<u64>) -> Vec<(String, String)> {
+        self.list()
+            .into_iter()
+            .filter_map(|p| {
+                let url = p.source_url?;
+                let interval_hours = p
+                    .subscription_info
+                    .as_ref()
+                    .and_then(|info| info.update_interval_hours)
+                    .or(fallback_interval_hours)?;
+                let interval_secs = interval_hours.saturating_mul(3600).max(3600);
+                (now.saturating_sub(p.updated_at_epoch) >= interval_secs).then_some((p.id, url))
+            })
+            .collect()
     }
 
     pub fn select(&self, id: &str) -> Result<ProfileMeta, String> {
@@ -949,6 +1052,14 @@ pub fn parse_subscription_headers(
     any.then_some(info)
 }
 
+#[derive(Clone, Debug)]
+pub struct PreparedRemoteProfile {
+    pub name: String,
+    pub normalized: String,
+    pub source_url: String,
+    pub subscription_info: Option<SubscriptionInfo>,
+}
+
 struct FetchedSubscription {
     url: url::Url,
     body: String,
@@ -974,24 +1085,36 @@ fn validate_subscription_url(url: &url::Url) -> Result<(), String> {
     }
 }
 
-fn same_origin(a: &url::Url, b: &url::Url) -> bool {
-    a.scheme() == b.scheme()
-        && a.host_str() == b.host_str()
-        && a.port_or_known_default() == b.port_or_known_default()
+fn redirect_allowed(origin: &url::Url, next: &url::Url) -> bool {
+    if origin.scheme() == "https" {
+        return next.scheme() == "https" || is_loopback_host(next);
+    }
+    is_loopback_host(next)
 }
 
+#[cfg(test)]
 fn fetch_subscription_url(raw_url: &str) -> Result<FetchedSubscription, String> {
+    fetch_subscription_url_with_proxy(raw_url, None)
+}
+
+fn fetch_subscription_url_with_proxy(
+    raw_url: &str,
+    proxy_port: Option<u16>,
+) -> Result<FetchedSubscription, String> {
     let origin = url::Url::parse(raw_url.trim()).map_err(|e| format!("订阅链接格式无效: {e}"))?;
     validate_subscription_url(&origin)?;
 
-    // Explicit no-proxy direct client with manual same-origin redirects (< 5 hops)
-    // and one safe transport retry before response body read (aligned with Go S1).
-    let agent = ureq::AgentBuilder::new()
+    let mut builder = ureq::AgentBuilder::new()
         .try_proxy_from_env(false)
         .redirects(0)
         .timeout_connect(Duration::from_secs(10))
-        .timeout(FETCH_TIMEOUT)
-        .build();
+        .timeout(FETCH_TIMEOUT);
+    if let Some(port) = proxy_port.filter(|p| *p != 0) {
+        let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{port}"))
+            .map_err(|_| "订阅代理端口无效".to_string())?;
+        builder = builder.proxy(proxy);
+    }
+    let agent = builder.build();
 
     let mut current = origin.clone();
     for hop in 0..=MAX_REDIRECTS {
@@ -1008,8 +1131,8 @@ fn fetch_subscription_url(raw_url: &str) -> Result<FetchedSubscription, String> 
                 .join(location)
                 .map_err(|_| "订阅重定向地址无效".to_string())?;
             validate_subscription_url(&next)?;
-            if !same_origin(&origin, &next) {
-                return Err("已拒绝跨源订阅重定向".to_string());
+            if !redirect_allowed(&origin, &next) {
+                return Err("已拒绝不安全的订阅重定向".to_string());
             }
             current = next;
             continue;
@@ -1314,6 +1437,48 @@ mod tests {
         assert_eq!(meta.id, remote.id);
         assert_eq!(yaml_after, original_yaml.trim());
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn redirect_policy_allows_https_cross_origin_and_blocks_downgrade() {
+        let origin = url::Url::parse("https://panel.example.com/sub").unwrap();
+        let same = url::Url::parse("https://panel.example.com/v2/sub").unwrap();
+        let cdn = url::Url::parse("https://cdn.other.example/sub.yaml").unwrap();
+        let http_remote = url::Url::parse("http://insecure.example/sub.yaml").unwrap();
+        let http_local = url::Url::parse("http://127.0.0.1:8080/sub.yaml").unwrap();
+        assert!(redirect_allowed(&origin, &same));
+        assert!(redirect_allowed(&origin, &cdn));
+        assert!(!redirect_allowed(&origin, &http_remote));
+        assert!(redirect_allowed(&origin, &http_local));
+
+        let local_origin = url::Url::parse("http://127.0.0.1:9000/sub").unwrap();
+        assert!(!redirect_allowed(&local_origin, &cdn));
+        assert!(redirect_allowed(&local_origin, &http_local));
+    }
+
+    #[test]
+    fn settings_persist_new_fields_and_reject_invalid_bypass() {
+        let dir = temp_dir("settings-new-fields");
+        let store = ProfileStore::new(dir.clone()).unwrap();
+        let mut s = AppSettings::from_json_slice(b"{}").unwrap();
+        assert!(!s.tun_enabled);
+        assert!(!s.use_proxy_for_sub);
+        assert!(s.sysproxy_bypass.is_empty());
+
+        s.tun_enabled = true;
+        s.use_proxy_for_sub = true;
+        s.sysproxy_bypass = "example.com;*.local".to_string();
+        store.save_settings(&s).unwrap();
+        let loaded = store.load_settings();
+        assert!(loaded.tun_enabled);
+        assert!(loaded.use_proxy_for_sub);
+        assert_eq!(loaded.sysproxy_bypass, "example.com;*.local");
+
+        s.sysproxy_bypass = "bad\nentry".to_string();
+        assert!(store.save_settings(&s).is_err());
+        s.sysproxy_bypass = "a".repeat(2049);
+        assert!(store.save_settings(&s).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 }

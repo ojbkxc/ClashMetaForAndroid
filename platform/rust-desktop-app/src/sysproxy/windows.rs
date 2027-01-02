@@ -264,12 +264,13 @@ pub fn set_enabled(enabled: bool, mixed_port: u16) -> Result<SysProxyStatus, Str
                 persist_backup(&old)?;
                 *guard = Some(OwnedBackup::new(old));
             }
+            let bypass = super::windows_bypass_list(PROXY_OVERRIDE, &super::custom_bypass());
             let expected = Backup {
                 enable: Some(1), server: Some(format!("127.0.0.1:{mixed_port}")),
-                override_list: Some(PROXY_OVERRIDE.to_string()),
+                override_list: Some(bypass.clone()),
             };
             write_sz(hkey, "ProxyServer", expected.server.as_deref().unwrap())?;
-            write_sz(hkey, "ProxyOverride", PROXY_OVERRIDE)?;
+            write_sz(hkey, "ProxyOverride", &bypass)?;
             write_dword(hkey, "ProxyEnable", 1)?;
             if snapshot(hkey)? != expected { return Err("system proxy enable readback mismatch".into()); }
             notify_wininet()

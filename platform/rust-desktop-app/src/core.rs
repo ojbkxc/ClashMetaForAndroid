@@ -395,6 +395,7 @@ impl CoreSupervisor {
             None,
             None,
             &[],
+            false,
         )
     }
 
@@ -409,6 +410,7 @@ impl CoreSupervisor {
         mode: &str,
         history_requested: bool,
         local_routes: &[crate::local_routes::LocalRouteRule],
+        tun_enabled: bool,
     ) -> Result<CoreSnapshot, String> {
         let ledger = if history_requested {
             profile_ledger::LedgerMode::SitesAndLeafOutbounds
@@ -428,6 +430,7 @@ impl CoreSupervisor {
             None,
             Some((profile_id, ledger)),
             local_routes,
+            tun_enabled,
         )
     }
 
@@ -454,6 +457,7 @@ impl CoreSupervisor {
             None,
             None,
             &[],
+            false,
         )
     }
 
@@ -477,6 +481,7 @@ impl CoreSupervisor {
             Some(binary),
             None,
             &[],
+            false,
         )
     }
 
@@ -512,6 +517,7 @@ impl CoreSupervisor {
         fixture_binary: Option<&Path>,
         profile_history: Option<(&str, profile_ledger::LedgerMode)>,
         local_routes: &[crate::local_routes::LocalRouteRule],
+        tun_enabled: bool,
     ) -> Result<CoreSnapshot, String> {
         let _transaction = self.owner.gate.begin_start().map_err(str::to_string)?;
         #[cfg(any(test, feature = "website-policy-preview"))]
@@ -565,7 +571,7 @@ impl CoreSupervisor {
         let mut patched = if let Some(config) = candidate_config {
             config
         } else if let Some((profile_id, requested)) = profile_history {
-                match prepare_profile_history_runtime_with_routes(
+                match prepare_profile_history_runtime_full(
                     &self.data_dir,
                     profile_id,
                     raw_yaml,
@@ -576,6 +582,7 @@ impl CoreSupervisor {
                     &secret,
                     requested,
                     local_routes,
+                    tun_enabled,
                 ) {
                     ProfileHistoryRuntimePlan::Normalized {
                         config,
@@ -605,7 +612,16 @@ impl CoreSupervisor {
                     }
                 }
             } else {
-                prepare_runtime_yaml(raw_yaml, mixed_port, allow_lan, mode, controller_port, &secret)
+                prepare_runtime_yaml_with_routes(
+                    raw_yaml,
+                    mixed_port,
+                    allow_lan,
+                    mode,
+                    controller_port,
+                    &secret,
+                    local_routes,
+                    tun_enabled,
+                )
             };
 
         // Isolated runtime preparation and offline validation must use the
@@ -624,6 +640,10 @@ impl CoreSupervisor {
             } else {
                 fs::create_dir_all(work).map_err(|e| format!("无法创建核心工作目录: {e}"))?;
                 let _ = stage_geo_files(&self.data_dir, work);
+            }
+            #[cfg(windows)]
+            if tun_enabled {
+                stage_wintun_dll(&bin, &self.data_dir, work)?;
             }
             let runtime = work.join("runtime.yaml");
             if home.is_some() {
@@ -692,7 +712,16 @@ impl CoreSupervisor {
             // The first plan proved this profile normalized. Its ordinary
             // runtime explicitly disables the native ledger, never enables
             // the legacy shared database by default.
-            patched = prepare_runtime_yaml(raw_yaml, mixed_port, allow_lan, mode, controller_port, &secret);
+            patched = prepare_runtime_yaml_with_routes(
+                raw_yaml,
+                mixed_port,
+                allow_lan,
+                mode,
+                controller_port,
+                &secret,
+                local_routes,
+                tun_enabled,
+            );
             validated = validate(&work_dir, &patched, None);
         }
         let runtime_yaml = match validated {
@@ -806,7 +835,11 @@ impl CoreSupervisor {
                 Err(_) => false,
             };
             if !alive {
-                reason = "核心启动期间已退出或状态无法核实".into();
+                reason = if tun_enabled && self.logs_mention_tun_failure() {
+                    "开启 TUN 虚拟网卡失败（需要管理员权限：Windows 请右键以管理员身份运行，Linux 请授予 cap_net_admin 权限）。可关闭 TUN 后改用系统代理模式。".into()
+                } else {
+                    "核心启动期间已退出或状态无法核实".into()
+                };
                 break;
             }
             if let Ok(version) = client.version() {
@@ -1058,16 +1091,56 @@ pub fn redact_log_line(line: &str, secret: Option<&str>) -> String {
     }
 }
 
+impl CoreSupervisor {
+    fn logs_mention_tun_failure(&self) -> bool {
+        let Ok(guard) = self.owner.inner.lock() else {
+            return false;
+        };
+        guard.logs.iter().rev().take(40).any(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.contains("permission")
+                || lower.contains("access is denied")
+                || lower.contains("operation not permitted")
+                || lower.contains("privilege")
+                || lower.contains("wintun")
+                || lower.contains("tun ")
+                || lower.contains("create tun")
+        })
+    }
+}
+
+#[cfg(windows)]
+fn stage_wintun_dll(bin: &Path, data_dir: &Path, work_dir: &Path) -> Result<(), String> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = bin.parent() {
+        candidates.push(dir.join("wintun.dll"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("wintun.dll"));
+        }
+    }
+    candidates.push(data_dir.join("wintun.dll"));
+    if let Some(src) = candidates.into_iter().find(|p| is_non_empty_file(p)) {
+        copy_if_changed(&src, &work_dir.join("wintun.dll"))?;
+        return Ok(());
+    }
+    Err("开启 TUN 虚拟网卡失败：未找到 wintun.dll，请将 wintun.dll 放在程序同目录或改用系统代理模式。".into())
+}
+
 mod runtime_config;
 #[cfg(test)]
-pub use runtime_config::patch_runtime_config;
-pub use runtime_config::prepare_runtime_yaml;
+pub use runtime_config::{patch_runtime_config, prepare_runtime_yaml};
+#[allow(unused_imports)]
+pub use runtime_config::prepare_runtime_yaml_with_routes;
 #[cfg(test)]
-pub(crate) use runtime_config::prepare_profile_history_runtime;
+pub(crate) use runtime_config::{
+    prepare_profile_history_runtime, prepare_profile_history_runtime_with_routes,
+};
 #[cfg(any(test, feature = "website-policy-preview"))]
 pub(crate) use runtime_config::split_top_level_json_entries;
 pub(crate) use runtime_config::{
-    prepare_profile_history_runtime_with_routes, ProfileHistoryRuntimePlan,
+    prepare_profile_history_runtime_full, ProfileHistoryRuntimePlan,
 };
 use runtime_config::*;
 

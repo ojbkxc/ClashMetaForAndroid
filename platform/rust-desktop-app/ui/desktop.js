@@ -27,6 +27,9 @@
   let dnsReadSerial = 0;
   let dnsBusy = false;
   let historySerial = 0, historyBusy = false, historyReceipt = null;
+  let globeInstance = null;
+  let globeStateVersion = 1;
+  let v2boardBusy = false;
   const EXIT_ROUTE_MUTATIONS = new Set([
     "/api/core/start", "/api/core/stop", "/api/mode", "/api/proxies/select",
     "/api/profiles/import", "/api/profiles/select", "/api/profiles/delete",
@@ -97,13 +100,15 @@
       !!proxyCatalogueScope && proxyCatalogueScope === proxyScope(currentState);
   }
 
-  function retireProxyCatalogue() {
+  function retireProxyCatalogue(keepDelays = false) {
     ++proxyReadSerial;
     proxiesData = null;
     proxyCatalogueScope = "";
     currentGroup = "";
-    nodeDelays.clear();
-    nodeDelayReads.clear();
+    if (!keepDelays) {
+      nodeDelays.clear();
+      nodeDelayReads.clear();
+    }
     proxyBatch = null;
     renderProxies();
   }
@@ -248,7 +253,7 @@
     $("website-preview-panel").hidden=!enabled;
     $("rules-capability-note").textContent=enabled
       ? "网站与国家草稿仅供本次会话试用；应用级分流暂不支持。订阅原规则优先。"
-      : "订阅规则可查看；暂不支持单独设置网站、应用、节点或国家路线。节点页可选择订阅代理组的出口。";
+      : "支持按软件进程名（PROCESS-NAME）、程序路径（PROCESS-PATH）与网站域名添加本地分流规则，订阅原规则仍优先；软件进程规则需在 TUN 或本机进程可见模式下生效，修改后若核心已连接将自动重载。";
     if (!enabled) return;
     const editable=previewEditable();
     $("btn-preview-inspect").disabled=!previewScope(currentState)||previewBusy||previewDirty;
@@ -431,13 +436,13 @@
     return epoch === telemetryEpoch && serial === latest && telemetryMutations === 0;
   }
 
-  function retireTelemetry() {
+  function retireTelemetry(keepDelays = false) {
     ++telemetryEpoch;
     ++stateReadSerial;
     ++connectionReadSerial;
     ++trafficReadSerial;
     connectionsData = null;
-    retireProxyCatalogue();
+    retireProxyCatalogue(keepDelays);
     retireDnsCache();
     retireHistory();
     $("stat-speed").textContent = "—";
@@ -453,14 +458,18 @@
       invalidateExitProbe();
       telemetryMutations++;
       clearRules();
-      retireTelemetry();
+      retireTelemetry(path === "/api/proxies/select");
     }
     try {
       const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
       if (token) headers["X-Lxseek-Token"] = token;
       const res = await fetch(path, Object.assign({}, opts, { headers }));
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) {
+        const err = new Error(data.error || `HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
       return data;
     } finally {
       if (mutatesRoute) {
@@ -468,6 +477,202 @@
         telemetryMutations--;
       }
     }
+  }
+
+  function buildGlobeModel() {
+    const st = currentState;
+    const core = st?.core || {};
+    const running = Boolean(core.running && !core.closing && (core.phase == null || core.phase === "control-verified"));
+    const settings = st?.settings || {};
+    const cat = proxyCatalogueCurrent(proxiesData) ? proxiesData : null;
+    const receipt = cat?.regionModel;
+    const validRegion = receipt?.version === 1 && Array.isArray(receipt.order) &&
+      receipt.nodes && typeof receipt.nodes === "object" && !Array.isArray(receipt.nodes);
+    const regions = validRegion ? receipt.order.map((id) => ({ id })) : [];
+    const rows = [];
+    let selectedId = "";
+    if (cat?.proxies && validRegion) {
+      const map = cat.proxies;
+      const activeGroup = (currentGroup && map[currentGroup]) ||
+        Object.values(map).find((p) => p && Array.isArray(p.all) && p.all.length > 0 && p.name !== "GLOBAL");
+      const nowName = activeGroup?.now || "";
+      if (nowName && Object.hasOwn(receipt.nodes, nowName)) selectedId = nowName;
+      for (const [name, info] of Object.entries(receipt.nodes)) {
+        if (!Array.isArray(info?.broad) || !info.broad.length) continue;
+        rows.push({ id: name, kind: "leaf", regionIds: info.broad.slice() });
+      }
+    }
+    const traffic = st?.traffic &&
+      Number.isFinite(st.traffic.upload_total) &&
+      Number.isFinite(st.traffic.download_total)
+      ? {
+          upload: Math.max(0, Math.floor(st.traffic.upload_total)),
+          download: Math.max(0, Math.floor(st.traffic.download_total)),
+        }
+      : null;
+    return {
+      connected: running,
+      access: running ? "verified" : "unverified",
+      capabilities: ["proxy_catalog", "traffic_totals"],
+      host: "desktop",
+      status: {
+        state: running ? "ready" : "idle",
+        mode: settings.mode || "rule",
+        writePending: telemetryMutations > 0,
+        token: {
+          owner: "desktop",
+          profile: { profile: st?.active_profile?.id || "", revision: "1" },
+          generation: String(core.pid || 0),
+          state_version: String(++globeStateVersion),
+        },
+      },
+      proxies: { regions, rows, selected: selectedId },
+      traffic,
+    };
+  }
+
+  function syncGlobeFallback() {
+    const fallback = $("hero-logo-fallback");
+    if (!fallback || !globeInstance?.element) return;
+    const ready = globeInstance.element.dataset?.texture === "ready";
+    fallback.hidden = ready;
+  }
+
+  function updateGlobe() {
+    if (!globeInstance) return;
+    try {
+      globeInstance.update(buildGlobeModel());
+      syncGlobeFallback();
+    } catch {
+      const fallback = $("hero-logo-fallback");
+      if (fallback) fallback.hidden = false;
+    }
+  }
+
+  window.__LXSEEK_ATTACH_GLOBE__ = (createHomeGlobe) => {
+    const orb = $("hero-orb");
+    if (!orb || typeof createHomeGlobe !== "function" || globeInstance) return;
+    try {
+      globeInstance = createHomeGlobe(buildGlobeModel());
+      if (globeInstance?.element && typeof orb.prepend === "function") {
+        orb.prepend(globeInstance.element);
+        if (typeof MutationObserver === "function") {
+          new MutationObserver(syncGlobeFallback).observe(globeInstance.element, {
+            attributes: true,
+            attributeFilter: ["data-texture"],
+          });
+        }
+        syncGlobeFallback();
+      }
+    } catch {
+      globeInstance = null;
+    }
+  };
+
+  function formatExpireDate(epochSec) {
+    if (typeof epochSec !== "number" || epochSec <= 0) return "";
+    const d = new Date(epochSec * 1000);
+    if (Number.isNaN(d.getTime())) return "";
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function renderV2Board(st) {
+    const v2 = st?.v2board || {};
+    const loggedIn = v2.logged_in === true;
+    const acctDot = $("v2board-account-dot");
+    const acctLabel = $("v2board-account-label");
+    const balancePill = $("v2board-balance-pill");
+    if (acctDot) acctDot.classList.toggle("online", loggedIn);
+    if (acctLabel) {
+      acctLabel.textContent = loggedIn ? (v2.email || "已登录") : "登录账户";
+    }
+    if (balancePill) {
+      if (loggedIn && typeof v2.balance_cents === "number") {
+        balancePill.textContent = `¥${(v2.balance_cents / 100).toFixed(2)}`;
+        balancePill.hidden = false;
+      } else {
+        balancePill.hidden = true;
+      }
+    }
+
+    const planEl = $("home-plan-name");
+    const summaryEl = $("home-sub-summary");
+    const expireEl = $("home-sub-expire");
+    const progressEl = $("home-sub-progress");
+    const syncBtn = $("btn-v2board-sync");
+    const openBtn = $("btn-v2board-open");
+    if (!summaryEl) return;
+
+    const subInfo = st?.active_profile?.subscription_info || null;
+    const used = loggedIn && typeof v2.used_bytes === "number"
+      ? v2.used_bytes
+      : (subInfo ? (Number(subInfo.upload) || 0) + (Number(subInfo.download) || 0) : null);
+    const total = loggedIn && typeof v2.total_bytes === "number" && v2.total_bytes > 0
+      ? v2.total_bytes
+      : (subInfo && typeof subInfo.total === "number" && subInfo.total > 0 ? subInfo.total : null);
+    const expire = loggedIn && typeof v2.expire_epoch === "number" && v2.expire_epoch > 0
+      ? v2.expire_epoch
+      : (subInfo && typeof subInfo.expire === "number" && subInfo.expire > 0 ? subInfo.expire : null);
+
+    if (planEl) {
+      planEl.textContent = loggedIn
+        ? (v2.plan_name || "已登录")
+        : (st?.active_profile ? st.active_profile.name : "未登录");
+    }
+    if (syncBtn) syncBtn.hidden = !loggedIn;
+    if (openBtn) openBtn.textContent = loggedIn ? "账户" : "账户登录";
+
+    if (total && used !== null) {
+      const pct = Math.min(100, Math.max(0, Math.round((used / total) * 100)));
+      summaryEl.textContent = `已用 ${formatBytes(used)} / ${formatBytes(total)} (${pct}%)`;
+      if (progressEl) {
+        progressEl.value = pct;
+        progressEl.hidden = false;
+      }
+    } else if (used !== null && used > 0) {
+      summaryEl.textContent = `已用 ${formatBytes(used)}`;
+      if (progressEl) progressEl.hidden = true;
+    } else if (loggedIn) {
+      summaryEl.textContent = v2.email ? `账户：${v2.email}` : "已登录，点击同步刷新套餐信息。";
+      if (progressEl) progressEl.hidden = true;
+    } else {
+      summaryEl.textContent = st?.active_profile
+        ? `当前使用：${st.active_profile.name}（登录账户可自动同步流量与到期时间）`
+        : "登录后自动同步套餐与流量进度，也可在「订阅」页导入链接。";
+      if (progressEl) progressEl.hidden = true;
+    }
+    if (expireEl) {
+      const dt = formatExpireDate(expire);
+      expireEl.textContent = dt ? `到期 ${dt}` : "";
+    }
+
+    const originSelect = $("v2board-origin-select");
+    if (originSelect) {
+      const origins = Array.isArray(v2.origins) ? v2.origins : [];
+      const prev = originSelect.value;
+      originSelect.innerHTML = "";
+      if (origins.length) {
+        for (const o of origins) {
+          const opt = document.createElement("option");
+          opt.value = o;
+          opt.textContent = o;
+          originSelect.append(opt);
+        }
+        originSelect.hidden = false;
+        originSelect.value = origins.includes(prev) ? prev : (v2.active_origin && origins.includes(v2.active_origin) ? v2.active_origin : origins[0]);
+      } else {
+        originSelect.hidden = true;
+      }
+    }
+    const logoutBtn = $("btn-v2board-logout");
+    const modalSyncBtn = $("btn-v2board-modal-sync");
+    const loginBtn = $("btn-v2board-login");
+    if (logoutBtn) logoutBtn.hidden = !loggedIn;
+    if (modalSyncBtn) modalSyncBtn.hidden = !loggedIn;
+    if (loginBtn) loginBtn.textContent = loggedIn ? "切换账户 / 重新登录" : "登录并同步";
   }
 
   function applyTheme(theme) {
@@ -530,6 +735,7 @@
       : lifecycleLabel === "代理已停止" ? "已停止" : lifecycleLabel;
 
     $("hero-orb").classList.toggle("running", running && !core.closing);
+    $("hero-orb").disabled = !toggleAllowed;
     $("hero-title").textContent = lifecycleLabel;
     $("hero-subtitle").textContent = running
       ? `配置：${st.core.active_profile_name || "-"} · 本地端口 ${settings.mixed_port}`
@@ -577,6 +783,11 @@
     spBtn.textContent = sp.supported
       ? (sp.enabled ? "关闭系统代理" : "开启系统代理")
       : "仅手动配置";
+    const tunBtn = $("btn-tun-toggle");
+    if (tunBtn) {
+      tunBtn.textContent = settings.tun_enabled ? "关闭 TUN" : "开启 TUN";
+      tunBtn.setAttribute?.("aria-pressed", String(Boolean(settings.tun_enabled)));
+    }
     $("row-auto-sysproxy").hidden = !sp.supported;
 
     const auto = st.autostart || {};
@@ -588,6 +799,8 @@
     $("set-autostart").checked = autoKnown && auto.enabled;
     $("autostart-detail").textContent = (auto.detail || "注册状态暂不可用") + "；不是机器开机服务。";
     renderUserService();
+    renderV2Board(st);
+    updateGlobe();
 
     if (!settingsDirty) {
       $("set-mixed-port").value = String(settings.mixed_port ?? 7890);
@@ -596,6 +809,9 @@
       $("set-close-quits").checked = Boolean(settings.close_quits);
       $("set-auto-start-core").checked = Boolean(settings.auto_start_core);
       $("set-auto-sysproxy").checked = Boolean(settings.auto_sysproxy);
+      if ($("set-tun-enabled")) $("set-tun-enabled").checked = Boolean(settings.tun_enabled);
+      if ($("set-use-proxy-for-sub")) $("set-use-proxy-for-sub").checked = Boolean(settings.use_proxy_for_sub);
+      if ($("set-sysproxy-bypass")) $("set-sysproxy-bypass").value = String(settings.sysproxy_bypass || "");
     }
     $("row-close-quits").hidden = !st.has_tray;
 
@@ -634,6 +850,8 @@
     try {
       const st = await api("/api/state");
       if (telemetryReadIsCurrent(epoch, serial, stateReadSerial)) {
+        const gate = $("auth-gate");
+        if (gate) gate.hidden = true;
         renderState(st, trafficSerial === trafficReadSerial);
       }
     } catch (e) {
@@ -649,7 +867,12 @@
         $("btn-core-toggle").disabled = true;
         $("btn-core-toggle").textContent = "等待核心状态";
         retireTelemetry();
-        showToast(`连接本地服务失败: ${e.message}`, 4000);
+        updateGlobe();
+        if (e?.status === 401 && $("auth-gate")) {
+          $("auth-gate").hidden = false;
+        } else {
+          showToast(`连接本地服务失败: ${e.message}`, 4000);
+        }
       }
     }
   }
@@ -814,6 +1037,36 @@
     }
     control.value = valid && group ? selectedProxyRegion : "";
     control.disabled = !valid || counts.size === 0;
+    const chipsBar = $("proxy-region-chips");
+    if (chipsBar) {
+      chipsBar.innerHTML = "";
+      if (!valid || counts.size === 0) {
+        chipsBar.hidden = true;
+      } else {
+        chipsBar.hidden = false;
+        const makeChip = (value, label) => {
+          const hit = document.createElement("button");
+          hit.type = "button";
+          hit.className = "chip-hit";
+          hit.setAttribute("aria-pressed", String(selectedProxyRegion === value));
+          const chip = document.createElement("span");
+          chip.className = "chip";
+          chip.textContent = label;
+          hit.append(chip);
+          hit.onclick = () => {
+            selectedProxyRegion = value;
+            renderProxies();
+          };
+          return hit;
+        };
+        chipsBar.append(makeChip("", `全部 (${groupMembers.length})`));
+        for (const id of order) {
+          const count = counts.get(id);
+          if (!count) continue;
+          chipsBar.append(makeChip(id, `${regionName(id)} (${count})`));
+        }
+      }
+    }
     return valid && group && selectedProxyRegion
       ? new Set(groupMembers.filter(name => Object.hasOwn(nodes,name) &&
           Array.isArray(nodes[name]?.broad) && nodes[name].broad.includes(selectedProxyRegion)))
@@ -824,19 +1077,25 @@
     const empty = $("proxies-empty");
     const grid = $("proxies-grid");
     const select = $("group-select");
+    const typeBadge = $("group-type-badge");
     grid.innerHTML = "";
 
     const catalogue = proxiesData;
     const current = proxyCatalogueCurrent(catalogue);
     const map = (current && catalogue.proxies) || {};
+    const isGlobalMode = currentState?.settings?.mode === "global";
     const groups = Object.values(map).filter((p) =>
       p && typeof p.name === "string" && Array.isArray(p.all) && p.all.length > 0 &&
-      p.name !== "GLOBAL" && p.name !== catalogue?.previewProtectedGroup && map[p.name] === p
+      (isGlobalMode || p.name !== "GLOBAL") && p.name !== catalogue?.previewProtectedGroup && map[p.name] === p
     );
+    if (isGlobalMode) {
+      groups.sort((a, b) => (a.name === "GLOBAL" ? -1 : b.name === "GLOBAL" ? 1 : 0));
+    }
     $("btn-test-all-proxies").disabled = !groups.length || !!proxyBatch;
     $("btn-test-all-proxies").textContent = proxyBatch ? "测速中…" : "全部测速";
     select.disabled = !groups.length;
     if (!groups.length) {
+      if (typeBadge) typeBadge.hidden = true;
       renderProxyRegion(null,null);
       select.innerHTML = "";
       empty.hidden = false;
@@ -844,6 +1103,7 @@
         : proxyScope(currentState) ? "节点数据暂不可用" : "暂无可用节点";
       $("proxies-empty-detail").textContent = current ? "当前配置没有此页面可选的代理组。"
         : proxyScope(currentState) ? "等待已确认的节点列表，请刷新。" : "请先导入订阅并启动代理核心。";
+      updateGlobe();
       return;
     }
     empty.hidden = true;
@@ -861,6 +1121,12 @@
     }
 
     const activeGroup = map[currentGroup];
+    const groupType = String(activeGroup.type || "");
+    const isSelectable = activeGroup.name === "GLOBAL" || groupType.toLowerCase() === "selector";
+    if (typeBadge) {
+      typeBadge.hidden = false;
+      typeBadge.textContent = isSelectable ? "手动选择" : `${groupType || "自动"} · 自动组（只读）`;
+    }
     const query = ($("proxy-search").value || "").trim().toLowerCase();
     const sortByDelay = $("proxy-sort-delay").checked;
     const filteredMembers=renderProxyRegion(catalogue,activeGroup);
@@ -887,7 +1153,7 @@
     for (const node of nodes) {
       const card = document.createElement("button");
       card.type = "button";
-      card.className = "node-item" + (activeGroup.now === node.name ? " selected" : "");
+      card.className = "node-item" + (activeGroup.now === node.name ? " selected" : "") + (isSelectable ? "" : " readonly");
 
       const head = document.createElement("div");
       head.className = "node-item-head";
@@ -923,11 +1189,15 @@
       tp.textContent = node.type || "";
       const sel = document.createElement("span");
       sel.className = "small";
-      sel.textContent = activeGroup.now === node.name ? "当前选中" : "";
+      sel.textContent = activeGroup.now === node.name ? (isSelectable ? "当前选中" : "当前自动") : "";
       meta.append(tp, sel);
 
       card.append(head, meta);
       card.onclick = async () => {
+        if (!isSelectable) {
+          showToast("当前代理组为自动选择模式，无需手动切换");
+          return;
+        }
         if (!proxyCatalogueCurrent(catalogue) || currentGroup !== activeGroup.name ||
             !activeGroup.all.includes(node.name)) return;
         const key = proxyCatalogueScope;
@@ -959,6 +1229,7 @@
       };
       grid.append(card);
     }
+    updateGlobe();
   }
 
   async function refreshProxies(preferredGroup) {
@@ -1735,7 +2006,7 @@
       const guessed = file.name.replace(/\.(ya?ml)$/i, "");
       $("import-yaml-name").value = $("import-yaml-name").value.trim() || guessed;
       $("import-yaml-input").value = content;
-      showToast(`已载入 ${file.name}，点击「保存 YAML」完成导入`);
+      showToast(`已载入 ${file.name}，点击「保存配置」完成导入`);
     };
     reader.onerror = () => showToast("读取文件失败", 3500);
     reader.readAsText(file);
@@ -1786,9 +2057,15 @@
     }
   };
 
-  ["set-mixed-port", "set-service-port", "set-allow-lan", "set-close-quits", "set-auto-start-core", "set-auto-sysproxy"].forEach((id) => {
-    $(id).oninput = () => { settingsDirty = true; };
-    $(id).onchange = () => { settingsDirty = true; };
+  [
+    "set-mixed-port", "set-service-port", "set-allow-lan", "set-close-quits",
+    "set-auto-start-core", "set-auto-sysproxy", "set-tun-enabled",
+    "set-use-proxy-for-sub", "set-sysproxy-bypass",
+  ].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.oninput = () => { settingsDirty = true; };
+    el.onchange = () => { settingsDirty = true; };
   });
 
   $("btn-save-settings").onclick = async () => {
@@ -1800,6 +2077,9 @@
       auto_start_core: $("set-auto-start-core").checked,
       auto_sysproxy: $("set-auto-sysproxy").checked,
     };
+    if ($("set-tun-enabled")) payload.tun_enabled = $("set-tun-enabled").checked;
+    if ($("set-use-proxy-for-sub")) payload.use_proxy_for_sub = $("set-use-proxy-for-sub").checked;
+    if ($("set-sysproxy-bypass")) payload.sysproxy_bypass = $("set-sysproxy-bypass").value.trim();
     try {
       const st = await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });
       settingsDirty = false;
@@ -1809,6 +2089,190 @@
       showToast(e.message, 4000);
     }
   };
+
+  $("hero-orb").onclick = () => {
+    if (coreToggleAllowed(currentState) && typeof $("btn-core-toggle").onclick === "function") {
+      return $("btn-core-toggle").onclick();
+    }
+  };
+
+  if ($("btn-tun-toggle")) {
+    $("btn-tun-toggle").onclick = async () => {
+      const enabled = Boolean(currentState?.settings?.tun_enabled);
+      const btn = $("btn-tun-toggle");
+      btn.disabled = true;
+      try {
+        const st = await api("/api/settings", { method: "POST", body: JSON.stringify({ tun_enabled: !enabled }) });
+        renderState(st);
+        showToast(!enabled ? "已开启 TUN 虚拟网卡模式" : "已关闭 TUN 虚拟网卡模式");
+      } catch (e) {
+        showToast(e.message, 5000);
+        await refreshState();
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+
+  document.querySelectorAll("[data-preset-domain]").forEach((btn) => {
+    btn.onclick = () => {
+      if (localRouteKind) {
+        localRouteKind.value = "domain_suffix";
+        updateLocalRoutePlaceholder();
+      }
+      if (localRoutePattern) {
+        localRoutePattern.value = btn.dataset.presetDomain || "";
+        localRoutePattern.focus?.();
+      }
+    };
+  });
+
+  function openV2BoardModal() {
+    const modal = $("v2board-modal");
+    if (!modal) return;
+    if ($("v2board-modal-status")) {
+      const v2 = currentState?.v2board;
+      $("v2board-modal-status").textContent = v2?.logged_in
+        ? `当前已登录：${v2.email || ""}${v2.plan_name ? ` · ${v2.plan_name}` : ""}。密码仅用于本次 HTTPS 登录，不会落盘。`
+        : "登录后将自动同步套餐、流量余额与订阅配置；密码仅用于本次 HTTPS 登录，不会落盘。";
+    }
+    if ($("v2board-use-proxy")) {
+      $("v2board-use-proxy").checked = Boolean(currentState?.settings?.use_proxy_for_sub);
+    }
+    modal.hidden = false;
+  }
+
+  function closeV2BoardModal() {
+    const modal = $("v2board-modal");
+    if (modal) modal.hidden = true;
+    if ($("v2board-password")) $("v2board-password").value = "";
+  }
+
+  async function syncV2Board() {
+    if (v2boardBusy) return;
+    v2boardBusy = true;
+    const btns = [$("btn-v2board-sync"), $("btn-v2board-modal-sync")].filter(Boolean);
+    btns.forEach((b) => { b.disabled = true; });
+    try {
+      const res = await api("/api/v2board/sync", { method: "POST", body: "{}" });
+      if (res?.state) renderState(res.state);
+      await refreshProfiles();
+      if (res?.sync_error) showToast(`账户已同步，但订阅更新失败：${res.sync_error}`, 5000);
+      else showToast(res?.reloaded ? "账户与订阅已同步并重载" : "账户与订阅已同步");
+    } catch (e) {
+      if ($("v2board-modal-status")) $("v2board-modal-status").textContent = e.message;
+      showToast(e.message, 4500);
+    } finally {
+      v2boardBusy = false;
+      btns.forEach((b) => { b.disabled = false; });
+    }
+  }
+
+  if ($("v2board-account-btn")) $("v2board-account-btn").onclick = openV2BoardModal;
+  if ($("btn-v2board-open")) $("btn-v2board-open").onclick = openV2BoardModal;
+  if ($("btn-v2board-close")) $("btn-v2board-close").onclick = closeV2BoardModal;
+  if ($("btn-v2board-sync")) $("btn-v2board-sync").onclick = syncV2Board;
+  if ($("btn-v2board-modal-sync")) $("btn-v2board-modal-sync").onclick = syncV2Board;
+
+  if ($("btn-v2board-login")) {
+    $("btn-v2board-login").onclick = async () => {
+      if (v2boardBusy) return;
+      const customOrigin = ($("v2board-origin-custom")?.value || "").trim();
+      const selectedOrigin = ($("v2board-origin-select")?.value || "").trim();
+      const origin = customOrigin || selectedOrigin || null;
+      const email = ($("v2board-email")?.value || "").trim();
+      const password = $("v2board-password")?.value || "";
+      const use_proxy = Boolean($("v2board-use-proxy")?.checked);
+      if (!email || !password) {
+        if ($("v2board-modal-status")) $("v2board-modal-status").textContent = "请输入邮箱与密码。";
+        return;
+      }
+      v2boardBusy = true;
+      $("btn-v2board-login").disabled = true;
+      if ($("v2board-modal-status")) $("v2board-modal-status").textContent = "正在登录并同步订阅…";
+      try {
+        const res = await api("/api/v2board/login", {
+          method: "POST",
+          body: JSON.stringify({ origin, email, password, use_proxy }),
+        });
+        if ($("v2board-password")) $("v2board-password").value = "";
+        if (res?.state) renderState(res.state);
+        await refreshProfiles();
+        closeV2BoardModal();
+        if (res?.sync_error) showToast(`已登录，但订阅同步失败：${res.sync_error}`, 5000);
+        else showToast(res?.reloaded ? "登录成功，订阅已同步并重载" : "登录成功，订阅已同步");
+      } catch (e) {
+        if ($("v2board-password")) $("v2board-password").value = "";
+        if ($("v2board-modal-status")) $("v2board-modal-status").textContent = e.message;
+        showToast(e.message, 4500);
+      } finally {
+        v2boardBusy = false;
+        $("btn-v2board-login").disabled = false;
+      }
+    };
+  }
+
+  if ($("btn-v2board-logout")) {
+    $("btn-v2board-logout").onclick = async () => {
+      if (v2boardBusy) return;
+      v2boardBusy = true;
+      try {
+        const st = await api("/api/v2board/logout", { method: "POST", body: "{}" });
+        renderState(st);
+        closeV2BoardModal();
+        showToast("已退出蓝星账户（本地订阅已保留）");
+      } catch (e) {
+        showToast(e.message, 4000);
+      } finally {
+        v2boardBusy = false;
+      }
+    };
+  }
+
+  async function submitAuthToken() {
+    const input = $("auth-token-input");
+    const errEl = $("auth-gate-error");
+    const btn = $("btn-auth-submit");
+    const candidate = (input?.value || "").trim();
+    if (!candidate) {
+      if (errEl) {
+        errEl.textContent = "请输入访问令牌。";
+        errEl.hidden = false;
+      }
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch("/api/auth/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: candidate }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "令牌无效或已过期");
+      }
+      if (input) input.value = "";
+      if (errEl) errEl.hidden = true;
+      if ($("auth-gate")) $("auth-gate").hidden = true;
+      await refreshState();
+      await refreshProfiles();
+    } catch (e) {
+      if (errEl) {
+        errEl.textContent = e.message || "解锁失败";
+        errEl.hidden = false;
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  if ($("btn-auth-submit")) $("btn-auth-submit").onclick = submitAuthToken;
+  if ($("auth-token-input")) {
+    $("auth-token-input").onkeydown = (ev) => {
+      if (ev.key === "Enter") submitAuthToken();
+    };
+  }
 
   $("btn-theme-toggle").onclick = async () => {
     const cur = (currentState && currentState.settings && currentState.settings.theme) || "system";

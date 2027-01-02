@@ -27,6 +27,7 @@ fn test_state_with_mode(
     let st = AppState {
         core,
         profiles,
+        v2board: crate::v2board::V2BoardStore::new(dir.clone()),
         traffic: Arc::new(Mutex::new(TrafficTracker::default())),
         transitions: Arc::new(Mutex::new(())),
         #[cfg(feature = "website-policy-preview")]
@@ -144,6 +145,7 @@ http.server.HTTPServer((host,int(port)),Handler).serve_forever()
     let (listener,port)=bind_loopback_listener(0).unwrap();
     let st=AppState {
         core:CoreSupervisor::new(dir.clone()),profiles:profiles.clone(),
+        v2board:crate::v2board::V2BoardStore::new(dir.clone()),
         traffic:Arc::new(Mutex::new(TrafficTracker::default())),transitions:Arc::new(Mutex::new(())),
         website_preview:Arc::new(Mutex::new(preview)),
         restore_proxy_fixture:None,
@@ -769,4 +771,69 @@ fn window_handover_requires_a_desktop_instance() {
         let _ = std::fs::remove_dir_all(dir);
         assert!(response.starts_with(&format!("HTTP/1.1 {expected}")));
     }
+}
+
+#[test]
+fn auth_session_v2board_status_and_new_settings_fields() {
+    let (st, dir) = test_state();
+    let port = st.service_port;
+
+    let bad_body = r#"{"token":"wrong-token"}"#;
+    let r_bad = send_raw(
+        port,
+        &format!(
+            "POST /api/auth/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bad_body}",
+            bad_body.len()
+        ),
+    );
+    assert!(r_bad.starts_with("HTTP/1.1 401"));
+
+    let ok_body = r#"{"token":"secret-tok-abc"}"#;
+    let r_ok = send_raw(
+        port,
+        &format!(
+            "POST /api/auth/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ok_body}",
+            ok_body.len()
+        ),
+    );
+    assert!(r_ok.starts_with("HTTP/1.1 200"));
+    assert!(r_ok.contains("Set-Cookie: lxseek_token=secret-tok-abc; HttpOnly; SameSite=Strict; Path=/"));
+
+    let r_v2_unauth = send_raw(
+        port,
+        &format!("GET /api/v2board/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(r_v2_unauth.starts_with("HTTP/1.1 401"));
+
+    let r_v2 = send_raw(
+        port,
+        &format!("GET /api/v2board/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(r_v2.starts_with("HTTP/1.1 200"));
+    assert!(r_v2.contains("\"logged_in\":false"));
+    assert!(!r_v2.contains("auth_data"));
+    assert!(!r_v2.contains("subscribe_url"));
+
+    let r_globe = send_raw(
+        port,
+        &format!("GET /globe-view.mjs HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(r_globe.starts_with("HTTP/1.1 200"));
+    assert!(r_globe.contains("createHomeGlobe"));
+
+    let set_body = r#"{"tun_enabled":true,"use_proxy_for_sub":true,"sysproxy_bypass":"example.com;*.local"}"#;
+    let r_set = send_raw(
+        port,
+        &format!(
+            "POST /api/settings HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{set_body}",
+            set_body.len()
+        ),
+    );
+    assert!(r_set.starts_with("HTTP/1.1 200"));
+    assert!(r_set.contains("\"tun_enabled\":true"));
+    assert!(r_set.contains("\"use_proxy_for_sub\":true"));
+    assert!(r_set.contains("\"sysproxy_bypass\":\"example.com;*.local\""));
+
+    st.shutdown.store(true, Ordering::Relaxed);
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -8,6 +8,7 @@ use super::*;
 /// while stripping Android-only keys and injecting managed desktop overrides.
 /// Advanced desktop-only YAML (e.g. `proxy-providers`, `tun`, `sniffer`) falls
 /// back verbatim to `patch_runtime_config` so `lxseek -t` validates it natively.
+#[cfg(test)]
 pub fn prepare_runtime_yaml(
     raw_yaml: &str,
     mixed_port: u16,
@@ -16,8 +17,32 @@ pub fn prepare_runtime_yaml(
     controller_port: u16,
     secret: &str,
 ) -> String {
+    prepare_runtime_yaml_with_routes(
+        raw_yaml,
+        mixed_port,
+        allow_lan,
+        mode,
+        controller_port,
+        secret,
+        &[],
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_runtime_yaml_with_routes(
+    raw_yaml: &str,
+    mixed_port: u16,
+    allow_lan: bool,
+    mode: &str,
+    controller_port: u16,
+    secret: &str,
+    local_routes: &[crate::local_routes::LocalRouteRule],
+    tun_enabled: bool,
+) -> String {
+    let extra_rules = crate::local_routes::render_clash_rules(local_routes);
     if let Ok(rt_json) = rust_profile_import::checked_runtime(raw_yaml.as_bytes()) {
-        if let Some(spliced) = splice_desktop_runtime_json(
+        if let Some(spliced) = splice_desktop_runtime_json_with_tun(
             &rt_json,
             mixed_port,
             allow_lan,
@@ -25,19 +50,27 @@ pub fn prepare_runtime_yaml(
             controller_port,
             secret,
             profile_ledger::LedgerMode::Off,
-            &[],
+            &extra_rules,
+            tun_enabled,
         ) {
             return spliced;
         }
     }
-    patch_runtime_config(
+    let base = patch_runtime_config_with_tun(
         raw_yaml,
         mixed_port,
         allow_lan,
         mode,
         controller_port,
         secret,
+        tun_enabled,
     )
+    .0;
+    if extra_rules.is_empty() {
+        base
+    } else {
+        crate::local_routes::inject_into_yaml_rules(&base, &extra_rules)
+    }
 }
 
 /// A startup plan never equates an unverified raw fallback with an explicit
@@ -85,15 +118,62 @@ pub(crate) fn prepare_profile_history_runtime_with_routes(
     requested: profile_ledger::LedgerMode,
     local_routes: &[crate::local_routes::LocalRouteRule],
 ) -> ProfileHistoryRuntimePlan {
+    prepare_profile_history_runtime_full(
+        data,
+        profile,
+        raw_yaml,
+        mixed_port,
+        allow_lan,
+        mode,
+        controller_port,
+        secret,
+        requested,
+        local_routes,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_profile_history_runtime_full(
+    data: &Path,
+    profile: &str,
+    raw_yaml: &str,
+    mixed_port: u16,
+    allow_lan: bool,
+    mode: &str,
+    controller_port: u16,
+    secret: &str,
+    requested: profile_ledger::LedgerMode,
+    local_routes: &[crate::local_routes::LocalRouteRule],
+    tun_enabled: bool,
+) -> ProfileHistoryRuntimePlan {
     use profile_ledger::LedgerMode;
     let extra_rules = crate::local_routes::render_clash_rules(local_routes);
     if let Ok(rt) = rust_profile_import::checked_runtime(raw_yaml.as_bytes()) {
-        if let Some(off) = splice_desktop_runtime_json(&rt, mixed_port, allow_lan,
-            mode, controller_port, secret, LedgerMode::Off, &extra_rules) {
+        if let Some(off) = splice_desktop_runtime_json_with_tun(
+            &rt,
+            mixed_port,
+            allow_lan,
+            mode,
+            controller_port,
+            secret,
+            LedgerMode::Off,
+            &extra_rules,
+            tun_enabled,
+        ) {
             let home = profile_ledger::LedgerHome::prepare(data, profile, requested).ok().flatten();
             if home.is_some() && requested == LedgerMode::SitesAndLeafOutbounds {
-                if let Some(config) = splice_desktop_runtime_json(&rt, mixed_port, allow_lan,
-                    mode, controller_port, secret, requested, &extra_rules) {
+                if let Some(config) = splice_desktop_runtime_json_with_tun(
+                    &rt,
+                    mixed_port,
+                    allow_lan,
+                    mode,
+                    controller_port,
+                    secret,
+                    requested,
+                    &extra_rules,
+                    tun_enabled,
+                ) {
                     return ProfileHistoryRuntimePlan::Normalized { config, home, ledger_mode: requested };
                 }
             }
@@ -102,8 +182,15 @@ pub(crate) fn prepare_profile_history_runtime_with_routes(
     }
     // Advanced raw fallback never supplies a per-profile history proof.
     // Only a parser-proven runtime override can attest the default ledger off.
-    let (base, ledger_off_verified) = patch_runtime_config_with_ledger_status(raw_yaml,
-        mixed_port, allow_lan, mode, controller_port, secret);
+    let (base, ledger_off_verified) = patch_runtime_config_with_tun(
+        raw_yaml,
+        mixed_port,
+        allow_lan,
+        mode,
+        controller_port,
+        secret,
+        tun_enabled,
+    );
     let config = if extra_rules.is_empty() {
         base
     } else {
@@ -112,6 +199,11 @@ pub(crate) fn prepare_profile_history_runtime_with_routes(
     ProfileHistoryRuntimePlan::RawFallback { config, ledger_off_verified }
 }
 
+const DEFAULT_TUN_JSON: &str =
+    r#"{"enable":true,"stack":"mixed","auto-route":true,"auto-detect-interface":true,"dns-hijack":["any:53"]}"#;
+const DEFAULT_TUN_DNS_JSON: &str = r#"{"enable":true,"ipv6":false,"enhanced-mode":"fake-ip","fake-ip-range":"198.18.0.1/16","nameserver":["223.5.5.5","119.29.29.29","https://dns.alidns.com/dns-query"]}"#;
+
+#[cfg_attr(not(any(test, feature = "website-policy-preview")), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn splice_desktop_runtime_json(
     rt_json: &str,
@@ -122,6 +214,31 @@ pub(super) fn splice_desktop_runtime_json(
     secret: &str,
     ledger_mode: profile_ledger::LedgerMode,
     extra_rules: &[String],
+) -> Option<String> {
+    splice_desktop_runtime_json_with_tun(
+        rt_json,
+        mixed_port,
+        allow_lan,
+        mode,
+        controller_port,
+        secret,
+        ledger_mode,
+        extra_rules,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn splice_desktop_runtime_json_with_tun(
+    rt_json: &str,
+    mixed_port: u16,
+    allow_lan: bool,
+    mode: &str,
+    controller_port: u16,
+    secret: &str,
+    ledger_mode: profile_ledger::LedgerMode,
+    extra_rules: &[String],
+    tun_enabled: bool,
 ) -> Option<String> {
     const STRIP_KEYS: &[&str] = &[
         // Android FFI-only keys emitted by rust-profile-import:
@@ -139,7 +256,7 @@ pub(super) fn splice_desktop_runtime_json(
     ];
     let entries = split_top_level_json_entries(rt_json)?;
     let bind = if allow_lan { "0.0.0.0" } else { "127.0.0.1" };
-    let mut out = String::with_capacity(rt_json.len() + 192);
+    let mut out = String::with_capacity(rt_json.len() + 384);
     out.push('{');
     out.push_str(&format!(
         "\"mixed-port\":{mixed_port},\"allow-lan\":{allow_lan},\"bind-address\":{},\"mode\":{},\"external-controller\":{},\"secret\":{},\"traffic-ledger\":{}",
@@ -149,10 +266,18 @@ pub(super) fn splice_desktop_runtime_json(
         serde_json::to_string(secret).ok()?,
         ledger_mode.config(),
     ));
+    if tun_enabled {
+        out.push_str(",\"tun\":");
+        out.push_str(DEFAULT_TUN_JSON);
+    }
     let mut saw_rules = false;
+    let mut saw_dns = false;
     for (key, raw_entry) in entries {
-        if STRIP_KEYS.contains(&key.as_str()) {
+        if STRIP_KEYS.contains(&key.as_str()) || (tun_enabled && key == "tun") {
             continue;
+        }
+        if key == "dns" {
+            saw_dns = true;
         }
         out.push(',');
         if key == "rules" && !extra_rules.is_empty() {
@@ -166,6 +291,10 @@ pub(super) fn splice_desktop_runtime_json(
             }
         }
         out.push_str(raw_entry);
+    }
+    if tun_enabled && !saw_dns {
+        out.push_str(",\"dns\":");
+        out.push_str(DEFAULT_TUN_DNS_JSON);
     }
     if !saw_rules && !extra_rules.is_empty() {
         out.push_str(",\"rules\":");
@@ -278,6 +407,7 @@ pub(super) fn scan_json_value(bytes: &[u8], mut i: usize) -> Option<usize> {
 }
 
 /// Replaces top-level runtime keys cleanly while preserving proxies, groups, DNS, and rules verbatim.
+#[cfg(test)]
 pub fn patch_runtime_config(
     raw_yaml: &str,
     mixed_port: u16,
@@ -289,6 +419,7 @@ pub fn patch_runtime_config(
     patch_runtime_config_with_ledger_status(raw_yaml,mixed_port,allow_lan,mode,controller_port,secret).0
 }
 
+#[cfg(test)]
 pub(super) fn patch_runtime_config_with_ledger_status(
     raw_yaml: &str,
     mixed_port: u16,
@@ -296,9 +427,34 @@ pub(super) fn patch_runtime_config_with_ledger_status(
     mode: &str,
     controller_port: u16,
     secret: &str,
-) -> (String,bool) {
+) -> (String, bool) {
+    patch_runtime_config_with_tun(
+        raw_yaml,
+        mixed_port,
+        allow_lan,
+        mode,
+        controller_port,
+        secret,
+        false,
+    )
+}
+
+const DEFAULT_TUN_YAML: &str = "tun:\n  enable: true\n  stack: mixed\n  auto-route: true\n  auto-detect-interface: true\n  dns-hijack:\n    - any:53\n";
+const DEFAULT_TUN_DNS_YAML: &str = "dns:\n  enable: true\n  ipv6: false\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\n    - https://dns.alidns.com/dns-query\n";
+
+pub(super) fn patch_runtime_config_with_tun(
+    raw_yaml: &str,
+    mixed_port: u16,
+    allow_lan: bool,
+    mode: &str,
+    controller_port: u16,
+    secret: &str,
+    tun_enabled: bool,
+) -> (String, bool) {
     const MANAGED_KEYS: &[&str] = &[
         "mixed-port",
+        "port",
+        "socks-port",
         "allow-lan",
         "bind-address",
         "external-controller",
@@ -309,6 +465,7 @@ pub(super) fn patch_runtime_config_with_ledger_status(
     let normalized = raw_yaml.replace("\r\n", "\n").replace('\r', "\n");
     let mut kept_lines = Vec::new();
     let mut skipping_block = false;
+    let mut saw_dns = false;
 
     for line in normalized.split('\n') {
         let trimmed_start = line.trim_start();
@@ -317,9 +474,12 @@ pub(super) fn patch_runtime_config_with_ledger_status(
         if is_top_level && !trimmed_start.starts_with('#') {
             if let Some((key, _)) = line.split_once(':') {
                 let k = key.trim();
-                if MANAGED_KEYS.contains(&k) {
+                if MANAGED_KEYS.contains(&k) || (tun_enabled && k == "tun") {
                     skipping_block = true;
                     continue;
+                }
+                if k == "dns" {
+                    saw_dns = true;
                 }
             }
             skipping_block = false;
@@ -330,9 +490,15 @@ pub(super) fn patch_runtime_config_with_ledger_status(
     }
 
     let bind = if allow_lan { "0.0.0.0" } else { "127.0.0.1" };
-    let header = format!(
+    let mut header = format!(
         "# Managed runtime overrides by lxseek-desktop\nmixed-port: {mixed_port}\nallow-lan: {allow_lan}\nbind-address: \"{bind}\"\nmode: {mode}\nexternal-controller: \"127.0.0.1:{controller_port}\"\nsecret: \"{secret}\"\n"
     );
+    if tun_enabled {
+        header.push_str(DEFAULT_TUN_YAML);
+        if !saw_dns {
+            header.push_str(DEFAULT_TUN_DNS_YAML);
+        }
+    }
     let body = kept_lines.join("\n");
     let body_trimmed = body.trim_start_matches('\n');
     let previous = if body_trimmed.is_empty() {
@@ -341,10 +507,10 @@ pub(super) fn patch_runtime_config_with_ledger_status(
         format!("{header}\n{body_trimmed}\n")
     };
     match rust_profile_import::explicit_desktop_raw_ledger_off(&previous) {
-        Some(config) => (config,true),
+        Some(config) => (config, true),
         // Refuse ambiguous structural edits: preserve the existing fallback.
         // Such a runtime is not entitled to claim historical recording off.
-        None => (previous,false),
+        None => (previous, false),
     }
 }
 

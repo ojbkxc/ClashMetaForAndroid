@@ -475,6 +475,24 @@ pub fn set_enabled(enabled: bool, mixed_port: u16) -> Result<SysProxyStatus, Str
         *guard = Some(OwnedBackup::new(snapshot));
     }
     let port_str = mixed_port.to_string();
+    let default_bypass = [
+        "localhost",
+        "127.0.0.0/8",
+        "::1",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+    ];
+    let bypass_entries = super::linux_bypass_entries(&default_bypass, &super::custom_bypass());
+    let gnome_ignore = format!(
+        "[{}]",
+        bypass_entries
+            .iter()
+            .map(|item| format!("'{item}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let kde_no_proxy = bypass_entries.join(",");
     let res = (|| -> Result<(), String> { match backend {
         LinuxBackend::Gnome => {
             for (schema, key, val) in [
@@ -484,7 +502,15 @@ pub fn set_enabled(enabled: bool, mixed_port: u16) -> Result<SysProxyStatus, Str
                 ("org.gnome.system.proxy.https", "port", port_str.as_str()),
                 ("org.gnome.system.proxy.socks", "host", "'127.0.0.1'"),
                 ("org.gnome.system.proxy.socks", "port", port_str.as_str()),
-                ("org.gnome.system.proxy", "ignore-hosts", GNOME_IGNORE_HOSTS),
+                (
+                    "org.gnome.system.proxy",
+                    "ignore-hosts",
+                    if bypass_entries.is_empty() {
+                        GNOME_IGNORE_HOSTS
+                    } else {
+                        gnome_ignore.as_str()
+                    },
+                ),
                 ("org.gnome.system.proxy", "mode", "'manual'"),
             ] {
                 run_checked("gsettings", &["set", schema, key, val])?;
@@ -498,7 +524,14 @@ pub fn set_enabled(enabled: bool, mixed_port: u16) -> Result<SysProxyStatus, Str
                 ("httpProxy", http_val.as_str()),
                 ("httpsProxy", http_val.as_str()),
                 ("socksProxy", socks_val.as_str()),
-                ("NoProxyFor", KDE_NO_PROXY),
+                (
+                    "NoProxyFor",
+                    if bypass_entries.is_empty() {
+                        KDE_NO_PROXY
+                    } else {
+                        kde_no_proxy.as_str()
+                    },
+                ),
             ] {
                 run_checked(
                     write_cmd,

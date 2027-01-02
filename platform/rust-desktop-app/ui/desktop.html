@@ -75,15 +75,22 @@
             <h1>总览</h1>
             <p class="small">本地服务正在运行 · 仅监听回环地址 127.0.0.1</p>
           </div>
-          <span class="badge" id="overview-platform-badge"></span>
+          <div class="header-actions">
+            <button class="account-pill" id="v2board-account-btn" type="button" title="蓝星账户与订阅同步">
+              <span class="account-pill-dot" id="v2board-account-dot"></span>
+              <span id="v2board-account-label">登录账户</span>
+              <span class="account-balance-pill" id="v2board-balance-pill" hidden></span>
+            </button>
+            <span class="badge" id="overview-platform-badge"></span>
+          </div>
         </header>
 
         <div class="hero-card">
           <div class="hero-left">
-            <div class="hero-orb" id="hero-orb">
-              <img src="/brand-logo.png" alt="" class="hero-logo" />
-            </div>
-            <div>
+            <button class="hero-orb" id="hero-orb" type="button" aria-label="启动或停止代理">
+              <img src="/brand-logo.png" alt="" class="hero-logo" id="hero-logo-fallback" />
+            </button>
+            <div class="hero-copy">
               <h2 id="hero-title">连接状态暂不可用</h2>
               <p class="small" id="hero-subtitle">选择或导入配置后启动本地核心</p>
             </div>
@@ -92,6 +99,24 @@
         </div>
 
         <div class="notice error-notice" id="hero-error" hidden></div>
+
+        <div class="card account-overview-card" id="home-account-card">
+          <div class="section-title">
+            <div class="account-card-head">
+              <h3>订阅与账户</h3>
+              <span class="badge plan-badge" id="home-plan-name">未登录</span>
+            </div>
+            <div class="header-actions">
+              <button class="btn compact" id="btn-v2board-sync" hidden>同步订阅</button>
+              <button class="btn compact" id="btn-v2board-open">账户登录</button>
+            </div>
+          </div>
+          <div class="progress-line">
+            <span class="small" id="home-sub-summary">登录后自动同步套餐与流量进度，也可在「订阅」页导入链接。</span>
+            <span class="small" id="home-sub-expire"></span>
+          </div>
+          <progress id="home-sub-progress" max="100" value="0" hidden></progress>
+        </div>
 
         <div class="card">
           <div class="section-title">
@@ -139,7 +164,10 @@
         <div class="card">
           <div class="section-title">
             <h3>系统代理与本地地址</h3>
-            <button class="btn compact" id="btn-sysproxy-toggle">开启系统代理</button>
+            <div class="header-actions">
+              <button class="btn compact" id="btn-tun-toggle" type="button">开启 TUN</button>
+              <button class="btn compact" id="btn-sysproxy-toggle">开启系统代理</button>
+            </div>
           </div>
           <p class="small" id="sysproxy-note"></p>
           <div class="addr-row">
@@ -161,6 +189,7 @@
             <p class="small">选择代理组出口并执行并发延迟测速</p>
           </div>
           <div class="header-actions">
+            <span class="group-type-pill" id="group-type-badge" hidden>手动选择</span>
             <button class="btn" id="btn-test-all-proxies">全部测速</button>
             <button class="btn" id="btn-refresh-proxies">刷新</button>
           </div>
@@ -175,6 +204,7 @@
             <span>按延迟排序</span>
           </label>
         </div>
+        <div class="region-chips chips" id="proxy-region-chips" hidden></div>
 
         <div id="proxies-empty" class="empty-card">
           <h3 id="proxies-empty-title">暂无可用节点</h3>
@@ -213,6 +243,14 @@
               <option value="REJECT">REJECT</option>
             </select>
             <button class="btn strong" id="btn-local-route-add">添加 / 更新</button>
+          </div>
+          <div class="preset-chips" id="local-route-presets" aria-label="常用网站快捷填充">
+            <span class="small">快捷填充：</span>
+            <button class="preset-chip" type="button" data-preset-domain="openai.com">OpenAI</button>
+            <button class="preset-chip" type="button" data-preset-domain="github.com">GitHub</button>
+            <button class="preset-chip" type="button" data-preset-domain="google.com">Google</button>
+            <button class="preset-chip" type="button" data-preset-domain="youtube.com">YouTube</button>
+            <button class="preset-chip" type="button" data-preset-domain="bilibili.com">Bilibili</button>
           </div>
           <div id="local-routes-list"></div>
         </div>
@@ -453,6 +491,27 @@
             </div>
             <input type="checkbox" id="set-allow-lan" />
           </label>
+          <label class="settings-row switch-row">
+            <div>
+              <strong>TUN 虚拟网卡模式</strong>
+              <p class="small">接管系统全部 TCP/UDP 流量并支持进程分流（需要 Windows 管理员权限或 Linux cap_net_admin，切换后自动重载核心）</p>
+            </div>
+            <input type="checkbox" id="set-tun-enabled" />
+          </label>
+          <label class="settings-row switch-row">
+            <div>
+              <strong>通过当前代理更新订阅与同步账户</strong>
+              <p class="small">仅在代理核心已运行时走本地 mixed-port，失败时不会修改已有订阅</p>
+            </div>
+            <input type="checkbox" id="set-use-proxy-for-sub" />
+          </label>
+          <div class="settings-row settings-row-col">
+            <div>
+              <strong>系统代理自定义绕过列表</strong>
+              <p class="small">支持逗号或分号分隔（如 *.local;internal.example.com）；本机回环地址会自动保留</p>
+            </div>
+            <input type="text" id="set-sysproxy-bypass" class="text-input" placeholder="例如 *.local;internal.example.com" />
+          </div>
           <div class="settings-actions">
             <button class="btn strong" id="btn-save-settings">保存设置</button>
           </div>
@@ -477,6 +536,54 @@
       </section>
     </main>
   </div>
+
+  <!-- Linux Web / 无头服务令牌解锁层 -->
+  <div class="modal-backdrop" id="auth-gate" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title">
+      <h2 id="auth-gate-title">需要本地访问令牌</h2>
+      <p class="small">当前浏览器会话尚未授权。请从数据目录的 <code>runtime.json</code> 中读取 <code>token</code> 字段并粘贴至下方（令牌仅保存在 HttpOnly 同源 Cookie 中）。</p>
+      <div class="form-grid">
+        <input type="password" id="auth-token-input" autocomplete="off" placeholder="粘贴 48 位十六进制令牌" />
+      </div>
+      <p class="small error-text" id="auth-gate-error" hidden></p>
+      <div class="modal-actions">
+        <button class="btn strong" id="btn-auth-submit" type="button">解锁管理页</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- V2Board 账户登录与同步弹窗 -->
+  <div class="modal-backdrop" id="v2board-modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="v2board-modal-title">
+      <div class="section-title">
+        <h2 id="v2board-modal-title">蓝星账户</h2>
+        <button class="btn compact" id="btn-v2board-close" type="button">关闭</button>
+      </div>
+      <p class="small" id="v2board-modal-status">登录后将自动同步套餐、流量余额与订阅配置；密码仅用于本次 HTTPS 登录，不会落盘。</p>
+      <div class="form-grid" id="v2board-login-form">
+        <select id="v2board-origin-select" aria-label="选择面板地址"></select>
+        <input type="url" id="v2board-origin-custom" placeholder="自定义面板 HTTPS 地址（可选）" />
+        <input type="email" id="v2board-email" autocomplete="username" placeholder="账户邮箱" />
+        <input type="password" id="v2board-password" autocomplete="current-password" placeholder="密码" />
+        <label class="inline-check">
+          <input type="checkbox" id="v2board-use-proxy" />
+          <span>通过当前本地代理连接面板</span>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn danger-btn" id="btn-v2board-logout" type="button" hidden>退出登录</button>
+        <button class="btn" id="btn-v2board-modal-sync" type="button" hidden>立即同步</button>
+        <button class="btn strong" id="btn-v2board-login" type="button">登录并同步</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/desktop.js"></script>
+  <script type="module">
+    import { createHomeGlobe } from "/globe-view.mjs";
+    if (typeof window.__LXSEEK_ATTACH_GLOBE__ === "function") {
+      window.__LXSEEK_ATTACH_GLOBE__(createHomeGlobe);
+    }
+  </script>
 </body>
 </html>

@@ -145,7 +145,12 @@ fn main() {
         ("ui/desktop.css", "desktop.css.lz"),
         ("../web-ui/styles.css", "web_ui.css.lz"),
         ("ui/desktop.js", "desktop.js.lz"),
+        ("../web-ui/globe-atlas.mjs", "globe_atlas.mjs.lz"),
+        ("../web-ui/globe-texture.mjs", "globe_texture.mjs.lz"),
+        ("../web-ui/globe-model.mjs", "globe_model.mjs.lz"),
+        ("../web-ui/globe-view.mjs", "globe_view.mjs.lz"),
         ("../rust-shared/region-model-v1.tsv", "region_model.tsv.lz"),
+        ("../../v2board.properties", "v2board.properties.lz"),
     ];
     for (src, dst_name) in assets {
         println!("cargo:rerun-if-changed={src}");

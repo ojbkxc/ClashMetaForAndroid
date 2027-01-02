@@ -45,8 +45,74 @@ impl SysProxyStatus {
 }
 
 static DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+#[cfg(any(windows, target_os = "linux", test))]
+static CUSTOM_BYPASS: Mutex<String> = Mutex::new(String::new());
 #[cfg(any(windows, target_os = "linux"))]
 static HEADLESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+#[cfg(any(windows, target_os = "linux", test))]
+pub fn set_custom_bypass(raw: &str) {
+    if let Ok(mut g) = CUSTOM_BYPASS.lock() {
+        *g = raw.trim().to_owned();
+    }
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) fn custom_bypass() -> String {
+    CUSTOM_BYPASS
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) fn parse_bypass_entries(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in raw.split([',', ';', ' ', '\t']) {
+        let item = part.trim();
+        if item.is_empty()
+            || item.len() > 255
+            || item.chars().any(|c| c.is_control() || matches!(c, '\'' | '"'))
+        {
+            continue;
+        }
+        if !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(item)) {
+            out.push(item.to_owned());
+        }
+    }
+    out
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn windows_bypass_list(default_list: &str, custom: &str) -> String {
+    let extra = parse_bypass_entries(custom);
+    if extra.is_empty() {
+        return default_list.to_owned();
+    }
+    let mut entries = extra;
+    // Always protect loopback management traffic from being sent through the proxy.
+    for required in ["localhost", "127.*", "<local>"] {
+        if !entries.iter().any(|e| e.eq_ignore_ascii_case(required)) {
+            entries.push(required.to_owned());
+        }
+    }
+    entries.join(";")
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn linux_bypass_entries(default_entries: &[&str], custom: &str) -> Vec<String> {
+    let extra = parse_bypass_entries(custom);
+    if extra.is_empty() {
+        return default_entries.iter().map(|s| (*s).to_owned()).collect();
+    }
+    let mut entries = extra;
+    for required in ["localhost", "127.0.0.0/8", "::1"] {
+        if !entries.iter().any(|e| e.eq_ignore_ascii_case(required)) {
+            entries.push(required.to_owned());
+        }
+    }
+    entries
+}
 
 fn backup_file_path() -> Option<PathBuf> {
     DATA_DIR
@@ -213,5 +279,24 @@ mod tests {
         let kde_val = kde.to_json();
         assert_eq!(platform::Backup::from_json(&kde_val).unwrap(), kde);
         assert!(platform::Backup::from_json(&serde_json::from_slice(br#"{"backend":"Other"}"#).unwrap()).is_none());
+    }
+
+    #[test]
+    fn custom_bypass_preserves_loopback_entries() {
+        let win = windows_bypass_list("localhost;127.*;<local>", "example.com; *.corp.local");
+        assert!(win.contains("example.com"));
+        assert!(win.contains("*.corp.local"));
+        assert!(win.contains("localhost"));
+        assert!(win.contains("127.*"));
+        assert!(win.contains("<local>"));
+        assert_eq!(windows_bypass_list("localhost;127.*;<local>", "  "), "localhost;127.*;<local>");
+
+        let linux = linux_bypass_entries(&["localhost", "127.0.0.0/8", "::1"], "example.com, 'bad', *.lan");
+        assert!(linux.iter().any(|x| x == "example.com"));
+        assert!(linux.iter().any(|x| x == "*.lan"));
+        assert!(!linux.iter().any(|x| x.contains('\'')));
+        assert!(linux.iter().any(|x| x == "localhost"));
+        assert!(linux.iter().any(|x| x == "127.0.0.0/8"));
+        assert!(linux.iter().any(|x| x == "::1"));
     }
 }
