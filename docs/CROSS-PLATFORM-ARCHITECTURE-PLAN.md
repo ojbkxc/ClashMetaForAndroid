@@ -91,6 +91,8 @@
 - Wave B (`5ffd4d3`)：`Desktop shell cross-OS checks` (`53261895188`) success、`Desktop runtime security check` (`53261895787`) success。
 - CI 修复 (`60c4318`)：`Rust local read-only IPC` (`53262381897`) success、`Desktop runtime security check` (`53262381906`) success、`Build Debug` (`53262381909`) success。
 - Phase 1.1 (`ff4fe44`)：`Desktop runtime security check` (`53264944967`) success、`Desktop shell cross-OS checks` (`53264944881`) success。
+- Phase 1.2/1.3/2.2/2.3 (`90a7a1a`)：`Shared offline WebUI checks` (`53266666872`)、`Rust local read-only IPC` (`53266666826`)、`Desktop runtime security check` (`53266666834`)、`Build Debug` (`53266666828`)、`Verify pure Rust Android` (`53267678053`) success；`Desktop shell cross-OS checks` (`53266666839`) 5/6 success（macOS ARM64 取消）。
+- 正式发布（源 `90a7a1a`）：Android `v2.0.5`（Go `26,163,692 B` / 纯 Rust `25,610,830 B`），桌面 `desktop-v2.0.5`（Linux AMD64 `17,671,545 B` … Windows ARM64 `.zip` `16,007,705 B`），详见 [NEW-ARCHITECTURE-STATUS.md](NEW-ARCHITECTURE-STATUS.md)。
 
 ## 6. 下一位 AI 接手 3 步速查
 
