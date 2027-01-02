@@ -277,13 +277,23 @@ jobs:
               print(json.dumps({"native_target":target,"mode":mode,**view},sort_keys=True),flush=True)
           (dest/"owner-graph-diagnostic.json").write_text(json.dumps(diagnostic,sort_keys=True,indent=2)+"\n")
           assert defaults_ok, "manager dependency default features must both be empty"
-          assert lock_digest=="b8f27de5a452d041d42ba3468a3149464b729fdc1ab123e48325ecf7023b077c", "unreviewed manager lock"
-          assert lock_count==58
+          # The historical 58-entry cb6ba517 lock has exactly 15 added
+          # entries in the reviewed 4f0fdca lock, and only the manager's
+          # optional installed-host-fixture release-prep edge changed.
+          # All original package versions/checksums and base graph pins
+          # remain unchanged. This feature is never selected below.
+          manager=tomllib.loads(Path("platform/rust-plugin-manager/Cargo.toml").read_text())
+          assert manager["features"]["installed-host-fixture"]==["rank-cli-fixture","dep:lxseek-rust-plugin-release-prep"]
+          dep=manager["target"]['cfg(target_os = "linux")']["dependencies"]["lxseek-rust-plugin-release-prep"]
+          assert dep=={"path":"../rust-plugin-release-prep","optional":True,"default-features":False,"features":["rank-manifest"]}, "fixture-only dependency declaration changed"
+          assert lock_digest=="a995ac71fba06d0958dce629d5d3f84483f89c0ecec7b6aee1d89200d734d773", "unreviewed manager lock"
+          assert lock_count==73
           for mode,view in diagnostic["modes"].items():
               rows=view["rows"]
               names={r[0] for r in rows}
               assert all(not {"local-review","offline-publisher"}.intersection(r[2].split(",")) for r in rows), "review or publisher feature activated in manager"
               assert not any(re.search(r"wasmi|wasmparser|wasmtime|wasi|wazero|^wat$|rust-plugin-runtime",n,re.I) for n in names), "manager interpreter dependency"
+              assert "lxseek-rust-plugin-release-prep" not in names, "installed-host fixture dependency in manager"
               assert "lxseek-rust-plugin-manager" in names and "lxseek-rust-plugin-package" in names
               digest=view["raw_sha256"]
               if mode in ("default","cli"):
