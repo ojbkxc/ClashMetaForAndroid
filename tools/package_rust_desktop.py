@@ -227,21 +227,6 @@ def parse_bool(value: str) -> bool:
     raise ValueError(f"expected 'true' or 'false', got {value!r}")
 
 
-def _copy_web_ui(src: Path, dst: Path) -> None:
-    if not src.is_dir():
-        raise ValueError(f"platform/web-ui directory missing: {src}")
-    dst.mkdir(parents=True, exist_ok=False)
-    for item in sorted(src.iterdir()):
-        if item.name == "tests":
-            continue
-        target = dst / item.name
-        if item.is_dir():
-            shutil.copytree(item, target)
-        elif item.is_file():
-            shutil.copyfile(item, target)
-            target.chmod(0o644)
-
-
 def _readme_text(
     version: str,
     target: str,
@@ -297,6 +282,8 @@ def _readme_text(
         f"  {prefix}lxseek{ext} -f config.yaml      # Start proxy core directly\n"
         f"  {prefix}lxseek-cli{ext} --help          # Inspect control CLI commands\n\n"
         f"Notice:\n"
+        "  - The management UI and visual assets are embedded in lxseek-desktop; no separate web-ui directory is required.\n"
+        "  - Earth texture: NASA Earth Observatory / Blue Marble Next Generation (July 2004 topography and bathymetry); no endorsement implied.\n"
         f"  - Portable desktop preview: no MSI/NSIS/DMG installer, no OS code-signing/notarization.\n"
         f"  - Local service binds strictly to 127.0.0.1 with a random per-session token stored privately in runtime.json.\n"
         f"  - Unified subscription normalization supports Clash YAML/JSON, Base64 envelopes, URI node lists, and sing-box JSON.\n"
@@ -390,7 +377,6 @@ def package_target(
         cli_dst.chmod(mode)
         desktop_dst.chmod(mode)
 
-        _copy_web_ui(repo_root / "platform" / "web-ui", staging / "web-ui")
         shutil.copyfile(repo_root / "LICENSE", staging / "LICENSE")
         shutil.copyfile(repo_root / "NOTICE", staging / "NOTICE")
         shutil.copyfile(meow_license, staging / "MEOW-LICENSE")
@@ -486,6 +472,7 @@ def package_target(
             "desktop_gui": not headless_only,
             "headless_only": headless_only,
             "web_ui_mode": "loopback-browser" if headless_only else "embedded-webview",
+            "web_ui_storage": "embedded",
             "gui_installer": False,
             "os_code_signed": False,
             "core_binary": {**meow_info, "packaged_name": core_dst.name},
@@ -690,17 +677,28 @@ def verify_packaged_manifest(path: Path, version: str, source_sha: str) -> dict[
         }
         required = {f"lxseek{ext}", f"lxseek-cli{ext}", f"lxseek-desktop{ext}",
                     "LICENSE", "NOTICE", "MEOW-LICENSE", "README.txt",
-                    "Country.mmdb", "geosite.dat", "web-ui/index.html"}
+                    "Country.mmdb", "geosite.dat"}
         if spec["os"] == "windows":
             required |= {"wintun.dll", "LICENSE.wintun.txt"}
         if spec["os"] == "linux":
             required.add("lxseek-desktop.service")
             if not m["headless_only"]:
                 required.add("lxseek-desktop.desktop")
-        # Only known root payloads and static web assets are allowed.
-        if not required <= regular_names or any(
-            n not in required and not n.startswith("web-ui/") for n in regular_names
-        ):
+        # Historical manifests omitted the storage marker and contained the
+        # standalone prototype UI. Continue to verify every historical payload
+        # rather than silently treating a legacy archive as embedded-only.
+        if "web_ui_storage" not in m:
+            required.add("web-ui/index.html")
+            valid_inventory = required <= regular_names and all(
+                n in required or n.startswith("web-ui/") for n in regular_names
+            )
+        elif m["web_ui_storage"] == "embedded":
+            valid_inventory = regular_names == required and not any(
+                n == f"{stem}/web-ui" or n.startswith(f"{stem}/web-ui/") for n in index
+            )
+        else:
+            raise ValueError(f"unknown Web UI storage mode: {path.name}")
+        if not valid_inventory:
             raise ValueError(f"missing or unexpected packaged payload: {path.name}")
         receipt_index = m.get("payloads")
         if not isinstance(receipt_index, dict) or set(receipt_index) != regular_names:
@@ -837,7 +835,7 @@ def consolidate_dist(
         "- **Windows 说明**：便携 `.zip` 解压后双击 **`lxseek-desktop.exe`** 即可启动本地服务、系统托盘与桌面界面（内含 `lxseek.exe`、`lxseek-cli.exe`、固定官方归档 SHA-256 来源的 `wintun.dll` 0.14.1（本打包器核对字节和架构，未重新验 Authenticode）、离线 `Country.mmdb` + `geosite.dat` 与静态资源）；独立单文件 `lxseek-rust-v{0}-windows-*.exe` 为命令行核心可执行程序。".format(
             version
         ),
-        "- **macOS / Linux 说明**：`.tar.gz` 内含 `lxseek-desktop`（本地服务与统一 Web 界面；各包是否带内嵌桌面 Shell 以清单和验证表为准）、`lxseek`、`lxseek-cli`、离线 `Country.mmdb` + `geosite.dat`、静态 `web-ui/` 与许可证。管理地址仅回环，凭据写入私有 `runtime.json`，不打印至终端。",
+        "- **macOS / Linux 说明**：`.tar.gz` 内含 `lxseek-desktop`（本地服务与统一 Web 界面；各包是否带内嵌桌面 Shell 以清单和验证表为准）、`lxseek`、`lxseek-cli`、离线 `Country.mmdb` + `geosite.dat`、内置 Web UI 与许可证（旧包可含独立 web-ui 目录）。管理地址仅回环，凭据写入私有 `runtime.json`，不打印至终端。",
         "- **桌面体验更新**：新增「连接」标签页（实时速率、累计流量、单条/全部断开）、并发延迟测速与按延迟排序、订阅链接刷新与本地 YAML 文件导入/拖放、按需出口 IP 检测、用户级启动注册与自动启动核心开关、托盘动态状态提示。不表示 Windows/macOS 机器级开机服务已实现。",
         "- **重要边界声明**：当前为绿色便携预览包（无 MSI/NSIS/DMG 安装器，macOS 尚无签名 .app bundle）；未经过 Windows 代码签名、macOS 公证或桌面真机 GUI/TUN 验收。Linux 用户服务注册须显式确认，不自动提权。交叉编译架构已在表格中如实标注。",
         "",

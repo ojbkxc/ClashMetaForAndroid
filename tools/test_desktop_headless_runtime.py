@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,15 @@ def require(ok):
 
 
 def main(binary, default_headless=False):
+    # Test a standalone copy, not a binary with access to the repository's
+    # web-ui directory by its working directory or executable directory.
+    with tempfile.TemporaryDirectory(prefix="lxseek-embedded-only-") as d:
+        isolated = Path(d) / Path(binary).name
+        shutil.copy2(Path(binary).resolve(), isolated)
+        _verify(isolated, default_headless)
+
+
+def _verify(binary, default_headless=False):
     command = [str(Path(binary).resolve())]
     if default_headless:
         require(subprocess.check_output(command + ["--build-flavor"], text=True).strip() == "headless")
@@ -29,7 +39,8 @@ def main(binary, default_headless=False):
     with tempfile.TemporaryDirectory(prefix="lxseek-headless-fixture-") as d:
         runtime = Path(d) / "runtime.json"
         proc = subprocess.Popen(command + ["--port", "0", "--data-dir", d],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                                cwd=Path(binary).resolve().parent)
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             deadline = time.monotonic() + 15
@@ -53,11 +64,23 @@ def main(binary, default_headless=False):
                 time.sleep(0.05)
             else:
                 raise RuntimeError("headless health timed out")
-            # The exact same embedded Web UI must be available without a WebView.
-            with opener.open(url + "/", timeout=2) as response:
-                require(response.status == 200 and b"desktop.js" in response.read(1 << 20))
-            with opener.open(url + "/desktop.js", timeout=2) as response:
-                require(response.status == 200 and len(response.read(1 << 20)) > 0)
+            # Verify all served assets byte-for-byte against the build's
+            # independent source inputs, with no standalone web-ui directory.
+            require(not (Path(binary).resolve().parent / "web-ui").exists())
+            platform = Path(__file__).resolve().parents[1] / "platform"
+            assets = {
+                "/": platform / "rust-desktop-app/ui/desktop.html",
+                "/index.html": platform / "rust-desktop-app/ui/desktop.html",
+                "/styles.css": platform / "web-ui/styles.css",
+                "/desktop.css": platform / "rust-desktop-app/ui/desktop.css",
+                "/desktop.js": platform / "rust-desktop-app/ui/desktop.js",
+                "/brand-logo.png": platform / "web-ui/brand-logo.png",
+                "/globe-earth-texture.jpg": platform / "web-ui/globe-earth-texture.jpg",
+            }
+            for path, source in assets.items():
+                expected = source.read_bytes()
+                with opener.open(url + path, timeout=2) as response:
+                    require(response.status == 200 and response.read(len(expected) + 1) == expected)
             request = urllib.request.Request(url + "/api/state",
                 headers={"X-Lxseek-Token": info["token"]})
             with opener.open(request, timeout=2) as response:
@@ -96,7 +119,8 @@ def main(binary, default_headless=False):
 
     # Verify --print-systemd-unit outputs a valid SIGTERM-managed user unit.
     unit_out = subprocess.check_output(
-        [str(Path(binary).resolve()), "--print-systemd-unit"], text=True
+        [str(Path(binary).resolve()), "--print-systemd-unit"], text=True,
+        cwd=Path(binary).resolve().parent,
     )
     require("[Service]" in unit_out and "--service" in unit_out and "KillSignal=SIGTERM" in unit_out)
 
@@ -108,6 +132,7 @@ def main(binary, default_headless=False):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
+            cwd=Path(binary).resolve().parent,
         )
         try:
             deadline = time.monotonic() + 15
@@ -127,7 +152,7 @@ def main(binary, default_headless=False):
                 proc.communicate(timeout=3)
             raise RuntimeError("headless SIGTERM cleanup acceptance failed") from None
 
-    print("headless private runtime, authenticated health/quit, systemd unit, and SIGTERM cleanup: passed")
+    print("headless embedded assets, private runtime, authenticated health/quit, systemd unit, and SIGTERM cleanup: passed")
 
 
 if __name__ == "__main__":

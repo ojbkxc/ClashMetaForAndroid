@@ -24,6 +24,7 @@ from package_rust_desktop import (
     validate_release_tag,
     validate_product_versions,
     verify_binary,
+    verify_packaged_manifest,
     write_sha256_sidecar,
 )
 
@@ -257,7 +258,7 @@ class PackageRustDesktopTest(unittest.TestCase):
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/LICENSE.wintun.txt", names)
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/Country.mmdb", names)
                 self.assertIn("lxseek-rust-v2.0.4-windows-amd64/geosite.dat", names)
-                self.assertIn("lxseek-rust-v2.0.4-windows-amd64/web-ui/index.html", names)
+                self.assertFalse(any("/web-ui/" in n or n.endswith("/web-ui") for n in names))
                 self.assertFalse(any("/tests/" in n for n in names))
                 manifest = json.loads(
                     zf.read("lxseek-rust-v2.0.4-windows-amd64/BUILD-MANIFEST.json").decode("utf-8")
@@ -265,6 +266,7 @@ class PackageRustDesktopTest(unittest.TestCase):
                 self.assertTrue(manifest["desktop_gui"])
                 self.assertFalse(manifest["headless_only"])
                 self.assertEqual(manifest["web_ui_mode"], "embedded-webview")
+                self.assertEqual(manifest["web_ui_storage"], "embedded")
                 self.assertEqual(manifest["desktop_binary"]["packaged_name"], "lxseek-desktop.exe")
                 self.assertEqual(
                     manifest["geo_files"]["Country.mmdb"]["bytes"], len(b"fake-mmdb-data")
@@ -277,7 +279,7 @@ class PackageRustDesktopTest(unittest.TestCase):
                     win_exe.read_bytes(),
                 )
 
-            # Verify Linux tar.gz excludes web-ui/tests and includes geo files + manifest
+            # Verify Linux tar.gz omits the standalone prototype UI, retains Geo and manifest
             linux_tar = dist / "lxseek-rust-v2.0.4-linux-amd64.tar.gz"
             with tarfile.open(linux_tar, "r:gz") as tf:
                 names = set(tf.getnames())
@@ -291,6 +293,8 @@ class PackageRustDesktopTest(unittest.TestCase):
                 self.assertTrue(manifest["headless_only"])
                 self.assertFalse(manifest["desktop_gui"])
                 self.assertEqual(manifest["web_ui_mode"], "loopback-browser")
+                self.assertEqual(manifest["web_ui_storage"], "embedded")
+                self.assertFalse(any("/web-ui/" in n or n.endswith("/web-ui") for n in names))
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/Country.mmdb", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/geosite.dat", names)
                 self.assertIn("lxseek-rust-v2.0.4-linux-amd64/BUILD-MANIFEST.json", names)
@@ -363,7 +367,7 @@ class PackageRustDesktopTest(unittest.TestCase):
                 ("Country.mmdb","archive payload receipt mismatch"),
                 ("wintun.dll","PE machine mismatch"),
                 ("LICENSE.wintun.txt","missing or unexpected packaged payload"),
-                ("web-ui/index.html","archive payload receipt mismatch"),
+                ("README.txt","archive payload receipt mismatch"),
             ):
                 with self.subTest(changed=changed):
                     modified=dict(members)
@@ -380,6 +384,40 @@ class PackageRustDesktopTest(unittest.TestCase):
                     write_sha256_sidecar(win_zip)
                     with self.assertRaisesRegex(ValueError,mismatch):
                         consolidate_dist(dist=dist,version="2.0.4",out_sums=sums,out_notes=notes,source_sha="a"*40)
+            # An extra web-ui member re-pinned in the payload receipt is
+            # rejected for embedded-only packages, even with a valid outer hash.
+            extra = "web-ui/index.html"
+            extra_path = "lxseek-rust-v2.0.4-windows-amd64/" + extra
+            data = b"legacy prototype"
+            def write_layout(mark, include_extra):
+                modified = dict(members)
+                receipt = json.loads(modified[manifest_name])
+                if mark == "legacy":
+                    receipt.pop("web_ui_storage")
+                elif mark == "unknown":
+                    receipt["web_ui_storage"] = "unsupported"
+                if include_extra:
+                    modified[extra_path] = data
+                    receipt["payloads"][extra] = {
+                        "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()
+                    }
+                modified[manifest_name] = json.dumps(receipt).encode()
+                with zipfile.ZipFile(win_zip, "w") as z:
+                    for filename, payload in modified.items():
+                        z.writestr(filename, payload)
+                write_sha256_sidecar(win_zip)
+
+            write_layout("embedded", True)
+            with self.assertRaisesRegex(ValueError, "missing or unexpected packaged payload"):
+                verify_packaged_manifest(win_zip, "2.0.4", "a" * 40)
+            write_layout("unknown", False)
+            with self.assertRaisesRegex(ValueError, "unknown Web UI storage mode"):
+                verify_packaged_manifest(win_zip, "2.0.4", "a" * 40)
+            write_layout("legacy", True)
+            self.assertNotIn("web_ui_storage", verify_packaged_manifest(win_zip, "2.0.4", "a" * 40))
+            write_layout("legacy", False)
+            with self.assertRaisesRegex(ValueError, "missing or unexpected packaged payload"):
+                verify_packaged_manifest(win_zip, "2.0.4", "a" * 40)
             win_zip.write_bytes(original_zip)
             write_sha256_sidecar(win_zip)
 
