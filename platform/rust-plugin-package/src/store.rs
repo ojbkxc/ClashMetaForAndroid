@@ -568,3 +568,7 @@ impl InstalledArtifact<'_> {
         self.stamp
     }
 }
+
+#[path = "market_checkpoint_store.rs"]
+mod market_checkpoint_store;
+pub use market_checkpoint_store::*;

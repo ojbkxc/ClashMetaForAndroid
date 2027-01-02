@@ -7,6 +7,8 @@ mod download;
 pub use download::*;
 mod market_index;
 pub use market_index::*;
+mod transfer_response;
+pub use transfer_response::*;
 mod catalog;
 pub use catalog::*;
 mod data_catalog;

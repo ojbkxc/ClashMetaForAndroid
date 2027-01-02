@@ -14,9 +14,9 @@
 
 开发者与 AI 协作者请先阅读 [设计哲学](docs/DESIGN-PHILOSOPHY.md) 和 [接手规范](AGENTS.md)，避免重复开发、热路径插件化或误称实验结果已发布。
 
-可选插件、签名数据包、市场入口、智能线路推荐、网络诊断与 AIGX 助手的路线统一见 [插件中心与诊断增强设计](docs/OPTIONAL-PLUGIN-MARKETPLACE-DESIGN.md)（阶段性设计，不代表正式市场已上线）。
+可选插件、签名数据包、市场入口、智能线路推荐、网络诊断与 AIGX 助手的路线统一见 [插件中心与诊断增强设计](docs/OPTIONAL-PLUGIN-MARKETPLACE-DESIGN.md)（阶段性设计，不代表正式市场已上线）。后续附件短名称及旧版自动更新兼容见 [发布命名约定](docs/RELEASE-ASSET-NAMING.md)。
 
-**最新新架构进度：** Linux AMD64 / ARM64 独立插件宿主同源安装及真实隔离执行验收已通过；`platform/rust-local-ipc` 默认关闭、零新依赖的 `local-web-status` 单次环回只读 HTTP 状态网关已通过 AMD64/ARM64 官方 Meow v0.34.1 与 AMD64 真实 Chromium 151 + `StatusLocalHostPort` 验收。此外，已通过隔离预发布渠道 [`desktop-v2.0.4`](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/desktop-v2.0.4) 发布基于固定上游 `meow-rs` `v0.34.1`（`5ace539`）构建的 Linux / Windows / macOS 六目标（AMD64/ARM64）桌面服务、系统托盘（Win/macOS）与 WebView 界面预览包 `lxseek-desktop(.exe)`（Windows `.zip` 解压即用，另附独立 `.exe` 核心）。Android 基础 APK 不包含可选 WASM 运行时、宿主或发行工具。请见 [研发状态、各平台实际验收证据与下一阶段](docs/NEW-ARCHITECTURE-STATUS.md)（含实测包体、未支持事项与 CI 链接）。正式插件签名、真实 VPN、桌面安装器（MSI/DMG）/代码签名/公证及真机端到端仍另行验收。
+**最新新架构进度：** Linux AMD64 / ARM64 独立插件宿主同源安装及真实隔离执行验收已通过；`platform/rust-local-ipc` 默认关闭、零新依赖的 `local-web-status` 单次环回只读 HTTP 状态网关已通过 AMD64/ARM64 官方 Meow v0.34.1 与 AMD64 真实 Chromium 151 + `StatusLocalHostPort` 验收。此外，已与双 Android APK 统一在 [正式 v2.0.4](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/v2.0.4) 发布基于固定上游 `meow-rs` `v0.34.1`（`5ace539`）构建的 Linux / Windows / macOS 六目标（AMD64/ARM64）桌面服务、系统托盘（Win/macOS）与 WebView 界面预览包 `lxseek-desktop(.exe)`（Windows `.zip` 解压即用，另附独立 `.exe` 核心）。Android 基础 APK 不包含可选 WASM 运行时、宿主或发行工具。请见 [研发状态、各平台实际验收证据与下一阶段](docs/NEW-ARCHITECTURE-STATUS.md)（含实测包体、未支持事项与 CI 链接）。正式插件签名、真实 VPN、桌面安装器（MSI/DMG）/代码签名/公证及真机端到端仍另行验收。
 
 **桌面统一架构：** Windows、macOS 和 Linux 共享 Rust 服务与响应式 Web 管理；Windows/macOS 可选原生窗口和系统托盘，Linux 无桌面构建不需要 GTK/WebKit，浏览器管理界面与桌面界面共用同一份代码。服务默认仅本机可访问。新的 Linux 构建特性和恢复机制按实际 CI 验收后纳入后续发布，不将旧预览包追认为新产物。
 

@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import stat
+import subprocess
 from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_STORED, ZIP_DEFLATED
 
 from verify_magisk_candidate import Invalid, check, integer, hexid, version, no_dups, bad_constant, elf
@@ -57,6 +58,25 @@ class Expected:
     def filename(self):
         self.validate()
         return f"Android-Magisk-v{self.version_name}-arm64-v8a-build-only-{self.source_commit[:12]}.zip"
+
+
+def bind_source_version(gradle_text: str, expected: Expected):
+    """Version labels must originate from the exact reviewed project source."""
+    expected.validate()
+    names = re.findall(r'^\s*versionName\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$', gradle_text, re.M)
+    codes = re.findall(r'^\s*versionCode\s*=\s*([1-9][0-9]*)\s*$', gradle_text, re.M)
+    check(names == [expected.version_name] and codes == [str(expected.version_code)], "source_version_mismatch")
+
+
+def read_source_version(repo_root: Path, expected: Expected):
+    expected.validate()
+    try:
+        result = subprocess.run(["git", "-C", str(repo_root), "show", expected.source_commit + ":build.gradle.kts"],
+            check=True, capture_output=True, timeout=15)
+        check(len(result.stdout) <= 1024*1024, "source_version_size")
+        bind_source_version(result.stdout.decode("utf-8", "strict"), expected)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise Invalid("source_version_unavailable") from None
 
 
 def sha(data):
@@ -221,6 +241,7 @@ def main():
     p.add_argument("--version-name", required=True)
     p.add_argument("--version-code", required=True, type=int)
     p.add_argument("--source-commit", required=True)
+    p.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     p.add_argument("--artifact-sha256", required=True)
     p.add_argument("--run-id", required=True, type=int)
     p.add_argument("--artifact-id", required=True, type=int)
@@ -228,6 +249,7 @@ def main():
     e = Expected(a.version_name, a.version_code, a.source_commit, a.artifact_sha256, a.run_id, a.artifact_id)
     try:
         e.validate()
+        read_source_version(a.repo_root, e)
         source = read_bounded(a.input)
         if a.mode == "package":
             check(a.output is not None and a.output.name == e.filename(), "build_only_filename")

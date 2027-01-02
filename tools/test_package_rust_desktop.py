@@ -208,6 +208,7 @@ class PackageRustDesktopTest(unittest.TestCase):
             (geo_dir / "country.mmdb").write_bytes(b"fake-mmdb-data")
             (geo_dir / "geosite.dat").write_bytes(b"fake-geosite-data")
             dist = root / "dist"
+            short_dist = root / "short-dist"
 
             for target, spec in TARGETS.items():
                 bins = root / f"bins-{target}"
@@ -243,6 +244,28 @@ class PackageRustDesktopTest(unittest.TestCase):
                     geo_dir=geo_dir,
                     headless_only=spec["os"] == "linux",
                 )
+
+                package_target(
+                    version="2.0.4", target=target, meow_bin=meow_bin,
+                    cli_bin=cli_bin, desktop_bin=desktop_bin, meow_license=meow_lic,
+                    repo_root=repo, outdir=short_dist, source_sha="a" * 40,
+                    meow_commit=PINNED_MEOW_COMMIT, native_smoke=native,
+                    wintun_dir=wintun_dir, geo_dir=geo_dir,
+                    headless_only=spec["os"] == "linux", name_style="short",
+                )
+
+            self.assertEqual(sorted(p.name for p in short_dist.iterdir()), expected_asset_names("2.0.4", "short"))
+            self.assertIn("Windows-amd64-v2.0.4.zip", expected_asset_names("2.0.4", "short"))
+            self.assertIn("Linux-arm64-v2.0.4.tar.gz", expected_asset_names("2.0.4", "short"))
+            self.assertIn("macOS-arm64-v2.0.4.tar.gz", expected_asset_names("2.0.4", "short"))
+            short_sums = root / "short-sums.txt"
+            short_notes = root / "short-notes.md"
+            self.assertEqual(consolidate_dist(dist=short_dist, version="2.0.4", out_sums=short_sums,
+                out_notes=short_notes, source_sha="a" * 40, name_style="short")["files"], 8)
+            self.assertIn("Windows-amd64-v2.0.4.exe", short_sums.read_text())
+            with self.assertRaisesRegex(ValueError, "missing expected assets"):
+                consolidate_dist(dist=short_dist, version="2.0.4", out_sums=short_sums,
+                    out_notes=short_notes, source_sha="a" * 40)
 
             self.assertEqual(sorted(p.name for p in dist.iterdir()), expected_asset_names("2.0.4"))
 

@@ -46,11 +46,11 @@
 
 ## 4. 实现与测试现状
 
-现有 Linux 本地管理/签名/隔离 Worker 为独立候选，已有历史合成和非 root 验收；源码候选不等于产品正式入口。此次新增独立签名市场索引验证、单调 checkpoint 合同、有界内存下载 staging 与签名验证手交，Web 独立 transfer projection/UI，Android 可选入口与真实不可用状态，以及纯 Kotlin 受控 session。基础 APK 无 Wasmi/外置执行宿主新增依赖。仍需连接真正的生产目录及网络下载器、持久续传、可信 native launcher/授权桥、各平台实际宿主和生产入口。Web 只读 native 方案应使用短时授权、私有 Unix IPC、OS UID/PID 验证、精确 native owner/会话及单次读回；浏览器 token 不能独立建立 LocalOwner。Windows/macOS/Android 必须分别验收平台认证、原生存储及进程隔离，不能推断 Linux 实现已通用。
+现有 Linux 本地管理/签名/隔离 Worker 为独立候选，已有历史合成和非 root 验收；源码候选不等于产品正式入口。此次新增独立签名市场索引验证、Linux 私有来源范围持久 checkpoint（原子写入、冲突及不完整状态拒绝）、有界内存下载 staging 与签名验证手交，Web 独立 transfer projection/UI，Android 可选入口与真实不可用状态，以及纯 Kotlin 受控 session。基础 APK 无 Wasmi/外置执行宿主新增依赖。智能线路统一使用独立 `platform/rust-route-advice` 无分配 Rust 候选，仅基于同一授权观测范围的指标输出建议，不修改路由。Android 新增宿主身份准入候选，生产信任仍为空，不新增权限。仍需连接真正的生产目录及网络下载器、持久续传、可信 native launcher/授权桥、各平台实际宿主和生产入口。Web 只读 native 方案应使用短时授权、私有 Unix IPC、OS UID/PID 验证、精确 native owner/会话及单次读回；浏览器 token 不能独立建立 LocalOwner。Windows/macOS/Android 必须分别验收平台认证、原生存储及进程隔离，不能推断 Linux 实现已通用。
 
 ## 5. 统一 v2.0.4 分发与插件独立版本
 
-计划从项目自身 GitHub 正式 Release 提供资源，不另起默认依赖第三方市场。单一产品版本 `v2.0.4` 下按已验收架构提供 Android APK、桌面软件、单独签名宿主及 `.lxwp` 插件/数据包；插件包以独立语义版本和 ABI/平台声明识别（例如 `lxseek-plugin-blueplanet.smart-route-v1.0.0.lxwp`），宿主按自身版本和 OS/架构。跨平台相同 WASM 字节可共用一个包；平台原生宿主必须分架构验证。
+计划从项目自身 GitHub 正式 Release 提供资源，不另起默认依赖第三方市场。单一产品版本 `v2.0.4` 下按已验收架构提供 Android APK、桌面软件、单独签名宿主及 `.lxwp` 插件/数据包；插件包以独立语义版本和 ABI/平台声明识别（例如 `smart-route-v1.0.0.lxwp`（内部 ID 仍为 `blueplanet.smart-route`，第一方命名空间唯一映射）），宿主按自身版本和 OS/架构。跨平台相同 WASM 字节可共用一个包；平台原生宿主必须分架构验证。
 
 `plugins-index.json` 本身需要独立离线签名（配套签名或签名封装，不能相信同站 checksum），记录严格版本、单调索引 revision/有效期限（首期最多七天）、签名源、ID、兼容性、包大小和摘要及有限的正式 Release 资产名。索引由原生受控下载器读取，资产 URL 由已批准项目/渠道和验证后的名称构造，不接收 guest 或市场任意网络目的地；核验最终接收的确切长度/摘要/签名/清单。GitHub 同 tag 替换或离线缓存不能绕过索引单调版本或撤销；已验证旧索引过期就只能看已安装状态或显示需刷新，不允许未检验新目录。下载前展示确切包，用户主动刷新或确认安装；无默认远程检查、无自动执行。
 

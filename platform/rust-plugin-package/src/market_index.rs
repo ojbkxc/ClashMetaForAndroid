@@ -103,7 +103,10 @@ fn valid_offer(offer: &MarketOffer) -> bool {
         && !offer.targets.is_empty()
         && offer.targets.len() <= 7
         && offer.targets.windows(2).all(|w| w[0] < w[1])
-        && offer.asset == format!("lxseek-plugin-{}-v{}.lxwp", offer.id, offer.version)
+        // The first-party market has a single blueplanet namespace. Stripping
+        // only this exact prefix is injective; never accept arbitrary path or URL.
+        && offer.id.strip_prefix("blueplanet.").is_some_and(|short|
+            !short.is_empty() && offer.asset == format!("{}-v{}.lxwp", short, offer.version))
         && (HEADER + 1..=MAX_PACK).contains(&offer.pack_bytes)
         && [
             &offer.pack_sha256,
@@ -122,6 +125,8 @@ pub struct VerifiedMarketIndex {
     document: IndexDocument,
     checkpoint: MarketCheckpoint,
     market_key: Digest,
+    #[cfg(target_os = "linux")]
+    previous: MarketCheckpoint,
 }
 impl VerifiedMarketIndex {
     pub fn checkpoint(&self) -> MarketCheckpoint {
@@ -237,9 +242,42 @@ pub fn verify_market_index(
     Ok(VerifiedMarketIndex {
         document: doc,
         market_key: Digest::of(trust.key.as_bytes()),
+        #[cfg(target_os = "linux")]
+        previous: prev,
         checkpoint: MarketCheckpoint {
             revision,
             index_digest,
         },
     })
+}
+
+#[cfg(target_os = "linux")]
+impl MarketTrust {
+    pub(crate) fn checkpoint_scope(&self) -> (&SourceId, Digest) {
+        (&self.source, Digest::of(self.key.as_bytes()))
+    }
+}
+#[cfg(target_os = "linux")]
+impl VerifiedMarketIndex {
+    pub(crate) fn checkpoint_for_commit(
+        &self,
+        trust: &MarketTrust,
+        now: Option<u64>,
+        previous: MarketCheckpoint,
+    ) -> Result<MarketCheckpoint, MarketError> {
+        let now = now.ok_or(MarketError::Time)?;
+        if now < self.document.issued_at || now >= self.document.expires_at {
+            return Err(MarketError::Time);
+        }
+        if trust.source.as_str() != self.document.source
+            || trust.release != self.document.release
+            || Digest::of(trust.key.as_bytes()) != self.market_key
+        {
+            return Err(MarketError::Scope);
+        }
+        if previous != self.previous {
+            return Err(MarketError::Replay);
+        }
+        Ok(self.checkpoint)
+    }
 }

@@ -620,6 +620,111 @@ mod linux {
         file.sync_all().unwrap();
     }
     #[test]
+    fn market_checkpoint_real_store_commit_reopen_cas_and_no_reset() {
+        let root = TestRoot::new();
+        let mt = market_trust();
+        assert_eq!(
+            MarketCheckpointStore::open(root.path()).err(),
+            Some(MarketStoreError::Missing)
+        );
+        let db = MarketCheckpointStore::bootstrap_new(root.path(), &mt).unwrap();
+        let initial = db.checkpoint(&mt).unwrap();
+        assert_eq!(initial, market_bootstrap());
+        assert_eq!(
+            MarketCheckpointStore::open(root.path()).err(),
+            Some(MarketStoreError::Storage(StoreError::Busy))
+        );
+        let bytes = package("1.2.3", b"fixture");
+        let raw = market_raw_with_offer(&bytes, 1);
+        let proof = verify_market_index(
+            &mt,
+            raw.as_bytes(),
+            &market_signature(raw.as_bytes(), 19),
+            Some(200),
+            Some(initial),
+        )
+        .unwrap();
+        let checkpoint = db.commit(&mt, Some(200), initial, &proof).unwrap();
+        assert_eq!(checkpoint, proof.checkpoint());
+        assert_eq!(
+            db.commit(&mt, Some(200), initial, &proof),
+            Err(MarketStoreError::Conflict)
+        );
+        let old_stamp = db.stamp().unwrap();
+        drop(db);
+        let db = MarketCheckpointStore::open(root.path()).unwrap();
+        assert_eq!(db.checkpoint(&mt).unwrap(), checkpoint);
+        assert_eq!(db.stamp().unwrap(), old_stamp);
+        let same = verify_market_index(
+            &mt,
+            raw.as_bytes(),
+            &market_signature(raw.as_bytes(), 19),
+            Some(200),
+            Some(checkpoint),
+        )
+        .unwrap();
+        assert_eq!(
+            db.commit(&mt, Some(200), checkpoint, &same).unwrap(),
+            checkpoint
+        );
+        assert_eq!(db.stamp().unwrap(), old_stamp);
+        let other_tag =
+            MarketTrust::new(source(), "v2.0.5", key(19).verifying_key().to_bytes()).unwrap();
+        assert_eq!(db.checkpoint(&other_tag).unwrap(), checkpoint);
+        let rotated =
+            MarketTrust::new(source(), "v2.0.4", key(20).verifying_key().to_bytes()).unwrap();
+        assert_eq!(db.checkpoint(&rotated), Err(MarketStoreError::Scope));
+        assert_eq!(
+            db.enroll_source(old_stamp, &rotated),
+            Err(MarketStoreError::Conflict)
+        );
+        let other = MarketTrust::new(
+            SourceId::new("other-fixture").unwrap(),
+            "v2.0.4",
+            key(20).verifying_key().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(db.checkpoint(&other), Err(MarketStoreError::Missing));
+        db.enroll_source(old_stamp, &other).unwrap();
+        assert_eq!(db.checkpoint(&other).unwrap(), market_bootstrap());
+        assert_eq!(db.checkpoint(&mt).unwrap(), checkpoint);
+        assert_eq!(
+            db.enroll_source(old_stamp, &other),
+            Err(MarketStoreError::Conflict)
+        );
+    }
+    #[test]
+    fn market_checkpoint_missing_corrupt_pending_never_auto_bootstraps() {
+        let root = TestRoot::new();
+        let mt = market_trust();
+        drop(MarketCheckpointStore::bootstrap_new(root.path(), &mt).unwrap());
+        let state = root.path().join("market-checkpoints.json");
+        let original = fs::read(&state).unwrap();
+        fs::remove_file(&state).unwrap();
+        assert_eq!(
+            MarketCheckpointStore::open(root.path()).err(),
+            Some(MarketStoreError::Missing)
+        );
+        assert_eq!(
+            MarketCheckpointStore::bootstrap_new(root.path(), &mt).err(),
+            Some(MarketStoreError::Conflict)
+        );
+        write(&state, b"corrupt");
+        assert_eq!(
+            MarketCheckpointStore::open(root.path()).err(),
+            Some(MarketStoreError::Invalid)
+        );
+        fs::write(&state, &original).unwrap();
+        let next = root.path().join("market-checkpoints.next");
+        write(&next, &original);
+        assert_eq!(
+            MarketCheckpointStore::open(root.path()).err(),
+            Some(MarketStoreError::Pending)
+        );
+        assert_eq!(fs::read(&state).unwrap(), original);
+        assert_eq!(fs::read(&next).unwrap(), original);
+    }
+    #[test]
     fn downloaded_bytes_still_require_explicit_install_transaction() {
         let root = TestRoot::new();
         let store = PluginStore::open(root.path()).unwrap();
@@ -1438,7 +1543,7 @@ fn market_raw_with_offer(bytes: &[u8], revision: u64) -> String {
     let s = source();
     let proof = t.verify(&s, bytes).unwrap();
     format!(concat!("{{\"schema\":1,\"source\":\"official-fixture\",\"release\":\"v2.0.4\",\"revision\":{},\"issued_at\":100,\"expires_at\":1000,\"offers\":[",
-    "{{\"id\":\"blueplanet.rank\",\"version\":\"1.2.3\",\"kind\":\"core_wasm\",\"abi\":\"core1_v1\",\"targets\":[\"linux_amd64\"],\"asset\":\"lxseek-plugin-blueplanet.rank-v1.2.3.lxwp\",",
+    "{{\"id\":\"blueplanet.rank\",\"version\":\"1.2.3\",\"kind\":\"core_wasm\",\"abi\":\"core1_v1\",\"targets\":[\"linux_amd64\"],\"asset\":\"rank-v1.2.3.lxwp\",",
     "\"pack_bytes\":{},\"pack_sha256\":\"{}\",\"manifest_sha256\":\"{}\",\"signer_key_sha256\":\"{}\"}}]}}"), revision,bytes.len(),proof.pack_digest().hex(),proof.manifest_digest().hex(),proof.signer_key_digest().hex())
 }
 fn market_signature(raw: &[u8], seed: u8) -> [u8; 64] {
@@ -1569,7 +1674,7 @@ fn market_rejects_wrong_key_expired_noncanonical_paths_rollbacks_and_equivocatio
     );
     for invalid in [
         format!("{raw}\n"),
-        raw.replace("lxseek-plugin-blueplanet.rank-v1.2.3.lxwp", "../x.lxwp"),
+        raw.replace("rank-v1.2.3.lxwp", "../x.lxwp"),
         raw.replace(
             "\"schema\":1",
             "\"schema\":1,\"url\":\"https://invalid.invalid\"",

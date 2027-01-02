@@ -201,12 +201,23 @@ def validate_product_versions(tag: str, gradle_text: str, cargo_text: str, lock_
     return tag
 
 
-def expected_asset_names(version: str) -> list[str]:
+def asset_stem(version: str, spec: dict, name_style: str = "legacy") -> str:
+    if not VERSION_RE.fullmatch(version):
+        raise ValueError(f"invalid version: {version!r}")
+    if name_style == "legacy":
+        return f"lxseek-rust-v{version}-{spec['label']}"
+    if name_style == "short":
+        os_name = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}[spec["os"]]
+        return f"{os_name}-{spec['arch']}-v{version}"
+    raise ValueError("unknown release asset naming style")
+
+
+def expected_asset_names(version: str, name_style: str = "legacy") -> list[str]:
     if not VERSION_RE.match(version):
         raise ValueError(f"invalid version: {version!r}")
     names: list[str] = []
     for spec in TARGETS.values():
-        stem = f"lxseek-rust-v{version}-{spec['label']}"
+        stem = asset_stem(version, spec, name_style)
         if spec["archive"] == "zip":
             names.append(f"{stem}.zip")
             names.append(f"{stem}.zip.sha256")
@@ -336,6 +347,7 @@ def package_target(
     wintun_dir: Path | None = None,
     geo_dir: Path | None = None,
     headless_only: bool = False,
+    name_style: str = "legacy",
 ) -> dict[str, object]:
     if not VERSION_RE.match(version):
         raise ValueError(f"invalid version: {version!r}")
@@ -349,7 +361,7 @@ def package_target(
     ext = str(spec["ext"])
     if headless_only and spec["os"] != "linux":
         raise ValueError("headless-only portable release is Linux-only")
-    stem = f"lxseek-rust-v{version}-{label}"
+    stem = asset_stem(version, spec, name_style)
 
     meow_info = verify_binary(meow_bin, target)
     cli_info = verify_binary(cli_bin, target)
@@ -617,7 +629,7 @@ def checked_archive_inventory(archive, stem: str, is_zip: bool) -> dict[str, obj
     return index
 
 
-def verify_packaged_manifest(path: Path, version: str, source_sha: str) -> dict[str, object]:
+def verify_packaged_manifest(path: Path, version: str, source_sha: str, name_style: str = "legacy") -> dict[str, object]:
     """Bind the archive to the release source and recheck its embedded binaries.
 
     All reads are from exact bounded members; no archive paths are extracted
@@ -625,11 +637,12 @@ def verify_packaged_manifest(path: Path, version: str, source_sha: str) -> dict[
     that a reused build artifact belongs to this release.
     """
     stem = path.name.removesuffix(".tar.gz").removesuffix(".zip")
-    label = stem.removeprefix(f"lxseek-rust-v{version}-")
-    target, spec = next(((t, s) for t, s in TARGETS.items() if s["label"] == label),
+    target, spec = next(((t, s) for t, s in TARGETS.items()
+                         if path.name == f"{asset_stem(version, s, name_style)}.{s['archive']}"),
                         (None, None))
     if target is None or spec is None:
         raise ValueError(f"unexpected archive label: {path.name}")
+    label = str(spec["label"])
     ext = str(spec["ext"])
     manifest_name = f"{stem}/BUILD-MANIFEST.json"
     is_zip = path.name.endswith(".zip")
@@ -785,8 +798,9 @@ def consolidate_dist(
     out_sums: Path,
     out_notes: Path,
     source_sha: str,
+    name_style: str = "legacy",
 ) -> dict[str, object]:
-    expected = expected_asset_names(version)
+    expected = expected_asset_names(version, name_style)
     actual_files = {p.name: p for p in dist.iterdir() if p.is_file()}
     missing = [name for name in expected if name not in actual_files]
     extra = sorted(name for name in actual_files if name not in set(expected))
@@ -811,11 +825,11 @@ def consolidate_dist(
         sum_lines.append(f"{actual_digest}  {name}")
 
         smoke = "未知"
-        platform_label = name.removeprefix(f"lxseek-rust-v{version}-")
-        for suffix in (".tar.gz", ".zip", ".exe"):
-            platform_label = platform_label.removesuffix(suffix)
+        platform_label = next(str(spec["label"]) for spec in TARGETS.values()
+            if name in [f"{asset_stem(version, spec, name_style)}.{spec['archive']}",
+                        f"{asset_stem(version, spec, name_style)}.exe"] )
         if name.endswith((".zip", ".tar.gz")):
-            m = verify_packaged_manifest(path, version, source_sha)
+            m = verify_packaged_manifest(path, version, source_sha, name_style)
             smoke = "原生冒烟通过" if m["native_smoke_executed"] else "交叉编译（未实机运行）"
             smoke += "；无桌面浏览器管理" if m["headless_only"] else "；内嵌桌面 Shell（未做真机 GUI 验收）"
         elif name.endswith(".exe"):
@@ -884,6 +898,7 @@ def main(argv: list[str] | None = None) -> int:
     p_pkg.add_argument("--wintun-dir", type=Path)
     p_pkg.add_argument("--geo-dir", type=Path)
     p_pkg.add_argument("--headless-only", action="store_true")
+    p_pkg.add_argument("--name-style", choices=("legacy", "short"), default="legacy")
 
     p_cons = sub.add_parser("consolidate")
     p_cons.add_argument("--dist", type=Path, required=True)
@@ -891,6 +906,7 @@ def main(argv: list[str] | None = None) -> int:
     p_cons.add_argument("--out-sums", type=Path, required=True)
     p_cons.add_argument("--out-notes", type=Path, required=True)
     p_cons.add_argument("--source-sha", required=True)
+    p_cons.add_argument("--name-style", choices=("legacy", "short"), default="legacy")
 
     args = parser.parse_args(argv)
     if args.cmd == "verify-binary":
@@ -920,6 +936,7 @@ def main(argv: list[str] | None = None) -> int:
             wintun_dir=args.wintun_dir,
             geo_dir=args.geo_dir,
             headless_only=args.headless_only,
+            name_style=args.name_style,
         )
         print(json.dumps(res, indent=2, sort_keys=True))
     elif args.cmd == "consolidate":
@@ -929,6 +946,7 @@ def main(argv: list[str] | None = None) -> int:
             out_sums=args.out_sums,
             out_notes=args.out_notes,
             source_sha=args.source_sha,
+            name_style=args.name_style,
         )
         print(json.dumps(res, indent=2, sort_keys=True))
     return 0

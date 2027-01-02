@@ -66,6 +66,17 @@ class EvidenceTest(unittest.TestCase):
             m=json.loads(z.read("manifest.json"))
             self.assertFalse(m["flashable"] or m["installable"] or m["deviceVerified"] or m["signatureVerified"])
 
+    def test_source_version_binding_refuses_old_bytes_relabelled(self):
+        blob, old = fixture()
+        gradle = '    versionName = "2.0.3"\n    versionCode = 200046\n'
+        gate.bind_source_version(gradle, old)
+        relabelled = gate.Expected("2.0.4", 200052, old.source_commit, gate.sha(blob), 123, 456)
+        for wrong in (relabelled, gate.Expected("2.0.3", 200052, old.source_commit, gate.sha(blob), 123, 456)):
+            with self.assertRaisesRegex(Invalid, "source_version_mismatch"):
+                gate.bind_source_version(gradle, wrong)
+        with self.assertRaisesRegex(Invalid, "source_version_mismatch"):
+            gate.bind_source_version(gradle + gradle, old)
+
     def reject(self, f, e):
         with self.assertRaises(Invalid): gate.package(f,e)
 

@@ -171,3 +171,8 @@ P0 可以开发及合成测试包格式、拒绝条件、状态机、独立 CLI�
 | 资源、体验与稳定性 | 静态分析、低频/有界任务、重复进程、空闲事件与队列上界、合成 UI 状态 | ARM64 真机冷启动、空闲/正常/大量连接、长期运行、CPU/RSS、FD/线程、电量、重启、弱网和实际 UI；不得用包体替代内存性能或用模拟图替代真机结果。 |
 
 P0 参考审查完成，但包验收/CLI/生命周期/control 候选须独立记录真实编译测试与合并状态；本文不预填其他开发者的测试通过数。截至本次编写，未运行 Root 安装、系统路由、真机或 Magisk/KernelSU 装机验收。正式 Release、已有 APK tag 及用户设备均未修改。
+
+
+### 版本与命名门槛
+
+正式可刷候选完成同源、签名、真实 Manager 安装/明确授权启动/停止/重启/升级失败回滚/卸载验证后才使用 `Android-Magisk-v2.0.4.zip`，独立 SHA-256 校验。当前仅构建证据，禁止使用正式短名；`verify_magisk_build_evidence.py` CLI 额外从精确 Git 提交的 `build.gradle.kts` 核对唯一 versionName/versionCode，缺失/不匹配拒绝。仍需独立核对 CI run/artifact ID、digest 和真实设备验收，不能把旧 2.0.3 CLI 重贴成 v2.0.4。

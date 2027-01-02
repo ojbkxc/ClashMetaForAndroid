@@ -1,0 +1,10 @@
+[package]
+name = "lxseek-rust-route-advice"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "GPL-3.0-only"
+description = "Optional pure route-advice algorithm; no host or network authority"
+
+[dependencies]

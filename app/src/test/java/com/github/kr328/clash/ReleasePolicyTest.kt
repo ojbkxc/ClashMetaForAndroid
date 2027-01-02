@@ -37,6 +37,19 @@ class ReleasePolicyTest {
         assertNull(parseGo("v2.0.3", notes, assets + "$url.sha256"))
     }
 
+    @Test fun shortGoNameRequiresExactPairMarkerAndKeepsLegacyCompatibility() {
+        val short = url.replace("cmfa-v2.0.3-alpha-arm64-v8a.apk", "Android-Go-v2.0.3.apk")
+        val newPair = listOf(short, "$short.sha256")
+        assertEquals(short, parseGo("v2.0.3", notes, newPair)?.url)
+        assertNull(parseGo("v2.0.3", "", newPair))
+        assertNull(parseGo("v2.0.3", notes, newPair + short))
+        assertNull(parseGo("v2.0.3", notes, listOf(short)))
+        assertEquals(url, parseGo("v2.0.3", notes, (assets + newPair).reversed())?.url)
+        assertNull(parseGo("v2.0.3", notes, newPair + url))
+        val rust = newPair.map { it.replace("Android-Go-", "Android-Rust-") }
+        assertNull(ReleasePolicy.parse("v2.0.3", "<!-- android-rust-pure-version-code: 200006 -->", rust, ReleasePolicy.Engine.RUST, true))
+    }
+
     @Test fun checksumMustBeSingleRecordForExactReleaseAsset() {
         val name = url.substringAfterLast('/')
         val hash = "aB".repeat(32)

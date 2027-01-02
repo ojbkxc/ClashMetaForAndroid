@@ -48,8 +48,15 @@ internal object ReleasePolicy {
         if (!stable.matches(tag)) return null
         if (pureRust && engine != Engine.RUST) return null
         val prefix = if (pureRust) "rust-pure-" else engine.artifactPrefix
-        val name = "cmfa-$tag-${prefix}alpha-arm64-v8a.apk"
-        val url = "https://github.com/$REPOSITORY/releases/download/$tag/$name"
+        val legacyName = "cmfa-$tag-${prefix}alpha-arm64-v8a.apk"
+        val base = "https://github.com/$REPOSITORY/releases/download/$tag/"
+        val legacyUrl = base + legacyName
+        // Installed older clients still require this legacy path. Never fall
+        // back from a malformed/duplicate legacy pair. Short Go names are a
+        // migration option for new clients, and require an explicit build marker.
+        val hasLegacy = urls.any { it == legacyUrl || it == "$legacyUrl.sha256" }
+        val name = if (hasLegacy || engine != Engine.GO) legacyName else "Android-Go-$tag.apk"
+        val url = base + name
         if (urls.count { it == url } != 1 || urls.count { it == "$url.sha256" } != 1) return null
         // A markerless historical release may upgrade by tag. An invalid or conflicting
         // marker is not a historical release and must never trigger a mandatory prompt.
@@ -58,7 +65,7 @@ internal object ReleasePolicy {
         val code = if (marker in notes) {
             if (notes.indexOf(marker) != notes.lastIndexOf(marker)) return null
             build.find(notes)?.groupValues?.get(1)?.toIntOrNull() ?: return null
-        } else if (engine == Engine.GO) null else return null
+        } else if (engine == Engine.GO && name == legacyName) null else return null
         return Release(tag, code, name, url)
     }
 
