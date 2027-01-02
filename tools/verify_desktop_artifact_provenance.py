@@ -112,10 +112,10 @@ def read_metadata(root, private, pins, source, run_id, attempt):
     job_list = result["jobs.json"]
     jobs = validate_jobs(run, job_list["jobs"])
     names = {f"Build {spec['label']} ({target})" for target, spec in desktop.TARGETS.items()}
-    need(job_list["total_count"] == len(jobs) and set(jobs) in (names, names | {"publish"})
-         and ("publish" not in jobs or jobs["publish"]["conclusion"] == "skipped")
-         and all(j["head_sha"] == source for j in jobs.values()),
+    need(job_list["total_count"] == len(jobs) and all(j["head_sha"] == source for j in jobs.values()),
          "not an exact successful build-only job inventory")
+    from verify_unified_release_preflight import verify_desktop_job_inventory
+    verify_desktop_job_inventory(jobs, names)
     artifact_list = result["artifacts.json"]
     rows = artifact_list["artifacts"]
     need(isinstance(rows, list) and artifact_list["total_count"] == len(rows) == 6,
@@ -127,11 +127,13 @@ def read_metadata(root, private, pins, source, run_id, attempt):
     return run, jobs, by_name
 
 
-def verify_step_matrix(job, spec):
+def verify_step_matrix(job, spec, jobs=None):
     label = str(spec["label"])
     launcher_step = "Open packaged Windows launcher and verify second launch"
     has_launcher_gate = any(step.get("name") == launcher_step for step in job.get("steps", []))
-    native = label in NATIVE or (has_launcher_gate and label == "windows-arm64")
+    from verify_unified_release_preflight import WINDOWS_ARM_NATIVE_JOB
+    separate_arm = label == "windows-arm64" and jobs is not None and WINDOWS_ARM_NATIVE_JOB in jobs
+    native = label in NATIVE or (has_launcher_gate and label == "windows-arm64" and not separate_arm)
     linux = spec["os"] == "linux"
     windows = spec["os"] == "windows"
     required = {
@@ -151,7 +153,7 @@ def verify_step_matrix(job, spec):
         "Upload target artifact": "success",
     }
     if has_launcher_gate:
-        required[launcher_step] = "success" if windows else "skipped"
+        required[launcher_step] = "success" if windows and not separate_arm else "skipped"
     need(job["conclusion"] == "success" and all(step_result(job, k) == v
          for k,v in required.items()), "desktop job gate or reviewed native matrix mismatch")
     return native, linux
@@ -176,7 +178,7 @@ def preflight(root, pins, version, source, run_id, attempt, *, desktop_out=None)
         for target,spec in sorted(desktop.TARGETS.items()):
             label = str(spec["label"])
             job = jobs[f"Build {label} ({target})"]
-            native, linux = verify_step_matrix(job, spec)
+            native, linux = verify_step_matrix(job, spec, jobs)
             name = f"lxseek-rust-{label}-{source}"
             meta = artifacts[name]
             pin = pins["artifacts"][label]
@@ -197,7 +199,7 @@ def preflight(root, pins, version, source, run_id, attempt, *, desktop_out=None)
                  and manifest["headless_only"] is linux,
                  "archive manifest disagrees with reviewed platform gates")
             from verify_unified_release_preflight import verify_windows_launcher_gate
-            verify_windows_launcher_gate(job, spec, manifest)
+            verify_windows_launcher_gate(job, spec, manifest, jobs)
             # Archive verifier binds member bytes, headers and standalone role;
             # the launcher gate separately records actual native startup.
             proofs[label] = {"artifact": proof, "job_id": job["id"], "target": target,

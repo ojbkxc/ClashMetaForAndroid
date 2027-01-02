@@ -97,9 +97,10 @@ class PackageRustDesktopTest(unittest.TestCase):
                 (folder / "wintun.dll").write_bytes(make_fake_binary(target))
                 (folder / "LICENSE.txt").write_text("wintun")
                 out = folder / "out"
-                def fixture_builder(repo_root, staging, build_target, toolchain, output):
+                def fixture_builder(repo_root, staging, build_target, toolchain, output, native_smoke):
                     self.assertEqual(build_target, target)
                     self.assertEqual(toolchain, "test")
+                    self.assertFalse(native_smoke)
                     self.assertEqual(set(p.name for p in staging.iterdir()), set(WINDOWS_LAUNCHER_FILES))
                     self.assertFalse((staging / "BUILD-MANIFEST.json").exists())
                     # Synthetic GUI PE header; native CI tests the real compiled launcher.
@@ -124,6 +125,21 @@ class PackageRustDesktopTest(unittest.TestCase):
                 exe.write_bytes(good + b"tampered")
                 with self.assertRaisesRegex(ValueError, "launcher receipt mismatch"):
                     verify_packaged_manifest(archive, "2.0.4", "a"*40, "short")
+                if spec["arch"] == "arm64":
+                    from verify_windows_launcher_artifact import verify
+                    cross = folder / "cross"
+                    with patch("package_rust_desktop.build_windows_launcher", fixture_builder):
+                        package_target(version="2.0.4", target=target, meow_bin=core, cli_bin=cli,
+                            desktop_bin=desktop, meow_license=meow_license, repo_root=repo, outdir=cross,
+                            source_sha="a"*40, meow_commit=PINNED_MEOW_COMMIT, native_smoke=False,
+                            wintun_dir=folder, geo_dir=geo, windows_launcher_toolchain="test")
+                    a = next(cross.glob("*.zip"))
+                    verify(a, "2.0.4", "a"*40)
+                    with self.assertRaises(ValueError):
+                        verify(a, "2.0.4", "b"*40)
+                    a.with_suffix(".exe.sha256").write_text("0"*64 + "  "+a.with_suffix(".exe").name)
+                    with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                        verify(a,"2.0.4","a"*40)
 
     def test_verify_binary_accepts_exact_headers_for_all_six_targets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

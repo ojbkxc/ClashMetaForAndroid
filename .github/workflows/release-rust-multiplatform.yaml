@@ -64,9 +64,9 @@ jobs:
             target: x86_64-pc-windows-msvc
             native_smoke: true
           - label: windows-arm64
-            runner: windows-11-arm
+            runner: windows-2025
             target: aarch64-pc-windows-msvc
-            native_smoke: true
+            native_smoke: false
           - label: macos-amd64
             runner: macos-15-intel
             target: x86_64-apple-darwin
@@ -368,7 +368,7 @@ jobs:
           fi
 
       - name: Open packaged Windows launcher and verify second launch
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.native_smoke
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -435,8 +435,42 @@ jobs:
           overwrite: false
           retention-days: 14
 
-  publish:
+  windows-arm64-native:
+    name: Windows ARM64 native launcher acceptance
     needs: build
+    # Even if an unrelated platform failed, verify the ARM64 artifact if it
+    # exists; each build uploads its own independent output.
+    if: always() && !cancelled() && github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.release-opt-level == 'baseline'
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: lxseek-rust-windows-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/native-windows-arm64
+      - name: Verify exact ARM64 launcher artifact and run native startup
+        shell: pwsh
+        env:
+          DESKTOP_TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:RUNNER_ARCH -ne "ARM64" -or [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne "Arm64") { throw "Expected native ARM64 Windows" }
+          $version = $env:DESKTOP_TAG.Substring(9)
+          $dir = Join-Path $env:RUNNER_TEMP native-windows-arm64
+          $exe = Join-Path $dir "lxseek-rust-v$version-windows-arm64.exe"
+          $archive = [IO.Path]::ChangeExtension($exe, ".zip")
+          python -B tools/verify_windows_launcher_artifact.py $archive $version $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw "Windows ARM64 artifact mismatch" }
+          & tools/test_windows_launcher.ps1 -Launcher $exe -Archive $archive
+
+  publish:
+    needs: [build, windows-arm64-native]
     if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.publish == true && inputs.release-opt-level == 'baseline'
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -137,12 +137,11 @@ def actual_desktop(api,pins,packet,version,source,dist):
     need(got["total_count"]==len(jobs) and all(j["head_sha"]==source for j in jobs.values()),
          "live desktop job identity differs")
     wanted={f"Build {spec['label']} ({target})" for target,spec in desktop_gate.desktop.TARGETS.items()}
-    need(set(jobs) in (wanted,wanted|{"publish"}) and
-         ("publish" not in jobs or jobs["publish"]["conclusion"]=="skipped"),"desktop publication not build-only")
+    offline.verify_desktop_job_inventory(jobs, wanted)
     for target,spec in desktop_gate.desktop.TARGETS.items():
         label=spec["label"]
         job=jobs[f"Build {label} ({target})"]
-        desktop_gate.verify_step_matrix(job,spec)
+        desktop_gate.verify_step_matrix(job,spec,jobs)
         p=result["desktop_builds"][label]
         need(p["job_id"]==job["id"],"desktop job proof differs")
         a=p["artifact"]

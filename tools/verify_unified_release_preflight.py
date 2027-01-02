@@ -126,14 +126,40 @@ def verify_desktop_archive(path, version, source):
     return verifier(path, version, source)
 
 
-def verify_windows_launcher_gate(job, spec, manifest):
+WINDOWS_ARM_NATIVE_JOB = "Windows ARM64 native launcher acceptance"
+WINDOWS_ARM_NATIVE_STEP = "Verify exact ARM64 launcher artifact and run native startup"
+
+
+def verify_desktop_job_inventory(jobs, build_names):
+    expected = set(build_names)
+    extras = set(jobs) - expected
+    need(expected <= set(jobs) and extras <= {"publish", WINDOWS_ARM_NATIVE_JOB}
+         and ("publish" not in jobs or jobs["publish"]["conclusion"] == "skipped"),
+         "desktop evidence is not a build-only six-platform run")
+    if WINDOWS_ARM_NATIVE_JOB in jobs:
+        arm = jobs[WINDOWS_ARM_NATIVE_JOB]
+        build = jobs["Build windows-arm64 (aarch64-pc-windows-msvc)"]
+        need(arm["conclusion"] == "success" and arm["head_sha"] == build["head_sha"]
+             and step_result(arm, WINDOWS_ARM_NATIVE_STEP) == "success",
+             "Windows ARM64 native launcher test did not succeed")
+
+
+def verify_windows_launcher_gate(job, spec, manifest, jobs=None):
     """Historical core-only archives remain verifiable, never masquerade as launcher."""
     name = "Open packaged Windows launcher and verify second launch"
     has_gate = any(step.get("name") == name for step in job.get("steps", []))
     wants_launcher = spec["os"] == "windows" and has_gate
+    separate_arm = spec["label"] == "windows-arm64" and jobs is not None and WINDOWS_ARM_NATIVE_JOB in jobs
     need(("standalone_launcher" in manifest) == wants_launcher,
          "standalone launcher role differs from trusted CI workflow")
-    if has_gate:
+    if separate_arm:
+        native = jobs[WINDOWS_ARM_NATIVE_JOB]
+        need(wants_launcher and step_result(job, name) == "skipped"
+             and native["conclusion"] == "success" and native["head_sha"] == job["head_sha"]
+             and step_result(native, WINDOWS_ARM_NATIVE_STEP) == "success"
+             and manifest.get("native_smoke_executed") is False,
+             "Windows ARM64 launcher missing separate exact-source native acceptance")
+    elif has_gate:
         need(step_result(job, name) == ("success" if wants_launcher else "skipped"),
              "standalone launcher native startup was not verified")
         if wants_launcher:
@@ -192,9 +218,7 @@ def preflight(root, bt, *, verify_signed=android.verify_signed, verify_archive=v
     completed_run(desktop_run, "release-rust-multiplatform.yaml", source)
     jobs = validate_jobs(desktop_run, evidence["desktop_jobs"])
     build_names = {f"Build {spec['label']} ({target})" for target, spec in desktop.TARGETS.items()}
-    need(set(jobs) in (build_names, build_names | {"publish"})
-         and ("publish" not in jobs or jobs["publish"]["conclusion"] == "skipped"),
-         "desktop evidence is not a build-only six-platform run")
+    verify_desktop_job_inventory(jobs, build_names)
     receipts = evidence["desktop_artifacts"]
     need(set(receipts) == {str(s["label"]) for s in desktop.TARGETS.values()},
          "desktop artifact labels differ from expected six")
@@ -250,7 +274,7 @@ def preflight(root, bt, *, verify_signed=android.verify_signed, verify_archive=v
             manifest = verify_archive(arc, version, source)
             need(manifest["target"] == target and manifest["native_smoke_executed"] is native,
                  "desktop archive native evidence differs from job steps")
-            verify_windows_launcher_gate(job, spec, manifest)
+            verify_windows_launcher_gate(job, spec, manifest, jobs)
             if manifest.get("headless_only") is True:
                 need(spec["os"] == "linux" and native
                      and step_result(job, "Verify actual Linux release service is GUI-free") == "success",

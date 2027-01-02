@@ -68,6 +68,36 @@ class DesktopProvenanceTest(unittest.TestCase):
             with self.assertRaises(roles.Refused):
                 verify_windows_launcher_gate(job, spec, manifest)
 
+    def test_cross_built_arm_launcher_requires_exact_native_job(self):
+        from verify_unified_release_preflight import (
+            WINDOWS_ARM_NATIVE_JOB, WINDOWS_ARM_NATIVE_STEP,
+            verify_desktop_job_inventory, verify_windows_launcher_gate,
+        )
+        target = "aarch64-pc-windows-msvc"
+        spec = desktop.TARGETS[target]
+        name = "Open packaged Windows launcher and verify second launch"
+        build = job_fixture(target, spec, 101)
+        build["steps"].append(step(name, "skipped"))
+        build["head_sha"] = SOURCE
+        native = {"head_sha": SOURCE, "conclusion": "success",
+                  "steps": [step(WINDOWS_ARM_NATIVE_STEP, "success")]}
+        jobs = {build["name"]: build, WINDOWS_ARM_NATIVE_JOB: native}
+        manifest = {"standalone_launcher": {}, "native_smoke_executed": False}
+        verify_desktop_job_inventory(jobs, {build["name"]})
+        verify_windows_launcher_gate(build, spec, manifest, jobs)
+        self.assertEqual(gate.verify_step_matrix(build, spec, jobs), (False, False))
+        with self.assertRaises(roles.Refused):
+            verify_windows_launcher_gate(build, spec, manifest, {build["name"]:build})
+        native["head_sha"] = OTHER
+        with self.assertRaises(roles.Refused):
+            verify_desktop_job_inventory(jobs, {build["name"]})
+        with self.assertRaises(roles.Refused):
+            verify_windows_launcher_gate(build, spec, manifest, jobs)
+        native["head_sha"] = SOURCE
+        native["steps"] = [step(WINDOWS_ARM_NATIVE_STEP, "failure")]
+        with self.assertRaises(roles.Refused):
+            verify_desktop_job_inventory(jobs, {build["name"]})
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

@@ -212,7 +212,7 @@ def verify_windows_launcher(path: Path, target: str) -> dict[str, object]:
     return {**verified, "subsystem": "Windows GUI"}
 
 
-def build_windows_launcher(repo_root: Path, staging: Path, target: str, toolchain: str, output: Path):
+def build_windows_launcher(repo_root: Path, staging: Path, target: str, toolchain: str, output: Path, native_smoke: bool):
     """Compile launcher only from this build's exact staging files, not old release assets."""
     manifest = repo_root.resolve() / "platform/windows-launcher/Cargo.toml"
     with tempfile.TemporaryDirectory(prefix="lxseek-launcher-target-") as build:
@@ -221,7 +221,7 @@ def build_windows_launcher(repo_root: Path, staging: Path, target: str, toolchai
                    RUSTFLAGS="-C target-feature=+crt-static")
         base = ["cargo", "+" + toolchain]
         flags = ["--release", "--locked", "--manifest-path", str(manifest), "--target", target]
-        subprocess.run(base + ["test"] + flags, env=env, check=True)
+        subprocess.run(base + ["test"] + flags + ([] if native_smoke else ["--no-run"]), env=env, check=True)
         subprocess.run(base + ["build"] + flags, env=env, check=True)
         binary = Path(build) / target / "release/lxseek-windows-launcher.exe"
         verify_windows_launcher(binary, target)
@@ -563,7 +563,7 @@ def package_target(
         # the launcher's digest after compiling the exact same runtime payload.
         if windows_launcher_toolchain is not None:
             exe_path = outdir / f"{stem}.exe"
-            build_windows_launcher(repo_root, staging, target, windows_launcher_toolchain, exe_path)
+            build_windows_launcher(repo_root, staging, target, windows_launcher_toolchain, exe_path, native_smoke)
             manifest["standalone_launcher"] = {
                 **verify_windows_launcher(exe_path, target),
                 "kind": "one-click-launcher-v1", "source_sha": source_sha,
