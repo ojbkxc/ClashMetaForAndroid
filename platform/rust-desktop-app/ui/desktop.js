@@ -33,6 +33,7 @@
   const trafficSamples = [];
   const MAX_TRAFFIC_SAMPLES = 24;
   let importUseProxyTouched = false;
+  let importUrlPending = false;
   const EXIT_ROUTE_MUTATIONS = new Set([
     "/api/core/start", "/api/core/stop", "/api/mode", "/api/proxies/select",
     "/api/profiles/import", "/api/profiles/select", "/api/profiles/delete",
@@ -1007,9 +1008,10 @@
       if ($("set-tun-enabled")) $("set-tun-enabled").checked = Boolean(settings.tun_enabled);
       if ($("set-use-proxy-for-sub")) $("set-use-proxy-for-sub").checked = Boolean(settings.use_proxy_for_sub);
       if ($("set-sysproxy-bypass")) $("set-sysproxy-bypass").value = String(settings.sysproxy_bypass || "");
-      if ($("import-url-use-proxy") && !importUseProxyTouched) {
-        $("import-url-use-proxy").checked = Boolean(settings.use_proxy_for_sub);
-      }
+    }
+    // A draft import is independent of unsaved settings and periodic state.
+    if ($("import-url-use-proxy") && !importUseProxyTouched && !importUrlPending) {
+      $("import-url-use-proxy").checked = Boolean(settings.use_proxy_for_sub);
     }
     $("row-close-quits").hidden = !st.has_tray;
 
@@ -2170,12 +2172,22 @@
     }
   };
 
+  const importProxyChoice = $("import-url-use-proxy");
+  if (importProxyChoice) importProxyChoice.onchange = () => { importUseProxyTouched = true; };
   $("btn-import-url").onclick = async () => {
+    if (importUrlPending) return;
     const name = $("import-url-name").value.trim();
     const url = $("import-url-input").value.trim();
     if (!url) return showToast("请输入订阅链接");
+    const payload = { name, url };
+    if (importProxyChoice) payload.use_proxy = importProxyChoice.checked === true;
+    const inputs = [$("import-url-name"), $("import-url-input"), importProxyChoice, $("btn-import-url")].filter(Boolean);
+    importUrlPending = true;
+    for (const input of inputs) input.disabled = true;
+    let imported = false;
     try {
-      await api("/api/profiles/import", { method: "POST", body: JSON.stringify({ name, url }) });
+      await api("/api/profiles/import", { method: "POST", body: JSON.stringify(payload) });
+      imported = true;
       $("import-url-name").value = "";
       $("import-url-input").value = "";
       await refreshState();
@@ -2183,6 +2195,17 @@
       showToast("订阅导入成功");
     } catch (e) {
       showToast(e.message, 4500);
+    } finally {
+      importUrlPending = false;
+      for (const input of inputs) input.disabled = false;
+      // Keep the selected transport on failure for a deliberate retry.
+      // A fresh form after success follows the current saved default.
+      if (imported) {
+        importUseProxyTouched = false;
+        if (importProxyChoice && currentState?.settings) {
+          importProxyChoice.checked = Boolean(currentState.settings.use_proxy_for_sub);
+        }
+      }
     }
   };
 

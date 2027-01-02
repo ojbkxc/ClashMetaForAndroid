@@ -6,6 +6,9 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 const OFF: &str = "traffic-ledger: {enable: false, hosts: false, apps: false}\n";
+const TUN_OFF: &str = "tun:\n  enable: false\n";
+const TUN_ON: &str = "tun:\n  enable: true\n  stack: mixed\n  auto-route: true\n  auto-detect-interface: true\n  dns-hijack:\n    - any:53\n";
+const TUN_DNS: &str = "dns:\n  enable: true\n  ipv6: false\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\n    - https://dns.alidns.com/dns-query\n";
 
 #[derive(Debug)]
 struct LedgerEntry {
@@ -16,6 +19,7 @@ struct LedgerEntry {
 struct Analysis {
     first: usize,
     entry: Option<LedgerEntry>,
+    top_keys: BTreeSet<String>,
 }
 
 fn offset(input: &str, marker: Marker) -> Option<usize> {
@@ -56,7 +60,7 @@ fn end_entry(
 /// providers, ordered mappings, aliases and plain legacy scalar spellings
 /// are not interpreted or reserialized. The native loader still validates
 /// the exact amended YAML before ordinary startup.
-fn analyze(input: &str) -> Option<Analysis> {
+fn analyze(input: &str, managed_key: &str) -> Option<Analysis> {
     if input.is_empty() || input.len() > MAX_BYTES {
         return None;
     }
@@ -129,7 +133,7 @@ fn analyze(input: &str) -> Option<Analysis> {
                     0,
                     None,
                 ) => {
-                    let is_ledger = key.as_ref() == "traffic-ledger";
+                    let is_ledger = key.as_ref() == managed_key;
                     if span.start.col() != 0
                         || span.start.line() != span.end.line()
                         || key.is_empty()
@@ -201,6 +205,7 @@ fn analyze(input: &str) -> Option<Analysis> {
     Some(Analysis {
         first: first?,
         entry,
+        top_keys,
     })
 }
 
@@ -220,7 +225,11 @@ fn events<'a>(
 /// original (including order, styles, nested tags and anchor/alias IDs).
 /// Otherwise the caller keeps its previous fallback and cannot attest off.
 pub fn explicit_desktop_raw_ledger_off(input: &str) -> Option<String> {
-    let before = analyze(input)?;
+    replace_managed(input, "traffic-ledger", OFF)
+}
+
+fn replace_managed(input: &str, key: &str, replacement: &str) -> Option<String> {
+    let before = analyze(input, key)?;
     let range = before
         .entry
         .as_ref()
@@ -229,18 +238,18 @@ pub fn explicit_desktop_raw_ledger_off(input: &str) -> Option<String> {
     let new_len = input
         .len()
         .checked_sub(range.len())?
-        .checked_add(OFF.len())?;
+        .checked_add(replacement.len())?;
     if new_len > MAX_BYTES {
         return None;
     }
     let mut output = String::with_capacity(new_len);
     output.push_str(input.get(..range.start)?);
-    output.push_str(OFF);
+    output.push_str(replacement);
     output.push_str(input.get(range.end..)?);
-    let after = analyze(&output)?;
-    let expected = analyze(OFF)?.entry?;
+    let after = analyze(&output, key)?;
+    let expected = analyze(replacement, key)?.entry?;
     let after_entry = after.entry?;
-    if !events(OFF, Some(expected.events), true).eq(events(
+    if !events(replacement, Some(expected.events), true).eq(events(
         &output,
         Some(after_entry.events.clone()),
         true,
@@ -252,6 +261,22 @@ pub fn explicit_desktop_raw_ledger_off(input: &str) -> Option<String> {
         return None;
     }
     Some(output)
+}
+
+/// Runtime-only TUN authorization fence. An authored key is replaced with
+/// exactly the user-selected managed policy, never accepted as permission.
+/// A disabled toggle always writes an explicit off mapping. Any ambiguous
+/// root or alias/anchor-dependent subtree is rejected before native startup.
+/// Add the existing default TUN DNS only when no decoded root dns exists.
+pub fn explicit_desktop_raw_tun_policy(input: &str, enabled: bool) -> Option<String> {
+    let before = analyze(input, "tun")?;
+    let has_dns = before.top_keys.contains("dns");
+    let output = replace_managed(input, "tun", if enabled { TUN_ON } else { TUN_OFF })?;
+    if enabled && !has_dns {
+        replace_managed(&output, "dns", TUN_DNS)
+    } else {
+        Some(output)
+    }
 }
 
 #[cfg(test)]
@@ -306,6 +331,36 @@ mod tests {
                 explicit_desktop_raw_ledger_off(raw).is_none(),
                 "ambiguous fixture accepted"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tun_policy_tests {
+    use super::*;
+    #[test]
+    fn decoded_tun_policy_replaces_only_managed_subtree() {
+        let input = "mode: rule\nshared: &shared {enable: true}\n\"\\u0074un\": *shared\ndns: {enable: true, nameserver: [127.0.0.1]}\nrules: ['MATCH,DIRECT']\n";
+        for enabled in [false,true] {
+            let result=explicit_desktop_raw_tun_policy(input,enabled).unwrap();
+            assert!(result.contains(&format!("tun:\n  enable: {enabled}")));
+            assert!(result.contains("shared: &shared {enable: true}"));
+            assert!(result.contains("dns: {enable: true, nameserver: [127.0.0.1]}"));
+            assert!(!result.contains("tun\": *shared"));
+        }
+    }
+    #[test]
+    fn ambiguous_tun_policy_is_rejected() {
+        for input in [
+            "{tun: {enable: true}}\n",
+            "tun: {}\n\"tun\": {}\n",
+            "<<: {tun: {enable: true}}\n",
+            "tun: &shared {enable: true}\nother: *shared\n",
+            "tun: !private {enable: true}\n",
+            "tun: {}\n---\ntun: {}\n",
+        ] {
+            assert!(explicit_desktop_raw_tun_policy(input,false).is_none(),"{input}");
+            assert!(explicit_desktop_raw_tun_policy(input,true).is_none(),"{input}");
         }
     }
 }

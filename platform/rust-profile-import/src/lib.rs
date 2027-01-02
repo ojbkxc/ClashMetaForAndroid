@@ -3,7 +3,7 @@
 use base64::{engine::general_purpose, Engine as _};
 use serde_json::{Map, Value};
 mod desktop_yaml;
-pub use desktop_yaml::explicit_desktop_raw_ledger_off;
+pub use desktop_yaml::{explicit_desktop_raw_ledger_off, explicit_desktop_raw_tun_policy};
 mod dns_gate;
 mod dns_order;
 mod foreign_singbox;

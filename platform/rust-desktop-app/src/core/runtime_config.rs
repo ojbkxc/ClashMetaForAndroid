@@ -7,7 +7,7 @@ use super::*;
 /// static `select` `include-all` expansion, and exact ordered `dns` policies)
 /// while stripping Android-only keys and injecting managed desktop overrides.
 /// Advanced desktop-only YAML (e.g. `proxy-providers`, `tun`, `sniffer`) falls
-/// back verbatim to `patch_runtime_config` so `lxseek -t` validates it natively.
+/// back to parser-proven runtime-only overrides so `lxseek -t` validates it natively.
 #[cfg(test)]
 pub fn prepare_runtime_yaml(
     raw_yaml: &str,
@@ -26,7 +26,7 @@ pub fn prepare_runtime_yaml(
         secret,
         &[],
         false,
-    )
+    ).expect("synthetic runtime preparation")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -39,7 +39,7 @@ pub fn prepare_runtime_yaml_with_routes(
     secret: &str,
     local_routes: &[crate::local_routes::LocalRouteRule],
     tun_enabled: bool,
-) -> String {
+) -> Result<String, String> {
     let extra_rules = crate::local_routes::render_clash_rules(local_routes);
     if let Ok(rt_json) = rust_profile_import::checked_runtime(raw_yaml.as_bytes()) {
         if let Some(spliced) = splice_desktop_runtime_json_with_tun(
@@ -53,7 +53,7 @@ pub fn prepare_runtime_yaml_with_routes(
             &extra_rules,
             tun_enabled,
         ) {
-            return spliced;
+            return Ok(spliced);
         }
     }
     let base = patch_runtime_config_with_tun(
@@ -64,13 +64,12 @@ pub fn prepare_runtime_yaml_with_routes(
         controller_port,
         secret,
         tun_enabled,
-    )
-    .0;
-    if extra_rules.is_empty() {
+    )?.0;
+    Ok(if extra_rules.is_empty() {
         base
     } else {
         crate::local_routes::inject_into_yaml_rules(&base, &extra_rules)
-    }
+    })
 }
 
 /// A startup plan never equates an unverified raw fallback with an explicit
@@ -87,7 +86,8 @@ pub(crate) enum ProfileHistoryRuntimePlan {
     RawFallback { config: String, ledger_off_verified: bool },
 }
 
-#[allow(dead_code, clippy::too_many_arguments)]
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_profile_history_runtime(
     data: &Path,
     profile: &str,
@@ -105,6 +105,7 @@ pub(crate) fn prepare_profile_history_runtime(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_profile_history_runtime_with_routes(
     data: &Path,
@@ -130,7 +131,7 @@ pub(crate) fn prepare_profile_history_runtime_with_routes(
         requested,
         local_routes,
         false,
-    )
+    ).expect("synthetic runtime preparation")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -146,7 +147,7 @@ pub(crate) fn prepare_profile_history_runtime_full(
     requested: profile_ledger::LedgerMode,
     local_routes: &[crate::local_routes::LocalRouteRule],
     tun_enabled: bool,
-) -> ProfileHistoryRuntimePlan {
+) -> Result<ProfileHistoryRuntimePlan, String> {
     use profile_ledger::LedgerMode;
     let extra_rules = crate::local_routes::render_clash_rules(local_routes);
     if let Ok(rt) = rust_profile_import::checked_runtime(raw_yaml.as_bytes()) {
@@ -174,10 +175,10 @@ pub(crate) fn prepare_profile_history_runtime_full(
                     &extra_rules,
                     tun_enabled,
                 ) {
-                    return ProfileHistoryRuntimePlan::Normalized { config, home, ledger_mode: requested };
+                    return Ok(ProfileHistoryRuntimePlan::Normalized { config, home, ledger_mode: requested });
                 }
             }
-            return ProfileHistoryRuntimePlan::Normalized { config: off, home, ledger_mode: LedgerMode::Off };
+            return Ok(ProfileHistoryRuntimePlan::Normalized { config: off, home, ledger_mode: LedgerMode::Off });
         }
     }
     // Advanced raw fallback never supplies a per-profile history proof.
@@ -190,13 +191,13 @@ pub(crate) fn prepare_profile_history_runtime_full(
         controller_port,
         secret,
         tun_enabled,
-    );
+    )?;
     let config = if extra_rules.is_empty() {
         base
     } else {
         crate::local_routes::inject_into_yaml_rules(&base, &extra_rules)
     };
-    ProfileHistoryRuntimePlan::RawFallback { config, ledger_off_verified }
+    Ok(ProfileHistoryRuntimePlan::RawFallback { config, ledger_off_verified })
 }
 
 const DEFAULT_TUN_JSON: &str =
@@ -266,14 +267,12 @@ pub(super) fn splice_desktop_runtime_json_with_tun(
         serde_json::to_string(secret).ok()?,
         ledger_mode.config(),
     ));
-    if tun_enabled {
-        out.push_str(",\"tun\":");
-        out.push_str(DEFAULT_TUN_JSON);
-    }
+    out.push_str(",\"tun\":");
+    out.push_str(if tun_enabled { DEFAULT_TUN_JSON } else { r#"{"enable":false}"# });
     let mut saw_rules = false;
     let mut saw_dns = false;
     for (key, raw_entry) in entries {
-        if STRIP_KEYS.contains(&key.as_str()) || (tun_enabled && key == "tun") {
+        if STRIP_KEYS.contains(&key.as_str()) || key == "tun" {
             continue;
         }
         if key == "dns" {
@@ -436,11 +435,8 @@ pub(super) fn patch_runtime_config_with_ledger_status(
         controller_port,
         secret,
         false,
-    )
+    ).expect("synthetic runtime preparation")
 }
-
-const DEFAULT_TUN_YAML: &str = "tun:\n  enable: true\n  stack: mixed\n  auto-route: true\n  auto-detect-interface: true\n  dns-hijack:\n    - any:53\n";
-const DEFAULT_TUN_DNS_YAML: &str = "dns:\n  enable: true\n  ipv6: false\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\n    - https://dns.alidns.com/dns-query\n";
 
 pub(super) fn patch_runtime_config_with_tun(
     raw_yaml: &str,
@@ -450,7 +446,7 @@ pub(super) fn patch_runtime_config_with_tun(
     controller_port: u16,
     secret: &str,
     tun_enabled: bool,
-) -> (String, bool) {
+) -> Result<(String, bool), String> {
     const MANAGED_KEYS: &[&str] = &[
         "mixed-port",
         "port",
@@ -465,7 +461,6 @@ pub(super) fn patch_runtime_config_with_tun(
     let normalized = raw_yaml.replace("\r\n", "\n").replace('\r', "\n");
     let mut kept_lines = Vec::new();
     let mut skipping_block = false;
-    let mut saw_dns = false;
 
     for line in normalized.split('\n') {
         let trimmed_start = line.trim_start();
@@ -474,12 +469,9 @@ pub(super) fn patch_runtime_config_with_tun(
         if is_top_level && !trimmed_start.starts_with('#') {
             if let Some((key, _)) = line.split_once(':') {
                 let k = key.trim();
-                if MANAGED_KEYS.contains(&k) || (tun_enabled && k == "tun") {
+                if MANAGED_KEYS.contains(&k) {
                     skipping_block = true;
                     continue;
-                }
-                if k == "dns" {
-                    saw_dns = true;
                 }
             }
             skipping_block = false;
@@ -490,15 +482,9 @@ pub(super) fn patch_runtime_config_with_tun(
     }
 
     let bind = if allow_lan { "0.0.0.0" } else { "127.0.0.1" };
-    let mut header = format!(
+    let header = format!(
         "# Managed runtime overrides by lxseek-desktop\nmixed-port: {mixed_port}\nallow-lan: {allow_lan}\nbind-address: \"{bind}\"\nmode: {mode}\nexternal-controller: \"127.0.0.1:{controller_port}\"\nsecret: \"{secret}\"\n"
     );
-    if tun_enabled {
-        header.push_str(DEFAULT_TUN_YAML);
-        if !saw_dns {
-            header.push_str(DEFAULT_TUN_DNS_YAML);
-        }
-    }
     let body = kept_lines.join("\n");
     let body_trimmed = body.trim_start_matches('\n');
     let previous = if body_trimmed.is_empty() {
@@ -506,11 +492,13 @@ pub(super) fn patch_runtime_config_with_tun(
     } else {
         format!("{header}\n{body_trimmed}\n")
     };
+    let previous = rust_profile_import::explicit_desktop_raw_tun_policy(&previous, tun_enabled)
+        .ok_or_else(|| "高级配置中的 TUN 状态无法安全核实，请修正顶层 YAML 后再启动".to_string())?;
     match rust_profile_import::explicit_desktop_raw_ledger_off(&previous) {
-        Some(config) => (config, true),
+        Some(config) => Ok((config, true)),
         // Refuse ambiguous structural edits: preserve the existing fallback.
         // Such a runtime is not entitled to claim historical recording off.
-        None => (previous, false),
+        None => Ok((previous, false)),
     }
 }
 

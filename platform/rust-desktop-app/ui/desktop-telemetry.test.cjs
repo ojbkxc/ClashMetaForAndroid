@@ -574,3 +574,48 @@ test('globe model populates from state.active_route without extra /api/proxies f
   assert.equal(captured.proxies.selected,'JP-1');
   assert.equal(captured.proxies.rows.length,3);
 });
+
+test('subscription import sends explicit transport instead of saved default',async()=>{
+  const h=harness();
+  const st=state('a');st.settings.use_proxy_for_sub=false;h.renderState(st);
+  const choice=h.get('import-url-use-proxy');
+  assert.equal(choice.checked,false);
+  h.get('import-url-input').value='https://fixture.invalid/subscription';
+  choice.checked=true;
+  const pending=h.get('btn-import-url').onclick(),request=h.take('/api/profiles/import','POST');
+  assert.deepEqual(JSON.parse(request.body),{name:'',url:'https://fixture.invalid/subscription',use_proxy:true});
+  request.reject(Error('fixture local proxy unavailable'));await pending;
+});
+test('state refresh cannot overwrite a deliberately selected direct import path',async()=>{
+  const h=harness();const st=state('a');st.settings.use_proxy_for_sub=true;h.renderState(st);
+  const choice=h.get('import-url-use-proxy');assert.equal(choice.checked,true);
+  choice.checked=false;choice.onchange();
+  h.renderState(st);assert.equal(choice.checked,false);
+  h.get('import-url-input').value='https://fixture.invalid/subscription';
+  const pending=h.get('btn-import-url').onclick(),request=h.take('/api/profiles/import','POST');
+  assert.deepEqual(JSON.parse(request.body),{name:'',url:'https://fixture.invalid/subscription',use_proxy:false});
+  assert.equal(h.get('btn-import-url').disabled,true);
+  await h.get('btn-import-url').onclick();assert.equal(h.pending(),0);
+  request.reject(Error('fixture direct import failed'));await pending;
+  assert.equal(choice.checked,false);assert.equal(h.get('btn-import-url').disabled,false);
+});
+test('successful subscription import resets new form to saved direct default',async()=>{
+  const h=harness(), st=state('a');st.settings.use_proxy_for_sub=false;h.renderState(st);
+  const choice=h.get('import-url-use-proxy');choice.checked=true;choice.onchange();
+  h.get('import-url-input').value='https://fixture.invalid/subscription';
+  const pending=h.get('btn-import-url').onclick(),request=h.take('/api/profiles/import','POST');
+  assert.equal(JSON.parse(request.body).use_proxy,true);
+  request.resolve({});
+  await new Promise(setImmediate);
+  h.take('/api/state').resolve(st);
+  await new Promise(setImmediate);
+  h.take('/api/profiles').resolve({profiles:[],active_profile_id:null});
+  await pending;
+  assert.equal(h.get('import-url-input').value,'');
+  assert.equal(choice.checked,false);
+  assert.equal(h.get('btn-import-url').disabled,false);
+  h.get('import-url-input').value='https://fixture.invalid/next';
+  const next=h.get('btn-import-url').onclick(),nextRequest=h.take('/api/profiles/import','POST');
+  assert.equal(JSON.parse(nextRequest.body).use_proxy,false);
+  nextRequest.reject(Error('fixture failure'));await next;
+});

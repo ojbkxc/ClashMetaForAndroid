@@ -595,10 +595,9 @@ fn advanced_fallback_ledger_override_preserves_unrelated_runtime_and_refuses_amb
     assert!(runtime.contains("find-process-mode: off\nproxy-providers:\n  pool:\n    type: inline\n    payload: []"));
     assert!(runtime.contains("rules: ['MATCH,DIRECT']"));
     let ambiguous="<<: {traffic-ledger: {enable: true}}\nrules: ['MATCH,DIRECT']\n";
-    let (runtime,verified)=patch_runtime_config_with_ledger_status(ambiguous,7890,false,"rule",41234,"fixture-secret");
-    assert!(!verified);
-    assert!(runtime.contains(ambiguous.trim_end_matches('\n')));
-    assert!(!runtime.contains("traffic-ledger: {enable: false"));
+    for enabled in [false, true] {
+        assert!(patch_runtime_config_with_tun(ambiguous,7890,false,"rule",41234,"fixture-secret",enabled).is_err());
+    }
 }
 
 // Actual pinned native standalone controller, no external connections,
@@ -1187,20 +1186,80 @@ rules:
 #[test]
 fn patch_runtime_strips_raw_ports_and_handles_tun_and_dns() {
     let raw = "port: 7891\nsocks-port: 7892\nmixed-port: 7893\nmode: rule\nproxies:\n  - {name: N, type: direct}\n";
-    let (plain, _) = patch_runtime_config_with_tun(raw, 7890, false, "rule", 41234, "sec", false);
+    let (plain, _) = patch_runtime_config_with_tun(raw, 7890, false, "rule", 41234, "sec", false).unwrap();
     assert!(plain.contains("mixed-port: 7890"));
     assert!(!plain.contains("\nport: 7891"));
     assert!(!plain.contains("\nsocks-port: 7892"));
-    assert!(!plain.contains("\ntun:"));
+    assert!(plain.contains("\ntun:\n  enable: false"));
 
-    let (tun_added_dns, _) = patch_runtime_config_with_tun(raw, 7890, false, "rule", 41234, "sec", true);
+    let (tun_added_dns, _) = patch_runtime_config_with_tun(raw, 7890, false, "rule", 41234, "sec", true).unwrap();
     assert!(tun_added_dns.contains("\ntun:\n  enable: true"));
     assert!(tun_added_dns.contains("\ndns:\n  enable: true"));
 
     let with_dns = "mode: rule\ndns:\n  enable: true\n  nameserver:\n    - 1.1.1.1\ntun:\n  enable: false\n";
-    let (tun_kept_dns, _) = patch_runtime_config_with_tun(with_dns, 7890, false, "rule", 41234, "sec", true);
+    let (tun_kept_dns, _) = patch_runtime_config_with_tun(with_dns, 7890, false, "rule", 41234, "sec", true).unwrap();
     assert!(tun_kept_dns.contains("1.1.1.1"));
     assert_eq!(tun_kept_dns.matches("\ndns:").count(), 1);
     assert_eq!(tun_kept_dns.matches("\ntun:").count(), 1);
     assert!(tun_kept_dns.contains("tun:\n  enable: true"));
+}
+
+#[test]
+fn authored_tun_cannot_override_user_toggle_in_raw_fallback() {
+    for key in ["tun", "'tun'", "\"\\u0074un\""] {
+        let source=format!("find-process-mode: off\n{key}: {{enable: true, device: authored-device}}\ndns: {{enable: true, nameserver: [127.0.0.1]}}\nrules: ['MATCH,DIRECT']\n");
+        assert!(rust_profile_import::checked_runtime(source.as_bytes()).is_err());
+        for enabled in [false,true] {
+            let (cfg,_)=patch_runtime_config_with_tun(&source,7890,false,"rule",41234,"fixture-secret",enabled).unwrap();
+            assert!(cfg.contains(&format!("tun:\n  enable: {enabled}")));
+            assert!(!cfg.contains("authored-device"));
+            assert!(cfg.contains("dns: {enable: true, nameserver: [127.0.0.1]}"));
+            assert_eq!(cfg.matches("\ntun:").count(),1);
+        }
+    }
+}
+#[test]
+fn unsafe_tun_yaml_refused_for_either_toggle() {
+    for raw in [
+      "find-process-mode: off\ntun: {enable: true}\n 'tun': {enable: false}\n",
+      "<<: {tun: {enable: true}}\nrules: ['MATCH,DIRECT']\n",
+      "tun: &shared {enable: true}\nother: *shared\n",
+      "find-process-mode: off\n---\ntun: {enable: true}\n",
+    ] {
+        for enabled in [false, true] {
+            assert!(patch_runtime_config_with_tun(raw,7890,false,"rule",41234,"fixture-secret",enabled).is_err(),"{raw}");
+        }
+    }
+}
+#[test]
+fn normalized_runtime_tun_is_always_owned_by_toggle() {
+    let source=r#"{"mode":"rule","tun":{"enable":true,"device":"authored-device"},"dns":{"enable":true,"nameserver":["127.0.0.1"]},"rules":["MATCH,DIRECT"]}"#;
+    for enabled in [false,true] {
+        let cfg=splice_desktop_runtime_json_with_tun(source,7890,false,"rule",41234,"fixture-secret",profile_ledger::LedgerMode::Off,&[],enabled).unwrap();
+        let value: serde_json::Value=serde_json::from_str(&cfg).unwrap();
+        assert_eq!(value["tun"]["enable"],enabled);
+        assert!(value["tun"]["device"].is_null());
+        if !enabled { assert_eq!(value["tun"],serde_json::json!({"enable":false})); }
+        assert_eq!(value["dns"]["nameserver"][0],"127.0.0.1");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires historical pinned Meow CLI, configuration check only, no actual TUN"]
+fn user_tun_policy_pinned_native_config_test_only() {
+    let bin=PathBuf::from(std::env::var_os("LXSEEK_REAL_MEOW_TEST_BIN").expect("pinned CLI path"));
+    let home=PathBuf::from(std::env::var_os("LXSEEK_REAL_MEOW_FIXTURE_HOME").expect("local fixture home"));
+    let source="mode: rule\nfind-process-mode: off\ngeo-auto-update: false\n\"tun\": {enable: true, device: unauthorized-device}\ndns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, nameserver: [127.0.0.1]}\nproxies:\n  - {name: Fixture-Local, type: http, server: 127.0.0.1, port: 9}\nrules: ['MATCH,DIRECT']\n";
+    for enabled in [false,true] {
+        let (runtime,_)=patch_runtime_config_with_tun(source,7890,false,"rule",41234,"fixture-secret",enabled).unwrap();
+        assert!(runtime.contains(&format!("tun:\n  enable: {enabled}")));
+        assert!(!runtime.contains("unauthorized-device"));
+        let file=home.join(if enabled {"tun-on-config-test.yaml"} else {"tun-off-config-test.yaml"});
+        fs::write(&file,&runtime).unwrap();
+        let result=std::process::Command::new("timeout").arg("12").arg(&bin)
+            .arg("-t").arg("-d").arg(&home).arg("-f").arg(&file).output().unwrap();
+        let _=fs::remove_file(&file);
+        assert!(result.status.success(),"native config validation failed: {}",String::from_utf8_lossy(&result.stderr));
+    }
 }

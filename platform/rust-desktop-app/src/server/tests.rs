@@ -437,7 +437,15 @@ fn subscription_source_credentials_never_leave_public_profile_responses() {
         serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
     };
 
-    let imported = success(post("/api/profiles/import", serde_json::json!({"name":"Remote","url":source})));
+    // An explicit proxy request must not silently use the direct fixture
+    // origin while the core is stopped. The following explicit direct request
+    // must still import the same untouched response with no secrets exposed.
+    let refused = post("/api/profiles/import", serde_json::json!({"name":"Remote","url":source,"use_proxy":true}));
+    no_source(&refused);
+    assert!(refused.starts_with("HTTP/1.1 409"));
+    assert!(refused.contains("本地代理未连接"));
+    assert!(success(get("/api/profiles"))["profiles"].as_array().unwrap().is_empty());
+    let imported = success(post("/api/profiles/import", serde_json::json!({"name":"Remote","url":source,"use_proxy":false})));
     let remote_id = imported["profile"]["id"].as_str().unwrap().to_owned();
     assert_eq!(imported["profile"]["source_present"], true);
     assert_eq!(imported["profiles"][0]["source_present"], true);
@@ -775,6 +783,91 @@ fn window_handover_requires_a_desktop_instance() {
         let _ = std::fs::remove_dir_all(dir);
         assert!(response.starts_with(&format!("HTTP/1.1 {expected}")));
     }
+}
+
+#[test]
+fn v2board_http_same_account_profile_sync_and_busy_fence() {
+    let yaml = |password: &str| format!(
+        "mode: rule\nproxies:\n  - {{name: Fixture, type: anytls, server: 192.0.2.10, port: 443, password: '{password}'}}\nproxy-groups:\n  - {{name: Routes, type: select, proxies: [Fixture]}}\nrules: ['MATCH,Routes']\n");
+    let (origin, upstream) = crate::v2board::tests::panel_script_with(|origin| {
+        let sub = |token: &str, expire: u64| serde_json::json!({
+            "data": {
+                "email":"user@example.com","plan":{"name":"fixture plan"},"u":"100","d":"200",
+                "transfer_enable":"1000","expired_at":expire.to_string(),
+                "subscribe_url":format!("{origin}/sub?token={token}")
+            }
+        }).to_string();
+        let info = r#"{"data":{"email":"USER@example.com","balance":"2580"}}"#.to_owned();
+        vec![
+            ("POST /api/v1/passport/auth/login ", 200, r#"{"data":{"auth_data":"fixture-auth-secret"}}"#.to_owned()),
+            ("GET /api/v1/user/info ",200,info.clone()),
+            ("GET /api/v1/user/getSubscribe ",200,sub("fixture-sub-first",1900000000)),
+            ("GET /sub?token=fixture-sub-first ",200,yaml("fixture-node-first")),
+            ("GET /api/v1/user/info ",200,info.clone()),
+            ("GET /api/v1/user/getSubscribe ",200,sub("fixture-sub-second",1900001234)),
+            ("GET /sub?token=fixture-sub-second ",200,yaml("fixture-node-second")),
+            ("GET /api/v1/user/info ",200,info.clone()),
+            ("GET /api/v1/user/getSubscribe ",200,r#"{"data":{"email":"user@example.com"}}"#.to_owned()),
+            ("GET /api/v1/user/info ",200,r#"{"data":{"email":"different@example.com"}}"#.to_owned()),
+        ]
+    });
+    let (st, dir)=test_state();
+    let port=st.service_port;
+    let request = |path: &str, body: serde_json::Value| {
+        let body=body.to_string();
+        send_raw(port, &format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: secret-tok-abc\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()))
+    };
+    let login=serde_json::json!({"origin":origin,"email":"user@example.com","password":"fixture-pass-secret","use_proxy":false});
+    // All three operation handlers share the same guard across cloned AppState.
+    let guard=st.v2board.try_operation().unwrap();
+    for (path, body) in [("/api/v2board/login",login.clone()),("/api/v2board/sync",serde_json::json!({})),("/api/v2board/logout",serde_json::json!({}))] {
+        let denied=request(path,body);
+        assert!(denied.starts_with("HTTP/1.1 409"));
+    }
+    drop(guard);
+    let mut proxy_login = login.clone();
+    proxy_login["use_proxy"]=serde_json::json!(true);
+    assert!(request("/api/v2board/login",proxy_login).starts_with("HTTP/1.1 409"));
+    let decode=|response:String|{
+        for secret in ["fixture-auth-secret","fixture-pass-secret","fixture-sub-first","fixture-sub-second","fixture-node-first","fixture-node-second","auth_data","source_url","subscribe_url"] {
+            assert!(!response.contains(secret),"synthetic credential escaped public response");
+        }
+        assert!(response.starts_with("HTTP/1.1 200"),"account operation failed");
+        serde_json::from_str::<serde_json::Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let first=decode(request("/api/v2board/login",login));
+    assert_eq!(first["v2board"]["logged_in"],true);
+    assert_eq!(first["v2board"]["used_bytes"],300);
+    assert_eq!(first["v2board"]["total_bytes"],1000);
+    assert_eq!(first["v2board"]["balance_cents"],2580);
+    assert_eq!(first["v2board"]["expire_epoch"],1900000000u64);
+    assert!(first["sync_error"].is_null());
+    let id=first["v2board"]["bound_profile_id"].as_str().unwrap().to_owned();
+    assert_eq!(st.profiles.list().len(),1);
+    assert!(st.profiles.source_url_for(&id).unwrap().ends_with("fixture-sub-first"));
+    let synced=decode(request("/api/v2board/sync",serde_json::json!({})));
+    assert_eq!(synced["v2board"]["bound_profile_id"],id);
+    assert_eq!(synced["v2board"]["expire_epoch"],1900001234u64);
+    assert!(synced["sync_error"].is_null());
+    assert_eq!(st.profiles.list().len(),1);
+    assert!(st.profiles.source_url_for(&id).unwrap().ends_with("fixture-sub-second"));
+    let missing=decode(request("/api/v2board/sync",serde_json::json!({})));
+    assert_eq!(missing["v2board"]["logged_in"],true);
+    assert_eq!(missing["sync_error"],"面板没有返回订阅链接");
+    assert!(missing["v2board"]["plan_name"].is_null());
+    assert!(missing["v2board"]["expire_epoch"].is_null());
+    assert_eq!(st.profiles.list().len(),1);
+    let before=st.v2board.status();
+    assert!(request("/api/v2board/sync",serde_json::json!({})).starts_with("HTTP/1.1 400"));
+    assert_eq!(st.v2board.status(),before);
+    let out=decode(request("/api/v2board/logout",serde_json::json!({})));
+    assert_eq!(out["v2board"]["logged_in"],false);
+    // Logging out removes panel credentials, not user's existing local profile.
+    assert_eq!(st.profiles.list().len(),1);
+    upstream.join().unwrap();
+    st.shutdown.store(true, Ordering::Relaxed);
+    let _=std::fs::remove_dir_all(dir);
 }
 
 #[test]

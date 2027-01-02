@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SESSION_FILE: &str = "v2board-session.json";
@@ -26,13 +27,17 @@ pub struct V2BoardConfig {
 }
 
 fn normalized_https_origin(raw: &str) -> Option<String> {
+    normalized_origin(raw, cfg!(test))
+}
+
+fn normalized_origin(raw: &str, allow_fixture_http: bool) -> Option<String> {
     let parsed = url::Url::parse(raw.trim()).ok()?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return None;
     }
     if parsed.scheme() != "https" {
         // Allow http:// only on loopback for unit tests.
-        let loopback = parsed.scheme() == "http"
+        let loopback = allow_fixture_http && parsed.scheme() == "http"
             && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]" | "::1"));
         if !loopback {
             return None;
@@ -186,6 +191,7 @@ impl From<&StoredSession> for V2BoardPublic {
 pub struct V2BoardStore {
     data_dir: PathBuf,
     config: V2BoardConfig,
+    operation: Arc<Mutex<()>>,
 }
 
 impl V2BoardStore {
@@ -193,12 +199,20 @@ impl V2BoardStore {
         Self {
             data_dir,
             config: V2BoardConfig::embedded(),
+            operation: Arc::new(Mutex::new(())),
         }
     }
 
     #[cfg(test)]
     pub fn with_config(data_dir: PathBuf, config: V2BoardConfig) -> Self {
-        Self { data_dir, config }
+        Self { data_dir, config, operation: Arc::new(Mutex::new(())) }
+    }
+
+    /// Serialize account mutations across HTTP handler clones, including the
+    /// subsequent subscription prepare/commit. The core transition lock is
+    /// separate and is never held while contacting the panel.
+    pub(crate) fn try_operation(&self) -> Result<MutexGuard<'_, ()>, String> {
+        self.operation.try_lock().map_err(|_| "账户操作正在进行，请稍后重试".to_owned())
     }
 
     fn session_path(&self) -> PathBuf {
@@ -211,14 +225,36 @@ impl V2BoardStore {
         if !meta.is_file() || meta.len() > MAX_SESSION_BYTES {
             return None;
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let parent = fs::symlink_metadata(&self.data_dir).ok()?;
+            if !parent.is_dir() || parent.mode() & 0o022 != 0
+                || meta.mode() & 0o777 != 0o600 || meta.uid() != parent.uid()
+                || meta.nlink() != 1
+            {
+                return None;
+            }
+        }
         let mut bytes = Vec::new();
         fs::File::open(path)
             .ok()?
             .take(MAX_SESSION_BYTES + 1)
             .read_to_end(&mut bytes)
             .ok()?;
+        if bytes.len() > MAX_SESSION_BYTES as usize {
+            return None;
+        }
         let session: StoredSession = serde_json::from_slice(&bytes).ok()?;
-        if session.auth_data.trim().is_empty() || session.email.trim().is_empty() {
+        // Reverify persisted frontend/API binding before using a credential.
+        // A configuration change requires login again, never forwarding an
+        // existing Authorization header to a newly mapped origin.
+        if !valid_email(&session.email)
+            || !valid_auth_candidate(&session.auth_data)
+            || normalized_https_origin(&session.origin).as_deref() != Some(session.origin.as_str())
+            || normalized_https_origin(&session.api_origin).as_deref() != Some(session.api_origin.as_str())
+            || self.config.api_for(&session.origin) != session.api_origin
+        {
             return None;
         }
         Some(session)
@@ -282,7 +318,7 @@ impl V2BoardStore {
 
     pub fn set_bound_profile_id(&self, profile_id: &str) -> Result<(), String> {
         let Some(mut session) = self.load() else {
-            return Ok(());
+            return Err("账户会话已失效，请重新登录".to_string());
         };
         if session.bound_profile_id.as_deref() == Some(profile_id) {
             return Ok(());
@@ -321,11 +357,7 @@ impl V2BoardStore {
         proxy_port: Option<u16>,
     ) -> Result<(V2BoardPublic, Option<String>), String> {
         let email = raw_email.trim();
-        if email.is_empty()
-            || email.len() > 320
-            || email.chars().any(|c| c.is_whitespace() || c.is_control())
-            || email.matches('@').count() != 1
-        {
+        if !valid_email(email) {
             return Err("请输入有效的邮箱地址".to_string());
         }
         if password.is_empty() || password.len() > 4096 || password.contains('\0') {
@@ -339,6 +371,9 @@ impl V2BoardStore {
         let origin = normalized_https_origin(origin_candidate)
             .ok_or_else(|| "面板地址必须是有效的 https:// 地址".to_string())?;
         let api_origin = self.config.api_for(&origin);
+        if normalized_https_origin(&api_origin).as_deref() != Some(api_origin.as_str()) {
+            return Err("面板 API 地址未通过验证".to_string());
+        }
         let agent = Self::build_agent(proxy_port)?;
 
         let login_url = format!("{api_origin}/api/v1/passport/auth/login");
@@ -356,19 +391,19 @@ impl V2BoardStore {
             Err(ureq::Error::Status(code, _)) => return Err(login_error_for_status(code)),
             Err(ureq::Error::Transport(_)) => return Err("无法连接登录服务器，请检查网络或尝试开启代理".to_string()),
         };
+        if !(200..=299).contains(&login_resp.status()) {
+            return Err(login_error_for_status(login_resp.status()));
+        }
         let login_data = read_data_object(login_resp)?;
         let auth_data = login_data
             .get("auth_data")
             .and_then(Value::as_str)
-            .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_owned())
-            .filter(|s| !s.is_empty() && s.len() <= 16384 && s.bytes().all(|b| (32..=126).contains(&b)))
-            .ok_or_else(|| "登录响应缺少有效凭据，可能需要浏览器验证".to_string())?;
+            .filter(|s| valid_auth_candidate(s))
+            .ok_or_else(|| "登录响应缺少有效凭据，可能需要浏览器验证".to_string())?
+            .to_owned();
 
-        let (info, sub_url) = fetch_account_and_subscribe(&agent, &api_origin, &auth_data)?;
-        let verified_email = info
-            .email
-            .filter(|e| !e.trim().is_empty())
-            .unwrap_or_else(|| email.to_owned());
+        let (info, sub_url) = fetch_account_and_subscribe(&agent, &api_origin, &auth_data, email)?;
+        let verified_email = info.email;
         let existing_bound = self
             .load()
             .filter(|old| old.origin == origin && old.email.eq_ignore_ascii_case(&verified_email))
@@ -397,10 +432,9 @@ impl V2BoardStore {
             .ok_or_else(|| "请先登录蓝星账户".to_string())?;
         let agent = Self::build_agent(proxy_port)?;
         let (info, sub_url) =
-            fetch_account_and_subscribe(&agent, &session.api_origin, &session.auth_data)?;
-        if let Some(email) = info.email.filter(|e| !e.trim().is_empty()) {
-            session.email = email;
-        }
+            fetch_account_and_subscribe(&agent, &session.api_origin, &session.auth_data, &session.email)?;
+        // Account identity was checked before the subscription request; do
+        // not replace the stored account identity during refresh.
         if info.balance_cents.is_some() {
             session.balance_cents = info.balance_cents;
         }
@@ -414,8 +448,38 @@ impl V2BoardStore {
     }
 }
 
+fn valid_email(email: &str) -> bool {
+    email.len() <= 320 && email == email.trim()
+        && !email.chars().any(|c| c.is_whitespace() || c.is_control())
+        && email.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+        })
+}
+
+fn valid_auth_candidate(auth: &str) -> bool {
+    !auth.is_empty() && auth.len() <= 16384 && auth == auth.trim()
+        && auth.bytes().all(|b| (32..=126).contains(&b))
+        && !auth.starts_with(['"', '\'']) && !auth.ends_with(['"', '\''])
+}
+
+fn valid_subscription_url(raw: &str) -> bool {
+    subscription_url_allowed(raw, cfg!(test))
+}
+
+fn subscription_url_allowed(raw: &str, allow_fixture_http: bool) -> bool {
+    if raw.len() > 8192 {
+        return false;
+    }
+    url::Url::parse(raw).ok().is_some_and(|u| {
+        u.host_str().is_some() && u.username().is_empty() && u.password().is_none()
+            && u.fragment().is_none()
+            && (u.scheme() == "https" || (allow_fixture_http && u.scheme() == "http"
+                && matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]" | "::1"))))
+    })
+}
+
 struct AccountSnapshot {
-    email: Option<String>,
+    email: String,
     balance_cents: Option<i64>,
     plan_name: Option<String>,
     used_bytes: Option<u64>,
@@ -498,19 +562,30 @@ fn fetch_account_and_subscribe(
     agent: &ureq::Agent,
     api_origin: &str,
     auth_data: &str,
+    expected_email: &str,
 ) -> Result<(AccountSnapshot, Option<String>), String> {
     let info_obj = authed_get_data(agent, api_origin, "/api/v1/user/info", auth_data)?;
     let email = info_obj
         .get("email")
         .and_then(Value::as_str)
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
+        .map(str::trim)
+        .filter(|s| valid_email(s) && s.eq_ignore_ascii_case(expected_email))
+        .ok_or_else(|| "面板返回的账户身份不匹配，请重新登录".to_string())?
+        .to_owned();
     let balance_cents = info_obj.get("balance").and_then(|v| {
         v.as_i64()
             .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
     });
 
     let sub_obj = authed_get_data(agent, api_origin, "/api/v1/user/getSubscribe", auth_data)?;
+    // As on Android, a subscription response may omit its identity, but
+    // cannot contradict the already verified account.
+    match sub_obj.get("email") {
+        None | Some(Value::Null) => (),
+        Some(Value::String(value)) if value.trim().is_empty()
+            || value.trim().eq_ignore_ascii_case(expected_email) => (),
+        _ => return Err("面板返回的订阅账户身份不匹配，请重新登录".to_string()),
+    }
     let plan_name = sub_obj
         .get("plan")
         .and_then(Value::as_object)
@@ -518,8 +593,10 @@ fn fetch_account_and_subscribe(
         .and_then(Value::as_str)
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty() && s.len() <= 120);
-    let upload = sub_obj.get("u").and_then(Value::as_u64);
-    let download = sub_obj.get("d").and_then(Value::as_u64);
+    let nonnegative = |v: &Value| v.as_u64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()));
+    let upload = sub_obj.get("u").and_then(nonnegative);
+    let download = sub_obj.get("d").and_then(nonnegative);
     let used_bytes = match (upload, download) {
         (Some(u), Some(d)) => Some(u.saturating_add(d)),
         (Some(u), None) => Some(u),
@@ -528,11 +605,11 @@ fn fetch_account_and_subscribe(
     };
     let total_bytes = sub_obj
         .get("transfer_enable")
-        .and_then(Value::as_u64)
+        .and_then(nonnegative)
         .filter(|n| *n > 0);
     let expire_epoch = sub_obj
         .get("expired_at")
-        .and_then(Value::as_u64)
+        .and_then(nonnegative)
         .filter(|n| *n > 0);
 
     let sub_url = sub_obj
@@ -554,6 +631,9 @@ fn fetch_account_and_subscribe(
                     Some(url.to_string())
                 })
         });
+    if sub_url.as_deref().is_some_and(|url| !valid_subscription_url(url)) {
+        return Err("面板返回的订阅链接未通过 HTTPS 验证".to_string());
+    }
 
     Ok((
         AccountSnapshot {
@@ -576,7 +656,7 @@ fn now_epoch() -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
@@ -593,6 +673,194 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Scripted loopback panel. Each expected request has a bounded wait;
+    /// fixtures never contact a real panel or print auth-bearing bodies.
+    fn panel_script(script: Vec<(&'static str, u16, String)>) -> (String, thread::JoinHandle<()>) {
+        panel_script_with(|_| script)
+    }
+
+    pub(crate) fn panel_script_with(
+        build: impl FnOnce(&str) -> Vec<(&'static str, u16, String)>,
+    ) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let script = build(&origin);
+        let server = thread::spawn(move || {
+            for (request_line, status, body) in script {
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                let mut sock = loop {
+                    match listener.accept() {
+                        Ok((sock, _)) => break sock,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline => {
+                            thread::sleep(Duration::from_millis(5))
+                        }
+                        _ => panic!("fixture request did not arrive"),
+                    }
+                };
+                sock.set_nonblocking(false).unwrap();
+                sock.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut data = Vec::new();
+                let mut buf = [0; 1024];
+                let header_end = loop {
+                    let n = sock.read(&mut buf).unwrap();
+                    assert!(n > 0 && data.len() < 65536);
+                    data.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&data[..header_end]);
+                assert!(head.starts_with(request_line), "unexpected fixture request");
+                let content_len = head.lines().find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok()).flatten()
+                }).unwrap_or(0);
+                while data.len() < header_end + content_len {
+                    let n = sock.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    data.extend_from_slice(&buf[..n]);
+                }
+                let extra = if status == 302 {
+                    "Location: /alternate-login\r\n"
+                } else if request_line.starts_with("GET /sub") {
+                    "Subscription-Userinfo: upload=100; download=200; total=1000; expire=1900000000\r\n"
+                } else { "" };
+                let resp = format!("HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                sock.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+        (origin, server)
+    }
+
+    fn fixture_store(name: &str, origin: &str) -> (V2BoardStore, PathBuf) {
+        let dir = temp_dir(name);
+        let store = V2BoardStore::with_config(dir.clone(), V2BoardConfig {
+            origins: vec![origin.to_owned()],
+            api_map: BTreeMap::new(),
+            sync_interval_minutes: 1440,
+        });
+        (store, dir)
+    }
+
+    fn fixture_session(origin: &str) -> StoredSession {
+        StoredSession {
+            origin: origin.to_owned(), api_origin: origin.to_owned(),
+            auth_data: "fixture-auth-only".to_owned(), email: "user@example.com".to_owned(),
+            balance_cents: Some(100), plan_name: Some("old plan".to_owned()),
+            used_bytes: Some(25), total_bytes: Some(1000), expire_epoch: Some(1900000000),
+            last_sync_epoch: 1, bound_profile_id: Some("fixture-profile".to_owned()),
+        }
+    }
+
+    #[test]
+    fn native_login_requires_exact_returned_identity_before_subscription() {
+        for info in [
+            r#"{"data":{"balance":123}}"#,
+            r#"{"data":{"email":"other@example.com","balance":123}}"#,
+            r#"{"data":{"email":88,"balance":123}}"#,
+        ] {
+            let (origin, server) = panel_script(vec![
+                ("POST /api/v1/passport/auth/login ", 200, r#"{"data":{"auth_data":"fixture-auth-only"}}"#.to_owned()),
+                ("GET /api/v1/user/info ", 200, info.to_owned()),
+            ]);
+            let (store, dir) = fixture_store("identity", &origin);
+            let err = store.login(Some(&origin), "user@example.com", "fixture-pass", None).unwrap_err();
+            assert_eq!(err, "面板返回的账户身份不匹配，请重新登录");
+            assert_eq!(store.status()["logged_in"], false);
+            assert!(!store.session_path().exists());
+            server.join().unwrap();
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn subscription_and_sync_cannot_relabel_verified_account() {
+        for info in [r#"{"data":{"email":"other@example.com"}}"#, r#"{"data":{"email":"user@example.com"}}"#] {
+            let mut script = vec![("GET /api/v1/user/info ", 200, info.to_owned())];
+            if info.contains("user@example.com") {
+                script.push(("GET /api/v1/user/getSubscribe ", 200,
+                    r#"{"data":{"email":"different@example.com","plan":{"name":"wrong"},"token":"fixture-other-sub"}}"#.to_owned()));
+            }
+            let (origin, server) = panel_script(script);
+            let (store, dir) = fixture_store("sync-identity", &origin);
+            store.save(&fixture_session(&origin)).unwrap();
+            let original = fs::read(store.session_path()).unwrap();
+            let err = store.sync(None).unwrap_err();
+            assert!(err.contains("身份不匹配"));
+            assert_eq!(fs::read(store.session_path()).unwrap(), original);
+            assert_eq!(store.status()["bound_profile_id"], "fixture-profile");
+            server.join().unwrap();
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn production_https_and_persisted_session_fences() {
+        assert!(normalized_origin("http://127.0.0.1:12345", false).is_none());
+        assert!(!subscription_url_allowed("http://127.0.0.1:12345/sub", false));
+        assert!(subscription_url_allowed("https://example.invalid/sub?token=fixture", false));
+        assert!(!subscription_url_allowed("https://user:pass@example.invalid/sub", false));
+        assert!(normalized_origin("https://user:pass@example.invalid", false).is_none());
+        for value in ["", " fixture", "fixture ", "\"fixture\"", "fixture\n","'fixture'"] {
+            assert!(!valid_auth_candidate(value));
+        }
+        assert!(valid_auth_candidate("Bearer fixture"));
+        let origin = "https://example.invalid";
+        let (store, dir) = fixture_store("persisted", origin);
+        let mut session = fixture_session(origin);
+        store.save(&session).unwrap();
+        assert!(store.load().is_some());
+        session.api_origin = "https://other.invalid".to_owned();
+        store.save(&session).unwrap();
+        assert!(store.load().is_none());
+        // No network call is attempted for an invalid persisted pair.
+        assert!(store.sync(None).is_err());
+        session.api_origin = origin.to_owned();
+        session.auth_data = " quoted ".to_owned();
+        store.save(&session).unwrap();
+        assert!(store.load().is_none());
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            session.auth_data = "fixture-only".to_owned();
+            store.save(&session).unwrap();
+            fs::set_permissions(store.session_path(), fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(store.load().is_none());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn native_login_rejects_redirect_without_resending_password() {
+        let (origin, server) = panel_script(vec![
+            ("POST /api/v1/passport/auth/login ", 302, "{}".to_owned()),
+        ]);
+        let (store, dir) = fixture_store("redirect", &origin);
+        assert_eq!(store.login(Some(&origin), "user@example.com", "fixture-pass", None).unwrap_err(),
+            "当前面板要求浏览器验证或接口不可用");
+        assert!(!store.session_path().exists());
+        server.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Manual companion fixture runs a local untrusted TLS listener.
+    #[test]
+    #[ignore = "run with local synthetic TLS fixture; no remote endpoints"]
+    fn v2board_untrusted_tls_never_persists_account() {
+        let origin = std::env::var("LXSEEK_V2BOARD_TLS_FIXTURE").unwrap();
+        let u = url::Url::parse(&origin).unwrap();
+        assert_eq!(u.scheme(), "https");
+        assert_eq!(u.host_str(), Some("127.0.0.1"));
+        assert_eq!(normalized_origin(&origin, false).as_deref(), Some(origin.as_str()));
+        let (store, dir) = fixture_store("untrusted-tls", &origin);
+        let err = store.login(Some(&origin), "user@example.com", "fixture-pass", None).unwrap_err();
+        assert_eq!(err, "无法连接登录服务器，请检查网络或尝试开启代理");
+        assert!(!store.session_path().exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -583,7 +583,7 @@ impl CoreSupervisor {
                     requested,
                     local_routes,
                     tun_enabled,
-                ) {
+                )? {
                     ProfileHistoryRuntimePlan::Normalized {
                         config,
                         home,
@@ -621,7 +621,7 @@ impl CoreSupervisor {
                     &secret,
                     local_routes,
                     tun_enabled,
-                )
+                )?
             };
 
         // Isolated runtime preparation and offline validation must use the
@@ -721,7 +721,7 @@ impl CoreSupervisor {
                 &secret,
                 local_routes,
                 tun_enabled,
-            );
+            )?;
             validated = validate(&work_dir, &patched, None);
         }
         let runtime_yaml = match validated {

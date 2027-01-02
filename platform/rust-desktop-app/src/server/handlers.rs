@@ -287,7 +287,10 @@ pub(super) fn handle_profiles_api(stream: &mut TcpStream, req: &ParsedRequest, s
                     Some(false) => None,
                     Some(true) => {
                         let s = state.profiles.load_settings();
-                        (state.core.is_running() && s.mixed_port != 0).then_some(s.mixed_port)
+                        if !state.core.is_running() || s.mixed_port == 0 {
+                            return write_409(stream, "本地代理未连接，请取消勾选代理下载");
+                        }
+                        Some(s.mixed_port)
                     }
                     None => state.active_sub_proxy_port(),
                 };
@@ -443,8 +446,50 @@ pub(super) fn handle_profiles_api(stream: &mut TcpStream, req: &ParsedRequest, s
     }
 }
 
+// Account handler holds its operation guard throughout this helper. Only
+// commit needs the core transition lane. Account authentication succeeded
+// before this stage, so a failed import is not falsely reported as failed login.
+fn sync_v2board_profile(state: &AppState, url: Option<&str>, proxy_port: Option<u16>) -> (bool, Option<String>) {
+    let Some(url) = url else {
+        return (false, Some("面板没有返回订阅链接".to_owned()));
+    };
+    let result = (|| {
+        // Do not relay parser/transport details that could include subscription
+        // credentials or server-provided text.
+        let prepared = crate::profiles::ProfileStore::prepare_url_with_proxy("蓝星订阅", url, proxy_port)
+            .map_err(|_| "订阅下载或校验失败，请检查订阅状态".to_owned())?;
+        let _transition = state.transition()?;
+        state.mutation_allowed()?;
+        let existing_id = state.v2board.bound_profile_id();
+        let meta = state.profiles.commit_bound_profile(existing_id.as_deref(), prepared)
+            .map_err(|_| "无法保存账户订阅".to_owned())?;
+        state.v2board.set_bound_profile_id(&meta.id)?;
+        let is_active = state.profiles.load_settings().active_profile_id.as_deref() == Some(meta.id.as_str());
+        if is_active && state.core.is_running() {
+            state.start_active_core_locked().map_err(|_| "订阅已更新，但核心重连失败".to_owned())?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    })();
+    match result {
+        Ok(reloaded) => (reloaded, None),
+        Err(e) => (false, Some(e)),
+    }
+}
+
 #[inline(never)]
 pub(super) fn handle_v2board_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    // One account operation owns the full login/sync/logout transaction,
+    // including the subscription download and subsequent profile commit.
+    let _account = if req.method == "POST" {
+        match state.v2board.try_operation() {
+            Ok(guard) => Some(guard),
+            Err(e) => return write_409(stream, &e),
+        }
+    } else {
+        None
+    };
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/v2board/status") => {
             write_200(stream, &state.v2board.status());
@@ -471,7 +516,10 @@ pub(super) fn handle_v2board_api(stream: &mut TcpStream, req: &ParsedRequest, st
                 Some(false) => None,
                 Some(true) => {
                     let s = state.profiles.load_settings();
-                    (state.core.is_running() && s.mixed_port != 0).then_some(s.mixed_port)
+                    if !state.core.is_running() || s.mixed_port == 0 {
+                        return write_409(stream, "请先连接代理，或取消通过代理登录");
+                    }
+                    Some(s.mixed_port)
                 }
                 None => state.active_sub_proxy_port(),
             };
@@ -479,40 +527,7 @@ pub(super) fn handle_v2board_api(stream: &mut TcpStream, req: &ParsedRequest, st
                 Ok(res) => res,
                 Err(e) => return write_400(stream, &e),
             };
-            let mut sync_error: Option<String> = None;
-            let mut reloaded = false;
-            if let Some(ref url) = sub_url {
-                let prepared_res = crate::profiles::ProfileStore::prepare_url_with_proxy(
-                    "蓝星订阅",
-                    url,
-                    proxy_port,
-                );
-                match prepared_res {
-                    Ok(prepared) => {
-                        let _guard = match state.transition() {
-                            Ok(g) => g,
-                            Err(e) => return write_409(stream, &e),
-                        };
-                        if let Err(e) = state.mutation_allowed() {
-                            return write_409(stream, &e);
-                        }
-                        let existing_id = state.v2board.bound_profile_id();
-                        match state.profiles.commit_bound_profile(existing_id.as_deref(), prepared) {
-                            Ok(meta) => {
-                                let _ = state.v2board.set_bound_profile_id(&meta.id);
-                                if state.core.is_running() {
-                                    match state.start_active_core_locked() {
-                                        Ok(_) => reloaded = true,
-                                        Err(e) => sync_error = Some(format!("订阅已更新，但核心重连失败: {e}")),
-                                    }
-                                }
-                            }
-                            Err(e) => sync_error = Some(e),
-                        }
-                    }
-                    Err(e) => sync_error = Some(e),
-                }
-            }
+            let (reloaded, sync_error) = sync_v2board_profile(state, sub_url.as_deref(), proxy_port);
             write_200(
                 stream,
                 &json_obj(&mut [
@@ -530,45 +545,7 @@ pub(super) fn handle_v2board_api(stream: &mut TcpStream, req: &ParsedRequest, st
                 Ok(res) => res,
                 Err(e) => return write_400(stream, &e),
             };
-            let mut sync_error: Option<String> = None;
-            let mut reloaded = false;
-            if let Some(ref url) = sub_url {
-                match crate::profiles::ProfileStore::prepare_url_with_proxy(
-                    "蓝星订阅",
-                    url,
-                    proxy_port,
-                ) {
-                    Ok(prepared) => {
-                        let _guard = match state.transition() {
-                            Ok(g) => g,
-                            Err(e) => return write_409(stream, &e),
-                        };
-                        if let Err(e) = state.mutation_allowed() {
-                            return write_409(stream, &e);
-                        }
-                        let existing_id = state.v2board.bound_profile_id();
-                        match state.profiles.commit_bound_profile(existing_id.as_deref(), prepared) {
-                            Ok(meta) => {
-                                let _ = state.v2board.set_bound_profile_id(&meta.id);
-                                let is_active = state
-                                    .profiles
-                                    .load_settings()
-                                    .active_profile_id
-                                    .as_deref()
-                                    == Some(meta.id.as_str());
-                                if is_active && state.core.is_running() {
-                                    match state.start_active_core_locked() {
-                                        Ok(_) => reloaded = true,
-                                        Err(e) => sync_error = Some(format!("订阅已更新，但核心重连失败: {e}")),
-                                    }
-                                }
-                            }
-                            Err(e) => sync_error = Some(e),
-                        }
-                    }
-                    Err(e) => sync_error = Some(e),
-                }
-            }
+            let (reloaded, sync_error) = sync_v2board_profile(state, sub_url.as_deref(), proxy_port);
             write_200(
                 stream,
                 &json_obj(&mut [
