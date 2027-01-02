@@ -24,7 +24,9 @@ dependencies {
 
     // define any required OkHttp artifacts without version
     implementation("com.squareup.okhttp3:okhttp")
-    implementation("com.squareup.okhttp3:logging-interceptor")
+    if (providers.gradleProperty("cmfaRustNoGo").orNull != "true") {
+        implementation("com.squareup.okhttp3:logging-interceptor")
+    }
 }
 
 afterEvaluate {

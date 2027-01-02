@@ -139,6 +139,10 @@ subprojects {
             packagingOptions {
                 resources {
                     excludes.add("DebugProbesKt.bin")
+                    if (pureRust) {
+                        excludes.addAll(listOf("META-INF/*.version", "META-INF/*.kotlin_module",
+                            "META-INF/CHANGES", "META-INF/README.md"))
+                    }
                 }
             }
         }
