@@ -1,0 +1,17 @@
+[package]
+name="lxseek-rust-plugin-route-guest"
+version="0.1.0"
+edition="2024"
+rust-version="1.100"
+license="GPL-3.0-only"
+publish=false
+[lib]
+crate-type=["cdylib","rlib"]
+[dependencies]
+lxseek-rust-route-advice={path="../rust-route-advice"}
+[profile.release]
+opt-level="z"
+lto=true
+codegen-units=1
+panic="abort"
+strip="symbols"

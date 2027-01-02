@@ -281,3 +281,86 @@ impl VerifiedMarketIndex {
         Ok(self.checkpoint)
     }
 }
+
+/// Authenticated immutable catalogue offer; never native consent or permission.
+/// A separate owner-reviewed transfer lease binds this exact identity.
+pub struct ReviewedMarketOffer {
+    pin: DownloadPin,
+    offer: MarketOffer,
+    source: SourceId,
+    release: String,
+    checkpoint: MarketCheckpoint,
+    market_key: Digest,
+    issued_at: u64,
+    expires_at: u64,
+}
+impl ReviewedMarketOffer {
+    pub fn pin(&self) -> &DownloadPin {
+        &self.pin
+    }
+    pub fn source(&self) -> &SourceId {
+        &self.source
+    }
+    pub fn release(&self) -> &str {
+        &self.release
+    }
+    pub fn asset(&self) -> &str {
+        &self.offer.asset
+    }
+    pub fn size(&self) -> usize {
+        self.offer.pack_bytes
+    }
+    pub fn checkpoint(&self) -> MarketCheckpoint {
+        self.checkpoint
+    }
+    pub fn revalidate(
+        &self,
+        trust: &MarketTrust,
+        now: Option<u64>,
+        committed: Option<MarketCheckpoint>,
+    ) -> Result<(), MarketError> {
+        let now = now.ok_or(MarketError::Time)?;
+        if now < self.issued_at || now >= self.expires_at {
+            return Err(MarketError::Time);
+        }
+        if committed != Some(self.checkpoint) {
+            return Err(MarketError::Replay);
+        }
+        if trust.source != self.source
+            || trust.release != self.release
+            || Digest::of(trust.key.as_bytes()) != self.market_key
+        {
+            return Err(MarketError::Scope);
+        }
+        Ok(())
+    }
+}
+impl VerifiedMarketIndex {
+    pub fn review_offer(
+        &self,
+        trust: &MarketTrust,
+        now: Option<u64>,
+        committed: Option<MarketCheckpoint>,
+        id: &str,
+        target: MarketTarget,
+    ) -> Result<ReviewedMarketOffer, MarketError> {
+        let pin = self.download_pin(trust, now, committed, id, target)?;
+        let offer = self
+            .document
+            .offers
+            .iter()
+            .find(|e| e.id == id && e.targets.contains(&target))
+            .ok_or(MarketError::Scope)?
+            .clone();
+        Ok(ReviewedMarketOffer {
+            pin,
+            offer,
+            source: SourceId::new(&self.document.source).map_err(|_| MarketError::Scope)?,
+            release: self.document.release.clone(),
+            checkpoint: self.checkpoint,
+            market_key: self.market_key,
+            issued_at: self.document.issued_at,
+            expires_at: self.document.expires_at,
+        })
+    }
+}

@@ -2,6 +2,7 @@
 //! feature adds a native-owner reviewed one-shot worker call; no daemon, socket,
 //! network, runtime activation, or user credential handling.
 #![cfg(target_os = "linux")]
+pub mod native_input;
 #[cfg(all(
     feature = "rank-execution",
     target_pointer_width = "64",
@@ -17,7 +18,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{IsTerminal, Write},
     os::fd::AsRawFd,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -169,6 +170,61 @@ impl LocalOwner {
             approved,
         })
     }
+}
+/// Move-only evidence of one explicit native terminal inventory read, bound to exact reviewed input.
+pub struct NativeInventoryApproval {
+    root: PathBuf,
+    trust: PathBuf,
+    trust_digest: Digest,
+    ipc: PathBuf,
+}
+impl NativeInventoryApproval {
+    pub fn verify(
+        self,
+        root: &Path,
+        trust: &Path,
+        digest: &str,
+        ipc: &Path,
+    ) -> Result<(), Failure> {
+        if self.root != root
+            || self.trust != trust
+            || self.ipc != ipc
+            || Digest::parse(digest) != Some(self.trust_digest)
+        {
+            return Err(Failure::Conflict);
+        };
+        Ok(())
+    }
+}
+pub fn confirm_native_inventory_read(
+    root: &Path,
+    trust: &Path,
+    trust_digest: &str,
+    ipc: &Path,
+) -> Result<NativeInventoryApproval, Failure> {
+    uid()?;
+    if !std::io::stdin().is_terminal()
+        || !std::io::stderr().is_terminal()
+        || [root, trust, ipc].iter().any(|p| !p.is_absolute())
+    {
+        return Err(Failure::Unauthorized);
+    }
+    let digest = Digest::parse(trust_digest).ok_or(Failure::Invalid)?;
+    let challenge = nonce()?;
+    let mut stderr = std::io::stderr().lock();
+    writeln!(&mut stderr,"Read one verified plugin inventory (no install, execution or settings changes)\nStore: {:?}\nTrust: {:?}\nTrust SHA256: {}\nIPC: {:?}\nType approve {} or cancel {} then Enter:",root,trust,trust_digest,ipc,challenge,challenge).map_err(|_|Failure::Unavailable)?;
+    stderr.flush().map_err(|_| Failure::Unavailable)?;
+    let line = read_terminal_line()?;
+    let response = std::str::from_utf8(&line).map_err(|_| Failure::Denied)?;
+    if !parse_confirmation(response, &challenge)? {
+        return Err(Failure::Denied);
+    }
+    Ok(NativeInventoryApproval {
+        root: root.to_owned(),
+        trust: trust.to_owned(),
+        trust_digest: digest,
+        ipc: ipc.to_owned(),
+    })
 }
 fn read_terminal_line() -> Result<Vec<u8>, Failure> {
     // This optional standalone terminal is the sole input consumer. Keep
@@ -443,6 +499,19 @@ impl LocalManager {
     ) -> Result<(Self, LocalOwner), Failure> {
         let uid = uid()?;
         let store = PluginStore::open(root).map_err(classify)?;
+        Self::from_store(uid, store, trust, inputs)
+    }
+    fn open_inventory(root: &Path, trust: TrustStore) -> Result<(Self, LocalOwner), Failure> {
+        let uid = uid()?;
+        let store = PluginStore::open_existing_only(root).map_err(classify)?;
+        Self::from_store(uid, store, trust, std::iter::empty::<OfferInput>())
+    }
+    fn from_store(
+        uid: u32,
+        store: PluginStore,
+        trust: TrustStore,
+        inputs: impl IntoIterator<Item = OfferInput>,
+    ) -> Result<(Self, LocalOwner), Failure> {
         let mut offers = BTreeMap::new();
         let mut total = 0usize;
         for input in inputs {

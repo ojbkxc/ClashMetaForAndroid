@@ -10,6 +10,7 @@ description = "Optional one-shot private Linux read-only plugin inventory IPC"
 [features]
 default = []
 pathname-tests = []
+native-inventory-helper = []
 # Explicit one-shot localhost read gateway; never enabled by default.
 local-web-gateway = []
 
@@ -29,3 +30,8 @@ ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std
 name = "local_web_gateway_browser_fixture"
 path = "examples/local_web_gateway_browser_fixture.rs"
 required-features = ["local-web-gateway"]
+
+[[bin]]
+name="lxseek-plugin-inventory-helper"
+path="src/bin/lxseek-plugin-inventory-helper.rs"
+required-features=["native-inventory-helper"]

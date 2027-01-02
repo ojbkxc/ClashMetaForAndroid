@@ -1,0 +1,14 @@
+[package]
+name = "lxseek-rust-market-http"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+publish = false
+license = "GPL-3.0-only"
+[dependencies]
+lxseek-rust-plugin-package = { path = "../rust-plugin-package" }
+ureq = { version = "=2.12.1", default-features = false, features = ["tls"] }
+url = "=2.5.9"
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+lxseek-rust-plugin-package = { path = "../rust-plugin-package", features = ["download-file-stage"] }
+ed25519-dalek = { version="=2.2.0", default-features=false, features=["std","zeroize"] }

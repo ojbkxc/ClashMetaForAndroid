@@ -37,7 +37,7 @@ fn number(s: &str) -> Option<usize> {
     }
     s.parse().ok()
 }
-fn strong_etag(s: &str) -> bool {
+pub(crate) fn strong_etag(s: &str) -> bool {
     let b = s.as_bytes();
     (3..=256).contains(&b.len())
         && b.first() == Some(&b'"')

@@ -64,11 +64,32 @@ impl DownloadPin {
         self.kind = Some((kind, abi));
         self
     }
-    fn admit(&self, trust: &TrustStore) -> Result<(), DownloadError> {
+    #[cfg(all(target_os = "linux", feature = "download-file-stage"))]
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+    #[cfg(all(target_os = "linux", feature = "download-file-stage"))]
+    pub(crate) fn fingerprint(&self) -> Digest {
+        Digest::of(
+            &serde_json::to_vec(&(
+                "lxseek-download-pin-v1",
+                self.source.as_str(),
+                &self.plugin_id,
+                &self.version,
+                self.signer_key.hex(),
+                self.manifest.hex(),
+                self.pack.hex(),
+                self.len,
+                self.kind,
+            ))
+            .expect("bounded scalar pin"),
+        )
+    }
+    pub(crate) fn admit(&self, trust: &TrustStore) -> Result<(), DownloadError> {
         trust.check_download_source(&self.source, &self.plugin_id, self.signer_key)?;
         Ok(())
     }
-    fn verify<'a>(
+    pub(crate) fn verify<'a>(
         &self,
         trust: &TrustStore,
         bytes: &'a [u8],
@@ -186,11 +207,7 @@ impl DownloadSession {
         if self.state != DownloadState::Receiving {
             return Err(DownloadError::State);
         }
-        self.pin.verify(trust, &self.bytes)?;
-        Ok(VerifiedDownload {
-            pin: self.pin,
-            bytes: self.bytes,
-        })
+        VerifiedDownload::from_checked(self.pin, self.bytes, trust)
     }
 }
 pub struct VerifiedDownload {
@@ -198,6 +215,14 @@ pub struct VerifiedDownload {
     bytes: Vec<u8>,
 }
 impl VerifiedDownload {
+    pub(crate) fn from_checked(
+        pin: DownloadPin,
+        bytes: Vec<u8>,
+        trust: &TrustStore,
+    ) -> Result<Self, DownloadError> {
+        pin.verify(trust, &bytes)?;
+        Ok(Self { pin, bytes })
+    }
     /// Explicit handoff to existing manager offer input; manager still
     /// verifies current trust and requires normal independent install approval.
     pub fn into_offer_bytes(

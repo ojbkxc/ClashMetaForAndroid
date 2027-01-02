@@ -1,0 +1,3 @@
+# Typed route-advice WASM candidate
+
+Uses the standalone no_std route-advice oracle and distinct `LXRAI001`/`LXRAO001` wire, max input 4,116 and output 780 bytes. Build with `cargo build --locked --release --target wasm32-unknown-unknown`; normalize and validate via existing rank guest export normalizer without expanding ABI/memory. No network or route writes. Current production worker/manifest only supports the separate rank_hint semantics; do not sign or distribute this guest as rank_hint. New route-advice capability and typed worker admission, exact host revalidation and actual signed isolation tests need separate review. The candidate does not enable a marketplace entry.

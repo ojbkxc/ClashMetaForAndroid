@@ -68,3 +68,13 @@
 | 平台 | Android ARM64；Linux amd64/arm64 headless、Windows/macOS amd64/arm64 各自真实 native 测试；其他 Magisk、容器/NAS、iOS/iPadOS、HarmonyOS 按各自政策、权限与工具链，未知不宣称支持 |
 
 先接 Linux 独立宿主和真实入口闭环，不阻塞经独立验收的其它平台发行。发布需独立签名、来源追踪、许可/SBOM、公开下载哈希核对。不得使用合成试件、预览或单元测试冒充正式市场或真机验收；不自动改动已公开的 v2.0.4 附件。
+
+
+## 7. 第三阶段候选：下载、宿主边界和智能线路
+
+- 下载：独立 HTTP 图与真实本机 Range/ETag/EOF 测试；Linux 0700 私有 staging、64 KiB 分片、1 MiB 检查点、重启核对摘要、取消墓碑后幂等清理。最终签名包仍需独立安装批准；GitHub 生产入口未连线。基础 APK 不加入网络下载运行时。
+- 清单：可选 Linux 原生 TTY 授权与一轮只读本地 IPC，既有安装目录必须完整，不因读取初始化。两种 Linux 真实 native CI 须通过 5 项 PTY 测试（包含正向读取）；路径套接字不可用不能算通过。
+- 智能线路：独立 64 位数据边界的 Rust 算法和 WASM guest，固定 wire、无 IO、原生同一 oracle 对照，合成五组样本实际执行。还需独立新增 capability、签名工作进程执行及 UI 入口，不能伪装成 rank_hint。
+- Android：新增未接入构建的共享 AIDL 和有界清单 wire/lease 单元；尚未有生产 companion、真实 Binder 连接及清单解析，基础入口仍须如实显示暂不可用。
+
+这一阶段为候选源码，不是可安装插件、正式市场、系统服务或发布资产。继续按宿主实际能力和验证结果打开功能，移除可选宿主不影响原生代理与分流。

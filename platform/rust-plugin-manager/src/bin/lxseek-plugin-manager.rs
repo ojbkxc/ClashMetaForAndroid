@@ -6,108 +6,29 @@ fn main() {
 }
 #[cfg(target_os = "linux")]
 mod linux {
+    #[cfg(all(
+        feature = "rank-cli",
+        target_pointer_width = "64",
+        target_endian = "little",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    use lxseek_rust_plugin_manager::native_input::MAX_TRUST;
+    use lxseek_rust_plugin_manager::native_input::{ordinary_uid, read_local};
     use lxseek_rust_plugin_manager::*;
     use lxseek_rust_plugin_package::*;
-    use serde::{Deserialize, Deserializer, Serialize};
-    use std::{
-        fmt,
-        fs::{self, OpenOptions},
-        io::{Read, Write},
-        os::unix::fs::{MetadataExt, OpenOptionsExt},
-        path::{Path, PathBuf},
-    };
-
-    const MAX_TRUST: usize = 64 * 1024;
+    use serde::Serialize;
+    #[cfg(all(
+        feature = "rank-cli",
+        target_pointer_width = "64",
+        target_endian = "little",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    use std::{fs, os::unix::fs::MetadataExt, path::Path};
+    use std::{io::Write, path::PathBuf};
     const HELP: &str = "lxseek-plugin-manager --store ABS_DIR --trust ABS_JSON --trust-sha256 HEX64 COMMAND\n\
         Commands:\n  list [SOURCE ABS_LXWP]\n  install ID SOURCE ABS_LXWP\n  update ID SOURCE ABS_LXWP\n  disable ID\n  reopen ID\n  rollback ID TARGET_PACK_SHA256\n  remove ID\n\
         Metadata only; no plugin execution. Mutations require an interactive terminal.\n\
         Exit codes: 0 verified result, 2 invalid input, 3 denied/expired, 4 unavailable/unverified, 5 conflict/busy, 6 recovery required or result unknown.\n";
-    fn set_once<T, E: serde::de::Error>(slot: &mut Option<T>, value: T) -> Result<(), E> {
-        if slot.is_some() {
-            return Err(E::custom("duplicate field"));
-        }
-        *slot = Some(value);
-        Ok(())
-    }
-    struct TrustFile {
-        schema_version: u32,
-        sources: Vec<Source>,
-    }
-    impl<'de> Deserialize<'de> for TrustFile {
-        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            use serde::de::{Error, MapAccess, Visitor};
-            struct TrustVisitor;
-            impl<'de> Visitor<'de> for TrustVisitor {
-                type Value = TrustFile;
-                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    f.write_str("trust file object")
-                }
-                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<TrustFile, A::Error> {
-                    let mut schema_version = None;
-                    let mut sources = None;
-                    while let Some(key) = map.next_key::<String>()? {
-                        match key.as_str() {
-                            "schema_version" => set_once(&mut schema_version, map.next_value()?)?,
-                            "sources" => set_once(&mut sources, map.next_value()?)?,
-                            _ => return Err(A::Error::custom("unknown field")),
-                        }
-                    }
-                    Ok(TrustFile {
-                        schema_version: schema_version
-                            .ok_or_else(|| A::Error::custom("missing field"))?,
-                        sources: sources.ok_or_else(|| A::Error::custom("missing field"))?,
-                    })
-                }
-            }
-            deserializer.deserialize_map(TrustVisitor)
-        }
-    }
-    struct Source {
-        source_id: String,
-        signer_id: String,
-        public_key_hex: String,
-        allowed_ids: Vec<String>,
-        revoked: bool,
-    }
-    impl<'de> Deserialize<'de> for Source {
-        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            use serde::de::{Error, MapAccess, Visitor};
-            struct SourceVisitor;
-            impl<'de> Visitor<'de> for SourceVisitor {
-                type Value = Source;
-                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    f.write_str("trust source object")
-                }
-                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Source, A::Error> {
-                    let mut source_id = None;
-                    let mut signer_id = None;
-                    let mut public_key_hex = None;
-                    let mut allowed_ids = None;
-                    let mut revoked = None;
-                    while let Some(key) = map.next_key::<String>()? {
-                        match key.as_str() {
-                            "source_id" => set_once(&mut source_id, map.next_value()?)?,
-                            "signer_id" => set_once(&mut signer_id, map.next_value()?)?,
-                            "public_key_hex" => set_once(&mut public_key_hex, map.next_value()?)?,
-                            "allowed_ids" => set_once(&mut allowed_ids, map.next_value()?)?,
-                            "revoked" => set_once(&mut revoked, map.next_value()?)?,
-                            _ => return Err(A::Error::custom("unknown field")),
-                        }
-                    }
-                    Ok(Source {
-                        source_id: source_id.ok_or_else(|| A::Error::custom("missing field"))?,
-                        signer_id: signer_id.ok_or_else(|| A::Error::custom("missing field"))?,
-                        public_key_hex: public_key_hex
-                            .ok_or_else(|| A::Error::custom("missing field"))?,
-                        allowed_ids: allowed_ids
-                            .ok_or_else(|| A::Error::custom("missing field"))?,
-                        revoked: revoked.ok_or_else(|| A::Error::custom("missing field"))?,
-                    })
-                }
-            }
-            deserializer.deserialize_map(SourceVisitor)
-        }
-    }
     struct Args {
         root: PathBuf,
         trust: PathBuf,
@@ -192,117 +113,8 @@ mod linux {
         }
         Ok(parsed)
     }
-    fn ordinary_uid() -> Result<u32, Failure> {
-        // SAFETY: libc UID getters have no inputs/pointers.
-        let (uid, effective) = unsafe { (libc::getuid(), libc::geteuid()) };
-        if uid == 0 || uid != effective {
-            Err(Failure::Unauthorized)
-        } else {
-            Ok(uid)
-        }
-    }
-    fn read_local(path: &Path, limit: usize, uid: u32, private: bool) -> Result<Vec<u8>, Failure> {
-        // Refuse symlinks (including ancestors), devices, FIFOs and alias names.
-        // Trust must be 0600; a public package may be readable by others but
-        // neither input may be writable by anyone else. Same UID is the limit
-        // of this local trust model. Never walk or search an input directory.
-        if !path.is_absolute() || path.canonicalize().map_err(|_| Failure::Invalid)? != path {
-            return Err(Failure::Invalid);
-        }
-        for ancestor in path.ancestors().skip(1) {
-            let m = fs::symlink_metadata(ancestor).map_err(|_| Failure::Invalid)?;
-            if !m.is_dir()
-                || (m.uid() != uid && m.uid() != 0)
-                || (m.mode() & 0o022 != 0 && !(m.uid() == 0 && m.mode() & 0o1000 != 0))
-            {
-                return Err(Failure::Invalid);
-            }
-        }
-        let selected = fs::symlink_metadata(path).map_err(|_| Failure::Invalid)?;
-        // Do not open a pre-existing device/pseudo-file even with NONBLOCK.
-        if !selected.is_file() {
-            return Err(Failure::Invalid);
-        }
-        let mut f = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-            .open(path)
-            .map_err(|_| Failure::Unavailable)?;
-        let before = f.metadata().map_err(|_| Failure::Unavailable)?;
-        let mode = before.mode() & 0o7777;
-        if before.dev() != selected.dev()
-            || before.ino() != selected.ino()
-            || !before.is_file()
-            || before.uid() != uid
-            || before.nlink() != 1
-            || mode & 0o7022 != 0
-            || (private && mode != 0o600)
-            || before.len() == 0
-            || before.len() > limit as u64
-        {
-            return Err(Failure::Invalid);
-        }
-        let mut bytes = Vec::with_capacity(before.len() as usize);
-        (&mut f)
-            .take(limit as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Failure::Unavailable)?;
-        let after = f.metadata().map_err(|_| Failure::Unavailable)?;
-        let same = |a: &fs::Metadata, b: &fs::Metadata| {
-            a.dev() == b.dev()
-                && a.ino() == b.ino()
-                && a.len() == b.len()
-                && a.mode() == b.mode()
-                && a.uid() == b.uid()
-                && a.nlink() == b.nlink()
-                && a.mtime() == b.mtime()
-                && a.mtime_nsec() == b.mtime_nsec()
-                && a.ctime() == b.ctime()
-                && a.ctime_nsec() == b.ctime_nsec()
-        };
-        if bytes.len() as u64 != before.len()
-            || !same(&before, &after)
-            || !same(
-                &before,
-                &fs::symlink_metadata(path).map_err(|_| Failure::Conflict)?,
-            )
-        {
-            return Err(Failure::Conflict);
-        }
-        Ok(bytes)
-    }
     fn trust_snapshot(args: &Args, uid: u32) -> Result<TrustStore, Failure> {
-        let bytes = read_local(&args.trust, MAX_TRUST, uid, true)?;
-        if Digest::of(&bytes) != args.digest {
-            return Err(Failure::Unverified);
-        }
-        let doc: TrustFile = serde_json::from_slice(&bytes).map_err(|_| Failure::Invalid)?;
-        if doc.schema_version != 1 || doc.sources.len() > 64 {
-            return Err(Failure::Invalid);
-        }
-        let sources = doc
-            .sources
-            .into_iter()
-            .map(|source| {
-                let id = SourceId::new(&source.source_id).map_err(|_| Failure::Invalid)?;
-                // Digest parser only performs exact lowercase 64-digit hex decoding.
-                // This field is a raw Ed25519 PUBLIC key, never private material.
-                let key = Digest::parse(&source.public_key_hex)
-                    .ok_or(Failure::Invalid)?
-                    .bytes();
-                let trusted = TrustedSource::new(&source.signer_id, key, source.allowed_ids)
-                    .map_err(|_| Failure::Unverified)?;
-                Ok((
-                    id,
-                    if source.revoked {
-                        trusted.revoked()
-                    } else {
-                        trusted
-                    },
-                ))
-            })
-            .collect::<Result<Vec<_>, Failure>>()?;
-        TrustStore::new(sources).map_err(|_| Failure::Unverified)
+        lxseek_rust_plugin_manager::native_input::trust_snapshot(&args.trust, args.digest, uid)
     }
     fn stamp(view: &StampView) -> Result<CatalogStamp, Failure> {
         Ok(CatalogStamp {

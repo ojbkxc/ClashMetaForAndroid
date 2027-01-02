@@ -1,0 +1,3 @@
+# Optional native market HTTP candidate
+
+Independent pinned ureq + TLS/URL graph, not added to base APK/desktop. The production GitHub entry remains private, inactive until the native host issues an independently reviewed exact transfer lease. Exact official repository and HTTPS CDN path allowlist, one manual redirect, no inherited proxy, no cookies/credentials. Real loopback tests cover Range/ETag/length/EOF and rejection. No live production URL request. Persistent file staging independently checks headers and final package SHA/Ed25519; neither network nor catalog consent equals installation or execution authorization. Worker's deadlines and revocation require further integration (synchronous DNS/IO can exceed nominal timeout).

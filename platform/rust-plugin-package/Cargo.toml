@@ -20,6 +20,7 @@ libc = "=0.2.192"
 [features]
 default = []
 offline-publisher = []
+download-file-stage = []
 
 [[bin]]
 name = "lxseek-plugin-publisher"

@@ -24,6 +24,10 @@ use std::{
 
 mod client;
 pub use client::*;
+#[cfg(feature = "native-inventory-helper")]
+mod host_handoff;
+#[cfg(feature = "native-inventory-helper")]
+pub use host_handoff::run_native_inventory;
 #[cfg(feature = "local-web-gateway")]
 mod web_gateway;
 #[cfg(feature = "local-web-gateway")]

@@ -120,12 +120,20 @@ impl PluginStore {
     /// catalogue, staging or package files. A fresh root may be initialized;
     /// a missing catalogue in a nonempty directory requires operator review.
     pub fn open(root: &Path) -> Result<Self, StoreError> {
+        Self::open_mode(root, true)
+    }
+    /// Existing-only inventory admission. Never initialize files or recover
+    /// a pending catalogue, including if paths disappear during acquisition.
+    pub fn open_existing_only(root: &Path) -> Result<Self, StoreError> {
+        Self::open_mode(root, false)
+    }
+    fn open_mode(root: &Path, allow_initialize: bool) -> Result<Self, StoreError> {
         check_root(root)?;
         let lock_path = root.join(LOCK);
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
+            .create(allow_initialize)
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
@@ -138,6 +146,9 @@ impl PluginStore {
             _locked: lock,
         };
         if !exists(&store.root.join(STATE))? {
+            if !allow_initialize {
+                return Err(StoreError::RecoveryRequired);
+            }
             for entry in fs::read_dir(&store.root).map_err(|_| StoreError::Storage)? {
                 if entry.map_err(|_| StoreError::Storage)?.file_name() != LOCK {
                     return Err(StoreError::RecoveryRequired);
@@ -147,7 +158,11 @@ impl PluginStore {
             new_file(&store.root.join(STATE), &initial.encode()?)?;
             sync_dir(&store.root)?;
         }
-        store.catalog()?;
+        if allow_initialize {
+            store.catalog()?;
+        } else {
+            store.current()?;
+        }
         Ok(store)
     }
     fn catalog(&self) -> Result<Catalog, StoreError> {
@@ -572,3 +587,9 @@ impl InstalledArtifact<'_> {
 #[path = "market_checkpoint_store.rs"]
 mod market_checkpoint_store;
 pub use market_checkpoint_store::*;
+
+#[cfg(feature = "download-file-stage")]
+#[path = "download_file_stage.rs"]
+mod download_file_stage;
+#[cfg(feature = "download-file-stage")]
+pub use download_file_stage::*;

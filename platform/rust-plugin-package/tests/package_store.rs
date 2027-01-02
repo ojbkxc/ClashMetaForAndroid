@@ -724,6 +724,240 @@ mod linux {
         assert_eq!(fs::read(&state).unwrap(), original);
         assert_eq!(fs::read(&next).unwrap(), original);
     }
+    #[cfg(feature = "download-file-stage")]
+    fn stage_checkpoint(bytes: &[u8]) -> (DownloadPin, MarketCheckpoint) {
+        let mt = market_trust();
+        let raw = market_raw_with_offer(bytes, 1);
+        let verified = verify_market_index(
+            &mt,
+            raw.as_bytes(),
+            &market_signature(raw.as_bytes(), 19),
+            Some(200),
+            Some(market_bootstrap()),
+        )
+        .unwrap();
+        let root = TestRoot::new();
+        let store = MarketCheckpointStore::bootstrap_new(root.path(), &mt).unwrap();
+        let c = store
+            .commit(&mt, Some(200), market_bootstrap(), &verified)
+            .unwrap();
+        let pin = verified
+            .download_pin(
+                &mt,
+                Some(200),
+                Some(c),
+                "blueplanet.rank",
+                MarketTarget::LinuxAmd64,
+            )
+            .unwrap();
+        (pin, c)
+    }
+    #[cfg(feature = "download-file-stage")]
+    fn bind_stage(
+        s: &mut DownloadFileStage,
+        p: &DownloadPin,
+        c: MarketCheckpoint,
+        t: &TrustStore,
+        offset: usize,
+        total: usize,
+    ) {
+        let len = (total - offset).to_string();
+        let range = format!("bytes {offset}-{}/{total}", total - 1);
+        let mut headers = vec![("Content-Length", len.as_str()), ("ETag", "\"fixture\"")];
+        if offset > 0 {
+            headers.push(("Content-Range", range.as_str()));
+        }
+        s.bind_response(if offset == 0 { 200 } else { 206 }, &headers, p, c, t)
+            .unwrap();
+    }
+    #[cfg(feature = "download-file-stage")]
+    #[test]
+    fn persistent_stage_real_signed_pause_reopen_verify() {
+        let root = TestRoot::new();
+        let bytes = package("1.2.3", &vec![42; 140111]);
+        let (p, c) = stage_checkpoint(&bytes);
+        let t = trust();
+        let mut s = DownloadFileStage::begin(root.path(), &p, c, &t).unwrap();
+        bind_stage(&mut s, &p, c, &t, 0, bytes.len());
+        s.push(0, &bytes[..65536], &p, c, &t).unwrap();
+        s.pause(&p, c, &t).unwrap();
+        assert_eq!(s.progress().committed, 65536);
+        assert!(DownloadFileStage::open(root.path(), &p, c, &t).is_err());
+        drop(s);
+        let mut tail = fs::OpenOptions::new()
+            .append(true)
+            .open(root.path().join("download.part"))
+            .unwrap();
+        tail.write_all(b"uncommitted").unwrap();
+        tail.sync_all().unwrap();
+        drop(tail);
+        let mut s = DownloadFileStage::open(root.path(), &p, c, &t).unwrap();
+        assert_eq!(s.progress().received, 65536);
+        assert!(!s.progress().active);
+        assert_eq!(
+            fs::metadata(root.path().join("download.part"))
+                .unwrap()
+                .len(),
+            65536
+        );
+        let bad = [("Content-Length", "1"), ("ETag", "\"changed\"")];
+        assert!(s.bind_response(200, &bad, &p, c, &t).is_err());
+        bind_stage(&mut s, &p, c, &t, 65536, bytes.len());
+        let mut pos = 65536;
+        for chunk in bytes[pos..].chunks(MAX_DOWNLOAD_CHUNK) {
+            s.push(pos, chunk, &p, c, &t).unwrap();
+            pos += chunk.len();
+        }
+        s.seal_eof(&p, c, &t).unwrap();
+        drop(s);
+        let s = DownloadFileStage::open(root.path(), &p, c, &t).unwrap();
+        assert!(s.progress().sealed);
+        let (_, verified) = s.finish(&p, c, &t).unwrap().into_offer_bytes(&t).unwrap();
+        assert_eq!(verified, bytes);
+    }
+    #[cfg(feature = "download-file-stage")]
+    #[test]
+    fn persistent_stage_wrong_pin_revocation_cancel() {
+        let root = TestRoot::new();
+        let bytes = package("1.2.3", b"fixture");
+        let (p, c) = stage_checkpoint(&bytes);
+        let t = trust();
+        let mut s = DownloadFileStage::begin(root.path(), &p, c, &t).unwrap();
+        bind_stage(&mut s, &p, c, &t, 0, bytes.len());
+        let other = download_pin(&package("2.0.0", b"wrong"));
+        let revoke = trust_with(7, &["blueplanet.rank"], true);
+        assert!(s.push(0, &bytes[..10], &other, c, &t).is_err());
+        assert!(s.push(0, &bytes[..10], &p, c, &revoke).is_err());
+        assert_eq!(s.progress().received, 0);
+        s.push(0, &bytes[..10], &p, c, &t).unwrap();
+        s.pause(&p, c, &t).unwrap();
+        drop(s);
+        assert!(DownloadFileStage::open(root.path(), &other, c, &t).is_err());
+        assert!(DownloadFileStage::open(root.path(), &p, c, &revoke).is_err());
+        let mut s = DownloadFileStage::open(root.path(), &p, c, &t).unwrap();
+        s.cancel().unwrap();
+        assert_eq!(
+            fs::metadata(root.path().join("download.part"))
+                .unwrap()
+                .len(),
+            0
+        );
+        assert!(s.progress().cancelled);
+        drop(s);
+        assert!(DownloadFileStage::open(root.path(), &p, c, &t).is_err());
+    }
+    #[cfg(feature = "download-file-stage")]
+    #[test]
+    fn persistent_stage_recovers_only_empty_interrupted_begin_and_cancel_tombstone() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let root = TestRoot::new();
+        let bytes = package("1.2.3", b"fixture");
+        let (p, c) = stage_checkpoint(&bytes);
+        let t = trust();
+        for name in ["download.lock", "download.part"] {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(root.path().join(name))
+                .unwrap();
+        }
+        // Simulate interrupted begin before metadata existed.
+        let mut s = DownloadFileStage::begin(root.path(), &p, c, &t).unwrap();
+        bind_stage(&mut s, &p, c, &t, 0, bytes.len());
+        s.push(0, &bytes[..10], &p, c, &t).unwrap();
+        s.pause(&p, c, &t).unwrap();
+        let predecessor = fs::read(root.path().join("download.json")).unwrap();
+        s.cancel().unwrap();
+        drop(s);
+        let tombstone = fs::read(root.path().join("download.json")).unwrap();
+        // Simulate crash after tombstone commit but before truncation.
+        fs::write(root.path().join("download.part"), &bytes[..10]).unwrap();
+        let other = download_pin(&package("2.0.0", b"wrong"));
+        assert!(DownloadFileStage::cleanup_cancelled(root.path(), &other, c).is_err());
+        assert_eq!(
+            fs::metadata(root.path().join("download.part"))
+                .unwrap()
+                .len(),
+            10
+        );
+        assert!(DownloadFileStage::open(root.path(), &p, c, &t).is_err());
+        DownloadFileStage::cleanup_cancelled(root.path(), &p, c).unwrap();
+        DownloadFileStage::cleanup_cancelled(root.path(), &p, c).unwrap();
+        assert_eq!(
+            fs::metadata(root.path().join("download.part"))
+                .unwrap()
+                .len(),
+            0
+        );
+        assert!(DownloadFileStage::begin(root.path(), &p, c, &t).is_err());
+
+        // Simulate the earlier checkpoint boundary: fsynced NEXT exists but
+        // has not been promoted. Only an exact predecessor/prefix may commit.
+        fs::write(root.path().join("download.json"), &predecessor).unwrap();
+        fs::write(root.path().join("download.part"), &bytes[..10]).unwrap();
+        let mut next = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(root.path().join("download.next"))
+            .unwrap();
+        next.write_all(&tombstone).unwrap();
+        next.sync_all().unwrap();
+        drop(next);
+        DownloadFileStage::cleanup_cancelled(root.path(), &p, c).unwrap();
+        assert!(!root.path().join("download.next").exists());
+        assert_eq!(
+            fs::read(root.path().join("download.json")).unwrap(),
+            tombstone
+        );
+        assert_eq!(
+            fs::metadata(root.path().join("download.part"))
+                .unwrap()
+                .len(),
+            0
+        );
+
+        let other_root = TestRoot::new();
+        for (name, data) in [
+            ("download.lock", b"".as_slice()),
+            ("download.part", b"unknown"),
+        ] {
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(other_root.path().join(name))
+                .unwrap();
+            f.write_all(data).unwrap();
+        }
+        assert!(DownloadFileStage::begin(other_root.path(), &p, c, &t).is_err());
+        assert_eq!(
+            fs::read(other_root.path().join("download.part")).unwrap(),
+            b"unknown"
+        );
+    }
+    #[cfg(feature = "download-file-stage")]
+    #[test]
+    fn persistent_stage_prefix_corruption_and_no_eof_are_never_ready() {
+        let root = TestRoot::new();
+        let bytes = package("1.2.3", b"fixture");
+        let (p, c) = stage_checkpoint(&bytes);
+        let t = trust();
+        let mut s = DownloadFileStage::begin(root.path(), &p, c, &t).unwrap();
+        bind_stage(&mut s, &p, c, &t, 0, bytes.len());
+        s.push(0, &bytes, &p, c, &t).unwrap();
+        s.pause(&p, c, &t).unwrap();
+        assert!(s.finish(&p, c, &t).is_err());
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .open(root.path().join("download.part"))
+            .unwrap();
+        f.write_all(b"X").unwrap();
+        f.sync_all().unwrap();
+        drop(f);
+        assert!(DownloadFileStage::open(root.path(), &p, c, &t).is_err());
+    }
     #[test]
     fn downloaded_bytes_still_require_explicit_install_transaction() {
         let root = TestRoot::new();
@@ -750,6 +984,23 @@ mod linux {
         assert_eq!(receipt.pack, Digest::of(&bytes));
         assert_ne!(receipt.stamp, before);
         assert_eq!(receipt.operation, Operation::InstalledInactive);
+    }
+    #[test]
+    fn existing_only_catalog_open_never_creates_or_recovers() {
+        let root = TestRoot::new();
+        let lock = root.path().join("catalog.lock");
+        let state = root.path().join("catalog.json");
+        assert!(PluginStore::open_existing_only(root.path()).is_err());
+        assert!(!lock.exists() && !state.exists());
+        drop(PluginStore::open(root.path()).unwrap());
+        assert!(PluginStore::open_existing_only(root.path()).is_ok());
+        fs::remove_file(&state).unwrap();
+        assert!(PluginStore::open_existing_only(root.path()).is_err());
+        assert!(!state.exists());
+        drop(PluginStore::open(root.path()).unwrap());
+        fs::remove_file(&lock).unwrap();
+        assert!(PluginStore::open_existing_only(root.path()).is_err());
+        assert!(!lock.exists());
     }
     #[test]
     fn actual_install_reopen_readback_and_lock() {

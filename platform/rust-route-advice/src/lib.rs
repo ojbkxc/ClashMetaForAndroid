@@ -315,3 +315,5 @@ mod tests {
         assert_eq!(recommend(7, &reverse).unwrap().leaders(), &[4]);
     }
 }
+
+pub mod wire;

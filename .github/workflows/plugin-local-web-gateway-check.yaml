@@ -112,6 +112,19 @@ jobs:
           PYTHON
           [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
           git diff --exit-code
+      - name: Actual native private pathname inventory helper PTY acceptance
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+          manifest=platform/rust-plugin-local-ipc/Cargo.toml
+          for profile in debug release; do
+            flags=()
+            if [[ "$profile" == release ]]; then flags=(--release); fi
+            timeout --kill-after=5s 120s cargo "+$WEB_NATIVE_TOOLCHAIN" test --locked --offline --target "$TARGET" --manifest-path "$manifest" --no-default-features --features native-inventory-helper,pathname-tests "${flags[@]}" --test native_inventory_cli
+          done
       # Browser dependency provisioning is CI-only on an isolated native X64
       # runner. Pin the actual wheel hashes/revisions; never use a system
       # Chrome fallback or treat installation failure as an executed fixture.

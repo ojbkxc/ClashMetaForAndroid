@@ -1,11 +1,22 @@
 # Optional private Linux plugin inventory IPC
 
-This is a new opt-in library, not a listener/daemon, executable, transport
-for plugin operations, production Web API, Android feature or runtime host.
-It depends on the actual rust-plugin-manager and its separately reviewed
-presentation module (bridge patch d3489b331c2455a2a9e25f191f8d56b115c0aac62b118ad3304c643460a0cb20).
-These existing crates and CLI are not modified. Other OSes expose only
+This is an opt-in library, not a daemon, production Web API, Android feature
+or runtime host. It depends on the actual rust-plugin-manager and its
+separately reviewed presentation module. The optional
+`native-inventory-helper` feature builds a local one-shot executable; the
+default graph has no new executable. Other OSes expose only
 linux_transport_supported=false, not a fallback socket.
+
+The helper requires real terminal consent for the exact private store,
+trust digest and endpoint, then uses a private parent/child handoff and
+existing-only catalogue open. It will not initialize a missing catalogue,
+replace pending metadata, or act on an existing socket. A child verifies
+the native parent and one-use local ownership. All commands are read-only;
+there is no install, download, arbitrary execution, or browser consent.
+Native Linux AMD64/ARM64 PTY acceptance (including actual pathname Unix
+socket and verified projection) is required before enabling production
+presentation. Unsupported local transport cannot be counted as successful
+acceptance.
 
 ## Host trust and one-shot lifetime
 
