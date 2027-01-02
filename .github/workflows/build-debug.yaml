@@ -6,6 +6,13 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - '.github/workflows/sole-combined-release-sign-only.yaml'
+      - '.github/workflows/sole-combined-desktop-pins.yaml'
+      - '.github/workflows/sole-combined-review-only.yaml'
+      - 'tools/sole_combined_release_sign.py'
+      - 'tools/sole_combined_desktop_pins.py'
+      - 'tools/sole_combined_release_review.py'
 
 concurrency:
   group: unsigned-${{ github.event.pull_request.number || github.ref }}

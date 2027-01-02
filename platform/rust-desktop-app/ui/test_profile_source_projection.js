@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const source = fs.readFileSync(path.join(__dirname, "desktop.js"), "utf8");
-const start = source.indexOf("  async function refreshProfiles() {");
+const start = source.indexOf("  function formatUpdatedAt(epochSec) {");
 const end = source.indexOf("\n  function latencyValue", start);
 assert(start >= 0 && end > start, "profile renderer fixture needs updating");
 
@@ -18,7 +18,7 @@ const elements = {"profiles-count": element("count"), "profiles-list": element("
 const calls = [];
 const profiles = [
   {
-    id: "remote", name: "Remote", bytes: 1024, source_present: true,
+    id: "remote", name: "Remote", bytes: 1024, source_present: true, updated_at_epoch: 1893456000,
     source_url: "https://example.invalid/private-path?token=private-query",
   },
   {
@@ -58,6 +58,9 @@ function refreshButton(row) {
     assert(!text.includes(secret), "private source reached the UI");
   }
   assert(text.includes("订阅链接") && text.includes("本地配置"));
+  assert.match(rows[0].children[0].children[1].textContent, /更新于 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+  assert(!rows[1].children[0].children[1].textContent.includes("更新于"));
+  assert(!rows[2].children[0].children[1].textContent.includes("更新于"));
   const remote = refreshButton(rows[0]);
   assert(remote);
   assert(!refreshButton(rows[1]));
