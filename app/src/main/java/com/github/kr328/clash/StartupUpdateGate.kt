@@ -15,7 +15,7 @@ internal data class StartupUpdateGate(
     // The release is global metadata, not specific to the selected node.
     // A new ready path should bypass a cached failure, not a fresh success.
     fun reuseMetadata(now: Long, started: Long, manual: Boolean, retryFailedMetadata: Boolean): Boolean =
-        checkedAt?.let { it >= started } == true ||
+        (checkedAt?.let { it >= started } == true && (!retryFailedMetadata || release != null)) ||
             (!manual && fresh(now) && (!retryFailedMetadata || release != null))
 
     // A user who deferred while offline has a new installation opportunity

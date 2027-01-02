@@ -1,6 +1,7 @@
 package com.github.kr328.clash.log
 
 import com.github.kr328.clash.common.log.DiagnosticJournal as D
+import com.github.kr328.clash.common.log.ProfileLoadFailure
 
 /**
  * Summarizes retained records, not the entire runtime or the reason a remote
@@ -26,6 +27,8 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
     private var serviceFailed = 0L
     private val tunStages = LongArray(tunLabels.size)
     private var profileFailures = 0L
+    private var unclassifiedProfileFailures = 0L
+    private val profileFailureContexts = linkedMapOf<ProfileLoadFailure, Long>()
     private var subscriptionFailures = 0L
     private var updateFailures = 0L
     private val updateTransport = LongArray(6)
@@ -47,7 +50,12 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
                 D.Event.STOP_REQUEST -> if (entry.source in serviceSources) serviceStops++
                 D.Event.SERVICE_READY -> if (entry.source in serviceSources) serviceReady++
                 D.Event.SERVICE_FAILED -> if (entry.source in serviceSources) serviceFailed++
-                D.Event.PROFILE_FAILED -> if (entry.source == D.Source.PROFILE) profileFailures++
+                D.Event.PROFILE_FAILED -> if (entry.source == D.Source.PROFILE) {
+                    profileFailures++
+                    val context = ProfileLoadFailure.fromDetail(entry.detail)
+                    if (context == null) unclassifiedProfileFailures++
+                    else profileFailureContexts[context] = (profileFailureContexts[context] ?: 0L) + 1L
+                }
                 D.Event.SUBSCRIPTION_FAILED -> if (entry.source == D.Source.SUBSCRIPTION) subscriptionFailures++
                 D.Event.UPDATE_CHECK_FAILED -> if (entry.source == D.Source.UPDATE) updateFailures++
                 D.Event.UPDATE_TRANSPORT_FAILURE -> if (entry.source == D.Source.UPDATE) {
@@ -381,11 +389,22 @@ internal class DiagnosticNetworkSummary(journal: List<D.Entry>) {
         "# SERVICE: start_requests=$serviceStarts stop_requests=$serviceStops ready_events=$serviceReady failed_events=$serviceFailed",
         "# TUN_STAGES: ${tunLabels.mapIndexed { index, label -> "$label=${tunStages[index]}" }.joinToString(" ")} (attach returned is not profile readiness; cleanup returned is not verified closure)",
         "# PROFILE: failed_events=$profileFailures; SUBSCRIPTION: failed_events=$subscriptionFailures",
+        profileFailureContextSummary(),
         "# UPDATE: check_failed_events=$updateFailures transport_timeout=${updateTransport[1]} dns=${updateTransport[2]} connect=${updateTransport[3]} tls=${updateTransport[4]} io=${updateTransport[5]} unknown=${updateTransport[0]} (update API only)",
         "# CORE_CAPTURE: started=$captureStarted stopped=$captureStopped failed=$captureFailed",
         "# JOURNAL_OVERFLOW: markers=$overflow reported_dropped_at_least=$dropped (zero does not guarantee complete history)",
         "# Core structured summaries cover retained records only. No network actions were performed during export."
     )
+
+    private fun profileFailureContextSummary(): String {
+        val top = profileFailureContexts.entries.sortedWith(
+            compareByDescending<Map.Entry<ProfileLoadFailure, Long>> { it.value }
+                .thenBy { it.key.detail }).take(12)
+        return "# PROFILE_FAILURE_CONTEXT: unknown=" + unclassifiedProfileFailures +
+            " omitted_contexts=" + (profileFailureContexts.size - top.size) +
+            " " + top.joinToString("; ") { it.key.diagnosticText + " count=" + it.value } +
+            " (retained observed boundaries, not parser lines or remote cause)"
+    }
 
     private fun networkStateText(values: Array<LongArray>, off: String, on: String) =
         listOf("unknown", "wifi", "cellular", "ethernet").mapIndexed { index, name ->

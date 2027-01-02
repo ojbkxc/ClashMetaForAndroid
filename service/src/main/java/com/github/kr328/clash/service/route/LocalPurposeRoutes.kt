@@ -3,6 +3,7 @@ package com.github.kr328.clash.service.route
 import android.content.Context
 import android.util.AtomicFile
 import com.github.kr328.clash.common.log.DiagnosticJournal as D
+import com.github.kr328.clash.common.log.ProfileLoadStage as PS
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.bridge.Bridge
 import com.github.kr328.clash.core.rust.RustPurposeAppBinding
@@ -133,18 +134,20 @@ internal object LocalPurposeRoutes {
         return digest.digest().hex()
     }
 
-    private fun input(context: Context, profile: Imported): Input {
+    private fun input(context: Context, profile: Imported, onStage: (PS) -> Unit = {}): Input {
+        onStage(PS.POLICY_SOURCE_READ)
         val source = MessageDigest.getInstance("SHA-256").digest(
             "${profile.type.name}\u0000${profile.source}".toByteArray(Charsets.UTF_8)
         ).hex()
         val configGeneration = configDigest(context, profile.uuid)
+        onStage(PS.LOCAL_POLICY_READ)
         return Input(profile, source, configGeneration, LocalPurposePolicy.bindGeneration(source, configGeneration),
             read(context, profile.uuid))
     }
 
-    suspend fun load(context: Context, profile: Imported) {
+    suspend fun load(context: Context, profile: Imported, onStage: (PS) -> Unit = {}) {
         invalidate()
-        val current = input(context, profile)
+        val current = input(context, profile, onStage)
         val path = context.importedDir.resolve(profile.uuid.toString())
         val candidate = Loaded(current.policy.profileId, current.generation, current.policy.revision)
         rejected = null
@@ -158,7 +161,9 @@ internal object LocalPurposeRoutes {
         }
         val routes = current.policy.routes
         val runtimeRevision = UUID.randomUUID().toString()
+        onStage(PS.APP_POLICY_PREPARE)
         val appPlan = LocalAppRoutes.prepare(context, profile.uuid, current.source, current.generation, runtimeRevision)
+        onStage(PS.ROUTE_PAYLOAD)
         val payload = buildJsonObject {
             appPlan?.let { put("appPolicy", it.payload()) }
             put("profileId", current.policy.profileId)
@@ -177,6 +182,7 @@ internal object LocalPurposeRoutes {
                 if (Clash.isRust) {
                     val share = isLocalNodeShareProfile(profile.type, profile.source)
                     if (Clash.rustPurposeWiringEnabled) {
+                        onStage(PS.RUST_POLICY_REQUEST)
                         checkNotNull(appPlan) { "Rust 应用分流无法验证" }
                         val apps = appPlan.attempted.map {
                             RustPurposeAppBinding(it.binding.packageName, it.uid, it.binding.group, it.binding.fingerprint)
@@ -184,18 +190,27 @@ internal object LocalPurposeRoutes {
                         val websites = RustLocalPolicyService.websites(current.source, routes)
                         val request = RustLocalPolicyService.request(profile.uuid.toString(), runtimeRevision,
                             current.sourceDigest, websites, apps)
+                        onStage(PS.RUST_POLICY_NATIVE_PREPARE)
                         val wire = Bridge.nativePrepareRustLocalPolicy(path.path, request)
                             ?: error("Rust 分流准备失败，原配置未修改")
+                        onStage(PS.RUST_POLICY_RECEIPT_DECODE)
                         val prepared = RustPurposePrepared.decode(wire, profile.uuid.toString(), runtimeRevision,
                             current.sourceDigest, apps, websites)
+                        onStage(PS.RUST_START_WITH_PURPOSE)
                         Clash.startRustProfileWithPurpose(path, ServiceStore(context).allowIpv6, prepared, share)
                         rustLoaded = RustLoad(candidate, current.sourceDigest, runtimeRevision)
                     } else {
+                        onStage(PS.RUST_UNWIRED_POLICY)
                         current.policy.requireUnwiredRustCompatible()
+                        onStage(PS.RUST_START_PROFILE)
                         Clash.startRustProfile(path, ServiceStore(context).allowIpv6, shareLocalFile = share)
                     }
-                } else Clash.loadWithPurposeRoutes(path, payload).await()
+                } else {
+                    onStage(PS.GO_START_PROFILE)
+                    Clash.loadWithPurposeRoutes(path, payload).await()
+                }
             }
+            onStage(PS.ROUTE_LOAD_ACK)
             loaded = candidate
             LocalAppRoutes.markLoaded(appPlan)
             if (current.policy.revision != "0") diagnostic(10)

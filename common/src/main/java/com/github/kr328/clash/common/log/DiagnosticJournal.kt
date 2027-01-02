@@ -32,6 +32,7 @@ object DiagnosticJournal {
     }
     private fun validDetail(event: Event, value: Int): Boolean = when (event) {
         Event.UPDATE_INSTALLED_BUILD, Event.UPDATE_TARGET_BUILD -> value in 1..2_100_000_000
+        Event.PROFILE_FAILED -> value in 0..999 || ProfileLoadFailure.fromDetail(value) != null
         Event.TUN_STAGE -> TunDiagnosticStage.fromCode(value) != null
         Event.PURPOSE_ROUTE_STAGE -> value in 1..11
         Event.ACCOUNT_WEBVIEW_STATUS -> value in 0..8
@@ -59,11 +60,14 @@ object DiagnosticJournal {
                     val detail = if (parts[4].isEmpty()) null else
                         (parts[4].toInt().takeIf { validDetail(event, it) } ?: return null)
                     val source = Source.valueOf(parts[1])
+                    val level = Level.valueOf(parts[2])
+                    if (event == Event.PROFILE_FAILED && ProfileLoadFailure.fromDetail(detail) != null &&
+                        (source != Source.PROFILE || level != Level.ERROR)) return null
                     val tag = if (parts.size == 6) parts[5].takeIf {
                         event == Event.UPDATE_TARGET_BUILD && source == Source.UPDATE && releaseTagPattern.matches(it)
                     } ?: return null else null
                     Entry(parts[0].toLong().takeIf { it >= 0 } ?: return null, source,
-                        Level.valueOf(parts[2]), event, detail, tag)
+                        level, event, detail, tag)
                 }.getOrNull()
             }
         }
@@ -133,14 +137,15 @@ object DiagnosticJournal {
     }
 
     /** Capture only class/frame information for genuine service or profile failures. */
-    fun recordServiceException(source: Source, error: Throwable) {
+    fun recordServiceException(source: Source, error: Throwable, profileFailure: ProfileLoadFailure? = null) {
         val kind = when (source) {
             Source.TUN -> "tun"
             Source.PROXY -> "proxy"
             Source.PROFILE -> "profile"
             else -> return
         }
-        record(source, if (source == Source.PROFILE) Event.PROFILE_FAILED else Event.SERVICE_FAILED, Level.ERROR)
+        record(source, if (source == Source.PROFILE) Event.PROFILE_FAILED else Event.SERVICE_FAILED, Level.ERROR,
+            profileFailure?.takeIf { source == Source.PROFILE }?.detail)
         runCatching {
             val time = System.currentTimeMillis()
             locked { dir ->

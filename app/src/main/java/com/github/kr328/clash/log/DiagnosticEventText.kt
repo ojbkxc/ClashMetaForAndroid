@@ -2,6 +2,7 @@ package com.github.kr328.clash.log
 
 import com.github.kr328.clash.common.log.DiagnosticJournal as D
 import com.github.kr328.clash.common.log.TunDiagnosticStage
+import com.github.kr328.clash.common.log.ProfileLoadFailure
 import java.util.Locale
 
 /** Stable diagnostic code plus a short explanation. Filtering/export retains the code. */
@@ -16,7 +17,9 @@ object DiagnosticEventText {
     fun describe(entry: D.Entry, locale: Locale = Locale.getDefault()): String {
         val code = "[${entry.source.name}] ${entry.event.name}"
         val numeric = entry.releaseTag?.let { " $it" }.orEmpty() + entry.detail?.let { " ($it)" }.orEmpty()
-        if (locale.language != "zh") return code + numeric
+        val profileContext = if (entry.event == D.Event.PROFILE_FAILED && entry.source == D.Source.PROFILE)
+            ProfileLoadFailure.fromDetail(entry.detail)?.let { " · " + it.diagnosticText }.orEmpty() else ""
+        if (locale.language != "zh") return code + numeric + profileContext
         val label = when (entry.event) {
             D.Event.PROCESS_STARTED -> if (entry.detail == 1) "后台进程启动" else "应用进程启动"
             D.Event.SIGN_IN_STARTED -> "验证登录"
@@ -49,7 +52,7 @@ object DiagnosticEventText {
             D.Event.PROFILE_UPDATE -> "配置更新完成"
             D.Event.PROFILE_DELETE -> "删除配置"
             D.Event.PROFILE_ACTIVATED -> "切换配置"
-            D.Event.PROFILE_FAILED -> "配置加载或验证失败"
+            D.Event.PROFILE_FAILED -> "配置加载或验证失败" + profileContext
             D.Event.PURPOSE_ROUTE_STAGE -> when (entry.detail) {
                 1 -> "分流配置读取失败或无活动配置"
                 2 -> "分流保存请求"

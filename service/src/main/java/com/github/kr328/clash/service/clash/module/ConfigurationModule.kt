@@ -5,6 +5,9 @@ import com.github.kr328.clash.common.log.DiagnosticJournal as D
 import android.app.Service
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.log.Log
+import com.github.kr328.clash.common.log.ProfileLoadStage as PS
+import com.github.kr328.clash.common.log.ProfileLoadFailure
+import com.github.kr328.clash.common.log.ProfileFailureReason
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.rust.RustControl
 import com.github.kr328.clash.core.rust.RustControlException
@@ -84,6 +87,7 @@ class ConfigurationModule(
 
             var attempted: UUID? = null
             var identityKnown = false
+            var stage = PS.ACTIVE_LOOKUP
             try {
                 attempted = store.activeProfile
                 identityKnown = true
@@ -93,14 +97,18 @@ class ConfigurationModule(
                 if (current == loaded && changed != null && changed != loaded)
                     continue
 
+                stage = PS.PROFILE_EDIT_RECHECK
                 val active = ProfileProcessor.edit {
                     val requested = store.activeProfile
                     if (requested != current) return@edit null
+                    stage = PS.IMPORTED_LOOKUP
                     val profile = ImportedDao().queryByUUID(current)
                         ?: throw NullPointerException(
                             if (Clash.isRust) RustVpnStartIssue.PROFILE_MISSING else "No profile selected")
+                    stage = PS.BUNDLED_GEO
                     service.ensureBundledGeo()
                     if (Clash.isRust) {
+                        stage = PS.RUST_RELOAD_STOP
                         checkNotNull(attachRust) { "Rust 版需要使用 VPN 模式" }
                         if (loaded != null) {
                             val detach = detachRust
@@ -114,12 +122,15 @@ class ConfigurationModule(
                             }
                         }
                     }
-                    LocalPurposeRoutes.load(service, profile)
+                    stage = PS.POLICY_SOURCE_READ
+                    LocalPurposeRoutes.load(service, profile) { stage = it }
 
                     // Restore saved selections while still owning the same edit
                     // lock as manual patches. A new accepted tap cannot be
                     // overwritten by a late restoration or stale-row cleanup.
+                    stage = PS.SELECTION_READ
                     val selections = SelectionDao().querySelections(profile.uuid)
+                    stage = PS.SELECTION_RESTORE
                     var stale = 0
                     if (Clash.isRust) {
                         for (selection in selections) {
@@ -142,12 +153,15 @@ class ConfigurationModule(
                     }
 
                     if (Clash.isRust) {
+                        stage = PS.RUST_TUN_ATTACH
                         attachRust!!.invoke()
+                        stage = PS.RUST_PURPOSE_READBACK
                         LocalPurposeRoutes.assertRustAttached(service, current)
                         if (stale > 0) D.record(D.Source.PROFILE, D.Event.PROFILE_SELECTION_STALE, D.Level.WARNING,
                             detail = stale.coerceAtMost(999))
                     }
 
+                    stage = PS.READY_ACK
                     StatusProvider.profileLoaded(service, profile.name) { first ->
                         if (first) {
                             service.sendClashStarted()
@@ -157,6 +171,7 @@ class ConfigurationModule(
                     }
                     profile
                 }
+                stage = PS.POST_LOAD_ACK
                 // Only remember an identity the core actually loaded.
                 if (active != null) loaded = current
                 if (active == null || store.activeProfile != current) {
@@ -190,7 +205,8 @@ class ConfigurationModule(
                         catch (_: LinkageError) { } catch (_: Exception) { }
                     }
                 }
-                D.recordServiceException(D.Source.PROFILE, e)
+                D.recordServiceException(D.Source.PROFILE, e, ProfileLoadFailure(stage,
+                    ProfileFailureReason.fromReason(e.message)))
                 val subscriptionFailure = com.github.kr328.clash.service.SubscriptionFailure.from(e)
                 // Preserve finite typed Rust admission reasons until the UI
                 // localizes them; never pass unknown native exception text.

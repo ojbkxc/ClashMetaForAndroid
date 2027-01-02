@@ -58,6 +58,11 @@ class StartupUpdateGateTest {
         assertFalse(succeeded.reuseMetadata(3000, 2999, manual = true, retryFailedMetadata = false))
         // Concurrent callers waiting behind an in-flight check still share its result.
         assertTrue(succeeded.reuseMetadata(1001, 999, manual = true, retryFailedMetadata = false))
+        // The old network's failure may finish while a new ready-path
+        // request waits for the check lock. Do not reuse that failure.
+        assertTrue(failed.reuseMetadata(1001, 999, manual = false, retryFailedMetadata = false))
+        assertFalse(failed.reuseMetadata(1001, 999, manual = false, retryFailedMetadata = true))
+        assertTrue(succeeded.reuseMetadata(1001, 999, manual = false, retryFailedMetadata = true))
     }
 
     @Test fun pathGenerationRejectsChecksAfterNodeOrPhysicalNetworkChanges() {
