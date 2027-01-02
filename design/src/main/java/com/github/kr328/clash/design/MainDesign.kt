@@ -19,11 +19,10 @@ import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.core.util.trafficBytePair
 import com.github.kr328.clash.design.model.HomeGlobeTrafficPulse
 import com.github.kr328.clash.common.region.RouteRegionPreset
-import com.github.kr328.clash.core.util.trafficDownload
-import com.github.kr328.clash.core.util.trafficUpload
 import com.github.kr328.clash.design.databinding.DesignMainBinding
 import com.github.kr328.clash.design.model.HomeConnectionState
 import com.github.kr328.clash.design.model.HomeTrafficHistoryPresentation
+import com.github.kr328.clash.design.model.HomeLiveTrafficMeter
 import com.github.kr328.clash.service.traffic.TrafficHistoryClearResult
 import com.github.kr328.clash.service.traffic.TrafficHistoryRead
 import com.github.kr328.clash.service.traffic.TrafficHistoryScope
@@ -135,8 +134,8 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
     private var modeCueState: Pair<Boolean, Boolean>? = null
     private val modeCue by lazy { ContextCompat.getDrawable(context, R.drawable.ic_home_mode_swap)?.mutate() }
     private var targetRunning: Boolean? = null
-    private var lastTraffic: Long? = null
-    private var trafficRendered = false
+    private val liveTrafficMeter = HomeLiveTrafficMeter()
+    private var lastTrafficDisplay: HomeLiveTrafficMeter.Display? = null
     private val globePulse = HomeGlobeTrafficPulse()
     private var globeRegions = emptyList<String>()
     private var globeCurrentRegion: String? = null
@@ -404,6 +403,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         )
         val firstSetup = state.isFirstSetup(noSavedProfiles)
         binding.showFirstSetup = firstSetup
+        renderTrafficPhase()
         binding.statusTitle.visibility = if (firstSetup) View.GONE else View.VISIBLE
         // Login can change while the service stays connected.
         // Refresh the quick-sync affordance independently of the hero cache.
@@ -600,16 +600,24 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         binding.statusIcon.observeTraffic(globePulse.observe(null, android.os.SystemClock.elapsedRealtime()))
     }
 
+    private fun currentTrafficPhase() = HomeLiveTrafficMeter.phase(
+        loaded, running, hasActiveProfile, targetRunning, toggleRequested,
+    )
+
+    private fun renderTrafficPhase() = renderTrafficDisplay(liveTrafficMeter.phase(currentTrafficPhase()))
+
     private fun renderForwarded(value: Long?) {
-        if (trafficRendered && lastTraffic == value) return
-        trafficRendered = true
-        lastTraffic = value
-        val uploaded = value?.trafficUpload() ?: "—"
-        val downloaded = value?.trafficDownload() ?: "—"
-        binding.trafficUpload.setTextIfChanged("↑ $uploaded")
-        binding.trafficDownload.setTextIfChanged("↓ $downloaded")
-        binding.trafficUpload.setDescriptionIfChanged(context.getString(R.string.home_total_sent, uploaded))
-        binding.trafficDownload.setDescriptionIfChanged(context.getString(R.string.home_total_received, downloaded))
+        liveTrafficMeter.phase(currentTrafficPhase())
+        renderTrafficDisplay(liveTrafficMeter.sample(value))
+    }
+
+    private fun renderTrafficDisplay(display: HomeLiveTrafficMeter.Display) {
+        if (lastTrafficDisplay == display) return
+        lastTrafficDisplay = display
+        binding.trafficUpload.setTextIfChanged("↑ ${display.uploaded}")
+        binding.trafficDownload.setTextIfChanged("↓ ${display.downloaded}")
+        binding.trafficUpload.setDescriptionIfChanged(context.getString(R.string.home_total_sent, display.uploaded))
+        binding.trafficDownload.setDescriptionIfChanged(context.getString(R.string.home_total_received, display.downloaded))
     }
 
     suspend fun setForwarded(value: Long?) {

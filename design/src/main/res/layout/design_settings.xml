@@ -56,6 +56,19 @@
                     android:showDividers="middle">
 
                     <com.github.kr328.clash.design.view.SettingsRow
+                        android:id="@+id/plugins_entry"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:visibility="gone"
+                        android:onClick="@{() -> self.request(Request.OpenPlugins)}"
+                        app:icon="@drawable/ic_settings_adjust_line"
+                        app:text="@string/plugin_center"
+                        app:subtext="@string/plugin_center_optional" />
+
+                    <com.github.kr328.clash.design.view.SettingsRow
                         android:id="@+id/app_entry"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -78,19 +91,6 @@
                         app:icon="@drawable/ic_settings_network_line"
                         app:text="@string/network"
                         app:subtext="@string/settings_simple_network_summary" />
-
-                    <com.github.kr328.clash.design.view.SettingsRow
-                        android:id="@+id/plugins_entry"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?attr/selectableItemBackground"
-                        android:visibility="gone"
-                        android:onClick="@{() -> self.request(Request.OpenPlugins)}"
-                        app:icon="@drawable/ic_settings_adjust_line"
-                        app:text="@string/plugin_center"
-                        app:subtext="@string/plugin_center_optional" />
 
                 </LinearLayout>
 

@@ -297,7 +297,7 @@
                         <LinearLayout
                             android:id="@+id/status_traffic_row"
                             android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
+                            android:layout_height="24sp"
                             android:layout_marginTop="4dp"
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
@@ -305,10 +305,11 @@
 
                             <TextView
                                 android:id="@+id/traffic_upload"
+                                android:text="@string/home_live_upload_unknown"
                                 android:layout_width="0dp"
-                                android:layout_height="wrap_content"
+                                android:layout_height="match_parent"
                                 android:layout_weight="1"
-                                android:gravity="end"
+                                android:gravity="end|center_vertical"
                                 android:fontFeatureSettings="tnum"
                                 android:minLines="1"
                                 android:maxLines="1"
@@ -318,11 +319,12 @@
 
                             <TextView
                                 android:id="@+id/traffic_download"
+                                android:text="@string/home_live_download_unknown"
                                 android:layout_width="0dp"
-                                android:layout_height="wrap_content"
+                                android:layout_height="match_parent"
                                 android:layout_marginStart="16dp"
                                 android:layout_weight="1"
-                                android:gravity="start"
+                                android:gravity="start|center_vertical"
                                 android:fontFeatureSettings="tnum"
                                 android:minLines="1"
                                 android:maxLines="1"

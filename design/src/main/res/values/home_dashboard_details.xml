@@ -24,4 +24,6 @@
     <string name="home_percent_under_one" translatable="false">&lt;1%</string>
     <string name="home_percent_compact" translatable="false">%1$d%%</string>
     <string name="home_usage_description">%1$s used of %2$s total</string>
+    <string name="home_live_upload_unknown" translatable="false">↑ —</string>
+    <string name="home_live_download_unknown" translatable="false">↓ —</string>
 </resources>
