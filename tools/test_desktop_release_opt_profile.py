@@ -71,6 +71,8 @@ class DesktopReleaseOptProfileTests(unittest.TestCase):
         self.assertIn('build --release --locked --no-default-features --manifest-path platform/rust-desktop-app/Cargo.toml', workflow)
         self.assertIn('build --release --locked --no-default-features --features desktop-gui --manifest-path platform/rust-desktop-app/Cargo.toml', workflow)
         self.assertIn("verify_packaged_manifest(archive, version, os.environ", workflow)
+        self.assertIn("rust-multiplatform-experiment-{0}-{1}", workflow)
+        self.assertIn("rust-multiplatform-release-{0}", workflow)
 
 
 if __name__ == "__main__":

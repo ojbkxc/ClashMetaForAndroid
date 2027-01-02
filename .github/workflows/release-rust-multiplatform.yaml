@@ -29,7 +29,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-multiplatform-release-${{ inputs.tag }}
+  group: ${{ inputs.release-opt-level == 'baseline' && format('rust-multiplatform-release-{0}', inputs.tag) || format('rust-multiplatform-experiment-{0}-{1}', inputs.tag, inputs.release-opt-level) }}
   cancel-in-progress: false
 
 env:
