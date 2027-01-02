@@ -35,7 +35,37 @@ fn differential_actual_go_policy_compiler_oracle() {
             let parsed: Value = serde_json::from_str(&runtime).unwrap();
             map.insert("runtime".into(), parsed);
         }
-        assert_eq!(result, case["expected"], "fixture {}", case["name"]);
+        if case["name"] == "authored-unicode-predicate" {
+            // The unchanged Go policy oracle refused a Unicode predicate.
+            // Rust's ordinary loader already accepts strict IDNA; compare the
+            // new policy path with the equivalent A-label instead.
+            assert_eq!(case["expected"]["ok"], false);
+            assert_eq!(case["expected"]["error"], "purpose_routes_unsupported");
+            let ascii = source.replace("示例.invalid", "xn--fsq092h.invalid");
+            let mut request = case["request"].clone();
+            request["sourceDigest"] = json!(digest(ascii.as_bytes()));
+            let mut expected: Value = serde_json::from_str(&prepare_local_policy_wire(
+                ascii.as_bytes(),
+                &serde_json::to_vec(&request).unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(expected["ok"], true);
+            let map = expected.as_object_mut().unwrap();
+            let runtime = map.remove("yaml").unwrap().as_str().unwrap().to_owned();
+            assert_eq!(
+                map.remove("runtimeDigest").unwrap(),
+                json!(digest(runtime.as_bytes()))
+            );
+            map.insert("runtime".into(), serde_json::from_str(&runtime).unwrap());
+            map.insert("sourceDigest".into(), json!(digest(source.as_bytes())));
+            assert_eq!(result, expected);
+            assert_eq!(
+                result["runtime"]["rules"],
+                json!(["DOMAIN-SUFFIX,xn--fsq092h.invalid,Routes", "MATCH,REJECT"])
+            );
+        } else {
+            assert_eq!(result, case["expected"], "fixture {}", case["name"]);
+        }
         assert_eq!(source, before, "source must remain untouched");
     }
 }
@@ -238,4 +268,102 @@ rules:
     let runtime = std::str::from_utf8(prepared.runtime_bytes()).unwrap();
     assert!(runtime.contains(r#""MATCH,DIRECT""#));
     assert!(!runtime.contains(r#""FINAL,DIRECT""#));
+}
+
+#[test]
+fn complete_idn_ordinary_rules_match_native_runtime_with_or_without_routes() {
+    use rust_profile_import::local_policy::{VerifiedAppCandidate, WebsiteRoute};
+    let make = |rules: &[&str]| {
+        serde_json::to_vec(&json!({"mode":"rule","proxies":[{"name":"Test","type":"anytls","server":"example.invalid","port":443,"password":"synthetic"}],"rules":rules})).unwrap()
+    };
+    let source = make(&[
+        "DOMAIN,例子.example,Test",
+        "DOMAIN-SUFFIX,示例.invalid,Test",
+        "MATCH,REJECT",
+    ]);
+    let original = source.clone();
+    let native: Value =
+        serde_json::from_str(&rust_profile_import::checked_runtime(&source).unwrap()).unwrap();
+    let fp = rust_profile_import::normalize(&source, rust_profile_import::Origin::LocalFile)
+        .unwrap()
+        .checked_static_targets()
+        .unwrap()["Test"]
+        .fingerprint
+        .clone();
+    for overlay in [false, true] {
+        let websites = if overlay {
+            vec![WebsiteRoute {
+                purpose: "website:site.example.org".into(),
+                group: "Test".into(),
+                fingerprint: fp.clone(),
+            }]
+        } else {
+            vec![]
+        };
+        let apps = if overlay {
+            vec![VerifiedAppCandidate {
+                package_name: "com.example.app".into(),
+                uid: 10001,
+                target: "Test".into(),
+                fingerprint: fp.clone(),
+            }]
+        } else {
+            vec![]
+        };
+        let req = LocalPolicyRequest {
+            profile_id: "11111111-1111-4111-8111-111111111111".into(),
+            revision: "22222222-2222-4222-8222-222222222222".into(),
+            source_digest: digest(&source),
+            websites,
+            apps,
+        };
+        let prepared = prepare_local_policy(&source, &req).unwrap();
+        let runtime: Value = serde_json::from_slice(prepared.runtime_bytes()).unwrap();
+        let mut expected_rules = native["rules"].as_array().unwrap().clone();
+        if overlay {
+            expected_rules.insert(2, json!("DOMAIN,site.example.org,Test"));
+            expected_rules.insert(
+                3,
+                json!("AND,((UID,10001),(PROCESS-NAME,com.example.app)),Test"),
+            );
+        }
+        assert_eq!(runtime["rules"], json!(expected_rules));
+        assert_eq!(prepared.expected[0].kind, "Domain");
+        assert_eq!(prepared.expected[0].payload, "xn--fsqu00a.example");
+        assert_eq!(prepared.expected[0].proxy, "Test");
+        assert_eq!(prepared.expected[1].kind, "DomainSuffix");
+        assert_eq!(prepared.expected[1].payload, "xn--fsq092h.invalid");
+        assert_eq!(prepared.expected[1].proxy, "Test");
+        if overlay {
+            assert_eq!(prepared.expected[2].kind, "Domain");
+            assert_eq!(prepared.expected[2].payload, "site.example.org");
+            assert_eq!(prepared.expected[2].proxy, "Test");
+            assert_eq!(prepared.expected[3].kind, "AND");
+            assert_eq!(
+                prepared.expected[3].payload,
+                "((Uid,10001) && (ProcessName,com.example.app))"
+            );
+            assert_eq!(prepared.expected[3].proxy, "Test");
+        }
+        assert_eq!(prepared.expected.last().unwrap().kind, "Match");
+        assert_eq!(prepared.expected.last().unwrap().proxy, "REJECT");
+        assert_eq!(prepared.source_digest, digest(&source));
+        assert_eq!(prepared.runtime_digest, digest(prepared.runtime_bytes()));
+        assert_eq!(source, original);
+    }
+    for rule in [
+        "DOMAIN,\u{200d}.example,Test",
+        "DOMAIN-SUFFIX,\u{200d}.example,Test",
+        "DOMAIN-KEYWORD,示例,Test",
+    ] {
+        let source = make(&[rule, "MATCH,REJECT"]);
+        let req = LocalPolicyRequest {
+            profile_id: "11111111-1111-4111-8111-111111111111".into(),
+            revision: "22222222-2222-4222-8222-222222222222".into(),
+            source_digest: digest(&source),
+            websites: vec![],
+            apps: vec![],
+        };
+        assert!(prepare_local_policy(&source, &req).is_err());
+    }
 }

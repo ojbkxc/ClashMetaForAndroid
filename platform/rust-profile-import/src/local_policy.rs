@@ -226,15 +226,22 @@ fn authored(raw: &str, terminal: bool) -> Result<ExpectedRule, PolicyError> {
     };
     match kind {
         "DOMAIN" | "DOMAIN-SUFFIX" | "DOMAIN-KEYWORD" if flags.is_empty() => {
-            if !payload.is_ascii() {
-                return Err(PolicyError::Unsupported);
-            }
+            // Match the already-validated complete-host runtime conversion,
+            // not the authored U-label. Keyword semantics must not be changed.
+            let normalized = if kind == "DOMAIN-KEYWORD" {
+                if !payload.is_ascii() {
+                    return Err(PolicyError::Unsupported);
+                }
+                std::borrow::Cow::Borrowed(payload)
+            } else {
+                crate::complete_domain_ascii(payload).ok_or(PolicyError::Format)?
+            };
             let api_kind = match kind {
                 "DOMAIN" => "Domain",
                 "DOMAIN-SUFFIX" => "DomainSuffix",
                 _ => "DomainKeyword",
             };
-            rule(api_kind, payload.to_ascii_lowercase())
+            rule(api_kind, normalized.to_ascii_lowercase())
         }
         "GEOSITE"
             if flags.is_empty()

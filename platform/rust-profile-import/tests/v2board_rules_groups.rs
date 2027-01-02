@@ -128,4 +128,37 @@ fn mixed_twenty_two_nodes_with_geo_rules_keeps_primary_and_group_order() {
     assert_eq!(runtime["proxy-groups"][1]["type"], "url-test");
     assert_eq!(runtime["proxy-groups"][2]["type"], "fallback");
     assert_eq!(runtime["rules"], source["rules"]);
+
+    // The original synthetic 22-node profile also traverses the actual
+    // local-policy preparation path used before Android TUN establishment.
+    // Add the complete IDN case that the ordinary importer already supports;
+    // ensure no nodes, DNS fields, groups, or ordinary rules are lost.
+    use rust_profile_import::local_policy::{prepare_local_policy, LocalPolicyRequest};
+    use sha2::{Digest, Sha256};
+    let mut with_idn = source.clone();
+    with_idn["rules"]
+        .as_array_mut()
+        .unwrap()
+        .insert(1, json!("DOMAIN-SUFFIX,示例.invalid,Routes"));
+    let bytes = serde_json::to_vec(&with_idn).unwrap();
+    let original_digest = format!("{:x}", Sha256::digest(&bytes));
+    let request = LocalPolicyRequest {
+        profile_id: "11111111-1111-4111-8111-111111111111".into(),
+        revision: "22222222-2222-4222-8222-222222222222".into(),
+        source_digest: original_digest.clone(),
+        websites: vec![],
+        apps: vec![],
+    };
+    let ordinary = checked_runtime(&bytes).unwrap();
+    let local = prepare_local_policy(&bytes, &request).unwrap();
+    assert_eq!(local.runtime_bytes(), ordinary.as_bytes());
+    assert_eq!(local.source_digest, original_digest);
+    assert_eq!(local.expected[1].kind, "DomainSuffix");
+    assert_eq!(local.expected[1].payload, "xn--fsq092h.invalid");
+    assert_eq!(local.expected[1].proxy, "Routes");
+    assert_eq!(
+        local.expected.len(),
+        with_idn["rules"].as_array().unwrap().len()
+    );
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), with_idn);
 }

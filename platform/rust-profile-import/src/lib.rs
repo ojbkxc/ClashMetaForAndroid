@@ -405,6 +405,19 @@ fn normalize_groups<'a>(
     Some(Some(next))
 }
 
+// Use the same strict complete-host conversion for serialized runtime rules
+// and the controller's expected readback. ASCII rules are borrowed unchanged.
+fn complete_domain_ascii(domain: &str) -> Option<std::borrow::Cow<'_, str>> {
+    if domain.is_ascii() {
+        return Some(std::borrow::Cow::Borrowed(domain));
+    }
+    let ascii = idna::domain_to_ascii_strict(domain).ok()?;
+    if ascii.is_empty() || !ascii.is_ascii() {
+        return None;
+    }
+    Some(std::borrow::Cow::Owned(ascii))
+}
+
 fn normalize_rules(value: &Value) -> Option<Option<Vec<std::borrow::Cow<'_, Value>>>> {
     use std::borrow::Cow;
     let Some(rules) = value.as_array() else {
@@ -424,10 +437,7 @@ fn normalize_rules(value: &Value) -> Option<Option<Vec<std::borrow::Cow<'_, Valu
                         if let Some((payload, target)) = rest.split_once(',') {
                             let domain = payload.trim();
                             if !domain.is_ascii() {
-                                let ascii = idna::domain_to_ascii_strict(domain).ok()?;
-                                if ascii.is_empty() || !ascii.is_ascii() {
-                                    return None;
-                                }
+                                let ascii = complete_domain_ascii(domain)?;
                                 let leading =
                                     &payload[..payload.len() - payload.trim_start().len()];
                                 let trailing = &payload[payload.trim_end().len()..];
