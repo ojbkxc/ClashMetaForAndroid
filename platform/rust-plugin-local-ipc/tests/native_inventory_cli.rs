@@ -406,3 +406,34 @@ fn native_html_snapshot_uses_same_authorized_inventory() {
     assert!(!f.socket().exists());
     f.assert_unchanged();
 }
+
+#[cfg(feature = "local-web-gateway")]
+#[test]
+fn actual_native_web_live_owner_read_and_retirement() {
+    let f = Fixture::new();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_lxseek-plugin-inventory-helper"));
+    c.arg("--web-live")
+        .arg("--store")
+        .arg(f.store())
+        .arg("--trust")
+        .arg(f.root.join("trust.json"))
+        .arg("--trust-sha256")
+        .arg(&f.trust_sha)
+        .arg("--ipc-root")
+        .arg(f.ipc());
+    let o = tty(&mut c, true);
+    assert!(
+        o.status.success(),
+        "native live gateway refused: {:?}",
+        o.status.code()
+    );
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["capability"], "read_only");
+    assert_eq!(v["inventory"]["digest"], f.stamp.1);
+    assert_eq!(v["rows"][0]["id"], ID);
+    assert_eq!(v["rows"][0]["installed"]["package"]["pack_sha"], f.pack_sha);
+    assert_eq!(v["rows"][0]["actions"], serde_json::json!([]));
+    assert!(!String::from_utf8(o.stdout).unwrap().contains("Lxseek-Read"));
+    assert!(!f.socket().exists());
+    f.assert_unchanged();
+}

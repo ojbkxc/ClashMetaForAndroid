@@ -64,6 +64,7 @@ jobs:
           cargo "+$tc" fetch --locked --manifest-path platform/rust-plugin-execution/Cargo.toml
           cargo "+$tc" fetch --locked --manifest-path platform/rust-plugin-manager/Cargo.toml
           cargo "+$tc" fetch --locked --manifest-path platform/rust-plugin-release-prep/Cargo.toml
+          cargo "+$tc" fetch --locked --manifest-path platform/rust-route-advice-wasm-check/Cargo.toml
       - name: Build exact dependency-free WASM and validate export normalization
         shell: bash
         env:
@@ -89,6 +90,22 @@ jobs:
           [[ -s "$normalized" ]]
           echo "LXSEEK_RANK_GUEST_WASM=$normalized" >> "$GITHUB_ENV"
           echo "LXSEEK_RANK_GUEST_SOURCE=$PWD/src/lib.rs" >> "$GITHUB_ENV"
+      - name: Build and verify exact signed smart-route kernel candidate
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          cd platform/rust-plugin-route-guest
+          cargo "+$WASM_TC" build --locked --offline --release --target wasm32-unknown-unknown
+          raw="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/lxseek_rust_plugin_route_guest.wasm"
+          normalized="$RUNNER_TEMP/candidate-smart-route.wasm"
+          python3 -B "$root/platform/rust-plugin-rank-guest/tools/normalize_exports.py" "$raw" "$normalized"
+          [[ -s "$normalized" ]]
+          cd "$root"
+          ROUTE_GUEST_WASM="$normalized" cargo "+$WASM_TC" test --locked --offline --target "$TARGET" --manifest-path platform/rust-route-advice-wasm-check/Cargo.toml -- --nocapture
       - name: Execute freshly compiled guest through the signed synthetic kernel worker
         shell: bash
         env:

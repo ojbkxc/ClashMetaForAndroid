@@ -294,6 +294,18 @@ pub fn run_native_inventory(a: &[String]) -> Result<Option<Vec<u8>>, IpcError> {
         serve_child(&a[1..])?;
         return Ok(None);
     }
+    #[cfg(feature = "local-web-gateway")]
+    if a.first().is_some_and(|x| x == "--web-live") {
+        let c = config(&a[1..])?;
+        let approval = confirm_native_inventory_read(&c.store, &c.trust, &c.digest, &c.ipc)
+            .map_err(|_| IpcError::Unauthorized)?;
+        approval
+            .verify(&c.store, &c.trust, &c.digest, &c.ipc)
+            .map_err(|_| IpcError::Unauthorized)?;
+        let (mut manager, owner) = open_inventory_manager(&c.store, &c.trust, &c.digest)
+            .map_err(|_| IpcError::Unavailable)?;
+        return super::web_gateway::read_native_owner(&mut manager, &owner).map(Some);
+    }
     let c = config(a)?;
     let approval = confirm_native_inventory_read(&c.store, &c.trust, &c.digest, &c.ipc)
         .map_err(|_| IpcError::Unauthorized)?;

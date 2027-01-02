@@ -329,6 +329,9 @@ name = "lxseek-rust-market-http"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "getrandom",
+ "libc",
+ "lxseek-rust-plugin-manager",
  "lxseek-rust-plugin-package",
  "ureq",
  "url",
@@ -339,6 +342,18 @@ name = "lxseek-rust-plugin-contract"
 version = "0.1.0"
 dependencies = [
  "lxseek-rust-control",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lxseek-rust-plugin-manager"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "libc",
+ "lxseek-rust-plugin-contract",
+ "lxseek-rust-plugin-package",
  "serde",
  "serde_json",
 ]

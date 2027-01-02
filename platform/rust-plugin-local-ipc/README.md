@@ -288,3 +288,13 @@ successfully; browser fixture was reconstructed and now passes expected
 scope through stdin rather than command args. Final rebuilt Release,
 all-feature Clippy and Chromium acceptance remain to be run rather than
 assuming the earlier temporary evidence covers the reconstructed version.
+
+## Optional one-shot native Web inventory
+
+`lxseek-plugin-inventory-helper --web-live` uses the existing verified store,
+explicit native foreground consent and one exact loopback HTTP exchange.
+The renderer never receives the opaque native headers; the grant is retired
+after use. This is an opt-in read-only snapshot, not an interactive browser
+market, persistent listener or write/installation permission. `--html` can
+render the verified snapshot. A native PTY regression exercises the actual
+loopback read and retirement.

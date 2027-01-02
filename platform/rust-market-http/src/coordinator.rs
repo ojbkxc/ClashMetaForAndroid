@@ -1,4 +1,4 @@
-//! Private optional Linux coordinator candidate. No production authority issuer,
+//! Private optional Linux coordinator candidate. No production authority provisioning,
 //! guest/UI endpoint, scheduler, or public download function is introduced.
 use super::{HttpBody, HttpError};
 use lxseek_rust_plugin_package::*;
@@ -33,8 +33,8 @@ impl From<HttpError> for TransferError {
     }
 }
 
-/// Identity a native issuer must bind to its revocable lease. No issuer exists
-/// here. The root is a native-owned private job root, not a UI-supplied path.
+/// Identity a native issuer must bind to its revocable lease. The root is a
+/// native-owned private job root, not a UI-supplied path.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct ConsentScope {
     root: PathBuf,

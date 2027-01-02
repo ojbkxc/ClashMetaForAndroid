@@ -37,7 +37,8 @@ impl Lease {
 /// put credentials in a URL/page/DOM/script/storage, or deliver them to
 /// an untrusted renderer. The independently authenticated native operator
 /// adapter must inject these headers into its one exact HTTP request.
-/// No such production launcher is implemented by this crate.
+/// The optional foreground native consumer uses these only in its own
+/// native HTTP transport. Renderer integration must receive projection only.
 pub struct NativeWebReadHandoff {
     origin: String,
     scope: Scope,
@@ -253,5 +254,10 @@ fn write_response(
         pause,
     )
 }
+#[cfg(feature = "native-inventory-helper")]
+mod native_read;
+#[cfg(feature = "native-inventory-helper")]
+pub(super) use native_read::read_native_owner;
+
 #[cfg(test)]
 mod tests;

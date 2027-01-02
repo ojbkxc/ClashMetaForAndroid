@@ -1,4 +1,4 @@
-//! Optional native HTTP transport candidate. No public request/consent issuer.
+//! Optional native HTTP transport candidate; foreground Linux consent is opt-in.
 //! Owner must review offer/time/current checkpoint and grant one exact transfer.
 use lxseek_rust_plugin_package::{
     validate_transfer_response, ResponseError, ReviewedMarketOffer, MAX_DOWNLOAD_CHUNK, MAX_PACK,
@@ -7,6 +7,11 @@ use std::{io::Read, time::Duration};
 #[cfg(all(target_os = "linux", any(test, feature = "linux-transfer")))]
 #[allow(dead_code)]
 mod coordinator;
+#[cfg(all(target_os = "linux", feature = "linux-native-consent"))]
+#[allow(dead_code)]
+mod native_authority;
+#[cfg(all(target_os = "linux", feature = "linux-native-consent"))]
+pub use native_authority::run_native_cli;
 use url::Url;
 const RELEASE_PREFIX: &str = "https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/";
 const CDN_PREFIX: &str =

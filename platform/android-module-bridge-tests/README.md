@@ -2,7 +2,7 @@
 
 Development-only integration crate for the actual `android-module-control`,
 `rust-control` and `rust-module-lifecycle` domain crates. It adds no production
-host, listener, journal, binary, system calls or dependencies outside those
+host, listener, journal or dependencies outside those
 existing crates. Run after both module-domain crates are present:
 
 ```
@@ -51,3 +51,11 @@ death, failed writes, effect admission and restart fencing), truthful manager
 and resource observation, platform privilege checks, strict owner identity and
 actual readiness/cleanup. A fixture PASS is not proof of any of these platform
 operations or of an installed/working Magisk module.
+
+## Linux native child fixture
+
+The separate Linux regression launches a real fixture child for two generations,
+validates its actual process identity and private pipe challenge, and checks
+bounded graceful EOF cleanup and stale-ticket rejection. The journal and
+manager observations are still synthetic. This exercises OS process ownership,
+not Android, root, Magisk/KernelSU management, packet readiness or a flashable ZIP.

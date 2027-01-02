@@ -295,6 +295,12 @@ pub struct ReviewedMarketOffer {
     expires_at: u64,
 }
 impl ReviewedMarketOffer {
+    pub fn metadata(&self) -> &MarketOffer {
+        &self.offer
+    }
+    pub fn check_package_trust(&self, trust: &crate::TrustStore) -> Result<(), MarketError> {
+        self.pin.admit(trust).map_err(MarketError::Pin)
+    }
     pub fn pin(&self) -> &DownloadPin {
         &self.pin
     }

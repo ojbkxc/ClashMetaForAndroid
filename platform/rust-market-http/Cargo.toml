@@ -11,7 +11,18 @@ ureq = { version = "=2.12.1", default-features = false, features = ["tls"] }
 url = "=2.5.9"
 [features]
 linux-transfer = ["lxseek-rust-plugin-package/download-file-stage"]
+linux-native-consent = ["linux-transfer", "dep:lxseek-rust-plugin-manager", "dep:libc", "dep:getrandom"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+lxseek-rust-plugin-manager = { path = "../rust-plugin-manager", default-features = false, optional = true }
+libc = { version = "=0.2.192", optional = true }
+getrandom = { version = "=0.2.17", optional = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 lxseek-rust-plugin-package = { path = "../rust-plugin-package", features = ["download-file-stage"] }
 ed25519-dalek = { version="=2.2.0", default-features=false, features=["std","zeroize"] }
+
+[[bin]]
+name = "lxseek-plugin-transfer"
+path = "src/bin/lxseek-plugin-transfer.rs"
+required-features = ["linux-native-consent"]

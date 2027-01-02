@@ -8,3 +8,8 @@ license = "GPL-3.0-only"
 [dependencies]
 wasmi = { version = "=2.0.6", default-features = false, features = ["stable", "std", "validate", "extra-checks", "portable-dispatch"] }
 lxseek-rust-route-advice = { path = "../rust-route-advice" }
+lxseek-rust-plugin-contract = { path = "../rust-plugin-contract" }
+lxseek-rust-plugin-package = { path = "../rust-plugin-package" }
+sha2 = "=0.10.9"
+[dev-dependencies]
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize"] }

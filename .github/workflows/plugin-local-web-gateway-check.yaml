@@ -57,6 +57,7 @@ jobs:
           printf 'WEB_NATIVE_TOOLCHAIN=%s\nCARGO_TARGET_DIR=%s/local-web-gateway-target\n' "$toolchain" "$RUNNER_TEMP" >> "$GITHUB_ENV"
           printf '%s\n' "$info"
           cargo "+$toolchain" fetch --locked --manifest-path platform/rust-plugin-local-ipc/Cargo.toml
+          cargo "+$toolchain" fetch --locked --manifest-path platform/rust-market-http/Cargo.toml
       - name: Actual native default and opt-in loopback tests, Debug and Release
         shell: bash
         env:
@@ -123,8 +124,22 @@ jobs:
           for profile in debug release; do
             flags=()
             if [[ "$profile" == release ]]; then flags=(--release); fi
-            timeout --kill-after=5s 120s cargo "+$WEB_NATIVE_TOOLCHAIN" test --locked --offline --target "$TARGET" --manifest-path "$manifest" --no-default-features --features native-inventory-helper,pathname-tests "${flags[@]}" --test native_inventory_cli
+            timeout --kill-after=5s 120s cargo "+$WEB_NATIVE_TOOLCHAIN" test --locked --offline --target "$TARGET" --manifest-path "$manifest" --no-default-features --features native-inventory-helper,local-web-gateway,pathname-tests "${flags[@]}" --test native_inventory_cli
           done
+      - name: Real native market consent and loopback signed transfer
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          manifest=platform/rust-market-http/Cargo.toml
+          cargo "+$WEB_NATIVE_TOOLCHAIN" fmt --manifest-path "$manifest" --all -- --check
+          for profile in debug release; do
+            flags=()
+            if [[ "$profile" == release ]]; then flags=(--release); fi
+            timeout --kill-after=5s 180s cargo "+$WEB_NATIVE_TOOLCHAIN" test --locked --offline --target "$TARGET" --manifest-path "$manifest" --features linux-native-consent "${flags[@]}"
+          done
+
       # Browser dependency provisioning is CI-only on an isolated native X64
       # runner. Pin the actual wheel hashes/revisions; never use a system
       # Chrome fallback or treat installation failure as an executed fixture.

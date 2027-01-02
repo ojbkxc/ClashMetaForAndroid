@@ -85,3 +85,11 @@
 - Android：严格有界的只读 JSON projection 解码，独立可信证据须绑定 owner/session、revision、inventory stamp 和投影摘要；模型只显示已验证元数据。Binder 生产服务及真实可信回执尚未接入。
 - 下载：独立 Linux transfer coordinator 在 native authority 验证的当前市场版本、信任与同意范围内分段操作；撤销后不写入新的数据，取消墓碑终止下载。当前 native authority 只有合成测试实现，未开放生产 HTTP、安装或 UI 调用，不新增基础 APK 依赖。
 - 智能线路：专属 `smart_route_advice` manifest capability 和 entrypoint，不与 rank_hint 共享执行权限。Android/Web 只展示元数据，无启动许可，待单独签名 worker ABI 与运行时验收。
+
+## 9. 第五阶段候选：实际原生确认及独立受限执行
+
+- Linux 下载：可选独立 CLI 使用真实前台 TTY 一次性随机挑战、短时授权及当前信任重新核验。支持审核、下载、指定分片后暂停和重新授权续传。只验证并暂存，不自动安装或启动；尚无生产信任配置、真实公开目录和产品 UI 接线。同步 IO 不能保证立即中止。
+- Linux Web：原生宿主执行一次明确授权的只读 loopback 请求，凭据不进入浏览器，读回后撤销。不是可写市场或长期后台服务。
+- 智能线路：独立 Rust/WASM 签名执行候选，用专属 capability、实际 guest 字节、输入输出约束和同一原生 oracle 核验，不接触用户配置；尚需受控独立进程和真正发布的签名插件。
+- Android：可选 companion 库补充原生 Binder、包身份核验和 session 边界，未加入基础 APK，未建立生产 store 与签名信任；需要实际 AIDL 构建及设备测试。
+- Magisk：真实 Linux fixture child 验证两个进程 generation、身份和退出清理；未验 Android 系统权限、管理器启停和可刷包。这些 fixture 不计作正式发行。
