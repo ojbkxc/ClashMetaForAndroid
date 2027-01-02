@@ -40,7 +40,7 @@ env:
   RELEASE_ID: ${{ inputs.release-id }}
   CONTROLLER: ${{ inputs.controller }}
   CONTROLLER_DELTA_SHA: ${{ inputs.controller-delta-sha }}
-  PRODUCT_SOURCE: 6afa37d05fa9f0225e422eff81f192abfd9a946c
+  PRODUCT_SOURCE: 15ac95f42a6f70152463ae250dd964b0c499846b
   GO_SOURCE: ${{ inputs.go-source }}
   RUST_SOURCE: ${{ inputs.rust-source }}
 
