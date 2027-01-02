@@ -82,7 +82,15 @@ jobs:
           Start-Process -FilePath $exe -Wait
           $again = Get-Content -Raw $runtime | ConvertFrom-Json
           if ($again.pid -ne $app.Id) { throw "Unexpected duplicate process" }
-          Invoke-RestMethod "$url/api/app/quit" -Method Post -Headers $headers | Out-Null
+          # The window may exist before WebView2 finishes initializing. The
+          # transition lock deliberately refuses quit (409) during startup.
+          for ($i=0; $i -lt 30; $i++) {
+            $result = Invoke-RestMethod "$url/api/app/quit" -Method Post -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable status
+            if ($status -eq 200 -and $result.ok) { break }
+            if ($status -ne 409) { throw "Unexpected quit status $status" }
+            Start-Sleep -Seconds 1
+          }
+          if ($i -eq 30) { throw "Desktop startup remained busy" }
           if (!$app.WaitForExit(15000)) { throw "Desktop exit failed" }
       - uses: actions/upload-artifact@v7
         with:
