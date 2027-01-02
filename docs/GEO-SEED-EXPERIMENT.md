@@ -1,4 +1,35 @@
-# Optional unsigned pure Rust Geo seed A/B experiment
+# Offline Geo seeds for pure Rust ARM64
+
+[bc59c150](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/53281312116)
+compared raw and Zstd assets with the same decoder and opt-level z.
+The unsigned APK changed from 19,866,462 to 18,835,652 B.
+The earlier z build without the decoder was 19,859,298 B,
+so the observed net reduction was 1,023,646 B across commits.
+Meow grew 3,870 B compressed across those builds, including any build variance.
+
+For the CI candidate use `-PcmfaEngine=rust -PcmfaRustNoGo=true
+-PcmfaRustReleaseProfile=thin-lto-strip-z -PcmfaGeoSeedExperiment=true
+-PcmfaGeoExperimentMode=zstd` without signing credentials. The release
+verifier checks both original SHA-256 digests and sizes from build 200052.
+The A/B workflow also accepts raw mode. Unflagged builds retain raw Geo.
+The generator checks a fixed upstream revision against both files extracted
+from the archived v2.0.5 Rust APK. No runtime download is required.
+
+| Asset | Original B | Zstd B |
+|---|---:|---:|
+| country.mmdb | 7,671,268 | 3,224,903 |
+| geosite.dat | 4,410,574 | 867,979 |
+
+The manifest adds 294 compressed bytes. Each frame uses level 19, one thread,
+explicit size and checksum. APK entries are stored for FD access.
+The Rust installer selects existing aliases before invoking the decoder,
+streams to a pending file and checks encoded and decoded lengths and hashes
+before replacement. Keep user imports and the separate incompatible Meta
+database intact. Verify cold start, low storage retry, alias handling and
+upgrade on hardware before claiming device performance or compatibility.
+
+## Historical experiment with the legacy database
+
 
 The normal APK remains unchanged in functionality: offline Geo database assets
 are raw, the existing alias/install and custom-import behavior is retained, and

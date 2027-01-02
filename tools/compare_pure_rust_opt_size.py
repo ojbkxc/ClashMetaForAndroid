@@ -113,7 +113,7 @@ def native_stages(root):
 
 def verified_inventory(apk, aapt2, code, version):
     with redirect_stdout(sys.stderr):
-        GATE.verify(apk, aapt2, code, version)
+        GATE.verify(apk, aapt2, code, version, geo_experiment=False)
     with ZipFile(apk) as z:
         geo = verify_geo(z)
         expected = {n: {"raw_bytes": size, "raw_sha256": sha} for n, (size, sha) in SOURCE_FILES.items()}

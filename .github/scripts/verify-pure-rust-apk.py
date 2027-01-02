@@ -141,9 +141,10 @@ def verify_inventory(z, *, unsigned=True, geo_experiment=False):
                 require(DEX_NAME.fullmatch(n), "hidden DEX payload")
     require(names.count(NATIVE)==1 and any(DEX_NAME.fullmatch(n) for n in names), "missing Meow or DEX")
     require("assets/geoip.metadb" not in names, "unexpected legacy Geo database")
+    geo_files = None
     if geo_experiment:
         from geo_seed_experiment import verify_geo
-        verify_geo(z, compressed=True)
+        geo_files = verify_geo(z, compressed=True)
     else:
         for n in RUST_GEO:
             require(n in names and z.getinfo(n).file_size>0, "missing offline data asset")
@@ -158,6 +159,7 @@ def verify_inventory(z, *, unsigned=True, geo_experiment=False):
                 "experimental APK must be unsigned")
         z.fp.seek(z.start_dir-16)
         require(z.fp.read(16)!=b"APK Sig Block 42","experimental APK must be unsigned")
+    return geo_files
 
 
 class PureDex(dex_gate.Dex):
@@ -308,13 +310,20 @@ def verify_native(z, jni, *, geo_decoder=False):
         require(jni<=exports,"DEX native method does not have actual Meow JNI export")
 
 
-def _verify_payload(apk,aapt2,code,version, *, unsigned, geo_experiment=False, geo_decoder=False):
+def _verify_payload(apk,aapt2,code,version, *, unsigned, geo_experiment=None, geo_decoder=False):
     require(Path(apk).stat().st_size<=MAX_APK,"oversized APK")
     def dump(*args):
         return subprocess.check_output([str(aapt2),"dump",*args],text=True)
     verify_manifest(dump("badging",str(apk)),dump("xmltree",str(apk),"--file","AndroidManifest.xml"),code,version)
     with ZipFile(apk) as z:
-        verify_inventory(z, unsigned=unsigned, geo_experiment=geo_experiment)
+        if geo_experiment is None:
+            # CI/signing use a deterministic policy, independent of untrusted APK names.
+            geo_experiment = code >= 200052 and not geo_decoder
+        files = verify_inventory(z, unsigned=unsigned, geo_experiment=geo_experiment)
+        if geo_experiment:
+            from prepare_geo_seed_experiment import SOURCE_FILES
+            require({name: (v["raw_bytes"], v["raw_sha256"]) for name, v in files.items()} == SOURCE_FILES,
+                    "Geo seed differs from pinned databases")
         native=verify_dex(z, geo_decoder=geo_decoder or geo_experiment)
         verify_native(z,native,geo_decoder=geo_decoder or geo_experiment)
         records=globe.parse_resources(dump("resources",str(apk)))
@@ -326,7 +335,7 @@ def _verify_payload(apk,aapt2,code,version, *, unsigned, geo_experiment=False, g
     require(not dex_gate.verify_traffic_history_wire(apk), "traffic history wire serializer regression")
 
 
-def verify(apk,aapt2,code,version, *, geo_experiment=False, geo_decoder=False):
+def verify(apk,aapt2,code,version, *, geo_experiment=None, geo_decoder=False):
     _verify_payload(apk,aapt2,code,version,unsigned=True,geo_experiment=geo_experiment,geo_decoder=geo_decoder)
     print("PASS: experimental unsigned pure Rust APK packaging/ABI/DEX/JNI/globe gate; not protocol parity or device proof")
 

@@ -1,4 +1,15 @@
-# Pure Rust opt-level experiment and offline host benchmark
+# Android ARM64 unsigned size results
+
+[6d551562](https://github.com/ojbkxc/ClashMetaForAndroid/actions/runs/53279039877)
+compared identical inputs and thin LTO with stripping. Level s measured
+20,012,542 B and z measured 19,859,298 B. Only Meow changed, saving
+153,244 B overall. The pure Android CI candidate selects z explicitly.
+The general builder retains thin-lto-strip and original for rollback.
+No feature or panic strategy changed. See [Geo](GEO-SEED-EXPERIMENT.md)
+for the next step. Device measurements are outstanding.
+
+## Earlier experiment and reproduction
+
 
 The production default remains `thin-lto-strip` (thin LTO, one codegen unit,
 symbol stripping, ordinary Rust release optimization). The exact

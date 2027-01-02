@@ -13,7 +13,7 @@ on:
         description: Isolated desktop release tag (must match desktop-vX.Y.Z)
         required: true
         type: string
-        default: desktop-v2.0.5
+        default: desktop-v2.0.4
       release-opt-level:
         description: Existing baseline or build-only opt-level experiment (3/s/z, panic unwind)
         required: true

@@ -37,6 +37,7 @@ on:
       - 'platform/rust-profile-stage/**'
       - 'tools/*meow_ffi.py'
       - 'tools/prepare_pure_profile.py'
+      - 'tools/*geo_seed*.py'
       - 'tools/test_pure_rust_apk.py'
       - 'tools/test_home_globe_apk.py'
       - 'tools/test_purpose_serializer_gate.py'
@@ -73,7 +74,7 @@ jobs:
       - name: Prepare Android and pinned Rust tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libclang-18-dev clang-18 ninja-build make perl pkg-config
+          sudo apt-get install -y libclang-18-dev clang-18 ninja-build make perl pkg-config zstd libzstd1
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
           rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android
           export MEOW_ANDROID_SOURCE="$RUNNER_TEMP/meow-android"
@@ -86,19 +87,22 @@ jobs:
       - name: Exercise actual JNI entry on synthetic profiles
         run: |
           python3 -B -m unittest discover -s tools -p test_pure_rust_workflow.py
+          python3 -B -m unittest discover -s tools -p '*geo_seed*.py'
           python3 -B core/src/rust/test_build.py
           python3 -B core/src/rust/test_profile_jni.py
           python3 -B -m unittest discover -s tools -p test_pure_rust_apk.py
       - name: Reject Go tasks and build the unsigned ARM64 APK
         shell: bash
         run: |
-          args=(-PcmfaEngine=rust -PcmfaRustNoGo=true --max-workers=3)
+          args=(-PcmfaEngine=rust -PcmfaRustNoGo=true --max-workers=3
+                -PcmfaGeoSeedExperiment=true -PcmfaGeoExperimentMode=zstd
+                -PcmfaRustReleaseProfile=thin-lto-strip-z)
           tasks=(app:testAlphaDebugUnitTest core:testAlphaDebugUnitTest common:testAlphaDebugUnitTest
                  service:testAlphaDebugUnitTest v2board:testAlphaDebugUnitTest :app:assembleAlphaRelease)
           ./gradlew "${args[@]}" "${tasks[@]}" --dry-run | tee "$RUNNER_TEMP/graph"
           grep -q '^:core:buildMeowArm64 ' "$RUNNER_TEMP/graph"
-          grep -q '^:app:downloadGeoFiles ' "$RUNNER_TEMP/graph"
-          if grep -Ei '^:.*(Golang|buildCMake|externalNativeBuild|prepareMihomo)' "$RUNNER_TEMP/graph"; then
+          grep -q '^:app:stageGeoSeedExperiment ' "$RUNNER_TEMP/graph"
+          if grep -Ei '^:.*(Golang|buildCMake|externalNativeBuild|prepareMihomo|downloadGeoFiles)' "$RUNNER_TEMP/graph"; then
             echo "Unexpected legacy task in pure build" >&2
             exit 1
           fi
