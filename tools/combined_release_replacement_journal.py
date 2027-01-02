@@ -90,11 +90,22 @@ def snapshot(value, version):
                 "name":r["title"],"body":r["body"],"draft":r["draft"],
                 "prerelease":r["prerelease"],"assets":assets}
     try:
-        need(isinstance(value, dict) and set(value) == {"release","tag_sha","latest_id","preserved","preserved_tag_sha"},
-             "journal observation schema")
-        result = model.observed(raw_release(value["release"]), version=version,
-                 tag_sha=value["tag_sha"], latest_id=value["latest_id"],
-                 preserved_raw=raw_release(value["preserved"]), preserved_tag_sha=value["preserved_tag_sha"])
+        need(isinstance(value, dict), "journal observation schema")
+        if set(value) == {"release","tag_sha","latest_id","other_release_ids","other_tag_refs"}:
+            need(value["other_release_ids"] == [] and value["other_tag_refs"] == [],
+                 "journal sole absence schema")
+            # Replay of an already checked observation, not evidence of a
+            # new live enumeration. The external adapter must reobserve.
+            result = model.sole_observed(raw_release(value["release"]), version=version,
+                tag_sha=value["tag_sha"], latest_id=value["latest_id"],
+                listed_release_ids=[value["release"]["id"]],
+                listed_tag_refs={"refs/tags/v2.0.4": value["tag_sha"]})
+        else:
+            need(set(value) == {"release","tag_sha","latest_id","preserved","preserved_tag_sha"},
+                 "journal legacy observation schema")
+            result = model.observed(raw_release(value["release"]), version=version,
+                     tag_sha=value["tag_sha"], latest_id=value["latest_id"],
+                     preserved_raw=raw_release(value["preserved"]), preserved_tag_sha=value["preserved_tag_sha"])
         need(canonical(asdict(result)) == canonical(value), "noncanonical journal observation")
         return result
     except (KeyError, TypeError, ValueError):

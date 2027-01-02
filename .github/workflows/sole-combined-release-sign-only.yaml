@@ -1,0 +1,156 @@
+# Sign staged Android pair from a verified combined release. No public mutations.
+name: Sole combined release sign-only
+on:
+  workflow_dispatch:
+    inputs:
+      release-id:
+        description: Exact stable combined release ID
+        required: true
+        type: string
+      controller:
+        description: Exact reviewed release-only controller commit
+        required: true
+        type: string
+      controller-delta-sha:
+        description: Exact SHA256 of reviewed binary product-to-controller diff
+        required: true
+        type: string
+      go-source:
+        description: Exact successful Go RUN:ARTIFACT:APK_SHA256 (inner APK)
+        required: true
+        type: string
+      rust-source:
+        description: Exact successful pure Rust RUN:ARTIFACT:APK_SHA256 (inner APK)
+        required: true
+        type: string
+      confirm-sign:
+        description: Sign independently verified pair after read-only preflight (never publish)
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: android-stable-release
+  cancel-in-progress: false
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  RELEASE_ID: ${{ inputs.release-id }}
+  CONTROLLER: ${{ inputs.controller }}
+  CONTROLLER_DELTA_SHA: ${{ inputs.controller-delta-sha }}
+  PRODUCT_SOURCE: 1e21958431e3bd626c2f1bf52b9de35fbbb585e7
+  GO_SOURCE: ${{ inputs.go-source }}
+  RUST_SOURCE: ${{ inputs.rust-source }}
+
+jobs:
+  preflight:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && github.sha == inputs.controller
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      proof: ${{ steps.preflight.outputs.proof }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Setup Android verification tools
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Offline combined and established release guards
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tools -p test_sole_combined_release_sign.py
+          python3 -B -m unittest discover -s tools -p test_combined_release_replacement_journal.py
+          python3 -B -m unittest discover -s tools -p test_combined_release_sign_only.py
+          python3 -B -m unittest discover -s tools -p test_combined_release_replacement_model.py
+          python3 -B -m unittest discover -s tools -p test_publish_dual_release.py
+          python3 -B -m unittest discover -s tools -p test_signed_rust_preview.py
+          python3 -B -m unittest discover -s tools -p test_pure_rust_apk.py
+          python3 -B -m unittest discover -s tools -p test_engine_apk.py
+      - name: Verify independent sole current backup and exact unsigned sources
+        id: preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/combined-preflight"
+          python3 -B tools/sole_combined_release_sign.py preflight \
+            --release-id "$RELEASE_ID" --controller "$CONTROLLER" --controller-delta-sha "$CONTROLLER_DELTA_SHA" \
+            --go-source "$GO_SOURCE" --rust-source "$RUST_SOURCE" \
+            --bt "$ANDROID_HOME/build-tools/35.0.0" --work "$p"
+          proof="$(sha256sum "$p/preflight.json" | cut -d' ' -f1)"
+          [[ "$proof" =~ ^[0-9a-f]{64}$ ]]
+          echo "proof=$proof" >> "$GITHUB_OUTPUT"
+          # Sole release absence is recorded in the preflight; retain only actual backup files.
+          mkdir "$p/retained"
+          cp "$p/preflight.json" "$p/retained/preflight.json"
+          mv "$p/backup/combined/public" "$p/retained/combined"
+      - name: Retain independently verified canonical previous backups
+        uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-sole-combined-old-backup-${{ env.PRODUCT_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/combined-preflight/retained/
+          if-no-files-found: error
+          retention-days: 30
+
+  sign:
+    needs: preflight
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && github.sha == inputs.controller && inputs.confirm-sign == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Setup Android verification tools
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Rebuild exact preflight in isolated signer runner (no signing credentials)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFLIGHT_SHA: ${{ needs.preflight.outputs.proof }}
+        run: |
+          set -euo pipefail
+          [[ "$PREFLIGHT_SHA" =~ ^[0-9a-f]{64}$ ]]
+          p="$RUNNER_TEMP/combined-sign"
+          python3 -B tools/sole_combined_release_sign.py preflight \
+            --release-id "$RELEASE_ID" --controller "$CONTROLLER" --controller-delta-sha "$CONTROLLER_DELTA_SHA" \
+            --go-source "$GO_SOURCE" --rust-source "$RUST_SOURCE" \
+            --bt "$ANDROID_HOME/build-tools/35.0.0" --work "$p"
+          echo "$PREFLIGHT_SHA  $p/preflight.json" | sha256sum --check --strict
+      - name: Sign exact verified staged pair, never release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFLIGHT_SHA: ${{ needs.preflight.outputs.proof }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_STORE_PASSWORD:?}" "${SIGNING_KEY_ALIAS:?}" "${SIGNING_KEY_PASSWORD:?}"
+          python3 -B tools/sole_combined_release_sign.py sign-only \
+            --release-id "$RELEASE_ID" --controller "$CONTROLLER" --controller-delta-sha "$CONTROLLER_DELTA_SHA" \
+            --go-source "$GO_SOURCE" --rust-source "$RUST_SOURCE" \
+            --bt "$ANDROID_HOME/build-tools/35.0.0" --work "$RUNNER_TEMP/combined-sign" \
+            --preflight-sha "$PREFLIGHT_SHA" --confirm-sign
+      - name: Retain non-release signed staged pair
+        uses: actions/upload-artifact@v7
+        with:
+          name: CMFA-sole-combined-staged-signed-pair-${{ env.PRODUCT_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/combined-sign/pair/
+          if-no-files-found: error
+          retention-days: 30

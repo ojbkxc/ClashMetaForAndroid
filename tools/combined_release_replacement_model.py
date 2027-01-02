@@ -39,6 +39,34 @@ def observed(raw, *, version, tag_sha, latest_id, preserved_raw, preserved_tag_s
     return Observed(current, tag_sha, latest_id, preserved, preserved_tag_sha)
 
 
+SOLE_BASELINE_SOURCE = "6ede88b049e518669a9aa5be3ecde3e4c7c0a69e"
+
+
+@dataclass(frozen=True)
+class SoleObserved:
+    """A distinct sole-release observation, never a missing legacy receipt."""
+    release: roles.Release
+    tag_sha: str
+    latest_id: int
+    other_release_ids: tuple[int, ...]
+    other_tag_refs: tuple[str, ...]
+
+
+def sole_observed(raw, *, version, tag_sha, latest_id, listed_release_ids, listed_tag_refs):
+    # The caller must acquire both complete inventories via authenticated live
+    # enumeration. No API error or missing detail request counts as absence.
+    current = roles.release_snapshot(raw, version, "combined",
+        tag_sha=raw["target_commitish"], complete=False)
+    need(version == "2.0.4" and android.commit_sha(tag_sha)
+         and android.oid(latest_id) and latest_id == current.id
+         and type(listed_release_ids) in (list, tuple)
+         and tuple(listed_release_ids) == (current.id,)
+         and type(listed_tag_refs) is dict
+         and listed_tag_refs == {"refs/tags/v2.0.4": tag_sha},
+         "not exact sole stable release/tag inventory")
+    return SoleObserved(current, tag_sha, latest_id, (), ())
+
+
 def inventory(release):
     return {a.name: (a.size, a.digest) for a in release.assets}
 
@@ -62,6 +90,73 @@ class Plan:
         data = json.dumps(asdict(self), sort_keys=True, ensure_ascii=False,
                           separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(data).hexdigest()
+
+
+@dataclass(frozen=True)
+class SoleReleasePlan(Plan):
+    """New reviewed full replacement of the sole existing 200052 release."""
+    previous: SoleObserved
+
+
+def sole_release_notes(version, code, source):
+    need(version == "2.0.4" and code == 200053 and android.commit_sha(source),
+         "wrong sole publication metadata")
+    return (
+        "<!-- android-version-code: 200053 -->\n\n"
+        "## 蓝星网络 v2.0.4\n\n"
+        f"Android ARM64 · com.lxseek.alpha · 200053 · 同源 {source}\n\n"
+        "- Go/Mihomo 正式 APK 保持历史签名和原下载更新地址。\n"
+        "- 纯 Rust Android 为同源手动试用版，不进入自动更新通道；尚未完成真机全功能验收。\n"
+        "- Windows AMD64/ARM64 的独立 EXE 为桌面启动版：双击打开管理窗口，避免并发启动重复实例。\n"
+        "- Windows、macOS、Linux 各 AMD64/ARM64 提供同源可移植包；Linux 支持无桌面 Web 管理。\n"
+        "- 两个 Android APK 包名及历史签名相同，不能同时安装。切换前请先断开 VPN 并备份设置。\n"
+        "- 可选插件运行时和 Magisk 正式可刷包不随本次基础版默认发布。\n"
+    )
+
+
+def validate_sole_plan(plan):
+    need(type(plan) is SoleReleasePlan and type(plan.previous) is SoleObserved,
+         "wrong sole plan/observation type")
+    old = plan.previous.release
+    need(plan.version == "2.0.4" and type(plan.code) is int and plan.code == 200053
+         and old.tag == "v2.0.4" and old.source == SOLE_BASELINE_SOURCE
+         and plan.previous.tag_sha == old.source and android.oid(old.id)
+         and plan.previous.latest_id == old.id and old.draft is False
+         and old.prerelease is False and plan.previous.other_release_ids == ()
+         and plan.previous.other_tag_refs == () and isinstance(old.body, str)
+         and isinstance(old.title, str)
+         and old.body.count("<!-- android-version-code:") == 1
+         and "<!-- android-version-code: 200052 -->" in old.body
+         and "<!-- android-rust-version-code:" not in old.body
+         and "<!-- android-rust-pure-version-code:" not in old.body
+         and android.commit_sha(plan.source) and plan.source != old.source,
+         "wrong exact sole release baseline")
+    allowed = roles.role_names(plan.version, "combined")
+    checked = roles.asset_inventory(
+        [{"id": a.id, "name": a.name, "size": a.size, "digest": a.digest,
+          "state": a.state, "browser_download_url": a.url} for a in old.assets],
+        old.tag, allowed, complete=True)
+    need(tuple(sorted(checked.values(), key=lambda a: a.name)) == old.assets
+         and len(plan.backup) == len(plan.candidate) == 21
+         and set(mapping(plan.backup)) == set(mapping(plan.candidate)) == allowed
+         and mapping(plan.backup) == inventory(old)
+         and all(type(size) is int and 0 < size <= android.MAX_APK
+                 and isinstance(dg, str) and roles.HASH.fullmatch(dg)
+                 for _, size, dg in plan.candidate)
+         and plan.new_title == android.asset_names(plan.version)["title"]
+         and plan.new_body == sole_release_notes(plan.version, plan.code, plan.source),
+         "bad sole replacement inventory")
+
+
+def plan_sole_replacement(previous, version, code, source, backup_dir, signed_pair_dir, desktop_dir):
+    backup = roles.check_file_inventory(backup_dir, version, "combined")
+    candidate = {**roles.check_file_inventory(signed_pair_dir, version, "android"),
+                 **roles.check_file_inventory(desktop_dir, version, "desktop")}
+    plan = SoleReleasePlan(version, code, source, previous,
+        android.asset_names(version)["title"], sole_release_notes(version, code, source),
+        rows(backup), rows(candidate))
+    validate_sole_plan(plan)
+    return plan
 
 
 @dataclass(frozen=True)
@@ -201,9 +296,13 @@ class Lease:
     all automatic rollback. Real APIs cannot provide an atomic multi-asset CAS.
     """
     def __init__(self, plan, approved_digest, initial):
-        need(type(plan) in (Plan, AndroidPartialPlan), "unknown replacement plan type")
-        if type(plan) is AndroidPartialPlan:
-            validate_partial_plan(plan)
+        need(type(plan) in (Plan, AndroidPartialPlan, SoleReleasePlan), "unknown replacement plan type")
+        if type(plan) is SoleReleasePlan:
+            validate_sole_plan(plan)
+        else:
+            need(type(plan.previous) is Observed, "legacy plan requires preserved observation")
+            if type(plan) is AndroidPartialPlan:
+                validate_partial_plan(plan)
         need(approved_digest == plan.digest(), "unapproved replacement plan")
         need(initial == plan.previous, "old lease changed since plan")
         self.plan = plan
@@ -213,7 +312,9 @@ class Lease:
         self.poisoned = False
         self.new = {}
         self.restored = {}
-        self.seen_ids = {a.id for a in initial.release.assets} | {a.id for a in initial.preserved.assets}
+        self.seen_ids = {a.id for a in initial.release.assets}
+        if type(plan) is not SoleReleasePlan:
+            self.seen_ids.update(a.id for a in initial.preserved.assets)
         self.records = []
         self.complete = False
 
@@ -277,9 +378,34 @@ class Lease:
                 if self.pending is not None:
                     return self.pending
         else:
-            # Original all-21 transaction ordering remains unchanged.
-            for name in sorted(mutable):
-                self.pending = one(name)
+            # Index certifies the complete desktop set; invalidate it before
+            # touching any covered payload or sidecar. Keep Go intact until
+            # desktop and manual Rust pairs are completely replaced.
+            def pair(payload):
+                checksum = payload + ".sha256"
+                if have.get(payload) is None or have[payload] != desired(payload):
+                    if checksum in have:
+                        return delete_owned(checksum)
+                    return one(payload)
+                return one(checksum)
+
+            def desktop():
+                payloads = sorted(n for n, role in roles.expected_roles(p.version).items()
+                                  if role is roles.Role.DESKTOP)
+                covered = set(payloads) | {n + ".sha256" for n in payloads}
+                if any(n not in have or have[n] != desired(n) for n in covered):
+                    if "SHA256SUMS.txt" in have:
+                        return delete_owned("SHA256SUMS.txt")
+                    for payload in payloads:
+                        action = pair(payload)
+                        if action is not None:
+                            return action
+                return one("SHA256SUMS.txt")
+
+            names = android.asset_names(p.version)
+            groups = ("go", "rust", "desktop") if self.rollback_mode else ("desktop", "rust", "go")
+            for group in groups:
+                self.pending = desktop() if group == "desktop" else pair(names[group])
                 if self.pending is not None:
                     return self.pending
 
@@ -287,15 +413,13 @@ class Lease:
         want_title = p.previous.release.title if self.rollback_mode else p.new_title
         want_body = p.previous.release.body if self.rollback_mode else p.new_body
         current = self.current.release
-        # Partial publication keeps the old Go updater marker until all four
-        # canonical Android bytes and the tag are replaced. This is still not
-        # atomic: clients may see mismatched assets, which the updater rejects.
-        if type(p) is AndroidPartialPlan and self.current.tag_sha != want_source:
+        # Keep the old Go updater marker until all intended canonical bytes
+        # and the tag are replaced. This is still not atomic; callers must
+        # verify all public bytes and durable receipts before each operation.
+        if self.current.tag_sha != want_source:
             self.pending = Action("tag", source=want_source)
         elif (current.source, current.title, current.body) != (want_source, want_title, want_body):
             self.pending = Action("metadata", source=want_source, title=want_title, body=want_body)
-        elif self.current.tag_sha != want_source:
-            self.pending = Action("tag", source=want_source)
         return self.pending
 
     def confirm(self, action, after, receipt=None):

@@ -61,7 +61,7 @@ class JournalTest(unittest.TestCase):
 
     def test_exact_forward_restart_never_reuses_asset_id_and_finishes_only_after_readback(self):
         with self.create() as j:
-            self.advance(j,6)
+            self.advance(j,8)
         first=self.inspect()
         self.assertEqual(first["status"],"resumable-offline")
         self.assertEqual(first["new_ids"],[50001,50002,50003])
@@ -79,6 +79,33 @@ class JournalTest(unittest.TestCase):
         with self.assertRaises(roles.Refused):
             self.resume()
 
+    def test_sole_release_observation_journal_replay(self):
+        raw = fixture.raw_release(fixture.VERSION, model.SOLE_BASELINE_SOURCE,900,
+            {**fixture.android_variant(fixture.VERSION,"old"), **fixture.files(fixture.VERSION,"old")},1)
+        raw["body"] = "<!-- android-version-code: 200052 -->"
+        self.previous = model.sole_observed(raw, version=fixture.VERSION,
+            tag_sha=model.SOLE_BASELINE_SOURCE, latest_id=900,
+            listed_release_ids=[900], listed_tag_refs={"refs/tags/v2.0.4":model.SOLE_BASELINE_SOURCE})
+        self.plan = model.plan_sole_replacement(self.previous,fixture.VERSION,200053,fixture.NEW,
+            self.backup,self.signed,self.desktop)
+        self.digest = self.plan.digest()
+        self.fake = fixture.Simulator(self.previous)
+        from dataclasses import asdict
+        serialized = json.loads(journal.canonical(asdict(self.previous)))
+        self.assertEqual(journal.snapshot(serialized,fixture.VERSION), self.previous)
+        for name,value in [("other_release_ids",[901]),("other_tag_refs",["refs/tags/v2.0.3"])]:
+            with self.assertRaises(roles.Refused):
+                journal.snapshot({**serialized,name:value},fixture.VERSION)
+        with self.create() as j:
+            self.advance(j,4)
+        with self.resume() as j:
+            self.advance(j)
+            target=model.mapping(self.plan.candidate)
+            with self.assertRaises(roles.Refused):
+                j.verify_finished(self.fake.live,target,{})
+            self.assertFalse(self.finish(j)["actual_public_release"])
+        self.assertEqual(self.inspect()["status"],"finished")
+
     def test_pending_intent_even_unchanged_observation_never_resumes(self):
         with self.create() as j:
             a=j.intent(self.fake.live)
@@ -91,7 +118,7 @@ class JournalTest(unittest.TestCase):
 
     def test_lost_upload_receipt_never_infers_id_even_if_exact_bytes_observed(self):
         with self.create() as j:
-            self.advance(j,1)
+            self.advance(j,3)
             a=j.intent(self.fake.live)
             self.assertEqual(a.operation,"upload")
             self.fake.apply(a)
@@ -104,7 +131,7 @@ class JournalTest(unittest.TestCase):
 
     def test_mismatched_receipt_is_durable_refusal_even_when_later_observation_matches(self):
         with self.create() as j:
-            self.advance(j,1)
+            self.advance(j,3)
             before=self.fake.live
             a=j.intent(before)
             receipt=self.fake.apply(a)
@@ -118,7 +145,7 @@ class JournalTest(unittest.TestCase):
 
     def test_restart_mid_rollback_deletes_only_confirmed_new_ids(self):
         with self.create() as j:
-            self.advance(j,3)
+            self.advance(j,4)
             a=j.intent(self.fake.live)
             self.assertEqual(a.operation,"upload")
             j.record_definite_failure(self.fake.live)
@@ -131,14 +158,14 @@ class JournalTest(unittest.TestCase):
         with self.resume() as j:
             self.advance(j)
             self.assertTrue(self.finish(j,rollback=True)["rolled_back"])
-        self.assertEqual(self.fake.deleted[2:],[50001])
+        self.assertEqual(self.fake.deleted[3:],[50001])
         self.assertEqual(self.fake.deleted[:len(before)],before)
         self.assertEqual(model.inventory(self.fake.live.release),model.inventory(self.previous.release))
         self.assertEqual(self.fake.live.release.metadata(),self.previous.release.metadata())
         self.assertEqual(self.inspect()["status"],"finished")
 
     def test_lost_metadata_and_tag_receipts_are_not_guessed(self):
-        for operation, prior_count in [("metadata",42),("tag",43)]:
+        for operation, prior_count in [("tag",42),("metadata",43)]:
             with self.subTest(operation=operation):
                 self.path=self.root/operation
                 self.fake=fixture.Simulator(self.previous)

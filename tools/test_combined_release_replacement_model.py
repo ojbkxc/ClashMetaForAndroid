@@ -131,8 +131,8 @@ class CombinedReplacementTest(unittest.TestCase):
         self.assertTrue(set(self.fake.deleted) == {a.id for a in self.previous.release.assets})
 
     def test_partial_replacement_rollback_restores_bytes_and_only_deletes_owned_upload_ids(self):
-        # Delete old A, upload new A, delete old B, then fail uploading B.
-        self.fake.advance(self.lease, 3)
+        # Delete index, sidecar and payload, upload new payload; fail uploading sidecar.
+        self.fake.advance(self.lease, 4)
         pending = self.lease.next(self.fake.live)
         self.assertEqual(pending.operation, "upload")
         self.lease.failed_before_change(self.fake.live)
@@ -144,11 +144,69 @@ class CombinedReplacementTest(unittest.TestCase):
         self.assertTrue(result["rolled_back"])
         self.assertEqual(result["source"], SOURCE)
         self.assertEqual(self.fake.live.release.metadata(), self.previous.release.metadata())
-        self.assertEqual(self.fake.deleted[:2], old_deleted)
-        self.assertEqual(self.fake.deleted[2:], [50_001])
+        self.assertEqual(self.fake.deleted[:len(old_deleted)], old_deleted)
+        self.assertEqual(self.fake.deleted[len(old_deleted):], [50_001])
         # GitHub re-uploaded original bytes use new IDs; never claim old IDs preserved.
         self.assertNotEqual(self.fake.live.release.assets, self.previous.release.assets)
         self.assertEqual(model.inventory(self.fake.live.release), model.inventory(self.previous.release))
+
+    def test_full_order_preserves_go_and_checksum_consistency_in_both_directions(self):
+        old = model.mapping(self.plan.backup)
+        new = model.mapping(self.plan.candidate)
+        declared = roles.expected_roles(VERSION)
+        desktop = roles.role_names(VERSION, "desktop")
+        go = {n for n, r in declared.items() if r in (roles.Role.GO_APK, roles.Role.GO_SHA)}
+        rust = roles.role_names(VERSION, "android") - go
+        original = model.numbered(self.previous.release)
+
+        def exact(state, names, wanted):
+            return all(state.get(n) == wanted[n] for n in names)
+
+        def coherent(state):
+            for name in state:
+                if name.endswith(".sha256"):
+                    payload = name.removesuffix(".sha256")
+                    self.assertIn(payload, state)
+                    self.assertTrue(any(exact(state, {payload, name}, generation)
+                                        for generation in (old, new)))
+            if "SHA256SUMS.txt" in state:
+                self.assertTrue(any(exact(state, desktop, generation)
+                                    for generation in (old, new)))
+
+        def drive(reverse=False):
+            writes = []
+            wanted = old if reverse else new
+            while (action := self.lease.next(self.fake.live)) is not None:
+                before = model.inventory(self.fake.live.release)
+                coherent(before)
+                if not reverse and not exact(before, desktop | rust, new):
+                    self.assertTrue(all(model.numbered(self.fake.live.release).get(n) == original[n] for n in go))
+                if not reverse and action.name in go:
+                    self.assertTrue(exact(before, desktop | rust, new))
+                if reverse and action.name in rust | desktop:
+                    self.assertTrue(exact(before, go, old))
+                if reverse and action.name in desktop:
+                    self.assertTrue(exact(before, rust, old))
+                if action.operation in ("tag", "metadata"):
+                    self.assertEqual(before, wanted)
+                if action.operation == "metadata":
+                    self.assertEqual(self.fake.live.tag_sha, SOURCE if reverse else NEW)
+                receipt = self.fake.apply(action)
+                self.lease.confirm(action, self.fake.live, receipt)
+                coherent(model.inventory(self.fake.live.release))
+                writes.append((action.operation, action.name))
+            self.assertEqual([op for op, _ in writes[-2:]], ["tag", "metadata"])
+            self.assertEqual(model.inventory(self.fake.live.release), wanted)
+            return writes
+
+        forward = drive()
+        self.assertEqual(forward[0], ("delete", "SHA256SUMS.txt"))
+        self.assertEqual(len(forward), 44)
+        self.lease.begin_rollback(self.fake.live, self.backup)
+        reverse = drive(reverse=True)
+        self.assertEqual(len(reverse), 44)
+        self.assertIn(reverse[0][1], go)
+        self.assertTrue(self.lease.verify_finished(self.fake.live, old, old)["rolled_back"])
 
     def test_complete_new_generation_public_mismatch_can_rollback_all_owned_ids(self):
         self.fake.advance(self.lease)
@@ -161,8 +219,50 @@ class CombinedReplacementTest(unittest.TestCase):
         target = model.mapping(self.plan.backup)
         self.assertTrue(self.lease.verify_finished(self.fake.live, target, target)["rolled_back"])
 
+    def test_sole_200052_to_200053_forward_rollback_and_explicit_absence(self):
+        raw = {**self.raw, "target_commitish": model.SOLE_BASELINE_SOURCE,
+               "body": "<!-- android-version-code: 200052 -->"}
+        def obs(ids=(900,), refs=None):
+            return model.sole_observed(raw, version=VERSION, tag_sha=model.SOLE_BASELINE_SOURCE,
+                latest_id=900, listed_release_ids=ids, listed_tag_refs=refs if refs is not None
+                else {"refs/tags/v2.0.4": model.SOLE_BASELINE_SOURCE})
+        previous = obs()
+        for ids, refs in [((900,901),None),((900,900),None),((),None),((900,),{}),
+                ((900,),{"refs/tags/v2.0.4":model.SOLE_BASELINE_SOURCE,
+                         "refs/tags/v2.0.3":"b"*40})]:
+            with self.assertRaises(roles.Refused):
+                obs(ids,refs)
+        plan = model.plan_sole_replacement(previous,VERSION,200053,NEW,
+                                           self.backup,self.signed,self.desktop)
+        self.assertNotIn("v2.0.3", plan.new_body)
+        self.assertIn("<!-- android-version-code: 200053 -->", plan.new_body)
+        for bad in (replace(plan,code=200052),
+                    replace(plan,previous=replace(previous,other_release_ids=(901,))),
+                    replace(plan,previous=replace(previous,other_tag_refs=("refs/tags/v2.0.3",))),
+                    replace(plan,previous=replace(previous,tag_sha="a"*40))):
+            with self.assertRaises(roles.Refused):
+                model.Lease(bad,bad.digest(),bad.previous)
+        lease = model.Lease(plan,plan.digest(),previous)
+        fake = Simulator(previous)
+        fake.advance(lease)
+        self.assertEqual(model.inventory(fake.live.release),model.mapping(plan.candidate))
+        lease.begin_rollback(fake.live,self.backup)
+        fake.advance(lease)
+        self.assertEqual(fake.live.other_release_ids,())
+        self.assertEqual(fake.live.other_tag_refs,())
+        target = model.mapping(plan.backup)
+        self.assertTrue(lease.verify_finished(fake.live,target,target)["rolled_back"])
+        lease = model.Lease(plan,plan.digest(),previous)
+        with self.assertRaises(roles.Refused):
+            lease.next(replace(previous,other_release_ids=(901,)))
+        self.assertTrue(lease.poisoned)
+        # Legacy plan must never silently adopt a sole observation.
+        legacy=replace(self.plan,previous=previous)
+        with self.assertRaises(roles.Refused):
+            model.Lease(legacy,legacy.digest(),previous)
+
     def test_unknown_upload_never_auto_rolls_back(self):
-        self.fake.advance(self.lease, 1)
+        self.fake.advance(self.lease, 3)
         a = self.lease.next(self.fake.live)
         self.fake.apply(a)  # remote success simulated, receipt lost
         with self.assertRaises(roles.Refused):
