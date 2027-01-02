@@ -102,6 +102,7 @@ fn decimal(v: &str) -> Result<u64, Failure> {
 fn cap_name(cap: PluginCapability) -> &'static str {
     match cap {
         PluginCapability::RankHint => "rank_hint",
+        PluginCapability::SmartRouteAdvice => "smart_route_advice",
         PluginCapability::ReadReviewedStatus => "read_reviewed_status",
         PluginCapability::ProposeSetMode => "propose_set_mode",
         PluginCapability::ProposeSelectTarget => "propose_select_target",

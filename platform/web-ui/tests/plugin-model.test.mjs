@@ -262,3 +262,13 @@ test("optional capability becoming required is visible in exact review even with
  assert.deepEqual(plan.permissions.newlyRequired,["read_reviewed_status"]);
  assert.equal(projectInventory(data([available({...target,required_capabilities:["rank_hint"],optional_capabilities:[]})])).visible,false);
 });
+
+test("smart-route metadata is exclusive and cannot assert activation before dedicated worker",()=>{
+ const route={...p1,capabilities:["smart_route_advice"],required_capabilities:["smart_route_advice"]};
+ const r=available(route);r.management_only=true;r.actions=[];
+ assert.equal(projectInventory(data([r],"1","read_only")).visible,true);
+ assert.equal(projectInventory(data([available(route)])).visible,false);
+ assert.equal(projectInventory(data([installed(route)])).visible,false);
+ r.catalog.package={...route,capabilities:["rank_hint","smart_route_advice"],required_capabilities:["rank_hint","smart_route_advice"]};
+ assert.equal(projectInventory(data([r],"1","read_only")).visible,false);
+});

@@ -78,3 +78,10 @@
 - Android：新增未接入构建的共享 AIDL 和有界清单 wire/lease 单元；尚未有生产 companion、真实 Binder 连接及清单解析，基础入口仍须如实显示暂不可用。
 
 这一阶段为候选源码，不是可安装插件、正式市场、系统服务或发布资产。继续按宿主实际能力和验证结果打开功能，移除可选宿主不影响原生代理与分流。
+
+## 8. 第四阶段候选：从已验证宿主到展示
+
+- Linux：独立 `lxseek-plugin-inventory-helper --html` 输出经原生授权和签名清单核验的本地只读快照，复用界面样式，无脚本、凭据、连接或启停权限；不是实时市场或自动弹窗。原生 PTY 测试需要验证实际投影与退出清理，不以渲染单元测试代替。
+- Android：严格有界的只读 JSON projection 解码，独立可信证据须绑定 owner/session、revision、inventory stamp 和投影摘要；模型只显示已验证元数据。Binder 生产服务及真实可信回执尚未接入。
+- 下载：独立 Linux transfer coordinator 在 native authority 验证的当前市场版本、信任与同意范围内分段操作；撤销后不写入新的数据，取消墓碑终止下载。当前 native authority 只有合成测试实现，未开放生产 HTTP、安装或 UI 调用，不新增基础 APK 依赖。
+- 智能线路：专属 `smart_route_advice` manifest capability 和 entrypoint，不与 rank_hint 共享执行权限。Android/Web 只展示元数据，无启动许可，待单独签名 worker ABI 与运行时验收。

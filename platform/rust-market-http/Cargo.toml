@@ -9,6 +9,9 @@ license = "GPL-3.0-only"
 lxseek-rust-plugin-package = { path = "../rust-plugin-package" }
 ureq = { version = "=2.12.1", default-features = false, features = ["tls"] }
 url = "=2.5.9"
+[features]
+linux-transfer = ["lxseek-rust-plugin-package/download-file-stage"]
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 lxseek-rust-plugin-package = { path = "../rust-plugin-package", features = ["download-file-stage"] }
 ed25519-dalek = { version="=2.2.0", default-features=false, features=["std","zeroize"] }

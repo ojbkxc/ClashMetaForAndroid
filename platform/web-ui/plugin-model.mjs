@@ -3,10 +3,11 @@
 const MAX_ROWS = 128;
 const CAPS = Object.freeze([
   "rank_hint", "read_reviewed_status", "propose_set_mode",
-  "propose_select_target", "request_configured_aigx",
+  "propose_select_target", "request_configured_aigx", "smart_route_advice",
 ]);
 export const PERMISSION_TEXT = Object.freeze({
   rank_hint: "根据脱敏数据提供排行建议",
+  smart_route_advice: "根据已审核的探测摘要提供线路建议（不会直接执行）",
   read_reviewed_status: "读取宿主审核后的状态摘要",
   propose_set_mode: "提出模式调整草案（不会直接执行）",
   propose_select_target: "提出已有选择组的节点调整草案（不会直接执行）",
@@ -50,6 +51,8 @@ function pack(v) {
   require(required.every(c=>!optional.includes(c)) &&
     JSON.stringify([...required,...optional].sort())===JSON.stringify(capabilities));
   require(kind!=="data_pack" || !capabilities.length);
+  if(capabilities.includes("smart_route_advice"))
+    require(capabilities.length===1 && required.length===1 && required[0]==="smart_route_advice" && !optional.length);
   const abi=literal(v.abi,[kind==="data_pack"?"data_v1":"core1_v1"]);
   return Object.freeze({kind,abi,version:version(v.version), pack_sha:hash(v.pack_sha),
     manifest_sha:hash(v.manifest_sha), signer_id:signer(v.signer_id),
@@ -85,6 +88,8 @@ function row(raw, capability) {
   require(catalog!==null || installed!==null);
   require(!managementOnly || (activation===null && !actions.includes("enable")));
   require([catalog?.package,installed?.package].every(p=>!p || p.kind===kind));
+  if([catalog?.package,installed?.package].some(p=>p?.capabilities.includes("smart_route_advice")))
+    require(managementOnly && activation===null && !actions.includes("enable"));
   require(capability==="manage" || !actions.length);
   require(installed?.state!=="needs_recovery" || !actions.length);
   if(actions.includes("install"))

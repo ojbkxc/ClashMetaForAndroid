@@ -160,6 +160,7 @@ pub enum PluginCapability {
     RankHint,
     ReadReviewedStatus,
     RequestConfiguredAigx,
+    SmartRouteAdvice,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -168,6 +169,7 @@ pub enum EntryPoint {
     DraftMode,
     DraftSelection,
     RankHint,
+    SmartRouteAdvice,
 }
 impl EntryPoint {
     pub fn required(self) -> &'static [PluginCapability] {
@@ -177,6 +179,7 @@ impl EntryPoint {
             Self::DraftMode => &[ProposeSetMode, ReadReviewedStatus],
             Self::DraftSelection => &[ProposeSelectTarget, ReadReviewedStatus],
             Self::RankHint => &[RankHint],
+            Self::SmartRouteAdvice => &[SmartRouteAdvice],
         }
     }
 }
@@ -246,6 +249,7 @@ impl PluginCapability {
             Self::RankHint => "rank_hint",
             Self::ReadReviewedStatus => "read_reviewed_status",
             Self::RequestConfiguredAigx => "request_configured_aigx",
+            Self::SmartRouteAdvice => "smart_route_advice",
         }
     }
     const fn bit(self) -> u8 {
@@ -255,6 +259,7 @@ impl PluginCapability {
             Self::RankHint => 1 << 2,
             Self::ReadReviewedStatus => 1 << 3,
             Self::RequestConfiguredAigx => 1 << 4,
+            Self::SmartRouteAdvice => 1 << 5,
         }
     }
 }
@@ -265,6 +270,7 @@ impl EntryPoint {
             Self::DraftMode => "draft_mode",
             Self::DraftSelection => "draft_selection",
             Self::RankHint => "rank_hint",
+            Self::SmartRouteAdvice => "smart_route_advice",
         }
     }
     const fn bit(self) -> u8 {
@@ -273,6 +279,7 @@ impl EntryPoint {
             Self::DraftMode => 1 << 1,
             Self::DraftSelection => 1 << 2,
             Self::RankHint => 1 << 3,
+            Self::SmartRouteAdvice => 1 << 4,
         }
     }
 }
@@ -534,6 +541,16 @@ impl PluginManifestV1 {
             || !strictly_sorted(&w.entrypoints)
             || !strictly_sorted(&w.required_capabilities)
             || !strictly_sorted(&w.optional_capabilities)
+        {
+            return Err(ContractError::InvalidManifest);
+        }
+        // Smart route output has a distinct binary schema and native oracle.
+        // A guest must never advertise both it and rank_hint (or other modes)
+        // under the shared transform export.
+        if w.entrypoints.contains(&EntryPoint::SmartRouteAdvice)
+            && (w.entrypoints != [EntryPoint::SmartRouteAdvice]
+                || w.required_capabilities != [PluginCapability::SmartRouteAdvice]
+                || !w.optional_capabilities.is_empty())
         {
             return Err(ContractError::InvalidManifest);
         }

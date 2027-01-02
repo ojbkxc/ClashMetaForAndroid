@@ -4,6 +4,9 @@ use lxseek_rust_plugin_package::{
     validate_transfer_response, ResponseError, ReviewedMarketOffer, MAX_DOWNLOAD_CHUNK, MAX_PACK,
 };
 use std::{io::Read, time::Duration};
+#[cfg(all(target_os = "linux", any(test, feature = "linux-transfer")))]
+#[allow(dead_code)]
+mod coordinator;
 use url::Url;
 const RELEASE_PREFIX: &str = "https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/";
 const CDN_PREFIX: &str =
@@ -484,75 +487,204 @@ mod tests {
                 MarketTarget::LinuxAmd64,
             )
             .unwrap();
-        offer
-            .revalidate(&market, Some(200), Some(committed))
-            .unwrap();
-        let pin = offer.pin();
+        use super::coordinator::*;
+        use std::cell::Cell;
+        struct FixtureAuthority<'a> {
+            scope: ConsentScope,
+            market: &'a MarketTrust,
+            trust: &'a TrustStore,
+            cp: &'a MarketCheckpointStore,
+            now: Cell<u64>,
+            active: Cell<bool>,
+            calls: Cell<u32>,
+            revoke_after: Cell<Option<u32>>,
+        }
+        impl NativeAuthority for FixtureAuthority<'_> {
+            fn authorized<T>(
+                &self,
+                scope: &ConsentScope,
+                op: impl FnOnce(
+                    &MarketTrust,
+                    &TrustStore,
+                    u64,
+                    &MarketCheckpointStore,
+                ) -> Result<T, TransferError>,
+            ) -> Result<T, TransferError> {
+                if scope != &self.scope || !self.active.get() {
+                    return Err(TransferError::Consent);
+                }
+                let count = self.calls.get() + 1;
+                self.calls.set(count);
+                if self.revoke_after.get() == Some(count) {
+                    self.active.set(false);
+                }
+                op(self.market, self.trust, self.now.get(), self.cp)
+            }
+            fn authorized_cancel<T>(
+                &self,
+                scope: &ConsentScope,
+                op: impl FnOnce() -> Result<T, TransferError>,
+            ) -> Result<T, TransferError> {
+                if scope != &self.scope {
+                    return Err(TransferError::Consent);
+                }
+                op()
+            }
+        }
         let total = pack.len();
-        let mut initial=format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nETag: \"one\"\r\nConnection: close\r\n\r\n").into_bytes();
-        initial.extend_from_slice(&pack);
-        let (url, h) = fixture(initial);
-        let mut body = admit_response(
-            request(&agent(false), &url, 0, total, None).unwrap(),
-            0,
-            total,
-            None,
-        )
-        .unwrap();
-        let mut stage = DownloadFileStage::begin(&stage_root, pin, committed, &trust).unwrap();
-        stage
-            .bind_response(body.status(), &body.headers(), pin, committed, &trust)
+        let scope = ConsentScope::new(&stage_root, &offer);
+        let authority = FixtureAuthority {
+            scope: scope.clone(),
+            market: &market,
+            trust: &trust,
+            cp: &cp,
+            now: Cell::new(200),
+            active: Cell::new(false),
+            calls: Cell::new(0),
+            revoke_after: Cell::new(None),
+        };
+        assert!(matches!(
+            TransferSession::start(scope.clone(), &offer, false, &authority, |_, _| panic!(
+                "unauthorized request"
+            )),
+            Err(TransferError::Consent)
+        ));
+        authority.active.set(true);
+        authority.now.set(1000);
+        assert!(matches!(
+            TransferSession::start(scope.clone(), &offer, false, &authority, |_, _| panic!(
+                "expired request"
+            )),
+            Err(TransferError::Market(MarketError::Time))
+        ));
+        authority.now.set(200);
+        let make_initial = || {
+            let mut initial=format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nETag: \"one\"\r\nConnection: close\r\n\r\n").into_bytes();
+            initial.extend_from_slice(&pack);
+            fixture(initial)
+        };
+        let (url, h) = make_initial();
+        let mut session =
+            TransferSession::start(scope.clone(), &offer, false, &authority, |offset, etag| {
+                admit_response(
+                    request(&agent(false), &url, offset, total, etag)?,
+                    offset,
+                    total,
+                    etag,
+                )
+            })
             .unwrap();
         let mut b = [0u8; 65536];
         let mut off = 0;
         while off < 65536 {
-            let limit = 65536 - off;
-            let n = body.read_chunk(&mut b[..limit]).unwrap();
+            let n = session.step(&mut b[..65536 - off], &authority).unwrap();
             assert!(n > 0);
-            stage.push(off, &b[..n], pin, committed, &trust).unwrap();
             off += n;
         }
-        stage.pause(pin, committed, &trust).unwrap();
-        drop(stage);
-        drop(body);
+        assert_eq!(session.pause(&authority).unwrap().committed, off);
         h.join().unwrap();
+        drop(authority);
         drop(cp);
         let cp = MarketCheckpointStore::open(&checkpoint_root).unwrap();
-        let committed = cp.checkpoint(&market).unwrap();
-        offer
-            .revalidate(&market, Some(201), Some(committed))
-            .unwrap();
-        let mut stage = DownloadFileStage::open(&stage_root, pin, committed, &trust).unwrap();
-        assert_eq!(stage.progress().committed, off);
-        let etag = stage.etag().unwrap().to_owned();
+        let authority = FixtureAuthority {
+            scope: scope.clone(),
+            market: &market,
+            trust: &trust,
+            cp: &cp,
+            now: Cell::new(201),
+            active: Cell::new(true),
+            calls: Cell::new(0),
+            revoke_after: Cell::new(None),
+        };
         let mut resume=format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nETag: \"one\"\r\nConnection: close\r\n\r\n",total-off,off,total-1,total).into_bytes();
         resume.extend_from_slice(&pack[off..]);
-        let (url, h) = fixture(resume);
-        let mut body = admit_response(
-            request(&agent(false), &url, off, total, Some(&etag)).unwrap(),
-            off,
-            total,
-            Some(&etag),
-        )
-        .unwrap();
-        stage
-            .bind_response(body.status(), &body.headers(), pin, committed, &trust)
+        let (url, h) = fixture(resume.clone());
+        let mut session =
+            TransferSession::start(scope.clone(), &offer, true, &authority, |offset, etag| {
+                assert_eq!(offset, off);
+                assert_eq!(etag, Some("\"one\""));
+                admit_response(
+                    request(&agent(false), &url, offset, total, etag)?,
+                    offset,
+                    total,
+                    etag,
+                )
+            })
             .unwrap();
-        loop {
-            let n = body.read_chunk(&mut b).unwrap();
-            if n == 0 {
-                break;
-            }
-            stage.push(off, &b[..n], pin, committed, &trust).unwrap();
-            off += n;
-        }
-        stage.seal_eof(pin, committed, &trust).unwrap();
-        assert_eq!(h.join().unwrap().contains("range: bytes=65536-\r\n"), true);
-        let (_, got) = stage
-            .finish(pin, committed, &trust)
+        // Revocation between actual network read and stage admission commits no bytes.
+        authority.revoke_after.set(Some(authority.calls.get() + 1));
+        assert!(matches!(
+            session.step(&mut b, &authority),
+            Err(TransferError::Consent)
+        ));
+        assert_eq!(session.progress().received, off);
+        drop(session);
+        h.join().unwrap();
+        authority.active.set(true);
+        authority.revoke_after.set(None);
+        let (url, h) = fixture(resume);
+        let mut session =
+            TransferSession::start(scope.clone(), &offer, true, &authority, |offset, etag| {
+                admit_response(
+                    request(&agent(false), &url, offset, total, etag)?,
+                    offset,
+                    total,
+                    etag,
+                )
+            })
+            .unwrap();
+        while session.step(&mut b, &authority).unwrap() != 0 {}
+        assert!(h.join().unwrap().contains("range: bytes=65536-\r\n"));
+        let (_, got) = session
+            .finish(&authority)
             .unwrap()
             .into_offer_bytes(&trust)
             .unwrap();
         assert_eq!(got, pack);
+        let cancel_root = root.join("cancel-stage");
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&cancel_root)
+            .unwrap();
+        let cancel_scope = ConsentScope::new(&cancel_root, &offer);
+        let authority = FixtureAuthority {
+            scope: cancel_scope.clone(),
+            market: &market,
+            trust: &trust,
+            cp: &cp,
+            now: Cell::new(201),
+            active: Cell::new(true),
+            calls: Cell::new(0),
+            revoke_after: Cell::new(None),
+        };
+        let (url, h) = make_initial();
+        let mut session = TransferSession::start(
+            cancel_scope.clone(),
+            &offer,
+            false,
+            &authority,
+            |offset, etag| {
+                admit_response(
+                    request(&agent(false), &url, offset, total, etag)?,
+                    offset,
+                    total,
+                    etag,
+                )
+            },
+        )
+        .unwrap();
+        session.step(&mut b, &authority).unwrap();
+        authority.active.set(false);
+        let cancelled = session.cancel(&authority).unwrap();
+        assert!(cancelled.cancelled);
+        assert_eq!(cancelled.committed, 0);
+        h.join().unwrap();
+        authority.active.set(true);
+        assert!(matches!(
+            TransferSession::start(cancel_scope, &offer, true, &authority, |_, _| panic!(
+                "cancelled request"
+            )),
+            Err(TransferError::Stage(_))
+        ));
     }
 }

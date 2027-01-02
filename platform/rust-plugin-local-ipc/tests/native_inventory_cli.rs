@@ -378,3 +378,31 @@ fn preexisting_endpoint_never_replaced() {
     assert_eq!(fs::read(f.socket()).unwrap(), b"foreign marker");
     f.assert_unchanged();
 }
+
+#[test]
+fn native_html_snapshot_uses_same_authorized_inventory() {
+    let f = Fixture::new();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_lxseek-plugin-inventory-helper"));
+    c.arg("--html")
+        .arg("--store")
+        .arg(f.store())
+        .arg("--trust")
+        .arg(f.root.join("trust.json"))
+        .arg("--trust-sha256")
+        .arg(&f.trust_sha)
+        .arg("--ipc-root")
+        .arg(f.ipc());
+    let o = tty(&mut c, true);
+    assert!(
+        o.status.success(),
+        "native HTML refused: {:?}",
+        o.status.code()
+    );
+    let h = String::from_utf8(o.stdout).unwrap();
+    assert!(h.contains(ID) && h.contains(&f.pack_sha));
+    assert!(
+        h.contains("Content-Security-Policy") && !h.contains("<script") && !h.contains("requestId")
+    );
+    assert!(!f.socket().exists());
+    f.assert_unchanged();
+}

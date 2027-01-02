@@ -585,3 +585,39 @@ fn existing_plugin_draft_can_be_manually_imported_as_untrusted_native_preview_on
         Some(Mode::Rule)
     );
 }
+
+#[test]
+fn smart_route_manifest_is_exclusive_and_cannot_negotiate_rank() {
+    let route = RANK.replace("rank_hint", "smart_route_advice");
+    let m = manifest(&route);
+    assert_eq!(m.entrypoints(), &[EntryPoint::SmartRouteAdvice]);
+    assert_eq!(
+        m.required_capabilities(),
+        &[PluginCapability::SmartRouteAdvice]
+    );
+    assert!(negotiate(
+        &m,
+        &host(&[EntryPoint::RankHint], &[PluginCapability::RankHint]),
+        &grant(&[PluginCapability::RankHint])
+    )
+    .is_err());
+    let offered = host(
+        &[EntryPoint::SmartRouteAdvice],
+        &[PluginCapability::SmartRouteAdvice],
+    );
+    let allowed = grant(&[PluginCapability::SmartRouteAdvice]);
+    assert!(negotiate(&m, &offered, &allowed)
+        .unwrap()
+        .allows(&m, EntryPoint::SmartRouteAdvice));
+    assert!(negotiate(&m, &offered, &grant(&[PluginCapability::RankHint])).is_err());
+    let mixed = route.replace(
+        "[\"smart_route_advice\"]",
+        "[\"rank_hint\",\"smart_route_advice\"]",
+    );
+    assert!(PluginManifestV1::decode_canonical(mixed.as_bytes()).is_err());
+    let mismatched = route.replace(
+        "\"entrypoints\":[\"smart_route_advice\"]",
+        "\"entrypoints\":[\"rank_hint\"]",
+    );
+    assert!(PluginManifestV1::decode_canonical(mismatched.as_bytes()).is_err());
+}

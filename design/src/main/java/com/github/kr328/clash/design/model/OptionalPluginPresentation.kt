@@ -12,7 +12,7 @@ class OptionalPluginPresentation(private val owner: String, private val session:
     enum class Capability { Hidden, ReadOnly, Manage }
     enum class Kind { DataPack, CoreWasm }
     enum class Abi { DataV1, Core1V1 }
-    enum class Permission { RankHint, ReadReviewedStatus, ProposeSetMode, ProposeSelectTarget, RequestConfiguredAigx }
+    enum class Permission { RankHint, ReadReviewedStatus, ProposeSetMode, ProposeSelectTarget, RequestConfiguredAigx, SmartRouteAdvice }
     enum class Installation { Installed, Disabled, NeedsRecovery }
     enum class Activation { Inactive, Starting, Active, Failed, Unknown }
     enum class Offer { Install, Update, Current, Unavailable }
@@ -206,6 +206,9 @@ class OptionalPluginPresentation(private val owner: String, private val session:
                 p.requiredPermissions.none { it in p.optionalPermissions } &&
                 (p.requiredPermissions+p.optionalPermissions).toSet()==p.permissions.toSet() &&
                 (p.kind != Kind.DataPack || p.permissions.isEmpty()) &&
+                (Permission.SmartRouteAdvice !in p.permissions ||
+                    (p.permissions == listOf(Permission.SmartRouteAdvice) &&
+                        p.requiredPermissions == p.permissions && p.optionalPermissions.isEmpty())) &&
                 p.abi == if (p.kind == Kind.DataPack) Abi.DataV1 else Abi.Core1V1)
             return p.copy(permissions = frozen(p.permissions.sortedBy { it.name }),
                 requiredPermissions=frozen(p.requiredPermissions.sortedBy { it.name }),
@@ -234,6 +237,10 @@ class OptionalPluginPresentation(private val owner: String, private val session:
                         (installed.state == Installation.Installed || a.state == Activation.Inactive || a.state == Activation.Unknown))
                 }
                 require(listOfNotNull(c?.pack, i?.pack).all { it.kind == r.kind })
+                if (listOfNotNull(c?.pack, i?.pack).any { Permission.SmartRouteAdvice in it.permissions }) {
+                    // A dedicated signed worker is not available yet.
+                    require(r.managementOnly && a == null && Action.Enable !in r.actions)
+                }
                 require(i?.state != Installation.NeedsRecovery || r.actions.isEmpty())
                 if (Action.Install in r.actions) require(i == null && c?.offer == Offer.Install)
                 if (Action.Update in r.actions) require(i?.pack != null && c?.offer == Offer.Update &&
