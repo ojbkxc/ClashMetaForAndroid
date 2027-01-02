@@ -290,6 +290,12 @@ impl std::fmt::Debug for ProfileMeta {
     }
 }
 
+enum LocalRouteOp<'a> {
+    Upsert(crate::local_routes::LocalRouteRule),
+    Remove { kind: &'a str, pattern: &'a str },
+    Clear,
+}
+
 #[derive(Clone, Debug)]
 pub struct ProfileStore {
     data_dir: PathBuf,
@@ -578,10 +584,11 @@ impl ProfileStore {
         Ok(meta.local_routes)
     }
 
-    pub fn upsert_local_route(
+    #[inline(never)]
+    fn mutate_local_routes(
         &self,
         id: &str,
-        rule: crate::local_routes::LocalRouteRule,
+        op: LocalRouteOp<'_>,
     ) -> Result<Vec<crate::local_routes::LocalRouteRule>, String> {
         validate_profile_id(id)?;
         let mut list = self.list();
@@ -589,25 +596,43 @@ impl ProfileStore {
             .iter_mut()
             .find(|p| p.id == id)
             .ok_or_else(|| "配置不存在".to_string())?;
-        if let Some(existing) = meta
-            .local_routes
-            .iter_mut()
-            .find(|r| r.same_key(&rule.kind, &rule.pattern))
-        {
-            existing.target = rule.target;
-            existing.pattern = rule.pattern;
-        } else {
-            if meta.local_routes.len() >= crate::local_routes::MAX_LOCAL_ROUTES {
-                return Err(format!(
-                    "单个配置最多保存 {} 条本地分流规则",
-                    crate::local_routes::MAX_LOCAL_ROUTES
-                ));
+        match op {
+            LocalRouteOp::Upsert(rule) => {
+                if let Some(existing) = meta
+                    .local_routes
+                    .iter_mut()
+                    .find(|r| r.same_key(&rule.kind, &rule.pattern))
+                {
+                    existing.target = rule.target;
+                    existing.pattern = rule.pattern;
+                } else {
+                    if meta.local_routes.len() >= crate::local_routes::MAX_LOCAL_ROUTES {
+                        return Err(format!(
+                            "单个配置最多保存 {} 条本地分流规则",
+                            crate::local_routes::MAX_LOCAL_ROUTES
+                        ));
+                    }
+                    meta.local_routes.push(rule);
+                }
             }
-            meta.local_routes.push(rule);
+            LocalRouteOp::Remove { kind, pattern } => {
+                meta.local_routes.retain(|r| !r.same_key(kind, pattern));
+            }
+            LocalRouteOp::Clear => {
+                meta.local_routes.clear();
+            }
         }
         let result = meta.local_routes.clone();
         self.save_index(&list)?;
         Ok(result)
+    }
+
+    pub fn upsert_local_route(
+        &self,
+        id: &str,
+        rule: crate::local_routes::LocalRouteRule,
+    ) -> Result<Vec<crate::local_routes::LocalRouteRule>, String> {
+        self.mutate_local_routes(id, LocalRouteOp::Upsert(rule))
     }
 
     pub fn remove_local_route(
@@ -616,31 +641,14 @@ impl ProfileStore {
         kind: &str,
         pattern: &str,
     ) -> Result<Vec<crate::local_routes::LocalRouteRule>, String> {
-        validate_profile_id(id)?;
-        let mut list = self.list();
-        let meta = list
-            .iter_mut()
-            .find(|p| p.id == id)
-            .ok_or_else(|| "配置不存在".to_string())?;
-        meta.local_routes.retain(|r| !r.same_key(kind, pattern));
-        let result = meta.local_routes.clone();
-        self.save_index(&list)?;
-        Ok(result)
+        self.mutate_local_routes(id, LocalRouteOp::Remove { kind, pattern })
     }
 
     pub fn clear_local_routes(
         &self,
         id: &str,
     ) -> Result<Vec<crate::local_routes::LocalRouteRule>, String> {
-        validate_profile_id(id)?;
-        let mut list = self.list();
-        let meta = list
-            .iter_mut()
-            .find(|p| p.id == id)
-            .ok_or_else(|| "配置不存在".to_string())?;
-        meta.local_routes.clear();
-        self.save_index(&list)?;
-        Ok(Vec::new())
+        self.mutate_local_routes(id, LocalRouteOp::Clear)
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {

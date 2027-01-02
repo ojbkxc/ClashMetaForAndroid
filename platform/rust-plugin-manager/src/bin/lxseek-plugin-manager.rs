@@ -8,8 +8,9 @@ fn main() {
 mod linux {
     use lxseek_rust_plugin_manager::*;
     use lxseek_rust_plugin_package::*;
-    use serde::{Deserialize, Serialize};
+    use serde::{Deserialize, Deserializer, Serialize};
     use std::{
+        fmt,
         fs::{self, OpenOptions},
         io::{Read, Write},
         os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -21,20 +22,91 @@ mod linux {
         Commands:\n  list [SOURCE ABS_LXWP]\n  install ID SOURCE ABS_LXWP\n  update ID SOURCE ABS_LXWP\n  disable ID\n  reopen ID\n  rollback ID TARGET_PACK_SHA256\n  remove ID\n\
         Metadata only; no plugin execution. Mutations require an interactive terminal.\n\
         Exit codes: 0 verified result, 2 invalid input, 3 denied/expired, 4 unavailable/unverified, 5 conflict/busy, 6 recovery required or result unknown.\n";
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
+    fn set_once<T, E: serde::de::Error>(slot: &mut Option<T>, value: T) -> Result<(), E> {
+        if slot.is_some() {
+            return Err(E::custom("duplicate field"));
+        }
+        *slot = Some(value);
+        Ok(())
+    }
     struct TrustFile {
         schema_version: u32,
         sources: Vec<Source>,
     }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
+    impl<'de> Deserialize<'de> for TrustFile {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            use serde::de::{Error, MapAccess, Visitor};
+            struct TrustVisitor;
+            impl<'de> Visitor<'de> for TrustVisitor {
+                type Value = TrustFile;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("trust file object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<TrustFile, A::Error> {
+                    let mut schema_version = None;
+                    let mut sources = None;
+                    while let Some(key) = map.next_key::<String>()? {
+                        match key.as_str() {
+                            "schema_version" => set_once(&mut schema_version, map.next_value()?)?,
+                            "sources" => set_once(&mut sources, map.next_value()?)?,
+                            _ => return Err(A::Error::custom("unknown field")),
+                        }
+                    }
+                    Ok(TrustFile {
+                        schema_version: schema_version
+                            .ok_or_else(|| A::Error::custom("missing field"))?,
+                        sources: sources.ok_or_else(|| A::Error::custom("missing field"))?,
+                    })
+                }
+            }
+            deserializer.deserialize_map(TrustVisitor)
+        }
+    }
     struct Source {
         source_id: String,
         signer_id: String,
         public_key_hex: String,
         allowed_ids: Vec<String>,
         revoked: bool,
+    }
+    impl<'de> Deserialize<'de> for Source {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            use serde::de::{Error, MapAccess, Visitor};
+            struct SourceVisitor;
+            impl<'de> Visitor<'de> for SourceVisitor {
+                type Value = Source;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("trust source object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Source, A::Error> {
+                    let mut source_id = None;
+                    let mut signer_id = None;
+                    let mut public_key_hex = None;
+                    let mut allowed_ids = None;
+                    let mut revoked = None;
+                    while let Some(key) = map.next_key::<String>()? {
+                        match key.as_str() {
+                            "source_id" => set_once(&mut source_id, map.next_value()?)?,
+                            "signer_id" => set_once(&mut signer_id, map.next_value()?)?,
+                            "public_key_hex" => set_once(&mut public_key_hex, map.next_value()?)?,
+                            "allowed_ids" => set_once(&mut allowed_ids, map.next_value()?)?,
+                            "revoked" => set_once(&mut revoked, map.next_value()?)?,
+                            _ => return Err(A::Error::custom("unknown field")),
+                        }
+                    }
+                    Ok(Source {
+                        source_id: source_id.ok_or_else(|| A::Error::custom("missing field"))?,
+                        signer_id: signer_id.ok_or_else(|| A::Error::custom("missing field"))?,
+                        public_key_hex: public_key_hex
+                            .ok_or_else(|| A::Error::custom("missing field"))?,
+                        allowed_ids: allowed_ids
+                            .ok_or_else(|| A::Error::custom("missing field"))?,
+                        revoked: revoked.ok_or_else(|| A::Error::custom("missing field"))?,
+                    })
+                }
+            }
+            deserializer.deserialize_map(SourceVisitor)
+        }
     }
     struct Args {
         root: PathBuf,
@@ -245,12 +317,8 @@ mod linux {
     mod hex_util;
 
     fn request_id() -> Result<String, Failure> {
-        let mut bytes = [0u8; 16];
-        getrandom::getrandom(&mut bytes).map_err(|_| Failure::Unavailable)?;
-        if bytes == [0; 16] {
-            return Err(Failure::Unavailable);
-        }
-        Ok(hex_util::hex_lower(&bytes))
+        hex_util::random_nonzero_hex::<16>(|bytes| getrandom::getrandom(bytes).is_ok())
+            .ok_or(Failure::Unavailable)
     }
     #[inline(never)]
     fn write_stdout_line(bytes: &[u8]) -> Result<(), Failure> {

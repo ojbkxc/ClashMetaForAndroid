@@ -81,10 +81,10 @@ impl ReadSession {
             uid: self.grant.uid,
             // SAFETY: no pointers or side effects.
             pid: unsafe { libc::getpid() },
-            dir_dev: self.socket.dir.dev,
-            dir_ino: self.socket.dir.ino,
-            socket_dev: self.socket.dev,
-            socket_ino: self.socket.ino,
+            dir_dev: self.socket.0.dir().dev(),
+            dir_ino: self.socket.0.dir().ino(),
+            socket_dev: self.socket.0.dev(),
+            socket_ino: self.socket.0.ino(),
             expires_ns: start
                 .checked_add(remaining_ns)
                 .ok_or(IpcError::Unavailable)?,
@@ -118,7 +118,7 @@ struct Endpoint {
 impl Endpoint {
     fn from_handoff(root: &Path, h: &Handoff) -> Result<Self, IpcError> {
         let dir = SecureDir::open(root, h.uid)?;
-        if (dir.dev, dir.ino) != (h.dir_dev, h.dir_ino) {
+        if (dir.0.dev(), dir.0.ino()) != (h.dir_dev, h.dir_ino) {
             return Err(IpcError::UnsafeEndpoint);
         }
         let endpoint = Self {
@@ -134,7 +134,7 @@ impl Endpoint {
         self.dir.check()?;
         let m = fs::symlink_metadata(&self.path).map_err(|_| IpcError::UnsafeEndpoint)?;
         if !m.file_type().is_socket()
-            || m.uid() != self.dir.uid
+            || m.uid() != self.dir.0.uid()
             || m.nlink() != 1
             || m.mode() & 0o7777 != 0o600
             || (m.dev(), m.ino()) != (self.dev, self.ino)
@@ -205,26 +205,8 @@ impl ClientLease {
         Ok(())
     }
     fn verify_peer(&self, stream: &UnixStream) -> Result<(), IpcError> {
-        let mut cred = libc::ucred {
-            pid: 0,
-            uid: 0,
-            gid: 0,
-        };
-        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-        // SAFETY: kernel SO_PEERCRED ABI with live socket and writable exact struct.
-        if unsafe {
-            libc::getsockopt(
-                stream.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_PEERCRED,
-                (&mut cred as *mut libc::ucred).cast(),
-                &mut len,
-            )
-        } != 0
-            || len as usize != std::mem::size_of::<libc::ucred>()
-            || cred.uid != self.uid
-            || cred.pid != self.pid
-        {
+        let cred = super::linux_ipc_util::peer_credentials(stream).ok_or(IpcError::Unauthorized)?;
+        if cred.uid != self.uid || cred.pid != self.pid {
             return Err(IpcError::Unauthorized);
         }
         Ok(())

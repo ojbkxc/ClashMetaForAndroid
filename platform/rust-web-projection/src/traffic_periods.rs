@@ -56,13 +56,13 @@ pub struct Day {
     month: u8,
     day: u8,
 }
+#[path = "../../rust-shared/calendar_util.rs"]
+mod calendar_util;
+
 impl Day {
     pub fn new(year: u16, month: u8, day: u8) -> Result<Self> {
-        if !(1970..=9999).contains(&year)
-            || !(1..=12).contains(&month)
-            || day == 0
-            || day > month_days(year, month)
-        {
+        let max = calendar_util::month_days(year, month).ok_or(ProjectionError::InvalidData)?;
+        if !(1970..=9999).contains(&year) || day == 0 || day > max {
             return Err(ProjectionError::InvalidData);
         }
         Ok(Self { year, month, day })
@@ -76,16 +76,6 @@ impl Day {
 
     pub fn key(self) -> u32 {
         u32::from(self.year) * 10_000 + u32::from(self.month) * 100 + u32::from(self.day)
-    }
-}
-fn month_days(year: u16, month: u8) -> u8 {
-    match month {
-        4 | 6 | 9 | 11 => 30,
-        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
-            29
-        }
-        2 => 28,
-        _ => 31,
     }
 }
 
@@ -130,21 +120,11 @@ impl DayRange {
             Period::Today => (today, today),
             Period::ThisMonth => (Day::new(today.year, today.month, 1)?, today),
             Period::LastMonth => {
-                let (year, month) = if today.month == 1 {
-                    (
-                        today
-                            .year
-                            .checked_sub(1)
-                            .ok_or(ProjectionError::InvalidData)?,
-                        12,
-                    )
-                } else {
-                    (today.year, today.month - 1)
-                };
-                (
-                    Day::new(year, month, 1)?,
-                    Day::new(year, month, month_days(year, month))?,
-                )
+                let (year, month) = calendar_util::prev_month(today.year, today.month)
+                    .ok_or(ProjectionError::InvalidData)?;
+                let last_day =
+                    calendar_util::month_days(year, month).ok_or(ProjectionError::InvalidData)?;
+                (Day::new(year, month, 1)?, Day::new(year, month, last_day)?)
             }
         };
         Ok(Self {

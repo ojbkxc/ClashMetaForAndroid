@@ -3,8 +3,9 @@
 //! guest entrypoint or mutation capability. The host supplies reviewed IDs.
 use crate::{Digest, VerifiedPluginPack};
 use lxseek_rust_plugin_contract::{PluginAbi, PluginKind};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
+use std::fmt;
 
 pub const MAX_CATALOG_PAYLOAD: usize = 256 * 1024;
 pub const MAX_LABEL_ROWS: usize = 1024;
@@ -68,13 +69,10 @@ fn label(value: &str) -> bool {
     // names; a supplemental plugin label may not contain URL/path syntax.
     bounded_plain_text(value) && !value.contains(['.', '/'])
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LabelLocale {
-    #[serde(rename = "en")]
     En,
-    #[serde(rename = "zh-Hans")]
     ZhHans,
-    #[serde(rename = "zh-Hant")]
     ZhHant,
 }
 impl LabelLocale {
@@ -86,24 +84,140 @@ impl LabelLocale {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+impl Serialize for LabelLocale {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+impl<'de> Deserialize<'de> for LabelLocale {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "en" => Ok(Self::En),
+            "zh-Hans" => Ok(Self::ZhHans),
+            "zh-Hant" => Ok(Self::ZhHant),
+            _ => Err(serde::de::Error::custom("invalid locale")),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DataKind {
     ServiceCatalogPresentation,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+impl<'de> Deserialize<'de> for DataKind {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if String::deserialize(deserializer)? == "service_catalog_presentation" {
+            Ok(Self::ServiceCatalogPresentation)
+        } else {
+            Err(serde::de::Error::custom("invalid data kind"))
+        }
+    }
+}
+fn set_once<T, E: serde::de::Error>(slot: &mut Option<T>, value: T) -> Result<(), E> {
+    if slot.is_some() {
+        return Err(E::custom("duplicate field"));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct Row {
     service_id: String,
     locale: LabelLocale,
     label: String,
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+impl<'de> Deserialize<'de> for Row {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+        struct RowVisitor;
+        impl<'de> Visitor<'de> for RowVisitor {
+            type Value = Row;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("label row object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Row, A::Error> {
+                let mut service_id = None;
+                let mut locale = None;
+                let mut label = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "service_id" => set_once(&mut service_id, map.next_value()?)?,
+                        "locale" => set_once(&mut locale, map.next_value()?)?,
+                        "label" => set_once(&mut label, map.next_value()?)?,
+                        _ => return Err(A::Error::custom("unknown field")),
+                    }
+                }
+                Ok(Row {
+                    service_id: service_id.ok_or_else(|| A::Error::custom("missing field"))?,
+                    locale: locale.ok_or_else(|| A::Error::custom("missing field"))?,
+                    label: label.ok_or_else(|| A::Error::custom("missing field"))?,
+                })
+            }
+        }
+        deserializer.deserialize_map(RowVisitor)
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct Payload {
     schema_version: u32,
     kind: DataKind,
     entries: Vec<Row>,
+}
+impl<'de> Deserialize<'de> for Payload {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+        struct PayloadVisitor;
+        impl<'de> Visitor<'de> for PayloadVisitor {
+            type Value = Payload;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("data catalog payload object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Payload, A::Error> {
+                let mut schema_version = None;
+                let mut kind = None;
+                let mut entries = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "schema_version" => set_once(&mut schema_version, map.next_value()?)?,
+                        "kind" => set_once(&mut kind, map.next_value()?)?,
+                        "entries" => set_once(&mut entries, map.next_value()?)?,
+                        _ => return Err(A::Error::custom("unknown field")),
+                    }
+                }
+                Ok(Payload {
+                    schema_version: schema_version
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    kind: kind.ok_or_else(|| A::Error::custom("missing field"))?,
+                    entries: entries.ok_or_else(|| A::Error::custom("missing field"))?,
+                })
+            }
+        }
+        deserializer.deserialize_map(PayloadVisitor)
+    }
+}
+
+#[inline(never)]
+fn encode_payload_canonical(p: &Payload) -> Vec<u8> {
+    use fmt::Write as _;
+    let mut out = String::with_capacity(64 + p.entries.len().saturating_mul(64));
+    let _ = write!(
+        out,
+        "{{\"schema_version\":{},\"kind\":\"service_catalog_presentation\",\"entries\":[",
+        p.schema_version
+    );
+    for (i, r) in p.entries.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"service_id\":\"{}\",\"locale\":\"{}\",\"label\":\"{}\"}}",
+            r.service_id,
+            r.locale.as_str(),
+            r.label
+        );
+    }
+    out.push_str("]}");
+    out.into_bytes()
 }
 
 fn decode(pack: &VerifiedPluginPack<'_>) -> Result<Payload, DataCatalogError> {
@@ -121,6 +235,7 @@ fn decode(pack: &VerifiedPluginPack<'_>) -> Result<Payload, DataCatalogError> {
         return Err(DataCatalogError::Size);
     }
     let value: Payload = serde_json::from_slice(bytes).map_err(|_| DataCatalogError::Format)?;
+    let _ = value.kind;
     if value.schema_version != 1 || value.entries.is_empty() || value.entries.len() > MAX_LABEL_ROWS
     {
         return Err(DataCatalogError::Format);
@@ -135,7 +250,7 @@ fn decode(pack: &VerifiedPluginPack<'_>) -> Result<Payload, DataCatalogError> {
     {
         return Err(DataCatalogError::Format);
     }
-    if serde_json::to_vec(&value).map_err(|_| DataCatalogError::Format)? != bytes {
+    if encode_payload_canonical(&value) != bytes {
         return Err(DataCatalogError::NonCanonical);
     }
     Ok(value)

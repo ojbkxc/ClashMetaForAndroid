@@ -108,12 +108,8 @@ pub(super) fn top_connections(rows: &[Value], limit: usize) -> Vec<&Value> {
     if limit == 0 { return Vec::new(); }
     let mut ranked: Vec<_> = rows.iter().enumerate()
         .map(|(index,row)| (std::cmp::Reverse(row_total(row)), index, row)).collect();
-    let key = |item: &(std::cmp::Reverse<u128>,usize,&Value)| (item.0,item.1);
-    if ranked.len() > limit {
-        ranked.select_nth_unstable_by_key(limit,key);
-        ranked.truncate(limit);
-    }
-    ranked.sort_unstable_by_key(key);
+    ranked.sort_unstable_by_key(|item| (item.0, item.1));
+    ranked.truncate(limit);
     ranked.into_iter().map(|(_,_,row)|row).collect()
 }
 

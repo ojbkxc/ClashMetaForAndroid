@@ -10,12 +10,12 @@ use lxseek_rust_web_projection::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
-    fs::{self, File, OpenOptions},
+    fs,
     io::{self, Read, Write},
     os::{
         fd::AsRawFd,
         unix::{
-            fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+            fs::{FileTypeExt, MetadataExt, PermissionsExt},
             net::{UnixListener, UnixStream},
         },
     },
@@ -174,102 +174,33 @@ impl Drop for LocalReadGrant {
     }
 }
 
-struct SecureDir {
-    file: File,
-    path: PathBuf,
-    dev: u64,
-    ino: u64,
-    uid: u32,
-}
+#[path = "../../rust-shared/linux_ipc_util.rs"]
+mod linux_ipc_util;
+
+struct SecureDir(linux_ipc_util::SecureDir);
 impl SecureDir {
     fn open(path: &Path, uid: u32) -> Result<Self, IpcError> {
-        if !path.is_absolute()
-            || path
-                .canonicalize()
-                .map_err(|_| IpcError::InvalidDirectory)?
-                != path
-        {
-            return Err(IpcError::InvalidDirectory);
-        }
-        // All ancestors must be trusted owners and cannot be shared writable
-        // except sticky directories (like /tmp). No symlink ancestry.
-        for p in path.ancestors().skip(1) {
-            let m = fs::symlink_metadata(p).map_err(|_| IpcError::InvalidDirectory)?;
-            if !m.is_dir()
-                || (m.uid() != 0 && m.uid() != uid)
-                || (m.mode() & 0o022 != 0 && m.mode() & 0o1000 == 0)
-            {
-                return Err(IpcError::InvalidDirectory);
-            }
-        }
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(path)
-            .map_err(|_| IpcError::InvalidDirectory)?;
-        let m = file.metadata().map_err(|_| IpcError::InvalidDirectory)?;
-        if !m.is_dir() || m.uid() != uid || m.mode() & 0o777 != 0o700 {
-            return Err(IpcError::InvalidDirectory);
-        }
-        let dir = Self {
-            file,
-            path: path.to_path_buf(),
-            dev: m.dev(),
-            ino: m.ino(),
-            uid,
-        };
-        dir.check()?;
-        Ok(dir)
+        linux_ipc_util::SecureDir::open(path, uid, 0o777)
+            .map(Self)
+            .map_err(|_| IpcError::InvalidDirectory)
     }
     fn check(&self) -> Result<(), IpcError> {
-        let a = self.file.metadata().map_err(|_| IpcError::UnsafeEndpoint)?;
-        let b = fs::symlink_metadata(&self.path).map_err(|_| IpcError::UnsafeEndpoint)?;
-        for m in [a, b] {
-            if !m.is_dir()
-                || m.uid() != self.uid
-                || m.mode() & 0o777 != 0o700
-                || (m.dev(), m.ino()) != (self.dev, self.ino)
-            {
-                return Err(IpcError::UnsafeEndpoint);
-            }
-        }
-        Ok(())
+        self.0.check().map_err(|_| IpcError::UnsafeEndpoint)
     }
 }
-struct SocketPath {
-    dir: SecureDir,
-    path: PathBuf,
-    dev: u64,
-    ino: u64,
-}
+struct SocketPath(linux_ipc_util::SocketPath);
 impl SocketPath {
+    fn new(dir: SecureDir, path: PathBuf, dev: u64, ino: u64) -> Self {
+        Self(linux_ipc_util::SocketPath::new(dir.0, path, dev, ino))
+    }
     fn identity(&self) -> Result<fs::Metadata, IpcError> {
-        self.dir.check()?;
-        let m = fs::symlink_metadata(&self.path).map_err(|_| IpcError::UnsafeEndpoint)?;
-        if !m.file_type().is_socket()
-            || m.uid() != self.dir.uid
-            || (m.dev(), m.ino()) != (self.dev, self.ino)
-            || m.nlink() != 1
-        {
-            return Err(IpcError::UnsafeEndpoint);
-        }
-        Ok(m)
+        self.0.identity().map_err(|_| IpcError::UnsafeEndpoint)
     }
     fn check(&self) -> Result<(), IpcError> {
-        if self.identity()?.mode() & 0o777 != 0o600 {
-            return Err(IpcError::UnsafeEndpoint);
-        }
-        Ok(())
+        self.0.check(0o777).map_err(|_| IpcError::UnsafeEndpoint)
     }
-}
-impl Drop for SocketPath {
-    fn drop(&mut self) {
-        // Never unlink a pre-existing socket, replaced inode, symlink or
-        // unrelated path. If identity became uncertain leave it for explicit
-        // operator review, rather than guessing a stale socket is ours.
-        if self.identity().is_ok() {
-            let _ = fs::remove_file(&self.path);
-        }
+    fn path(&self) -> &Path {
+        self.0.path()
     }
 }
 
@@ -311,16 +242,11 @@ impl ReadSession {
             _ => IpcError::Io,
         })?;
         let m = fs::symlink_metadata(&path).map_err(|_| IpcError::UnsafeEndpoint)?;
-        let socket = SocketPath {
-            dir,
-            path,
-            dev: m.dev(),
-            ino: m.ino(),
-        };
+        let socket = SocketPath::new(dir, path, m.dev(), m.ino());
         socket.identity()?;
         // The socket is created in a verified 0700 directory; no other UID
         // can traverse even the short window before mode is reduced to 0600.
-        fs::set_permissions(&socket.path, fs::Permissions::from_mode(0o600))
+        fs::set_permissions(socket.path(), fs::Permissions::from_mode(0o600))
             .map_err(|_| IpcError::UnsafeEndpoint)?;
         socket.check()?;
         listener.set_nonblocking(true).map_err(|_| IpcError::Io)?;
@@ -333,7 +259,7 @@ impl ReadSession {
         })
     }
     pub fn socket_path(&self) -> &Path {
-        &self.socket.path
+        self.socket.path()
     }
 
     /// Returns only a local delivery result; on rejection the peer sees EOF
@@ -622,47 +548,20 @@ fn peer_uid(stream: &UnixStream) -> Result<u32, IpcError> {
 }
 
 fn peer_credentials(stream: &UnixStream) -> Result<libc::ucred, IpcError> {
-    let mut credentials = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut size = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: kernel fills a valid bounded ucred struct for this exact socket.
-    let result = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut credentials as *mut libc::ucred).cast(),
-            &mut size,
-        )
-    };
-    if result != 0 || size as usize != std::mem::size_of::<libc::ucred>() || credentials.pid <= 0 {
-        return Err(IpcError::Unauthorized);
-    }
-    Ok(credentials)
+    linux_ipc_util::peer_credentials(stream).ok_or(IpcError::Unauthorized)
 }
 fn pause() {
     std::thread::sleep(Duration::from_millis(5));
 }
 fn read_exact_bounded(
     stream: &mut UnixStream,
-    mut dest: &mut [u8],
+    dest: &mut [u8],
     g: &LocalReadGrant,
     due: Instant,
 ) -> Result<(), IpcError> {
-    while !dest.is_empty() {
-        g.active(due)?;
-        match stream.read(dest) {
-            Ok(0) => return Err(IpcError::BadRequest),
-            Ok(n) => dest = &mut dest[n..],
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => pause(),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return Err(IpcError::Io),
-        }
-    }
-    Ok(())
+    linux_ipc_util::read_exact_bounded(stream, dest, 5, IpcError::BadRequest, IpcError::Io, || {
+        g.active(due).map(|_| ())
+    })
 }
 fn read_request(
     stream: &mut UnixStream,

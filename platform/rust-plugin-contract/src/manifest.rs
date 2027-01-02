@@ -223,7 +223,7 @@ impl Ceilings {
 }
 
 impl PluginKind {
-    const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::CoreWasm => "core_wasm",
             Self::DataPack => "data_pack",
@@ -231,7 +231,7 @@ impl PluginKind {
     }
 }
 impl PluginAbi {
-    const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Core1V1 => "core1_v1",
             Self::DataV1 => "data_v1",

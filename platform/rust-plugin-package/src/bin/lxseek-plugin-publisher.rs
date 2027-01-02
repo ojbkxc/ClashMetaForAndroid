@@ -9,7 +9,6 @@ fn main() {
 mod linux {
     use lxseek_rust_plugin_contract::{PluginId, PluginManifestV1};
     use lxseek_rust_plugin_package::*;
-    use serde::Serialize;
     use sha2::{Digest as _, Sha256};
     use std::{
         ffi::{CString, OsStr},
@@ -474,27 +473,6 @@ mod linux {
         }
         Ok(())
     }
-    #[derive(Serialize)]
-    struct Receipt<'a> {
-        operation: &'static str,
-        source_id: &'a str,
-        id: &'a str,
-        version: &'a str,
-        kind: lxseek_rust_plugin_contract::PluginKind,
-        abi: lxseek_rust_plugin_contract::PluginAbi,
-        signer_id: &'a str,
-        signer_key_sha256: String,
-        manifest_sha256: String,
-        source_sha256: &'a str,
-        license: &'a str,
-        payload_sha256: &'a str,
-        payload_bytes: u32,
-        output_sha256: String,
-        output_bytes: usize,
-        signature_verified: bool,
-        published: bool,
-        execution_verified: bool,
-    }
     fn emit(
         c: &Context,
         m: &PluginManifestV1,
@@ -503,35 +481,39 @@ mod linux {
         signed: bool,
         written: bool,
     ) -> Result<(), Failure> {
-        let r = Receipt {
-            operation,
-            source_id: c.source.as_str(),
-            id: m.id().as_str(),
-            version: m.version().as_str(),
-            kind: m.kind(),
-            abi: m.abi(),
-            signer_id: m.signer_id().as_str(),
-            signer_key_sha256: c.key_digest.hex(),
-            manifest_sha256: c.manifest_digest.hex(),
-            source_sha256: m.source_sha256().as_str(),
-            license: m.license().as_str(),
-            payload_sha256: m.payload_sha256().as_str(),
-            payload_bytes: m.payload_bytes(),
-            output_sha256: Digest::of(output).hex(),
-            output_bytes: output.len(),
-            signature_verified: signed,
-            published: false,
-            execution_verified: false,
-        };
+        use std::fmt::Write as _;
         let failure = if written {
             Failure::Uncertain
         } else {
             Failure::Unavailable
         };
-        let encoded = serde_json::to_vec(&r).map_err(|_| failure)?;
+        let mut encoded = String::with_capacity(640);
+        let _ = write!(
+            encoded,
+            "{{\"operation\":\"{}\",\"source_id\":\"{}\",\"id\":\"{}\",\"version\":\"{}\",\
+\"kind\":\"{}\",\"abi\":\"{}\",\"signer_id\":\"{}\",\"signer_key_sha256\":\"{}\",\
+\"manifest_sha256\":\"{}\",\"source_sha256\":\"{}\",\"license\":\"{}\",\
+\"payload_sha256\":\"{}\",\"payload_bytes\":{},\"output_sha256\":\"{}\",\
+\"output_bytes\":{},\"signature_verified\":{},\"published\":false,\"execution_verified\":false}}\n",
+            operation,
+            c.source.as_str(),
+            m.id().as_str(),
+            m.version().as_str(),
+            m.kind().as_str(),
+            m.abi().as_str(),
+            m.signer_id().as_str(),
+            c.key_digest.hex(),
+            c.manifest_digest.hex(),
+            m.source_sha256().as_str(),
+            m.license().as_str(),
+            m.payload_sha256().as_str(),
+            m.payload_bytes(),
+            Digest::of(output).hex(),
+            output.len(),
+            signed,
+        );
         let mut out = std::io::stdout().lock();
-        out.write_all(&encoded)
-            .and_then(|_| out.write_all(b"\n"))
+        out.write_all(encoded.as_bytes())
             .and_then(|_| out.flush())
             .map_err(|_| failure)
     }

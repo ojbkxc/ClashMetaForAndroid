@@ -31,6 +31,9 @@ pub(crate) struct Day {
     day: u8,
 }
 
+#[path = "../../rust-shared/calendar_util.rs"]
+mod calendar_util;
+
 impl Day {
     pub(crate) fn parse(raw: &str) -> Result<Self, HistoryError> {
         let bytes = raw.as_bytes();
@@ -42,7 +45,7 @@ impl Day {
         let year = raw[..4].parse::<u16>().map_err(|_| HistoryError::InvalidDate)?;
         let month = raw[5..7].parse::<u8>().map_err(|_| HistoryError::InvalidDate)?;
         let day = raw[8..].parse::<u8>().map_err(|_| HistoryError::InvalidDate)?;
-        let max = month_days(year, month).ok_or(HistoryError::InvalidDate)?;
+        let max = calendar_util::month_days(year, month).ok_or(HistoryError::InvalidDate)?;
         if !(1..=max).contains(&day) {
             return Err(HistoryError::InvalidDate);
         }
@@ -51,17 +54,6 @@ impl Day {
 
     pub(crate) fn wire(self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
-    }
-}
-
-fn month_days(year: u16, month: u8) -> Option<u8> {
-    if !(1..=9999).contains(&year) { return None; }
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => Some(31),
-        4 | 6 | 9 | 11 => Some(30),
-        2 => Some(if leap { 29 } else { 28 }),
-        _ => None,
     }
 }
 
@@ -86,10 +78,10 @@ pub(crate) struct CalendarAnchor {
 pub(crate) fn utc_anchor(seconds: u64) -> Result<CalendarAnchor, HistoryError> {
     let mut days = seconds / 86_400;
     for year in 1970..=9999u16 {
-        let year_days = if month_days(year, 2) == Some(29) { 366 } else { 365 };
+        let year_days = if calendar_util::is_leap_year(year) { 366 } else { 365 };
         if days >= year_days { days -= year_days; continue; }
         for month in 1..=12 {
-            let span = u64::from(month_days(year, month).ok_or(HistoryError::InvalidDate)?);
+            let span = u64::from(calendar_util::month_days(year, month).ok_or(HistoryError::InvalidDate)?);
             if days < span {
                 return Ok(CalendarAnchor {
                     today: Day { year, month, day: (days + 1) as u8 },
@@ -115,12 +107,9 @@ impl Period {
             Self::Today => Ok(Window { from: today, to: today }),
             Self::ThisMonth => Ok(Window { from: Day { day: 1, ..today }, to: today }),
             Self::LastMonth => {
-                let (year, month) = if today.month == 1 {
-                    (today.year.checked_sub(1).ok_or(HistoryError::InvalidDate)?, 12)
-                } else {
-                    (today.year, today.month - 1)
-                };
-                let day = month_days(year, month).ok_or(HistoryError::InvalidDate)?;
+                let (year, month) =
+                    calendar_util::prev_month(today.year, today.month).ok_or(HistoryError::InvalidDate)?;
+                let day = calendar_util::month_days(year, month).ok_or(HistoryError::InvalidDate)?;
                 Ok(Window { from: Day { year, month, day: 1 }, to: Day { year, month, day } })
             }
         }
@@ -410,10 +399,13 @@ pub(crate) fn project(
         rows.push(RankedRow { attribution, counts: counted });
     }
     if sum != total { return Err(HistoryError::InvalidReceipt); }
-    // Stable ties retain the order supplied by the authoritative receipt.
-    rows.sort_by_key(|row| std::cmp::Reverse(row.counts.bytes()));
-    let more_rows = rows.len().saturating_sub(TOP_ROWS);
-    rows.truncate(TOP_ROWS);
+    // Tie-break on original index to retain the authoritative receipt order
+    // while avoiding stable drift::sort codegen.
+    let mut ranked: Vec<(usize, RankedRow)> = rows.into_iter().enumerate().collect();
+    ranked.sort_unstable_by_key(|(idx, row)| (std::cmp::Reverse(row.counts.bytes()), *idx));
+    let more_rows = ranked.len().saturating_sub(TOP_ROWS);
+    ranked.truncate(TOP_ROWS);
+    let rows = ranked.into_iter().map(|(_, row)| row).collect();
     Ok(Projection::Available(HistoryView {
         period: request.period, basis: request.anchor.basis,
         dimension: request.dimension, from: report.from, to: report.to,

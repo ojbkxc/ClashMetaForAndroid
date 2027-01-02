@@ -296,28 +296,27 @@ enum Method {
 }
 
 fn nonce() -> Result<String, IpcError> {
-    let mut bytes = [0u8; 16];
-    let mut filled = 0;
-    while filled < bytes.len() {
-        // SAFETY: `bytes[filled..]` is valid writable memory of exact length.
-        let n = unsafe {
-            libc::getrandom(bytes[filled..].as_mut_ptr().cast(), bytes.len() - filled, 0)
-        };
-        if n < 0 {
-            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-                continue;
+    hex_util::random_nonzero_hex::<16>(|bytes| {
+        let mut filled = 0;
+        while filled < bytes.len() {
+            // SAFETY: `bytes[filled..]` is valid writable memory of exact length.
+            let n = unsafe {
+                libc::getrandom(bytes[filled..].as_mut_ptr().cast(), bytes.len() - filled, 0)
+            };
+            if n < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return false;
             }
-            return Err(IpcError::Io);
+            if n == 0 {
+                return false;
+            }
+            filled += n as usize;
         }
-        if n == 0 {
-            return Err(IpcError::Io);
-        }
-        filled += n as usize;
-    }
-    if bytes == [0u8; 16] {
-        return Err(IpcError::Io);
-    }
-    Ok(hex_util::hex_lower(&bytes))
+        true
+    })
+    .ok_or(IpcError::Io)
 }
 
 fn owner_hex(owner: OwnerEpoch) -> Result<String, IpcError> {

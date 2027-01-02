@@ -47,3 +47,17 @@ pub(crate) fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
     }
     Some(out)
 }
+
+pub(crate) fn is_nonzero_lower_hex(value: &str, len: usize) -> bool {
+    is_lower_hex(value, len) && value.bytes().any(|b| b != b'0')
+}
+
+pub(crate) fn random_nonzero_hex<const N: usize>(
+    fill: impl FnOnce(&mut [u8]) -> bool,
+) -> Option<String> {
+    let mut bytes = [0u8; N];
+    if !fill(&mut bytes) || bytes.iter().all(|&b| b == 0) {
+        return None;
+    }
+    Some(hex_lower(&bytes))
+}

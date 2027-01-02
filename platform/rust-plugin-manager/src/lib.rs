@@ -85,15 +85,11 @@ fn uid() -> Result<u32, Failure> {
 mod hex_util;
 
 fn nonce() -> Result<String, Failure> {
-    let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes).map_err(|_| Failure::Unavailable)?;
-    if bytes == [0; 16] {
-        return Err(Failure::Unavailable);
-    }
-    Ok(hex_util::hex_lower(&bytes))
+    hex_util::random_nonzero_hex::<16>(|bytes| getrandom::getrandom(bytes).is_ok())
+        .ok_or(Failure::Unavailable)
 }
 fn opaque_id(v: &str) -> bool {
-    hex_util::is_lower_hex(v, 32) && v.bytes().any(|b| b != b'0')
+    hex_util::is_nonzero_lower_hex(v, 32)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

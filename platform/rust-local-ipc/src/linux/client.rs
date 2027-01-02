@@ -27,7 +27,7 @@ impl EndpointIdentity {
     }
     fn check(&self) -> Result<(), ClientError> {
         let dir = SecureDir::open(&self.root, self.uid).map_err(|_| ClientError::UnsafeEndpoint)?;
-        if (dir.dev, dir.ino) != (self.dir_dev, self.dir_ino) {
+        if (dir.0.dev(), dir.0.ino()) != (self.dir_dev, self.dir_ino) {
             return Err(ClientError::UnsafeEndpoint);
         }
         let m = fs::symlink_metadata(self.path()).map_err(|_| ClientError::UnsafeEndpoint)?;
@@ -129,11 +129,11 @@ impl LocalReadClient {
             return Err(ClientError::Stale);
         }
         let endpoint = EndpointIdentity {
-            root: session.socket.dir.path.clone(),
-            dir_dev: session.socket.dir.dev,
-            dir_ino: session.socket.dir.ino,
-            socket_dev: session.socket.dev,
-            socket_ino: session.socket.ino,
+            root: session.socket.0.dir().path().to_path_buf(),
+            dir_dev: session.socket.0.dir().dev(),
+            dir_ino: session.socket.0.dir().ino(),
+            socket_dev: session.socket.0.dev(),
+            socket_ino: session.socket.0.ino(),
             uid: session.grant.uid,
             pid: unsafe { libc::getpid() },
         };

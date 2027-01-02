@@ -993,215 +993,19 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 Err(e) => write_400(stream, &e),
             }
         }
-        ("GET", "/api/connections") => {
-            let before = state.core.snapshot();
-            let client = match state.core.api_client() {
-                Ok(c) => c,
-                Err(e) => return write_409(stream, &e),
-            };
-            match client.connections() {
-                Ok(val) => {
-                    let latest = state.core.snapshot();
-                    if !latest.running
-                        || latest.phase != "control-verified"
-                        || latest.closing
-                        || latest.pid != before.pid
-                        || latest.controller_port != before.controller_port
-                    {
-                        return write_409(stream, "core control scope changed");
-                    }
-                    let Some((up_total, down_total, rows)) = parse_connections(&val) else {
-                        return write_502(stream, "invalid connection telemetry");
-                    };
-                    let traffic = state
-                        .traffic
-                        .lock()
-                        .map(|mut t| t.update(up_total, down_total))
-                        .unwrap_or(Value::Null);
-                    let total = rows.len();
-                    let items = top_connections(rows, MAX_CONNECTIONS_RETURNED);
-                    let mut out = JsonObj::with_capacity(4);
-                    out.insert("ok".into(), Value::Bool(true));
-                    out.insert("total".into(), Value::from(total));
-                    out.insert(
-                        "connections".into(),
-                        Value::Array(items.into_iter().cloned().collect()),
-                    );
-                    out.insert("traffic".into(), traffic);
-                    write_200(stream, &Value::Object(out));
-                }
-                Err(e) => write_502(stream, &e),
-            }
-        }
-        ("POST", "/api/connections/close") => {
-            let Some(obj) = parse_json_obj(&req.body) else {
-                return bad_json(stream);
-            };
-            let Some(id) = req_str(&obj, "id") else {
-                return bad_json(stream);
-            };
-            let client = match state.core.api_client() {
-                Ok(c) => c,
-                Err(e) => return write_409(stream, &e),
-            };
-            match client.close_connection(id) {
-                Ok(()) => write_ok(stream),
-                Err(e) => write_502(stream, &e),
-            }
-        }
-        ("POST", "/api/connections/close-all") => {
-            let client = match state.core.api_client() {
-                Ok(c) => c,
-                Err(e) => return write_409(stream, &e),
-            };
-            match client.close_all_connections() {
-                Ok(()) => write_ok(stream),
-                Err(e) => write_502(stream, &e),
-            }
-        }
-        ("GET", "/api/rules") => {
-            // Serialise against local config/owner mutations, and independently
-            // re-read the authenticated controller before publishing any table.
-            let _guard = match state.transition() {
-                Ok(g) => g,
-                Err(e) => return write_409(stream, &e),
-            };
-            let Some(scope) = state.core.exit_proxy_scope() else {
-                return write_409(stream, "当前核心状态未确认");
-            };
-            if scope.verify_control() != Some("rule") {
-                return write_409(stream, "当前规则模式未确认");
-            }
-            let client = match state.core.api_client() {
-                Ok(c) => c,
-                Err(_) => return write_409(stream, "当前核心状态未确认"),
-            };
-            let receipt = route_rules::read(&client);
-            if state.core.exit_proxy_scope().as_ref() != Some(&scope)
-                || scope.verify_control() != Some("rule")
-                || state.core.exit_proxy_scope().as_ref() != Some(&scope)
-            {
-                return write_409(stream, "当前规则状态已变化");
-            }
-            match receipt {
-                Ok(value) => write_200(stream, &value),
-                Err(message) => write_502(stream, message),
-            }
-        }
+        ("GET", "/api/connections")
+        | ("POST", "/api/connections/close")
+        | ("POST", "/api/connections/close-all") => handle_connections_api(stream, req, state),
+        ("GET", "/api/rules") => handle_rules_api(stream, state),
         ("GET", "/api/local-routes")
         | ("POST", "/api/local-routes/add")
         | ("POST", "/api/local-routes/remove")
         | ("POST", "/api/local-routes/clear") => handle_local_routes_api(stream, req, state),
-        ("GET", "/api/proxies") => {
-            let Some(scope) = state.core.exit_proxy_scope() else {
-                return write_409(stream, "core control scope unavailable");
-            };
-            let client = match state.core.api_client() {
-                Ok(c) => c,
-                Err(e) => return write_409(stream, &e),
-            };
-            match client.proxies() {
-                Ok(mut data) => {
-                    let projection = crate::portable_region::project_live_catalogue(&data);
-                    if state.core.exit_proxy_scope().as_ref() != Some(&scope) {
-                        return write_409(stream, "core control scope changed");
-                    }
-                    if let Some(map) = data.as_object_mut() {
-                        map.insert("regionModel".to_owned(), projection.unwrap_or(Value::Null));
-                        #[cfg(feature = "website-policy-preview")]
-                        {
-                            let preview = match state.website_preview.try_lock() {
-                                Ok(preview) => preview,
-                                Err(_) => return write_409(stream, "website_preview_busy"),
-                            };
-                            if let Some(group) = preview.protected_group(&state.core) {
-                                map.insert("previewProtectedGroup".into(), Value::String(group));
-                            }
-                        }
-                    }
-                    if state.core.exit_proxy_scope().as_ref() != Some(&scope) {
-                        return write_409(stream, "core control scope changed");
-                    }
-                    write_200(stream, &data)
-                }
-                Err(e) => write_502(stream, &e),
-            }
-        }
-        ("POST", "/api/proxies/select") => {
-            let Some(obj) = parse_json_obj(&req.body) else {
-                return bad_json(stream);
-            };
-            let (Some(group), Some(name)) = (req_str(&obj, "group"), req_str(&obj, "name")) else {
-                return bad_json(stream);
-            };
-            #[cfg(feature = "website-policy-preview")]
-            {
-                let preview = match state.website_preview.try_lock() {
-                    Ok(preview) => preview,
-                    Err(_) => return write_409(stream, "website_preview_busy"),
-                };
-                if preview.protected_group(&state.core).as_deref() == Some(group) {
-                    return write_409(stream, "website_country_group_automatic_only");
-                }
-            }
-            let client = match state.core.api_client() {
-                Ok(c) => c,
-                Err(e) => return write_409(stream, &e),
-            };
-            match client.select_proxy(group, name) {
-                Ok(()) => {
-                    if let Some(active_id) = state.profiles.load_settings().active_profile_id {
-                        let _ = state.profiles.save_selection(&active_id, group, name);
-                    }
-                    write_ok(stream)
-                }
-                Err(e) => write_502(stream, &e),
-            }
-        }
-        ("POST", "/api/proxies/delay") => {
-            const DEFAULT_DELAY_URL: &str = "https://www.gstatic.com/generate_204";
-            let Some(obj) = parse_json_obj(&req.body) else {
-                return bad_json(stream);
-            };
-            let (Some(name), Some(url), Some(timeout_ms)) = (
-                req_str(&obj, "name"),
-                opt_default_str(&obj, "url", DEFAULT_DELAY_URL),
-                opt_default_u32(&obj, "timeout_ms", 5000),
-            ) else {
-                return bad_json(stream);
-            };
-            let client = match state.core.api_client() {
-                Ok(c) => c,
-                Err(e) => return write_409(stream, &e),
-            };
-            match client.delay(name, url, timeout_ms) {
-                Ok(delay) => {
-                    let body = format!(r#"{{"ok":true,"delay":{delay}}}"#);
-                    write_response(
-                        stream,
-                        "200 OK",
-                        "application/json; charset=utf-8",
-                        &[],
-                        body.as_bytes(),
-                    );
-                }
-                Err(e) => write_502(stream, &e),
-            }
-        }
+        ("GET", "/api/proxies")
+        | ("POST", "/api/proxies/select")
+        | ("POST", "/api/proxies/delay") => handle_proxies_api(stream, req, state),
         ("POST", "/api/proxies/delay-group") => handle_delay_group_api(stream, req, state),
-        ("POST", "/api/exit-ip") => {
-            if state.core.is_closing() || state.core.snapshot().phase != "control-verified" {
-                return write_409(stream, "core control is not confirmed");
-            }
-            match confirmed_exit_probe(
-                || state.core.exit_proxy_scope(),
-                |scope| scope.verify_control(),
-                |scope| fetch_exit_via_proxy(scope.mixed_port),
-            ) {
-                Ok(value) => write_200(stream, &value),
-                Err((status, message)) => write_err(stream, status, message),
-            }
-        }
+        ("POST", "/api/exit-ip") => handle_exit_ip_api(stream, state),
         #[cfg(target_os = "linux")]
         ("GET", "/api/user-service") => {
             let status = autostart::linux_user_service::query(state.profiles.data_dir());
@@ -1237,39 +1041,7 @@ fn handle_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
                 ),
             }
         }
-        ("POST", "/api/autostart") => {
-            if state.service_mode {
-                return write_409(stream, "服务模式不支持修改桌面登录自启项");
-            }
-            let Some(enabled) = parse_json_obj(&req.body).and_then(|o| req_bool(&o, "enabled"))
-            else {
-                return bad_json(stream);
-            };
-            #[cfg(any(target_os = "windows", target_os = "macos"))]
-            if enabled {
-                let current = std::fs::canonicalize(state.profiles.data_dir()).ok();
-                let default = std::fs::canonicalize(crate::core::default_data_dir()).ok();
-                if !autostart::login_registration::enable_admitted(
-                    current.is_some() && current == default,
-                    state.core.snapshot().phase == "stopped",
-                    || state.profiles.autostart_profile_valid(),
-                ) {
-                    return write_409(
-                        stream,
-                        "请使用默认数据目录中有效的订阅并先停止核心，再注册登录自启",
-                    );
-                }
-            }
-            #[cfg(target_os = "linux")]
-            if enabled && !autostart::linux_user_service::allow_desktop_login(state.profiles.data_dir())
-            {
-                return write_409(stream, "用户服务自启已开启或状态未确认，请先处理该服务");
-            }
-            match autostart::set_enabled(enabled) {
-                Ok(_) => write_200(stream, &state.state_json()),
-                Err(e) => write_400(stream, &e),
-            }
-        }
+        ("POST", "/api/autostart") => handle_autostart_api(stream, req, state),
         ("GET", "/api/profiles")
         | ("POST", "/api/profiles/import")
         | ("POST", "/api/profiles/refresh")
@@ -1334,7 +1106,7 @@ fn handle_local_routes_api(stream: &mut TcpStream, req: &ParsedRequest, state: &
                         })
                         .cloned()
                         .collect();
-                    names.sort();
+                    names.sort_unstable();
                     targets.extend(names);
                 }
             }
@@ -1667,6 +1439,259 @@ fn handle_settings_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppS
         }
     }
     write_200(stream, &state.state_json());
+}
+
+#[inline(never)]
+fn handle_connections_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/connections") => {
+            let before = state.core.snapshot();
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_409(stream, &e),
+            };
+            match client.connections() {
+                Ok(val) => {
+                    let latest = state.core.snapshot();
+                    if !latest.running
+                        || latest.phase != "control-verified"
+                        || latest.closing
+                        || latest.pid != before.pid
+                        || latest.controller_port != before.controller_port
+                    {
+                        return write_409(stream, "core control scope changed");
+                    }
+                    let Some((up_total, down_total, rows)) = parse_connections(&val) else {
+                        return write_502(stream, "invalid connection telemetry");
+                    };
+                    let traffic = state
+                        .traffic
+                        .lock()
+                        .map(|mut t| t.update(up_total, down_total))
+                        .unwrap_or(Value::Null);
+                    let total = rows.len();
+                    let items = top_connections(rows, MAX_CONNECTIONS_RETURNED);
+                    let mut out = JsonObj::with_capacity(4);
+                    out.insert("ok".into(), Value::Bool(true));
+                    out.insert("total".into(), Value::from(total));
+                    out.insert(
+                        "connections".into(),
+                        Value::Array(items.into_iter().cloned().collect()),
+                    );
+                    out.insert("traffic".into(), traffic);
+                    write_200(stream, &Value::Object(out));
+                }
+                Err(e) => write_502(stream, &e),
+            }
+        }
+        ("POST", "/api/connections/close") => {
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return bad_json(stream);
+            };
+            let Some(id) = req_str(&obj, "id") else {
+                return bad_json(stream);
+            };
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_409(stream, &e),
+            };
+            match client.close_connection(id) {
+                Ok(()) => write_ok(stream),
+                Err(e) => write_502(stream, &e),
+            }
+        }
+        _ => {
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_409(stream, &e),
+            };
+            match client.close_all_connections() {
+                Ok(()) => write_ok(stream),
+                Err(e) => write_502(stream, &e),
+            }
+        }
+    }
+}
+
+#[inline(never)]
+fn handle_rules_api(stream: &mut TcpStream, state: &AppState) {
+    // Serialise against local config/owner mutations, and independently
+    // re-read the authenticated controller before publishing any table.
+    let _guard = match state.transition() {
+        Ok(g) => g,
+        Err(e) => return write_409(stream, &e),
+    };
+    let Some(scope) = state.core.exit_proxy_scope() else {
+        return write_409(stream, "当前核心状态未确认");
+    };
+    if scope.verify_control() != Some("rule") {
+        return write_409(stream, "当前规则模式未确认");
+    }
+    let client = match state.core.api_client() {
+        Ok(c) => c,
+        Err(_) => return write_409(stream, "当前核心状态未确认"),
+    };
+    let receipt = route_rules::read(&client);
+    if state.core.exit_proxy_scope().as_ref() != Some(&scope)
+        || scope.verify_control() != Some("rule")
+        || state.core.exit_proxy_scope().as_ref() != Some(&scope)
+    {
+        return write_409(stream, "当前规则状态已变化");
+    }
+    match receipt {
+        Ok(value) => write_200(stream, &value),
+        Err(message) => write_502(stream, message),
+    }
+}
+
+#[inline(never)]
+fn handle_proxies_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/proxies") => {
+            let Some(scope) = state.core.exit_proxy_scope() else {
+                return write_409(stream, "core control scope unavailable");
+            };
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_409(stream, &e),
+            };
+            match client.proxies() {
+                Ok(mut data) => {
+                    let projection = crate::portable_region::project_live_catalogue(&data);
+                    if state.core.exit_proxy_scope().as_ref() != Some(&scope) {
+                        return write_409(stream, "core control scope changed");
+                    }
+                    if let Some(map) = data.as_object_mut() {
+                        map.insert("regionModel".to_owned(), projection.unwrap_or(Value::Null));
+                        #[cfg(feature = "website-policy-preview")]
+                        {
+                            let preview = match state.website_preview.try_lock() {
+                                Ok(preview) => preview,
+                                Err(_) => return write_409(stream, "website_preview_busy"),
+                            };
+                            if let Some(group) = preview.protected_group(&state.core) {
+                                map.insert("previewProtectedGroup".into(), Value::String(group));
+                            }
+                        }
+                    }
+                    if state.core.exit_proxy_scope().as_ref() != Some(&scope) {
+                        return write_409(stream, "core control scope changed");
+                    }
+                    write_200(stream, &data)
+                }
+                Err(e) => write_502(stream, &e),
+            }
+        }
+        ("POST", "/api/proxies/select") => {
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return bad_json(stream);
+            };
+            let (Some(group), Some(name)) = (req_str(&obj, "group"), req_str(&obj, "name")) else {
+                return bad_json(stream);
+            };
+            #[cfg(feature = "website-policy-preview")]
+            {
+                let preview = match state.website_preview.try_lock() {
+                    Ok(preview) => preview,
+                    Err(_) => return write_409(stream, "website_preview_busy"),
+                };
+                if preview.protected_group(&state.core).as_deref() == Some(group) {
+                    return write_409(stream, "website_country_group_automatic_only");
+                }
+            }
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_409(stream, &e),
+            };
+            match client.select_proxy(group, name) {
+                Ok(()) => {
+                    if let Some(active_id) = state.profiles.load_settings().active_profile_id {
+                        let _ = state.profiles.save_selection(&active_id, group, name);
+                    }
+                    write_ok(stream)
+                }
+                Err(e) => write_502(stream, &e),
+            }
+        }
+        _ => {
+            const DEFAULT_DELAY_URL: &str = "https://www.gstatic.com/generate_204";
+            let Some(obj) = parse_json_obj(&req.body) else {
+                return bad_json(stream);
+            };
+            let (Some(name), Some(url), Some(timeout_ms)) = (
+                req_str(&obj, "name"),
+                opt_default_str(&obj, "url", DEFAULT_DELAY_URL),
+                opt_default_u32(&obj, "timeout_ms", 5000),
+            ) else {
+                return bad_json(stream);
+            };
+            let client = match state.core.api_client() {
+                Ok(c) => c,
+                Err(e) => return write_409(stream, &e),
+            };
+            match client.delay(name, url, timeout_ms) {
+                Ok(delay) => {
+                    let body = format!(r#"{{"ok":true,"delay":{delay}}}"#);
+                    write_response(
+                        stream,
+                        "200 OK",
+                        "application/json; charset=utf-8",
+                        &[],
+                        body.as_bytes(),
+                    );
+                }
+                Err(e) => write_502(stream, &e),
+            }
+        }
+    }
+}
+
+#[inline(never)]
+fn handle_exit_ip_api(stream: &mut TcpStream, state: &AppState) {
+    if state.core.is_closing() || state.core.snapshot().phase != "control-verified" {
+        return write_409(stream, "core control is not confirmed");
+    }
+    match confirmed_exit_probe(
+        || state.core.exit_proxy_scope(),
+        |scope| scope.verify_control(),
+        |scope| fetch_exit_via_proxy(scope.mixed_port),
+    ) {
+        Ok(value) => write_200(stream, &value),
+        Err((status, message)) => write_err(stream, status, message),
+    }
+}
+
+#[inline(never)]
+fn handle_autostart_api(stream: &mut TcpStream, req: &ParsedRequest, state: &AppState) {
+    if state.service_mode {
+        return write_409(stream, "服务模式不支持修改桌面登录自启项");
+    }
+    let Some(enabled) = parse_json_obj(&req.body).and_then(|o| req_bool(&o, "enabled")) else {
+        return bad_json(stream);
+    };
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    if enabled {
+        let current = std::fs::canonicalize(state.profiles.data_dir()).ok();
+        let default = std::fs::canonicalize(crate::core::default_data_dir()).ok();
+        if !autostart::login_registration::enable_admitted(
+            current.is_some() && current == default,
+            state.core.snapshot().phase == "stopped",
+            || state.profiles.autostart_profile_valid(),
+        ) {
+            return write_409(
+                stream,
+                "请使用默认数据目录中有效的订阅并先停止核心，再注册登录自启",
+            );
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if enabled && !autostart::linux_user_service::allow_desktop_login(state.profiles.data_dir()) {
+        return write_409(stream, "用户服务自启已开启或状态未确认，请先处理该服务");
+    }
+    match autostart::set_enabled(enabled) {
+        Ok(_) => write_200(stream, &state.state_json()),
+        Err(e) => write_400(stream, &e),
+    }
 }
 
 pub fn open_in_browser(url: &str) -> Result<(), String> {

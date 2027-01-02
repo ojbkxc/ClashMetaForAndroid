@@ -3,8 +3,9 @@
 //! issue a committed receipt. A model or byte comparison is not authority.
 use crate::{Digest, PackageError, SourceId, VerifiedPluginPack};
 use lxseek_rust_plugin_contract::{PluginAbi, PluginId, PluginKind, PluginVersion, SignerId};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
+use std::fmt;
 pub(crate) const MAX_CATALOG: usize = 1024 * 1024;
 const MAX_IDENTITIES: usize = 128;
 const CATALOG_SCHEMA: u32 = 2;
@@ -77,16 +78,41 @@ pub struct Receipt {
     pub pack: Digest,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InstallState {
     Inactive,
     Disabled,
     Removed,
 }
+impl InstallState {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Inactive => "inactive",
+            Self::Disabled => "disabled",
+            Self::Removed => "removed",
+        }
+    }
+}
+impl<'de> Deserialize<'de> for InstallState {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "inactive" => Ok(Self::Inactive),
+            "disabled" => Ok(Self::Disabled),
+            "removed" => Ok(Self::Removed),
+            _ => Err(serde::de::Error::custom("invalid install state")),
+        }
+    }
+}
 
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+fn set_once<T, E: serde::de::Error>(slot: &mut Option<T>, value: T) -> Result<(), E> {
+    if slot.is_some() {
+        return Err(E::custom("duplicate field"));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub version: String,
     pub kind: PluginKind,
@@ -102,13 +128,116 @@ pub struct Record {
     pub highest_pack_sha256: String,
     pub rollback: Option<RollbackRecord>,
 }
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RollbackRecord {
     pub version: String,
     pub pack_sha256: String,
     pub manifest_sha256: String,
     pub payload_sha256: String,
+}
+impl<'de> Deserialize<'de> for RollbackRecord {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+        struct RollbackVisitor;
+        impl<'de> Visitor<'de> for RollbackVisitor {
+            type Value = RollbackRecord;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("rollback record object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<RollbackRecord, A::Error> {
+                let mut version = None;
+                let mut pack_sha256 = None;
+                let mut manifest_sha256 = None;
+                let mut payload_sha256 = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "version" => set_once(&mut version, map.next_value()?)?,
+                        "pack_sha256" => set_once(&mut pack_sha256, map.next_value()?)?,
+                        "manifest_sha256" => set_once(&mut manifest_sha256, map.next_value()?)?,
+                        "payload_sha256" => set_once(&mut payload_sha256, map.next_value()?)?,
+                        _ => return Err(A::Error::custom("unknown field")),
+                    }
+                }
+                Ok(RollbackRecord {
+                    version: version.ok_or_else(|| A::Error::custom("missing field"))?,
+                    pack_sha256: pack_sha256.ok_or_else(|| A::Error::custom("missing field"))?,
+                    manifest_sha256: manifest_sha256
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    payload_sha256: payload_sha256
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                })
+            }
+        }
+        deserializer.deserialize_map(RollbackVisitor)
+    }
+}
+impl<'de> Deserialize<'de> for Record {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+        struct RecordVisitor;
+        impl<'de> Visitor<'de> for RecordVisitor {
+            type Value = Record;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("catalog record object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Record, A::Error> {
+                let mut version = None;
+                let mut kind = None;
+                let mut abi = None;
+                let mut source_id = None;
+                let mut signer_id = None;
+                let mut signer_key_sha256 = None;
+                let mut pack_sha256 = None;
+                let mut manifest_sha256 = None;
+                let mut payload_sha256 = None;
+                let mut state = None;
+                let mut highest_version = None;
+                let mut highest_pack_sha256 = None;
+                let mut rollback = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "version" => set_once(&mut version, map.next_value()?)?,
+                        "kind" => set_once(&mut kind, map.next_value()?)?,
+                        "abi" => set_once(&mut abi, map.next_value()?)?,
+                        "source_id" => set_once(&mut source_id, map.next_value()?)?,
+                        "signer_id" => set_once(&mut signer_id, map.next_value()?)?,
+                        "signer_key_sha256" => set_once(&mut signer_key_sha256, map.next_value()?)?,
+                        "pack_sha256" => set_once(&mut pack_sha256, map.next_value()?)?,
+                        "manifest_sha256" => set_once(&mut manifest_sha256, map.next_value()?)?,
+                        "payload_sha256" => set_once(&mut payload_sha256, map.next_value()?)?,
+                        "state" => set_once(&mut state, map.next_value()?)?,
+                        "highest_version" => set_once(&mut highest_version, map.next_value()?)?,
+                        "highest_pack_sha256" => {
+                            set_once(&mut highest_pack_sha256, map.next_value()?)?
+                        }
+                        "rollback" => set_once(&mut rollback, map.next_value()?)?,
+                        _ => return Err(A::Error::custom("unknown field")),
+                    }
+                }
+                Ok(Record {
+                    version: version.ok_or_else(|| A::Error::custom("missing field"))?,
+                    kind: kind.ok_or_else(|| A::Error::custom("missing field"))?,
+                    abi: abi.ok_or_else(|| A::Error::custom("missing field"))?,
+                    source_id: source_id.ok_or_else(|| A::Error::custom("missing field"))?,
+                    signer_id: signer_id.ok_or_else(|| A::Error::custom("missing field"))?,
+                    signer_key_sha256: signer_key_sha256
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    pack_sha256: pack_sha256.ok_or_else(|| A::Error::custom("missing field"))?,
+                    manifest_sha256: manifest_sha256
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    payload_sha256: payload_sha256
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    state: state.ok_or_else(|| A::Error::custom("missing field"))?,
+                    highest_version: highest_version
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    highest_pack_sha256: highest_pack_sha256
+                        .ok_or_else(|| A::Error::custom("missing field"))?,
+                    rollback: rollback.ok_or_else(|| A::Error::custom("missing field"))?,
+                })
+            }
+        }
+        deserializer.deserialize_map(RecordVisitor)
+    }
 }
 impl Record {
     fn rollback_point(&self) -> RollbackRecord {
@@ -147,12 +276,42 @@ impl Record {
         })
     }
 }
-#[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CatalogModel {
     pub(crate) schema: u32,
     pub(crate) revision: u64,
     pub(crate) entries: BTreeMap<String, Record>,
+}
+impl<'de> Deserialize<'de> for CatalogModel {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+        struct CatalogVisitor;
+        impl<'de> Visitor<'de> for CatalogVisitor {
+            type Value = CatalogModel;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("catalog model object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<CatalogModel, A::Error> {
+                let mut schema = None;
+                let mut revision = None;
+                let mut entries = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "schema" => set_once(&mut schema, map.next_value()?)?,
+                        "revision" => set_once(&mut revision, map.next_value()?)?,
+                        "entries" => set_once(&mut entries, map.next_value()?)?,
+                        _ => return Err(A::Error::custom("unknown field")),
+                    }
+                }
+                Ok(CatalogModel {
+                    schema: schema.ok_or_else(|| A::Error::custom("missing field"))?,
+                    revision: revision.ok_or_else(|| A::Error::custom("missing field"))?,
+                    entries: entries.ok_or_else(|| A::Error::custom("missing field"))?,
+                })
+            }
+        }
+        deserializer.deserialize_map(CatalogVisitor)
+    }
 }
 #[derive(Debug, Clone)]
 pub struct Inventory {
@@ -160,6 +319,54 @@ pub struct Inventory {
     pub entries: BTreeMap<String, Record>,
 }
 impl CatalogModel {
+    #[inline(never)]
+    fn encode_catalog_canonical(&self) -> Vec<u8> {
+        use fmt::Write as _;
+        let mut out = String::with_capacity(64 + self.entries.len().saturating_mul(640));
+        let _ = write!(
+            out,
+            "{{\"schema\":{},\"revision\":{},\"entries\":{{",
+            self.schema, self.revision
+        );
+        for (i, (k, v)) in self.entries.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let _ = write!(
+                out,
+                "\"{}\":{{\"version\":\"{}\",\"kind\":\"{}\",\"abi\":\"{}\",\"source_id\":\"{}\",\
+\"signer_id\":\"{}\",\"signer_key_sha256\":\"{}\",\"pack_sha256\":\"{}\",\
+\"manifest_sha256\":\"{}\",\"payload_sha256\":\"{}\",\"state\":\"{}\",\
+\"highest_version\":\"{}\",\"highest_pack_sha256\":\"{}\",\"rollback\":",
+                k,
+                v.version,
+                v.kind.as_str(),
+                v.abi.as_str(),
+                v.source_id,
+                v.signer_id,
+                v.signer_key_sha256,
+                v.pack_sha256,
+                v.manifest_sha256,
+                v.payload_sha256,
+                v.state.as_str(),
+                v.highest_version,
+                v.highest_pack_sha256,
+            );
+            match &v.rollback {
+                None => out.push_str("null"),
+                Some(r) => {
+                    let _ = write!(
+                        out,
+                        "{{\"version\":\"{}\",\"pack_sha256\":\"{}\",\"manifest_sha256\":\"{}\",\"payload_sha256\":\"{}\"}}",
+                        r.version, r.pack_sha256, r.manifest_sha256, r.payload_sha256
+                    );
+                }
+            }
+            out.push('}');
+        }
+        out.push_str("}}");
+        out.into_bytes()
+    }
     pub fn encode(&self) -> Result<Vec<u8>, StoreError> {
         if self.schema != CATALOG_SCHEMA
             || self.entries.len() > MAX_IDENTITIES
@@ -176,7 +383,7 @@ impl CatalogModel {
         {
             return Err(StoreError::InvalidCatalog);
         }
-        let bytes = serde_json::to_vec(self).map_err(|_| StoreError::InvalidCatalog)?;
+        let bytes = self.encode_catalog_canonical();
         if bytes.len() > MAX_CATALOG {
             return Err(StoreError::Capacity);
         }
