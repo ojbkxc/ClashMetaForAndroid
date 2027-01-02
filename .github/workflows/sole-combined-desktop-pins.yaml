@@ -1,0 +1,57 @@
+name: Sole combined desktop pins
+on:
+  workflow_dispatch:
+    inputs:
+      controller-sha:
+        type: string
+        required: true
+        description: Exact reviewed read-only controller commit
+      controller-delta-sha:
+        type: string
+        required: true
+        description: SHA256 of exact product-to-controller binary diff
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: android-stable-release
+  cancel-in-progress: false
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  PRODUCT_SOURCE: 1e21958431e3bd626c2f1bf52b9de35fbbb585e7
+  CONTROLLER_SHA: ${{ inputs.controller-sha }}
+  CONTROLLER_DELTA_SHA: ${{ inputs.controller-delta-sha }}
+jobs:
+  pins-only:
+    if: ${{ github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && github.sha == inputs.controller-sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test offline pin and review guards
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tools -p test_sole_combined_desktop_pins.py
+          python3 -B -m unittest discover -s tools -p test_sole_combined_release_review.py
+      - name: Independently pin exact completed six-target desktop metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/desktop-pins"
+          python3 -B tools/sole_combined_desktop_pins.py --controller "$CONTROLLER_SHA" --controller-delta-sha "$CONTROLLER_DELTA_SHA" > "$RUNNER_TEMP/desktop-pins/desktop-pins.json"
+          test -s "$RUNNER_TEMP/desktop-pins/desktop-pins.json"
+          sha256sum "$RUNNER_TEMP/desktop-pins/desktop-pins.json"
+      - name: Upload immutable canonical six-target pins
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: CMFA-sole-desktop-pins-${{ env.PRODUCT_SOURCE }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-pins/desktop-pins.json
+          if-no-files-found: error
+          overwrite: false
+          archive: true
+          retention-days: 30
