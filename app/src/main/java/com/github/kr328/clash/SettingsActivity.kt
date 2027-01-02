@@ -60,6 +60,8 @@ class SettingsActivity : BaseActivity<SettingsDesign>() {
                             }
                             if (activityStarted && !isFinishing && !isDestroyed) startActivity(destination)
                         }
+                        SettingsDesign.Request.OpenPlugins ->
+                            if (Clash.isRust) startActivity(PluginCenterActivity::class.intent)
                         SettingsDesign.Request.StartRoot ->
                             startActivity(RootSettingsActivity::class.intent)
                     }

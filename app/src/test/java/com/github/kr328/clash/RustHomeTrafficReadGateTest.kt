@@ -51,9 +51,9 @@ class RustHomeTrafficReadGateTest {
         assertNull(resource.currentOrNull())
     }
 
-    @Test fun onlyWholeZeroOrUnavailableIsHiddenAndSignedPackedWordsRemainValid() {
+    @Test fun onlyUnavailableIsUnknownAndSignedPackedWordsRemainValid() {
         assertNull(gate.display(null))
-        assertNull(gate.display(0))
+        assertEquals(0L, gate.display(0L))
         assertTrue(gate.available(0L))
         assertFalse(gate.available(null))
         assertFalse(gate.available(RUST_HOME_TRAFFIC_UNAVAILABLE))
@@ -74,7 +74,7 @@ class RustHomeTrafficReadGateTest {
         assertTrue(gate.finishReconcile(retry, "profile", 1, firstOwner, 7))
         assertNotNull(gate.begin("profile", 1, firstOwner))
         assertTrue(gate.available(0L))
-        assertNull(gate.display(0L))
+        assertEquals(0L, gate.display(0L))
         assertNull(gate.beginReconcile("profile", 1, firstOwner, 9000))
     }
 

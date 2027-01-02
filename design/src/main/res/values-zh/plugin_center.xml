@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_center">插件中心</string>
+    <string name="plugin_center_optional">可选扩展</string>
+    <string name="plugin_host_unavailable">暂不可用</string>
+    <string name="plugin_host_unavailable_detail">暂无经过验证的 Android 插件宿主。基础代理功能不受影响。</string>
+</resources>

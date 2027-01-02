@@ -3,6 +3,10 @@
 //! network access, or a UI-facing authority to grant permissions.
 mod package;
 pub use package::*;
+mod download;
+pub use download::*;
+mod market_index;
+pub use market_index::*;
 mod catalog;
 pub use catalog::*;
 mod data_catalog;

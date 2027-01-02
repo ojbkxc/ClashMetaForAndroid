@@ -1260,7 +1260,7 @@ class MainActivity : BaseActivity<MainDesign>() {
             // Hide stale totals, but keep the home event loop and controls alive.
             null
         }
-        if (epoch == homeReadback.epoch) setForwarded(value.takeIf { activityStarted && clashRunning })
+        if (epoch == homeReadback.epoch) setForwarded(value.takeIf { activityStarted && clashRunning && connectionTimeout?.isActive != true })
     }
 
     private fun formatBytes(bytes: Long): String = HomeAllowanceFormat.bytes(bytes)
@@ -1270,8 +1270,8 @@ class MainActivity : BaseActivity<MainDesign>() {
         homeReadback.invalidate()
         if (Clash.isRust) {
             rustHomeTrafficRead.confirm(null, homeReadback.epoch, null, null)
-            design?.clearRustHomeTraffic()
         }
+        design?.clearHomeTraffic()
     }
 
     override fun onProfileChanged() {

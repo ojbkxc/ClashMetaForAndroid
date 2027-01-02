@@ -132,6 +132,27 @@ impl TrustStore {
         Ok(result)
     }
 
+    pub(crate) fn check_download_source(
+        &self,
+        source_id: &SourceId,
+        plugin_id: &str,
+        signer_key: Digest,
+    ) -> Result<(), PackageError> {
+        let trusted = self
+            .sources
+            .get(source_id)
+            .ok_or(PackageError::UnknownSource)?;
+        if trusted.revoked {
+            return Err(PackageError::Revoked);
+        }
+        if !trusted.allowed_ids.contains(plugin_id)
+            || Digest::of(trusted.key.as_bytes()) != signer_key
+        {
+            return Err(PackageError::Scope);
+        }
+        Ok(())
+    }
+
     pub fn verify<'a>(
         &self,
         source_id: &SourceId,

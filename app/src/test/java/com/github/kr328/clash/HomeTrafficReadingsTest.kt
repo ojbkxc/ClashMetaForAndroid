@@ -9,6 +9,13 @@ class HomeTrafficReadingsTest {
     private fun formatted(n: Double, unit: String) =
         String.format(Locale.getDefault(), "%.2f %s", n, unit)
 
+    @Test fun displaysMeasuredZeroAndOneDirectionalTraffic() {
+        assertEquals("0 B", 0L.trafficUpload())
+        assertEquals("0 B", 0L.trafficDownload())
+        assertEquals("0 B", 7L.trafficUpload())
+        assertEquals("7 B", 7L.trafficDownload())
+    }
+
     @Test fun decodesNativeBoundaryAndSmallRawCounterIndependently() {
         val packed = ((1L.shl(30) or 100L) shl 32) or 7L
         assertEquals(formatted(1.0, "KiB"), packed.trafficUpload())

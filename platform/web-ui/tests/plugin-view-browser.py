@@ -8,7 +8,7 @@ import json
 import threading
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
-ALLOWED={"styles.css","plugin-view.css","plugin-view.mjs","plugin-model.mjs",
+ALLOWED={"styles.css","plugin-view.css","plugin-view.mjs","plugin-model.mjs","plugin-transfer-model.mjs",
  "tests/plugin-view-preview.html","tests/plugin-view-preview.mjs","plugin-local-port.mjs"}
 @contextmanager
 def site():
@@ -196,6 +196,35 @@ def main():
   assert page.evaluate("calls.filter(x=>x==='native-commit').length")==3
   page.evaluate("port.close();v.refresh()")
   assert page.locator(".plugin-row").count()==0
+  checks+=1
+  # Inject only synthetic host readbacks; transport completion is not success.
+  page.evaluate("""async()=>{
+    const f=await import("./plugin-view-preview.mjs");
+    const {createPluginCenter}=await import("../plugin-view.mjs");
+    const {PluginTransferSession}=await import("../plugin-transfer-model.mjs");
+    const row=f.rows[0],s=f.testSession(f.snapshot([row]));
+    const t=new PluginTransferSession(s.snapshot.owner,s.snapshot.session),p=row.catalog.package;
+    const read=(phase,revision,received,actions)=>({schema:1,owner:s.snapshot.owner,session:s.snapshot.session,revision,inventory_revision:s.snapshot.inventory.revision,inventory_digest:s.snapshot.inventory.digest,rows:[{id:row.id,operation_id:"transfer-1",pack_sha:p.pack_sha,phase,received_bytes:received,total_bytes:p.bytes,error:null,actions}]});
+    t.observe(read("downloading","1","256000",["pause","cancel"]),s.snapshot);
+    const stage=document.querySelector("#fixture-stage");stage.replaceChildren();window.transferRequests=[];
+    const view=createPluginCenter({session:s,transferSession:t,onTransferReview:async p=>{window.transferRequests.push(p);}});
+    stage.append(view.element);window.transferRead=(phase,rev,received,actions)=>{t.observe(read(phase,rev,received,actions),s.snapshot);view.refresh();};
+  }""")
+  assert page.get_by_role("progressbar").get_attribute("value")=="50"
+  page.get_by_role("button",name="暂停下载",exact=True).click()
+  assert page.evaluate("transferRequests.length")==1
+  assert page.get_by_text("操作等待实际回执",exact=False).is_visible()
+  assert page.get_by_role("button",name="继续下载",exact=True).count()==0
+  page.evaluate("transferRead('paused','2','256000',['resume','cancel'])")
+  page.get_by_role("button",name="继续下载",exact=True).click()
+  assert page.evaluate("transferRequests.length")==2
+  page.evaluate("transferRead('downloading','3','384000',['pause','cancel'])")
+  assert page.get_by_role("progressbar").get_attribute("value")=="75"
+  page.evaluate("transferRead('verifying','4','512000',[])")
+  assert page.get_by_role("progressbar").get_attribute("value")=="100"
+  assert page.get_by_text("验证签名和摘要",exact=True).is_visible()
+  page.evaluate("transferRead('verified','5','512000',[])")
+  assert page.get_by_text("下载并验证完成 · 未安装",exact=True).is_visible()
   checks+=1
   if a.manager_fixture:
    # Rust generates these test-only projections by actual signed Store /

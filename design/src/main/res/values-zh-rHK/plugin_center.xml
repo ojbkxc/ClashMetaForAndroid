@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_center">外掛中心</string>
+    <string name="plugin_center_optional">可選擴充功能</string>
+    <string name="plugin_host_unavailable">暫不可用</string>
+    <string name="plugin_host_unavailable_detail">尚未有經驗證的 Android 外掛宿主。基本代理功能不受影響。</string>
+</resources>

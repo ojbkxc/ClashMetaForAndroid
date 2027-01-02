@@ -620,6 +620,33 @@ mod linux {
         file.sync_all().unwrap();
     }
     #[test]
+    fn downloaded_bytes_still_require_explicit_install_transaction() {
+        let root = TestRoot::new();
+        let store = PluginStore::open(root.path()).unwrap();
+        let before = store.inventory().unwrap().stamp;
+        let bytes = package("1.2.3", b"fixture");
+        let t = trust();
+        let mut d = DownloadSession::begin(download_pin(&bytes), &t).unwrap();
+        d.push(0, &bytes, &t).unwrap();
+        let (s, got) = d.finish(&t).unwrap().into_offer_bytes(&t).unwrap();
+        assert_eq!(store.inventory().unwrap().stamp, before);
+        let receipt = store
+            .install(
+                &t,
+                &s,
+                InstallIntent {
+                    expected: before,
+                    previous_pack: None,
+                    approved_pack: Digest::of(&got),
+                },
+                &got,
+            )
+            .unwrap();
+        assert_eq!(receipt.pack, Digest::of(&bytes));
+        assert_ne!(receipt.stamp, before);
+        assert_eq!(receipt.operation, Operation::InstalledInactive);
+    }
+    #[test]
     fn actual_install_reopen_readback_and_lock() {
         let root = TestRoot::new();
         let first = package("1.0.0", b"fixture");
@@ -1268,4 +1295,347 @@ fn portable_data_and_plan_do_not_advertise_unimplemented_native_store() {
         filesystem_store_support(),
         FilesystemStoreSupport::Unsupported
     );
+}
+
+fn download_pin(bytes: &[u8]) -> DownloadPin {
+    let t = trust();
+    let s = source();
+    let p = t.verify(&s, bytes).unwrap();
+    DownloadPin::new(
+        s,
+        p.manifest().id().as_str(),
+        p.manifest().version().as_str(),
+        p.signer_key_digest(),
+        p.manifest_digest(),
+        p.pack_digest(),
+        bytes.len(),
+    )
+    .unwrap()
+}
+#[test]
+fn download_actual_signed_fixture_pause_resume_exact_bytes_then_reviewed_handoff() {
+    let bytes = package("1.2.3", b"\0asm\x01\0\0\0");
+    let t = trust();
+    let pin = download_pin(&bytes);
+    let mut d = DownloadSession::begin(pin.clone(), &t).unwrap();
+    let offset = bytes.len() / 2;
+    d.push(0, &bytes[..offset], &t).unwrap();
+    d.pause().unwrap();
+    assert_eq!(
+        d.progress(),
+        DownloadProgress {
+            state: DownloadState::Paused,
+            received: offset,
+            total: bytes.len()
+        }
+    );
+    assert_eq!(
+        d.push(offset, &bytes[offset..], &t),
+        Err(DownloadError::State)
+    );
+    assert_eq!(d.resume(&pin, offset - 1, &t), Err(DownloadError::Offset));
+    let other = download_pin(&package("2.0.0", b"other"));
+    assert_eq!(d.resume(&other, offset, &t), Err(DownloadError::Binding));
+    d.resume(&pin, offset, &t).unwrap();
+    assert_eq!(d.push(0, &bytes[..offset], &t), Err(DownloadError::Offset));
+    d.push(offset, &bytes[offset..], &t).unwrap();
+    assert_eq!(d.push(bytes.len(), b"extra", &t), Err(DownloadError::Chunk));
+    let verified = d.finish(&t).unwrap();
+    let (s, got) = verified.into_offer_bytes(&t).unwrap();
+    assert_eq!(got, bytes);
+    assert_eq!(
+        t.verify(&s, &got).unwrap().pack_digest(),
+        Digest::of(&bytes)
+    );
+}
+#[test]
+fn download_unknown_revoked_or_changed_key_and_cancel_fail_closed() {
+    let bytes = package("1.2.3", b"fixture");
+    let pin = download_pin(&bytes);
+    let t = trust();
+    let revoked = trust_with(7, &["blueplanet.rank"], true);
+    assert_eq!(
+        DownloadSession::begin(pin.clone(), &TrustStore::default()).err(),
+        Some(DownloadError::Package(PackageError::UnknownSource))
+    );
+    assert_eq!(
+        DownloadSession::begin(pin.clone(), &trust_with(8, &["blueplanet.rank"], false)).err(),
+        Some(DownloadError::Package(PackageError::Scope))
+    );
+    let mut d = DownloadSession::begin(pin.clone(), &t).unwrap();
+    d.pause().unwrap();
+    assert_eq!(
+        d.resume(&pin, 0, &revoked),
+        Err(DownloadError::Package(PackageError::Revoked))
+    );
+    d.resume(&pin, 0, &t).unwrap();
+    d.push(0, &bytes, &t).unwrap();
+    d.cancel();
+    assert_eq!(d.progress().received, 0);
+    assert_eq!(d.finish(&t).err(), Some(DownloadError::State));
+    let mut d = DownloadSession::begin(pin, &t).unwrap();
+    d.push(0, &bytes, &t).unwrap();
+    assert_eq!(
+        d.finish(&t).unwrap().into_offer_bytes(&revoked).err(),
+        Some(DownloadError::Package(PackageError::Revoked))
+    );
+}
+#[test]
+fn download_complete_sha_alone_cannot_admit_invalid_signature_or_wrong_version() {
+    let bytes = package("1.2.3", b"fixture");
+    let t = trust();
+    let s = source();
+    let proof = t.verify(&s, &bytes).unwrap();
+    let mut corrupt = bytes.clone();
+    corrupt[16] ^= 1;
+    let pin = DownloadPin::new(
+        s.clone(),
+        "blueplanet.rank",
+        "1.2.3",
+        proof.signer_key_digest(),
+        proof.manifest_digest(),
+        Digest::of(&corrupt),
+        corrupt.len(),
+    )
+    .unwrap();
+    let mut d = DownloadSession::begin(pin, &t).unwrap();
+    d.push(0, &corrupt, &t).unwrap();
+    assert_eq!(
+        d.finish(&t).err(),
+        Some(DownloadError::Package(PackageError::Signature))
+    );
+    let pin = DownloadPin::new(
+        s,
+        "blueplanet.rank",
+        "9.9.9",
+        proof.signer_key_digest(),
+        proof.manifest_digest(),
+        proof.pack_digest(),
+        bytes.len(),
+    )
+    .unwrap();
+    let mut d = DownloadSession::begin(pin, &t).unwrap();
+    d.push(0, &bytes, &t).unwrap();
+    assert_eq!(d.finish(&t).err(), Some(DownloadError::Binding));
+    let pin = download_pin(&bytes);
+    let mut d = DownloadSession::begin(pin, &t).unwrap();
+    d.push(0, &bytes[..1], &t).unwrap();
+    assert_eq!(d.finish(&t).err(), Some(DownloadError::Binding));
+}
+
+// Catalog key is intentionally distinct from the package signing key.
+fn market_trust() -> MarketTrust {
+    MarketTrust::new(source(), "v2.0.4", key(19).verifying_key().to_bytes()).unwrap()
+}
+fn market_bootstrap() -> MarketCheckpoint {
+    MarketCheckpoint {
+        revision: 0,
+        index_digest: Digest::parse(&"0".repeat(64)).unwrap(),
+    }
+}
+fn market_raw_with_offer(bytes: &[u8], revision: u64) -> String {
+    let t = trust();
+    let s = source();
+    let proof = t.verify(&s, bytes).unwrap();
+    format!(concat!("{{\"schema\":1,\"source\":\"official-fixture\",\"release\":\"v2.0.4\",\"revision\":{},\"issued_at\":100,\"expires_at\":1000,\"offers\":[",
+    "{{\"id\":\"blueplanet.rank\",\"version\":\"1.2.3\",\"kind\":\"core_wasm\",\"abi\":\"core1_v1\",\"targets\":[\"linux_amd64\"],\"asset\":\"lxseek-plugin-blueplanet.rank-v1.2.3.lxwp\",",
+    "\"pack_bytes\":{},\"pack_sha256\":\"{}\",\"manifest_sha256\":\"{}\",\"signer_key_sha256\":\"{}\"}}]}}"), revision,bytes.len(),proof.pack_digest().hex(),proof.manifest_digest().hex(),proof.signer_key_digest().hex())
+}
+fn market_signature(raw: &[u8], seed: u8) -> [u8; 64] {
+    let mut msg = MARKET_SIGNATURE_DOMAIN.to_vec();
+    msg.extend_from_slice(raw);
+    key(seed).sign(&msg).to_bytes()
+}
+#[test]
+fn market_signed_index_download_pin_and_package_proof_are_separate() {
+    let bytes = package("1.2.3", b"fixture");
+    let raw = market_raw_with_offer(&bytes, 1);
+    let mt = market_trust();
+    let proof = verify_market_index(
+        &mt,
+        raw.as_bytes(),
+        &market_signature(raw.as_bytes(), 19),
+        Some(200),
+        Some(market_bootstrap()),
+    )
+    .unwrap();
+    assert_eq!(proof.release(), "v2.0.4");
+    assert_eq!(proof.offers()[0].id, "blueplanet.rank");
+    assert_eq!(
+        proof.download_pin(
+            &mt,
+            Some(200),
+            None,
+            "blueplanet.rank",
+            MarketTarget::LinuxAmd64
+        ),
+        Err(MarketError::Replay)
+    );
+    assert_eq!(
+        proof.download_pin(
+            &mt,
+            Some(1000),
+            Some(proof.checkpoint()),
+            "blueplanet.rank",
+            MarketTarget::LinuxAmd64
+        ),
+        Err(MarketError::Time)
+    );
+    assert_eq!(
+        proof.download_pin(
+            &mt,
+            Some(200),
+            Some(proof.checkpoint()),
+            "blueplanet.rank",
+            MarketTarget::AndroidArm64
+        ),
+        Err(MarketError::Scope)
+    );
+    let pin = proof
+        .download_pin(
+            &mt,
+            Some(200),
+            Some(proof.checkpoint()),
+            "blueplanet.rank",
+            MarketTarget::LinuxAmd64,
+        )
+        .unwrap();
+    assert_eq!(
+        DownloadSession::begin(pin.clone(), &TrustStore::default()).err(),
+        Some(DownloadError::Package(PackageError::UnknownSource))
+    );
+    let t = trust();
+    let mut download = DownloadSession::begin(pin, &t).unwrap();
+    download.push(0, &bytes, &t).unwrap();
+    assert_eq!(
+        download.finish(&t).unwrap().into_offer_bytes(&t).unwrap().1,
+        bytes
+    );
+}
+#[test]
+fn market_rejects_wrong_key_expired_noncanonical_paths_rollbacks_and_equivocation() {
+    let bytes = package("1.2.3", b"fixture");
+    let raw = market_raw_with_offer(&bytes, 2);
+    let mt = market_trust();
+    let verify = |r: &str, previous: Option<MarketCheckpoint>, now: Option<u64>| {
+        verify_market_index(
+            &mt,
+            r.as_bytes(),
+            &market_signature(r.as_bytes(), 19),
+            now,
+            previous,
+        )
+    };
+    let checkpoint = verify(&raw, Some(market_bootstrap()), Some(200))
+        .unwrap()
+        .checkpoint();
+    assert!(verify(&raw, Some(checkpoint), Some(200)).is_ok());
+    assert_eq!(
+        verify(
+            &market_raw_with_offer(&bytes, 1),
+            Some(checkpoint),
+            Some(200)
+        )
+        .err(),
+        Some(MarketError::Replay)
+    );
+    let altered = raw.replace("\"expires_at\":1000", "\"expires_at\":999");
+    assert_eq!(
+        verify(&altered, Some(checkpoint), Some(200)).err(),
+        Some(MarketError::Replay)
+    );
+    assert_eq!(
+        verify(&raw, None, Some(200)).err(),
+        Some(MarketError::Replay)
+    );
+    assert_eq!(
+        verify(&raw, Some(checkpoint), None).err(),
+        Some(MarketError::Time)
+    );
+    assert_eq!(
+        verify(&raw, Some(checkpoint), Some(1000)).err(),
+        Some(MarketError::Time)
+    );
+    assert_eq!(
+        verify_market_index(
+            &mt,
+            raw.as_bytes(),
+            &market_signature(raw.as_bytes(), 7),
+            Some(200),
+            Some(checkpoint)
+        )
+        .err(),
+        Some(MarketError::Signature)
+    );
+    for invalid in [
+        format!("{raw}\n"),
+        raw.replace("lxseek-plugin-blueplanet.rank-v1.2.3.lxwp", "../x.lxwp"),
+        raw.replace(
+            "\"schema\":1",
+            "\"schema\":1,\"url\":\"https://invalid.invalid\"",
+        ),
+        raw.replace("\"release\":\"v2.0.4\"", "\"release\":\"v2.0.5\""),
+    ] {
+        assert!(verify(&invalid, Some(market_bootstrap()), Some(200)).is_err());
+    }
+    let proof = verify(&raw, Some(market_bootstrap()), Some(200)).unwrap();
+    let rotated = MarketTrust::new(source(), "v2.0.4", key(20).verifying_key().to_bytes()).unwrap();
+    assert_eq!(
+        proof.download_pin(
+            &rotated,
+            Some(200),
+            Some(proof.checkpoint()),
+            "blueplanet.rank",
+            MarketTarget::LinuxAmd64
+        ),
+        Err(MarketError::Scope)
+    );
+    assert_eq!(
+        proof.download_pin(
+            &mt,
+            Some(99),
+            Some(proof.checkpoint()),
+            "blueplanet.rank",
+            MarketTarget::LinuxAmd64
+        ),
+        Err(MarketError::Time)
+    );
+    let bad_bootstrap = MarketCheckpoint {
+        revision: 0,
+        index_digest: Digest::of(b"corrupt checkpoint"),
+    };
+    assert_eq!(
+        verify(&raw, Some(bad_bootstrap), Some(200)).err(),
+        Some(MarketError::Replay)
+    );
+    let offer = raw
+        .split_once("\"offers\":[")
+        .unwrap()
+        .1
+        .strip_suffix("]}")
+        .unwrap();
+    let duplicate = raw.replace(offer, &format!("{offer},{offer}"));
+    let duplicate_key = raw.replace("\"schema\":1", "\"schema\":1,\"schema\":1");
+    let wrong_source = raw.replace("official-fixture", "other-source");
+    let long_lifetime = raw.replace("\"expires_at\":1000", "\"expires_at\":99999999");
+    for invalid in [&duplicate, &duplicate_key, &wrong_source, &long_lifetime] {
+        assert!(verify(invalid, Some(market_bootstrap()), Some(200)).is_err());
+    }
+    let wrong_kind = raw
+        .replace("core_wasm", "data_pack")
+        .replace("core1_v1", "data_v1");
+    let index = verify(&wrong_kind, Some(market_bootstrap()), Some(200)).unwrap();
+    let pin = index
+        .download_pin(
+            &mt,
+            Some(200),
+            Some(index.checkpoint()),
+            "blueplanet.rank",
+            MarketTarget::LinuxAmd64,
+        )
+        .unwrap();
+    let t = trust();
+    let mut d = DownloadSession::begin(pin, &t).unwrap();
+    d.push(0, &bytes, &t).unwrap();
+    assert_eq!(d.finish(&t).err(), Some(DownloadError::Binding));
 }

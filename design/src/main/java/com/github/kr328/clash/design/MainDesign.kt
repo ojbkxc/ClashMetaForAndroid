@@ -136,6 +136,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
     private val modeCue by lazy { ContextCompat.getDrawable(context, R.drawable.ic_home_mode_swap)?.mutate() }
     private var targetRunning: Boolean? = null
     private var lastTraffic: Long? = null
+    private var trafficRendered = false
     private val globePulse = HomeGlobeTrafficPulse()
     private var globeRegions = emptyList<String>()
     private var globeCurrentRegion: String? = null
@@ -326,12 +327,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
                 resetHomeNode()
                 modePending = false
                 pauseTrafficRanking()
-                binding.hasTrafficReading = false
-                lastTraffic = null
-                binding.trafficUpload.setTextIfChanged("")
-                binding.trafficDownload.setTextIfChanged("")
-                binding.trafficUpload.setDescriptionIfChanged(null)
-                binding.trafficDownload.setDescriptionIfChanged(null)
+                renderForwarded(null)
             }
             if (prefixChanged && !resetRoute && running) renderHomeNode()
             if (wasRunning != running || resetRoute) updateModeButtons()
@@ -356,6 +352,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
             if (targetRunning != null) connectionIssue = HomeStartIssue.None
             if (targetRunning != null) rustStartIssueDetail = null
             this@MainDesign.targetRunning = targetRunning
+            if (targetRunning != null) clearHomeTraffic()
             pauseTrafficRanking()
             renderHero()
         }
@@ -597,18 +594,22 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
         }
     }
 
-    /** Immediate Rust-only boundary retirement; never touch history rows
-     * or the old Go live meter. Already verified values cannot outlive an
-     * explicit profile/service identity change. */
-    fun clearRustHomeTraffic() {
-        if (!rustPreview) return
-        lastTraffic = null
-        binding.hasTrafficReading = false
-        binding.trafficUpload.setTextIfChanged("")
-        binding.trafficDownload.setTextIfChanged("")
-        binding.trafficUpload.setDescriptionIfChanged(null)
-        binding.trafficDownload.setDescriptionIfChanged(null)
+    /** Retire live totals on a scope change; leave the fixed meter and history in place. */
+    fun clearHomeTraffic() {
+        renderForwarded(null)
         binding.statusIcon.observeTraffic(globePulse.observe(null, android.os.SystemClock.elapsedRealtime()))
+    }
+
+    private fun renderForwarded(value: Long?) {
+        if (trafficRendered && lastTraffic == value) return
+        trafficRendered = true
+        lastTraffic = value
+        val uploaded = value?.trafficUpload() ?: "—"
+        val downloaded = value?.trafficDownload() ?: "—"
+        binding.trafficUpload.setTextIfChanged("↑ $uploaded")
+        binding.trafficDownload.setTextIfChanged("↓ $downloaded")
+        binding.trafficUpload.setDescriptionIfChanged(context.getString(R.string.home_total_sent, uploaded))
+        binding.trafficDownload.setDescriptionIfChanged(context.getString(R.string.home_total_received, downloaded))
     }
 
     suspend fun setForwarded(value: Long?) {
@@ -621,19 +622,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
             val mayAnimate = running && routeReadable && !modePending && !toggleRequested && targetRunning == null && globeCurrentRegion != null && binding.statusIcon.acceptsTrafficSamples()
             val sample = value?.takeIf { mayAnimate }?.trafficBytePair()?.let { HomeGlobeTrafficPulse.Counters(it.first, it.second) }
             binding.statusIcon.observeTraffic(globePulse.observe(sample, android.os.SystemClock.elapsedRealtime()))
-            if (value == null) {
-                lastTraffic = null
-                binding.hasTrafficReading = false
-            } else if (binding.clashRunning && lastTraffic != value) {
-                lastTraffic = value
-                binding.hasTrafficReading = true
-                val uploaded = value.trafficUpload()
-                val downloaded = value.trafficDownload()
-                binding.trafficUpload.setTextIfChanged("↑ $uploaded")
-                binding.trafficDownload.setTextIfChanged("↓ $downloaded")
-                binding.trafficUpload.setDescriptionIfChanged(context.getString(R.string.home_total_sent, uploaded))
-                binding.trafficDownload.setDescriptionIfChanged(context.getString(R.string.home_total_received, downloaded))
-            }
+            renderForwarded(value.takeIf { binding.clashRunning && targetRunning == null && !toggleRequested })
         }
     }
 
@@ -956,6 +945,7 @@ class MainDesign(context: Context, private val rustPreview: Boolean = false) : D
     init {
         binding.self = this
         binding.executePendingBindings()
+        renderForwarded(null)
         binding.statusTitle.background = modeTitlePressBackground()
         binding.statusTitle.setOnClickListener { onStatusModeClicked() }
         binding.homeTrafficRanking.setHistoryActions(

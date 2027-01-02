@@ -22,6 +22,7 @@ class SettingsDesign(
         StartOverride,
         StartMetaFeature,
         OpenLogs,
+        OpenPlugins,
         StartRoot,
     }
 
@@ -44,6 +45,7 @@ class SettingsDesign(
         listOf(binding.generalHeading, binding.networkHeading, binding.maintenanceHeading).forEach {
             ViewCompat.setAccessibilityHeading(it, true)
         }
+        binding.pluginsEntry.visibility = if (rust) View.VISIBLE else View.GONE
         if (rust) {
             binding.advancedToggle.visibility = View.GONE
             binding.networkHeading.visibility = View.GONE
@@ -80,6 +82,7 @@ class SettingsDesign(
     }
 
     fun request(request: Request) {
+        if (request == Request.OpenPlugins && !rust) return
         if (rust && (request == Request.StartOverride || request == Request.StartMetaFeature)) return
         requests.trySend(request)
     }

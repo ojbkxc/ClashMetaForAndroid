@@ -162,6 +162,11 @@
             android:exported="false"
             android:label="@string/settings" />
         <activity
+            android:name=".PluginCenterActivity"
+            android:configChanges="uiMode"
+            android:exported="false"
+            android:label="@string/plugin_center" />
+        <activity
             android:name=".NetworkSettingsActivity"
             android:configChanges="uiMode"
             android:exported="false"

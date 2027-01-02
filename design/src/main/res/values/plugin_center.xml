@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_center">Plugin center</string>
+    <string name="plugin_center_optional">Optional extensions</string>
+    <string name="plugin_host_unavailable">Not available</string>
+    <string name="plugin_host_unavailable_detail">No verified Android plugin host is installed. Basic proxy features are unaffected.</string>
+</resources>

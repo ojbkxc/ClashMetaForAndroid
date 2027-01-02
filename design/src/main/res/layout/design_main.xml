@@ -9,9 +9,6 @@
             name="clashRunning"
             type="boolean" />
         <variable
-            name="hasTrafficReading"
-            type="boolean" />
-        <variable
             name="hasFlowInfo"
             type="boolean" />
         <variable
@@ -304,7 +301,7 @@
                             android:layout_marginTop="4dp"
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
-                            android:visibility="@{clashRunning &amp;&amp; hasTrafficReading ? View.VISIBLE : View.GONE}">
+                            android:visibility="@{showFirstSetup ? View.GONE : View.VISIBLE}">
 
                             <TextView
                                 android:id="@+id/traffic_upload"
@@ -313,6 +310,9 @@
                                 android:layout_weight="1"
                                 android:gravity="end"
                                 android:fontFeatureSettings="tnum"
+                                android:minLines="1"
+                                android:maxLines="1"
+                                android:ellipsize="end"
                                 android:textColor="?attr/colorTextSecondary"
                                 android:textSize="12sp" />
 
@@ -324,6 +324,9 @@
                                 android:layout_weight="1"
                                 android:gravity="start"
                                 android:fontFeatureSettings="tnum"
+                                android:minLines="1"
+                                android:maxLines="1"
+                                android:ellipsize="end"
                                 android:textColor="?attr/colorTextSecondary"
                                 android:textSize="12sp" />
                         </LinearLayout>

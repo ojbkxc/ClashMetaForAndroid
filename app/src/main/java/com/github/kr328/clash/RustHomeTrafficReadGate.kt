@@ -83,5 +83,5 @@ internal class RustHomeTrafficReadGate<T : Any> {
     }
 
     fun available(packed: Long?): Boolean = packed != null && packed != RUST_HOME_TRAFFIC_UNAVAILABLE
-    fun display(packed: Long?): Long? = packed?.takeIf { available(it) && it != 0L }
+    fun display(packed: Long?): Long? = packed?.takeIf { available(it) }
 }

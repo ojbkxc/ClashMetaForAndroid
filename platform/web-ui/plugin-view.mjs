@@ -1,6 +1,7 @@
 // Optional Web presentation. Do not import from the production entry until an
 // authenticated host exposes the verified capability. No transport or writes.
 import {pluginStatus,PERMISSION_TEXT,PluginPageSession} from "./plugin-model.mjs";
+import {PluginTransferSession,TRANSFER_TEXT} from "./plugin-transfer-model.mjs";
 const STATUS=Object.freeze({
  available:"可安装",unavailable:"当前不可用",installed_inactive:"已安装 · 未启用",
  disabled:"已停用",installed_metadata_only:"已安装 · 尚无使用宿主",starting:"等待启用确认",active:"已启用",
@@ -34,13 +35,14 @@ function packageBlock(pkg,title){
  node.append(el("h3",null,"声明的能力"),list,digests);return node;
 }
 function message(text){const p=el("p","notice",text);p.setAttribute("role","status");return p;}
-export function createPluginCenter({session,onReview=null,preview=false}={}){
+export function createPluginCenter({session,onReview=null,preview=false,transferSession=null,onTransferReview=null}={}){
  if(!(session instanceof PluginPageSession) || (onReview!==null && typeof onReview!=="function") ||
-    (preview && onReview!==null))throw new TypeError("invalid optional extension presentation");
+    (preview && onReview!==null) || (transferSession!==null && !(transferSession instanceof PluginTransferSession)) ||
+    (onTransferReview!==null && (typeof onTransferReview!=="function" || !transferSession || preview)))throw new TypeError("invalid optional extension presentation");
  const root=el("section","plugin-center");
  root.setAttribute("aria-label","可选扩展");
  let tab="installed", query="", selected=null, currentPlan=null, reviewRevision=null,
-     retired=false, submitting=false, focusSource=null, hostMessage="", wasVisible=false, submittedPlan=null;
+     retired=false, submitting=false, focusSource=null, hostMessage="", wasVisible=false, submittedPlan=null, submittedTransfer=null;
  const title=el("header","plugin-heading"),tabs=el("div","plugin-tabs"),
        search=el("input","plugin-search"), list=el("div","plugin-list"), detail=el("aside","plugin-detail"),
        stack=el("div","plugin-panel"), status=el("div","plugin-status"), review=el("dialog","plugin-review");
@@ -131,7 +133,7 @@ export function createPluginCenter({session,onReview=null,preview=false}={}){
   if(preview)status.append(message("离线合成界面预览 · 所有状态仅为测试样例"));
   else if(!session.snapshot.manageable)status.append(message("当前宿主仅提供已验证的只读信息。"));
   if(hostMessage)status.append(message(hostMessage));
-  if(session.pending)status.append(message("操作等待实际回执，请勿重复提交。"));
+  if(session.pending||submittedTransfer)status.append(message("操作等待实际回执，请勿重复提交。"));
  }
  function renderDetail(row){
   detail.replaceChildren();detail.hidden=!row;
@@ -145,8 +147,34 @@ export function createPluginCenter({session,onReview=null,preview=false}={}){
   if(row.management_only)detail.append(message("当前宿主仅管理签名扩展与安装授权，未提供使用或执行能力。"));
   if(pluginStatus(row)==="unverified")detail.append(message("已安装不等于已启用。当前没有匹配的实际运行回执。"));
   if(pluginStatus(row)==="failed")detail.append(message("扩展运行异常，不影响基础软件。"));
+  const transfers=transferSession?.current(session.snapshot);
+  const task=transfers?.rows.find(item=>item.id===row.id);
+  if(task){
+    const transfer=el("section","plugin-package");
+    transfer.append(el("h3",null,TRANSFER_TEXT[task.phase]));
+    if(task.phase!=="cancelled"){
+      const progress=el("progress","plugin-transfer-progress");progress.max=100;progress.value=task.percent;
+      progress.setAttribute("aria-label","下载进度");
+      transfer.append(progress,el("p","small",humanSize(task.received_bytes)+" / "+humanSize(task.total_bytes)+" · "+task.percent+"%"));
+    }
+    const controls=el("div","plugin-actions");
+    if(onTransferReview&&!preview&&!submittedTransfer&&!session.pending&&!submitting&&!currentPlan){
+      for(const action of task.actions){
+        controls.append(btn({pause:"暂停下载",resume:"继续下载",cancel:"取消下载"}[action],"btn",async()=>{
+          if(retired||submittedTransfer||session.pending||submitting||currentPlan)return;
+          const proposal=transferSession.proposal(row.id,action,session.snapshot);if(!proposal)return;
+          submittedTransfer=proposal;render();
+          try { await onTransferReview(proposal); }
+          catch { transferSession.close();submittedTransfer=null;hostMessage="下载操作结果未确认，请通过可信宿主重新打开。"; }
+          if(!retired)render();
+        }));
+      }
+    }
+    if(controls.children.length)transfer.append(controls);
+    detail.append(transfer);
+  }
   const actions=el("div","plugin-actions");
-  if((preview||onReview)&&!submitting&&!session.pending)
+  if((preview||onReview)&&!submitting&&!session.pending&&!submittedTransfer&&(!task||["verified","failed","cancelled"].includes(task.phase)))
     for(const a of row.actions) {
       const b=btn((preview?"预览":"")+(row.management_only&&a==="disable"?"停用授权":ACTION[a]),"btn"+(a==="install"||a==="enable"?" strong":""),()=>showReview(row,a,b));
       actions.append(b);
@@ -184,6 +212,19 @@ export function createPluginCenter({session,onReview=null,preview=false}={}){
     return;
   }
   wasVisible=true;root.hidden=false;stack.hidden=false;
+  if(submittedTransfer){
+    const observed=transferSession?.current(session.snapshot);
+    // A resolved transport promise is not success; await a newer observed revision.
+    const task=observed?.rows.find(r=>r.id===submittedTransfer.id&&r.operation_id===submittedTransfer.operation_id&&r.pack_sha===submittedTransfer.pack_sha);
+    if(!task){submittedTransfer=null;hostMessage="下载操作结果未确认，请通过可信宿主重新打开。";transferSession?.close();}
+    else if(BigInt(observed.revision)>BigInt(submittedTransfer.revision)){
+      const expected={pause:["paused"],resume:["queued","downloading","verifying","verified"],cancel:["cancelled"]};
+      if(expected[submittedTransfer.action].includes(task.phase))submittedTransfer=null;
+      else if(["verified","failed","cancelled"].includes(task.phase)){
+        submittedTransfer=null;hostMessage="宿主返回终止状态，请核对真实下载结果。";
+      }
+    }
+  }
   if(submittedPlan&&!submitting){
     const dispatch=session.dispatchState(submittedPlan);
     if(dispatch==="pending")hostMessage="等待实际回执，请勿重复提交。";
@@ -196,6 +237,6 @@ export function createPluginCenter({session,onReview=null,preview=false}={}){
  }
  render();
  return Object.freeze({element:root,refresh:render,dispose(){
-   if(retired)return;closeReview();retired=true;session.close();root.replaceChildren();root.hidden=true;
+   if(retired)return;closeReview();retired=true;session.close();transferSession?.close();root.replaceChildren();root.hidden=true;
  }});
 }
