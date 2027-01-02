@@ -1,0 +1,50 @@
+name: Sole current old release independent readback
+on:
+  workflow_dispatch:
+    inputs:
+      controller_sha:
+        description: Exact reviewed read-only controller
+        required: true
+        type: string
+      controller_delta_sha:
+        description: SHA256 of exact fixture-to-readback controller binary diff
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: android-stable-release
+  cancel-in-progress: false
+jobs:
+  current-old-readonly:
+    if: ${{ github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && github.sha == inputs.controller_sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Offline read-only runtime guards
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_sole_current_old_readback.py'
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_sole_full21_readonly_runtime.py'
+      - name: Independently verify pinned final review and current old 21 API/public assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROLLER_SHA: ${{ inputs.controller_sha }}
+          CONTROLLER_DELTA_SHA: ${{ inputs.controller_delta_sha }}
+        run: >-
+          PYTHONDONTWRITEBYTECODE=1 python3 tools/sole_current_old_readback.py
+          --controller "$CONTROLLER_SHA"
+          --controller-delta-sha "$CONTROLLER_DELTA_SHA"
+          --work "$RUNNER_TEMP/sole-current-old-readback"
+      - name: Upload immutable read-only receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: CMFA-sole-current-old-readonly-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sole-current-old-readback/current-old-readback.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 14
