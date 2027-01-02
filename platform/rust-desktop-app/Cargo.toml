@@ -1,6 +1,6 @@
 [package]
 name = "lxseek-desktop"
-version = "2.0.4"
+version = "2.0.5"
 edition = "2021"
 description = "Cross-platform native Rust desktop service, system tray, and WebView shell for LanXing Network (lxseek)"
 license = "GPL-3.0-or-later"

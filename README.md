@@ -2,7 +2,7 @@
 
 蓝星网络是一款集成 V2Board 账户与订阅管理的网络代理客户端，源自 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid)。项目采用双内核路线：原 Go/Mihomo 继续稳定维护 Android ARM64 版本；新 Rust/[Meow](https://github.com/meow-rs/meow-rs) 以共享后台服务、版本化控制 API 和管理页面为基础，逐步扩展至多平台。现有 Android 用户配置、订阅与升级兼容性仍是优先保障事项。
 
-**当前版本 v2.0.4（200049）** · [Android 发布页](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/v2.0.4) · [Go 正式 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-alpha-arm64-v8a.apk) · [纯 Rust 手动试用 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-rust-pure-alpha-arm64-v8a-manual-preview.apk) · [多平台 Rust 核心/CLI 预览 (`desktop-v2.0.4`)](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/desktop-v2.0.4)
+**当前正式发布 v2.0.4（200049）** · [统一发布页（Android + 六个桌面目标）](https://github.com/ojbkxc/ClashMetaForAndroid/releases/tag/v2.0.4) · [Go 正式 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-alpha-arm64-v8a.apk) · [纯 Rust 手动试用 APK](https://github.com/ojbkxc/ClashMetaForAndroid/releases/download/v2.0.4/cmfa-v2.0.4-rust-pure-alpha-arm64-v8a-manual-preview.apk)。**开发源码版本 v2.0.5（200051）**，尚未发布，待同源构建及正式验收；不替换 v2.0.4 或 v2.0.3。
 
 **首页出口 IP：** 默认在 Android 30+ 的首页前台、已确认本应用 VPN 路径时，对新的连接/节点/网络范围有限次请求 `https://api.ip.sb/geoip`，直接显示本次实际观测地址。该服务可以看到请求实际出口 IP；不发送订阅、账号、节点凭据，不写盘、不后台轮询、无直连回退。进程内统一限速，旋转屏幕不重置；失效的预检不触发外部请求。规则模式下该地址是检测请求命中的实际出口，并非所有网站都必然通过同一节点；失败或未验证时留空。
 
@@ -31,7 +31,7 @@
 | Linux / Windows / macOS 桌面服务与界面（Rust/Meow） | **已发布便携桌面预览包（`desktop-v2.0.4`）**：覆盖 AMD64 / ARM64 共 6 个目标，内含 `lxseek-desktop(.exe)`（本地回环 HTTP 服务 + Win/macOS 系统托盘 + 原生 WebView 界面 + `--service` 无头模式，支持 S1/S2 统一订阅归一、崩溃可恢复的 Windows HKCU 与 Linux GNOME/KDE 系统代理、进程退出清理与每订阅节点选择持久化）、`lxseek(.exe)`、`lxseek-cli(.exe)`、离线 `Country.mmdb` + `geosite.dat`、Linux `systemd --user` 单元模板、Windows 官方 `wintun.dll` 0.14.1 与独立 `.exe` 核心。无 MSI/DMG 安装器、无系统代码签名/公证、未做桌面真机 GUI/TUN 验收。 |
 | Docker/NAS/OpenWrt、Android TV、iOS/iPadOS、HarmonyOS NEXT | **规划中**：基于通用核心选择平台适配，具体64位 ABI、设备能力、许可、分发及构建逐个平台验收。 |
 
-当前最新 GitHub `v2.0.4` Release（build `200049`）同时包含同源 Go 正式包和纯 Rust 手动试用包，旧版 `v2.0.3`（build `200048`）完整保留作为回退；自动更新仍仅对应 Go 正式包。多平台 Rust 桌面预览使用独立 `desktop-v2.0.4` 预发布标签，不覆盖 Android `Latest` 或 `v2.0.3`。安装 Rust 前请断开 VPN、暂时关闭开机自启并备份设置，遇到不兼容配置不应清空设置。同构建号 Go 包与历史 `v2.0.3` 保留供手动回退。开发候选、测试 APK、便携桌面预览与 Root ZIP 不等同已签名公证的正式桌面安装器。只支持 arm64-v8a 的 Android 构建保持现有 SDK 兼容要求，其余平台的最低版本未在本项目完成验收前不作承诺。
+当前最新 GitHub `v2.0.4` Release（build `200049`）同时包含同源 Go 正式包、纯 Rust 手动试用包和六个桌面目标的便携预览包，旧版 `v2.0.3`（build `200048`）完整保留作为回退；自动更新仍仅对应 Go 正式包。历史桌面预览亦有独立 `desktop-v2.0.4` 预发布标签；新版本拟在独立统一正式页发布，不覆盖任何现有版本。安装 Rust 前请断开 VPN、暂时关闭开机自启并备份设置，遇到不兼容配置不应清空设置。同构建号 Go 包与历史 `v2.0.3` 保留供手动回退。开发候选、测试 APK、便携桌面预览与 Root ZIP 不等同已签名公证的正式桌面安装器。只支持 arm64-v8a 的 Android 构建保持现有 SDK 兼容要求，其余平台的最低版本未在本项目完成验收前不作承诺。
 
 ### 当前开发进度（核对基线，不是实时 CI 仪表盘）
 

@@ -22,6 +22,7 @@ from package_rust_desktop import (
     expected_asset_names,
     package_target,
     validate_release_tag,
+    validate_product_versions,
     verify_binary,
     write_sha256_sidecar,
 )
@@ -121,6 +122,22 @@ class PackageRustDesktopTest(unittest.TestCase):
             bad_pe.write_bytes(raw)
             with self.assertRaises(ValueError):
                 verify_binary(bad_pe, "x86_64-pc-windows-msvc")
+
+    def test_validate_product_versions_requires_same_tag_gradle_and_cargo_lock(self) -> None:
+        gradle = '            versionName = "2.0.5"\n'
+        cargo = '[package]\nname = "lxseek-desktop"\nversion = "2.0.5"\n'
+        lock = 'version = 4\n[[package]]\nname = "lxseek-desktop"\nversion = "2.0.5"\n'
+        self.assertEqual(validate_product_versions("desktop-v2.0.5", gradle, cargo, lock),
+                         "desktop-v2.0.5")
+        for tag, g, c, l in (
+            ("desktop-v2.0.4", gradle, cargo, lock),
+            ("v2.0.5", gradle, cargo, lock),
+            ("desktop-v2.0.5", gradle.replace("2.0.5", "2.0.4"), cargo, lock),
+            ("desktop-v2.0.5", gradle, cargo.replace("2.0.5", "2.0.4"), lock),
+            ("desktop-v2.0.5", gradle, cargo, lock.replace("2.0.5", "2.0.4")),
+        ):
+            with self.subTest(tag=tag, gradle=g, cargo=c, lock=l), self.assertRaises(ValueError):
+                validate_product_versions(tag, g, c, l)
 
     def test_validate_release_tag_blocks_android_tags(self) -> None:
         self.assertEqual(validate_release_tag("desktop-v2.0.4"), "desktop-v2.0.4")

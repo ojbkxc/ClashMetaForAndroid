@@ -1,0 +1,262 @@
+# New-tag create-only release. No replacement/DELETE or existing tag writes.
+name: Combined create-only release
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        default: plan
+        required: true
+        options: [plan, stage, finalize]
+        description: Read-only plan, create new private draft, or separately approved finalization
+      request-base64:
+        type: string
+        required: true
+        description: Canonical base64 evidence request (independently pinned)
+      request-sha:
+        type: string
+        required: true
+        description: SHA256 of exact decoded canonical request JSON
+      confirm-stage:
+        type: boolean
+        default: false
+        required: true
+        description: Create only a new private draft with all21 approved assets
+      confirm-publish:
+        type: boolean
+        default: false
+        required: true
+        description: Finalize only the exact independently verified new draft
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: android-stable-release
+  cancel-in-progress: false
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  REQUEST_B64: ${{ inputs.request-base64 }}
+  REQUEST_SHA: ${{ inputs.request-sha }}
+  OPERATION: ${{ inputs.operation }}
+  CONFIRM_STAGE: ${{ inputs.confirm-stage }}
+  CONFIRM_PUBLISH: ${{ inputs.confirm-publish }}
+
+jobs:
+  gate:
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Validate explicit create-only phase
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ -n "$REQUEST_B64" && ${#REQUEST_B64} -le 65536 ]]
+          case "$OPERATION" in
+            plan) [[ "$CONFIRM_STAGE" == false && "$CONFIRM_PUBLISH" == false ]];;
+            stage) [[ "$CONFIRM_STAGE" == true && "$CONFIRM_PUBLISH" == false ]];;
+            finalize) [[ "$CONFIRM_STAGE" == false && "$CONFIRM_PUBLISH" == true ]];;
+            *) exit 1;;
+          esac
+
+  plan:
+    needs: gate
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.operation == 'plan' && inputs.confirm-stage == false && inputs.confirm-publish == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Setup Android verification tools (no secrets)
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Offline create-only release and provenance tests
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tools -p test_combined_create_only_release.py
+          python3 -B -m unittest discover -s tools -p test_combined_create_only_workflow.py
+          python3 -B -m unittest discover -s tools -p test_verify_desktop_artifact_provenance.py
+          python3 -B -m unittest discover -s tools -p test_publish_dual_release.py
+          python3 -B -m unittest discover -s tools -p test_signed_rust_preview.py
+      - name: Read-only exact-source all21 plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/combined_create_only_workflow.py plan \
+            --request-base64 "$REQUEST_B64" --request-sha "$REQUEST_SHA" \
+            --inputs "$RUNNER_TEMP/create-plan-inputs" --work "$RUNNER_TEMP/create-plan" \
+            --bt "$ANDROID_HOME/build-tools/35.0.0"
+      - name: Upload canonical read-only plan
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: CMFA-create-only-plan-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/create-plan/plan.json
+          if-no-files-found: error
+          retention-days: 30
+
+  stage-draft:
+    name: stage-draft
+    needs: gate
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.operation == 'stage' && inputs.confirm-stage == true && inputs.confirm-publish == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      artifact-id: ${{ steps.bundle.outputs['artifact-id'] }}
+      artifact-digest: ${{ steps.bundle.outputs['artifact-digest'] }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Setup Android verification tools (no secrets)
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Offline create-only tests before any draft mutation
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tools -p test_combined_create_only_release.py
+          python3 -B -m unittest discover -s tools -p test_combined_create_only_workflow.py
+          python3 -B -m unittest discover -s tools -p test_verify_desktop_artifact_provenance.py
+          python3 -B -m unittest discover -s tools -p test_publish_dual_release.py
+      - name: Reconstruct approved plan, create exact new draft and verify all21
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/combined_create_only_workflow.py stage-draft \
+            --request-base64 "$REQUEST_B64" --request-sha "$REQUEST_SHA" \
+            --inputs "$RUNNER_TEMP/create-stage-inputs" --work "$RUNNER_TEMP/create-stage" \
+            --bt "$ANDROID_HOME/build-tools/35.0.0"
+          mkdir "$RUNNER_TEMP/create-stage-bundle"
+          cp "$RUNNER_TEMP/create-stage/stage.json" "$RUNNER_TEMP/create-stage/plan.json" "$RUNNER_TEMP/create-stage-bundle/"
+      - name: Retain only known local draft upload receipts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: CMFA-create-only-unresolved-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/create-stage/owned-*.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Upload staged draft receipt
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: CMFA-create-only-stage-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/create-stage-bundle/
+          if-no-files-found: error
+          retention-days: 30
+
+  verify-draft:
+    name: verify-draft
+    needs: stage-draft
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.operation == 'stage' && inputs.confirm-stage == true && inputs.confirm-publish == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Setup Android verification tools (no secrets)
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Independently read exact immutable stage artifact and all draft bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE_ID: ${{ needs['stage-draft'].outputs['artifact-id'] }}
+          STAGE_DIGEST: ${{ needs['stage-draft'].outputs['artifact-digest'] }}
+        run: |
+          set -euo pipefail
+          sha="${STAGE_DIGEST#sha256:}"
+          [[ "$STAGE_ID" =~ ^[1-9][0-9]*$ && "$sha" =~ ^[0-9a-f]{64}$ ]]
+          python3 -B tools/combined_create_only_workflow.py verify-draft \
+            --request-base64 "$REQUEST_B64" --request-sha "$REQUEST_SHA" \
+            --inputs "$RUNNER_TEMP/create-verify-inputs" --work "$RUNNER_TEMP/create-verify" \
+            --bt "$ANDROID_HOME/build-tools/35.0.0" \
+            --stage-run "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" --stage-proof "$STAGE_ID:$sha"
+      - name: Upload independent draft verification
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: CMFA-create-only-verified-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/create-verify/verified.json
+          if-no-files-found: error
+          retention-days: 30
+
+  finalize:
+    name: finalize
+    needs: gate
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.operation == 'finalize' && inputs.confirm-stage == false && inputs.confirm-publish == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Setup Android verification tools (no secrets)
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Offline create-only tests before publication
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tools -p test_combined_create_only_release.py
+          python3 -B -m unittest discover -s tools -p test_combined_create_only_workflow.py
+          python3 -B -m unittest discover -s tools -p test_verify_desktop_artifact_provenance.py
+          python3 -B -m unittest discover -s tools -p test_publish_dual_release.py
+      - name: Re-read approved immutable draft evidence and finalize only the exact new draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/combined_create_only_workflow.py finalize \
+            --request-base64 "$REQUEST_B64" --request-sha "$REQUEST_SHA" \
+            --inputs "$RUNNER_TEMP/create-finalize-inputs" --work "$RUNNER_TEMP/create-finalize" \
+            --bt "$ANDROID_HOME/build-tools/35.0.0"
+      - name: Upload verified new release receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: CMFA-create-only-published-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/create-finalize/published.json
+          if-no-files-found: error
+          retention-days: 30

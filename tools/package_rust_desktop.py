@@ -186,6 +186,21 @@ def validate_release_tag(tag: str) -> str:
     return tag
 
 
+def validate_product_versions(tag: str, gradle_text: str, cargo_text: str, lock_text: str) -> str:
+    """A new desktop build must encode the same version as its package/tag."""
+    import tomllib
+
+    version = validate_release_tag(tag).removeprefix("desktop-v")
+    gradle_versions = re.findall(r'(?m)^\s*versionName = "([^"]+)"\s*$', gradle_text)
+    cargo = tomllib.loads(cargo_text)["package"]
+    locked = [p for p in tomllib.loads(lock_text)["package"] if p["name"] == "lxseek-desktop"]
+    if (gradle_versions != [version] or cargo.get("name") != "lxseek-desktop"
+            or cargo.get("version") != version or len(locked) != 1
+            or locked[0].get("version") != version):
+        raise ValueError("desktop tag, Android versionName, Cargo package and lock version differ")
+    return tag
+
+
 def expected_asset_names(version: str) -> list[str]:
     if not VERSION_RE.match(version):
         raise ValueError(f"invalid version: {version!r}")
@@ -818,7 +833,7 @@ def consolidate_dist(
         "",
         f"- **源码提交**：`{source_sha}`",
         f"- **固定上游引擎**：`meow-rs` `v0.34.1` (`{PINNED_MEOW_COMMIT}`)",
-        "- **渠道隔离**：本预发布版为独立 `desktop-v*` 渠道，**不会**替换 Android `Latest`（`v2.0.4`）或回退版 `v2.0.3`。",
+        "- **渠道隔离**：本预发布版为独立 `desktop-v*` 渠道，**不会**替换 Android `Latest` 或任何已有正式版本。",
         "- **Windows 说明**：便携 `.zip` 解压后双击 **`lxseek-desktop.exe`** 即可启动本地服务、系统托盘与桌面界面（内含 `lxseek.exe`、`lxseek-cli.exe`、固定官方归档 SHA-256 来源的 `wintun.dll` 0.14.1（本打包器核对字节和架构，未重新验 Authenticode）、离线 `Country.mmdb` + `geosite.dat` 与静态资源）；独立单文件 `lxseek-rust-v{0}-windows-*.exe` 为命令行核心可执行程序。".format(
             version
         ),
@@ -854,6 +869,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_tag = sub.add_parser("validate-release-tag")
     p_tag.add_argument("--tag", required=True)
+    p_tag.add_argument("--repo-root", type=Path, help="also verify current product version and Cargo lock")
 
     p_pkg = sub.add_parser("package")
     p_pkg.add_argument("--version", required=True)
@@ -882,7 +898,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "verify-binary":
         print(json.dumps(verify_binary(args.path, args.target), indent=2, sort_keys=True))
     elif args.cmd == "validate-release-tag":
-        print(validate_release_tag(args.tag))
+        if args.repo_root is None:
+            print(validate_release_tag(args.tag))
+        else:
+            desktop = args.repo_root / "platform/rust-desktop-app"
+            print(validate_product_versions(args.tag,
+                (args.repo_root / "build.gradle.kts").read_text(encoding="utf-8"),
+                (desktop / "Cargo.toml").read_text(encoding="utf-8"),
+                (desktop / "Cargo.lock").read_text(encoding="utf-8")))
     elif args.cmd == "package":
         res = package_target(
             version=args.version,

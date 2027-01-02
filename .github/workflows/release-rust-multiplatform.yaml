@@ -13,7 +13,7 @@ on:
         description: Isolated desktop release tag (must match desktop-vX.Y.Z)
         required: true
         type: string
-        default: desktop-v2.0.4
+        default: desktop-v2.0.5
 
 permissions:
   contents: read
@@ -33,6 +33,8 @@ jobs:
     name: Build ${{ matrix.label }} (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    env:
+      BUILD_DESKTOP_TAG: ${{ inputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -73,7 +75,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B tools/package_rust_desktop.py validate-release-tag --tag "${{ inputs.tag }}"
+          python3 -B tools/package_rust_desktop.py validate-release-tag --tag "$BUILD_DESKTOP_TAG" --repo-root .
           python3 -B -m unittest discover -s tools -p 'test_package_rust_desktop.py' -v
 
       - name: Resolve version from desktop tag
@@ -83,8 +85,8 @@ jobs:
           set -euo pipefail
           if command -v python3 >/dev/null && python3 -c "import sys" >/dev/null 2>&1; then py=python3; else py=python; fi
           echo "PY_CMD=$py" >> "$GITHUB_ENV"
-          tag="${{ inputs.tag }}"
-          "$py" -B tools/package_rust_desktop.py validate-release-tag --tag "$tag"
+          tag="$BUILD_DESKTOP_TAG"
+          "$py" -B tools/package_rust_desktop.py validate-release-tag --tag "$tag" --repo-root .
           echo "version=${tag#desktop-v}" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux native build dependencies
@@ -359,7 +361,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B tools/package_rust_desktop.py validate-release-tag --tag "$RELEASE_TAG"
+          python3 -B tools/package_rust_desktop.py validate-release-tag --tag "$RELEASE_TAG" --repo-root .
           version="${RELEASE_TAG#desktop-v}"
           python3 -B tools/package_rust_desktop.py consolidate \
             --dist "$RUNNER_TEMP/desktop-dist" \
