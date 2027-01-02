@@ -28,6 +28,6 @@ internal suspend fun Context.ensureBundledGeo() = withContext(Dispatchers.IO) {
                 }
             },
         )
-        GeoDatabaseFiles.prepareWithWriter(dir, seeds::write)
+        GeoDatabaseFiles.prepareRustWithWriter(dir, seeds::write)
     }
 }

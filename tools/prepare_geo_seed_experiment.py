@@ -112,17 +112,19 @@ def install_generated(output, content):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-apk", required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--source-apk", type=Path)
+    source.add_argument("--pinned", action="store_true")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--mode", required=True, choices=("raw", "zstd"))
     parser.add_argument("--zstd", default="zstd")
     args = parser.parse_args()
-    if args.source_apk.stat().st_size != SOURCE_APK_BYTES:
+    if args.source_apk and args.source_apk.stat().st_size != SOURCE_APK_BYTES:
         raise SystemExit("Geo experiment seed APK size mismatch")
-    raw = read_sources(args.source_apk.read_bytes())
+    raw = download_pinned() if args.pinned else read_sources(args.source_apk.read_bytes())
     content = asset_content(raw, args.mode, args.zstd)
     install_generated(args.output, content)
-    receipt = {"mode": args.mode, "source_apk_sha256": SOURCE_APK_SHA256,
+    receipt = {"mode": args.mode, "reference_apk_sha256": SOURCE_APK_SHA256,
                "assets": {name: {"bytes": len(data), "sha256": sha(data)}
                           for name, data in sorted(content.items())}}
     if args.mode == "zstd":

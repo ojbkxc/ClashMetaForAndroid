@@ -56,11 +56,11 @@ class ReleaseProfileTests(unittest.TestCase):
         self.assertEqual({"CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"},
                          release_profile_overrides("opt-size"))
 
-    def test_experimental_opt_size_rejects_hybrid_and_geo_decoder(self):
+    def test_experimental_opt_size_rejects_hybrid_with_or_without_decoder(self):
         from types import SimpleNamespace
         for profile in ("thin-lto-strip-s", "thin-lto-strip-z"):
-            for pure, geo in ((False, False), (True, True)):
-                with self.subTest(profile=profile, pure=pure, geo=geo), self.assertRaisesRegex(ValueError, "raw-Geo pure"):
+            for pure, geo in ((False, False), (False, True)):
+                with self.subTest(profile=profile, pure=pure, geo=geo), self.assertRaisesRegex(ValueError, "pure Rust experiment"):
                     build(SimpleNamespace(release_profile=profile, pure_profile=pure,
                                           geo_seed_experiment=geo))
 

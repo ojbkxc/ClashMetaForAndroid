@@ -38,6 +38,16 @@ def replace(entries, name, data, mode=None):
     return [(n,data if n==name else b,(mode if mode is not None else c) if n==name else c) for n,b,c in entries]
 
 class GeoExperimentTests(unittest.TestCase):
+    def test_legacy_database_and_checksumless_frames_rejected(self):
+        for entries, compressed in ((BASE, False), (CANDIDATE, True)):
+            with archive(entries + [("assets/geoip.metadb", b"old", ZIP_STORED)]) as z:
+                with self.assertRaisesRegex(ValueError, "legacy Geo"):
+                    g.verify_inventory(z, geo_experiment=compressed)
+        raw = PAYLOADS[RAW[0]]
+        frame = subprocess.check_output(["zstd", "-q", "--no-check", "-c"], input=raw)
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            bounded_single_zstd(frame, len(raw))
+
     def test_positive_bounded_real_zstd_and_exact_raw_comparison(self):
         with archive(BASE) as a,archive(CANDIDATE) as b:
             g.verify_inventory(a)

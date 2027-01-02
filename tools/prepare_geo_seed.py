@@ -7,7 +7,7 @@ import subprocess
 from prepare_meow_ffi import PINS
 from prepare_pure_profile import LOCK as PURE_LOCK
 
-LOCK = "acc7f03fb8ecd3e1f50b03f74e50931fb45995ffffca853d915bd40819b596f4"
+LOCK = "7f15c3c0c4fd2efe5b87180f4691d2e5990c4b0e363511597d309e39158988e6"
 
 
 def attach(crate):

@@ -31,13 +31,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with:
           cache-disabled: true
-      - name: Download fixed prior verified Geo seed
-        uses: actions/download-artifact@v4
-        with:
-          run-id: 52714092958
-          name: CMFA-rust-pure-unsigned-arm64-v8a
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/geo-seed-source
       - name: Prepare Android and pinned Rust tools
         run: |
           set -euo pipefail
@@ -56,8 +49,6 @@ jobs:
       - name: Check source, codec, JNI and comparator fixtures
         run: |
           set -euo pipefail
-          seed="$RUNNER_TEMP/geo-seed-source/cmfa-v2.0.3-rust-pure-alpha-arm64-v8a-unsigned.apk"
-          echo "ae3b61d1e6ffe04623164a784dd0a34ba7ef96c67f1129a3a4344545337298ba  $seed" | sha256sum --check --strict
           python3 -B core/src/rust/test_build.py
           python3 -B core/src/rust/test_profile_jni.py
           cargo fetch --locked --manifest-path core/src/rust/geo-codec/Cargo.toml
@@ -72,11 +63,10 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          seed="$RUNNER_TEMP/geo-seed-source/cmfa-v2.0.3-rust-pure-alpha-arm64-v8a-unsigned.apk"
           # Keep all Gradle-generated project cache files outside the tracked
           # checkout; both cells share one cache and the source diff stays strict.
           args=(-PcmfaEngine=rust -PcmfaRustNoGo=true -PcmfaGeoSeedExperiment=true
-                -PcmfaRustReleaseProfile=thin-lto-strip "-PcmfaGeoSeedSourceApk=$seed" --max-workers=3 --no-daemon
+                -PcmfaRustReleaseProfile=thin-lto-strip-z --max-workers=3 --no-daemon
                 --project-cache-dir "$RUNNER_TEMP/cmfa-geo-project-cache")
           mkdir -p ci-geo-experiment
           for mode in raw zstd; do
@@ -101,7 +91,7 @@ jobs:
           git diff --exit-code
           {
             echo "source_commit=$GITHUB_SHA"
-            sha256sum "$seed"
+            sha256sum tools/prepare_geo_seed_experiment.py
             rustup run 1.100.1 rustc --version
             zstd --version
             java -version
@@ -114,7 +104,7 @@ jobs:
           python3 -B tools/compare_android_geo_experiment.py \
             --baseline ci-geo-experiment/cmfa-geo-raw-pure-arm64-v8a-experiment-unsigned.apk \
             --candidate ci-geo-experiment/cmfa-geo-zstd-pure-arm64-v8a-experiment-unsigned.apk \
-            --aapt2 "$ANDROID_HOME/build-tools/35.0.0/aapt2" --version-code "$code" \
+            --aapt2 "$ANDROID_HOME/build-tools/35.0.0/aapt2" --version-code "$code" --version-name "$(sed -n 's/^ *versionName = "\([^"]*\)"$/\1/p' build.gradle.kts)" \
             | tee ci-geo-experiment/size-comparison.json
           (cd ci-geo-experiment && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v7

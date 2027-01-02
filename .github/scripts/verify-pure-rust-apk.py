@@ -140,6 +140,7 @@ def verify_inventory(z, *, unsigned=True, geo_experiment=False):
             if head.startswith(b"dex\n"):
                 require(DEX_NAME.fullmatch(n), "hidden DEX payload")
     require(names.count(NATIVE)==1 and any(DEX_NAME.fullmatch(n) for n in names), "missing Meow or DEX")
+    require("assets/geoip.metadb" not in names, "unexpected legacy Geo database")
     if geo_experiment:
         from geo_seed_experiment import verify_geo
         verify_geo(z, compressed=True)

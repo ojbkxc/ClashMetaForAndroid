@@ -36,6 +36,7 @@ def bounded_single_zstd(encoded, expected_size):
     need(type(expected_size) is int and 0 < expected_size <= LIMIT and 0 < len(encoded) <= LIMIT,
          "Geo zstd size exceeds bound")
     need(encoded.startswith(b"\x28\xb5\x2f\xfd"), "Geo payload is not a normal zstd frame")
+    need(len(encoded) >= 5 and encoded[4] & 4, "missing zstd frame checksum")
     name = ctypes.util.find_library("zstd")
     need(name, "host libzstd unavailable")
     lib = ctypes.CDLL(name)

@@ -38,7 +38,12 @@ object GeoDatabaseFiles {
     }
 
     /** Rust/meow-rs reads Country.mmdb (MMDB country.iso_code) and cannot parse geoip.metadb. */
-    internal fun prepareRust(dir: File, openAsset: (String) -> InputStream) = locked(dir) {
+    internal fun prepareRust(dir: File, openAsset: (String) -> InputStream) =
+        prepareRustWithWriter(dir) { asset, output ->
+            openAsset(asset).use { input -> copyRaw(input, output) }
+        }
+
+    internal fun prepareRustWithWriter(dir: File, writeAsset: (String, FileOutputStream) -> Unit) = locked(dir) {
         val files = dataFiles(dir)
         for ((asset, spec) in rustBundled) {
             val (defaultName, aliases) = spec
@@ -57,7 +62,7 @@ object GeoDatabaseFiles {
                     throw IOException("Incompatible Rust country database")
                 continue
             }
-            openAsset(asset).use { input -> replaceLocked(target, input) }
+            replaceLocked(target) { output -> writeAsset(asset, output) }
         }
     }
 

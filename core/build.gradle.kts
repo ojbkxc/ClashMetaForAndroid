@@ -139,8 +139,8 @@ if (providers.gradleProperty("cmfaEngine").orNull == "rust") {
         "cmfaRustReleaseProfile must be a supported profile"
     }
     require(meowReleaseProfile !in setOf("thin-lto-strip-s", "thin-lto-strip-z") ||
-            (pureRust && !geoSeedExperiment && !rootProject.file("signing.properties").exists())) {
-        "size-opt profiles are unsigned pure Rust raw-Geo experiments only"
+            (pureRust && !rootProject.file("signing.properties").exists())) {
+        "size-opt profiles are unsigned pure Rust experiments only"
     }
     val buildMeow = tasks.register<Exec>("buildMeowArm64") {
         inputs.files(buildScript, rootProject.file("tools/prepare_meow_ffi.py"))

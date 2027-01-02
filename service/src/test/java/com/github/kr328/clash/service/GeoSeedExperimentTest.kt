@@ -14,14 +14,14 @@ class GeoSeedExperimentTest {
     private val entries get() = GeoSeedManifest.entries.toTypedArray()
     private val hash = "a".repeat(64)
     private val manifest get() =
-        "{\"codec\":\"zstd\",\"files\":{\"geoip.metadb\":{\"encoded_bytes\":10,\"encoded_sha256\":\"$hash\",\"raw_bytes\":4,\"raw_sha256\":\"$hash\"}," +
+        "{\"codec\":\"zstd\",\"files\":{\"country.mmdb\":{\"encoded_bytes\":10,\"encoded_sha256\":\"$hash\",\"raw_bytes\":4,\"raw_sha256\":\"$hash\"}," +
         "\"geosite.dat\":{\"encoded_bytes\":12,\"encoded_sha256\":\"$hash\",\"raw_bytes\":4,\"raw_sha256\":\"$hash\"}},\"schema_version\":1}"
 
     @Test fun canonicalManifestExactlyTwoFixedFilesAndOptionalLf() {
         for (text in listOf(manifest, "$manifest\n")) {
             val parsed = GeoSeedManifest.parse(text.byteInputStream())
-            assertEquals(setOf("geoip.metadb", "geosite.dat"), parsed.keys)
-            assertEquals(GeoSeedSpec(10, hash, 4, hash), parsed.getValue("geoip.metadb"))
+            assertEquals(setOf("country.mmdb", "geosite.dat"), parsed.keys)
+            assertEquals(GeoSeedSpec(10, hash, 4, hash), parsed.getValue("country.mmdb"))
         }
         val invalid = listOf(
             "{}", "$manifest\n\n", manifest + " ", " $manifest",
@@ -34,7 +34,7 @@ class GeoSeedExperimentTest {
             manifest.replace("\"encoded_bytes\":10", "\"encoded_bytes\":3"),
             manifest.replace(hash, "0".repeat(64)),
             manifest.replace(hash, "A".repeat(64)),
-            manifest.replace("geoip.metadb", "../geoip.metadb"),
+            manifest.replace("country.mmdb", "../country.mmdb"),
             manifest.replace("\"schema_version\":1", "\"schema_version\":2"),
             manifest.replace("\"codec\":\"zstd\"", "\"codec\":\"gzip\""),
             manifest.replace("\"schema_version\":1", "\"schema_version\":1,\"extra\":0"),
@@ -55,8 +55,8 @@ class GeoSeedExperimentTest {
             openRaw = { it.byteInputStream() },
             decode = { _, _, _ -> error("baseline must not invoke decoder") },
         )
-        GeoDatabaseFiles.prepareWithWriter(dir, seed::write)
-        assertEquals("geoip.metadb", dir.resolve("geoip.metadb").readText())
+        GeoDatabaseFiles.prepareRustWithWriter(dir, seed::write)
+        assertEquals("country.mmdb", dir.resolve("Country.mmdb").readText())
         assertEquals("geosite.dat", dir.resolve("geosite.dat").readText())
     }
 
@@ -73,10 +73,10 @@ class GeoSeedExperimentTest {
                 out.write("site".toByteArray())
             },
         )
-        GeoDatabaseFiles.prepareWithWriter(dir, seed::write)
+        GeoDatabaseFiles.prepareRustWithWriter(dir, seed::write)
         assertEquals("custom", dir.resolve("Country.mmdb").readText())
         assertEquals("site", dir.resolve("geosite.dat").readText())
-        assertFalse(dir.resolve("geoip.metadb").exists())
+        assertFalse(dir.resolve("country.mmdb").exists())
         assertFalse(dir.resolve(".geo-install.pending").exists())
         val mustNotRead = GeoSeedExperiment(
             listEntries = { error("existing nonempty databases never inspect any assets") },
@@ -84,7 +84,7 @@ class GeoSeedExperimentTest {
             openRaw = { error("existing seed") },
             decode = { _, _, _ -> error("existing seed") },
         )
-        GeoDatabaseFiles.prepareWithWriter(dir, mustNotRead::write)
+        GeoDatabaseFiles.prepareRustWithWriter(dir, mustNotRead::write)
     }
 
     @Test fun partialInventoryAndManifestNeverFallbackOrDeleteOldData() {
@@ -100,7 +100,7 @@ class GeoSeedExperimentTest {
                 openRaw = { error("never fall back") },
                 decode = { _, _, _ -> error("never decode") },
             )
-            assertThrows(IOException::class.java) { GeoDatabaseFiles.prepareWithWriter(dir, seed::write) }
+            assertThrows(IOException::class.java) { GeoDatabaseFiles.prepareRustWithWriter(dir, seed::write) }
             assertEquals("custom", dir.resolve("Country.mmdb").readText())
             assertEquals(0L, dir.resolve("GeoSite.dat").length())
             assertFalse(dir.resolve(".geo-install.pending").exists())
@@ -111,7 +111,7 @@ class GeoSeedExperimentTest {
             openRaw = { error("malformed manifest never fall back") },
             decode = { _, _, _ -> error("never decode") },
         )
-        assertThrows(IOException::class.java) { GeoDatabaseFiles.prepareWithWriter(dir, seed::write) }
+        assertThrows(IOException::class.java) { GeoDatabaseFiles.prepareRustWithWriter(dir, seed::write) }
         assertEquals(0L, dir.resolve("GeoSite.dat").length())
         assertFalse(dir.resolve(".geo-install.pending").exists())
     }
@@ -137,7 +137,7 @@ class GeoSeedExperimentTest {
                     } else out.write(1)
                 },
             )
-            assertThrows(IOException::class.java) { GeoDatabaseFiles.prepareWithWriter(dir, seed::write) }
+            assertThrows(IOException::class.java) { GeoDatabaseFiles.prepareRustWithWriter(dir, seed::write) }
             assertEquals(0L, site.length())
             assertFalse(dir.resolve(".geo-install.pending").exists())
         }
@@ -147,7 +147,7 @@ class GeoSeedExperimentTest {
             openRaw = { error("compressed mode") },
             decode = { _, _, out -> out.write("site".toByteArray()) },
         )
-        GeoDatabaseFiles.prepareWithWriter(dir, retry::write)
+        GeoDatabaseFiles.prepareRustWithWriter(dir, retry::write)
         assertEquals("site", site.readText())
         assertEquals("custom", dir.resolve("Country.mmdb").readText())
         assertFalse(dir.resolve(".geo-install.pending").exists())

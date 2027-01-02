@@ -47,26 +47,27 @@ val geoAssets = layout.buildDirectory.dir("generated/geoAssets")
 val geoSeedExperiment = providers.gradleProperty("cmfaGeoSeedExperiment").orElse("false").get().toBooleanStrict()
 val geoExperimentMode = providers.gradleProperty("cmfaGeoExperimentMode").orNull
 val geoSeedSource = providers.gradleProperty("cmfaGeoSeedSourceApk").orNull
-require(if (geoSeedExperiment) geoExperimentMode in setOf("raw", "zstd") && !geoSeedSource.isNullOrBlank()
+require(if (geoSeedExperiment) geoExperimentMode in setOf("raw", "zstd")
         else geoExperimentMode == null && geoSeedSource == null) {
-    "Geo seed experiment requires explicit raw/zstd mode and pinned source APK"
+    "Geo seed experiment requires explicit raw/zstd mode"
 }
 val geoSeedAssets = layout.buildDirectory.dir("generated/geoSeedExperiment/${geoExperimentMode ?: "unused"}")
 android.sourceSets.getByName("main").assets.srcDir(if (geoSeedExperiment) geoSeedAssets else geoAssets)
 val stageGeoSeedExperiment = if (geoSeedExperiment) {
     android.androidResources.noCompress.add("zst")
     val script = rootProject.file("tools/prepare_geo_seed_experiment.py")
-    val sourceApk = rootProject.file(requireNotNull(geoSeedSource))
+    val sourceApk = geoSeedSource?.let { rootProject.file(it) }
     tasks.register<Exec>("stageGeoSeedExperiment") {
         inputs.file(script)
-        inputs.file(sourceApk)
+        sourceApk?.let { inputs.file(it) }
         inputs.property("mode", requireNotNull(geoExperimentMode))
         outputs.dir(geoSeedAssets)
         val python = providers.environmentVariable("PYTHON").orElse(
             if (System.getProperty("os.name").startsWith("Windows", true)) "python" else "python3").get()
         executable(python)
         doFirst {
-            setArgs(listOf(script.absolutePath, "--source-apk", sourceApk.absolutePath,
+            val source = sourceApk?.let { listOf("--source-apk", it.absolutePath) } ?: listOf("--pinned")
+            setArgs(listOf(script.absolutePath) + source + listOf(
                 "--mode", requireNotNull(geoExperimentMode), "--output", geoSeedAssets.get().asFile.absolutePath))
         }
     }

@@ -110,8 +110,8 @@ def check_elf(so, readelf, pure_profile=False, geo_seed_experiment=False):
         raise ValueError(f"unexpected Android ELF dynamic dependencies: {sorted(needed)}")
 
 def build(args):
-    if args.release_profile in {"thin-lto-strip-s", "thin-lto-strip-z"} and (not args.pure_profile or args.geo_seed_experiment):
-        raise ValueError("size-opt profile requires a raw-Geo pure Rust experiment")
+    if args.release_profile in {"thin-lto-strip-s", "thin-lto-strip-z"} and not args.pure_profile:
+        raise ValueError("size-opt profile requires a pure Rust experiment")
     if args.geo_seed_experiment and not args.pure_profile:
         raise ValueError("Geo seed experiment requires pure Rust profile build")
     output = args.output.resolve()

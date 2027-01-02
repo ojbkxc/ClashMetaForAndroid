@@ -19,7 +19,7 @@ internal object GeoSeedManifest {
     const val NAME = "manifest.json"
     private const val MAX_MANIFEST = 4096
     private const val MAX_ASSET = 32L * 1024 * 1024
-    private val names = listOf("geoip.metadb", "geosite.dat")
+    private val names = listOf("country.mmdb", "geosite.dat")
     val entries = (names.map { "$it.zst" } + NAME).toSet()
 
     private fun invalid(): Nothing = throw IOException("geo:seed:manifest")
