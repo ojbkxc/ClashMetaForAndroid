@@ -488,13 +488,13 @@ mod linux {
             Failure::Unavailable
         };
         let mut encoded = String::with_capacity(640);
-        let _ = write!(
+        let _ = writeln!(
             encoded,
             "{{\"operation\":\"{}\",\"source_id\":\"{}\",\"id\":\"{}\",\"version\":\"{}\",\
 \"kind\":\"{}\",\"abi\":\"{}\",\"signer_id\":\"{}\",\"signer_key_sha256\":\"{}\",\
 \"manifest_sha256\":\"{}\",\"source_sha256\":\"{}\",\"license\":\"{}\",\
 \"payload_sha256\":\"{}\",\"payload_bytes\":{},\"output_sha256\":\"{}\",\
-\"output_bytes\":{},\"signature_verified\":{},\"published\":false,\"execution_verified\":false}}\n",
+\"output_bytes\":{},\"signature_verified\":{},\"published\":false,\"execution_verified\":false}}",
             operation,
             c.source.as_str(),
             m.id().as_str(),

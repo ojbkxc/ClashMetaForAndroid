@@ -3,6 +3,8 @@
 //! stdin pipe once, to the explicitly selected isolated Chromium harness.
 use super::*;
 use lxseek_rust_control::SnapshotToken;
+use std::fs::OpenOptions;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::process::{Child as OsChild, ChildStdin, ChildStdout, Command as OsCommand, Stdio};
 

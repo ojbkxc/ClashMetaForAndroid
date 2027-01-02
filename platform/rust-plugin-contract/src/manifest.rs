@@ -351,7 +351,7 @@ fn encode_manifest_canonical(w: &ManifestWire) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn set_once<'de, T, E: serde::de::Error>(slot: &mut Option<T>, value: T) -> Result<(), E> {
+fn set_once<T, E: serde::de::Error>(slot: &mut Option<T>, value: T) -> Result<(), E> {
     if slot.is_some() {
         return Err(E::custom("duplicate field"));
     }
