@@ -14,6 +14,16 @@ on:
         required: true
         type: string
         default: desktop-v2.0.5
+      release-opt-level:
+        description: Existing baseline or build-only opt-level experiment (3/s/z, panic unwind)
+        required: true
+        type: choice
+        default: baseline
+        options:
+          - baseline
+          - "3"
+          - s
+          - z
 
 permissions:
   contents: read
@@ -35,6 +45,8 @@ jobs:
     timeout-minutes: 45
     env:
       BUILD_DESKTOP_TAG: ${{ inputs.tag }}
+      BUILD_OPT_LEVEL: ${{ inputs.release-opt-level }}
+      BUILD_PUBLISH: ${{ inputs.publish }}
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +82,35 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Select release optimization profile
+        id: release-profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$BUILD_OPT_LEVEL" in
+            baseline)
+              # Keep the pre-existing manifest profiles, including their panic strategy.
+              echo "artifact-prefix=lxseek-rust" >> "$GITHUB_OUTPUT"
+              echo "Desktop release profile: existing manifest baseline"
+              ;;
+            3|s|z)
+              [[ "$BUILD_PUBLISH" == "false" ]] || {
+                echo "Optimization experiments are build-only" >&2
+                exit 1
+              }
+              # Only these two global release keys change; the pinned Meow
+              # package-specific hot-path overrides remain in Cargo.toml.
+              [[ -z "${CARGO_PROFILE_RELEASE_OPT_LEVEL+x}${CARGO_PROFILE_RELEASE_PANIC+x}" ]]
+              echo "CARGO_PROFILE_RELEASE_OPT_LEVEL=$BUILD_OPT_LEVEL" >> "$GITHUB_ENV"
+              echo "CARGO_PROFILE_RELEASE_PANIC=unwind" >> "$GITHUB_ENV"
+              echo "artifact-prefix=lxseek-rust-experiment-opt-$BUILD_OPT_LEVEL-unwind" >> "$GITHUB_OUTPUT"
+              echo "Desktop experiment: opt-level=$BUILD_OPT_LEVEL panic=unwind (not publishable)"
+              ;;
+            *)
+              echo "Unsupported release optimization profile" >&2
+              exit 1;;
+          esac
+
       - name: Validate release tag and run packager unit tests
         if: matrix.label == 'linux-amd64'
         shell: bash
@@ -77,6 +118,7 @@ jobs:
           set -euo pipefail
           python3 -B tools/package_rust_desktop.py validate-release-tag --tag "$BUILD_DESKTOP_TAG" --repo-root .
           python3 -B -m unittest discover -s tools -p 'test_package_rust_desktop.py' -v
+          python3 -B tools/test_desktop_release_opt_profile.py
 
       - name: Resolve version from desktop tag
         id: meta
@@ -324,10 +366,61 @@ jobs:
               --geo-dir "$RUNNER_TEMP/geo"
           fi
 
+      - name: Verify experimental archive and measure output bytes
+        if: inputs.release-opt-level != 'baseline'
+        shell: bash
+        env:
+          MEASURE_TARGET: ${{ matrix.target }}
+          MEASURE_LABEL: ${{ matrix.label }}
+          MEASURE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          "$PY_CMD" -B - <<'PYCODE'
+          import hashlib
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "tools")
+          from package_rust_desktop import TARGETS, verify_packaged_manifest
+          temp = Path(os.environ["RUNNER_TEMP"])
+          target = os.environ["MEASURE_TARGET"]
+          label = os.environ["MEASURE_LABEL"]
+          version = os.environ["MEASURE_VERSION"]
+          suffix = ".exe" if os.name == "nt" else ""
+          profile = os.environ["BUILD_OPT_LEVEL"]
+          assert os.environ["CARGO_PROFILE_RELEASE_OPT_LEVEL"] == profile
+          assert os.environ["CARGO_PROFILE_RELEASE_PANIC"] == "unwind"
+          meow = temp / "meow-rs" / "target" / target / "release"
+          desktop = Path("platform/rust-desktop-app/target") / target / "release"
+          out = temp / ("packaged-" + label)
+          archive = out / (f"lxseek-rust-v{version}-{label}." + TARGETS[target]["archive"])
+          manifest = verify_packaged_manifest(archive, version, os.environ["GITHUB_SHA"])
+          assert manifest["web_ui_storage"] == "embedded"
+          files = [
+              meow / ("meow" + suffix), meow / ("meow-cli" + suffix),
+              desktop / ("lxseek-desktop" + suffix),
+              *sorted(out.iterdir()),
+          ]
+          lines = [f"### {label}: opt-level={profile}, panic=unwind (build-only)"]
+          for path in files:
+              assert path.is_file()
+              lines.append(f"- {path.name}: {path.stat().st_size} bytes")
+          for name in ("country.mmdb", "geosite.dat"):
+              path = temp / "geo" / name
+              with path.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              lines.append(f"- Geo {name}: {path.stat().st_size} bytes, SHA-256 {digest}")
+          report = "\n".join(lines) + "\n"
+          print(report, end="")
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
+              out.write(report)
+          PYCODE
+
       - name: Upload target artifact
         uses: actions/upload-artifact@v7
         with:
-          name: lxseek-rust-${{ matrix.label }}-${{ github.sha }}
+          name: ${{ steps.release-profile.outputs.artifact-prefix }}-${{ matrix.label }}-${{ github.sha }}
           path: ${{ runner.temp }}/packaged-${{ matrix.label }}/
           if-no-files-found: error
           overwrite: false
@@ -335,7 +428,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.publish == true
+    if: github.repository == 'ojbkxc/ClashMetaForAndroid' && github.ref == 'refs/heads/main' && inputs.publish == true && inputs.release-opt-level == 'baseline'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
