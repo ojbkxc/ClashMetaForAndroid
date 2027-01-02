@@ -62,36 +62,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $env:LXSEEK_DATA_DIR = Join-Path $env:RUNNER_TEMP desktop-test
           $exe = (Get-ChildItem dist/*.exe).FullName
-          $runtime = Join-Path $env:LXSEEK_DATA_DIR runtime.json
-          Start-Process -FilePath $exe
-          for ($i=0; $i -lt 90; $i++) {
-            Start-Sleep -Seconds 1
-            if (Test-Path $runtime) {
-              $info = Get-Content -Raw $runtime | ConvertFrom-Json
-              $app = Get-Process -Id $info.pid -ErrorAction SilentlyContinue
-              if ($app -and $app.MainWindowTitle -eq "蓝星网络" -and $app.Responding) { break }
-            }
-          }
-          if (!$app -or $i -eq 90) { throw "No responsive desktop window" }
-          $url = "http://127.0.0.1:$($info.port)"
-          $headers = @{"X-Lxseek-Token"=$info.token}
-          $health = Invoke-RestMethod "$url/api/health" -Headers $headers
-          if (!$health.ok -or $health.pid -ne $app.Id) { throw "Desktop health failed" }
-          Start-Process -FilePath $exe -Wait
-          $again = Get-Content -Raw $runtime | ConvertFrom-Json
-          if ($again.pid -ne $app.Id) { throw "Unexpected duplicate process" }
-          # The window may exist before WebView2 finishes initializing. The
-          # transition lock deliberately refuses quit (409) during startup.
-          for ($i=0; $i -lt 30; $i++) {
-            $result = Invoke-RestMethod "$url/api/app/quit" -Method Post -Headers $headers -SkipHttpErrorCheck -StatusCodeVariable status
-            if ($status -eq 200 -and $result.ok) { break }
-            if ($status -ne 409) { throw "Unexpected quit status $status" }
-            Start-Sleep -Seconds 1
-          }
-          if ($i -eq 30) { throw "Desktop startup remained busy" }
-          if (!$app.WaitForExit(15000)) { throw "Desktop exit failed" }
+          & tools/test_windows_launcher.ps1 -Launcher $exe
       - uses: actions/upload-artifact@v7
         with:
           name: windows-desktop-${{ matrix.arch }}

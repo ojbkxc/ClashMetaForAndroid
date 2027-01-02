@@ -26,7 +26,7 @@ from verify_unified_release_preflight import (
 WORKFLOW = "release-rust-multiplatform.yaml"
 REPO_ID = 1258010764
 LABELS = {str(spec["label"]) for spec in desktop.TARGETS.values()}
-# Exact reviewed matrix of the current release workflow, not desktop-shell CI.
+# Historical reviewed matrix. The one-click launcher gate separately requires native Windows ARM64.
 NATIVE = {"linux-amd64", "linux-arm64", "windows-amd64", "macos-amd64"}
 META_FILES = ("run.json", "jobs.json", "artifacts.json")
 
@@ -129,7 +129,9 @@ def read_metadata(root, private, pins, source, run_id, attempt):
 
 def verify_step_matrix(job, spec):
     label = str(spec["label"])
-    native = label in NATIVE
+    launcher_step = "Open packaged Windows launcher and verify second launch"
+    has_launcher_gate = any(step.get("name") == launcher_step for step in job.get("steps", []))
+    native = label in NATIVE or (has_launcher_gate and label == "windows-arm64")
     linux = spec["os"] == "linux"
     windows = spec["os"] == "windows"
     required = {
@@ -148,6 +150,8 @@ def verify_step_matrix(job, spec):
         "Verify binary headers and package artifact": "success",
         "Upload target artifact": "success",
     }
+    if has_launcher_gate:
+        required[launcher_step] = "success" if windows else "skipped"
     need(job["conclusion"] == "success" and all(step_result(job, k) == v
          for k,v in required.items()), "desktop job gate or reviewed native matrix mismatch")
     return native, linux
@@ -192,8 +196,10 @@ def preflight(root, pins, version, source, run_id, attempt, *, desktop_out=None)
             need(manifest["target"] == target and manifest["native_smoke_executed"] is native
                  and manifest["headless_only"] is linux,
                  "archive manifest disagrees with reviewed platform gates")
-            # Existing verifier binds all member bytes and headers plus Windows
-            # standalone binary to its inside-core receipt; no binary execution.
+            from verify_unified_release_preflight import verify_windows_launcher_gate
+            verify_windows_launcher_gate(job, spec, manifest)
+            # Archive verifier binds member bytes, headers and standalone role;
+            # the launcher gate separately records actual native startup.
             proofs[label] = {"artifact": proof, "job_id": job["id"], "target": target,
                              "native_smoke_executed": native, "headless_only": linux,
                              "archive_sha256": digest(archive), "manifest_identity": {

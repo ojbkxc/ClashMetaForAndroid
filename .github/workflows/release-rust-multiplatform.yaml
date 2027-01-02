@@ -64,9 +64,9 @@ jobs:
             target: x86_64-pc-windows-msvc
             native_smoke: true
           - label: windows-arm64
-            runner: windows-2025
+            runner: windows-11-arm
             target: aarch64-pc-windows-msvc
-            native_smoke: false
+            native_smoke: true
           - label: macos-amd64
             runner: macos-15-intel
             target: x86_64-apple-darwin
@@ -335,6 +335,7 @@ jobs:
               --meow-commit "$MEOW_COMMIT" \
               --native-smoke "${{ matrix.native_smoke }}" \
               --wintun-dir "$RUNNER_TEMP/wintun" \
+              --windows-launcher-toolchain "$RUST_VERSION" \
               --geo-dir "$RUNNER_TEMP/geo"
           elif [[ "${{ runner.os }}" == "Linux" ]]; then
             "$PY_CMD" -B tools/package_rust_desktop.py package --headless-only \
@@ -365,6 +366,14 @@ jobs:
               --native-smoke "${{ matrix.native_smoke }}" \
               --geo-dir "$RUNNER_TEMP/geo"
           fi
+
+      - name: Open packaged Windows launcher and verify second launch
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Join-Path $env:RUNNER_TEMP "packaged-${{ matrix.label }}/lxseek-rust-v${{ steps.meta.outputs.version }}-${{ matrix.label }}.exe"
+          & tools/test_windows_launcher.ps1 -Launcher $exe -Archive ([IO.Path]::ChangeExtension($exe, ".zip"))
 
       - name: Verify experimental archive and measure output bytes
         if: inputs.release-opt-level != 'baseline'

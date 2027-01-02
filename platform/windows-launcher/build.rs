@@ -23,7 +23,6 @@ fn main() {
         "MEOW-LICENSE",
         "NOTICE",
         "README.txt",
-        "BUILD-MANIFEST.json",
     ] {
         let path = dir.join(name);
         println!("cargo:rerun-if-changed={}", path.display());

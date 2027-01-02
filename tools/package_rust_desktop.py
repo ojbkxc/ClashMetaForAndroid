@@ -16,6 +16,7 @@ import re
 import shutil
 import stat
 import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -26,6 +27,20 @@ PINNED_MEOW_COMMIT = "5ace53975cb654b8d26b7359bbe7390cb2c7ef61"
 DESKTOP_TAG_RE = re.compile(r"^desktop-v[0-9]+\.[0-9]+\.[0-9]+$")
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+WINDOWS_LAUNCHER_FILES = ("lxseek-desktop.exe", "lxseek.exe", "lxseek-cli.exe",
+    "wintun.dll", "Country.mmdb", "geosite.dat", "LICENSE", "LICENSE.wintun.txt",
+    "MEOW-LICENSE", "NOTICE", "README.txt")
+
+
+def launcher_bundle_digest(payloads):
+    if set(payloads) != set(WINDOWS_LAUNCHER_FILES):
+        raise ValueError("launcher runtime payload inventory mismatch")
+    identity = hashlib.sha256()
+    for name in WINDOWS_LAUNCHER_FILES:
+        identity.update(name.encode("ascii"))
+        identity.update(bytes.fromhex(payloads[name]["sha256"]))
+    return identity.hexdigest()
+
 
 TARGETS: dict[str, dict[str, object]] = {
     "x86_64-pc-windows-msvc": {
@@ -178,6 +193,41 @@ def verify_binary(path: Path, target: str) -> dict[str, object]:
     }
 
 
+def verify_windows_launcher(path: Path, target: str) -> dict[str, object]:
+    """Check exact PE32+ architecture and Windows GUI subsystem, not a CLI core."""
+    verified = verify_binary(path, target)
+    if TARGETS[target]["os"] != "windows":
+        raise ValueError("launcher is Windows-only")
+    with path.open("rb") as f:
+        f.seek(0x3C)
+        pe_offset = struct.unpack("<I", f.read(4))[0]
+        f.seek(pe_offset + 4)
+        coff = f.read(20)
+        if len(coff) != 20 or struct.unpack_from("<H", coff, 16)[0] < 70:
+            raise ValueError("missing launcher PE optional header")
+        optional = f.read(70)
+        if (len(optional) != 70 or struct.unpack_from("<H", optional)[0] != 0x20B
+                or struct.unpack_from("<H", optional, 68)[0] != 2):
+            raise ValueError("launcher must be PE32+ Windows GUI subsystem")
+    return {**verified, "subsystem": "Windows GUI"}
+
+
+def build_windows_launcher(repo_root: Path, staging: Path, target: str, toolchain: str, output: Path):
+    """Compile launcher only from this build's exact staging files, not old release assets."""
+    manifest = repo_root.resolve() / "platform/windows-launcher/Cargo.toml"
+    with tempfile.TemporaryDirectory(prefix="lxseek-launcher-target-") as build:
+        env = dict(os.environ, LXSEEK_BUNDLE_DIR=str(staging.resolve()),
+                   CARGO_TARGET_DIR=build, CARGO_INCREMENTAL="0",
+                   RUSTFLAGS="-C target-feature=+crt-static")
+        base = ["cargo", "+" + toolchain]
+        flags = ["--release", "--locked", "--manifest-path", str(manifest), "--target", target]
+        subprocess.run(base + ["test"] + flags, env=env, check=True)
+        subprocess.run(base + ["build"] + flags, env=env, check=True)
+        binary = Path(build) / target / "release/lxseek-windows-launcher.exe"
+        verify_windows_launcher(binary, target)
+        shutil.copyfile(binary, output)
+
+
 def validate_release_tag(tag: str) -> str:
     if not DESKTOP_TAG_RE.match(tag):
         raise ValueError(
@@ -246,6 +296,7 @@ def _readme_text(
     native_smoke: bool,
     geo_bundled: bool = False,
     headless_only: bool = False,
+    windows_launcher: bool = False,
 ) -> str:
     prefix = "" if ext else "./"
     smoke_note = (
@@ -272,8 +323,9 @@ def _readme_text(
         if headless_only else ""
     )
     platform_note = (
-        "  - Windows: extract the whole ZIP and launch lxseek-desktop.exe; the separate .exe is the CLI core only.\n"
-        "  - The system WebView2 runtime is required for the graphical shell. No Windows SCM service installer.\n"
+        ("  - Windows: double-click the standalone EXE for one-click management; or extract the entire ZIP and launch lxseek-desktop.exe.\n"
+         if windows_launcher else "  - Windows: extract the whole ZIP and launch lxseek-desktop.exe; the separate .exe is the CLI core only.\n")
+        + "  - The system WebView2 runtime is required for the graphical shell. No Windows SCM service installer.\n"
         if label.startswith("windows-") else
         "  - macOS: use Terminal in the extracted directory, then ./lxseek-desktop. No .app bundle, verified bundle identity or notarization.\n"
         "  - Do not bypass OS security checks; use a verified signed distribution when required.\n"
@@ -348,6 +400,7 @@ def package_target(
     geo_dir: Path | None = None,
     headless_only: bool = False,
     name_style: str = "legacy",
+    windows_launcher_toolchain: str | None = None,
 ) -> dict[str, object]:
     if not VERSION_RE.match(version):
         raise ValueError(f"invalid version: {version!r}")
@@ -361,6 +414,8 @@ def package_target(
     ext = str(spec["ext"])
     if headless_only and spec["os"] != "linux":
         raise ValueError("headless-only portable release is Linux-only")
+    if windows_launcher_toolchain is not None and spec["os"] != "windows":
+        raise ValueError("launcher toolchain is Windows-only")
     stem = asset_stem(version, spec, name_style)
 
     meow_info = verify_binary(meow_bin, target)
@@ -466,7 +521,7 @@ def package_target(
 
         (staging / "README.txt").write_text(
             _readme_text(version, target, label, ext, native_smoke, geo_bundled=geo_meta is not None,
-                         headless_only=headless_only),
+                         headless_only=headless_only, windows_launcher=windows_launcher_toolchain is not None),
             encoding="utf-8",
             newline="\n",
         )
@@ -504,6 +559,18 @@ def package_target(
                 rel = file.relative_to(staging).as_posix()
                 payloads[rel] = {"bytes": file.stat().st_size, "sha256": sha256_file(file)}
         manifest["payloads"] = payloads
+        # BUILD-MANIFEST is deliberately not embedded in the launcher: it records
+        # the launcher's digest after compiling the exact same runtime payload.
+        if windows_launcher_toolchain is not None:
+            exe_path = outdir / f"{stem}.exe"
+            build_windows_launcher(repo_root, staging, target, windows_launcher_toolchain, exe_path)
+            manifest["standalone_launcher"] = {
+                **verify_windows_launcher(exe_path, target),
+                "kind": "one-click-launcher-v1", "source_sha": source_sha,
+                "runtime_bundle_sha256": launcher_bundle_digest(payloads),
+            }
+            if manifest["standalone_launcher"]["sha256"] == meow_info["sha256"]:
+                raise ValueError("standalone launcher unexpectedly matches the CLI core")
         (staging / "BUILD-MANIFEST.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
@@ -527,7 +594,8 @@ def package_target(
                 }
             )
             exe_path = outdir / f"{stem}.exe"
-            shutil.copyfile(meow_bin, exe_path)
+            if windows_launcher_toolchain is None:
+                shutil.copyfile(meow_bin, exe_path)
             exe_sidecar = write_sha256_sidecar(exe_path)
             artifacts.append(
                 {
@@ -537,7 +605,7 @@ def package_target(
                     "sidecar": exe_sidecar.name,
                     "target": target,
                     "label": label,
-                    "kind": "standalone-exe",
+                    "kind": "windows-launcher" if windows_launcher_toolchain is not None else "standalone-exe",
                     "native_smoke_executed": native_smoke,
                 }
             )
@@ -684,6 +752,8 @@ def verify_packaged_manifest(path: Path, version: str, source_sha: str, name_sty
                 or m.get("gui_installer") is not False or m.get("os_code_signed") is not False):
             raise ValueError(f"manifest release identity mismatch: {path.name}")
 
+        if not is_zip and "standalone_launcher" in m:
+            raise ValueError("unexpected standalone launcher on non-Windows bundle")
         regular_names = {
             name.removeprefix(f"{stem}/") for name, info in index.items()
             if not (info.is_dir() if is_zip else info.isdir()) and name != manifest_name
@@ -745,8 +815,14 @@ def verify_packaged_manifest(path: Path, version: str, source_sha: str, name_sty
                     raise ValueError(f"archive binary receipt mismatch: {path.name}")
                 if is_zip and field == "core_binary":
                     exe = path.with_suffix(".exe")
-                    if (not exe.is_file() or exe.stat().st_size != verified["bytes"]
-                            or sha256_file(exe) != verified["sha256"]):
+                    if "standalone_launcher" in m:
+                        actual = {**verify_windows_launcher(exe, target),
+                                  "kind": "one-click-launcher-v1", "source_sha": source_sha,
+                                  "runtime_bundle_sha256": launcher_bundle_digest(receipt_index)}
+                        if (m["standalone_launcher"] != actual or actual["sha256"] == verified["sha256"]):
+                            raise ValueError(f"standalone launcher receipt mismatch: {path.name}")
+                    elif (not exe.is_file() or exe.stat().st_size != verified["bytes"]
+                          or sha256_file(exe) != verified["sha256"]):
                         raise ValueError(f"standalone executable differs from archived core: {path.name}")
             # Driver must be the right native architecture, not merely present.
             if spec["os"] == "windows":
@@ -833,7 +909,9 @@ def consolidate_dist(
             smoke = "原生冒烟通过" if m["native_smoke_executed"] else "交叉编译（未实机运行）"
             smoke += "；无桌面浏览器管理" if m["headless_only"] else "；内嵌桌面 Shell（未做真机 GUI 验收）"
         elif name.endswith(".exe"):
-            smoke = "对应 zip 同源单文件可执行程序"
+            # .exe sorts before .zip; read its manifest independently.
+            m = verify_packaged_manifest(path.with_suffix(".zip"), version, source_sha, name_style)
+            smoke = "双击打开管理界面" if "standalone_launcher" in m else "命令行核心（非桌面启动器）"
 
         rows.append((platform_label, name, path.stat().st_size, actual_digest, smoke))
 
@@ -846,9 +924,7 @@ def consolidate_dist(
         f"- **源码提交**：`{source_sha}`",
         f"- **固定上游引擎**：`meow-rs` `v0.34.1` (`{PINNED_MEOW_COMMIT}`)",
         "- **渠道隔离**：本预发布版为独立 `desktop-v*` 渠道，**不会**替换 Android `Latest` 或任何已有正式版本。",
-        "- **Windows 说明**：便携 `.zip` 解压后双击 **`lxseek-desktop.exe`** 即可启动本地服务、系统托盘与桌面界面（内含 `lxseek.exe`、`lxseek-cli.exe`、固定官方归档 SHA-256 来源的 `wintun.dll` 0.14.1（本打包器核对字节和架构，未重新验 Authenticode）、离线 `Country.mmdb` + `geosite.dat` 与静态资源）；独立单文件 `lxseek-rust-v{0}-windows-*.exe` 为命令行核心可执行程序。".format(
-            version
-        ),
+        "- **Windows 说明**：便携 `.zip` 解压后双击 **`lxseek-desktop.exe`** 即可启动本地服务、系统托盘与桌面界面（内含 `lxseek.exe`、`lxseek-cli.exe`、固定官方归档 SHA-256 来源的 `wintun.dll` 0.14.1（本打包器核对字节和架构，未重新验 Authenticode）、离线 `Country.mmdb` + `geosite.dat` 与静态资源）；独立 EXE 类型见下方表格（新版一键启动器，旧版命令行核心）。",
         "- **macOS / Linux 说明**：`.tar.gz` 内含 `lxseek-desktop`（本地服务与统一 Web 界面；各包是否带内嵌桌面 Shell 以清单和验证表为准）、`lxseek`、`lxseek-cli`、离线 `Country.mmdb` + `geosite.dat`、内置 Web UI 与许可证（旧包可含独立 web-ui 目录）。管理地址仅回环，凭据写入私有 `runtime.json`，不打印至终端。",
         "- **桌面体验更新**：新增「连接」标签页（实时速率、累计流量、单条/全部断开）、并发延迟测速与按延迟排序、订阅链接刷新与本地 YAML 文件导入/拖放、按需出口 IP 检测、用户级启动注册与自动启动核心开关、托盘动态状态提示。不表示 Windows/macOS 机器级开机服务已实现。",
         "- **重要边界声明**：当前为绿色便携预览包（无 MSI/NSIS/DMG 安装器，macOS 尚无签名 .app bundle）；未经过 Windows 代码签名、macOS 公证或桌面真机 GUI/TUN 验收。Linux 用户服务注册须显式确认，不自动提权。交叉编译架构已在表格中如实标注。",
@@ -898,6 +974,7 @@ def main(argv: list[str] | None = None) -> int:
     p_pkg.add_argument("--wintun-dir", type=Path)
     p_pkg.add_argument("--geo-dir", type=Path)
     p_pkg.add_argument("--headless-only", action="store_true")
+    p_pkg.add_argument("--windows-launcher-toolchain", help="build same-source one-click Windows launcher")
     p_pkg.add_argument("--name-style", choices=("legacy", "short"), default="legacy")
 
     p_cons = sub.add_parser("consolidate")
@@ -937,6 +1014,7 @@ def main(argv: list[str] | None = None) -> int:
             geo_dir=args.geo_dir,
             headless_only=args.headless_only,
             name_style=args.name_style,
+            windows_launcher_toolchain=args.windows_launcher_toolchain,
         )
         print(json.dumps(res, indent=2, sort_keys=True))
     elif args.cmd == "consolidate":

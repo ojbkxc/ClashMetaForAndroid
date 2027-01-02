@@ -79,11 +79,14 @@ fn run() -> Result<(), &'static str> {
         .map_err(|_| "无法运行桌面程序，请确认已下载对应处理器架构的版本。")?;
     // Catch loader failures before Rust can display its own startup diagnostics.
     for _ in 0..50 {
-        if let Ok(Some(status)) = child.try_wait() {
+        if let Some(status) = child.try_wait().map_err(|_| "无法确认桌面程序的启动状态。")? {
             if status.code().is_some_and(|code| code < 0) {
                 return Err(
                     "桌面组件加载失败，请检查 Microsoft Visual C++ 运行库和 WebView2 Runtime。",
                 );
+            }
+            if !status.success() {
+                return Err("桌面程序启动失败，请检查应用数据目录或重新启动。");
             }
             break;
         }

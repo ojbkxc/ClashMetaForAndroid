@@ -12,6 +12,7 @@ import struct
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from package_rust_desktop import (
@@ -24,6 +25,8 @@ from package_rust_desktop import (
     validate_release_tag,
     validate_product_versions,
     verify_binary,
+    verify_windows_launcher,
+    WINDOWS_LAUNCHER_FILES,
     verify_packaged_manifest,
     write_sha256_sidecar,
 )
@@ -76,6 +79,52 @@ def make_repo_skeleton(root: Path) -> Path:
 
 
 class PackageRustDesktopTest(unittest.TestCase):
+    def test_same_source_windows_launcher_receipt_and_reject_core(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            meow_license = make_repo_skeleton(repo)
+            geo = root / "geo"; geo.mkdir()
+            (geo / "country.mmdb").write_bytes(b"geo")
+            (geo / "geosite.dat").write_bytes(b"site")
+            for target, spec in TARGETS.items():
+                if spec["os"] != "windows":
+                    continue
+                folder = root / str(spec["arch"]); folder.mkdir()
+                core = folder / "core.exe"; core.write_bytes(make_fake_binary(target))
+                cli = folder / "cli.exe"; cli.write_bytes(make_fake_binary(target))
+                desktop = folder / "desktop.exe"; desktop.write_bytes(make_fake_binary(target))
+                (folder / "wintun.dll").write_bytes(make_fake_binary(target))
+                (folder / "LICENSE.txt").write_text("wintun")
+                out = folder / "out"
+                def fixture_builder(repo_root, staging, build_target, toolchain, output):
+                    self.assertEqual(build_target, target)
+                    self.assertEqual(toolchain, "test")
+                    self.assertEqual(set(p.name for p in staging.iterdir()), set(WINDOWS_LAUNCHER_FILES))
+                    self.assertFalse((staging / "BUILD-MANIFEST.json").exists())
+                    # Synthetic GUI PE header; native CI tests the real compiled launcher.
+                    raw = bytearray(make_fake_binary(target) + bytes(128))
+                    struct.pack_into("<H", raw, 0x40 + 4 + 16, 70)
+                    struct.pack_into("<H", raw, 0x40 + 24, 0x20B)
+                    struct.pack_into("<H", raw, 0x40 + 24 + 68, 2)
+                    output.write_bytes(raw)
+                with patch("package_rust_desktop.build_windows_launcher", fixture_builder):
+                    package_target(version="2.0.4", target=target, meow_bin=core, cli_bin=cli,
+                        desktop_bin=desktop, meow_license=meow_license, repo_root=repo, outdir=out,
+                        source_sha="a"*40, meow_commit=PINNED_MEOW_COMMIT, native_smoke=False,
+                        wintun_dir=folder, geo_dir=geo, name_style="short", windows_launcher_toolchain="test")
+                archive = next(out.glob("*.zip")); exe = archive.with_suffix(".exe")
+                manifest = verify_packaged_manifest(archive, "2.0.4", "a"*40, "short")
+                self.assertEqual(manifest["standalone_launcher"]["kind"], "one-click-launcher-v1")
+                self.assertEqual(verify_windows_launcher(exe,target)["subsystem"], "Windows GUI")
+                good = exe.read_bytes()
+                exe.write_bytes(core.read_bytes())
+                with self.assertRaises(ValueError):
+                    verify_packaged_manifest(archive, "2.0.4", "a"*40, "short")
+                exe.write_bytes(good + b"tampered")
+                with self.assertRaisesRegex(ValueError, "launcher receipt mismatch"):
+                    verify_packaged_manifest(archive, "2.0.4", "a"*40, "short")
+
     def test_verify_binary_accepts_exact_headers_for_all_six_targets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for target in TARGETS:

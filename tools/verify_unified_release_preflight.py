@@ -126,6 +126,21 @@ def verify_desktop_archive(path, version, source):
     return verifier(path, version, source)
 
 
+def verify_windows_launcher_gate(job, spec, manifest):
+    """Historical core-only archives remain verifiable, never masquerade as launcher."""
+    name = "Open packaged Windows launcher and verify second launch"
+    has_gate = any(step.get("name") == name for step in job.get("steps", []))
+    wants_launcher = spec["os"] == "windows" and has_gate
+    need(("standalone_launcher" in manifest) == wants_launcher,
+         "standalone launcher role differs from trusted CI workflow")
+    if has_gate:
+        need(step_result(job, name) == ("success" if wants_launcher else "skipped"),
+             "standalone launcher native startup was not verified")
+        if wants_launcher:
+            need(manifest.get("native_smoke_executed") is True,
+                 "Windows launcher must run on its target architecture")
+
+
 def asset_summary(asset):
     return {"id": asset.id, "name": asset.name, "size": asset.size,
             "digest": asset.digest, "state": asset.state, "canonical_url": asset.url}
@@ -235,6 +250,7 @@ def preflight(root, bt, *, verify_signed=android.verify_signed, verify_archive=v
             manifest = verify_archive(arc, version, source)
             need(manifest["target"] == target and manifest["native_smoke_executed"] is native,
                  "desktop archive native evidence differs from job steps")
+            verify_windows_launcher_gate(job, spec, manifest)
             if manifest.get("headless_only") is True:
                 need(spec["os"] == "linux" and native
                      and step_result(job, "Verify actual Linux release service is GUI-free") == "success",

@@ -54,6 +54,20 @@ def job_fixture(target, spec, ident):
 
 
 class DesktopProvenanceTest(unittest.TestCase):
+    def test_windows_launcher_gate_cannot_masquerade_as_legacy_core(self):
+        from verify_unified_release_preflight import verify_windows_launcher_gate
+        spec = desktop.TARGETS["aarch64-pc-windows-msvc"]
+        name = "Open packaged Windows launcher and verify second launch"
+        legacy = {"steps": []}
+        actual = {"steps": [{"name": name, "status": "completed", "conclusion": "success"}]}
+        verify_windows_launcher_gate(legacy, spec, {})
+        verify_windows_launcher_gate(actual, spec, {"standalone_launcher": {}, "native_smoke_executed": True})
+        for job, manifest in ((legacy, {"standalone_launcher": {}}),
+                              (actual, {}),
+                              (actual, {"standalone_launcher": {}, "native_smoke_executed": False})):
+            with self.assertRaises(roles.Refused):
+                verify_windows_launcher_gate(job, spec, manifest)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
