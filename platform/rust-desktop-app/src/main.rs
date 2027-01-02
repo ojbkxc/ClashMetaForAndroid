@@ -144,47 +144,216 @@ fn runtime_file(data_dir: &Path) -> PathBuf {
     data_dir.join("runtime.json")
 }
 
-fn try_handover_existing_instance(data_dir: &Path, show_window: bool) -> bool {
+const MAX_HANDOVER_BYTES: usize = 4096;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuntimeInfo {
+    port: u16,
+    pid: u32,
+    token: String,
+}
+
+fn parse_runtime_info(bytes: &[u8]) -> Option<RuntimeInfo> {
+    if bytes.len() > MAX_HANDOVER_BYTES {
+        return None;
+    }
+    let info: RuntimeInfo = serde_json::from_slice(bytes).ok()?;
+    (info.port != 0
+        && info.pid != 0
+        && info.token.len() == 48
+        && info.token.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then_some(info)
+}
+
+fn read_runtime_info(data_dir: &Path) -> Option<RuntimeInfo> {
     let path = runtime_file(data_dir);
-    let Ok(bytes) = std::fs::read(&path) else {
+    let metadata = std::fs::symlink_metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_HANDOVER_BYTES as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?
+        .take(MAX_HANDOVER_BYTES as u64 + 1)
+        .read_to_end(&mut bytes).ok()?;
+    parse_runtime_info(&bytes)
+}
+
+fn handover_timeout(deadline: std::time::Instant, limit_ms: u64) -> Result<Duration, ()> {
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        return Err(());
+    }
+    Ok(remaining.min(Duration::from_millis(limit_ms)))
+}
+
+fn response_json(response: &[u8]) -> Option<serde_json::Value> {
+    let text = std::str::from_utf8(response).ok()?;
+    let (headers, body) = text.split_once("\r\n\r\n")?;
+    if headers.lines().next()? != "HTTP/1.1 200 OK" {
+        return None;
+    }
+    let mut sizes = headers.lines().skip(1).filter_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("Content-Length").then_some(value.trim())
+    });
+    let len = sizes.next()?.parse::<usize>().ok()?;
+    if sizes.next().is_some() || len != body.len() {
+        return None;
+    }
+    serde_json::from_str(body).ok()
+}
+
+fn confirmed_health(response: &[u8], info: &RuntimeInfo) -> bool {
+    let Some(body) = response_json(response) else {
         return false;
     };
-    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+    body.get("ok").and_then(serde_json::Value::as_bool) == Some(true)
+        && body.get("app").and_then(serde_json::Value::as_str) == Some("lxseek-desktop")
+        && body.get("pid").and_then(serde_json::Value::as_u64) == Some(u64::from(info.pid))
+        && body.get("port").and_then(serde_json::Value::as_u64) == Some(u64::from(info.port))
+}
+
+fn try_handover_existing_instance(
+    data_dir: &Path,
+    show_window: bool,
+    deadline: std::time::Instant,
+) -> bool {
+    let Some(info) = read_runtime_info(data_dir) else {
         return false;
     };
-    let Some(port) = val.get("port").and_then(|v| v.as_u64()).and_then(|p| u16::try_from(p).ok()) else {
-        return false;
-    };
-    let Some(token) = val.get("token").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    let ok = send_loopback_request(port, "GET", "/api/health", token)
-        .map(|r| r.starts_with("HTTP/1.1 200"))
+    let ok = send_loopback_request(&info, "GET", "/api/health", deadline)
+        .map(|r| confirmed_health(&r, &info))
         .unwrap_or(false);
     if !ok {
         return false;
     }
     if show_window {
-        let shown = send_loopback_request(port, "POST", "/api/window/show", token);
-        if !matches!(shown, Ok(ref response) if response.starts_with("HTTP/1.1 200 ")) {
+        let shown = send_loopback_request(&info, "POST", "/api/window/show", deadline)
+            .ok()
+            .and_then(|r| response_json(&r))
+            .is_some_and(|body| body.get("ok").and_then(serde_json::Value::as_bool) == Some(true));
+        if !shown {
             startup_notice(true, "已有后台实例，但未能显示窗口。请从系统托盘打开蓝星网络。若正在运行无界面服务，请先正常停止该服务再启动桌面版。");
         }
     }
     true
 }
 
-fn send_loopback_request(port: u16, method: &str, path: &str, token: &str) -> Result<String, ()> {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+#[cfg(windows)]
+fn acquire_instance_lock(data_dir: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // The handle owns the lease, not the file's existence. Keep the file after
+    // shutdown: deleting it can allow two handles to lock different files.
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(data_dir.join("runtime.lock"))
+}
+
+#[cfg(windows)]
+fn wait_for_instance(data_dir: &Path, interactive: bool) -> Result<Option<std::fs::File>, ()> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        match acquire_instance_lock(data_dir) {
+            Ok(lock) => return Ok(Some(lock)),
+            // ERROR_SHARING_VIOLATION: another handle owns this file.
+            Err(err) if err.raw_os_error() == Some(32) => {
+                if try_handover_existing_instance(data_dir, interactive, deadline) {
+                    return Ok(None);
+                }
+                std::thread::sleep(handover_timeout(deadline, 100)?);
+            }
+            Err(_) => return Err(()),
+        }
+    }
+}
+
+fn send_loopback_request(
+    info: &RuntimeInfo,
+    method: &str,
+    path: &str,
+    deadline: std::time::Instant,
+) -> Result<Vec<u8>, ()> {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], info.port));
     let mut stream =
-        TcpStream::connect_timeout(&addr, Duration::from_millis(400)).map_err(|_| ())?;
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
+        TcpStream::connect_timeout(&addr, handover_timeout(deadline, 400)?).map_err(|_| ())?;
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lxseek-Token: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Lxseek-Token: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        info.port, info.token
     );
-    stream.write_all(req.as_bytes()).map_err(|_| ())?;
+    stream.set_write_timeout(Some(handover_timeout(deadline, 600)?)).map_err(|_| ())?;
+    if stream.write(req.as_bytes()).map_err(|_| ())? != req.len() {
+        return Err(());
+    }
+    let mut response = Vec::new();
     let mut buf = [0u8; 512];
-    let n = stream.read(&mut buf).map_err(|_| ())?;
-    Ok(String::from_utf8_lossy(&buf[..n]).to_string())
+    loop {
+        stream.set_read_timeout(Some(handover_timeout(deadline, 600)?)).map_err(|_| ())?;
+        let n = stream.read(&mut buf).map_err(|_| ())?;
+        if n == 0 {
+            return Ok(response);
+        }
+        if response.len() + n > MAX_HANDOVER_BYTES {
+            return Err(());
+        }
+        response.extend_from_slice(&buf[..n]);
+    }
+}
+
+#[cfg(test)]
+mod handover_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_malformed_and_unbounded_runtime_receipts() {
+        let valid = r#"{"port":45678,"pid":123,"token":"0123456789abcdef0123456789abcdef0123456789abcdef"}"#;
+        assert!(parse_runtime_info(valid.as_bytes()).is_some());
+        for invalid in [
+            valid.replace("45678", "0"), valid.replace("45678", "65536"),
+            valid.replace("123", "0"), valid.replace("abcdef", "ABCxEF"),
+            valid.replace("abcdef", "abcde"), valid.replace("abcdef", "abc\\r\\n"),
+            format!("{}{}", valid, " ".repeat(MAX_HANDOVER_BYTES)),
+        ] {
+            assert!(parse_runtime_info(invalid.as_bytes()).is_none());
+        }
+    }
+
+    #[test]
+    fn health_checks_exact_app_pid_port_and_content_length() {
+        let info = RuntimeInfo { pid: 123, port: 45678, token: "a".repeat(48) };
+        fn http(body: &str) -> Vec<u8> {
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+        }
+        let body = r#"{"ok":true,"app":"lxseek-desktop","pid":123,"port":45678}"#;
+        assert!(confirmed_health(&http(body), &info));
+        for invalid in [body.replace("true", "false"), body.replace("lxseek-desktop", "foreign"),
+                        body.replace("123", "124"), body.replace("45678", "45679")] {
+            assert!(!confirmed_health(&http(&invalid), &info));
+        }
+        let mut truncated = http(body);
+        truncated.pop();
+        assert!(!confirmed_health(&truncated, &info));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn desktop_instance_lock_releases_without_removing_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "lxseek-instance-{}-{}",
+            std::process::id(), secure_random::<8>().unwrap()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let owner = acquire_instance_lock(&dir).unwrap();
+        assert_eq!(acquire_instance_lock(&dir).unwrap_err().raw_os_error(), Some(32));
+        drop(owner);
+        assert!(dir.join("runtime.lock").is_file());
+        drop(acquire_instance_lock(&dir).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[cfg(feature = "desktop-gui")]
@@ -301,7 +470,17 @@ fn main() {
         }
     };
 
-    if try_handover_existing_instance(&data_dir, !service_mode) {
+    #[cfg(windows)]
+    let _instance_lock = match wait_for_instance(&data_dir, !service_mode) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return,
+        Err(()) => {
+            startup_notice(!service_mode, "已有实例正在启动，或无法访问用户数据目录。请稍后重试。");
+            std::process::exit(1);
+        }
+    };
+
+    if try_handover_existing_instance(&data_dir, !service_mode, std::time::Instant::now() + Duration::from_secs(2)) {
         return;
     }
 

@@ -7,9 +7,11 @@ $env:LOCALAPPDATA = Join-Path $fixture "local"
 New-Item -ItemType Directory $env:LXSEEK_DATA_DIR,$env:LOCALAPPDATA | Out-Null
 $runtime = Join-Path $env:LXSEEK_DATA_DIR runtime.json
 $first = $null
+$concurrent = $null
 $app = $null
 try {
   $first = Start-Process -FilePath $Launcher -PassThru
+  $concurrent = Start-Process -FilePath $Launcher -PassThru
   for ($i=0; $i -lt 90; $i++) {
     Start-Sleep -Seconds 1
     if ($first.HasExited -and $first.ExitCode -ne 0) { throw "Launcher failed" }
@@ -21,6 +23,13 @@ try {
   }
   if (!$app -or $i -eq 90) { throw "No responsive desktop window" }
   if (!$first.WaitForExit(15000) -or $first.ExitCode -ne 0) { throw "Launcher did not exit successfully" }
+  if (!$concurrent.WaitForExit(20000) -or $concurrent.ExitCode -ne 0) { throw "Concurrent launcher failed" }
+  for ($settle=0; $settle -lt 25; $settle++) {
+    $instances = @(Get-Process -Name lxseek-desktop -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($fixture, [StringComparison]::OrdinalIgnoreCase) })
+    if ($instances.Count -eq 1 -and $instances[0].Id -eq $app.Id) { break }
+    Start-Sleep -Seconds 1
+  }
+  if ($settle -eq 25) { throw "Concurrent launcher created duplicate desktop instances" }
   if ($Archive) {
     # Bind the actual runtime extraction to the exact, same-source ZIP receipt.
     $archivePath = (Resolve-Path $Archive).Path
@@ -75,4 +84,6 @@ try {
     Stop-Process -Id $app.Id -Force
   }
   if ($first -and !$first.HasExited) { Stop-Process -Id $first.Id -Force }
+  if ($concurrent -and !$concurrent.HasExited) { Stop-Process -Id $concurrent.Id -Force }
+  Get-Process -Name lxseek-desktop -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($fixture, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force
 }
